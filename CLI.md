@@ -1,6 +1,6 @@
 # Trivium CLI
 
-Self-contained reference for AI clients and scripts. Applies to **Trivium 0.3.5, protocol 1**.
+Self-contained reference for AI clients and scripts. Applies to **Trivium 0.4.0, protocol 1**.
 
 ## Connection
 
