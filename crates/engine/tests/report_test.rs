@@ -210,3 +210,50 @@ fn report_resolves_display_columns_case_insensitively() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn report_preserves_tags_bookmarks_and_the_filters_that_selected_them() {
+    let (root, store, id, ids) = setup();
+    let user = common::id(&ids, "user");
+    for (row_index, tags, bookmarked) in [
+        (
+            1,
+            vec!["triage <pending>".to_owned(), "east,west".to_owned()],
+            false,
+        ),
+        (2, vec![], true),
+    ] {
+        ops::flags::update_flag(
+            &store,
+            UpdateFlagPayload {
+                project_id: id,
+                row_index,
+                tags: Some(tags),
+                bookmarked: Some(bookmarked),
+                flag: None,
+                memo: None,
+            },
+        )
+        .unwrap();
+    }
+    let destination = root.join("annotations.html");
+    let mut payload = report_payload(id, &ids, &destination);
+    payload.search_columns = Some(vec![user.clone()]);
+    payload.flag_filter = Some("none".into());
+    let result = build_report(&store, payload).unwrap();
+    assert_eq!((result.hit_rows, result.flagged_in_matches), (3, 0));
+    let html = fs::read_to_string(destination).unwrap();
+    assert!(html.contains(&format!("<strong>Search columns:</strong> {user}")));
+    assert!(html.contains("<strong>Flags:</strong> none"));
+    assert!(html.contains("<li>triage &lt;pending&gt;</li><li>east,west</li></ul></td><td>No</td>"));
+    assert!(html.contains("<td></td><td>Yes</td>"));
+
+    let destination = root.join("bookmarks.html");
+    let mut payload = report_payload(id, &ids, &destination);
+    payload.bookmarked_only = Some(true);
+    assert_eq!(build_report(&store, payload).unwrap().hit_rows, 1);
+    let html = fs::read_to_string(destination).unwrap();
+    assert!(html.contains("Bookmarked rows only"));
+    assert!(!html.contains("triage &lt;pending&gt;"));
+    let _ = fs::remove_dir_all(root);
+}

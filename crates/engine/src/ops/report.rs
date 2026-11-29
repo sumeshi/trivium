@@ -125,17 +125,7 @@ pub fn build_report_with_job(
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
     write_atomically(&destination, job, validate, |workspace, writer| {
         writer
-            .write_all(
-                render::prefix(
-                    &source.meta,
-                    payload.search.as_deref(),
-                    payload.condition.as_ref(),
-                    source.target.total_rows,
-                    source.target.ids.len(),
-                    source.target.annotated_filtered,
-                )
-                .as_bytes(),
-            )
+            .write_all(render::prefix(&source, &spec).as_bytes())
             .context("failed to write report header")?;
         let ordered = annotated.windows(2).all(|ids| ids[0] < ids[1]);
         let mut ranks = (!ordered)

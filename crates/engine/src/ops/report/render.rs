@@ -2,19 +2,15 @@ use crate::{
     analysis::stats::ColumnStats,
     error::AppError,
     flags::normalize_flag_value,
-    models::{FlagEntry, ProjectMeta},
+    models::FlagEntry,
+    ops::{analysis_data::AnalysisSource, query::QuerySpec},
     value_utils::anyvalue_to_search_string,
 };
 use polars::prelude::DataFrame;
-#[allow(clippy::too_many_arguments)]
-pub(super) fn prefix(
-    meta: &ProjectMeta,
-    search: Option<&str>,
-    condition: Option<&crate::condition::Node>,
-    total_rows: usize,
-    hit_rows: usize,
-    flagged_in_matches: usize,
-) -> String {
+pub(super) fn prefix(source: &AnalysisSource, spec: &QuerySpec) -> String {
+    let total_rows = source.target.total_rows;
+    let hit_rows = source.target.ids.len();
+    let flagged_in_matches = source.target.annotated_filtered;
     let mut html = String::new();
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
     push_meta(&mut html, "trivium-version", "1");
@@ -30,20 +26,39 @@ pub(super) fn prefix(
     html.push_str("</style>\n</head>\n<body>\n");
     html.push_str(&format!(
         "<h1>Trivium Report {}</h1>\n",
-        html_escape(&meta.name)
+        html_escape(&source.meta.name)
     ));
 
     html.push_str("<section class=\"meta\"><h2>Project</h2><ul>");
-    push_stat_li(&mut html, "Total rows", &meta.total_records.to_string());
-    push_stat_li(&mut html, "Flagged rows", &meta.flagged_records.to_string());
+    push_stat_li(&mut html, "Total rows", &total_rows.to_string());
+    push_stat_li(
+        &mut html,
+        "Flagged rows",
+        &source.target.annotated_total.to_string(),
+    );
     html.push_str("</ul></section>\n");
 
     html.push_str("<section class=\"filter\"><h2>Filter</h2>");
     html.push_str(&format!(
         "<p><strong>Search:</strong> {}</p>\n",
-        html_escape(search.unwrap_or(""))
+        html_escape(spec.search.as_deref().unwrap_or(""))
     ));
-    if let Some(condition) = condition {
+    if let Some(columns) = spec.search_columns.as_ref().filter(|cols| !cols.is_empty()) {
+        html.push_str(&format!(
+            "<p><strong>Search columns:</strong> {}</p>\n",
+            html_escape(&columns.join(", "))
+        ));
+    }
+    if let Some(flags) = spec.flag_filter.as_deref().filter(|flags| *flags != "all") {
+        html.push_str(&format!(
+            "<p><strong>Flags:</strong> {}</p>\n",
+            html_escape(flags)
+        ));
+    }
+    if spec.bookmarked_only == Some(true) {
+        html.push_str("<p>Bookmarked rows only</p>\n");
+    }
+    if let Some(condition) = &spec.condition {
         let json = serde_json::to_string_pretty(condition)
             .unwrap_or_else(|_| "<unserializable condition>".to_string());
         html.push_str(&format!("<pre>{}</pre>\n", html_escape(&json)));
@@ -92,7 +107,9 @@ pub(super) fn rows_header(columns: &[String]) -> String {
     for column in columns {
         html.push_str(&format!("<th>{}</th>", html_escape(column)));
     }
-    html.push_str("<th>flag</th><th>memo</th></tr></thead><tbody>\n");
+    html.push_str(
+        "<th>flag</th><th>memo</th><th>tags</th><th>bookmarked</th></tr></thead><tbody>\n",
+    );
     html
 }
 
@@ -119,7 +136,7 @@ pub(super) fn row(
         .map(|entry| normalize_flag_value(&entry.flag))
         .unwrap_or_default();
     html.push_str(&format!(
-        "<td class=\"flag\">{}</td><td class=\"memo\">{}</td></tr>\n",
+        "<td class=\"flag\">{}</td><td class=\"memo\">{}</td><td>",
         html_escape(&flag),
         html_escape(
             annotation
@@ -127,6 +144,19 @@ pub(super) fn row(
                 .unwrap_or("")
         )
     ));
+    if let Some(entry) = annotation.filter(|entry| !entry.tags.is_empty()) {
+        html.push_str("<ul>");
+        for tag in &entry.tags {
+            html.push_str(&format!("<li>{}</li>", html_escape(tag)));
+        }
+        html.push_str("</ul>");
+    }
+    let bookmark = if annotation.is_some_and(|entry| entry.bookmarked) {
+        "Yes"
+    } else {
+        "No"
+    };
+    html.push_str(&format!("</td><td>{bookmark}</td></tr>\n"));
     Ok(html)
 }
 
