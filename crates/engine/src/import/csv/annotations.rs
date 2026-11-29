@@ -88,38 +88,45 @@ pub(super) struct FlagColumns {
 }
 
 impl FlagColumns {
-    fn find(columns: &[ColumnMeta], name: &str) -> Option<usize> {
-        columns
-            .iter()
-            .find(|column| column.source == name)
-            .map(|column| column.order)
+    fn find(columns: &[ColumnMeta], name: &str) -> Result<Option<usize>, String> {
+        let mut matches = columns.iter().filter(|column| column.source == name);
+        let Some(first) = matches.next() else {
+            return Ok(None);
+        };
+        if let Some(second) = matches.next() {
+            return Err(format!(
+                "Cannot restore annotations: {name:?} appears in CSV columns {} and {}. Choose which header to keep or import without restoring annotations.",
+                first.order + 1, second.order + 1
+            ));
+        }
+        Ok(Some(first.order))
     }
 
-    pub(super) fn from_columns(columns: &[ColumnMeta]) -> Self {
+    pub(super) fn from_columns(columns: &[ColumnMeta]) -> Result<Self, String> {
         if let Some(block) = columns.get(..ANNOTATION_COLUMNS.len()) {
             let headers = block
                 .iter()
                 .map(|column| column.source.as_str())
                 .collect::<Vec<_>>();
             if leading_block(&headers).is_some() {
-                return Self {
+                return Ok(Self {
                     safe: Some(block[0].order),
                     suspicious: Some(block[1].order),
                     critical: Some(block[2].order),
                     memo: Some(block[3].order),
                     tags_json: Some(block[4].order),
                     bookmarked: Some(block[5].order),
-                };
+                });
             }
         }
-        Self {
-            safe: Self::find(columns, "trivium-safe"),
-            suspicious: Self::find(columns, "trivium-suspicious"),
-            critical: Self::find(columns, "trivium-critical"),
-            memo: Self::find(columns, "trivium-memo"),
-            tags_json: Self::find(columns, "trivium-tags-json"),
-            bookmarked: Self::find(columns, "trivium-bookmarked"),
-        }
+        Ok(Self {
+            safe: Self::find(columns, "trivium-safe")?,
+            suspicious: Self::find(columns, "trivium-suspicious")?,
+            critical: Self::find(columns, "trivium-critical")?,
+            memo: Self::find(columns, "trivium-memo")?,
+            tags_json: Self::find(columns, "trivium-tags-json")?,
+            bookmarked: Self::find(columns, "trivium-bookmarked")?,
+        })
     }
 
     pub(super) fn any(self) -> bool {

@@ -83,6 +83,48 @@ fn boolean_spellings_restore_consistently_without_altering_source_cells() {
 }
 
 #[test]
+fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_enabled() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("duplicate.csv");
+    fs::write(&path, "id,trivium-critical,trivium-critical\na,0,1\n").unwrap();
+    for recover in [false, true] {
+        let mut request = payload(&path, true);
+        request.import_options = Some(trivium_engine::import::options::ImportOptions {
+            recover,
+            ..Default::default()
+        });
+        let error = create_project(&store, request).unwrap_err().to_string();
+        assert!(
+            error.contains("trivium-critical") && error.contains("columns 2 and 3"),
+            "{error}"
+        );
+        assert_no_case(&store);
+    }
+    let id = create_project(&store, payload(&path, false))
+        .unwrap()
+        .meta
+        .id;
+    let loaded = load_project(&store, ProjectRequest { project_id: id }).unwrap();
+    let rows = common::rows(&store, id);
+    assert!(rows[0].flag.is_empty());
+    for (column, expected) in loaded.columns_meta.iter().zip(["a", "0", "1"]) {
+        assert_eq!(common::cell_text(&rows[0], &column.id), Some(expected));
+    }
+
+    // A complete leading export block can identify the real flag even when
+    // two ordinary data columns both have its canonical name.
+    fs::write(&path, concat!(
+        "trivium-safe,trivium-suspicious,trivium-critical_2,trivium-memo,trivium-tags-json,trivium-bookmarked,trivium-critical,trivium-critical\n",
+        "0,0,1,recovered,[],0,0,0\n",
+    )).unwrap();
+    let restored = create_project(&store, payload(&path, true)).unwrap();
+    let rows = common::rows(&store, restored.meta.id);
+    assert_eq!(rows[0].flag, "critical");
+    assert_eq!(rows[0].memo.as_deref(), Some("recovered"));
+}
+
+#[test]
 fn unknown_annotation_booleans_fail_atomically_but_ordinary_import_keeps_raw_data() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("invalid.csv");

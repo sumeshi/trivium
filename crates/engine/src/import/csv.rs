@@ -134,8 +134,7 @@ pub struct CsvImporter {
     positions: reader::PhysicalPositions,
     pending: Option<csv::StringRecord>,
     columns: Vec<ColumnMeta>,
-    flag_columns: FlagColumns,
-    restore_annotations: bool,
+    flag_columns: Result<FlagColumns, String>,
     recover: bool,
     report: ImportReport,
     diagnostics: Option<IssueSink>,
@@ -179,7 +178,6 @@ impl CsvImporter {
         let limits = limits.normalized();
         let prepared =
             reader::prepare(path, delimiter, limits, options, job, diagnostics.as_ref())?;
-        let flag_columns = FlagColumns::from_columns(&prepared.columns);
         let column_max_chars = prepared
             .columns
             .iter()
@@ -190,8 +188,7 @@ impl CsvImporter {
             positions: prepared.positions,
             pending: None,
             columns: prepared.columns,
-            flag_columns,
-            restore_annotations: false,
+            flag_columns: Ok(FlagColumns::default()),
             recover: options.recover,
             limits,
             rows_read: 0,
@@ -205,7 +202,11 @@ impl CsvImporter {
     }
 
     pub fn with_annotations(mut self, restore_annotations: bool) -> Self {
-        self.restore_annotations = restore_annotations;
+        self.flag_columns = if restore_annotations {
+            FlagColumns::from_columns(&self.columns)
+        } else {
+            Ok(FlagColumns::default())
+        };
         self
     }
 
@@ -230,7 +231,6 @@ impl CsvImporter {
             pending,
             columns: column_meta,
             flag_columns,
-            restore_annotations,
             recover,
             report,
             diagnostics,
@@ -242,6 +242,11 @@ impl CsvImporter {
             finished,
         } = self;
 
+        // Report ambiguous restore headers even when there are no data rows.
+        let flag_columns = flag_columns
+            .as_ref()
+            .map_err(|message| AppError::Message(message.clone()))?;
+        let flag_columns = flag_columns.any().then_some(*flag_columns);
         let mut cells: Vec<Vec<Option<String>>> = vec![Vec::new(); column_meta.len()];
         let mut originals: Vec<String> = Vec::new();
         let mut row_ids: Vec<i64> = Vec::new();
@@ -306,8 +311,8 @@ impl CsvImporter {
                 }
                 let row_index = *rows_read;
                 let source_line = positions.line(record.position())?;
-                let annotation = if *restore_annotations && flag_columns.any() {
-                    match flag_entry(*flag_columns, &record) {
+                let annotation = if let Some(columns) = flag_columns {
+                    match flag_entry(columns, &record) {
                         Ok(entry) => entry,
                         Err(error) if *recover => {
                             report.source_records += 1;
