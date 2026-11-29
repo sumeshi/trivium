@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::query::QuerySpec;
-use crate::condition::Node;
+use crate::condition::{Node, PreparedNode};
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically};
 use crate::jobs::JobContext;
@@ -339,6 +339,9 @@ fn resolve_columns(
 }
 
 fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
+    if let Some(condition) = &preset.condition {
+        PreparedNode::prepare(condition)?;
+    }
     let unique_columns = |columns: Vec<&str>| {
         let mut seen = HashSet::new();
         columns

@@ -622,6 +622,44 @@ fn absent_filter_snapshot_and_explicit_default_reset_remain_distinct() {
 }
 
 #[test]
+fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
+    let (root, store, source, target, ids) = setup();
+    let destination = root.join("working-preset.json");
+    save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
+    let original = fs::read(&destination).unwrap();
+    let invalid_path = root.join("invalid-preset.json");
+    for (op, value) in [(Op::Regex, "["), (Op::Ge, "not a number or time")] {
+        let rule = Node::Group(Group {
+            kind: GroupKind::Or,
+            children: vec![
+                nested_condition(&ids),
+                Node::Condition(Condition {
+                    column: ids["EventID"].clone(),
+                    op,
+                    values: vec![value.into()],
+                    negated: false,
+                }),
+            ],
+        });
+        let mut payload = save_payload(source, &ids, &destination);
+        payload.condition = Some(rule.clone());
+        payload.allow_overwrite = true;
+        let error = save_preset(&store, payload).unwrap_err().to_string();
+        assert!(error.contains(value), "{error}");
+        assert_eq!(fs::read(&destination).unwrap(), original);
+
+        let mut file: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        file["condition"] = serde_json::to_value(rule).unwrap();
+        fs::write(&invalid_path, file.to_string()).unwrap();
+        let error = load_preset(&store, load_payload(Some(target), &invalid_path))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(value), "{error}");
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
     let (root, store, source, target, ids) = setup();
     let destination = root.join("valid-filters.json");

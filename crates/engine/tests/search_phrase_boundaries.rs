@@ -90,6 +90,10 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         ("\"failed login\" | first:ΟΣ", vec![1, 2, 4, 7]),
         ("\"ΟΣ Α\"", vec![]),
         ("\"α β\"", vec![7]),
+        (r#""failed ""#, vec![1, 2, 3, 4, 5]),
+        (r#"first:"failed ""#, vec![1, 3, 5]),
+        (r#"" login""#, vec![1, 2, 3, 4]),
+        (r#"-second:" login""#, vec![0, 1, 4, 5, 6, 7, 8]),
     ] {
         for converted in [false, true] {
             let spec = QuerySpec {

@@ -27,14 +27,7 @@ pub fn tokenize_search_query(input: &str) -> Vec<SearchToken> {
             '"' => {
                 if in_quotes {
                     if !buf.is_empty() || quoted_negated {
-                        // A quoted space is a literal predicate, not an empty
-                        // query. Keep the existing trim for ordinary phrases.
-                        let text = if buf.trim().is_empty() {
-                            &buf
-                        } else {
-                            buf.trim()
-                        };
-                        raw_parts.push((text.to_string(), true, quoted_negated));
+                        raw_parts.push((std::mem::take(&mut buf), true, quoted_negated));
                     }
                     buf.clear();
                     in_quotes = false;
@@ -77,12 +70,7 @@ pub fn tokenize_search_query(input: &str) -> Vec<SearchToken> {
         }
     }
     if !buf.trim().is_empty() || (in_quotes && (!buf.is_empty() || quoted_negated)) {
-        let text = if in_quotes && buf.trim().is_empty() {
-            &buf
-        } else {
-            buf.trim()
-        };
-        raw_parts.push((text.to_string(), in_quotes, quoted_negated));
+        raw_parts.push((buf, in_quotes, quoted_negated));
     }
 
     // `col:"phrase with space"` arrives as two parts; merge them before scoping.

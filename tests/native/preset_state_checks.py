@@ -89,6 +89,15 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
              lambda text: "Unknown columns: unknown-search-column" in text,
              "unknown search scope is rejected before partially applying a preset")
     assert web.query() == expected_query
+    invalid_path = root / "invalid-rule-preset.json"
+    invalid_path.write_text(json.dumps({**base, "hiddenColumns": [ids["message"]],
+        "condition": {"column": ids["message"], "op": "regex", "values": ["["]}}), encoding="utf-8")
+    _picker(web, invalid_path)
+    web.named("Load preset file", "#analysis-drawer")
+    wait_for(lambda: web.script("return document.querySelector('#analysis-drawer')?.textContent??'';"),
+             lambda text: "Invalid regex" in text, "invalid preset Rules are rejected before changing the view")
+    assert web.query() == expected_query and web.visible_column_count() == 3
+    web.results(1)
     _load_preset(web, base_path)
     web.applied(projectId=project_id, **base["filters"])
     web.results(3)
