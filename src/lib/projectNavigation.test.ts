@@ -35,6 +35,7 @@ mockIPC((command,args)=>{
   if(command==='extract_values') return new Promise(resolve=>extractionJobs.push({request:args.payload,resolve}));
   throw new Error('Unexpected IPC '+command);
 });
+globalThis.__annotations=(await import('./src/lib/annotationVersions.ts')).annotationVersions;
 const App=await compileHeadless('../../../App');
 const app=await mountHeadless(App);
 app.$inject_state({closeReady:true});
@@ -45,6 +46,45 @@ await state.projectController.loadProjects();
 const extract=()=>state.startExtraction({sourceName:'a.csv',request:{projectId:'a',columns:['c1'],scope:'filtered',
   search:'host:ws01',format:{schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'}}});
 `;
+
+test('Recent shows committed flag counts after tab changes without requerying a hidden project list', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const counts={a:0,b:0};
+let lists=0, release, entered;
+const started=new Promise(resolve=>{entered=resolve;});
+const held=new Promise(resolve=>{release=resolve;});
+mockIPC(async(command,args)=>{
+ if(command==='update_flag'){
+  if(args.payload.flag==='critical'){entered();await held;}
+  counts.a=args.payload.flag ? 1 : 0;
+  return {flaggedRecords:counts.a,revision:1,entry:{flag:args.payload.flag,tags:[],memo:null,bookmarked:false}};
+ }
+ if(command==='list_projects'){
+  lists++;
+  return Object.entries(counts).map(([id,count])=>({meta:{...summary(id).meta,flagged_records:count}}));
+ }
+ if(command==='load_project') return detail(args.request.projectId);
+ if(command==='cancel_request_jobs') return 0;
+ throw new Error('Unexpected IPC '+command);
+});
+const recent=()=>get(state.projectState).projects.find(project=>project.meta.id==='a').meta.flagged_records;
+const settle=async()=>{await new Promise(resolve=>setImmediate(resolve));await tick();};
+const saving=state.backend.updateFlag({projectId:'a',rowIndex:0,flag:'critical'});
+await started;
+await state.handleSelectProject('b');
+release();await saving;await settle();
+assert.equal(lists,0,'saving with Recent closed must not discover all cases');
+app.$inject_state({sidebarOpen:true});await settle();
+assert.equal(recent(),1,'the edited case has its committed count when Recent opens');
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(lists,1);
+app.$inject_state({sidebarOpen:false});await tick();
+app.$inject_state({sidebarOpen:true});await settle();
+assert.equal(lists,1,'opening Recent again with unchanged annotations reuses summaries');
+await state.backend.updateFlag({projectId:'a',rowIndex:0,flag:''});await settle();
+assert.equal(recent(),0,'an outstanding edit completing with Recent open must update the count');
+app.$destroy();clearMocks();
+`));
 
 test('recovered project reads do not report a failed save on normal close', () => runSvelteTest(appFixture + String.raw`
 failReads.add('a');

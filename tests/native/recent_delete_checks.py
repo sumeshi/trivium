@@ -63,14 +63,17 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
     case = web.command("create_project", {"path": str(source)})
     owner, name = case["meta"]["id"], case["meta"]["name"]
     annotation = {"flag": "critical", "memo": "Keep until deletion is confirmed.", "tags": ["manual"], "bookmarked": True}
-    web.command("update_flag", {"projectId": owner, "row_index": 0, **annotation})
+    web.command("update_flag", {"projectId": owner, "row_index": 0, **annotation, "flag": ""})
     deleted = False
     try:
         web.close_drawer()
         open_project(web, name)
         web.results(2)
+        web.named("Critical", '.data-row[data-row-index="0"]')
         web.named("Open project menu")
-        wait_for(lambda: _recent(web, name), bool, "saved case appears in Recent")
+        wait_for(lambda: web.script("return arguments[0]?.querySelector('.project-stats span:last-child')?.textContent;",
+                                    _recent(web, name)),
+                 lambda text: text == "1 flagged", "Recent shows the saved flag count without a manual refresh")
         before = web.state()["active"]
         start = web.checkpoint()
         web.named(f"Delete {name}", ".workspace-drawer")

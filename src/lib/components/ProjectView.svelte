@@ -133,7 +133,7 @@
       lastSummaryFlagged = -1;
       lastSummaryHiddenKey = '';
     },
-    summary: () => emitSummary(),
+    summary: (committedFlagged) => emitSummary(committedFlagged),
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
   const { requestPage, ensureRangeLoaded, applyFilters } = queries;
@@ -805,18 +805,18 @@
     }
   });
 
-  const emitSummary = () => {
+  const emitSummary = (committedFlagged: number) => {
     if (destroyed || !initialized) return;
     const hidden = Array.from($hiddenColumns);
     const hiddenKey = hidden.join('|');
-    if (lastSummaryFlagged === $flaggedCount && lastSummaryHiddenKey === hiddenKey) {
+    if (lastSummaryFlagged === committedFlagged && lastSummaryHiddenKey === hiddenKey) {
       return;
     }
-    lastSummaryFlagged = $flaggedCount;
+    lastSummaryFlagged = committedFlagged;
     lastSummaryHiddenKey = hiddenKey;
     dispatch('summary', {
       projectId: projectDetail.project.meta.id,
-      flagged: $flaggedCount,
+      flagged: committedFlagged,
       hiddenColumns: hidden
     });
   };

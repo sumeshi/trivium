@@ -15,7 +15,7 @@ interface QueryOptions {
   isReady: () => boolean;
   restoreViewport: (result: QueryProjectRowsResponse, isCurrent: () => boolean) => Promise<void>;
   scopeChanged: (logicalRow: number) => void;
-  summary: () => void;
+  summary: (committedFlagged: number) => void;
   notify: (message: string) => void;
 }
 
@@ -204,7 +204,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               workspace.registerLoadedPage(Math.floor(response.offset / PAGE_SIZE), response.offset, rows, response.annotation_revision);
               workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
               timing?.mark("published");
-              options.summary();
+              options.summary(response.annotated_total);
               timing?.present(isCurrent);
               return true;
             }, () => request.priority);

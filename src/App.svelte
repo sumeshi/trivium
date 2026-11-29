@@ -5,6 +5,7 @@
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import { open } from '@tauri-apps/plugin-dialog';
+  import { annotationVersions } from './lib/annotationVersions';
   import { createBackend, listenToJobEvents } from './lib/backend';
   import type { Backend } from './lib/backend';
   import Sidebar from './lib/components/app/Sidebar.svelte';
@@ -228,6 +229,19 @@
     }
   };
 
+  let listedAnnotationVersions = $annotationVersions;
+  const refreshRecent = () => projectController.loadProjects(true).catch((error) => {
+    console.error(error);
+    showToast('Failed to load projects.', 'error');
+  });
+
+  // Flag edits and background bulk operations can outlive the originating tab.
+  // Coalesce them into one discovery when the investigator next looks at Recent.
+  $: if (sidebarOpen && closeReady && !closing && listedAnnotationVersions !== $annotationVersions) {
+    listedAnnotationVersions = $annotationVersions;
+    void refreshRecent();
+  }
+
   const handleRefreshRequest = async () => {
     if (editsBlocked() || !canLeaveProject()) return;
     try {
@@ -406,12 +420,7 @@
       on:deleteProject={(e) => requestDeleteProject(e.detail)}
       on:pickCsv={pickCsv}
       on:createProject={createProject}
-      on:loadProjects={() =>
-        projectController.loadProjects(true).catch((error) => {
-          console.error(error);
-          showToast('Failed to load projects.', 'error');
-        })
-      }
+      on:loadProjects={refreshRecent}
       on:close={() => (sidebarOpen = false)}
     />
   {/if}
