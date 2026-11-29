@@ -12,7 +12,10 @@ use trivium_engine::{
     ioc::{prepare_ioc_entries, save_ioc_entries},
     models::IocEntry,
     ops::{
-        iocs::{import_iocs, save_iocs, ImportIocsPayload, SaveIocsPayload},
+        iocs::{
+            export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
+            SaveIocsPayload,
+        },
         projects::{create_project, CreateProjectPayload},
     },
     storage::load_setting_bytes,
@@ -146,6 +149,44 @@ fn assert_rule_limit(error: &str) {
         error.replace(',', "").contains("10000") && error.to_lowercase().contains("rule"),
         "{error}"
     );
+}
+
+#[test]
+fn exported_rules_fit_the_import_limit_after_csv_quoting() {
+    let f = Fixture::new();
+    let existing = f.root.path().join("roundtrip.csv");
+    let new = f.root.path().join("unpublished.csv");
+    let mut rule = query_rule("needle");
+    // Every literal quote takes two encoded bytes inside the quoted tag.
+    let tag_budget =
+        MAX_FILE_BYTES as usize - b"flag,tag,query,column,value\nsafe,\"\",needle,,\n".len();
+    rule.tag = "\"".repeat(tag_budget / 2);
+    if !tag_budget.is_multiple_of(2) {
+        rule.tag.push('x');
+    }
+    let export = |path: &Path, rule: &IocEntry| {
+        export_iocs(
+            &f.store,
+            ExportIocsPayload {
+                project_id: f.id,
+                entries: Some(vec![rule.clone()]),
+                destination: path.to_string_lossy().into(),
+                allow_overwrite: true,
+            },
+        )
+    };
+    export(&existing, &rule).unwrap();
+    let before = source_digest(&existing);
+    assert_eq!(before.0, MAX_FILE_BYTES);
+    assert!(f.import(&existing).unwrap() == std::slice::from_ref(&rule));
+    rule.tag.push('x');
+    for path in [&existing, &new] {
+        let error = export(path, &rule)
+            .expect_err("output beyond the importable size must not be published");
+        assert!(error.to_string().contains("4 MiB"), "{error}");
+    }
+    assert_eq!(source_digest(&existing), before);
+    assert!(!new.exists());
 }
 
 #[test]

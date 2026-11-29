@@ -4,11 +4,13 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use csv::{ReaderBuilder, WriterBuilder};
 
+use crate::export::limited::write_limited;
 use crate::flags::normalize_flag_value;
 use crate::models::{ColumnMeta, IocCellMatch, IocEntry};
 
 pub const MAX_IOC_CELL_VALUE_BYTES: usize = 64 * 1024;
 const MAX_IOC_CSV_BYTES: u64 = 4 * 1024 * 1024;
+const IOC_SIZE_MESSAGE: &str = "IOC CSV must be 4 MiB or smaller.";
 const MAX_IOC_RULES: usize = 10_000;
 const IOC_CSV_HEADERS: [&str; 5] = ["flag", "tag", "query", "column", "value"];
 
@@ -108,7 +110,7 @@ pub fn read_ioc_csv(path: &Path) -> Result<Vec<IocEntry>> {
 
 fn check_ioc_csv_size(bytes: u64) -> Result<()> {
     if bytes > MAX_IOC_CSV_BYTES {
-        bail!("IOC CSV must be 4 MiB or smaller.");
+        bail!(IOC_SIZE_MESSAGE);
     }
     Ok(())
 }
@@ -166,24 +168,31 @@ fn physical_record_line(source: &mut (impl Read + Seek), offset: u64) -> io::Res
     Ok(line)
 }
 
-pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], writer: impl Write) -> Result<()> {
-    let mut writer = WriterBuilder::new().has_headers(true).from_writer(writer);
-    writer
-        .write_record(IOC_CSV_HEADERS)
-        .context("failed to write IOC CSV header")?;
-    for entry in entries {
-        let record = [
-            entry.flag.as_str(),
-            entry.tag.as_str(),
-            entry.query.as_str(),
-            entry.cell.as_ref().map_or("", |cell| cell.column.as_str()),
-            entry.cell.as_ref().map_or("", |cell| cell.value.as_str()),
-        ];
-        writer
-            .write_record(record)
-            .context("failed to write IOC CSV row")?;
-    }
-    writer.flush().context("failed to flush IOC CSV writer")
+pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Write) -> Result<()> {
+    write_limited(
+        &mut writer,
+        MAX_IOC_CSV_BYTES as usize,
+        IOC_SIZE_MESSAGE,
+        |output| {
+            let mut writer = WriterBuilder::new().has_headers(true).from_writer(output);
+            writer
+                .write_record(IOC_CSV_HEADERS)
+                .context("failed to write IOC CSV header")?;
+            for entry in entries {
+                let record = [
+                    entry.flag.as_str(),
+                    entry.tag.as_str(),
+                    entry.query.as_str(),
+                    entry.cell.as_ref().map_or("", |cell| cell.column.as_str()),
+                    entry.cell.as_ref().map_or("", |cell| cell.value.as_str()),
+                ];
+                writer
+                    .write_record(record)
+                    .context("failed to write IOC CSV row")?;
+            }
+            writer.flush().context("failed to flush IOC CSV writer")
+        },
+    )
 }
 
 fn validate_ioc_flag(value: &str, location: &str) -> Result<String> {
