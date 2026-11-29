@@ -76,22 +76,16 @@
     const current = () => owned() && generation === ticket && !(target === "filtered" && (get(workspace.appliedResultLoading) || !get(workspace.queryCountKnown)));
     busy = true; error = ""; count = null;
     try {
-      if (operation === "undo") {
-        const result = await api.bulkUndo({ projectId: owner });
-        if (!owned()) return;
-        count = result.updated; resultKind = "restored";
-        dispatch("refresh");
-      } else {
-        const result = await api.bulkApply(captureArgs(),
-          // A requested mutation survives closing its panel. While mounted,
-          // changed form/query inputs cancel the pre-commit preview instead.
-          () => generation === ticket && (!alive || current()),
-        );
-        if (!result) { if (owned()) error = "Target changed. Apply again."; return; }
-        if (!owned()) return;
-        count = result.updated; resultKind = "applied";
-        dispatch("refresh");
-      }
+      // Closing the panel preserves an accepted Apply. Changing its form or
+      // query while mounted cancels a pending preview.
+      const result = operation === "undo"
+        ? await api.bulkUndo({ projectId: owner })
+        : await api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current()));
+      if (!owned()) return;
+      if (!result) { error = "Target changed. Apply again."; return; }
+      count = result.updated;
+      resultKind = operation === "undo" ? "restored" : "applied";
+      if (count > 0) dispatch("refresh");
     } catch (err) {
       if (owned()) {
         error = errorMessage(err);

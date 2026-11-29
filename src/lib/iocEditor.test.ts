@@ -202,3 +202,13 @@ test('Apply and Undo use explicit case-wide operations and leave the rule draft 
   assert.deepEqual(f.saved, []);
   f.editor.dispose();
 });
+
+test('IOC actions report zero changed rows without refreshing the table', async () => {
+  const f = fixture({ bulkApply: async () => ({ updated: 0 }), bulkUndo: async () => ({ updated: 0 }) });
+  assert.equal(await f.editor.apply(get(f.editor.state).entries[0].id!), true);
+  assert.equal(get(f.editor.state).notice, '0 rows annotated.');
+  assert.equal(await f.editor.undo(), true);
+  assert.equal(get(f.editor.state).notice, '0 rows restored.');
+  assert.equal(f.changed, 0);
+  f.editor.dispose();
+});

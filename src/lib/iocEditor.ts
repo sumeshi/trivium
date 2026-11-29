@@ -147,14 +147,17 @@ export function createIocEditor(options: EditorOptions) {
         const result = await api.bulkApply(args, () => true);
         if (result && current()) {
           notice(`${result.updated.toLocaleString()} rows annotated.`);
-          options.annotationsChanged();
+          if (result.updated > 0) options.annotationsChanged();
         }
       });
     },
     undo(): Promise<boolean> {
       return run(async (api, projectId, current) => {
         const result = await api.bulkUndo({ projectId });
-        if (current()) { notice(`${result.updated.toLocaleString()} rows restored.`); options.annotationsChanged(); }
+        if (current()) {
+          notice(`${result.updated.toLocaleString()} rows restored.`);
+          if (result.updated > 0) options.annotationsChanged();
+        }
       });
     },
     dispose() {

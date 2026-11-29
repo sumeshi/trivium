@@ -136,6 +136,46 @@ test("a zero-row Apply does not replace the last useful undo operation", async (
   assert.equal(writes, 0);
 });
 
+test("bulk results refresh the table and analyses only when annotations changed", () => runSvelteTest(String.raw`
+import { get } from 'svelte/store';
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { createBackend } from './src/lib/backend.ts';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+import { annotationVersions, bulkAnnotationVersions } from './src/lib/annotationVersions.ts';
+globalThis.window = {};
+let updated = 0;
+mockIPC(command => {
+  if (command === 'bulk_preview') return { count: 1, previewToken: 'checked' };
+  assert.ok(command === 'bulk_update' || command === 'bulk_undo');
+  return { updated };
+});
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+workspace.currentProjectId.set('case');
+workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
+workspace.queryCountKnown.set(true);
+workspace.totalFilteredRows.set(1);
+workspace.backend.set(createBackend());
+const Panel = await compileHeadless('BulkControls');
+const panel = await mountHeadless(Panel);
+let refreshes = 0, expected = 0;
+panel.$on('refresh', () => refreshes++);
+panel.$capture_state().chooseFlag('critical');
+await tick();
+for (const operation of ['apply', 'undo']) {
+  for (updated of [0, 1]) {
+    await panel.$capture_state().run(operation);
+    await tick();
+    expected += updated;
+    assert.equal(panel.$capture_state().count, updated);
+    assert.equal(refreshes, expected, operation + ' table refresh');
+    assert.equal(get(annotationVersions).case ?? 0, expected, operation + ' analyses');
+    assert.equal(get(bulkAnnotationVersions).case ?? 0, expected, operation + ' cached rows');
+  }
+}
+panel.$destroy(); workspace.dispose(); clearMocks();
+`));
+
 test("an expired operation does not start either preview or apply", async () => {
   let calls = 0;
   const result = await applyBulkAnnotation({

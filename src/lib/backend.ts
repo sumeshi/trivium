@@ -612,7 +612,7 @@ class NativeBackend implements Backend {
         ...annotationFields(args),
       },
     }, args);
-    markBulkAnnotationsChanged(args.projectId);
+    if (result.updated > 0) markBulkAnnotationsChanged(args.projectId);
     return result;
   }
 
@@ -624,7 +624,7 @@ class NativeBackend implements Backend {
           projectId: snapshot.projectId,
         },
       }, snapshot);
-      markBulkAnnotationsChanged(snapshot.projectId);
+      if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId);
       return result;
     });
   }
