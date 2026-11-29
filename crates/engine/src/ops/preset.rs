@@ -5,7 +5,7 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::query::QuerySpec;
+use super::query::{resolve_search_column, QuerySpec};
 use crate::condition::{Node, PreparedNode};
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically};
@@ -199,36 +199,15 @@ fn resolve_columns(
     preset: &mut PresetFile,
     target: &[ColumnMeta],
 ) -> Result<Vec<String>, AppError> {
+    let same_sources = preset
+        .columns
+        .iter()
+        .map(|column| &column.source)
+        .eq(target.iter().map(|column| &column.source));
     if let Some(filters) = &preset.filters {
-        for token in tokenize_search_query(&filters.search) {
-            let column = match token {
-                SearchToken::Term {
-                    col: Some(column), ..
-                }
-                | SearchToken::QuotedTerm {
-                    col: Some(column), ..
-                } => column,
-                _ => continue,
-            };
-            if column.is_empty() || is_tag_scope(&column) {
-                continue;
-            }
-            let changed_source = preset
-                .columns
-                .iter()
-                .find(|known| known.id.eq_ignore_ascii_case(&column))
-                .is_some_and(|source| {
-                    target.iter().any(|known| {
-                        known.id.eq_ignore_ascii_case(&column) && known.source != source.source
-                    })
-                });
-            if changed_source {
-                return Err(AppError::Message(format!(
-                    "Preset search column {column} refers to a different source. Use source column names."
-                )));
-            }
-        }
-        validate_qualified_search(&filters.search, target)?;
+        let original =
+            (!same_sources && !preset.columns.is_empty()).then_some(preset.columns.as_slice());
+        validate_qualified_search(&filters.search, target, original)?;
     }
     let mut references = preset
         .condition
@@ -252,11 +231,6 @@ fn resolve_columns(
             .flat_map(|widths| widths.keys())
             .cloned(),
     );
-    let same_sources = preset
-        .columns
-        .iter()
-        .map(|column| &column.source)
-        .eq(target.iter().map(|column| &column.source));
     let mut ids = HashSet::new();
     if preset
         .columns
@@ -361,7 +335,7 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
         }
         .validate_filter()?;
         if !preset.columns.is_empty() {
-            validate_qualified_search(&filters.search, &preset.columns)?;
+            validate_qualified_search(&filters.search, &preset.columns, None)?;
         }
     }
     if let Some(order) = &preset.column_order {
@@ -381,16 +355,14 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Use the query's label resolver and tokenizer; never reinterpret its values.
-/// The resolver leaves unknown scopes unchanged until normal query preparation,
-/// so check those before a preset can replace the current investigation view.
-fn validate_qualified_search(search: &str, columns: &[ColumnMeta]) -> Result<(), AppError> {
-    let mut spec = QuerySpec {
-        search: Some(search.to_string()),
-        ..QuerySpec::default()
-    };
-    spec.resolve_search_labels(columns)?;
-    for token in tokenize_search_query(spec.search.as_deref().unwrap_or_default()) {
+/// Reuse the query's binding rules without changing the user's search text.
+fn validate_qualified_search(
+    search: &str,
+    columns: &[ColumnMeta],
+    original: Option<&[ColumnMeta]>,
+) -> Result<(), AppError> {
+    let mut checked = HashSet::new();
+    for token in tokenize_search_query(search) {
         let column = match token {
             SearchToken::Term {
                 col: Some(column), ..
@@ -400,14 +372,33 @@ fn validate_qualified_search(search: &str, columns: &[ColumnMeta]) -> Result<(),
             } => column,
             _ => continue,
         };
-        if !column.is_empty()
-            && !is_tag_scope(&column)
-            && !columns
-                .iter()
-                .any(|known| known.id.eq_ignore_ascii_case(&column))
-        {
+        if column.is_empty() || is_tag_scope(&column) || !checked.insert(column.clone()) {
+            continue;
+        }
+        let actual = resolve_search_column(&column, columns)?
+            .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
+        let Some(original) = original else { continue };
+        let saved = resolve_search_column(&column, original)?
+            .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
+        // A name can become a positional ID when the destination has more columns,
+        // or vice versa. Named searches on both sides retain normal label matching.
+        if !actual.id.eq_ignore_ascii_case(&column) && !saved.id.eq_ignore_ascii_case(&column) {
+            continue;
+        }
+        if actual.source != saved.source {
             return Err(AppError::Message(format!(
-                "Unknown preset search column: {column}"
+                "Preset search column {column} refers to a different source. Use source column names."
+            )));
+        }
+        if [original, columns].iter().any(|schema| {
+            schema
+                .iter()
+                .filter(|field| field.source == saved.source)
+                .nth(1)
+                .is_some()
+        }) {
+            return Err(AppError::Message(format!(
+                "Preset search column {column} is ambiguous after the source columns changed."
             )));
         }
     }

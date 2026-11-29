@@ -899,3 +899,78 @@ fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering
     assert!(String::from(error).contains("refers to a different source"));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
+    let (root, store, _, _, _) = setup();
+    for (name, first_csv, next_csv, search) in [
+        (
+            "id-like",
+            "c000003,other\nneedle,0\nabsent,0\n",
+            "c000003,other,unrelated\nneedle,0,absent\nabsent,0,needle\n",
+            "c000003:\"needle\"",
+        ),
+        (
+            "duplicate",
+            "host,host,x\nabsent,needle,0\nneedle,absent,0\n",
+            "x,host,host\n0,absent,needle\n0,needle,absent\n",
+            "c000002:needle",
+        ),
+    ] {
+        let case = |filename: &str, data: &str| {
+            let path = root.join(format!("{name}-{filename}.csv"));
+            fs::write(&path, data).unwrap();
+            create_project(&store, &path)
+        };
+        let first = case("first", first_csv);
+        let next = case("next", next_csv);
+        let result_row = |project_id| {
+            let page = ops::rows::query_project_rows(
+                &store,
+                ops::rows::QueryRowsPayload {
+                    project_id,
+                    spec: ops::rows::QuerySpec {
+                        search: Some(search.into()),
+                        ..Default::default()
+                    },
+                    offset: None,
+                    limit: Some(10),
+                },
+            )
+            .unwrap();
+            assert_eq!(page.total_filtered_rows, 1);
+            page.rows[0].row_index
+        };
+        assert_eq!((result_row(first), result_row(next)), (0, 1));
+        let path = root.join(format!("{name}.json"));
+        save_preset(
+            &store,
+            SavePresetPayload {
+                project_id: first,
+                name: None,
+                condition: None,
+                hidden_columns: vec![],
+                sort_key: None,
+                sort_direction: None,
+                column_order: None,
+                column_widths: None,
+                destination: path.to_string_lossy().into(),
+                allow_overwrite: false,
+                filters: Some(PresetFilters {
+                    search: search.into(),
+                    search_columns: vec![],
+                    flag_filter: "all".into(),
+                    bookmarked_only: false,
+                }),
+            },
+        )
+        .unwrap();
+        assert!(load_preset(&store, load_payload(Some(first), &path)).is_ok());
+        let error = load_preset(&store, load_payload(Some(next), &path)).unwrap_err();
+        assert!(
+            error.to_string().contains("Preset search column"),
+            "{error}"
+        );
+    }
+    let _ = fs::remove_dir_all(root);
+}

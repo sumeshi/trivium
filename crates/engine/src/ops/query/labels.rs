@@ -16,7 +16,10 @@ impl QuerySpec {
     }
 }
 
-fn resolve_label<'a>(name: &str, columns: &'a [ColumnMeta]) -> Result<Option<&'a str>, AppError> {
+pub(crate) fn resolve_search_column<'a>(
+    name: &str,
+    columns: &'a [ColumnMeta],
+) -> Result<Option<&'a ColumnMeta>, AppError> {
     if crate::search::is_tag_scope(name) {
         return Ok(None);
     }
@@ -30,7 +33,7 @@ fn resolve_label<'a>(name: &str, columns: &'a [ColumnMeta]) -> Result<Option<&'a
         .iter()
         .find(|column| column.id.eq_ignore_ascii_case(name))
     {
-        return Ok(Some(&column.id));
+        return Ok(Some(column));
     }
     let folded = name.to_lowercase();
     let mut matches = columns.iter().filter(|column| {
@@ -45,7 +48,7 @@ fn resolve_label<'a>(name: &str, columns: &'a [ColumnMeta]) -> Result<Option<&'a
             first.id, other.id
         )));
     }
-    Ok(Some(&first.id))
+    Ok(Some(first))
 }
 
 /// Replace only a field prefix at the beginning of an unquoted operand.
@@ -73,9 +76,9 @@ fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppErro
             for (relative, next) in input[start..].char_indices() {
                 if next == ':' {
                     let end = start + relative;
-                    if let Some(id) = resolve_label(&input[start..end], columns)? {
+                    if let Some(column) = resolve_search_column(&input[start..end], columns)? {
                         output.push_str(&input[copied..start]);
-                        output.push_str(id);
+                        output.push_str(&column.id);
                         copied = end;
                     }
                     break;

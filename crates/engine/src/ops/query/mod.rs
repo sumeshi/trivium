@@ -10,6 +10,7 @@ mod sort;
 mod stream;
 mod target;
 
+pub(super) use labels::resolve_search_column;
 pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
