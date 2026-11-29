@@ -304,19 +304,12 @@ export function createConditionState(scope: {
     });
   }
 
-  /** Reset only the timeline's own intact period, even after restoring the editor tree. */
-  function clearRangeFilter(column: string, source = "timeline"): void {
-    const shouldClear = (node: EditorNode) => {
-      if (node.type !== "group") return false;
-      if (node.period) return ownedPeriod(node, source);
-      // Views and portable presets without ownership can only identify a period by its bounds.
-      return source === "timeline" && periodBounds(node, column) !== null;
-    };
+  /** Portable presets store predicates only. Leave them and manually authored ranges intact. */
+  function clearTimelineRange(): void {
     conditionTree.update(root => {
       if (root.kind !== "and") return root;
-      // A preset can restore the range itself as the root. Search chips remain in effect.
-      if (shouldClear(root)) return { ...root, period: undefined, children: [] };
-      const children = root.children.filter(node => !shouldClear(node) || node.type === "group" && node.snippets?.length);
+      if (ownedPeriod(root, "timeline")) return { ...root, period: undefined, children: [] };
+      const children = root.children.filter(node => !ownedPeriod(node, "timeline") || node.type === "group" && node.snippets?.length);
       return children.length === root.children.length ? root : { ...root, children };
     });
   }
@@ -483,12 +476,16 @@ export function createConditionState(scope: {
 
   return { conditionTree, groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
-    snapshotGroupFilter, restoreGroupFilter, filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition, filterByRange, clearRangeFilter, addCondition, addGroup,
+    snapshotGroupFilter, restoreGroupFilter, filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition, filterByRange, clearTimelineRange, addCondition, addGroup,
     addFormatCondition, setConditionFormat, patchFormatCondition, patternSnippets, addPatternSnippet, removePatternSnippet,
     removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };
 }
 
-const COMPARE_OP_SET = new Set<CompareOp>(COMPARE_OPS.map((option) => option.value));
+const COMPARE_OP_SET = new Set<string>(COMPARE_OPS.map(option => option.value));
+
+export function isCompareOp(value: unknown): value is CompareOp {
+  return typeof value === "string" && COMPARE_OP_SET.has(value);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -499,19 +496,18 @@ function conditionFromNode(value: unknown): EditorCondition | null {
     return null;
   }
   const op = value.op;
-  if (typeof op !== "string" || !COMPARE_OP_SET.has(op as CompareOp)) {
+  if (!isCompareOp(op)) {
     return null;
   }
   const values = Array.isArray(value.values)
     ? value.values.filter((item): item is string => typeof item === "string")
     : [];
-  const typedOp = op as CompareOp;
-  const exact = typedOp === "in" && values.length === 1;
+  const exact = op === "in" && values.length === 1;
   return {
     type: "condition",
     id: crypto.randomUUID(),
     column: typeof value.column === "string" ? value.column : "",
-    op: typedOp,
+    op,
     value: values.length > 1 ? values.join(",") : values[0] ?? "",
     exact,
     sourceValues: values,

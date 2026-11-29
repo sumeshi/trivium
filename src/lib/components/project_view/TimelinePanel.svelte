@@ -18,7 +18,7 @@
   import type { AppliedFilters } from "./state";
   import { useWorkspace } from "../../workspaceContext";
   const {
-    appliedFilters, backend, columnLabels, projectDetail, filterByRange, clearRangeFilter, createReadScope,
+    appliedFilters, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
   } = useWorkspace();
 
   const reads = createReadScope();
@@ -87,7 +87,7 @@
 
   const showAll = () => {
     fullPeriod = true;
-    clearRangeFilter(column);
+    clearTimelineRange();
     zoomRange = null;
     autoFocus = false;
   };

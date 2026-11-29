@@ -1,23 +1,9 @@
 import type { ViewState } from "./types";
-import type { EditorGroup } from "./stores/condition";
+import { isCompareOp, type EditorGroup } from "./stores/condition.ts";
 import type { SavedView } from "./viewState";
 import { isFlagFilterValue } from "./flagFilters.ts";
 import type { ColumnDisplayFormat } from "./dateDisplay";
 import { isFormatDefinition } from "./formats.ts";
-
-const COMPARE_OPS = new Set([
-  "eq",
-  "ne",
-  "gt",
-  "lt",
-  "ge",
-  "le",
-  "contains",
-  "startsWith",
-  "endsWith",
-  "regex",
-  "in",
-]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -31,8 +17,7 @@ function isNode(value: unknown): boolean {
     return (
       typeof value.id === "string" &&
       typeof value.column === "string" &&
-      typeof value.op === "string" &&
-      COMPARE_OPS.has(value.op) &&
+      isCompareOp(value.op) &&
       typeof value.value === "string" &&
       typeof value.negated === "boolean" &&
       (value.exact === undefined || typeof value.exact === "boolean") &&
@@ -137,18 +122,6 @@ export function savedViewFromUnknown(
     ...(isRecord(value.columnFormats) ? { columnFormats: columnFormats(value.columnFormats, known) } : {}),
     logicalRow: value.logicalRow,
   };
-}
-
-/**
- * Converts the engine DTO to the component view model. Returns null when the
- * stored condition cannot be read; the caller should report that instead of
- * silently replacing it with an empty filter.
- */
-export function viewStateToSavedView(
-  state: ViewState,
-  columns: readonly string[]
-): SavedView | null {
-  return savedViewFromUnknown(state, columns);
 }
 
 /**

@@ -4,7 +4,6 @@ import { get } from "svelte/store";
 
 import {
   savedViewFromUnknown,
-  viewStateToSavedView,
   viewStateWarnings,
 } from "./viewStateMapping.ts";
 import type { EditorGroup } from "./stores/condition.ts";
@@ -49,19 +48,19 @@ function stored(overrides: Partial<ViewState> = {}): ViewState {
 
 test("current view DTO restores search, search columns, flag filter, widths and row", () => {
   const state = stored();
-  const restored = viewStateToSavedView(state, columns);
+  const restored = savedViewFromUnknown(state, columns);
 
   assert.deepEqual({ version: 1, ...restored }, state);
 });
 
 test('note width restores separately from source column widths', () => {
   const wire = stored({ noteColumnWidth: 154 });
-  assert.deepEqual({ version: 1, ...viewStateToSavedView(wire, columns) }, wire);
+  assert.deepEqual({ version: 1, ...savedViewFromUnknown(wire, columns) }, wire);
   assert.deepEqual(wire.columnWidths, { c000001: 176.5, c000002: 320 });
   for (const invalid of [null, -10, 0, '154', Infinity]) {
     assert.equal(savedViewFromUnknown({ ...wire, noteColumnWidth: invalid }, columns), null);
   }
-  assert.equal(viewStateToSavedView(stored(), columns)?.noteColumnWidth, undefined);
+  assert.equal(savedViewFromUnknown(stored(), columns)?.noteColumnWidth, undefined);
 });
 
 test("preset literal arrays survive engine view JSON and saved-view restoration", () => {
@@ -69,7 +68,7 @@ test("preset literal arrays survive engine view JSON and saved-view restoration"
     const literal = { column: columns[0], op: "in" as const, values, negated: true };
     const tree = presetCondition(literal)!;
     const wire = JSON.parse(JSON.stringify(stored({ condition: tree as unknown as Record<string, unknown> })));
-    const restored = viewStateToSavedView(wire, columns);
+    const restored = savedViewFromUnknown(wire, columns);
     assert.ok(restored);
     const state = createConditionState();
     state.conditionTree.set(restored.condition);
@@ -86,14 +85,14 @@ test("malformed saved literal arrays are rejected without silently changing the 
 
 test('display order and ISO settings restore without changing query scope', () => {
   const state = stored({ columnOrder: ['c000003', 'c000001', 'c000002'], columnFormats: { c000002: 'iso' } });
-  assert.deepEqual({ version: 1, ...viewStateToSavedView(state, columns) }, state);
+  assert.deepEqual({ version: 1, ...savedViewFromUnknown(state, columns) }, state);
   assert.deepEqual(state.searchColumns, ['c000002']);
   assert.equal(state.sortKey, 'c000001');
   const stale = { ...state, columnOrder: ['gone', 'c000002', 'c000002'], columnFormats: { gone: 'iso', c000002: 'iso' } };
-  assert.deepEqual(viewStateToSavedView(stale, columns)?.columnOrder, ['c000002']);
-  assert.deepEqual(viewStateToSavedView(stale, columns)?.columnFormats, { c000002: 'iso' });
+  assert.deepEqual(savedViewFromUnknown(stale, columns)?.columnOrder, ['c000002']);
+  assert.deepEqual(savedViewFromUnknown(stale, columns)?.columnFormats, { c000002: 'iso' });
   assert.deepEqual(viewStateWarnings(stale, columns), ['column order', 'column formats']);
-  assert.equal(viewStateToSavedView({ ...state, columnFormats: { c000001: 'future' } }, columns), null);
+  assert.equal(savedViewFromUnknown({ ...state, columnFormats: { c000001: 'future' } }, columns), null);
 });
 
 test("unknown saved fields are reported instead of silently reset", () => {
@@ -131,7 +130,7 @@ test("only the current complete persisted schema is accepted", () => {
 });
 
 test("unknown column references are excluded and reported without changing valid current fields", () => {
-  const restored = viewStateToSavedView(
+  const restored = savedViewFromUnknown(
     {
       ...stored(),
       searchColumns: ["c000002", "removed-column"],
@@ -160,7 +159,7 @@ test("an unreadable condition tree is reported instead of silently emptied", () 
 });
 
 test("an unsupported flag filter is rejected without widening the saved result", () => {
-  const restored = viewStateToSavedView(
+  const restored = savedViewFromUnknown(
     {
       ...stored(),
       flagFilter: "removed-value" as never,
@@ -173,10 +172,10 @@ test("an unsupported flag filter is rejected without widening the saved result",
 test("canonical composite flags restore from the current DTO", () => {
   for (const flagFilter of ["safe|critical|none", "safe|suspicious|critical|none", "none", "all"] as const) {
     const state = stored({ flagFilter });
-    assert.equal(viewStateToSavedView(state, columns)?.flagFilter, flagFilter);
+    assert.equal(savedViewFromUnknown(state, columns)?.flagFilter, flagFilter);
     assert.deepEqual(viewStateWarnings(state, columns), []);
   }
   const malformed = { ...stored(), flagFilter: "safe|future" as const };
-  assert.equal(viewStateToSavedView(malformed, columns), null);
+  assert.equal(savedViewFromUnknown(malformed, columns), null);
   assert.deepEqual(viewStateWarnings(malformed, columns), ["flag filter"]);
 });

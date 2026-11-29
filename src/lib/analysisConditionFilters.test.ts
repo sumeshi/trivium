@@ -99,12 +99,12 @@ test("showing the full timeline period removes its range without losing earlier 
     state.conditionTree.set(presetCondition(manual)!);
     state.filterByRange("Timestamp", "2026-11-14T00:00:00.000000001Z", "2026-11-15T00:00:00.000000009Z");
     state.filterByValue("User", "alice");
-    state.clearRangeFilter("Timestamp");
+    state.clearTimelineRange();
     const expected: { kind: "and"; children: ConditionNode[] } = {
       kind: "and", children: [...(kind === "and" ? manual.children : [manual]), match("User", "alice")],
     };
     assert.deepEqual(get(state.conditionPayload), expected);
-    state.clearRangeFilter("Timestamp");
+    state.clearTimelineRange();
     assert.deepEqual(get(state.conditionPayload), expected, "clearing an already full period is harmless");
     state.filterByRange("Timestamp", "later-start", "later-end");
     assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [...expected.children,
@@ -119,11 +119,26 @@ test("full timeline periods recover intact ranges from reopened views and preser
   state.filterByRange("Timestamp", "a", "b");
   state.filterByRange("OtherTime", "c", "d", "time-analysis");
   state.conditionTree.set(structuredClone(get(state.conditionTree)));
-  state.clearRangeFilter("Timestamp");
+  state.clearTimelineRange();
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [manual, range("OtherTime", "c", "d")] });
-  state.conditionTree.set(presetCondition(range("Timestamp", "a", "b"))!);
-  state.clearRangeFilter("Timestamp");
-  assert.equal(get(state.conditionPayload), null, "a restored range may itself be the root");
+});
+
+test("Show all keeps a manual or portable preset range even when it has the same predicates as a timeline range", () => {
+  const state = createConditionState();
+  const bounds = range("Timestamp", "2026-01-01", "2026-01-31");
+  for (const [op, value] of [["regex", "\\S"], ["ge", "2026-01-01"], ["le", "2026-01-31"]] as const) {
+    state.addCondition("root", "Timestamp");
+    state.patchCondition(get(state.conditionTree).children.at(-1)!.id, { op, value });
+  }
+  assert.deepEqual(get(state.conditionPayload), bounds);
+  state.clearTimelineRange();
+  assert.deepEqual(get(state.conditionPayload), bounds, "manual Rules survive Show all");
+
+  const saved = { kind: "and" as const, children: [host, bounds] };
+  state.conditionTree.set(presetCondition(saved)!);
+  state.filterByRange("Timestamp", "2026-01-10", "2026-01-11");
+  state.clearTimelineRange();
+  assert.deepEqual(get(state.conditionPayload), saved, "only the range added after loading the preset is removed");
 });
 
 test("Show all clears an intact period after its Rules rows are reordered and saved", () => {
@@ -135,7 +150,7 @@ test("Show all clears an intact period after its Rules rows are reordered and sa
     const period = rangeGroup(state, 1);
     state.moveNode(period.children[1].id, -1);
     if (restore) state.conditionTree.set(structuredClone(get(state.conditionTree)));
-    state.clearRangeFilter("Timestamp");
+    state.clearTimelineRange();
     assert.deepEqual(get(state.conditionPayload), manual, "moving a bound above its guard must not make the period impossible to reset");
   }
 });
@@ -154,12 +169,12 @@ test("full timeline periods preserve a separately owned time-analysis range even
   const state = createConditionState();
   state.filterByRange("Timestamp", "timeline-start", "timeline-end");
   state.filterByRange("Timestamp", "analysis-start", "analysis-end", "time-analysis");
-  state.clearRangeFilter("Timestamp");
+  state.clearTimelineRange();
   assert.deepEqual(get(state.conditionPayload), range("Timestamp", "analysis-start", "analysis-end"));
   state.filterByRange("Timestamp", "analysis-later", "analysis-last", "time-analysis");
   assert.deepEqual(get(state.conditionPayload), range("Timestamp", "analysis-later", "analysis-last"), "the other control retains ownership");
   state.filterByRange("OldTimelineColumn", "old-start", "old-end");
-  state.clearRangeFilter("Timestamp");
+  state.clearTimelineRange();
   assert.deepEqual(get(state.conditionPayload), range("Timestamp", "analysis-later", "analysis-last"), "changing columns still clears this timeline's old range");
 });
 
@@ -173,7 +188,7 @@ test("saved periods retain their source when both analysis controls filter the s
   assert.ok(saved);
   const restored = createConditionState();
   restored.conditionTree.set(saved.condition);
-  restored.clearRangeFilter("Timestamp");
+  restored.clearTimelineRange();
   assert.deepEqual(get(restored.conditionPayload), range("Timestamp", "2026-01-01", "2026-01-03"));
 });
 
@@ -184,25 +199,26 @@ test("Show all preserves the user's edited timeline interval before and after re
   const edited = structuredClone(get(state.conditionTree));
   for (const target of [state, createConditionState()]) {
     if (target !== state) target.conditionTree.set(structuredClone(edited));
-    target.clearRangeFilter("Timestamp");
+    target.clearTimelineRange();
     assert.deepEqual(get(target.conditionPayload), range("Timestamp", "2026-01-20", "2026-01-31"));
   }
 });
 
 test("Show all retains search chips on a restored root or nested period", () => {
   const state = createConditionState();
-  const period = presetCondition(range("Timestamp", "2026-01-01", "2026-01-31"))!;
+  state.filterByRange("Timestamp", "2026-01-01", "2026-01-31");
+  const period = { ...rangeGroup(state), id: "root" };
   const format = { schemaVersion: 1 as const, id: "error", name: "Error", pattern: "error" };
   state.conditionTree.set(period);
   state.addPatternSnippet(format);
   const withChips = structuredClone(get(state.conditionTree));
-  state.clearRangeFilter("Timestamp");
+  state.clearTimelineRange();
   assert.equal(get(state.conditionTree).children.length, 0);
   assert.deepEqual(get(state.conditionTree).snippets, withChips.snippets);
   const root = presetCondition(host)!;
   state.conditionTree.set({ ...root, children: [...root.children, { ...withChips, id: "nested" }] });
   const before = get(state.conditionTree);
-  state.clearRangeFilter("Timestamp");
+  state.clearTimelineRange();
   assert.deepEqual(get(state.conditionTree), before);
 });
 
@@ -218,7 +234,7 @@ test("full timeline periods do not prune manual OR expressions or partial edited
   for (const example of examples) {
     const state = createConditionState();
     state.conditionTree.set(presetCondition(example)!);
-    state.clearRangeFilter("Timestamp");
+    state.clearTimelineRange();
     assert.deepEqual(get(state.conditionPayload), example);
   }
 });

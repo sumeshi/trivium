@@ -6,7 +6,7 @@ import type { WorkspaceSession } from "./workspaceSession";
 import type { SavedView } from "./viewState";
 import { cloneTree } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./workspaceSession.ts";
-import { viewStateToSavedView, viewStateWarnings } from "./viewStateMapping.ts";
+import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
 
 interface ViewOptions {
   backend: Backend;
@@ -141,7 +141,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       return null;
     }
     if (state) {
-      saved = viewStateToSavedView(state, detail.columns);
+      saved = savedViewFromUnknown(state, detail.columns);
       if (!saved) {
         writable = false;
         notify("Saved view settings could not be restored. The file is kept; changes in this session will not overwrite it.");
