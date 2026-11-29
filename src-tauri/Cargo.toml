@@ -14,7 +14,6 @@ serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
-tauri-plugin-opener = "2"
 uuid.workspace = true
 trivium-engine = { path = "../crates/engine" }
 

@@ -1,7 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { fade, fly } from 'svelte/transition';
-  import dayjs from 'dayjs';
   import type { ImportOptions as ImportOptionsData, ProjectSummary } from '../../types';
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
@@ -30,6 +29,13 @@
   $: pendingFileName = pendingFilePaths[0]?.split(/[/\\]/).at(-1) ?? '';
   $: csvSettingsRelevant = pendingFilePaths.some((path) => /\.csv$/i.test(path));
   const shortSha = (sha: string) => `${sha.slice(0, 12)}${sha.length > 12 ? '…' : ''}`;
+  const formatCreatedAt = (timestamp: string) => {
+    const date = new Date(timestamp);
+    if (!timestamp || !Number.isFinite(date.getTime())) return '—';
+    const two = (value: number) => String(value).padStart(2, '0');
+    const year = String(date.getFullYear()).padStart(4, '0');
+    return `${year}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+  };
 
   const truncateText = (text: string, length: number) => {
     return text.length > length ? `${text.slice(0, length)}…` : text;
@@ -206,7 +212,7 @@
                 <div class="project-top">
                   <span class="project-name" title={project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
                   <span class="project-date">
-                    {deleting ? 'Deleting…' : dayjs(project.meta.created_at).format('YYYY-MM-DD HH:mm')}
+                    {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
                   </span>
                 </div>
                 {#if project.meta.source_sha256}

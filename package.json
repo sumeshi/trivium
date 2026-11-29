@@ -22,7 +22,6 @@
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
     "@tauri-apps/plugin-fs": "^2",
-    "dayjs": "^1.11.13",
     "svelte": "^5.59.2"
   },
   "devDependencies": {
@@ -31,11 +30,8 @@
     "@types/node": "^24.19.4",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.47",
-    "postcss-load-config": "^5.1.0",
     "svelte-check": "^4.7.8",
-    "svelte-preprocess": "^6.0.5",
     "tailwindcss": "^3.4.13",
-    "tslib": "^2.6.2",
     "typescript": "^5.9.3",
     "vite": "^8.4.0"
   }

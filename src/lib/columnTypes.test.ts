@@ -12,12 +12,11 @@ test('only inferred datetime columns expose and dispatch the ISO display toggle'
 const {readFile}=await import('node:fs/promises');
 const {dirname,extname,resolve}=await import('node:path');
 const {pathToFileURL}=await import('node:url');
-const {compile,preprocess}=await import('svelte/compiler');
+const {compile}=await import('svelte/compiler');
 const {render}=await import('svelte/server');
-const {default:sveltePreprocess}=await import('svelte-preprocess');
 const filename=resolve('src/lib/components/project_view/ColumnContextMenu.svelte');
-const source=await preprocess(await readFile(filename,'utf8'),sveltePreprocess({typescript:true}),{filename});
-let code=compile(source.code,{filename,generate:'server',css:'external'}).js.code;
+const source=await readFile(filename,'utf8');
+let code=compile(source,{filename,generate:'server',css:'external'}).js.code;
 code=code.replace(/((?:^|\n)import(?:\s+[^;]+?\s+from)?\s*)(['"])([^'"]+)\2/g,(_all,prefix,_quote,specifier)=>{
  const url=specifier==='svelte'?new URL('./src/index-server.js',import.meta.resolve('svelte/package.json')).href
   :specifier.startsWith('.')?pathToFileURL(resolve(dirname(filename),specifier+(extname(specifier)?'':'.ts'))).href:import.meta.resolve(specifier);
@@ -60,17 +59,15 @@ const {readFile}=await import('node:fs/promises');
 const {dirname,extname,resolve}=await import('node:path');
 const {pathToFileURL}=await import('node:url');
 const {get}=await import('svelte/store');
-const {compile,preprocess}=await import('svelte/compiler');
+const {compile}=await import('svelte/compiler');
 const {render}=await import('svelte/server');
-const {default:sveltePreprocess}=await import('svelte-preprocess');
 const columnFormats=writable({c1:'iso'});
 globalThis.__workspace={columnFormats,search:writable(''),setFlag(){},editMemo(){},openCell(){},handleCellKeydown(){},toggleRowSelection(){}};
 const filename=resolve('src/lib/components/project_view/TableRow.svelte');
 let source=await readFile(filename,'utf8');
 source=source.replace(/import \{ useWorkspace \} from [^;]+;/,'const useWorkspace=()=>globalThis.__workspace;')
  .replace(/import RowTagsMenu from [^;]+;/,'const RowTagsMenu=null;');
-const processed=await preprocess(source,sveltePreprocess({typescript:true}),{filename});
-let code=compile(processed.code,{filename,generate:'server',css:'external'}).js.code;
+let code=compile(source,{filename,generate:'server',css:'external'}).js.code;
 code=code.replace(/((?:^|\n)import(?:\s+[^;]+?\s+from)?\s*)(['"])([^'"]+)\2/g,(_all,prefix,_quote,specifier)=>{
  const url=specifier==='svelte'?new URL('./src/index-server.js',import.meta.resolve('svelte/package.json')).href
   :specifier.startsWith('.')?pathToFileURL(resolve(dirname(filename),specifier+(extname(specifier)?'':'.ts'))).href:import.meta.resolve(specifier);

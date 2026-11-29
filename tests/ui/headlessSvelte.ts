@@ -10,16 +10,13 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 const runtimeModule = (name: string) => import(name);
 
 export async function compileHeadless(name: string) {
-  const [{ compile, parse, preprocess }, { default: sveltePreprocess }] = await Promise.all([
-    runtimeModule('svelte/compiler'), runtimeModule('svelte-preprocess'),
-  ]);
+  const { compile, parse } = await runtimeModule('svelte/compiler');
   const filename = resolve(root, 'src/lib/components/project_view', `${name}.svelte`);
   let source = await fs.readFile(filename, 'utf8');
   source = source.replace(/import \{ useWorkspace \} from [^;]+;/, 'const useWorkspace=()=>globalThis.__workspace;')
     .replace(/import \{ annotationVersions \} from [^;]+;/, 'const annotationVersions=globalThis.__annotations;')
     .replace(/import (\w+) from ['"][^'"]+\.svelte['"];?/g, 'const $1=class {};');
-  const processed = await preprocess(source, sveltePreprocess({ typescript: true }), { filename });
-  const ast = parse(processed.code);
+  const ast = parse(source);
   const names = new Set<string>();
   const mutable = new Set<string>();
   const bindings = (node: any, target: Set<string>) => {
@@ -38,7 +35,9 @@ export async function compileHeadless(name: string) {
         if (node.kind !== 'const') bindings(declaration.id, mutable);
       }
     } else if (node?.type === 'FunctionDeclaration' || node?.type === 'ClassDeclaration') names.add(node.id.name);
-    else if (node?.type === 'ImportDeclaration') node.specifiers.forEach((item: any) => names.add(item.local.name));
+    else if (node?.type === 'ImportDeclaration' && node.importKind !== 'type') {
+      for (const item of node.specifiers) if (item.importKind !== 'type') names.add(item.local.name);
+    }
     else if (node?.type === 'LabeledStatement' && node.label.name === '$'
       && node.body.type === 'ExpressionStatement' && node.body.expression.type === 'AssignmentExpression') {
       bindings(node.body.expression.left, names);
@@ -54,24 +53,22 @@ export async function compileHeadless(name: string) {
     }
   };
   stores(ast.instance.content);
-  // Expose the same state and actions the Svelte 4 development compiler exposed.
-  // Removing only the template keeps the real Svelte 5 reactive graph and lifecycle.
-  let script = processed.code.slice(ast.instance.content.start, ast.instance.content.end);
+  // Expose the component's own reactive state while omitting the browser template.
+  let script = source.slice(ast.instance.content.start, ast.instance.content.end);
   for (const statement of [...ast.instance.content.body].reverse()) {
     if (statement.type !== 'ImportDeclaration' || statement.source.value !== 'svelte') continue;
     const onMount = statement.specifiers.find((item: any) => item.imported?.name === 'onMount');
     if (!onMount) continue;
     const retained = statement.specifiers.filter((item: any) => item !== onMount)
       .map((item: any) => item.imported.name === item.local.name ? item.local.name : `${item.imported.name} as ${item.local.name}`);
-    // The old no-target constructor never mounted the component. Keep browser
-    // setup deferred while real onDestroy hooks and reactive work still execute.
+    // Defer browser setup while real onDestroy hooks and reactive work still execute.
     const replacement = `${retained.length ? `import { ${retained.join(',')} } from 'svelte';` : ''}
       const ${onMount.local.name} = () => {};`;
     const start = statement.start - ast.instance.content.start;
     const end = statement.end - ast.instance.content.start;
     script = script.slice(0, start) + replacement + script.slice(end);
   }
-  const instrumented = `${ast.module ? processed.code.slice(ast.module.start, ast.module.end) : ''}<script>
+  const instrumented = `${ast.module ? source.slice(ast.module.start, ast.module.end) : ''}<script lang="ts">
     ${script}
     export function __capture() { return { ${[...names].join(',')} }; }
     export function __inject(values) { ${[...mutable].map(name => `if (Object.hasOwn(values, ${JSON.stringify(name)})) ${name} = values[${JSON.stringify(name)}];`).join('\n')} }
