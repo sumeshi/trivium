@@ -127,11 +127,12 @@ def emit_workspace_failure(stage: str, error: Exception) -> None:
     kind = type(error).__name__
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", kind):
         kind = "Exception"
-    if isinstance(error, URLError) and isinstance(error.reason, OSError):
-        number = getattr(error.reason, "winerror", None) or error.reason.errno
+    reason = error.reason if isinstance(error, URLError) else error
+    if isinstance(reason, OSError):
+        number = getattr(reason, "winerror", None) or reason.errno
         if type(number) is int:
             kind += f" OS error {number}"
-        elif isinstance(error.reason, TimeoutError):
+        elif isinstance(reason, TimeoutError):
             kind += " timeout"
     native = Path(__file__).resolve().parent
     location = ""
@@ -392,7 +393,7 @@ class NativeApp:
         self.sessions: list[dict[str, Any]] = []
 
     def start(self) -> WorkspaceView:
-        self.web.origin = f"http://127.0.0.1:{self.native_port}"
+        self.web.set_port(self.native_port)
         def ready() -> bool:
             if self.driver.poll() is not None:
                 raise AssertionError("tauri-driver exited")
@@ -401,7 +402,7 @@ class NativeApp:
             except (OSError, URLError):
                 return False
         wait_for(ready, bool, "native WebDriver ready", 20)
-        self.web.origin = f"http://127.0.0.1:{self.port}"
+        self.web.set_port(self.port)
         self.application = ApplicationSession(self.args.binary.resolve(), self.environment, self.evidence)
         try:
             session = self.web.request("POST", "/session", {"capabilities": {"alwaysMatch": self.application.capabilities}})
@@ -410,7 +411,7 @@ class NativeApp:
             self.application = None
             raise
         self.web.session = session["sessionId"]
-        self.web.origin = f"http://127.0.0.1:{self.native_port}"
+        self.web.set_port(self.native_port)
         self.web.request("POST", self.web.route("timeouts"), {"script": 600000, "pageLoad": 60000, "implicit": 0})
         self.web.request("POST", self.web.route("window/rect"), {"width": 1280, "height": 827})
         wait_for(lambda: self.web.script("return typeof window.__TAURI_INTERNALS__?.invoke==='function';"), bool, "Tauri IPC ready")
@@ -437,6 +438,7 @@ class NativeApp:
                     diagnostic["closed_session_cleanup"] = type(error).__name__
         finally:
             self.web.session = None
+            self.web.connection.close()
             if self.application is not None:
                 self.application.close()
                 self.application = None

@@ -17,6 +17,7 @@ import argparse
 import base64
 import csv
 from datetime import datetime, timezone
+from http.client import HTTPConnection
 import json
 import math
 import os
@@ -27,12 +28,11 @@ import socket
 import time
 import traceback
 from typing import Any, Callable
-from urllib.error import HTTPError, URLError
-from urllib.request import Request
+from urllib.error import URLError
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, open_loopback, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -101,19 +101,41 @@ def completed_ipc(entries: list[dict[str, Any]], after: float, expected: dict[st
 
 class WebView:
     def __init__(self, port: int):
-        self.origin = f"http://127.0.0.1:{port}"
+        self.connection: HTTPConnection | None = None
+        self.set_port(port)
         self.session: str | None = None
         self.transport_retries: list[str] = []
 
+    def set_port(self, port: int) -> None:
+        if self.connection is not None:
+            self.connection.close()
+        self.connection = HTTPConnection("127.0.0.1", port, timeout=600)
+
     def request(self, method: str, path: str, body: Any = None) -> Any:
         encoded = None if body is None else json.dumps(body).encode("utf-8")
-        request = Request(self.origin + path, encoded, method=method,
-                          headers={"Content-Type": "application/json"})
+        connection = self.connection
         try:
-            with open_loopback(request, timeout=600) as response:
+            if connection.sock is None:
+                # A Windows client can temporarily run out of local ports. Only
+                # reconnect here, while no command bytes have been sent.
+                for attempt in range(3):
+                    try:
+                        connection.connect()
+                        break
+                    except OSError as error:
+                        if getattr(error, "winerror", None) != 10048 or attempt == 2:
+                            raise
+                        self.transport_retries.append("connect: WSAEADDRINUSE")
+                        time.sleep(.1)
+            connection.request(method, path, encoded, {"Content-Type": "application/json"})
+            with connection.getresponse() as response:
+                if not 200 <= response.status < 300:
+                    detail = response.read(65536).decode("utf-8", errors="replace")
+                    raise AssertionError(f"WebDriver {method} {path}: {detail}")
                 value = json.load(response).get("value")
-        except HTTPError as error:
-            raise AssertionError(f"WebDriver {method} {path}: {error.read(65536).decode('utf-8', errors='replace')}") from error
+        except Exception:
+            connection.close()
+            raise
         if isinstance(value, dict) and value.get("error"):
             raise AssertionError(f"WebDriver error: {value}")
         return value
@@ -539,7 +561,7 @@ def main() -> None:
                 report["startup"] = application.details
                 session = web.request("POST", "/session", {"capabilities": {"alwaysMatch": application.capabilities}})
                 web.session = session["sessionId"]
-                web.origin = f"http://127.0.0.1:{native_port}"
+                web.set_port(native_port)
                 report["webdriver_transport"] = "tauri-driver session, direct owned native WebDriver commands"
                 report["platform"] = os.name
                 report["native_driver"] = args.native_driver
@@ -579,6 +601,7 @@ def main() -> None:
                         web.request("DELETE", f"/session/{web.session}")
                     except Exception:
                         pass
+                web.connection.close()
                 try:
                     if application is not None:
                         application.close()

@@ -17,7 +17,7 @@ from urllib.request import build_opener, ProxyHandler
 from urllib.parse import urlsplit
 from startup_diagnostics import startup_diagnostics
 
-# The native WebDriver and CDP servers belong to this test and listen on loopback.
+# The CDP server belongs to this test and listens on loopback.
 open_loopback = build_opener(ProxyHandler({})).open
 
 

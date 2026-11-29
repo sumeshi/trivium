@@ -33,6 +33,10 @@ class WorkspaceDiagnosticsTests(unittest.TestCase):
             with self.subTest(detail=detail):
                 self.assertEqual(self.capture("startup", URLError(reason)),
                     f"::error title=Native workspace::Native workspace failed: startup (URLError{detail})\n")
+        busy = OSError("private endpoint")
+        busy.winerror = 10048
+        self.assertEqual(self.capture("startup", busy),
+            "::error title=Native workspace::Native workspace failed: startup (OSError OS error 10048)\n")
 
     def test_restart_menu_observation_recovers_without_repeating_the_click(self):
         view = WorkspaceView(12345)
