@@ -282,6 +282,21 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         requests = [entry for entry in web.trace(after=start) if entry["name"] == "create_project"]
         assert [entry["request"]["path"] for entry in requests] == expected, requests
         assert [entry["request"]["delimiter"] for entry in requests] == ["\t", ""], requests
+        web.named("Workspace options")
+        web.named("Import report…", ".workspace-options")
+        wait_for(lambda: web.script("return !!document.querySelector('.import-report-dialog');"), bool, "source import report opens")
+        try:
+            source = GtkFileSource([csv], evidence, f"{token}-report-open")
+            blocked = "Close the dialog before adding files."
+            _drop(web, source, pointer, blocked)
+            wait_for(lambda: web.view().get("toast", ""), lambda value: value == blocked, "dropping into the report is declined")
+            assert web.script("return !!document.querySelector('.import-report-dialog') && !document.querySelector('.workspace-drawer');")
+        finally:
+            pointer.release()
+            if source:
+                source.close()
+                source = None
+            web.named("Close import report", ".import-report-dialog")
         note_guard = _import_preserves_note(web, note_import, pointer, evidence, created)
         saving_guard = _import_preserves_note(web, saving_import, pointer, evidence, created, saving=True)
         unsupported_start = web.checkpoint()

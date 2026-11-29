@@ -90,7 +90,7 @@
       : close.isBlocked() ? 'Finish the close request before adding files.'
       : tabCloseBusy ? 'Wait for tabs to close before adding files.'
       : $projectState.creating ? 'An import is already running.'
-      : document.querySelector('.cell-dialog-backdrop,.appearance-backdrop,.delete-project-backdrop') ? 'Close the dialog before adding files.' : null,
+      : document.querySelector('[aria-modal="true"]:not(.workspace-drawer)') ? 'Close the dialog before adding files.' : null,
     select: (paths) => {
       projectController.setPendingFiles(paths);
       sidebarOpen = true;
