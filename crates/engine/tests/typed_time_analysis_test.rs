@@ -305,6 +305,85 @@ fn typed_parquet_analysis_survives_reopen_without_changing_stored_units() {
 }
 
 #[test]
+fn group_and_diff_keys_keep_the_same_dates_across_storage_units() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let ns = saved_case(&store, timestamp_series(TimeUnit::Nanoseconds));
+    let ms = saved_case(&store, timestamp_series(TimeUnit::Milliseconds));
+    let column = "c000001";
+    for (a, b) in [(ns, ms), (ms, ns)] {
+        let groups = ops::group::group_tree(
+            &store,
+            serde_json::from_value(json!({"projectId":a,"groupColumns":[column]})).unwrap(),
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        for node in groups.nodes {
+            if node.value.is_null() {
+                continue;
+            }
+            assert_eq!(node.value.as_str(), Some(node.label.as_str()));
+            expected.push(node.label);
+        }
+        assert_eq!(expected.len(), 3);
+        let diff = ops::diff::diff_projects(
+            &store,
+            serde_json::from_value(json!({"projectIdA":a,"projectIdB":b,"keyColumns":[column]}))
+                .unwrap(),
+        )
+        .unwrap();
+        let mut actual: Vec<_> = diff
+            .entries
+            .iter()
+            .filter_map(|entry| {
+                assert_eq!(entry.status, "same");
+                entry.key[column].as_str()
+            })
+            .collect();
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn diff_keys_distinguish_non_finite_measurements_from_null() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let id = saved_case(
+        &store,
+        Series::new(
+            "value".into(),
+            [
+                Some(f64::NAN),
+                Some(f64::INFINITY),
+                Some(f64::NEG_INFINITY),
+                None,
+                Some(1.25),
+            ],
+        ),
+    );
+    let column = "c000001";
+    let diff = ops::diff::diff_projects(
+        &store,
+        serde_json::from_value(json!({"projectIdA":id,"projectIdB":id,"keyColumns":[column]}))
+            .unwrap(),
+    )
+    .unwrap();
+    let keys: Vec<_> = diff.entries.iter().map(|e| e.key[column].clone()).collect();
+    assert_eq!(keys.len(), 5);
+    for expected in [
+        json!("NaN"),
+        json!("inf"),
+        json!("-inf"),
+        json!(null),
+        json!(1.25),
+    ] {
+        assert!(keys.contains(&expected), "{keys:?}");
+    }
+}
+
+#[test]
 fn modern_source_strings_keep_their_spelling_and_numeric_text_is_not_an_epoch() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();

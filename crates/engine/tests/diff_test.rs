@@ -187,6 +187,47 @@ fn diff_writes_csv_in_status_order() {
 }
 
 #[test]
+fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let import = |name: &str, rows: &[&str]| {
+        let path = root.path().join(name);
+        fs::write(&path, rows.join("\n")).unwrap();
+        create_project(&store, &path)
+    };
+    let null = r#"{"key":null}"#;
+    let empty = r#"{"key":""}"#;
+    let literal = r#"{"key":"null"}"#;
+    let a = import("a.jsonl", &[null, empty, literal]);
+    let b = import("b.jsonl", &[null, literal, literal]);
+    let key = common::id(&common::column_ids(&store, a), "/key");
+    let destination = root.path().join("keys.csv");
+    diff_projects(
+        &store,
+        DiffProjectsPayload {
+            project_id_a: a,
+            project_id_b: b,
+            key_columns: vec![key],
+            destination: Some(destination.to_string_lossy().into()),
+            allow_overwrite: false,
+        },
+    )
+    .unwrap();
+    let rows: Vec<(String, usize, usize, String)> = csv::Reader::from_path(destination)
+        .unwrap()
+        .deserialize()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("changed".into(), 2, 1, String::new()),
+            ("changed".into(), 1, 2, "null".into()),
+        ]
+    );
+}
+
+#[test]
 fn diff_reports_missing_key_column() {
     let (root, store, id_a, id_b, ids) = setup();
     let mut request = payload(id_a, id_b, &ids, None);
@@ -237,7 +278,9 @@ fn diff_export_requires_confirmation_before_replacing_either_source_file() {
         let before = fs::read(&source).unwrap();
         let error =
             diff_projects(&store, payload(id_a, id_b, &ids, Some(source.clone()))).unwrap_err();
-        assert!(error.to_string().contains("Overwrite confirmation required:"));
+        assert!(error
+            .to_string()
+            .contains("Overwrite confirmation required:"));
         assert_eq!(fs::read(source).unwrap(), before);
     }
     let _ = fs::remove_dir_all(root);

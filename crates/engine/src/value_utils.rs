@@ -80,6 +80,23 @@ pub fn anyvalue_to_json(value: &AnyValue) -> Value {
     }
 }
 
+/// Comparison text and the representative key returned by grouping and diff.
+pub(crate) fn analysis_key(value: &AnyValue) -> (String, Value) {
+    let text = anyvalue_to_search_string(value).unwrap_or_default();
+    let key = match value {
+        // A bare physical date/timestamp number would lose its storage unit.
+        AnyValue::Date(_)
+        | AnyValue::Datetime(_, _, _)
+        | AnyValue::DatetimeOwned(_, _, _)
+        | AnyValue::Time(_) => Value::String(text.clone()),
+        // JSON numbers cannot represent these three distinct comparison keys.
+        AnyValue::Float32(n) if !n.is_finite() => Value::String(text.clone()),
+        AnyValue::Float64(n) if !n.is_finite() => Value::String(text.clone()),
+        _ => anyvalue_to_json(value),
+    };
+    (text, key)
+}
+
 pub fn value_display_length(value: &Value) -> usize {
     match value {
         Value::Null => 0,

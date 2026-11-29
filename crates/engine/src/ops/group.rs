@@ -8,7 +8,7 @@ use crate::analysis::group_time::{bucket, GroupGranularity, GroupTimeRange};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
-use crate::value_utils::{anyvalue_to_json, anyvalue_to_search_string};
+use crate::value_utils::analysis_key;
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
 use super::query::QuerySpec;
@@ -130,12 +130,10 @@ pub fn group_tree_with_job(
                 continue;
             }
             for (index, series) in group_series.iter().enumerate() {
-                let value = series.get(row_idx).ok();
-                let label = value
-                    .as_ref()
-                    .and_then(anyvalue_to_search_string)
+                let (label, original) = series
+                    .get(row_idx)
+                    .map(|value| analysis_key(&value))
                     .unwrap_or_default();
-                let original = value.as_ref().map(anyvalue_to_json).unwrap_or(Value::Null);
                 let granularity = payload
                     .group_granularities
                     .get(index)

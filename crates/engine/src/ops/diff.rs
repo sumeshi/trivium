@@ -13,7 +13,7 @@ use crate::jobs::JobContext;
 use crate::models::ProjectMeta;
 use crate::project_io::{read_project_schema_columns, ProjectBatchReader};
 use crate::store::ProjectsStore;
-use crate::value_utils::{anyvalue_to_json, anyvalue_to_search_string};
+use crate::value_utils::analysis_key;
 
 #[derive(Debug, Deserialize)]
 pub struct DiffProjectsPayload {
@@ -204,10 +204,9 @@ fn count_keys(
             let mut key = String::new();
             let mut values = Vec::with_capacity(names.len());
             for column in &series {
-                let value = column.get(row_idx).ok();
-                let text = value
-                    .as_ref()
-                    .and_then(anyvalue_to_search_string)
+                let (text, value) = column
+                    .get(row_idx)
+                    .map(|value| analysis_key(&value))
                     .unwrap_or_default();
                 let text = text.trim();
                 // Length framing keeps separator characters inside values
@@ -215,7 +214,7 @@ fn count_keys(
                 key.push_str(&text.len().to_string());
                 key.push(':');
                 key.push_str(text);
-                values.push(value.as_ref().map(anyvalue_to_json).unwrap_or(Value::Null));
+                values.push(value);
             }
             *accum.counts.entry(key.clone()).or_insert(0) += 1;
             if let Entry::Vacant(slot) = accum.values.entry(key) {
@@ -243,7 +242,8 @@ fn status_rank(status: &str) -> usize {
 
 fn json_to_csv(value: &Value) -> String {
     match value {
-        Value::Null => "null".to_string(),
+        // Empty text and null share a comparison key; the text "null" has its own key.
+        Value::Null => String::new(),
         Value::String(text) => text.clone(),
         Value::Bool(boolean) => boolean.to_string(),
         Value::Number(number) => number.to_string(),
