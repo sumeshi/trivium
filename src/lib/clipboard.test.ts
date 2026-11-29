@@ -14,7 +14,8 @@ async function environment(
     isConnected = true;
     focus() { state.restored++; }
   }
-  const textarea = { value: '', style: {}, readOnly: false, select() {}, remove() { state.removed++; } };
+  const textarea = { value: '', style: {}, readOnly: false, oncopy: null as ((event: ClipboardEvent) => void) | null,
+    select() {}, remove() { state.removed++; } };
   Object.defineProperty(globalThis, 'HTMLElement', { configurable: true, value: Element });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: write ? { writeText: write } : undefined } });
   Object.defineProperty(globalThis, 'document', { configurable: true, value: {
@@ -23,7 +24,14 @@ async function environment(
       assert.equal(command, 'copy');
       assert.equal(textarea.readOnly, true);
       if (fallback instanceof Error) throw fallback;
-      if (fallback) state.copied.push(textarea.value);
+      if (fallback) {
+        let plain = '';
+        const event = Object.assign(new Event('copy', { cancelable: true }), {
+          clipboardData: { setData(type: string, data: string) { if (type === 'text/plain') plain = data; } },
+        });
+        textarea.oncopy?.(event as ClipboardEvent);
+        state.copied.push(event.defaultPrevented ? plain : textarea.value.replace(/\r\n?/g, '\n'));
+      }
       return fallback;
     },
   } });
@@ -48,9 +56,9 @@ test('Clipboard API copies exact source text without invoking the fallback', asy
 test('a denied or absent Clipboard API falls back and restores focus', async () => {
   for (const write of [undefined, async () => { throw new Error('Permission denied'); }]) {
     await environment(write, true, async state => {
-      await writeClipboard('exact\nvalue');
+      await writeClipboard('first\rsecond\r\nthird\nlast');
       await writeClipboard('');
-      assert.deepEqual(state.copied, ['exact\nvalue', '']);
+      assert.deepEqual(state.copied, ['first\rsecond\r\nthird\nlast', '']);
       assert.equal(state.removed, 2);
       assert.equal(state.restored, 2);
     });

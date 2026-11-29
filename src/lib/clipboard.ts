@@ -13,6 +13,12 @@ export async function writeClipboard(text: string): Promise<void> {
   textarea.readOnly = true;
   textarea.style.position = 'fixed';
   textarea.style.opacity = '0';
+  // Selecting a textarea normalizes CR and CRLF to LF before copying.
+  textarea.oncopy = (event) => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  };
   document.body.append(textarea);
   try {
     textarea.select();
