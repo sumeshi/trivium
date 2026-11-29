@@ -96,6 +96,24 @@ try{
  assert.equal(requests.at(-1).projectId,'case-b');
  assert.equal(requests.at(-1).focus,true,'another investigation starts with its own initial view');
  assert.equal(state().error,'');
+ // A pending Show all can replace a 2026 interval with a 1970 interval at the
+ // same screen position while the mouse is still down.
+ const before=get(workspace.conditionPayload);
+ holdNext=true;state().showAll();await settle();
+ assert.equal(state().histogram.buckets[0].start,start);
+ panel.$inject_state({svgEl:{getScreenCTM:()=>({inverse:()=>({})}),
+  createSVGPoint:()=>({x:0,y:0,matrixTransform(){return this;}})}});
+ const pointer={button:0,clientX:1,clientY:20,preventDefault(){}};
+ state().startDrag(pointer);await flush();
+ assert.equal(state().dragStart,0);
+ release();await flush();
+ assert.equal(state().histogram.buckets[0].start,oldStart);
+ state().endDrag();await flush();
+ assert.deepEqual(get(workspace.conditionPayload),before,'a stale drag must not filter the replacement interval');
+ state().startDrag(pointer);state().endDrag();await flush();
+ const selected=get(workspace.conditionPayload).children.at(-1).children.find(term=>term.op==='ge');
+ assert.equal(selected.column,'OtherTime');
+ assert.equal(selected.values[0],oldStart,'a fresh gesture filters the interval now on screen');
 }finally{panel.$destroy();workspace.dispose();}
 `,15_000));
 

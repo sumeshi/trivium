@@ -240,7 +240,11 @@
       }
       error = errorMessage(err);
     } finally {
-      if (requests.isCurrent(ticket)) loading = false;
+      if (requests.isCurrent(ticket)) {
+        // A held pointer belongs to the intervals that were on screen at press.
+        pauseGesture();
+        loading = false;
+      }
     }
   };
 
