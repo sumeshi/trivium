@@ -139,6 +139,51 @@ fn selected_scope_uses_query_order_and_drops_duplicates() {
 }
 
 #[test]
+fn omitted_scope_with_explicit_row_ids_cannot_widen_an_export() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().into()).unwrap();
+    let id = create(&store, root.path());
+    let destination = root.path().join("selection.csv");
+    fs::write(&destination, b"previous export").unwrap();
+    let wire = serde_json::json!({
+        "projectId": id, "destination": destination, "allowOverwrite": true,
+        "search": "alpha", "rowIndices": [2]
+    });
+    let run = |params| export_project(&store, serde_json::from_value(params).unwrap());
+    let error = run(wire.clone()).unwrap_err().to_string();
+    assert!(error.contains("scope") && error.contains("selected"), "{error}");
+    assert_eq!(fs::read(&destination).unwrap(), b"previous export");
+    for (scope, expected) in [("filtered", 3), ("selected", 1), ("all", 5)] {
+        let mut explicit = wire.clone();
+        explicit["scope"] = scope.into();
+        assert_eq!(run(explicit).unwrap().rows, expected);
+    }
+    let mut no_selection = wire;
+    no_selection["rowIndices"] = serde_json::json!([]);
+    assert_eq!(run(no_selection).unwrap().rows, 3);
+}
+
+#[test]
+fn duplicate_output_column_ids_fail_even_when_no_rows_match() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().into()).unwrap();
+    let id = create(&store, root.path());
+    let column = common::id(&common::column_ids(&store, id), "msg");
+    let destination = root.path().join("previous.csv");
+    fs::write(&destination, b"previous export").unwrap();
+    for search in ["alpha", "no-match"] {
+        let params = serde_json::json!({
+            "projectId": id, "destination": destination, "allowOverwrite": true,
+            "search": search, "columns": [column, column]
+        });
+        let error = export_project(&store, serde_json::from_value(params).unwrap())
+            .unwrap_err().to_string();
+        assert!(error.contains("Duplicate export column"), "{error}");
+        assert_eq!(fs::read(&destination).unwrap(), b"previous export");
+    }
+}
+
+#[test]
 fn selected_scope_rejects_rows_outside_the_applied_result() {
     let root = temp_root();
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");

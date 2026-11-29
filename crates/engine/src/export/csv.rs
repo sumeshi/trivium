@@ -22,8 +22,8 @@ use uuid::Uuid;
 ///
 /// `scope = "filtered"` (default) exports the rows selected by the flattened
 /// `QuerySpec`; `"all"` exports every row in the requested sort order;
-/// `"selected"` intersects `rowIndices` with the `QuerySpec` result and keeps
-/// the result order. Input/output column restriction is `columns`; search scope
+/// `"selected"` requires every selected row to belong to the `QuerySpec` result
+/// and keeps the result order. Input/output column restriction is `columns`; search scope
 /// is `QuerySpec.searchColumns`.
 ///
 /// `includeAnnotations = true` (default) adds the independent `trivium-*`
@@ -77,6 +77,16 @@ pub fn export_project_with_job(
     job: &JobContext,
 ) -> Result<ExportResult, AppError> {
     payload.spec.validate_filter()?;
+    if payload.scope.is_none()
+        && payload
+            .row_indices
+            .as_ref()
+            .is_some_and(|ids| !ids.is_empty())
+    {
+        return Err(AppError::Message(
+            "Specify an export scope when providing rowIndices. Use 'selected' to export those rows.".into(),
+        ));
+    }
     let scope = payload.scope.as_deref().unwrap_or("filtered");
     let all_spec;
     let spec = if scope == "all" {
@@ -100,19 +110,23 @@ pub fn export_project_with_job(
     let destination = PathBuf::from(&payload.destination);
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
     let columns = match &payload.columns {
-        Some(requested) => requested
-            .iter()
-            .map(|name| {
-                if source.target.columns.contains(name) {
-                    Ok(name.clone())
-                } else {
-                    Err(AppError::Message(format!(
+        Some(requested) => {
+            let mut seen = HashSet::new();
+            for name in requested {
+                if !source.target.columns.contains(name) {
+                    return Err(AppError::Message(format!(
                         "Unknown export column '{}'. Choose columns from the current project.",
                         name
-                    )))
+                    )));
                 }
-            })
-            .collect::<Result<Vec<_>, _>>()?,
+                if !seen.insert(name) {
+                    return Err(AppError::Message(format!(
+                        "Duplicate export column '{name}'."
+                    )));
+                }
+            }
+            requested.clone()
+        }
         None => source.target.columns.clone(),
     };
     let include_annotations = payload.include_annotations.unwrap_or(true);
@@ -147,7 +161,6 @@ pub fn export_project_with_job(
     } else {
         columns.clone()
     };
-    // Validate duplicate/internal column names before creating an output transaction.
     let reader = source.selected_reader(&projection)?;
     let source_order = source.target.ids.windows(2).all(|ids| ids[0] < ids[1]);
     let rows = write_atomically(&destination, job, validate, |workspace, writer| {
