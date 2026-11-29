@@ -3,7 +3,7 @@ use polars::prelude::{AnyValue, Series};
 
 use crate::analysis::{
     infer::{series_kind_for_rows_with_job, ColumnKind},
-    temporal::datetime_value_nanos,
+    temporal::{datetime_value_nanos, datetime_value_present},
 };
 use crate::value_utils::anyvalue_to_search_string;
 
@@ -144,15 +144,10 @@ pub(crate) fn analyze_series_with_job(
         if let Some(event) = event_at(series, *idx) {
             events.push(event);
         } else {
-            let present = series.get(*idx).ok().is_some_and(|value| match value {
-                // Presence does not require formatting an out-of-range
-                // native datetime. Time-of-day alone has no calendar date.
-                AnyValue::Date(_)
-                | AnyValue::Datetime(_, _, _)
-                | AnyValue::DatetimeOwned(_, _, _)
-                | AnyValue::Time(_) => true,
-                _ => anyvalue_to_search_string(&value).is_some_and(|text| !text.trim().is_empty()),
-            });
+            let present = series
+                .get(*idx)
+                .ok()
+                .is_some_and(|value| datetime_value_present(&value));
             if present {
                 invalid += 1;
             } else {
@@ -183,7 +178,7 @@ fn event_at(series: &Series, idx: usize) -> Option<Event> {
     let value = series.get(idx).ok()?;
     // Keep this analysis's existing i64 nanosecond range. Native date/unit
     // scaling is exact and never inferred from a numeric string.
-    let nanos = i64::try_from(datetime_value_nanos(&value)?).ok()?;
+    let nanos = datetime_value_nanos(&value)?;
     let text = match value {
         AnyValue::Date(_) => chrono::DateTime::from_timestamp_nanos(nanos)
             .format("%Y-%m-%d")

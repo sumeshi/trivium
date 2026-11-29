@@ -1,9 +1,6 @@
 use polars::prelude::Series;
 
-use crate::analysis::{
-    datetime::parse_datetime_nanos,
-    infer::{series_kind_for_rows_with_job, ColumnKind},
-};
+use crate::analysis::infer::{series_kind_for_rows_with_job, ColumnKind};
 mod annotated;
 mod float;
 mod integer;
@@ -12,7 +9,7 @@ mod values;
 pub use annotated::histogram_series_annotated;
 pub(crate) use annotated::histogram_series_annotated_with_job;
 use integer::IntegerBins;
-use values::{datetime_point, format_nanos, int_point};
+use values::int_point;
 
 pub const DEFAULT_BUCKETS: usize = 50;
 /// Keep caller-controlled histogram output bounded, including empty buckets.
@@ -121,7 +118,7 @@ pub(crate) fn histogram_series_ranged_kind(
     let buckets = buckets.max(1);
     match kind {
         ColumnKind::Int => {
-            let points = points(series, row_indices, int_point, job)?;
+            let points = integer_points(series, row_indices, job)?;
             match range {
                 Some((min, max)) => {
                     let min = parse_int_bound(min)?;
@@ -149,29 +146,19 @@ pub(crate) fn histogram_series_ranged_kind(
             float::histogram(column, series, row_indices, buckets, range, None, job)
         }
         ColumnKind::Datetime => {
-            let points = points(series, row_indices, datetime_point, job)?;
-            match range {
-                Some((min, max)) => {
-                    let min = parse_datetime_bound(min)?;
-                    let max = parse_datetime_bound(max)?;
-                    histogram_i128_range(
-                        column,
-                        ColumnKind::Datetime,
-                        &points,
-                        buckets,
-                        min,
-                        max,
-                        format_nanos,
-                    )
-                }
-                None => Ok(histogram_i128(
-                    column,
-                    ColumnKind::Datetime,
-                    &points,
-                    buckets,
-                    format_nanos,
-                )),
-            }
+            let mut result = annotated::datetime_histogram(
+                column,
+                series,
+                row_indices,
+                buckets,
+                range,
+                &Default::default(),
+                false,
+                job,
+            )?;
+            // Only the timeline response includes full-range navigation metadata.
+            result.full_range = None;
+            Ok(result)
         }
         _ => Err("Column is not numeric or datetime.".into()),
     }
@@ -183,16 +170,9 @@ fn parse_int_bound(text: &str) -> Result<i128, String> {
         .map_err(|_| format!("Invalid range bound: {text}"))
 }
 
-fn parse_datetime_bound(text: &str) -> Result<i128, String> {
-    parse_datetime_nanos(text.trim())
-        .map(i128::from)
-        .ok_or_else(|| format!("Invalid range bound: {text}"))
-}
-
-fn points(
+fn integer_points(
     series: &Series,
     row_indices: &[usize],
-    read: fn(&Series, usize) -> Option<i128>,
     job: &crate::jobs::JobContext,
 ) -> Result<Vec<Option<i128>>, String> {
     row_indices
@@ -202,7 +182,7 @@ fn points(
             if position % 1024 == 0 {
                 job.check_cancelled().map_err(|e| e.to_string())?;
             }
-            Ok(read(series, *idx))
+            Ok(int_point(series, *idx))
         })
         .collect()
 }

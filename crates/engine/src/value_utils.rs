@@ -192,9 +192,7 @@ fn build_value_cell(
             let nanos = match value {
                 AnyValue::Date(_)
                 | AnyValue::Datetime(_, _, _)
-                | AnyValue::DatetimeOwned(_, _, _) => {
-                    datetime_value_nanos(value).and_then(|nanos| i64::try_from(nanos).ok())
-                }
+                | AnyValue::DatetimeOwned(_, _, _) => datetime_value_nanos(value),
                 AnyValue::Time(_) => None,
                 // Reuse the already-materialized text. Recognition is per
                 // value so page and full-cell responses agree in mixed columns.

@@ -5,11 +5,12 @@ use polars::prelude::Series;
 use crate::analysis::{
     datetime::parse_datetime_nanos,
     infer::{series_kind_for_rows_with_job, ColumnKind},
+    temporal::{datetime_value_nanos, datetime_value_present},
 };
 use crate::models::FlagEntry;
 
 use super::integer::IntegerBins;
-use super::values::{datetime_point, format_nanos, int_point};
+use super::values::{format_nanos, int_point};
 use super::{Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo};
 
 /// Shared histogram with manual flag counts. Initial timeline focus uses a
@@ -120,7 +121,7 @@ pub(super) fn add_flag(counts: &mut HistogramFlags, entry: Option<&FlagEntry>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn datetime_histogram(
+pub(super) fn datetime_histogram(
     column: &str,
     series: &Series,
     rows: &[usize],
@@ -131,7 +132,8 @@ fn datetime_histogram(
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
     let mut points = Vec::with_capacity(rows.len());
-    let mut sample = Vec::with_capacity(4096.min(rows.len()));
+    let auto_focus = focus && range.is_none();
+    let mut sample = Vec::new();
     let mut random = 0x4d595df4d0f33173u64;
     let mut missing = 0;
     let mut invalid = 0;
@@ -141,25 +143,25 @@ fn datetime_histogram(
         if position % 1024 == 0 {
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
-        let Some(value) = datetime_point(series, *row) else {
-            let present = series
-                .get(*row)
-                .ok()
-                .and_then(|value| crate::value_utils::anyvalue_to_search_string(&value))
-                .is_some_and(|text| !text.trim().is_empty());
-            if present {
+        let cell = series.get(*row).ok();
+        let Some(nanos) = cell.as_ref().and_then(datetime_value_nanos) else {
+            if cell.as_ref().is_some_and(datetime_value_present) {
                 invalid += 1;
             } else {
                 missing += 1;
             }
             continue;
         };
+        points.push((nanos, *row));
+        let value = i128::from(nanos);
         full_min = full_min.min(value);
         full_max = full_max.max(value);
-        points.push((value, *row));
+        if !auto_focus {
+            continue;
+        }
         if sample.len() < 4096 {
             sample.push(value);
-        } else if focus && range.is_none() {
+        } else {
             random ^= random << 13;
             random ^= random >> 7;
             random ^= random << 17;
@@ -176,14 +178,14 @@ fn datetime_histogram(
     let explicit = range
         .map(|(min, max)| {
             let parse = |text: &str| {
-                parse_datetime_nanos(text)
+                parse_datetime_nanos(text.trim())
                     .map(i128::from)
                     .ok_or_else(|| format!("Invalid range bound: {text}"))
             };
             Ok::<_, String>((parse(min)?, parse(max)?))
         })
         .transpose()?;
-    let suggested = (focus && range.is_none() && !points.is_empty())
+    let suggested = (auto_focus && !points.is_empty())
         .then(|| dense_window(&mut sample, full_min, full_max))
         .flatten();
     let (min, max) = explicit.or(suggested).unwrap_or((full_min, full_max));
@@ -212,7 +214,7 @@ fn datetime_histogram(
         if position % 1024 == 0 {
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
-        if let Some(index) = bins.as_ref().and_then(|bins| bins.index(point)) {
+        if let Some(index) = bins.as_ref().and_then(|bins| bins.index(i128::from(point))) {
             output[index].count += 1;
             add_flag(&mut output[index].flags, flags.get(&row));
         } else {

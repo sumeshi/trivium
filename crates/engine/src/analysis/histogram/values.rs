@@ -1,4 +1,3 @@
-use crate::analysis::temporal::datetime_value_nanos;
 use crate::value_utils::anyvalue_to_search_string;
 use polars::prelude::{AnyValue, Series};
 
@@ -23,11 +22,6 @@ fn canonical_i128(value: &AnyValue) -> Option<i128> {
     let text = text.trim();
     let parsed = text.parse::<i128>().ok()?;
     (text == parsed.to_string()).then_some(parsed)
-}
-
-pub(super) fn datetime_point(series: &Series, idx: usize) -> Option<i128> {
-    let value = series.get(idx).ok()?;
-    datetime_value_nanos(&value)
 }
 
 pub(super) fn format_nanos(value: i128) -> String {

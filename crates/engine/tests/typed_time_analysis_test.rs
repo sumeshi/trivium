@@ -5,7 +5,10 @@ use chrono::Utc;
 use polars::prelude::{DataFrame, DataType, NamedFrom, Series, TimeUnit};
 use serde_json::json;
 use trivium_engine::{
-    analysis::{analyze_series, histogram::histogram_series_annotated},
+    analysis::{
+        analyze_series,
+        histogram::{histogram_series, histogram_series_annotated},
+    },
     models::{ColumnMeta, ProjectMeta},
     ops,
     project_io::{read_project_dataframe, write_project_dataframe},
@@ -148,19 +151,33 @@ fn calendarless_time_and_out_of_range_native_values_are_invalid_without_formatti
     assert_eq!((result.missing, result.invalid), (1, 2));
     assert_eq!((histogram.missing, histogram.invalid), (1, 2));
     assert!(result.sessions.is_empty() && result.gaps.is_empty() && result.bursts.is_empty());
+    let check_invalid = |series: &Series| {
+        let rows = [0, 1, 2];
+        let result = analyze_series("Timestamp", series, &rows, 1, 1, 1, 1).unwrap();
+        assert_eq!((result.missing, result.invalid), (1, 1));
+        for histogram in [
+            histogram_series("Timestamp", series, &rows, 3).unwrap(),
+            histogram_series_annotated("Timestamp", series, &rows, 3, None, &HashMap::new(), false)
+                .unwrap(),
+        ] {
+            assert_eq!((histogram.missing, histogram.invalid), (1, 1));
+            assert_eq!(histogram.buckets.iter().map(|b| b.count).sum::<u64>(), 1);
+            assert!(histogram
+                .buckets
+                .iter()
+                .all(|b| b.start == "1970-01-01T00:00:00" && b.end == b.start));
+        }
+    };
     for unit in [TimeUnit::Microseconds, TimeUnit::Milliseconds] {
-        let series = Series::new("Timestamp".into(), [Some(i64::MAX), None])
+        let series = Series::new("Timestamp".into(), [Some(i64::MAX), None, Some(0)])
             .cast(&DataType::Datetime(unit, None))
             .unwrap();
-        let result = analyze_series("Timestamp", &series, &[0, 1], 1, 1, 1, 1).unwrap();
-        assert_eq!((result.missing, result.invalid), (1, 1));
-        assert!(result.sessions.is_empty());
+        check_invalid(&series);
     }
-    let dates = Series::new("Timestamp".into(), [Some(i32::MAX), None])
+    let dates = Series::new("Timestamp".into(), [Some(i32::MAX), None, Some(0)])
         .cast(&DataType::Date)
         .unwrap();
-    let result = analyze_series("Timestamp", &dates, &[0, 1], 1, 1, 1, 1).unwrap();
-    assert_eq!((result.missing, result.invalid), (1, 1));
+    check_invalid(&dates);
 }
 
 fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
@@ -257,6 +274,22 @@ fn typed_parquet_analysis_survives_reopen_without_changing_stored_units() {
                 .map(|bucket| bucket.count)
                 .sum::<u64>(),
             3
+        );
+        let neighbors = ops::surround::surrounding_rows(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":id, "column":"c000001", "rowIndex":3, "mode":"neighbors", "count":1
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            neighbors
+                .rows
+                .iter()
+                .map(|row| row.row_index)
+                .collect::<Vec<_>>(),
+            [2, 3, 0]
         );
         let path = store.project_dir(&id).join("data.parquet");
         assert_eq!(

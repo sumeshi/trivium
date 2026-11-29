@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::analysis::{
-    datetime::parse_datetime_nanos,
     infer::{dtype_kind, ColumnKind, KindFlags},
+    temporal::datetime_value_nanos,
 };
 use crate::error::AppError;
 use crate::jobs::JobContext;
@@ -14,7 +14,6 @@ use crate::project_io::{
 };
 use crate::storage::load_flags;
 use crate::store::ProjectsStore;
-use crate::value_utils::anyvalue_to_json;
 
 use super::query::materialize_page_rows;
 
@@ -98,16 +97,16 @@ pub fn surrounding_rows_with_job(
             if index % 1024 == 0 {
                 job.check_cancelled()?;
             }
-            if kind.is_none() {
-                if let Ok(value) = series.get(index) {
+            if let Ok(value) = series.get(index) {
+                if kind.is_none() {
                     inferred.observe(&value);
                 }
-            }
-            if let Some(nanos) = nanos_at(series.as_materialized_series(), index) {
-                timed.push(TimedRow {
-                    index: batch.offset + index,
-                    nanos,
-                });
+                if let Some(nanos) = datetime_value_nanos(&value) {
+                    timed.push(TimedRow {
+                        index: batch.offset + index,
+                        nanos,
+                    });
+                }
             }
         }
         job.report_progress(
@@ -170,15 +169,4 @@ pub fn surrounding_rows_with_job(
     }
     job.check_cancelled()?;
     Ok(SurroundingRowsResponse { rows })
-}
-
-fn nanos_at(series: &polars::prelude::Series, index: usize) -> Option<i64> {
-    let value = series.get(index).ok()?;
-    let text = match anyvalue_to_json(&value) {
-        serde_json::Value::Null => return None,
-        serde_json::Value::String(text) => text,
-        serde_json::Value::Number(number) => number.to_string(),
-        other => other.to_string(),
-    };
-    parse_datetime_nanos(text.trim())
 }
