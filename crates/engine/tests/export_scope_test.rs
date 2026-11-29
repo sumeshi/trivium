@@ -151,7 +151,10 @@ fn omitted_scope_with_explicit_row_ids_cannot_widen_an_export() {
     });
     let run = |params| export_project(&store, serde_json::from_value(params).unwrap());
     let error = run(wire.clone()).unwrap_err().to_string();
-    assert!(error.contains("scope") && error.contains("selected"), "{error}");
+    assert!(
+        error.contains("scope") && error.contains("selected"),
+        "{error}"
+    );
     assert_eq!(fs::read(&destination).unwrap(), b"previous export");
     for (scope, expected) in [("filtered", 3), ("selected", 1), ("all", 5)] {
         let mut explicit = wire.clone();
@@ -177,7 +180,8 @@ fn duplicate_output_column_ids_fail_even_when_no_rows_match() {
             "search": search, "columns": [column, column]
         });
         let error = export_project(&store, serde_json::from_value(params).unwrap())
-            .unwrap_err().to_string();
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Duplicate export column"), "{error}");
         assert_eq!(fs::read(&destination).unwrap(), b"previous export");
     }

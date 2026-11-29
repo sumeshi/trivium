@@ -660,6 +660,40 @@ fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
 }
 
 #[test]
+fn sort_direction_is_validated_even_without_preset_filters() {
+    let (root, store, source, target, ids) = setup();
+    let destination = root.join("sort.json");
+    for direction in [None, Some("asc"), Some("desc")] {
+        let mut payload = save_payload(source, &ids, &destination);
+        payload.allow_overwrite = true;
+        payload.sort_direction = direction.map(str::to_owned);
+        save_preset(&store, payload).unwrap();
+        let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
+        assert_eq!(loaded.sort_direction.as_deref(), direction);
+    }
+    let original = fs::read(&destination).unwrap();
+    let mut payload = save_payload(source, &ids, &destination);
+    payload.allow_overwrite = true;
+    payload.sort_direction = Some("dsec".into());
+    assert!(save_preset(&store, payload)
+        .unwrap_err()
+        .to_string()
+        .contains("dsec"));
+    assert_eq!(fs::read(&destination).unwrap(), original);
+    let mut external: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    external["sortDirection"] = "dsec".into();
+    let invalid_path = root.join("external.json");
+    fs::write(&invalid_path, external.to_string()).unwrap();
+    assert!(
+        load_preset(&store, load_payload(Some(target), &invalid_path))
+            .unwrap_err()
+            .to_string()
+            .contains("dsec")
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
     let (root, store, source, target, ids) = setup();
     let destination = root.join("valid-filters.json");

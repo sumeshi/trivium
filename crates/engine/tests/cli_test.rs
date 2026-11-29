@@ -384,19 +384,32 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
 }
 
 #[test]
-fn invalid_annotation_flags_and_filters_fail_without_changing_the_saved_investigation() {
+fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investigation() {
     let root = std::env::temp_dir().join(format!("trivium-cli-validation-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let source = root.join("source.csv");
     fs::write(&source, "name\nalpha\nbeta\ngamma\n").unwrap();
     let mut cli = Session::start(&root.join("workspace"));
     let id = cli.call("import", json!({"path":source}))["meta"]["id"].clone();
+    let destination = root.join("previous.csv");
+    fs::write(&destination, b"previous export").unwrap();
     cli.call(
         "update_flag",
         json!({"projectId":id,"row_index":0,"flag":"critical","memo":"saved"}),
     );
 
     for (method, params, message) in [
+        (
+            "query",
+            json!({"projectId":id,"sortDirection":"dsec"}),
+            "Invalid sort direction",
+        ),
+        (
+            "export",
+            json!({"projectId":id,"destination":destination,"allowOverwrite":true,"scope":"all",
+                "sortKey":"c000001","sortDirection":"dsec"}),
+            "Invalid sort direction",
+        ),
         (
             "update_flag",
             json!({"projectId":id,"row_index":0,"flag":"critcal","memo":"wrong"}),
@@ -448,6 +461,7 @@ fn invalid_annotation_flags_and_filters_fail_without_changing_the_saved_investig
         );
     }
     let page = cli.call("query", json!({"projectId":id,"flagFilter":"critical"}));
+    assert_eq!(fs::read(&destination).unwrap(), b"previous export");
     assert_eq!(page["total_filtered_rows"], 1);
     assert_eq!(page["annotated_total"], 1);
     assert_eq!(page["rows"][0]["row_index"], 0);

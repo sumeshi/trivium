@@ -322,18 +322,18 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
             .into_iter()
             .all(|column| !column.trim().is_empty() && seen.insert(column.to_lowercase()))
     };
-    if let Some(filters) = &preset.filters {
+    let filters = preset.filters.as_ref();
+    QuerySpec {
+        sort_direction: preset.sort_direction.clone(),
+        search: filters.map(|filters| filters.search.clone()),
+        flag_filter: filters.map(|filters| filters.flag_filter.clone()),
+        ..QuerySpec::default()
+    }
+    .validate_filter()?;
+    if let Some(filters) = filters {
         if !unique_columns(filters.search_columns.iter().map(String::as_str).collect()) {
             return Err(AppError::Message("Invalid preset search columns.".into()));
         }
-        // Reuse the same search and flag parser as query/export/bulk, including
-        // combinations. A preset must not widen an invalid filter.
-        QuerySpec {
-            search: Some(filters.search.clone()),
-            flag_filter: Some(filters.flag_filter.clone()),
-            ..QuerySpec::default()
-        }
-        .validate_filter()?;
         if !preset.columns.is_empty() {
             validate_qualified_search(&filters.search, &preset.columns, None)?;
         }
