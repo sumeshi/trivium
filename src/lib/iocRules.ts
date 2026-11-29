@@ -1,5 +1,6 @@
 import type { BulkAnnotateArgs } from "./backend";
 import type { FlagSymbol, IocEntry } from "./types";
+import { normalizeSearchText } from "./searchScope.ts";
 
 export function isIocFlag(value: string): value is FlagSymbol {
   return value === "safe" || value === "suspicious" || value === "critical";
@@ -14,8 +15,9 @@ export function requireIocFlag(value: string, location = "IOC rule"): FlagSymbol
 
 /** Immediate input feedback only; the engine validates the canonical tokens. */
 export function iocQueryError(query: string): string | null {
-  if (!query.trim()) return "Enter a query first.";
-  const parts = (query.match(/"[^"]*"|"[^"]*$|[^"\s|]+|\|+/gu) ?? [])
+  const normalized = normalizeSearchText(query);
+  if (!normalized) return "Enter a query first.";
+  const parts = (normalized.match(/"[^"]*"|"[^"]*$|[^"\p{White_Space}|]+|\|+/gu) ?? [])
     .filter(part => !part.startsWith('"') || part.slice(1).replace(/"$/u, "").length > 0);
   let expectingTerm = true;
   for (let index = 0; index < parts.length; index += 1) {
@@ -44,7 +46,7 @@ export function iocQueryError(query: string): string | null {
 export function requireIocQuery(value: string, location = "IOC rule"): string {
   const error = iocQueryError(value);
   if (error) throw new Error(`${location}: ${error}`);
-  return value.trim();
+  return normalizeSearchText(value);
 }
 
 const MAX_CELL_VALUE_BYTES = 64 * 1024;
@@ -54,8 +56,9 @@ export function prepareIocEntries(entries: readonly IocEntry[]): IocEntry[] {
   return entries.flatMap<IocEntry>((entry, index) => {
     const location = `IOC rule ${index + 1}`;
     const flag = requireIocFlag(entry.flag, location), tag = entry.tag.trim();
+    const query = normalizeSearchText(entry.query);
     if (entry.cell) {
-      if (entry.query.trim()) throw new Error(`${location}: choose a query or a cell value, not both.`);
+      if (query) throw new Error(`${location}: choose a query or a cell value, not both.`);
       const { column, value } = entry.cell;
       if (typeof column !== "string" || !column.trim() || typeof value !== "string") {
         throw new Error(`${location}: choose a column and enter its exact value.`);
@@ -65,7 +68,6 @@ export function prepareIocEntries(entries: readonly IocEntry[]): IocEntry[] {
       }
       return [{ flag, tag, query: "", cell: { column, value } }];
     }
-    const query = entry.query.trim();
     if (!query) {
       if (tag) throw new Error(`${location}: Enter a query first.`);
       return [];

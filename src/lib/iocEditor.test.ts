@@ -104,6 +104,18 @@ test('Export includes unsaved definitions while Import replaces the saved baseli
   f.editor.dispose();
 });
 
+test('a whitespace-only IOC cannot start a bulk change, even with a pasted next-line character', async () => {
+  const f = fixture();
+  const id = get(f.editor.state).entries[0].id!;
+  for (const query of ['\u0085', ' \t\u0085 \uFEFF\u0085 ']) {
+    f.editor.update(id, 'query', query);
+    assert.equal(await f.editor.apply(id), false);
+    assert.match(get(f.editor.state).error, /query/i);
+    assert.deepEqual(f.calls, []);
+  }
+  f.editor.dispose();
+});
+
 test('an accepted IOC Apply freezes its case and full literal through panel teardown and save drain', async () => {
   await flushAllSaves().catch(() => {});
   const reply = deferred<{ updated: number }>();

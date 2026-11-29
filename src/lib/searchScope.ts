@@ -1,6 +1,10 @@
-/** Match engine Unicode whitespace trimming after the UI's existing trim. */
+/** Strip Unicode whitespace and the BOM accepted as padding by the search box. */
 export function normalizeSearchText(search: string): string {
-  return search.trim().replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+  let start = 0, end = search.length;
+  const padding = /[\p{White_Space}\uFEFF]/u;
+  while (start < end && padding.test(search[start])) start++;
+  while (end > start && padding.test(search[end - 1])) end--;
+  return search.slice(start, end);
 }
 
 /** An empty text query does not inspect columns; retain the picker state elsewhere. */

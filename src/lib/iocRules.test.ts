@@ -92,6 +92,9 @@ test("IOC queries need an effective term and complete OR operands before Save or
 });
 
 test("IOC input feedback preserves existing quoted literals, OR shorthand and normal words", () => {
+  assert.equal(requireIocQuery('\u0085\uFEFFhost:"\u0085"\uFEFF\u0085'), 'host:"\u0085"');
+  assert.equal(requireIocQuery('host:\uFEFFdata'), 'host:\uFEFFdata');
+  assert.ok(iocQueryError('host:\u0085data'));
   for (const query of ['powershell', 'host:ws01|ws02', 'one|||two', 'one | -two', 'command:"powershell -enc"', '"|"', '"||"', '" "', 'host:" "', '"-"', '"host:"', '-', 'OR', 'one "" two', 'host:"""value', '"unterminated phrase']) {
     assert.equal(iocQueryError(query), null, query);
     assert.equal(requireIocQuery(` ${query} `), query);

@@ -64,7 +64,7 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
         assert web.command("load_project", {"projectId": owner}, request=True)["iocs"] == saved
     # Unsaved invalid editor rows must be visibly invalid too.
     _open_iocs(web)
-    for query in ["|", "||", '""']:
+    for query in ["|", "||", '""', "\u0085"]:
         web.named("Add rule", ".ioc-panel")
         index = web.script("return document.querySelectorAll('.ioc-row').length-1;")
         web.write('.ioc-editor input[aria-label^="Rule query"]', query)
@@ -82,6 +82,7 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
     assert len(web.command("query_project_rows", {"projectId": owner, "search": "", "offset": 0, "limit": 10})["rows"]) == 2
     report["invalid_ioc_queries"] = {"queries": ["|", "||", '""'], "annotations_unchanged": True,
                                      "saved_rules_unchanged": True, "gui_apply_disabled": True,
+                                     "unicode_whitespace_apply_disabled": True,
                                      "ordinary_empty_search_returns_all": True}
 
 
