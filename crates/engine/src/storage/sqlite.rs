@@ -101,6 +101,10 @@ pub(crate) fn advance_revision(db: &Connection, delta: i64) -> Result<(u64, usiz
          WHERE singleton=1 AND metadata IS NOT NULL",
         [],
     )?;
+    revision_and_flagged_count(db)
+}
+
+pub(crate) fn revision_and_flagged_count(db: &Connection) -> Result<(u64, usize)> {
     let (version, count): (i64, i64) = db.query_row(
         "SELECT revision,flagged_count FROM project_state WHERE singleton=1",
         [],

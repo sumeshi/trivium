@@ -8,7 +8,9 @@ use crate::{
     models::{FlagEntry, UpdateFlagResponse},
 };
 
-use super::sqlite::{advance_revision, connect, revision, PROJECT_DATABASE};
+use super::sqlite::{
+    advance_revision, connect, revision, revision_and_flagged_count, PROJECT_DATABASE,
+};
 
 pub(crate) fn connection(path: &Path) -> Result<Connection> {
     if path.file_name().is_none_or(|name| name != PROJECT_DATABASE) {
@@ -76,11 +78,7 @@ pub fn load_page_flag_snapshot(
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
     let mut db = connection(path)?;
     let tx = db.transaction()?;
-    let (count, version): (i64, i64) = tx.query_row(
-        "SELECT flagged_count,revision FROM project_state WHERE singleton=1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
+    let (version, count) = revision_and_flagged_count(&tx)?;
     let mut statement = tx.prepare("SELECT entry FROM annotations WHERE row_id=?1")?;
     let mut flags = HashMap::new();
     for index in rows {
@@ -93,7 +91,7 @@ pub fn load_page_flag_snapshot(
     }
     drop(statement);
     tx.commit()?;
-    Ok((flags, usize::try_from(count)?, u64::try_from(version)?))
+    Ok((flags, count, version))
 }
 
 pub fn load_flag(path: &Path, index: usize) -> Result<Option<FlagEntry>> {
@@ -158,10 +156,14 @@ pub fn patch_flag_atomic(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous = read_entry(&tx, index)?;
     let entry = apply_annotation_patch(previous.as_ref(), patch);
-    let delta = i64::from(entry.as_ref().is_some_and(super::is_recognized_flag))
-        - i64::from(previous.as_ref().is_some_and(super::is_recognized_flag));
-    write_entry(&tx, index, entry.as_ref())?;
-    let (revision, flagged_records) = advance_revision(&tx, delta)?;
+    let (revision, flagged_records) = if entry == previous {
+        revision_and_flagged_count(&tx)?
+    } else {
+        let delta = i64::from(entry.as_ref().is_some_and(super::is_recognized_flag))
+            - i64::from(previous.as_ref().is_some_and(super::is_recognized_flag));
+        write_entry(&tx, index, entry.as_ref())?;
+        advance_revision(&tx, delta)?
+    };
     tx.commit()?;
     Ok(UpdateFlagResponse {
         entry,

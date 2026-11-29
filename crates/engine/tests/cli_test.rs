@@ -197,6 +197,18 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
         json!({"projectId":id,"target":"selection","rowIndices":[1],"flag":"suspicious"});
     let preview = cli.call("bulk_preview", bulk.clone());
     assert_eq!(preview["count"], 1);
+    let same_flag = cli.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"flag":"critical"}),
+    );
+    assert_eq!(same_flag, updated);
+    let already_clear = cli.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":1,"flag":"","memo":null}),
+    );
+    assert!(already_clear["entry"].is_null());
+    assert_eq!(already_clear["revision"], updated["revision"]);
+    assert_eq!(already_clear["flaggedRecords"], 1);
     bulk["previewToken"] = preview["previewToken"].clone();
     assert_eq!(cli.call("bulk_apply", bulk)["updated"], 1);
     assert_eq!(cli.call("bulk_undo", json!({"projectId":id}))["updated"], 1);
