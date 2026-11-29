@@ -43,6 +43,8 @@ export interface EditorGroup {
   kind: "and" | "or";
   collapsed: boolean;
   children: EditorNode[];
+  /** Original bounds let each analysis control recognize its own unedited period after reopening. */
+  period?: { source: string; column: string; start: string; end: string };
   /** Search chips belong to the root expression and combine with Rules by AND. */
   snippets?: FormatSnippet[];
 }
@@ -83,6 +85,27 @@ export function conditionValues(row: EditorCondition): string[] {
   return [row.value];
 }
 
+function periodBounds(node: EditorGroup, column: string): { start: string; end: string } | null {
+  if (node.kind !== "and" || node.children.length !== 3) return null;
+  let guarded = false, start: string | undefined, end: string | undefined;
+  for (const child of node.children) {
+    if (child.type !== "condition" || child.column !== column || child.negated) return null;
+    const values = conditionValues(child);
+    if (values.length !== 1) return null;
+    if (child.op === "regex" && values[0] === "\\S") guarded = true;
+    if (child.op === "ge") start = values[0];
+    if (child.op === "le") end = values[0];
+  }
+  return guarded && start !== undefined && end !== undefined ? { start, end } : null;
+}
+
+function ownedPeriod(node: EditorNode, source: string): boolean {
+  if (node.type !== "group" || node.period?.source !== source) return false;
+  const { column, start, end } = node.period;
+  const bounds = periodBounds(node, column);
+  return bounds !== null && bounds.start === start && bounds.end === end;
+}
+
 const ROOT_ID = "root";
 
 function rootGroup(): EditorGroup {
@@ -95,9 +118,8 @@ export function createConditionState(scope: {
   searchColumns?: Readable<readonly string[]>;
 } = {}) {
   const tree = writable<EditorGroup>(rootGroup());
-  // Only unchanged ranges added by this analysis control can be replaced. A
-  // restored tree or a user-edited range becomes an ordinary investigation rule.
-  const ranges = new Map<string, { id: string; signature: string }>();
+  // A selection can replace its own live range. Restoring history starts a new selection.
+  const activePeriods = new Map<string, string>();
   const groupSelectionState = writable<GroupSelection | null>(null);
   const groupRuleIdsState = writable<readonly string[]>([]);
   let groupFilter: GroupFilterSnapshot | null = null;
@@ -119,23 +141,20 @@ export function createConditionState(scope: {
       return condition !== null && available.has(JSON.stringify(condition));
     });
   };
-  // Moving the three AND rows changes their presentation, not their bounds.
-  const signature = (node: EditorNode) => JSON.stringify(node.type === "group"
-    ? { ...node, children: [...node.children].sort((a, b) => a.id.localeCompare(b.id)) } : node,
-    (key, value: unknown) => key === "collapsed" ? undefined : value);
   const conditionTree = {
     subscribe: tree.subscribe,
     set(root: EditorGroup): void {
-      ranges.clear();
+      activePeriods.clear();
       setGroupFilter(null);
       tree.set(root);
     },
     update(update: (root: EditorGroup) => EditorGroup): void {
       tree.update((root) => {
         const next = update(root);
-        for (const [source, owned] of ranges) {
-          const node = next.kind === "and" && next.children.find((child) => child.id === owned.id);
-          if (!node || signature(node) !== owned.signature) ranges.delete(source);
+        for (const [source, id] of activePeriods) {
+          if (next.kind !== "and" || !next.children.some(node => node.id === id && ownedPeriod(node, source))) {
+            activePeriods.delete(source);
+          }
         }
         if (groupFilter && (groupSignature(next, groupFilter.ids) !== groupFilter.signature
           || !groupPathPresent(next, groupFilter.selection))) setGroupFilter(null);
@@ -273,42 +292,33 @@ export function createConditionState(scope: {
     });
     const range: EditorGroup = {
       type: "group", id: crypto.randomUUID(), kind: "and", collapsed: false,
+      period: { source, column, start, end },
       children: [bound("regex", "\\S"), bound("ge", start), bound("le", end)],
     };
     conditionTree.update((root) => {
-      const owned = ranges.get(source);
-      const next = owned
-        ? { ...root, children: root.children.map((node) => node.id === owned.id ? range : node) }
+      const owned = activePeriods.get(source);
+      activePeriods.set(source, range.id);
+      return owned
+        ? { ...root, children: root.children.map(node => node.id === owned ? range : node) }
         : appendConditionsAnd(root, [range]);
-      ranges.set(source, { id: range.id, signature: signature(range) });
-      return next;
     });
   }
 
-  /** Remove this control's period, including an intact period restored from a view. */
+  /** Reset only the timeline's own intact period, even after restoring the editor tree. */
   function clearRangeFilter(column: string, source = "timeline"): void {
-    const owned = ranges.get(source);
-    const otherRanges = new Set([...ranges].filter(([name]) => name !== source).map(([, range]) => range.id));
-    const canonicalRange = (node: EditorNode) => {
-      if (node.type !== "group" || node.kind !== "and" || node.children.length !== 3) return false;
-      const values = node.children.filter((child): child is EditorCondition => child.type === "condition");
-      return values.length === 3
-        && values.every(value => value.column === column && !value.negated && conditionValues(value).length === 1)
-        && values.some(value => value.op === "regex" && conditionValues(value)[0] === "\\S")
-        && values.some(value => value.op === "ge") && values.some(value => value.op === "le");
+    const shouldClear = (node: EditorNode) => {
+      if (node.type !== "group") return false;
+      if (node.period) return ownedPeriod(node, source);
+      // Views and portable presets without ownership can only identify a period by its bounds.
+      return source === "timeline" && periodBounds(node, column) !== null;
     };
     conditionTree.update(root => {
-      // OR and mixed manual groups cannot be safely widened by pruning children.
-      if (canonicalRange(root) && !otherRanges.has(root.id)) return { ...root, children: [] };
       if (root.kind !== "and") return root;
-      const children = root.children.filter(node => {
-        if (otherRanges.has(node.id)) return true;
-        if (owned?.id === node.id && owned.signature === signature(node)) return false;
-        return !canonicalRange(node) || node.type === "group" && Boolean(node.snippets?.length);
-      });
+      // A preset can restore the range itself as the root. Search chips remain in effect.
+      if (shouldClear(root)) return { ...root, period: undefined, children: [] };
+      const children = root.children.filter(node => !shouldClear(node) || node.type === "group" && node.snippets?.length);
       return children.length === root.children.length ? root : { ...root, children };
     });
-    ranges.delete(source);
   }
 
   function addCondition(groupId: string, column: string): void {

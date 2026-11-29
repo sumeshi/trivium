@@ -3,6 +3,7 @@ import test from "node:test";
 import { get } from "svelte/store";
 import { appendEmptyColumnRule } from "./appliedFilterSummary.ts";
 import { createConditionState, presetCondition } from "./stores/condition.ts";
+import { savedViewFromUnknown } from "./viewStateMapping.ts";
 import type { EditorCondition, EditorGroup } from "./stores/condition.ts";
 import type { ConditionNode } from "./types";
 
@@ -160,6 +161,49 @@ test("full timeline periods preserve a separately owned time-analysis range even
   state.filterByRange("OldTimelineColumn", "old-start", "old-end");
   state.clearRangeFilter("Timestamp");
   assert.deepEqual(get(state.conditionPayload), range("Timestamp", "analysis-later", "analysis-last"), "changing columns still clears this timeline's old range");
+});
+
+test("saved periods retain their source when both analysis controls filter the same column", () => {
+  const state = createConditionState();
+  state.filterByRange("Timestamp", "2026-01-01", "2026-01-03", "time-analysis");
+  state.filterByRange("Timestamp", "2026-01-01", "2026-01-02");
+  const saved = savedViewFromUnknown(JSON.parse(JSON.stringify({ version: 1, condition: get(state.conditionTree),
+    search: "", searchColumns: [], flagFilter: "all", bookmarkedOnly: false, sortKey: null,
+    sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["Timestamp"]);
+  assert.ok(saved);
+  const restored = createConditionState();
+  restored.conditionTree.set(saved.condition);
+  restored.clearRangeFilter("Timestamp");
+  assert.deepEqual(get(restored.conditionPayload), range("Timestamp", "2026-01-01", "2026-01-03"));
+});
+
+test("Show all preserves the user's edited timeline interval before and after restoring the view", () => {
+  const state = createConditionState();
+  state.filterByRange("Timestamp", "2026-01-01", "2026-01-31");
+  state.patchCondition(rangeGroup(state).children[1].id, { value: "2026-01-20" });
+  const edited = structuredClone(get(state.conditionTree));
+  for (const target of [state, createConditionState()]) {
+    if (target !== state) target.conditionTree.set(structuredClone(edited));
+    target.clearRangeFilter("Timestamp");
+    assert.deepEqual(get(target.conditionPayload), range("Timestamp", "2026-01-20", "2026-01-31"));
+  }
+});
+
+test("Show all retains search chips on a restored root or nested period", () => {
+  const state = createConditionState();
+  const period = presetCondition(range("Timestamp", "2026-01-01", "2026-01-31"))!;
+  const format = { schemaVersion: 1 as const, id: "error", name: "Error", pattern: "error" };
+  state.conditionTree.set(period);
+  state.addPatternSnippet(format);
+  const withChips = structuredClone(get(state.conditionTree));
+  state.clearRangeFilter("Timestamp");
+  assert.equal(get(state.conditionTree).children.length, 0);
+  assert.deepEqual(get(state.conditionTree).snippets, withChips.snippets);
+  const root = presetCondition(host)!;
+  state.conditionTree.set({ ...root, children: [...root.children, { ...withChips, id: "nested" }] });
+  const before = get(state.conditionTree);
+  state.clearRangeFilter("Timestamp");
+  assert.deepEqual(get(state.conditionTree), before);
 });
 
 test("full timeline periods do not prune manual OR expressions or partial edited range groups", () => {
