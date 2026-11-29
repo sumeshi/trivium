@@ -39,6 +39,31 @@ fn sample(name: &str, bytes: impl AsRef<[u8]>, options: ImportOptions) -> (TempD
 }
 
 #[test]
+fn recoverable_csv_quote_errors_count_against_the_sample_scan_limit_not_the_row_limit() {
+    for (bad_rows, truncated) in [(21, false), (200, true)] {
+        let text = format!(
+            "name,id\n{}valid,2\n",
+            "\"broken\"suffix,1\n".repeat(bad_rows)
+        );
+        let (_, preview) = sample(
+            "sample.csv",
+            text,
+            ImportOptions {
+                recover: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(preview.truncated, truncated);
+        assert_eq!(preview.warnings.len(), 8);
+        if truncated {
+            assert!(preview.rows.is_empty());
+        } else {
+            assert_eq!(preview.rows, [vec![Some("valid".into()), Some("2".into())]]);
+        }
+    }
+}
+
+#[test]
 fn tab_candidate_does_not_change_the_selected_comma_parser() {
     let (_root, result) = sample(
         "events.csv",

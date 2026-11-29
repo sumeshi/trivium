@@ -40,6 +40,7 @@ pub(crate) fn unreadable_tail(error: &csv::Error) -> Option<usize> {
         })
 }
 
+#[derive(Clone, Copy)]
 enum State {
     Start,
     Plain,
@@ -47,7 +48,42 @@ enum State {
     AfterQuote,
 }
 
-pub(super) struct QuoteCheckedReader<R> {
+impl State {
+    fn next(self, byte: u8, separator: u8) -> Self {
+        match self {
+            State::Start if byte == b'"' => State::Quoted,
+            State::Start if byte == separator || matches!(byte, b'\r' | b'\n') => State::Start,
+            State::Start => State::Plain,
+            State::Plain if byte == separator || matches!(byte, b'\r' | b'\n') => State::Start,
+            State::Plain => State::Plain,
+            State::Quoted if byte == b'"' => State::AfterQuote,
+            State::Quoted => State::Quoted,
+            State::AfterQuote if byte == b'"' => State::Quoted,
+            State::AfterQuote if byte == separator || matches!(byte, b'\r' | b'\n') => State::Start,
+            State::AfterQuote => State::Plain,
+        }
+    }
+}
+
+/// Keep only records whose boundary is known when the sample ends mid-file.
+pub(crate) fn complete_prefix(text: &str, complete: bool, separator: u8) -> (&str, bool) {
+    let mut state = State::Start;
+    let mut end = 0;
+    for (offset, byte) in text.bytes().enumerate() {
+        let newline = matches!(byte, b'\r' | b'\n');
+        state = state.next(byte, separator);
+        if newline && !matches!(state, State::Quoted) {
+            end = offset + 1;
+        }
+    }
+    if complete && !matches!(state, State::Quoted) {
+        (text, false)
+    } else {
+        (&text[..end], end != text.len())
+    }
+}
+
+pub(crate) struct QuoteCheckedReader<R> {
     inner: R,
     separator: u8,
     state: State,
@@ -67,7 +103,7 @@ pub(super) struct QuoteCheckedReader<R> {
 }
 
 impl<R: Read> QuoteCheckedReader<R> {
-    pub(super) fn new(
+    pub(crate) fn new(
         inner: R,
         separator: u8,
         job: Option<JobId>,
@@ -138,21 +174,13 @@ impl<R: Read> QuoteCheckedReader<R> {
             }
             self.record_bytes += 1;
         }
-        self.state = match self.state {
-            State::Start if byte == b'"' => {
-                self.quote_line = self.line;
-                State::Quoted
-            }
-            State::Start if byte == self.separator || newline => State::Start,
-            State::Start => State::Plain,
-            State::Plain if byte == self.separator || newline => State::Start,
-            State::Plain => State::Plain,
-            State::Quoted if byte == b'"' => State::AfterQuote,
-            State::Quoted => State::Quoted,
-            State::AfterQuote if byte == b'"' => State::Quoted,
-            State::AfterQuote if byte == self.separator || newline => State::Start,
-            State::AfterQuote => State::Plain,
-        };
+        let next = self.state.next(byte, self.separator);
+        match (self.state, next) {
+            (State::Start, State::Quoted) => self.quote_line = self.line,
+            (State::AfterQuote, State::Plain) => self.positions.mark_bad_quote(),
+            _ => {}
+        }
+        self.state = next;
         if byte == b'\r' || (byte == b'\n' && !self.previous_cr) {
             self.line += 1;
         }

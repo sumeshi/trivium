@@ -14,6 +14,7 @@ mod json;
 
 pub const MAX_PREVIEW_BYTES: usize = 256 * 1024;
 const MAX_ROWS: usize = 20;
+const MAX_SAMPLE_RECORDS: usize = 200;
 const MAX_COLUMNS: usize = 20;
 const MAX_CELL_CHARS: usize = 200;
 const MAX_DISPLAY_CHARS: usize = 20_000;
@@ -148,7 +149,7 @@ pub fn preview_import_with_job(
             &text,
             complete,
             payload.delimiter.as_deref(),
-            options.has_headers,
+            &options,
             &mut result,
             job,
         )?,

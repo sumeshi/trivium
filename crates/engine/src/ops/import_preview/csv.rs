@@ -1,76 +1,62 @@
 use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS};
-use crate::{error::AppError, jobs::JobContext};
+use crate::{
+    error::AppError,
+    import::{
+        csv::{complete_prefix, PhysicalPositions, QuoteCheckedReader},
+        options::ImportOptions,
+    },
+    jobs::JobContext,
+};
 
-#[derive(Clone, Copy)]
-enum State {
-    Start,
-    Plain,
-    Quoted,
-    AfterQuote,
-}
-
-/// Keep only records whose boundary is known when the sample ends mid-file.
-/// This mirrors CSV quoting; it does not split a multiline quoted value.
-fn complete_prefix(text: &str, complete: bool, separator: u8) -> (&str, bool) {
-    let mut state = State::Start;
-    let mut end = 0;
-    for (offset, byte) in text.bytes().enumerate() {
-        let newline = matches!(byte, b'\r' | b'\n');
-        state = match state {
-            State::Start if byte == b'"' => State::Quoted,
-            State::Start if byte == separator || newline => State::Start,
-            State::Start => State::Plain,
-            State::Plain if byte == separator || newline => State::Start,
-            State::Plain => State::Plain,
-            State::Quoted if byte == b'"' => State::AfterQuote,
-            State::Quoted => State::Quoted,
-            State::AfterQuote if byte == b'"' => State::Quoted,
-            State::AfterQuote if byte == separator || newline => State::Start,
-            State::AfterQuote => State::Plain,
-        };
-        if newline && !matches!(state, State::Quoted) {
-            end = offset + 1;
-        }
-    }
-    if complete && !matches!(state, State::Quoted) {
-        (text, false)
-    } else {
-        (&text[..end], end != text.len())
-    }
-}
-
-fn reader(text: &str, separator: u8) -> csv::Reader<std::io::Cursor<Vec<u8>>> {
+fn reader(text: &str, separator: u8) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
     // csv-core consumes one UTF-8 BOM. Supply a marker so a literal leading
     // U+FEFF in already-decoded source text remains evidence.
     let mut bytes = Vec::with_capacity(text.len() + 3);
     bytes.extend_from_slice(b"\xef\xbb\xbf");
     bytes.extend_from_slice(text.as_bytes());
-    csv::ReaderBuilder::new()
+    let positions = PhysicalPositions::default();
+    let checked = QuoteCheckedReader::new(
+        std::io::Cursor::new(bytes),
+        separator,
+        None,
+        positions.clone(),
+    );
+    let reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
         .delimiter(separator)
-        .from_reader(std::io::Cursor::new(bytes))
+        .from_reader(checked);
+    (reader, positions)
 }
 
 fn candidate(text: &str, complete: bool, separator: u8) -> Option<usize> {
     let (text, _) = complete_prefix(text, complete, separator);
-    let rows = reader(text, separator)
-        .records()
-        .take(MAX_ROWS + 1)
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let width = rows.first()?.len();
-    (rows.len() >= 2 && width > 1 && rows.iter().all(|row| row.len() == width)).then_some(width)
+    let (mut reader, positions) = reader(text, separator);
+    let mut row = csv::StringRecord::new();
+    let mut count = 0;
+    let mut width = 0;
+    while count <= MAX_ROWS && reader.read_record(&mut row).ok()? {
+        if row.len() < 2
+            || (count > 0 && row.len() != width)
+            || positions.record(row.position()).ok()?.bad_quote
+        {
+            return None;
+        }
+        width = row.len();
+        count += 1;
+    }
+    (count >= 2).then_some(width)
 }
 
 pub(super) fn preview(
     text: &str,
     complete: bool,
     delimiter: Option<&str>,
-    has_headers: bool,
+    options: &ImportOptions,
     result: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
+    let has_headers = options.has_headers;
     let separator = crate::import::csv::build_delimiter(delimiter)?.unwrap_or(b',');
     let current = candidate(text, complete, separator);
     if current.is_none() {
@@ -91,7 +77,7 @@ pub(super) fn preview(
         result.truncated = true;
         result.warning("An incomplete CSV record at the end of the sample is not shown.");
     }
-    let mut records = reader(text, separator);
+    let (mut records, positions) = reader(text, separator);
     let mut records = records.records();
     let mut headers = Vec::new();
     let mut expected = 0;
@@ -100,6 +86,9 @@ pub(super) fn preview(
             let record = record.map_err(|error| {
                 AppError::Message(format!("Failed to preview CSV header: {error}"))
             })?;
+            if let Some(error) = positions.record(record.position())?.quote_error() {
+                return Err(error);
+            }
             expected = record.len();
             headers = record.iter().take(MAX_COLUMNS).map(str::to_owned).collect();
         }
@@ -107,10 +96,21 @@ pub(super) fn preview(
     let mut width = expected;
     let mut rows = Vec::new();
     let mut unequal = false;
-    for record in records.take(MAX_ROWS + 1) {
+    for (index, record) in records.enumerate() {
+        if index >= super::MAX_SAMPLE_RECORDS {
+            result.truncated = true;
+            break;
+        }
         job.check_cancelled()?;
         match record {
             Ok(record) => {
+                if let Some(error) = positions.record(record.position())?.quote_error() {
+                    result.warning(error.to_string());
+                    if options.recover {
+                        continue;
+                    }
+                    break;
+                }
                 if rows.len() == MAX_ROWS {
                     result.truncated = true;
                     break;

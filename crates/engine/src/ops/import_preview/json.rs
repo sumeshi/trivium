@@ -3,14 +3,12 @@ use std::{collections::HashMap, fmt};
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::{value::RawValue, Value};
 
-use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS};
+use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS, MAX_SAMPLE_RECORDS};
 use crate::{
     error::AppError,
     import::{blank_json_line, parse_json_value, value_to_cell, visit_fields, visit_leaves},
     jobs::JobContext,
 };
-
-const MAX_SAMPLE_RECORDS: usize = 200;
 
 fn record(raw: &[u8]) -> Result<Value, String> {
     let value = parse_json_value(raw).map_err(|error| error.to_string())?;

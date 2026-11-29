@@ -21,8 +21,9 @@ use crate::{
 
 mod positions;
 mod quotes;
-pub(super) use positions::PhysicalPositions;
+pub(crate) use positions::PhysicalPositions;
 pub(super) use quotes::unreadable_tail;
+pub(crate) use quotes::{complete_prefix, QuoteCheckedReader};
 
 pub(super) struct Prepared {
     pub reader: csv::Reader<Box<dyn Read>>,
@@ -145,7 +146,11 @@ pub(super) fn prepare(
     let header_line = if headers.is_empty() {
         None
     } else {
-        Some(positions.line(headers.position())?)
+        let start = positions.record(headers.position())?;
+        if let Some(error) = start.quote_error() {
+            return Err(error);
+        }
+        Some(start.line)
     };
     if let Some(line) = header_line {
         validate_width(
@@ -170,15 +175,17 @@ pub(super) fn prepare(
                     )))
                 }
             };
-            let line = positions.line(record.position())?;
+            let start = positions.record(record.position())?;
+            let line = start.line;
             validate_width(
                 record.len(),
                 annotations,
                 format_args!("CSV record at line {line}"),
             )?;
-            if record
-                .iter()
-                .any(|field| std::str::from_utf8(field).is_err())
+            if start.bad_quote
+                || record
+                    .iter()
+                    .any(|field| std::str::from_utf8(field).is_err())
             {
                 continue;
             }

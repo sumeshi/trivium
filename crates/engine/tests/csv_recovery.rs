@@ -44,6 +44,73 @@ fn recovery() -> ImportOptions {
 }
 
 #[test]
+fn closing_quote_suffix_never_merges_evidence_and_recovery_resumes_at_the_next_record() {
+    use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("closing-quote.csv");
+    let body = b"id,text,other\r\n\r\n1,\"escaped \"\"q\"\"\",x\r\n2,\"bad\r\nline\"suffix,\"other\r\nfield\"\r\n3,bare\"quote,y\r\n";
+    fs::write(&path, body).unwrap();
+    for recover in [false, true] {
+        let options = ImportOptions {
+            recover,
+            ..Default::default()
+        };
+        let preview = preview_import(PreviewImportPayload {
+            path: path.to_string_lossy().into(),
+            delimiter: None,
+            import_options: Some(options.clone()),
+        })
+        .unwrap();
+        assert_eq!(preview.rows.len(), if recover { 2 } else { 1 });
+        assert!(preview
+            .warnings
+            .iter()
+            .any(|w| w.contains("closing quote") && w.contains("line 4")));
+        let result = read(&path, &options, limits());
+        if recover {
+            let (frame, summary) = result.unwrap();
+            assert_eq!(summary.report.skipped_records, 1);
+            assert_eq!(summary.report.issues[0].source_record, Some(4));
+            let lines: Vec<_> = frame
+                .column(INTERNAL_SOURCE_RECORD)
+                .unwrap()
+                .i64()
+                .unwrap()
+                .no_null_iter()
+                .collect();
+            assert_eq!(lines, [3, 7]);
+            let text = frame.column("c000002").unwrap().str().unwrap();
+            assert_eq!(text.get(0), Some("escaped \"q\""));
+            assert_eq!(text.get(1), Some("bare\"quote"));
+        } else {
+            let error = result.err().unwrap();
+            assert!(
+                error.contains("closing quote") && error.contains("line 4"),
+                "{error}"
+            );
+        }
+    }
+    // Even a wider malformed first record cannot establish a headerless schema.
+    fs::write(&path, b"\"bad\"x,2,3\nok,kept\n").unwrap();
+    let options = ImportOptions {
+        recover: true,
+        has_headers: false,
+        ..Default::default()
+    };
+    let (_, summary) = read(&path, &options, limits()).unwrap();
+    assert_eq!(summary.columns.len(), 2);
+    assert_eq!(summary.report.skipped_records, 1);
+    // With headers enabled the invalid schema must be rejected.
+    assert!(read(&path, &recovery(), limits()).is_err());
+    assert!(preview_import(PreviewImportPayload {
+        path: path.to_string_lossy().into(),
+        delimiter: None,
+        import_options: Some(recovery())
+    })
+    .is_err());
+}
+
+#[test]
 fn headerless_keeps_first_record_and_generates_stable_source_names() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("headerless.csv");

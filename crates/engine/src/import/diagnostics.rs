@@ -99,6 +99,17 @@ impl IssueSink {
     }
 }
 
+pub(crate) fn skipped_record(
+    report: &mut ImportReport,
+    sink: Option<&IssueSink>,
+    line: usize,
+    reason: impl AsRef<str>,
+) {
+    report.source_records += 1;
+    report.skipped_records += 1;
+    issue(report, sink, Some(line), ImportIssueAction::Skipped, reason);
+}
+
 /// Record once in both destinations, with the same bounded reason and order.
 /// I/O errors are retained by the sink and must be checked with `finish`.
 pub fn issue(

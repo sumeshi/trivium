@@ -17,6 +17,7 @@ mod annotations;
 mod batch_budget;
 mod reader;
 use annotations::{flag_entry, FlagColumns};
+pub(crate) use reader::{complete_prefix, PhysicalPositions, QuoteCheckedReader};
 
 /// Maximum number of records in one import batch. The byte limit can stop a
 /// batch earlier; the row limit keeps narrow tables from growing the batch
@@ -258,13 +259,10 @@ impl CsvImporter {
                                     break;
                                 }
                                 if matches!(err.kind(), csv::ErrorKind::Utf8 { .. }) {
-                                    report.source_records += 1;
-                                    report.skipped_records += 1;
-                                    diagnostics::issue(
+                                    diagnostics::skipped_record(
                                         report,
                                         diagnostics.as_ref(),
-                                        Some(positions.line(err.position())?),
-                                        ImportIssueAction::Skipped,
+                                        positions.line(err.position())?,
                                         positions.error(&err),
                                     );
                                     continue;
@@ -278,6 +276,20 @@ impl CsvImporter {
                         Some(Ok(record)) => record,
                     },
                 };
+                let start = positions.record(record.position())?;
+                let source_line = start.line;
+                if let Some(error) = start.quote_error() {
+                    if !*recover {
+                        return Err(error);
+                    }
+                    diagnostics::skipped_record(
+                        report,
+                        diagnostics.as_ref(),
+                        source_line,
+                        error.to_string(),
+                    );
+                    continue;
+                }
                 if record.len() > column_meta.len()
                     || (!*recover && record.len() != column_meta.len())
                 {
@@ -286,18 +298,14 @@ impl CsvImporter {
                     ));
                 }
                 let row_index = *rows_read;
-                let source_line = positions.line(record.position())?;
                 let annotation = if let Some(columns) = flag_columns {
                     match flag_entry(columns, &record) {
                         Ok(entry) => entry,
                         Err(error) if *recover => {
-                            report.source_records += 1;
-                            report.skipped_records += 1;
-                            diagnostics::issue(
+                            diagnostics::skipped_record(
                                 report,
                                 diagnostics.as_ref(),
-                                Some(source_line),
-                                ImportIssueAction::Skipped,
+                                source_line,
                                 format!("Invalid restored annotation: {error}"),
                             );
                             continue;
