@@ -9,7 +9,7 @@ mod strict_json;
 pub mod text_encoding;
 mod utf16;
 
-pub(crate) use json_source::{value_to_cell, visit_leaves};
+pub(crate) use json_source::{value_to_cell, visit_fields, visit_leaves};
 pub(crate) use strict_json::from_reader as parse_json_value;
 
 use polars::prelude::{DataFrame, NamedFrom, Series};

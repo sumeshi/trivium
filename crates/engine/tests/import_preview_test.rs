@@ -236,6 +236,29 @@ fn json_preview_uses_source_pointers_and_exact_number_text() {
 }
 
 #[test]
+fn json_preview_keeps_numeric_object_keys_separate_from_array_positions() {
+    let object = r#"{"a/b":{"~":{"0":"from object"}}}"#;
+    let array = r#"{"a/b":{"~":["from array"]}}"#;
+    for (name, source) in [
+        ("events.json", format!("[{object},{array}]")),
+        ("events.jsonl", format!("{object}\n{array}")),
+    ] {
+        let (_root, preview) = sample(name, source, ImportOptions::default());
+        assert_eq!(preview.columns, ["a~1b/~0/0", "a~1b/~0"]);
+        assert_eq!(
+            preview.rows,
+            [
+                vec![
+                    Some("from object".into()),
+                    Some(r#"{"0":"from object"}"#.into())
+                ],
+                vec![None, Some(r#"["from array"]"#.into())]
+            ]
+        );
+    }
+}
+
+#[test]
 fn invalid_json_records_are_visible_as_warnings_and_recovery_is_explicit() {
     let bytes = "{\"name\":\"first\"}\n{\"name\":\"discarded\",\"name\":\"duplicate\"}\n{\"name\":\"last\"}\n";
     let (_root, strict) = sample("data.jsonl", bytes, ImportOptions::default());

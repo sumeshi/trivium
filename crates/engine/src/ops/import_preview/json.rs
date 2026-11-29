@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{collections::HashMap, fmt};
 
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::{value::RawValue, Value};
@@ -6,7 +6,7 @@ use serde_json::{value::RawValue, Value};
 use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS};
 use crate::{
     error::AppError,
-    import::{blank_json_line, parse_json_value, value_to_cell, visit_leaves},
+    import::{blank_json_line, parse_json_value, value_to_cell, visit_fields, visit_leaves},
     jobs::JobContext,
 };
 
@@ -184,12 +184,20 @@ pub(super) fn preview(
         .iter()
         .map(|pointer| preview.clip(pointer.strip_prefix('/').unwrap_or(pointer), 80))
         .collect();
+    let columns: HashMap<_, _> = pointers
+        .iter()
+        .enumerate()
+        .map(|(index, pointer)| (pointer.as_str(), index))
+        .collect();
     for value in values {
-        if !preview.add_row(
-            pointers
-                .iter()
-                .map(|pointer| value.pointer(pointer).and_then(value_to_cell)),
-        ) {
+        let mut row = vec![None; columns.len()];
+        // Use the importer's object-field traversal. Arrays occupy a single cell.
+        visit_fields(&value, "", &mut |pointer, field| {
+            if let Some(&index) = columns.get(pointer) {
+                row[index] = value_to_cell(field);
+            }
+        });
+        if !preview.add_row(row) {
             break;
         }
     }
