@@ -122,7 +122,7 @@ test("empty and short results do not invent a scroll range", () => {
     assert.equal(scrollTopForRow(5, total, 800), 0);
     assert.equal(logicalRowAt(5, total, 800), 0);
     assert.deepEqual(virtualWindow(5, total, 800, BUFFER), {
-      start: 0, end: total, innerTop: 0, height: total * ROW_HEIGHT,
+      start: 0, end: total, visibleStart: 0, visibleEnd: total, innerTop: 0, height: total * ROW_HEIGHT,
     });
   }
   assert.equal(physicalHeight(2_000_000), MAX_PHYSICAL_HEIGHT);

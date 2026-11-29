@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 
 import {
   headerSelectionState,
@@ -64,3 +65,37 @@ test("header state distinguishes none, some, and all visible rows", () => {
   assert.equal(headerSelectionState(visible, new Set([2, 5, 6, 99])), "all");
   assert.equal(headerSelectionState([], new Set([1])), "none");
 });
+
+test("the table header selects only rows intersecting the viewport in result order", () => runSvelteTest(String.raw`
+import { get } from 'svelte/store';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+import { normalizeRow } from './src/lib/components/project_view/state.ts';
+globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
+globalThis.HTMLElement=class {};
+const workspace=createWorkspaceController();
+globalThis.__workspace=workspace;
+workspace.totalRows.set(100);
+workspace.totalFilteredRows.set(100);
+workspace.queryCountKnown.set(true);
+workspace.viewportHeight.set(64);
+workspace.scrollTop.set(20 * 32 + 1);
+const rows=Array.from({length:100},(_,position)=>normalizeRow({
+  row_index:99-position,cells:{},flag:'',memo:null,tags:[],bookmarked:false,
+}));
+workspace.registerLoadedPage(0,0,rows,0);
+workspace.toggleRowSelection(10);
+const table=await mountHeadless(await compileHeadless('DataTable'));
+const state=()=>table.$capture_state();
+await tick();
+assert.ok(state().virtualRows.length>3, 'overscan is active');
+state().toggleVisibleRows();await tick();
+assert.deepEqual([...get(workspace.selectedRowIds)], [10,79,78,77],
+  'select the two partial rows and one full row using original row ids');
+workspace.scrollTop.set(21 * 32);
+await tick();
+assert.equal(state().headerState,'all', 'offscreen rows do not make this viewport mixed');
+state().toggleVisibleRows();
+assert.deepEqual([...get(workspace.selectedRowIds)], [10,79],
+  'clearing the next viewport must preserve both offscreen selections');
+table.$destroy();workspace.dispose();
+`));

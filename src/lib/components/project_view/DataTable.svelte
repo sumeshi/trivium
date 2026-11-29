@@ -488,9 +488,11 @@
     const next = recycleSlots(virtualRows, (row) => row.position, rowSlots);
     if (next !== rowSlots) rowSlots = next;
   }
-  // The header checkbox covers only rows that are rendered right now. Selecting
-  // the whole result set is the bulk panel's "Current results" scope instead.
+  // Overscan rows are mounted for scrolling but remain outside the selection.
+  $: selectionStart = windowGeometry.visibleStart - startIndex;
+  $: selectionEnd = windowGeometry.visibleEnd - startIndex;
   $: visibleRowIds = virtualRows
+    .slice(selectionStart, selectionEnd)
     .map((item) => item.row?.row_index)
     .filter((rowIndex): rowIndex is number => rowIndex !== undefined);
   $: headerState = headerSelectionState(visibleRowIds, $selectedRowIds);

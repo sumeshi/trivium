@@ -123,18 +123,23 @@ export function virtualWindow(
   viewportHeight: number,
   bufferRows = 0,
   rowHeight = ROW_HEIGHT,
-): { start: number; end: number; innerTop: number; height: number } {
+) {
   const total = normalizeTotal(totalRows);
-  const viewport = normalizeViewport(viewportHeight) || rowHeight;
+  const measuredHeight = normalizeViewport(viewportHeight);
+  const viewport = measuredHeight || rowHeight;
   const buffer = Number.isFinite(bufferRows) ? Math.max(0, Math.floor(bufferRows)) : 0;
   const physicalTop = Number.isFinite(scrollTop)
     ? clamp(scrollTop, 0, maxScrollTop(total, viewport, rowHeight)) : 0;
   const logicalTop = logicalOffsetAt(physicalTop, total, viewport, rowHeight);
-  const start = Math.max(0, Math.floor(logicalTop / rowHeight) - buffer);
-  const end = Math.min(total, Math.ceil((logicalTop + viewport) / rowHeight) + buffer);
+  const visibleStart = Math.floor(logicalTop / rowHeight);
+  const viewportEnd = Math.min(total, Math.ceil((logicalTop + viewport) / rowHeight));
+  const start = Math.max(0, visibleStart - buffer);
+  const end = Math.min(total, viewportEnd + buffer);
   return {
     start,
     end,
+    visibleStart,
+    visibleEnd: measuredHeight > 0 ? viewportEnd : visibleStart,
     innerTop: physicalTop + start * rowHeight - logicalTop,
     height: physicalHeight(total, rowHeight),
   };

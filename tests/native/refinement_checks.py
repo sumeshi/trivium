@@ -69,7 +69,10 @@ def _checkboxes(web, report) -> None:
     web.click(header)
     checked = wait_for(lambda: web.script(_CHECKBOX), lambda value: value["checked"] and not value["mixed"], "themed checked header checkbox")
     assert checked["transform"] != initial["transform"] and checked["markerHeight"] >= 8, (initial, checked)
-    first = web.script("return document.querySelector('.data-row input[aria-label^=\"Select row \"]');")
+    view = web.state()
+    visible = [row["id"] for row in view["rows"] if row["bottom"] > view["top"] and row["top"] < view["bottom"]]
+    assert sorted(view["selectedIds"]) == sorted(visible), (view["selectedIds"], visible)
+    first = web.element(f'input[aria-label="Select row {visible[0]}"]')
     web.click(first)
     mixed = wait_for(lambda: web.script(_CHECKBOX), lambda value: value["mixed"], "themed mixed header checkbox")
     assert mixed["markerHeight"] < checked["markerHeight"] and mixed["transform"] != initial["transform"], mixed
