@@ -18,7 +18,6 @@ import base64
 import csv
 from datetime import datetime, timezone
 import json
-from http.client import RemoteDisconnected
 import math
 import os
 from pathlib import Path
@@ -29,11 +28,11 @@ import time
 import traceback
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, open_loopback, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -111,7 +110,7 @@ class WebView:
         request = Request(self.origin + path, encoded, method=method,
                           headers={"Content-Type": "application/json"})
         try:
-            with urlopen(request, timeout=600) as response:
+            with open_loopback(request, timeout=600) as response:
                 value = json.load(response).get("value")
         except HTTPError as error:
             raise AssertionError(f"WebDriver {method} {path}: {error.read(65536).decode('utf-8', errors='replace')}") from error
@@ -170,19 +169,21 @@ class WebView:
         )
         self.click(element)
 
-    def view(self) -> dict[str, Any]:
+    def read_only_script(self, source: str) -> Any:
+        """Only replay DOM observations; a dropped response may follow a successful command."""
         for attempt in range(3):
             try:
-                return self._view()
-            except (OSError, RemoteDisconnected) as error:
-                if attempt == 2:
+                return self.script(source)
+            except OSError as error:
+                reason = error.reason if isinstance(error, URLError) else error
+                if attempt == 2 or not isinstance(reason, (ConnectionAbortedError, ConnectionRefusedError, ConnectionResetError)):
                     raise
-                self.transport_retries.append(str(error))
+                self.transport_retries.append(type(reason).__name__)
                 time.sleep(.1)
         raise AssertionError("Unreachable")
 
-    def _view(self) -> dict[str, Any]:
-        return self.script(r"""
+    def view(self) -> dict[str, Any]:
+        return self.read_only_script(r"""
           const input=document.querySelector('.row-jump input');
           const boundary=[...document.querySelectorAll('.row-jump button')];
           const trace=window.__navigationIpc??window.__workspaceIpc??[];

@@ -11,6 +11,7 @@ from urllib.error import URLError
 import unittest
 from unittest.mock import Mock, patch
 
+from row_navigation import WebView
 from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace
 
 
@@ -161,8 +162,11 @@ class RuntimeTests(unittest.TestCase):
 
             class Handler(BaseHTTPRequestHandler):
                 def do_GET(self):
-                    payload = ({'Browser': 'Edg/145.1.2.3'}
-                               if self.path == '/json/version' else [{'type': 'webview', 'url': 'http://tauri.localhost', 'webSocketDebuggerUrl': 'ws://127.0.0.1/devtools/page/test'}])
+                    payload = {
+                        '/json/version': {'Browser': 'Edg/145.1.2.3'},
+                        '/json/list': [{'type': 'webview', 'url': 'http://tauri.localhost', 'webSocketDebuggerUrl': 'ws://127.0.0.1/devtools/page/test'}],
+                        '/status': {'value': {'ready': True}},
+                    }[self.path]
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json')
                     self.end_headers()
@@ -186,7 +190,7 @@ class RuntimeTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
-            # The owned CDP endpoint must stay local even when a machine has
+            # Both owned automation endpoints must stay local even when a machine has
             # proxy settings without a localhost exclusion.
             proxy = {'HTTP_PROXY': 'http://127.0.0.1:1', 'http_proxy': 'http://127.0.0.1:1',
                      'NO_PROXY': '', 'no_proxy': ''}
@@ -198,6 +202,8 @@ class RuntimeTests(unittest.TestCase):
                 self.assertNotIn('binary', app.capabilities['ms:edgeOptions'])
                 port = server.server_port
                 self.assertEqual(app.capabilities['ms:edgeOptions']['debuggerAddress'], f'127.0.0.1:{port}')
+                with patch('urllib.request._opener', None):
+                    self.assertEqual(WebView(port).request('GET', '/status'), {'ready': True})
                 self.assertEqual(child['WEBVIEW2_BROWSER_EXECUTABLE_FOLDER'], str(runtime))
                 self.assertEqual(child['TRIVIUM_NATIVE_PROFILE'], str(Path(environment['LOCALAPPDATA']) / 'native-webview-profile'))
                 self.assertNotIn('WEBVIEW2_USER_DATA_FOLDER', child)
@@ -250,7 +256,7 @@ class RuntimeTests(unittest.TestCase):
                      [{'type': 'webview', 'url': 'http://private.invalid/?secret=never-print-this'}])
             return Response(json.dumps(value).encode())
 
-        with patch('runtime._open_debugger', side_effect=endpoint), patch('runtime.time.monotonic', side_effect=[0, .01, 1]), patch('runtime.time.sleep'):
+        with patch('runtime.open_loopback', side_effect=endpoint), patch('runtime.time.monotonic', side_effect=[0, .01, 1]), patch('runtime.time.sleep'):
             with self.assertRaises(AssertionError) as failure:
                 app._wait_for_debugging(12345, timeout=1)
         message = str(failure.exception)
@@ -266,7 +272,7 @@ class RuntimeTests(unittest.TestCase):
         diagnostic = {}
         refused = URLError(OSError(10061, 'private-first-error'))
         timeout = URLError(TimeoutError('private-next-error'))
-        with patch('runtime._open_debugger', side_effect=[refused, timeout]):
+        with patch('runtime.open_loopback', side_effect=[refused, timeout]):
             app._probe(12345, 'list', diagnostic)
             self.assertEqual(diagnostic['list_error_number'], 10061)
             app._probe(12345, 'list', diagnostic)

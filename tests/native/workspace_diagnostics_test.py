@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from unittest.mock import patch
+from urllib.error import URLError
 
 from row_navigation import emit_navigation_failure, wait_for
 from workspace_ui import WorkspaceView, emit_unexpected_ipc_errors, emit_workspace_failure, main
@@ -23,6 +24,37 @@ class WorkspaceDiagnosticsTests(unittest.TestCase):
 
     def test_annotation_is_disabled_outside_github_actions(self):
         self.assertEqual(self.capture("startup", AssertionError("private"), "false"), "")
+
+    def test_transport_error_exposes_only_the_socket_code_or_timeout(self):
+        windows = OSError(111, "private endpoint")
+        windows.winerror = 10061
+        for reason, detail in [(windows, " OS error 10061"), (OSError(104, "private"), " OS error 104"),
+                               (TimeoutError("private"), " timeout"), ("private proxy address", "")]:
+            with self.subTest(detail=detail):
+                self.assertEqual(self.capture("startup", URLError(reason)),
+                    f"::error title=Native workspace::Native workspace failed: startup (URLError{detail})\n")
+
+    def test_restart_menu_observation_recovers_without_repeating_the_click(self):
+        view = WorkspaceView(12345)
+        reset = URLError(ConnectionResetError())
+        with patch.object(view, "script", side_effect=[True, reset, True]) as observe, \
+                patch.object(view, "named") as click, patch("row_navigation.time.sleep"):
+            view.close_initial_menu()
+        self.assertEqual(observe.call_args_list[1], observe.call_args_list[2])
+        click.assert_called_once_with("Close workspace menu", ".workspace-drawer")
+        self.assertEqual(view.transport_retries, ["ConnectionResetError"])
+
+    def test_restart_menu_propagates_persistent_disconnects_and_command_errors(self):
+        for failure, attempts in [(URLError(ConnectionRefusedError()), 3), (TimeoutError(), 1),
+                                  (AssertionError("invalid session"), 1)]:
+            view = WorkspaceView(12345)
+            with self.subTest(failure=failure), patch.object(view, "named") as click, \
+                    patch.object(view, "script", side_effect=[True] + [failure] * attempts) as observe, \
+                    patch("row_navigation.time.sleep"), self.assertRaises(type(failure)) as raised:
+                view.close_initial_menu()
+            self.assertIs(raised.exception, failure)
+            self.assertEqual(observe.call_count, attempts + 1)
+            click.assert_called_once()
 
     def ipc_annotations(self, entries, enabled="true"):
         output = io.StringIO()

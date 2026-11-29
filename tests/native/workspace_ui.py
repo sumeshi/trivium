@@ -127,6 +127,12 @@ def emit_workspace_failure(stage: str, error: Exception) -> None:
     kind = type(error).__name__
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", kind):
         kind = "Exception"
+    if isinstance(error, URLError) and isinstance(error.reason, OSError):
+        number = getattr(error.reason, "winerror", None) or error.reason.errno
+        if type(number) is int:
+            kind += f" OS error {number}"
+        elif isinstance(error.reason, TimeoutError):
+            kind += " timeout"
     native = Path(__file__).resolve().parent
     location = ""
     for frame, line in traceback.walk_tb(error.__traceback__):
@@ -156,6 +162,12 @@ class WorkspaceView(WebView):
             "&&!e.disabled&&e.getClientRects().length)??null;", container, name,
         ), bool, f"enabled {name}")
         self.click(element)
+
+    def close_initial_menu(self) -> None:
+        if self.read_only_script("return !!document.querySelector('.workspace-drawer');"):
+            self.named("Close workspace menu", ".workspace-drawer")
+            wait_for(lambda: self.read_only_script("return !document.querySelector('.workspace-drawer');"),
+                     bool, "initial project menu closes")
 
     def tap(self, element: dict[str, str]) -> None:
         point = self.script("const e=arguments[0],r=e.getBoundingClientRect();const x=Math.round((Math.max(0,r.left)+Math.min(innerWidth,r.right))/2),y=Math.round((Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2),h=document.elementFromPoint(x,y);return {x,y,hit:e.contains(h),target:h?{tag:h.tagName,classes:String(h.className)}:null};", element)
@@ -406,9 +418,7 @@ class NativeApp:
         wait_for(lambda: self.web.script("const shell=document.querySelector('.app-shell');return !!shell&&!shell.inert;"), bool, "native close guard ready for editing")
         assert ":5173" not in self.web.script("return location.href;"), "Embedded native app required"
         self.web.instrument()
-        if self.web.script("return !!document.querySelector('.workspace-drawer');"):
-            self.web.named("Close workspace menu", ".workspace-drawer")
-            wait_for(lambda: self.web.script("return !document.querySelector('.workspace-drawer');"), bool, "initial project menu closes")
+        self.web.close_initial_menu()
         return self.web
 
     def end_session(self, captured_diagnostics: dict[str, Any] | None = None) -> None:

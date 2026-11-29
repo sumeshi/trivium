@@ -17,6 +17,9 @@ from urllib.request import build_opener, ProxyHandler
 from urllib.parse import urlsplit
 from startup_diagnostics import startup_diagnostics
 
+# The native WebDriver and CDP servers belong to this test and listen on loopback.
+open_loopback = build_opener(ProxyHandler({})).open
+
 
 class NormalWindowClose:
     """An owned native window; WM_CLOSE/WM_DELETE_WINDOW follows normal app shutdown."""
@@ -381,7 +384,7 @@ class ApplicationSession:
         diagnostic[f"{endpoint}_http"] = None
         diagnostic.pop(f"{endpoint}_error_number", None)
         try:
-            with _open_debugger(f"http://127.0.0.1:{port}/json/{endpoint}", timeout=2) as response:
+            with open_loopback(f"http://127.0.0.1:{port}/json/{endpoint}", timeout=2) as response:
                 diagnostic[f"{endpoint}_http"] = response.status
                 value = json.load(response)
             diagnostic.pop(f"{endpoint}_error", None)
@@ -433,12 +436,6 @@ class ApplicationSession:
             if self.log is not None:
                 self.log.close()
                 self.log = None
-
-
-def _open_debugger(url: str, *, timeout: float):
-    # Only our owned loopback CDP endpoint uses this opener; do not alter the
-    # process proxy configuration or external requests used by other tests.
-    return build_opener(ProxyHandler({})).open(url, timeout=timeout)
 
 
 def debuggable_webview(version, targets) -> bool:
