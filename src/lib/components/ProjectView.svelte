@@ -386,7 +386,7 @@
     }
 
     const savedRow = saved?.logicalRow ?? 0;
-    conditionTree.set(saved ? cloneTree(saved.condition) : emptyTree);
+    workspace.restoreViewConditions(saved ? cloneTree(saved.condition) : emptyTree);
     workspace.restoreGroupFilter(tabSession?.groupPanel?.filter);
     lastConditionJson = JSON.stringify(get(conditionPayload));
     search.set(saved?.search ?? '');

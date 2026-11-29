@@ -187,9 +187,11 @@ test("saved periods retain their source when both analysis controls filter the s
     sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["Timestamp"]);
   assert.ok(saved);
   const restored = createConditionState();
-  restored.conditionTree.set(saved.condition);
+  restored.restoreViewConditions(saved.condition);
   restored.clearTimelineRange();
   assert.deepEqual(get(restored.conditionPayload), range("Timestamp", "2026-01-01", "2026-01-03"));
+  restored.filterByRange("OtherTime", "2026-02-01", "2026-02-03", "time-analysis");
+  assert.deepEqual(get(restored.conditionPayload), range("OtherTime", "2026-02-01", "2026-02-03"));
 });
 
 test("Show all preserves the user's edited timeline interval before and after restoring the view", () => {
@@ -280,6 +282,11 @@ test("history and preset restoration reset range ownership even when restored no
   state.conditionTree.set(saved);
   state.filterByRange("Timestamp", "e", "f");
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [range("Timestamp", "a", "b"), range("Timestamp", "e", "f")] });
+  const reopened = createConditionState();
+  reopened.restoreViewConditions(structuredClone(get(state.conditionTree)));
+  reopened.filterByRange("Timestamp", "feb-start", "feb-end");
+  assert.deepEqual(get(reopened.conditionPayload), { kind: "and", children: [range("Timestamp", "a", "b"),
+    range("Timestamp", "e", "f"), range("Timestamp", "feb-start", "feb-end")] }, "multiple saved ranges have no unambiguous replacement");
   state.conditionTree.set(presetCondition(event)!);
   state.filterByRange("Timestamp", "g", "h");
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [event, range("Timestamp", "g", "h")] });

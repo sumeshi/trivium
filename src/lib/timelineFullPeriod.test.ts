@@ -167,3 +167,42 @@ try{
  ]);
 }finally{panel.$destroy();workspace.dispose();}
 `));
+
+test('reopening a project lets a new timeline selection replace its saved range on another column', () => runSvelteTest(String.raw`
+globalThis.window={dispatchEvent(){}};
+globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
+globalThis.Element=class {};globalThis.HTMLElement=class {};
+const fs=(await import('node:fs/promises')).default;
+const read=fs.readFile;
+fs.readFile=async(...args)=>{
+ const source=await read(...args);
+ return String(args[0]).endsWith('ProjectView.svelte') ? source.replace("import './project-view.css';",'') : source;
+};
+const {get}=await import('svelte/store');
+const Project=await compileHeadless('../ProjectView');
+const detail={project:{meta:{id:'saved-range',name:'two-times.csv',total_records:2,flagged_records:0}},
+ columns:['Created','Modified'],columns_meta:[],column_kinds:{Created:'datetime',Modified:'datetime'},column_max_chars:{},hidden_columns:[],iocs:[],color_rules:[]};
+let disk=null;
+const backend={loadViewState:async()=>({status:disk?'ok':'missing',state:disk}),
+ saveViewState:async({state})=>{disk=JSON.parse(JSON.stringify(state));},cancelRequest:async()=>0,
+ queryProjectRows:async()=>({offset:0,rows:[],total_rows:2,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+const open=async()=>{
+ const project=await mountHeadless(Project,{projectDetail:detail,backend});
+ for(let i=0;i<25;i++){await Promise.resolve();await tick();}
+ assert.equal(project.$capture_state().initialized,true);
+ return project;
+};
+const first=await open();
+const original=first.$capture_state().workspace;
+original.filterByRange('Created','2026-01-01','2026-01-02');
+await first.$capture_state().view.flushPersist('saved-range');
+first.$destroy();
+const reopened=await open();
+try{
+ const workspace=reopened.$capture_state().workspace;
+ const filteredColumns=()=>get(workspace.conditionTree).children.map(node=>node.period?.column);
+ assert.deepEqual(filteredColumns(),['Created']);
+ workspace.filterByRange('Modified','2026-02-01','2026-02-02');
+ assert.deepEqual(filteredColumns(),['Modified'],'the previously selected Created period must not silently restrict the new results');
+}finally{reopened.$destroy();}
+`,20_000));

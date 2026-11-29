@@ -163,6 +163,16 @@ export function createConditionState(scope: {
     },
   };
 
+  function restoreViewConditions(root: EditorGroup): void {
+    conditionTree.set(root);
+    if (root.kind !== "and") return;
+    for (const source of ["timeline", "time-analysis"]) {
+      const ranges = root.children.filter(node => ownedPeriod(node, source));
+      // History can contain multiple periods from this control. Keep those predicates intact.
+      if (ranges.length === 1) activePeriods.set(source, ranges[0].id);
+    }
+  }
+
   function leaf(column: string): EditorCondition {
     return {
       type: "condition",
@@ -474,7 +484,7 @@ export function createConditionState(scope: {
     return children.length === 0 ? null : children.length === 1 ? children[0] : { kind: "and" as const, children };
   });
 
-  return { conditionTree, groupSelection: { subscribe: groupSelectionState.subscribe },
+  return { conditionTree, restoreViewConditions, groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
     snapshotGroupFilter, restoreGroupFilter, filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition, filterByRange, clearTimelineRange, addCondition, addGroup,
     addFormatCondition, setConditionFormat, patchFormatCondition, patternSnippets, addPatternSnippet, removePatternSnippet,
