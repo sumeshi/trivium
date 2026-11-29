@@ -92,6 +92,7 @@ try{
  assert.equal(state.shortTimelineLabel(state.sorted[0].start),rawStart);
  assert.equal(state.shortTimelineLabel(state.sorted[0].end),rawEnd);
  assert.equal(state.durationLabel(state.durationNanos(state.sorted[0])),'1ns');
+ assert.match(state.spanTitle({...span,end:rawStart,end_utc:span.start_utc,duration_nanos:'0',count:1}),/all events at this instant/);
  state.selectSpan(state.sorted[0]);
  assert.deepEqual(calls,[['Timestamp',span.start_utc,span.end_utc,'time-analysis']]);
  assert.equal(span.start,rawStart);assert.equal(span.end,rawEnd);

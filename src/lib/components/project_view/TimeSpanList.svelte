@@ -17,6 +17,15 @@
 
   const selectSpan = (span: TimeSpan) =>
     filterByRange(column, span.start_utc, span.end_utc, "time-analysis");
+
+  const spanTitle = (span: TimeSpan) => {
+    const endpoints = span.start === span.end ? span.start : `${span.start} – ${span.end}`;
+    if (kind === "session" && span.duration_nanos === "0") {
+      return `Filter all events at this instant (${column}, ${endpoints})`;
+    }
+    const unit = kind === "gap" ? "elapsed seconds" : span.count === 1 ? "event" : "events";
+    return `Filter ${column} (${endpoints}, ${span.count.toLocaleString()} ${unit})`;
+  };
 </script>
 
 <div class="span-list-toolbar">
@@ -36,12 +45,12 @@
         <button
           type="button"
           class="span-row"
-          title={`Filter ${column}: ${span.start} – ${span.end}; ${kind === "gap" ? `${span.count.toLocaleString()} elapsed seconds` : `${span.count.toLocaleString()} events`}`}
+          title={spanTitle(span)}
           on:click={() => selectSpan(span)}
         >
           <span class="span-dates"><span>{shortTimelineLabel(span.start)}</span><span>{shortTimelineLabel(span.end)}</span></span>
           <span class="span-measures">
-            {#if kind !== "gap"}<strong>{span.count.toLocaleString()} <small>events</small></strong>{/if}
+            {#if kind !== "gap"}<strong>{span.count.toLocaleString()} <small>{span.count === 1 ? "event" : "events"}</small></strong>{/if}
             <span>{durationLabel(durationNanos(span))}</span>
           </span>
         </button>
