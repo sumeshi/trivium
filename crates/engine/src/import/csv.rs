@@ -4,7 +4,6 @@ use std::path::Path;
 
 use polars::prelude::*;
 
-use crate::annotation_columns::{leading_block, ANNOTATION_COLUMNS};
 use crate::error::AppError;
 use crate::import::diagnostics::{self, IssueSink};
 use crate::import::empty_frame;
@@ -89,29 +88,6 @@ fn invalid_delimiter() -> AppError {
     AppError::Message(
         "Invalid delimiter. Use one ASCII character other than CR, LF, or a double quote.".into(),
     )
-}
-
-fn validate_column_count(headers: &csv::StringRecord) -> Result<(), AppError> {
-    validate_record_width(headers, headers.len(), "CSV header")
-}
-
-fn validate_record_width(
-    headers: &csv::StringRecord,
-    width: usize,
-    location: &str,
-) -> Result<(), AppError> {
-    let leading = headers
-        .iter()
-        .take(ANNOTATION_COLUMNS.len())
-        .collect::<Vec<_>>();
-    let annotations = leading_block(&leading).map_or(0, |_| ANNOTATION_COLUMNS.len());
-    let source_columns = width.saturating_sub(annotations);
-    if source_columns > MAX_CSV_COLUMNS {
-        return Err(AppError::Message(format!(
-            "{location} has {source_columns} data columns; the limit is {MAX_CSV_COLUMNS} (plus a complete leading Trivium annotation block). No columns were discarded."
-        )));
-    }
-    Ok(())
 }
 
 /// Summary of a completed streaming import.

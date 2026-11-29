@@ -88,6 +88,42 @@ fn excessive_csv_headers_fail_before_publication_and_leave_evidence_unchanged() 
 }
 
 #[test]
+fn headerless_first_data_values_never_grant_the_annotation_column_allowance() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("headerless.csv");
+    let mut fields = vec![
+        "trivium-safe",
+        "trivium-suspicious",
+        "trivium-critical",
+        "trivium-memo",
+        "trivium-tags-json",
+        "trivium-bookmarked",
+    ];
+    fields.resize(MAX_CSV_COLUMNS + 1, "x");
+    fs::write(&path, format!("\r\n{}\r\n", fields.join(","))).unwrap();
+    for recover in [false, true] {
+        let error = CsvImporter::open_with_options(
+            &path,
+            None,
+            BatchLimits::default(),
+            &trivium_engine::import::options::ImportOptions {
+                has_headers: false,
+                recover,
+                ..Default::default()
+            },
+            &JobContext::none(),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(
+            error.contains("CSV record at line 2 has 4097 data columns"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("boundary.csv");

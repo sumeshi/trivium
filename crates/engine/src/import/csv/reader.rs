@@ -6,10 +6,9 @@ use std::{
     path::Path,
 };
 
-use super::{
-    invalid_delimiter, valid_delimiter, validate_column_count, validate_record_width, BatchLimits,
-};
+use super::{invalid_delimiter, valid_delimiter, BatchLimits, MAX_CSV_COLUMNS};
 use crate::{
+    annotation_columns::{leading_block, ANNOTATION_COLUMNS},
     error::AppError,
     import::{
         column_id,
@@ -30,6 +29,20 @@ pub(super) struct Prepared {
     pub columns: Vec<ColumnMeta>,
     pub report: ImportReport,
     pub positions: PhysicalPositions,
+}
+
+fn validate_width(
+    width: usize,
+    annotations: usize,
+    location: std::fmt::Arguments<'_>,
+) -> Result<(), AppError> {
+    let source_columns = width.saturating_sub(annotations);
+    if source_columns > MAX_CSV_COLUMNS {
+        return Err(AppError::Message(format!(
+            "{location} has {source_columns} data columns; the limit is {MAX_CSV_COLUMNS} (plus a complete leading Trivium annotation block). No columns were discarded."
+        )));
+    }
+    Ok(())
 }
 
 fn open_reader(
@@ -104,12 +117,17 @@ pub(super) fn prepare(
         return Err(invalid_delimiter());
     }
     let (mut reader, mut positions) = open_reader(path, separator, limits, options, job)?;
+    let first_kind = if options.has_headers {
+        "CSV header"
+    } else {
+        "CSV record"
+    };
     let mut headers = if options.has_headers || !options.recover {
         reader
             .headers()
             .map_err(|e| {
                 AppError::Message(format!(
-                    "Failed to parse the CSV header: {}",
+                    "Failed to parse the {first_kind}: {}",
                     positions.error(&e)
                 ))
             })?
@@ -117,13 +135,25 @@ pub(super) fn prepare(
     } else {
         csv::StringRecord::new()
     };
-    validate_column_count(&headers)?;
+    let annotations = if options.has_headers {
+        let leading: Vec<_> = headers.iter().take(ANNOTATION_COLUMNS.len()).collect();
+        leading_block(&leading).map_or(0, |_| ANNOTATION_COLUMNS.len())
+    } else {
+        0
+    };
     let original_width = headers.len();
     let header_line = if headers.is_empty() {
         None
     } else {
         Some(positions.line(headers.position())?)
     };
+    if let Some(line) = header_line {
+        validate_width(
+            original_width,
+            annotations,
+            format_args!("{first_kind} at line {line}"),
+        )?;
+    }
     if options.recover {
         let mut width = original_width;
         // A complete leading annotation block keeps the same allowance as the
@@ -140,8 +170,12 @@ pub(super) fn prepare(
                     )))
                 }
             };
-            let location = format!("CSV record at line {}", positions.line(record.position())?);
-            validate_record_width(&headers, record.len(), &location)?;
+            let line = positions.line(record.position())?;
+            validate_width(
+                record.len(),
+                annotations,
+                format_args!("CSV record at line {line}"),
+            )?;
             if record
                 .iter()
                 .any(|field| std::str::from_utf8(field).is_err())

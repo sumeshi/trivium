@@ -191,6 +191,23 @@ fn strict_header_and_unequal_record_errors_use_physical_lines() {
         .unwrap()
         .to_string();
     assert!(error.contains("line 3"), "{error}");
+    let error = CsvImporter::open_with_options(
+        &path,
+        None,
+        BatchLimits::default(),
+        &ImportOptions {
+            has_headers: false,
+            ..Default::default()
+        },
+        &JobContext::none(),
+    )
+    .err()
+    .unwrap()
+    .to_string();
+    assert!(
+        error.contains("CSV record") && error.contains("line 3") && !error.contains("header"),
+        "{error}"
+    );
     fs::write(&path, b"name,value\rfirst,1\rshort\r").unwrap();
     let mut importer = CsvImporter::open(&path, None, BatchLimits::default()).unwrap();
     let error = importer
