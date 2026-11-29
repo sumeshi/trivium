@@ -100,7 +100,7 @@ fn sorted_report_rows_keep_full_unicode_and_escape_source_fields_and_notes() {
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let source = root.path().join("values.csv");
     let text = format!(
-        "{}<CommandLine>whoami & \"test\"</CommandLine>END_OF_FIELD",
+        "{}<CommandLine>whoami & \"test\"</CommandLine>END_OF_FIELD  line\r\n\tend  ",
         "雪😀".repeat(300)
     );
     let mut writer = csv::Writer::from_path(&source).unwrap();
@@ -139,8 +139,27 @@ fn sorted_report_rows_keep_full_unicode_and_escape_source_fields_and_notes() {
         .unwrap();
     assert_eq!(annotated.matches("雪😀").count(), 300);
     assert!(annotated.contains(
-        "&lt;CommandLine&gt;whoami &amp; &quot;test&quot;&lt;/CommandLine&gt;END_OF_FIELD"
+        "&lt;CommandLine&gt;whoami &amp; &quot;test&quot;&lt;/CommandLine&gt;END_OF_FIELD  line&#13;\n\tend  </td>"
     ));
+    let style = html
+        .split("<style>")
+        .nth(1)
+        .unwrap()
+        .split("</style>")
+        .next()
+        .unwrap();
+    for selector in [".annotated td", ".stats td", ".filter p"] {
+        assert!(
+            style.split('}').any(|rule| {
+                let Some((selectors, properties)) = rule.split_once('{') else {
+                    return false;
+                };
+                selectors.split(',').any(|item| item.trim() == selector)
+                    && properties.contains("white-space:pre-wrap")
+            }),
+            "{selector} collapses source whitespace"
+        );
+    }
     assert!(annotated.contains("Evidence &lt;alice@example.org&gt;"));
     assert!(annotated.find("second-row").unwrap() < annotated.find("雪😀").unwrap());
     assert!(!annotated.contains("<CommandLine>"));

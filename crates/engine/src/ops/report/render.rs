@@ -196,6 +196,8 @@ fn html_escape(text: &str) -> String {
             '>' => escaped.push_str("&gt;"),
             '"' => escaped.push_str("&quot;"),
             '\'' => escaped.push_str("&#39;"),
+            // Literal CR and CRLF are normalized to LF by the HTML parser.
+            '\r' => escaped.push_str("&#13;"),
             _ => escaped.push(ch),
         }
     }
@@ -208,4 +210,5 @@ h1{font-size:1.5rem}h2{font-size:1.1rem;margin-top:1.5rem}\
 table{border-collapse:collapse;margin:0.5rem 0}\
 th,td{border:1px solid #cbd2d9;padding:0.3rem 0.5rem;text-align:left;vertical-align:top}\
 th{background:#f0f4f8}pre{background:#f0f4f8;padding:0.5rem;overflow:auto}\
-.flag{font-weight:600}.memo{white-space:pre-wrap}";
+.flag{font-weight:600}\
+.annotated td,.stats td,.filter p{white-space:pre-wrap;overflow-wrap:anywhere}";
