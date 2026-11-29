@@ -290,7 +290,7 @@ class WebView:
           const wrapped=(input,options,...rest)=>{
 """ + IPC_COMMAND_JS + """
             const promise=original.call(window,input,options,...rest);
-            if(!['query_project_rows','locate_project_row','create_project','load_project','export_project'].includes(name))
+            if(!['query_project_rows','locate_project_row','create_project','list_projects','load_project','export_project'].includes(name))
               return promise;
             let args={};
             try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
@@ -340,14 +340,16 @@ class WebView:
 def open_project(web: WebView, name: str) -> None:
     if not web.script("return !!document.querySelector('.workspace-drawer');"):
         web.click(web.element('[aria-label="Open project menu"]'))
-    def refresh_finished() -> bool:
-        return web.script(
-            "return document.querySelector('[aria-label=\"Recent projects\"]')?.getAttribute('aria-busy')==='false';"
-        )
-    wait_for(refresh_finished, bool, "previous project discovery finishes")
-    web.click(web.element('[aria-label="Refresh projects"]'))
-    # Recent keeps its existing cards visible while discovery updates their order.
-    wait_for(refresh_finished, bool, "project discovery finishes")
+    # The refresh button moves horizontally during the drawer's entrance.
+    # Wait for a stationary enabled target before sending a real pointer click.
+    refresh = wait_for(lambda: web.script("""
+      const drawer=document.querySelector('.workspace-drawer'), button=drawer?.querySelector('[aria-label="Refresh projects"]');
+      if(!button || button.disabled || drawer.getAnimations().some(a=>a.pending || a.playState==='running')) return null;
+      return button;
+    """), bool, "project drawer is ready to refresh")
+    started = web.script("return performance.now();")
+    web.click(refresh)
+    web.wait_ipc("list_projects", started, {})
     card = wait_for(lambda: web.script(
         "return [...document.querySelectorAll('.project-card')]"
         ".find(e=>e.querySelector('.project-name')?.textContent.trim()===arguments[0])??null;", name,
