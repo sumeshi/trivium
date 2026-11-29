@@ -102,7 +102,7 @@ assert.equal(state().columnLayout[0].id,'added','a real order change replaces co
 table.$destroy();workspace.dispose();
 `));
 
-test('visible evidence cells follow the restored view and visibility controls independently of metadata saves', () => runSvelteTest(String.raw`
+const projectFixture = String.raw`
 globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},addEventListener(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
@@ -114,10 +114,56 @@ fs.readFile=async(...args)=>{
  return source;
 };
 const {get}=await import('svelte/store');
-const {queueHiddenColumnWrite}=await import('./src/lib/hiddenColumnWrites.ts');
 const Project=await compileHeadless('../ProjectView');
-const Controls=await compileHeadless('FilterControls');
 const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
+`;
+
+test('leaving during the filter debounce saves a viewport belonging to the new result', () => runSvelteTest(projectFixture + String.raw`
+for(const mode of ['tab','close','flag-then-search','reverted']){
+ const writes=[];
+ const detail={project:{meta:{id:'viewport-'+mode,total_records:500}},columns:['c1','c2'],
+  columns_meta:[],column_kinds:{},column_max_chars:{},hidden_columns:[],iocs:[],color_rules:[]};
+ const backend={loadViewState:async()=>({status:writes.length?'ok':'missing',state:writes.at(-1)??null}),cancelRequest:async()=>0,
+  saveViewState:async({state})=>writes.push(state),
+  queryProjectRows:async()=>({rows:[],offset:0,total_rows:500,total_filtered_rows:500,
+   annotated_total:250,annotated_filtered:250,annotation_revision:0})};
+ const project=await mountHeadless(Project,{projectDetail:detail,backend});
+ await settle();
+ const {workspace}=project.$capture_state();
+ const rowHeight=get(workspace.rowHeight);
+ workspace.bodyScrollEl.set({isConnected:true,scrollTop:100*rowHeight,scrollLeft:150});
+ assert.equal(project.snapshotSession().view.logicalRow,100);
+ workspace.toggleSort('c1');await settle();
+ workspace.bodyScrollEl.set({isConnected:true,scrollTop:100*rowHeight,scrollLeft:150});
+ workspace.hiddenColumns.set(new Set(['c2']));
+ workspace.flagFilter.set('critical');await tick();
+ if(mode==='flag-then-search'){workspace.search.set('login');await tick();}
+ if(mode==='reverted'){workspace.flagFilter.set('all');await tick();}
+ const top=mode==='reverted'?100:0,left=mode==='reverted'?150:0;
+ const snapshot=project.snapshotSession();
+ assert.equal(snapshot.view.logicalRow,top,mode+' saved a row from the outgoing result');
+ assert.equal(snapshot.scrollLeft,left,mode+' retained an outgoing horizontal position');
+ assert.equal(snapshot.history.entries[snapshot.history.index].offset,top);
+ if(mode==='close'){project.pauseForClose();await project.flushForClose();}
+ project.$destroy();await settle();
+ assert.equal(writes.at(-1).logicalRow,top,'disk and tab snapshot agree');
+ assert.equal(writes.at(-1).flagFilter,mode==='reverted'?'all':'critical');
+ assert.deepEqual(writes.at(-1).hiddenColumns,['c2']);
+ assert.equal(writes.at(-1).sortKey,'c1');
+ const reopened=await mountHeadless(Project,{projectDetail:detail,backend,session:mode==='tab'?snapshot:null});
+ await settle();
+ const restored=reopened.snapshotSession();
+ assert.equal(restored.view.logicalRow,top);
+ assert.equal(restored.view.flagFilter,snapshot.view.flagFilter);
+ assert.deepEqual(restored.view.hiddenColumns,['c2']);
+ assert.equal(restored.view.sortKey,'c1');
+ reopened.$destroy();await settle();
+}
+`));
+
+test('visible evidence cells follow the restored view and visibility controls independently of metadata saves', () => runSvelteTest(projectFixture + String.raw`
+const {queueHiddenColumnWrite}=await import('./src/lib/hiddenColumnWrites.ts');
+const Controls=await compileHeadless('FilterControls');
 for(const action of ['toggle','show-all','save-failure','restored-view']){
  let storedHidden=['c2'];
  let finishSave,failSave,saves=0;

@@ -224,8 +224,9 @@
     isReady: () => initialized && !destroyed,
     columnWidths: () => columnWidths,
     noteColumnWidth: () => noteColumnWidth,
-    logicalRow: () => pendingScrollRow ?? rowOffset(),
+    logicalRow: () => pendingFilters?.resetScroll ? 0 : pendingFilters?.restoredRow ?? pendingScrollRow ?? rowOffset(),
     scrollLeft: () => {
+      if (pendingFilters?.resetScroll) return 0;
       if (pendingScrollLeft !== null) return pendingScrollLeft;
       const body = get(bodyScrollEl);
       return body?.isConnected ? body.scrollLeft : get(scrollLeft);
@@ -276,7 +277,6 @@
     if (message) throw new Error(message);
     closePrepared = true;
     view.suspendPersistence(true);
-    if (pendingFilters?.resetScroll) pendingScrollRow = 0;
     await flushPersist(projectDetail.project.meta.id, false, true);
   }
 
@@ -516,17 +516,16 @@
     const searchColumnsChanged =
       lastSearchColumnsSignature === null || signature !== lastSearchColumnsSignature;
     const conditionChanged = conditionJson !== lastConditionJson;
-    let resetScroll = flagChanged || bookmarkedChanged || conditionChanged;
-    const restoredRow = conditionChanged ? applyingHistory ?? undefined : undefined;
+    const restoredRow = conditionChanged ? applyingHistory ?? undefined
+      : flagChanged || bookmarkedChanged ? undefined : pendingFilters?.restoredRow;
     if (conditionChanged && applyingHistory !== null) {
-      resetScroll = false;
       applyingHistory = null;
     } else if (conditionChanged) {
       recordAppliedCondition(rowOffset(), get(conditionTree), 0, workspace.snapshotGroupFilter());
     }
 
     if (searchChanged || flagChanged || bookmarkedChanged || searchColumnsChanged || conditionChanged) {
-      scheduleFilterRefresh(searchValue, flagValue, scopedColumns, resetScroll, restoredRow);
+      scheduleFilterRefresh(searchValue, flagValue, scopedColumns, restoredRow);
       lastSearchValue = searchValue;
       lastFlagFilter = flagValue;
       lastBookmarkedOnly = bookmarkedValue;
@@ -543,16 +542,21 @@
     searchValue: string,
     flagValue: FlagFilterValue,
     scopedColumns: string[],
-    resetScroll: boolean,
     restoredRow?: number
   ) => {
     navigation.cancelLookup();
+    const applied = get(appliedFilters);
+    const condition = get(conditionPayload);
+    // Edits can coalesce before the debounce fires. Compare with the visible
+    // result so typing after a flag change keeps its reset and reverting cancels it.
+    const resetScroll = restoredRow === undefined && (flagValue !== applied.flag
+      || $bookmarkedOnly !== applied.bookmarkedOnly || JSON.stringify(condition) !== JSON.stringify(applied.condition));
     pendingFilters = {
       search: searchValue,
       flag: flagValue,
       bookmarkedOnly: $bookmarkedOnly,
       searchColumns: [...scopedColumns],
-      condition: get(conditionPayload),
+      condition,
       resetScroll,
       restoredRow,
     };
@@ -594,6 +598,7 @@
   const forceRefreshFilteredRows = (resetScroll: boolean) => {
     if (!projectDetail || closing) return Promise.resolve();
     const restoredRow = pendingFilters?.restoredRow;
+    resetScroll ||= pendingFilters?.resetScroll === true;
     if (filterTimeout) {
       clearTimeout(filterTimeout);
       filterTimeout = null;
