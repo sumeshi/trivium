@@ -37,7 +37,7 @@ def _saved_values(node: dict) -> list[list[str]]:
 
 
 def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids: dict[str, str],
-                                  base: dict, base_path: Path, root: Path) -> dict:
+                                  base: dict, base_path: Path, root: Path, report: dict) -> dict:
     from preset_ioc_checks import _load_preset, _picker
 
     project_id = case["meta"]["id"]
@@ -93,9 +93,15 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
     invalid_path.write_text(json.dumps({**base, "hiddenColumns": [ids["message"]],
         "condition": {"column": ids["message"], "op": "regex", "values": ["["]}}), encoding="utf-8")
     _picker(web, invalid_path)
+    start = web.checkpoint()
     web.named("Load preset file", "#analysis-drawer")
     wait_for(lambda: web.script("return document.querySelector('#analysis-drawer')?.textContent??'';"),
              lambda text: "Invalid regex" in text, "invalid preset Rules are rejected before changing the view")
+    request = {"projectId": project_id, "source": str(invalid_path)}
+    rejected = [entry for entry in web.trace(after=start)
+                if entry["name"] == "load_preset" and entry["request"] == request]
+    assert len(rejected) == 1 and rejected[0].get("error", "").startswith('Invalid regex "[":'), rejected
+    report.setdefault("boundary_expected_errors", []).append({key: rejected[0][key] for key in ("name", "request", "error")})
     assert web.query() == expected_query and web.visible_column_count() == 3
     web.results(1)
     _load_preset(web, base_path)

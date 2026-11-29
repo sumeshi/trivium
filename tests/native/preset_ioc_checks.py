@@ -186,7 +186,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         assert saved["filters"] == {"search": "", "searchColumns": [], "flagFilter": "all", "bookmarkedOnly": False}
         layout = _layout_presets(web, ids, saved, preset_path, root)
         preset_state = verify_preset_state(web, data, case, source, ids, saved, preset_path, root)
-        filter_snapshot = verify_preset_filter_snapshot(web, data, case, source, ids, saved, preset_path, root)
+        filter_snapshot = verify_preset_filter_snapshot(web, data, case, source, ids, saved, preset_path, root, report)
         # A reference the file cannot identify must not partially replace the view.
         invalid = {**saved, "condition": {"column": "not-known", "op": "eq", "values": ["alpha"], "negated": False},
             "hiddenColumns": [ids["score"]], "sortKey": ids["message"], "sortDirection": "desc"}
