@@ -7,9 +7,8 @@ import type {
 const padNumber = (value: number) => value.toString().padStart(2, "0");
 
 /** Timestamped, filesystem-safe default name shown by the save dialog. */
-export function exportFileName(projectName: string, date = new Date()): string {
-  const baseName = projectName || "trivium-export.csv";
-  const stem = baseName.replace(/\.[^.]+$/, "");
+export function exportFileName(projectStem: string, date = new Date()): string {
+  const stem = projectStem || "trivium-export";
   const timestamp = `${date.getFullYear()}${padNumber(date.getMonth() + 1)}${padNumber(
     date.getDate()
   )}-${padNumber(date.getHours())}${padNumber(date.getMinutes())}${padNumber(

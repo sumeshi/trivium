@@ -46,9 +46,10 @@ test("selected export sends the frozen row ids and optional output columns", () 
   assert.equal(args.includeAnnotations, false);
 });
 
-test("the default export name is deterministic and project-based", () => {
-  assert.equal(
-    exportFileName("logs.jsonl", new Date(2026, 10, 11, 9, 5, 7)),
-    "20261111-090507_trivium_logs.csv"
-  );
+test("the default export name preserves the full project stem, including dots", () => {
+  const date = new Date(2026, 10, 11, 9, 5, 7);
+  for (const stem of ["logs", "case.01", "case.02", "logs.jsonl"]) {
+    assert.equal(exportFileName(stem, date), `20261111-090507_trivium_${stem}.csv`);
+  }
+  assert.equal(exportFileName("", date), "20261111-090507_trivium_trivium-export.csv");
 });
