@@ -115,6 +115,32 @@ test("a user tab selection during a batch wins over every later imported file", 
   f.controller.dispose();
 });
 
+test("a failed final import does not reopen a completed tab the user already closed", async () => {
+  const last = deferred();
+  const f = fixture(async ({ path }) => {
+    if (path === "bad.json") {
+      await last.promise;
+      throw new Error("Invalid JSON");
+    }
+  });
+  f.projects.push(summary("existing"));
+  await f.controller.loadProjects();
+  await f.controller.selectProject("existing");
+  f.controller.setPendingFiles(["good.csv", "bad.json"]);
+  const importing = f.controller.createProjects();
+  await turn();
+  await f.controller.closeProject("good.csv");
+  last.resolve();
+  const result = await importing;
+  assert.deepEqual(result.imported.map(item => item.meta.id), ["good.csv"]);
+  assert.deepEqual(get(f.controller.state).pendingFilePaths, ["bad.json"]);
+  assert.deepEqual(get(f.controller.state).openProjectIds, ["existing"]);
+  assert.equal(get(f.controller.state).selectedProjectId, "existing");
+  assert.deepEqual(f.loaded, ["existing"]);
+  assert.equal(f.lists(), 2, "the successfully saved case remains in Recent");
+  f.controller.dispose();
+});
+
 for (const saving of [false, true]) test(`a ${saving ? "saving" : "draft"} note keeps its case when an import finishes`, async () => {
   const held = deferred();
   const f = fixture(async () => held.promise);

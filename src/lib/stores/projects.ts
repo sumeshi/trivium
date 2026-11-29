@@ -267,7 +267,7 @@ export function createProjectController(backend: Backend) {
       // available without replacing a newer choice or a view with an unsaved draft.
       const last = result.imported.at(-1);
       if (last) {
-        if (navigationAtStart === detailGeneration && canActivate()) {
+        if (navigationAtStart === detailGeneration && get(state).openProjectIds.includes(last.meta.id) && canActivate()) {
           try { await loadProjectDetail(last.meta.id); }
           catch (error) { result.openError = errorMessage(error, "Could not open the imported project."); }
         }
