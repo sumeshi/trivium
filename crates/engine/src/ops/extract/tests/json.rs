@@ -104,6 +104,34 @@ fn json_column_subtrees_form_a_union_without_deduplicating_real_occurrences() {
 }
 
 #[test]
+fn selected_numeric_object_keys_never_read_array_positions() {
+    let case = Case::new(
+        "mixed.json",
+        r#"[
+            {"payload":{"0":"192.0.2.1"}},
+            {"payload":["192.0.2.2",{"0":"192.0.2.3"}]}
+        ]"#,
+    );
+    let child = source_column(&case, "/payload/0");
+    let parent = source_column(&case, "/payload");
+    let mut payload = all_columns(&case, None);
+    payload.columns = vec![child.clone()];
+    let result = extract_values(&case.store, payload.clone(), &JobContext::none()).unwrap();
+    assert_eq!(case.values(&result), [record("192.0.2.1", "1", "1")]);
+
+    let all = [
+        record("192.0.2.1", "1", "1"),
+        record("192.0.2.2", "1", "1"),
+        record("192.0.2.3", "1", "1"),
+    ];
+    for columns in [vec![parent.clone()], vec![child, parent]] {
+        payload.columns = columns;
+        let result = extract_values(&case.store, payload.clone(), &JobContext::none()).unwrap();
+        assert_eq!(case.values(&result), all);
+    }
+}
+
+#[test]
 fn json_arrays_decoded_strings_and_escaped_paths_use_source_values_not_keys() {
     let case = Case::new(
         "values.json",

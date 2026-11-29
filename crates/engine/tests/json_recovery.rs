@@ -9,6 +9,7 @@ use trivium_engine::import::options::{ImportIssueAction, ImportOptions, ImportRe
 use trivium_engine::jobs::{
     queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
 };
+use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
 use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
 use trivium_engine::project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD};
 use trivium_engine::store::ProjectsStore;
@@ -125,6 +126,49 @@ fn jsonl_recovery_skips_only_bad_physical_lines_and_keeps_dense_ids() {
         &JobContext::none()
     )
     .is_err());
+}
+
+#[test]
+fn strict_import_preview_and_recovery_agree_on_jsonl_whitespace() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("whitespace.jsonl");
+    fs::write(
+        &path,
+        concat!(
+            " \t{ \"v\": \"first\" } \r\n",
+            " \t\r\n",
+            "   \x0c{\"v\":\"invalid prefix\"}\n",
+            "{\"v\":\"invalid suffix\"}\u{a0}\n",
+            "\u{a0}\n",
+            "{\"v\":\"last\"}",
+        ),
+    )
+    .unwrap();
+    let store = ProjectsStore::new(dir.path().join("cases")).unwrap();
+    let error = create_project(&store, payload(&path, None))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("JSONL line 3") && error.contains("column 4"),
+        "{error}"
+    );
+    let (summary, frames) = read(&path, RecordFormat::JsonLines);
+    assert_eq!(summary.report.skipped_records, 3);
+    assert_eq!(ids(&frames, INTERNAL_SOURCE_RECORD), [1, 6]);
+    for recover in [false, true] {
+        let preview = preview_import(PreviewImportPayload {
+            path: path.to_string_lossy().into_owned(),
+            delimiter: None,
+            import_options: Some(ImportOptions {
+                recover,
+                ..Default::default()
+            }),
+        })
+        .unwrap();
+        assert_eq!(preview.rows.len(), if recover { 2 } else { 1 });
+        assert_eq!(preview.warnings.len(), if recover { 3 } else { 1 });
+        assert!(preview.warnings[0].contains("line 3") && preview.warnings[0].contains("column 4"));
+    }
 }
 
 #[test]

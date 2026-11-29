@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::{
     error::AppError,
     import::{
+        blank_json_line,
         diagnostics::{self, IssueSink},
         options::{ImportIssueAction, ImportReport, TextEncoding},
         record_limit::{RecordBudget, MAX_RECORD_BYTES},
@@ -80,8 +81,7 @@ where
                 continue;
             }
         };
-        let text = text.trim();
-        if text.is_empty() {
+        if blank_json_line(&text) {
             continue;
         }
         let budget = RecordBudget::new(job);

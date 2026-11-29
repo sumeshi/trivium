@@ -18,6 +18,11 @@ use crate::error::AppError;
 use crate::models::ColumnMeta;
 use crate::project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD};
 
+pub(crate) fn blank_json_line(line: &str) -> bool {
+    line.bytes()
+        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+}
+
 /// Internal column id for a source column position.
 pub(crate) fn column_id(position: usize) -> String {
     format!("c{:06}", position + 1)

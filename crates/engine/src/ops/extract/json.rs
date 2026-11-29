@@ -178,7 +178,9 @@ impl Context<'_> {
                 selection,
                 context: self,
             }),
-            b'[' => parser.deserialize_seq(Container {
+            // Import flattens object keys only. An array is one column:
+            // scan its contents when selected, never resolve a key as an index.
+            b'[' if selection.selected => parser.deserialize_seq(Container {
                 selection,
                 context: self,
             }),
@@ -254,28 +256,17 @@ impl<'de> Visitor<'de> for Container<'_, '_, '_> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<(), A::Error> {
-        let mut index = 0usize;
         loop {
             self.context.check()?;
-            let selection = if self.selection.selected {
-                Some(self.selection)
-            } else {
-                self.selection.children.get(&index.to_string())
-            };
-            let present = if let Some(selection) = selection {
-                sequence
-                    .next_element_seed(SelectedValue {
-                        selection,
-                        context: &mut *self.context,
-                    })?
-                    .is_some()
-            } else {
-                sequence.next_element::<IgnoredAny>()?.is_some()
-            };
-            if !present {
+            if sequence
+                .next_element_seed(SelectedValue {
+                    selection: self.selection,
+                    context: &mut *self.context,
+                })?
+                .is_none()
+            {
                 return Ok(());
             }
-            index += 1;
         }
     }
 }

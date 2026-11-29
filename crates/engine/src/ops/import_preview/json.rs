@@ -6,7 +6,7 @@ use serde_json::{value::RawValue, Value};
 use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS};
 use crate::{
     error::AppError,
-    import::{parse_json_value, value_to_cell, visit_leaves},
+    import::{blank_json_line, parse_json_value, value_to_cell, visit_leaves},
     jobs::JobContext,
 };
 
@@ -40,8 +40,7 @@ fn lines(
             preview.warning("An incomplete JSONL line at the end of the sample is not shown.");
             break;
         }
-        let line = line.trim();
-        if line.is_empty() {
+        if blank_json_line(line) {
             continue;
         }
         match record(line.as_bytes()) {

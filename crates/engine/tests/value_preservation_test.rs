@@ -149,6 +149,66 @@ fn csv_cell_text_is_stored_and_exported_verbatim() {
 }
 
 #[test]
+fn single_column_csv_preserves_sparse_rows_and_a_literal_leading_bom_in_its_header() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let source = root.path().join("sparse.jsonl");
+    let header = "\u{feff}value";
+    fs::write(
+        &source,
+        concat!(
+            r#"{"rank":1,"\uFEFFvalue":"first"}"#,
+            "\n",
+            r#"{"rank":2}"#,
+            "\n",
+            r#"{"rank":3,"\uFEFFvalue":null}"#,
+            "\n",
+            r#"{"rank":4,"\uFEFFvalue":""}"#,
+            "\n",
+            r#"{"rank":5,"\uFEFFvalue":"last"}"#,
+        ),
+    )
+    .unwrap();
+    let id = create(&store, &source);
+    let ids = column_ids(&store, id);
+    for sorted in [false, true] {
+        let path = root.path().join(format!("export-{sorted}.csv"));
+        let export = export_project(
+            &store,
+            ExportProjectPayload {
+                project_id: id,
+                destination: path.to_string_lossy().into_owned(),
+                allow_overwrite: false,
+                scope: None,
+                spec: QuerySpec {
+                    sort_key: sorted.then(|| ids["/rank"].clone()),
+                    sort_direction: Some("desc".into()),
+                    ..Default::default()
+                },
+                columns: Some(vec![ids[&format!("/{header}")].clone()]),
+                row_indices: None,
+                include_annotations: Some(false),
+            },
+        )
+        .unwrap();
+        assert_eq!(export.rows, 5);
+        let restored = create(&store, &path);
+        let restored_columns = column_ids(&store, restored);
+        let column = &restored_columns[header];
+        let rows = common::rows(&store, restored);
+        let values: Vec<_> = rows
+            .iter()
+            .map(|row| common::cell_text(row, column).unwrap())
+            .collect();
+        let mut expected = ["first", "", "", "", "last"];
+        if sorted {
+            expected.reverse();
+        }
+        assert_eq!(values, expected);
+    }
+}
+
+#[test]
 fn json_scalars_keep_exact_text_and_null_stays_null() {
     let root = temp_root();
     let store = ProjectsStore::new(root.clone()).expect("store");
