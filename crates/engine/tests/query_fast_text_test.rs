@@ -82,7 +82,7 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
         "powershell|event foo",
         "@tag:review event",
     ] {
-        let node = search_to_node(search).unwrap().unwrap();
+        let node = (!search.starts_with("@tag:")).then(|| search_to_node(search).unwrap().unwrap());
         for scope in [
             None,
             Some(vec![]),
@@ -111,8 +111,13 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
                     )
                     .unwrap()
                 };
-                if search.starts_with("@tag:") {
-                    // Metadata markers belong to the search tokenizer.
+                if let Some(node) = &node {
+                    assert_eq!(
+                        query(node.clone()),
+                        query(general(node.clone())),
+                        "{search}, {scope:?}, {flag_filter:?}"
+                    );
+                } else {
                     let result = resolve_target(
                         &frame,
                         &QuerySpec {
@@ -128,12 +133,6 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
                     )
                     .unwrap();
                     assert!(result.filtered.iter().all(|row| flags.contains_key(row)));
-                } else {
-                    assert_eq!(
-                        query(node.clone()),
-                        query(general(node.clone())),
-                        "{search}, {scope:?}, {flag_filter:?}"
-                    );
                 }
             }
         }

@@ -1,35 +1,38 @@
 use crate::search::{
-    prepare_tag_tokens, to_rpn, tokenize_search_query, validate_prepared_search_tokens,
-    validate_search_query, SearchToken,
+    checked_tokens, parse_search_query, to_rpn, SearchToken, TAG_ANY_COLUMN, TAG_EXACT_COLUMN,
 };
 
 use super::model::{Condition, Group, GroupKind, Node, Op};
 
-/// Converts the existing search-bar syntax into a condition tree.
+/// Converts search-bar predicates on source data into a structured condition tree.
+/// Annotation tag predicates require the original search field.
 /// Empty input yields `None` (no filter). Invalid or oversized queries return
 /// an error before constructing a condition tree.
 pub fn search_to_node(input: &str) -> Result<Option<Node>, String> {
-    validate_search_query(input)?;
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    search_tokens_to_node(&tokenize_search_query(trimmed))
+    source_condition(&parse_search_query(input)?)
 }
 
-/// Converts already-tokenized search input into a condition tree.
-///
-/// Query preparation tokenizes the search string once and uses this entry point
-/// so the same tokens feed the prepared condition tree.
+/// Same source-data conversion for raw tokens from the search tokenizer.
 pub fn search_tokens_to_node(tokens: &[SearchToken]) -> Result<Option<Node>, String> {
     if tokens.is_empty() {
         return Ok(None);
     }
-    validate_prepared_search_tokens(tokens)?;
-    // The public token helper also rejects malformed tag escapes. Query
-    // preparation has already decoded these into internal metadata scopes.
-    prepare_tag_tokens(tokens)?;
+    source_condition(&checked_tokens(tokens)?)
+}
+
+fn source_condition(tokens: &[SearchToken]) -> Result<Option<Node>, String> {
+    if tokens.iter().any(|token| matches!(
+        token, SearchToken::Term { col: Some(col), .. } | SearchToken::QuotedTerm { col: Some(col), .. }
+        if matches!(col.as_str(), TAG_EXACT_COLUMN | TAG_ANY_COLUMN)
+    )) {
+        return Err("Annotation @tag predicates must stay in the search field.".into());
+    }
     Ok(rpn_to_node(&to_rpn(tokens)))
+}
+
+/// Build the search tree used for query evaluation and cache refinement, including tags.
+pub(crate) fn parse_search_node(input: &str) -> Result<Option<Node>, String> {
+    Ok(rpn_to_node(&to_rpn(&parse_search_query(input)?)))
 }
 
 pub fn and_nodes(left: Node, right: Node) -> Node {

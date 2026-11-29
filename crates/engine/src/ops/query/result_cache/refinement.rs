@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{
-    condition::{search_tokens_to_node, GroupKind, Node},
-    search::{prepare_tag_tokens, tokenize_search_query},
-};
+use crate::condition::{parse_search_node, GroupKind, Node};
 
 use super::{QueryCacheKey, QuerySpec, ResultCache};
 
@@ -25,11 +22,7 @@ struct Clauses {
 
 impl Clauses {
     fn parse(spec: &QuerySpec) -> Option<Self> {
-        // Keep the same tokenizer and tag decoding order as PreparedQuery.
-        // Quoted literals and OR precedence must never be inferred from text.
-        let tokens = tokenize_search_query(spec.search.as_deref().unwrap_or_default().trim());
-        let tokens = prepare_tag_tokens(&tokens).ok()?;
-        let search = search_tokens_to_node(&tokens).ok()?;
+        let search = parse_search_node(spec.search.as_deref().unwrap_or_default()).ok()?;
         Some(Self {
             search: conjunction(search),
             condition: conjunction(spec.condition.clone()),

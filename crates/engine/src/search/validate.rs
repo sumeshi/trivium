@@ -6,44 +6,25 @@ const MAX_QUERY_BYTES: usize = 64 * 1024;
 const MAX_TERMS: usize = 64;
 const MAX_TOKENS: usize = MAX_TERMS * 3;
 
-pub(crate) fn validate_search_input_size(input: &str) -> Result<(), String> {
+pub(crate) fn parse_search_query(input: &str) -> Result<Vec<SearchToken>, String> {
     if input.len() > MAX_QUERY_BYTES {
         return Err("Invalid search query: text exceeds the 64 KiB limit.".into());
     }
-    Ok(())
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok(Vec::new());
+    }
+    checked_tokens(&tokenize_search_query(input))
 }
 
 /// Empty text intentionally means no filter. Nonempty text must describe an
 /// actual predicate, rather than silently falling back to that empty filter.
 pub fn validate_search_query(input: &str) -> Result<(), String> {
-    validate_search_input_size(input)?;
-    if input.trim().is_empty() {
-        return Ok(());
-    }
-    let tokens = tokenize_search_query(input);
-    validate_search_tokens(&tokens)?;
-    // Tag syntax is part of the same language, including percent escapes.
-    prepare_tag_tokens(&tokens).map(|_| ())
+    parse_search_query(input).map(drop)
 }
 
-pub(crate) fn validate_search_tokens(tokens: &[SearchToken]) -> Result<(), String> {
-    for token in tokens {
-        if let SearchToken::Term { col: Some(col), .. }
-        | SearchToken::QuotedTerm { col: Some(col), .. } = token
-        {
-            if col.eq_ignore_ascii_case(TAG_EXACT_COLUMN)
-                || col.eq_ignore_ascii_case(TAG_ANY_COLUMN)
-            {
-                return Err("Invalid search query: internal column scopes are reserved.".into());
-            }
-        }
-    }
-    validate_prepared_search_tokens(tokens)
-}
-
-/// Grammar validation after raw scopes have been checked and ordinary @tag
-/// operands have been translated to their internal column identifiers.
-pub(crate) fn validate_prepared_search_tokens(tokens: &[SearchToken]) -> Result<(), String> {
+/// Validate raw tokens before translating annotation predicates into internal scopes.
+pub(crate) fn checked_tokens(tokens: &[SearchToken]) -> Result<Vec<SearchToken>, String> {
     if tokens.len() > MAX_TOKENS {
         return Err(format!(
             "Invalid search query: exceeds the limit of {MAX_TOKENS} tokens."
@@ -53,7 +34,13 @@ pub(crate) fn validate_prepared_search_tokens(tokens: &[SearchToken]) -> Result<
     let mut operand_expected = true;
     for token in tokens {
         match token {
-            SearchToken::Term { text, .. } | SearchToken::QuotedTerm { text, .. } => {
+            SearchToken::Term { col, text } | SearchToken::QuotedTerm { col, text } => {
+                if col.as_deref().is_some_and(|name| {
+                    name.eq_ignore_ascii_case(TAG_EXACT_COLUMN)
+                        || name.eq_ignore_ascii_case(TAG_ANY_COLUMN)
+                }) {
+                    return Err("Invalid search query: internal column scopes are reserved.".into());
+                }
                 terms += 1;
                 if terms > MAX_TERMS {
                     return Err(format!(
@@ -83,7 +70,7 @@ pub(crate) fn validate_prepared_search_tokens(tokens: &[SearchToken]) -> Result<
                 .into(),
         );
     }
-    Ok(())
+    prepare_tag_tokens(tokens)
 }
 
 #[cfg(test)]
@@ -121,9 +108,9 @@ mod tests {
             "ordinary\0value",
         ] {
             validate_search_query(query).unwrap();
-            let prepared = prepare_tag_tokens(&tokenize_search_query(query)).unwrap();
-            validate_prepared_search_tokens(&prepared).unwrap();
-            crate::condition::search_tokens_to_node(&prepared).unwrap();
+            assert!(crate::condition::parse_search_node(query)
+                .unwrap()
+                .is_some());
         }
     }
 }

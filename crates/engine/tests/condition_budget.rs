@@ -125,6 +125,31 @@ fn normal_complex_rules_keep_their_membership_and_source_patterns() {
 }
 
 #[test]
+fn source_rule_conversion_cannot_silently_compare_tag_searches_to_a_data_column() {
+    for query in [
+        "@tag:review",
+        "-@tag:*",
+        "keep|@TaG:red%20team",
+        "@tag:\"qa:1\"",
+    ] {
+        validate_search_query(query).unwrap();
+        let text_error = search_to_node(query).unwrap_err();
+        assert!(text_error.contains("@tag"), "{text_error}");
+        assert_eq!(
+            search_tokens_to_node(&tokenize_search_query(query)).unwrap_err(),
+            text_error
+        );
+    }
+    for query in ["\"@tag:review\"", "value:@tag:review"] {
+        assert!(search_to_node(query).unwrap().is_some());
+    }
+    let reserved = tokenize_search_query("\0trivium-tag:review");
+    assert!(search_tokens_to_node(&reserved)
+        .unwrap_err()
+        .contains("reserved"));
+}
+
+#[test]
 fn search_limits_apply_before_ast_construction_and_keep_boundary_queries() {
     let _guard = HOOK_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let too_many = vec!["keep"; 65].join(" ");

@@ -5,13 +5,10 @@ mod text;
 
 use polars::prelude::*;
 
-use crate::condition::{search_tokens_to_node, Node, PreparedNode};
+use crate::condition::{parse_search_node, Node, PreparedNode};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
-use crate::search::{
-    prepare_tag_tokens, tokenize_search_query, validate_search_input_size, validate_search_tokens,
-};
 use crate::value_utils::{anyvalue_to_search_string, record_stringified_column_count};
 
 /// Fixed evaluation batch. Cancellation is checked at each boundary.
@@ -39,14 +36,7 @@ impl PreparedQuery {
         search: Option<&str>,
         condition: Option<&Node>,
     ) -> Result<Self, AppError> {
-        validate_search_input_size(search.unwrap_or_default()).map_err(AppError::Message)?;
-        let search_raw = search.map(str::trim).filter(|value| !value.is_empty());
-        let tokens = search_raw.map(tokenize_search_query).unwrap_or_default();
-        if search_raw.is_some() {
-            validate_search_tokens(&tokens).map_err(AppError::Message)?;
-        }
-        let tokens = prepare_tag_tokens(&tokens).map_err(AppError::Message)?;
-        let search_node = search_tokens_to_node(&tokens)
+        let search_node = parse_search_node(search.unwrap_or_default())
             .map_err(AppError::Message)?
             .as_ref()
             .map(PreparedNode::prepare_search)
