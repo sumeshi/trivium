@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { ensureFormatsLoaded, formats, formatCatalogError, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
-import type { Backend } from "./backend.ts";
 import type { FormatCatalogBackend } from "./patternCatalog.ts";
 import type { FormatCatalogEntry, FormatDefinition } from "./formats.ts";
 
@@ -13,10 +12,10 @@ function deferred<T>() {
   const promise = new Promise<T>(yes => { resolve = yes; });
   return { promise, resolve };
 }
-function backend(overrides: Partial<FormatCatalogBackend> = {}) {
-  return { listFormats: async () => [entry], validateFormat: async () => {},
+function backend(overrides: Partial<FormatCatalogBackend> = {}): FormatCatalogBackend {
+  return { listFormats: async () => [entry],
     saveFormat: async (format: FormatDefinition) => ({ definition: format, builtin: false }),
-    deleteFormat: async () => {}, ...overrides } as unknown as Backend;
+    deleteFormat: async () => {}, ...overrides };
 }
 
 test("catalog loading is shared and late backend responses cannot replace the current catalog", async () => {

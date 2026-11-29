@@ -75,7 +75,6 @@ fn main() {
             set_hidden_columns,
             export_project,
             list_formats,
-            validate_format,
             save_format,
             delete_format,
             extract_values,

@@ -287,7 +287,6 @@ export interface BulkUndoArgs extends RequestOwned {
 export interface Backend extends ExtractBackend {
   readonly isNative: boolean;
   listFormats(): Promise<FormatCatalogEntry[]>;
-  validateFormat(definition: FormatDefinition): Promise<void>;
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry>;
   deleteFormat(id: string): Promise<void>;
   listProjects(): Promise<ProjectSummary[]>;
@@ -369,7 +368,6 @@ class NativeBackend implements Backend {
   private readonly pendingExtractions = new Map<string, { cancelled: boolean }>();
 
   listFormats(): Promise<FormatCatalogEntry[]> { return invoke("list_formats"); }
-  validateFormat(definition: FormatDefinition): Promise<void> { return invoke("validate_format", { definition }); }
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry> {
     return acceptSave(() => invoke("save_format", { payload: { definition } }));
   }

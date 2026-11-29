@@ -191,7 +191,6 @@ pub fn save_format(
     root: &Path,
     definition: &FormatDefinition,
 ) -> Result<FormatCatalogEntry, AppError> {
-    validate_format_id(&definition.id)?;
     CompiledFormat::new(definition)?;
     if builtins()?
         .iter()
