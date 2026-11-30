@@ -9,6 +9,7 @@
   import { showToast } from '../../utils/toast';
   import { errorMessage } from '../../errors';
   import ConditionEditor from './ConditionEditor.svelte';
+  import BookmarksMenu from './BookmarksMenu.svelte';
   import SearchControls from './SearchControls.svelte';
   import StatsPanel from './StatsPanel.svelte';
   import GroupingPanel from './GroupingPanel.svelte';
@@ -33,11 +34,14 @@
   export let extractSession: ExtractPanelState | null = null;
   export let groupSession: GroupPanelState | null = null;
   export let groupReady = true;
+  export let bookmarkJumpReady = true;
 
   let toolbarHeight = 0;
   let toolbarEl: HTMLElement;
   let toolbarObserver: ResizeObserver | null = null;
   let columnsOpen = false;
+  let bookmarkMenuOpen = false;
+  let bookmarkPickerEl: HTMLDivElement;
   let columnPickerEl: HTMLDivElement | null = null;
   let columnSearch = '';
 
@@ -81,6 +85,7 @@
   let extractScope: 'all' | 'filtered' = 'filtered';
   $: if (($projectDetail?.project.meta.id ?? "") !== analysisProjectId) {
     analysisProjectId = $projectDetail?.project.meta.id ?? "";
+    bookmarkMenuOpen = false;
     timelineColumn = timeColumn = statsColumn = "";
     extractColumns = extractSession?.selectedColumns ? [...extractSession.selectedColumns] : null;
     extractScope = extractSession?.scope ?? 'filtered';
@@ -116,7 +121,7 @@
     activeTool = tool;
     const group = tools.find((entry) => entry.id === tool)!.group;
     rememberedTools[group] = tool;
-    flagMenuOpen = columnsOpen = false;
+    flagMenuOpen = columnsOpen = bookmarkMenuOpen = false;
     searchControls?.close();
     if (focusPanel) {
       await tick();
@@ -193,9 +198,26 @@
   const toggleFlagMenu = () => {
     flagMenuOpen = !flagMenuOpen;
     if (flagMenuOpen) {
-      columnsOpen = false;
+      columnsOpen = bookmarkMenuOpen = false;
       searchControls?.close();
     }
+  };
+
+  const closeBookmarks = (restoreFocus = true) => {
+    bookmarkMenuOpen = false;
+    if (restoreFocus) bookmarkPickerEl?.querySelector('button')?.focus({ preventScroll: true });
+  };
+
+  const toggleBookmarks = async () => {
+    if (bookmarkMenuOpen) {
+      closeBookmarks();
+      return;
+    }
+    bookmarkMenuOpen = true;
+    flagMenuOpen = columnsOpen = false;
+    searchControls?.close();
+    await tick();
+    bookmarkPickerEl?.querySelector('input')?.focus({ preventScroll: true });
   };
 
   const toggleFlag = (value: FlagFilterSelection) => {
@@ -237,6 +259,10 @@
 
   const handleEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape') return;
+    if (bookmarkMenuOpen) {
+      closeBookmarks();
+      return;
+    }
     if (flagMenuOpen) flagPickerEl?.querySelector('button')?.focus();
     if (columnsOpen) columnPickerEl?.querySelector('button')?.focus();
     flagMenuOpen = false;
@@ -252,13 +278,15 @@
   const interactiveTargets = [
     'button,a[href],input,select,textarea,label,summary,[contenteditable]:not([contenteditable="false"]),[draggable="true"]',
     '[role="button"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="switch"],[role="slider"],[role="separator"],[role="scrollbar"]',
-    '[role="dialog"],[role="menu"],[role="listbox"],.cell-dialog-backdrop,.drawer-backdrop,.workspace-options,.search-controls,.column-panel,.flag-menu',
+    '[role="dialog"],[role="menu"],[role="listbox"],.cell-dialog-backdrop,.drawer-backdrop,.workspace-options,.search-controls,.column-panel,.flag-menu,.bookmark-menu',
   ].join(',');
   const handleClickOutside = (event: MouseEvent) => {
     const start = pointerStart;
     pointerStart = null;
     const target = event.target;
     if (!(target instanceof Element)) return;
+
+    if (bookmarkMenuOpen && !bookmarkPickerEl?.contains(target)) closeBookmarks(false);
     
     // Outside click for flag picker
     if (flagMenuOpen && flagPickerEl && !flagPickerEl.contains(target)) {
@@ -305,19 +333,19 @@
   <div class="filter-row">
     <div class="filter-primary">
       <slot name="history" />
-    <button
-      type="button"
-      class="tool-button bookmark-toggle"
-      class:active={$bookmarkedOnly}
-      aria-pressed={$bookmarkedOnly}
-      aria-label="Show bookmarked rows only"
-      title="Show bookmarked rows only"
-      on:click={() => bookmarkedOnly.update((value) => !value)}
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z" />
-      </svg>
-    </button>
+    <div class="bookmark-picker" bind:this={bookmarkPickerEl}>
+      <button type="button" class="tool-button bookmark-toggle" class:active={$bookmarkedOnly || bookmarkMenuOpen}
+        aria-label="Bookmarks" title="Bookmarks" aria-expanded={bookmarkMenuOpen} aria-controls="bookmark-menu"
+        on:click={toggleBookmarks}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z" />
+        </svg>
+      </button>
+      {#if bookmarkMenuOpen}
+        <BookmarksMenu jumpReady={bookmarkJumpReady} on:close={() => closeBookmarks()}
+          on:jump={(event) => { closeBookmarks(); dispatch('jump', event.detail); }} />
+      {/if}
+    </div>
 
     <div class="flag-picker" bind:this={flagPickerEl}>
       <button
@@ -365,14 +393,14 @@
 
     </div>
     <div class="filter-secondary">
-    <SearchControls bind:this={searchControls} on:open={() => { flagMenuOpen = columnsOpen = false; }} on:submit />
+    <SearchControls bind:this={searchControls} on:open={() => { flagMenuOpen = columnsOpen = bookmarkMenuOpen = false; }} on:submit />
 
     <div class="column-picker" bind:this={columnPickerEl}>
       <button
         type="button"
         class="tool-button"
         on:click={() => {
-          flagMenuOpen = false;
+          flagMenuOpen = bookmarkMenuOpen = false;
           searchControls?.close();
           columnsOpen = !columnsOpen;
         }}
@@ -477,6 +505,11 @@
 </section>
 
 <style>
+  .bookmark-picker {
+    position: relative;
+    flex: 0 0 auto;
+  }
+
   /* Let the project view contain the overlay; opening a tool never adds a
      vertical block above the table. Individual pickers remain positioned. */
   .filters { position: static; }

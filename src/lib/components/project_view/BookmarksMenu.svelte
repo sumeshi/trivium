@@ -1,0 +1,219 @@
+<script lang="ts">
+  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { get } from 'svelte/store';
+  import { annotationVersions } from '../../annotationVersions';
+  import { waitForAnnotationWrites } from '../../annotationWrites';
+  import type { Backend, QueryProjectRowsArgs } from '../../backend';
+  import { errorMessage } from '../../errors';
+  import { useWorkspace } from '../../workspaceContext';
+
+  export let jumpReady = true;
+
+  const workspace = useWorkspace();
+  const { appliedFilters, backend, bookmarkedOnly, currentProjectId, sortKey, sortDirection } = workspace;
+  const reads = workspace.createReadScope();
+  const dispatch = createEventDispatcher<{ close: void; jump: number }>();
+  const pageSize = 50;
+  let pageStart = 0;
+  let scope = '';
+  let ticket = 0;
+  let pending = true;
+  let error = '';
+  let bookmarks: { rowIndex: number; note: string }[] = [];
+  let total = 0;
+
+  $: spec = $currentProjectId ? {
+    projectId: $currentProjectId,
+    search: $appliedFilters.search,
+    searchColumns: $appliedFilters.searchColumns,
+    condition: $appliedFilters.condition,
+    flagFilter: $appliedFilters.flag,
+    bookmarkedOnly: true,
+    sortKey: $sortKey,
+    sortDirection: $sortDirection,
+    pageColumns: [],
+  } satisfies QueryProjectRowsArgs : null;
+  $: version = $currentProjectId ? $annotationVersions[$currentProjectId] ?? 0 : 0;
+  $: nextScope = JSON.stringify([spec, version]);
+  $: if (nextScope !== scope) {
+    scope = nextScope;
+    pageStart = 0;
+  }
+  $: if ($backend && spec) void loadPage($backend, spec, pageStart, scope, version);
+
+  async function loadPage(api: Backend, query: QueryProjectRowsArgs, offset: number, expectedScope: string, expectedVersion: number) {
+    const request = ++ticket;
+    const isCurrent = () => ticket === request && scope === expectedScope && pageStart === offset
+      && get(currentProjectId) === query.projectId
+      && (get(annotationVersions)[query.projectId] ?? 0) === expectedVersion;
+    reads.cancel('bookmarks');
+    pending = true;
+    error = '';
+    try {
+      await waitForAnnotationWrites(query.projectId);
+      if (!isCurrent()) return;
+      const page = await reads.run('bookmarks', api, requestId => api.queryProjectRows({
+        ...query, offset, limit: pageSize, requestId,
+      }));
+      if (!isCurrent()) return;
+      bookmarks = page.rows.map(row => ({ rowIndex: row.row_index, note: row.memo?.slice(0, 160).replace(/\s+/g, ' ').trim() ?? '' }));
+      total = page.total_filtered_rows;
+    } catch (err) {
+      if (isCurrent()) error = errorMessage(err, 'Could not read bookmarks.');
+    } finally {
+      if (isCurrent()) pending = false;
+    }
+  }
+
+  function toggleFilter() {
+    bookmarkedOnly.update(value => !value);
+    dispatch('close');
+  }
+
+  function movePage(direction: -1 | 1) {
+    const offset = pageStart + direction * pageSize;
+    if (!pending && offset >= 0 && offset < total) pageStart = offset;
+  }
+
+  onDestroy(() => { ticket += 1; reads.dispose(); });
+</script>
+
+<div class="bookmark-menu" id="bookmark-menu" role="group" aria-label="Bookmark options">
+  <label class="bookmark-filter">
+    <input type="checkbox" checked={$bookmarkedOnly} on:change={toggleFilter} />
+    Show bookmarked rows only
+  </label>
+
+  <div class="bookmark-list" aria-busy={pending}>
+    {#if pending}
+      <p role="status">Loading bookmarks…</p>
+    {:else if error}
+      <p role="alert">{error}</p>
+      {#if $backend && spec}
+        <button type="button" on:click={() => $backend && spec && loadPage($backend, spec, pageStart, scope, version)}>Retry</button>
+      {/if}
+    {:else if bookmarks.length === 0}
+      <p>No bookmarks in the current result.</p>
+    {:else}
+      {#each bookmarks as bookmark (bookmark.rowIndex)}
+        <button type="button" class="bookmark-row"
+          aria-label={`Go to bookmarked row ${bookmark.rowIndex + 1}`} disabled={!jumpReady}
+          on:click={() => dispatch('jump', bookmark.rowIndex)}>
+          <span class="bookmark-number">#{(bookmark.rowIndex + 1).toLocaleString()}</span>
+          {#if bookmark.note}<span class="bookmark-note">{bookmark.note}</span>{/if}
+        </button>
+      {/each}
+    {/if}
+  </div>
+
+  {#if total > pageSize}
+    <div class="bookmark-pages" role="group" aria-label="Bookmark pages">
+      <button type="button" aria-disabled={pending || pageStart === 0} aria-label="Previous bookmark page" title="Previous bookmark page"
+        on:click={() => movePage(-1)}>‹</button>
+      <span>{(pageStart + 1).toLocaleString()}–{Math.min(pageStart + pageSize, total).toLocaleString()} of {total.toLocaleString()}</span>
+      <button type="button" aria-disabled={pending || pageStart + pageSize >= total} aria-label="Next bookmark page" title="Next bookmark page"
+        on:click={() => movePage(1)}>›</button>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .bookmark-menu {
+    position: absolute;
+    inset-block-start: calc(100% + 6px);
+    inset-inline-start: 0;
+    z-index: 28;
+    display: flex;
+    flex-direction: column;
+    /* Leave room for the history controls before the trigger on narrow windows. */
+    width: min(256px, calc(100vw - 110px));
+    padding: 5px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: var(--shadow-strong);
+    font-size: 12px;
+  }
+
+  .bookmark-filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+
+  .bookmark-filter:hover,
+  .bookmark-row:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .bookmark-list {
+    margin-top: 4px;
+    padding-top: 4px;
+    max-height: min(256px, 52vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-top: 1px solid var(--border);
+  }
+
+  .bookmark-list p {
+    margin: 0;
+    padding: 5px 6px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
+  .bookmark-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-height: 27px;
+    padding: 3px 6px;
+    text-align: left;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+  }
+
+  .bookmark-row:disabled {
+    opacity: 0.5;
+  }
+
+  .bookmark-number {
+    font-family: var(--font-mono);
+    color: var(--accent);
+  }
+
+  .bookmark-note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+
+  .bookmark-pages {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .bookmark-pages button {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    font-size: 16px;
+  }
+
+  .bookmark-pages button[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
+  }
+</style>

@@ -16,8 +16,8 @@ use trivium_engine::{
         rows::{resolve_project_target, QuerySpec},
     },
     project_io::{
-        last_column_read_projection, project_data_reads, project_read_stats,
-        reset_project_read_counters,
+        last_column_read_projection, last_page_projection, project_data_reads, project_read_stats,
+        reset_project_read_counters, INTERNAL_ROW_ID,
     },
     store::ProjectsStore,
 };
@@ -91,6 +91,68 @@ fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
         "constant query lost the source row count"
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_empty_bookmark_page_projection_keeps_source_ids_and_notes_without_reading_json_values() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("bookmarks.jsonl");
+    fs::write(&source, "{\"value\":9}\n{\"value\":null}\n{\"value\":12}\n").unwrap();
+    let id = ops::projects::create_project(
+        &store,
+        serde_json::from_value(serde_json::json!({ "path": source })).unwrap(),
+    )
+    .unwrap()
+    .meta
+    .id;
+    for (row_index, memo) in [(0, "First"), (2, "確認\nSecond line")] {
+        update_flag(
+            &store,
+            UpdateFlagPayload {
+                project_id: id,
+                row_index,
+                flag: Some("critical".into()),
+                memo: Some(Some(memo.into())),
+                tags: Some(vec!["triage".into()]),
+                bookmarked: Some(true),
+            },
+        )
+        .unwrap();
+    }
+    reset_project_read_counters();
+    let mut revision = None;
+    for (offset, row_id, memo) in [(0, 0, "First"), (1, 2, "確認\nSecond line")] {
+        let page = ops::rows::query_project_rows_with_projection(
+            &store,
+            ops::rows::QueryRowsPayload {
+                project_id: id,
+                spec: QuerySpec {
+                    bookmarked_only: Some(true),
+                    ..Default::default()
+                },
+                offset: Some(offset),
+                limit: Some(1),
+            },
+            Some(&[]),
+            &JobContext::none(),
+        )
+        .unwrap();
+        assert_eq!(page.offset, offset);
+        assert_eq!((page.total_rows, page.total_filtered_rows), (3, 2));
+        assert_eq!(page.rows.len(), 1);
+        assert!(revision.is_none_or(|revision| page.annotation_revision == revision));
+        revision = Some(page.annotation_revision);
+        let row = &page.rows[0];
+        assert_eq!(row.row_index, row_id);
+        assert!(row.cells.is_empty() && row.bookmarked);
+        assert_eq!(row.memo.as_deref(), Some(memo));
+        assert_eq!(row.flag, "critical");
+        assert_eq!(row.tags, ["triage"]);
+        assert_eq!(last_page_projection(), [INTERNAL_ROW_ID]);
+    }
+    assert!(last_column_read_projection().is_empty());
 }
 
 fn condition(column: String, op: Op, value: &str) -> QuerySpec {

@@ -12,9 +12,9 @@ def _geometry(web) -> dict:
       const controls=[
         ['Back','.history-buttons [aria-label="Back"]'],
         ['Forward','.history-buttons [aria-label="Forward"]'],
-        ['Bookmark','.bookmark-toggle'],['Flag','.flag-trigger'],
+        ['Bookmarks','.bookmark-toggle'],['Flag','.flag-trigger'],
         ['Original row','.row-jump input'],['First','.row-jump [aria-label="First"]'],
-        ['Last','.row-jump [aria-label="Last"]'],['Next bookmark','.row-jump [aria-label="Next bookmark"]'],
+        ['Last','.row-jump [aria-label="Last"]'],
         ['Filter','#tool-group-filters'],
         ['Analyze','#tool-group-analysis'],['Annotate','#tool-group-annotations'],
         ['Search','.search-controls'],['Columns','.column-picker>button'],
@@ -46,7 +46,7 @@ def verify_toolbar(web, data, evidence: Path, report: dict) -> None:
                 assert all(right["left"] >= left["right"] - 1
                     for left, right in zip(state["controls"], state["controls"][1:])), state
             elif width == 800:
-                primary, secondary = state["controls"][:11], state["controls"][11:]
+                primary, secondary = state["controls"][:10], state["controls"][10:]
                 assert max(item["center"] for item in primary) - min(item["center"] for item in primary) <= 1, state
                 assert max(item["center"] for item in secondary) - min(item["center"] for item in secondary) <= 1, state
                 assert min(item["top"] for item in secondary) >= max(item["bottom"] for item in primary), state
@@ -56,6 +56,15 @@ def verify_toolbar(web, data, evidence: Path, report: dict) -> None:
                 assert menu["left"] >= -1 and menu["right"] <= state["width"] + 1, menu
                 web.tap(web.node('.flag-trigger'))
                 state["flag_menu"] = menu
+                web.tap(web.node('.bookmark-toggle'))
+                menu = web.script("""
+                  const r=document.querySelector('.bookmark-menu').getBoundingClientRect();
+                  return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,height:innerHeight};
+                """)
+                assert menu["left"] >= -1 and menu["right"] <= state["width"] + 1, menu
+                assert menu["top"] >= 0 and menu["bottom"] <= menu["height"], menu
+                web.tap(web.node('.bookmark-toggle'))
+                state["bookmark_menu"] = menu
             web.screenshot(evidence / f"toolbar-{width}.png")
             checks.append(state)
         web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})

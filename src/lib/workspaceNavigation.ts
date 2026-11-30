@@ -1,4 +1,4 @@
-import { derived, get, writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import type { Backend } from "./backend";
 import type { WorkspaceController } from "./workspaceController";
 import type { WorkspaceQuery } from "./workspaceQuery";
@@ -24,12 +24,11 @@ export function createWorkspaceNavigation(
   options: NavigationOptions,
 ) {
   const locatingRow = writable(false);
+  const bookmarkRowIndex = writable<number | null>(null);
   let sequence = 0;
   let disposed = false;
-  const bookmarkCursor = writable<{ position: number; top: number; signature: string; revision: number } | null>(null);
-  const bookmarkPosition = derived(bookmarkCursor, cursor => cursor?.position ?? null);
   const resetBookmarkOnQuery = workspace.appliedResultLoading.subscribe(loading => {
-    if (loading) bookmarkCursor.set(null);
+    if (loading) bookmarkRowIndex.set(null);
   });
 
   const rowOffset = () => {
@@ -46,16 +45,16 @@ export function createWorkspaceNavigation(
     if (body) body.scrollTop = px;
   };
 
+  const centeredTop = (position: number) =>
+    Math.max(0, position - Math.floor(get(workspace.viewportHeight) / get(workspace.rowHeight) / 2));
+
   const scrollToRow = (position: number, center = false) => {
     if (disposed || !options.isReady()) return;
     const total = get(workspace.totalFilteredRows);
     if (total <= 0) return;
     const target = clampRow(position, total);
     options.beforeScroll();
-    const top = center
-      ? Math.max(0, target - Math.floor(get(workspace.viewportHeight) / get(workspace.rowHeight) / 2))
-      : target;
-    applyScrollOffset(top, total);
+    applyScrollOffset(center ? centeredTop(target) : target, total);
     workspace.rememberOffset(rowOffset());
     void queries.requestPage(Math.floor(target / PAGE_SIZE));
   };
@@ -71,24 +70,51 @@ export function createWorkspaceNavigation(
     sortDirection: get(workspace.sortDirection),
   });
 
-  type NavigationQuery = ReturnType<typeof navigationQuery> & { projectId: string };
-  const lookup = async (locate: (query: NavigationQuery, isCurrent: () => boolean, signature: string) => Promise<void>) => {
+  const jumpToOriginalRow = async (number: number | undefined, showContext?: (top: number) => Promise<void>) => {
     if (disposed || !options.isReady() || get(locatingRow) ||
       get(workspace.appliedResultLoading) || options.isFilterPending()) return;
+    const total = get(workspace.totalRows);
+    if (number === undefined || !Number.isSafeInteger(number) || number < 1 || number > total) {
+      options.notify(`Enter an original row number from 1 to ${total.toLocaleString()}.`);
+      return;
+    }
     const query = navigationQuery();
     const projectId = query.projectId;
     if (!projectId) return;
-    const signature = JSON.stringify(query);
+    const rowIndex = number - 1;
+    const contextQuery = showContext ? { ...query, bookmarkedOnly: false } : query;
+    let signature = JSON.stringify(query);
     const generation = get(workspace.viewGeneration);
-    const revision = queries.revision;
+    let revision = queries.revision;
     const ticket = ++sequence;
-    const isCurrent = () => !disposed && ticket === sequence &&
+    const isCurrent = () => !disposed && options.isReady() && ticket === sequence &&
       generation === get(workspace.viewGeneration) && revision === queries.revision &&
       !options.isFilterPending() && !get(workspace.appliedResultLoading) &&
       signature === JSON.stringify(navigationQuery());
+    bookmarkRowIndex.set(null);
     locatingRow.set(true);
     try {
-      await locate({ ...query, projectId }, isCurrent, signature);
+      if (showContext) await waitForAnnotationWrites(projectId);
+      const version = get(annotationVersions)[projectId];
+      const isFresh = () => isCurrent() && (!showContext || version === get(annotationVersions)[projectId]);
+      if (!isFresh()) return;
+      const result = await queries.runLookup(isFresh, requestId =>
+        options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
+      if (!result || !isFresh()) return;
+      if (result.position === null) {
+        options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
+        return;
+      }
+      if (showContext && query.bookmarkedOnly) {
+        // Resolve the row in context before changing the displayed query.
+        const reload = showContext(centeredTop(result.position));
+        revision = queries.revision;
+        signature = JSON.stringify(contextQuery);
+        await reload;
+        if (!isFresh() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
+      }
+      scrollToRow(result.position, true);
+      if (showContext) bookmarkRowIndex.set(rowIndex);
     } catch (error) {
       if (isCurrent()) options.notify(errorMessage(error));
     } finally {
@@ -96,47 +122,8 @@ export function createWorkspaceNavigation(
     }
   };
 
-  const jumpToEnteredRow = (number: number | undefined) => lookup(async (query, isCurrent) => {
-    bookmarkCursor.set(null);
-    const total = get(workspace.totalRows);
-    if (number === undefined || !Number.isSafeInteger(number) || number < 1 || number > total) {
-      options.notify(`Enter an original row number from 1 to ${total.toLocaleString()}.`);
-      return;
-    }
-    const result = await queries.runLookup(isCurrent, requestId =>
-      options.backend.locateProjectRow({ ...query, rowIndex: number - 1, requestId }));
-    if (!result || !isCurrent()) return;
-    if (result.position === null) {
-      options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
-      return;
-    }
-    scrollToRow(result.position, true);
-  });
-
-  const jumpToNextBookmark = () => lookup(async (query, isCurrent, signature) => {
-    const top = rowOffset();
-    // Centered jumps near either end can land on different rows without moving the viewport.
-    const cursor = get(bookmarkCursor);
-    const afterPosition = cursor?.signature === signature && cursor.revision === queries.revision &&
-      cursor.top === top ? cursor.position : top > 0 ? top - 1 : null;
-    await waitForAnnotationWrites(query.projectId);
-    const version = get(annotationVersions)[query.projectId];
-    const sameView = () => isCurrent() && top === rowOffset() && version === get(annotationVersions)[query.projectId];
-    if (!sameView()) return;
-    const result = await queries.runLookup(sameView, requestId =>
-      options.backend.locateProjectBookmark({ ...query, afterPosition, requestId }));
-    if (!result || !sameView() || !workspace.isAnnotationRevisionCurrent(result.annotation_revision)) return;
-    if (result.position === null) {
-      bookmarkCursor.set(null);
-      options.notify("No bookmarks in the current result.");
-      return;
-    }
-    scrollToRow(result.position, true);
-    bookmarkCursor.set({ position: result.position, top: rowOffset(), signature, revision: queries.revision });
-  });
-
   const cancelLookup = () => {
-    bookmarkCursor.set(null);
+    bookmarkRowIndex.set(null);
     sequence += 1;
     locatingRow.set(false);
     queries.cancelLookup();
@@ -147,7 +134,9 @@ export function createWorkspaceNavigation(
   };
   workspace.onDispose(() => { disposed = true; sequence += 1; locatingRow.set(false); resetBookmarkOnQuery(); });
   return {
-    locatingRow, bookmarkPosition, rowOffset, applyScrollOffset, jumpToEnteredRow, jumpToNextBookmark, cancelLookup,
+    locatingRow, bookmarkRowIndex, rowOffset, applyScrollOffset, cancelLookup,
+    jumpToEnteredRow: (number: number | undefined) => jumpToOriginalRow(number),
+    jumpToBookmark: (rowIndex: number, showContext: (top: number) => Promise<void>) => jumpToOriginalRow(rowIndex + 1, showContext),
     jumpToFirstRow: () => jumpToBoundary(false),
     jumpToLastRow: () => jumpToBoundary(true),
   };

@@ -46,7 +46,7 @@
 
   export let columnWidths: Map<string, number> = new Map();
   export let noteColumnWidth = MEMO_COL_WIDTH;
-  export let bookmarkPosition: number | null = null;
+  export let bookmarkRowIndex: number | null = null;
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
   const dispatch = createEventDispatcher<{
     notify: { message: string; tone: 'success' | 'error' };
@@ -859,7 +859,7 @@
               {@const largePage = !item.row && $largePages.has(Math.floor(item.position / PAGE_SIZE))}
               <TableRow
                 row={item.row} position={item.position} {projectId}
-                bookmarkTarget={item.position === bookmarkPosition && item.row?.bookmarked === true}
+                bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
                 {largePage} showLargeNotice={item.position === startIndex}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}

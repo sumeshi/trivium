@@ -47,7 +47,8 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
     web.click(web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='message').querySelector('input');"))
     web.named("Done", "#search-column-menu")
     web.flags(["safe", "none"])
-    web.named("Show bookmarked rows only")
+    web.named("Bookmarks")
+    web.tap(web.node('.bookmark-menu .bookmark-filter input[type="checkbox"]'))
     expected_filters = {"search": "beacon", "searchColumns": [ids["message"]],
                         "flagFilter": "safe|none", "bookmarkedOnly": True}
     web.applied(projectId=project_id, **expected_filters)
@@ -69,7 +70,9 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
     web.results(1)
     assert web.query() == expected_query
     assert web.script("return document.querySelector('[aria-label=\"Search rows\"]').value;") == "beacon"
-    assert web.script("return document.querySelector('[aria-label=\"Show bookmarked rows only\"]').getAttribute('aria-pressed');") == "true"
+    web.named("Bookmarks")
+    assert web.script("return document.querySelector('.bookmark-menu .bookmark-filter input[type=checkbox]')?.checked;")
+    web.named("Bookmarks")
     wait_for(lambda: web.command("load_view_state", {"projectId": project_id}, request=True)["state"],
              lambda state: bool(state and all(state.get(key) == value for key, value in expected_filters.items())),
              "the restored filter state survives normal view autosave")

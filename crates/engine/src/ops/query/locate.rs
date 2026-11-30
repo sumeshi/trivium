@@ -1,11 +1,10 @@
-//! Locate rows and bookmarks inside the same ordered population as paging.
+//! Resolve an original row id inside the same ordered population as paging.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    error::AppError, jobs::JobContext, project_io::read_project_row_count,
-    storage::load_flag_snapshot, store::ProjectsStore,
+    error::AppError, jobs::JobContext, project_io::read_project_row_count, store::ProjectsStore,
 };
 
 use super::{
@@ -29,26 +28,6 @@ pub struct LocateRowResponse {
     pub position: Option<usize>,
     pub total_rows: usize,
     pub total_filtered_rows: usize,
-}
-
-#[derive(Debug, Deserialize, ts_rs::TS)]
-#[ts(optional_fields = nullable)]
-pub struct LocateBookmarkPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: Uuid,
-    /// Exclusive zero-based position in the current result. Omit to start at the beginning.
-    #[serde(default, rename = "afterPosition")]
-    pub after_position: Option<usize>,
-    #[serde(flatten)]
-    pub spec: QuerySpec,
-}
-
-#[derive(Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
-pub struct LocateBookmarkResponse {
-    /// Next bookmarked position in the current result, wrapping at its end.
-    pub position: Option<usize>,
-    #[ts(type = "number")]
-    pub annotation_revision: u64,
 }
 
 pub fn locate_project_row(
@@ -141,72 +120,5 @@ pub fn locate_project_row_with_job(
         position,
         total_rows,
         total_filtered_rows: ids.len(),
-    })
-}
-
-pub fn locate_project_bookmark_with_job(
-    store: &ProjectsStore,
-    payload: LocateBookmarkPayload,
-    job: &JobContext,
-) -> Result<LocateBookmarkResponse, AppError> {
-    job.check_cancelled()?;
-    let LocateBookmarkPayload {
-        project_id,
-        after_position,
-        spec,
-    } = payload;
-    job.report_progress(0, Some(3), Some("Finding bookmark".into()));
-    job.check_cancelled()?;
-
-    let (position, annotation_revision) = if is_unconditional_page(&spec) {
-        // Positions are source IDs in this view. Inspect just its annotations.
-        spec.validate_filter()?;
-        store
-            .try_find(&project_id)
-            .map_err(AppError::from)?
-            .ok_or_else(|| AppError::Message("Project not found.".into()))?;
-        let path = store.project_dir(&project_id).join("data.parquet");
-        let total_rows = read_project_row_count(&path).map_err(AppError::from)?;
-        let (flags, revision) =
-            load_flag_snapshot(&store.database_path(&project_id)).map_err(AppError::from)?;
-        let mut best = None;
-        for (index, (row_id, entry)) in flags.into_iter().enumerate() {
-            if index % 4096 == 0 {
-                job.check_cancelled()?;
-            }
-            if entry.bookmarked && row_id < total_rows {
-                // Later bookmarks precede wrapped candidates.
-                let candidate = (after_position.is_some_and(|after| row_id <= after), row_id);
-                best = Some(best.map_or(candidate, |previous| candidate.min(previous)));
-            }
-        }
-        (best.map(|(_, row_id)| row_id), revision)
-    } else {
-        let target = resolve_project_target(store, project_id, &spec, job)?;
-        let start = after_position
-            .map_or(0, |after| after.saturating_add(1))
-            .min(target.ids.len());
-        let positions = (start..target.ids.len()).chain(0..start);
-        let mut position = None;
-        for (index, candidate) in positions.enumerate() {
-            if index % 4096 == 0 {
-                job.check_cancelled()?;
-            }
-            if target
-                .flags
-                .get(&target.ids[candidate])
-                .is_some_and(|entry| entry.bookmarked)
-            {
-                position = Some(candidate);
-                break;
-            }
-        }
-        (position, target.annotation_revision)
-    };
-    job.check_cancelled()?;
-    job.report_progress(3, Some(3), Some("Bookmark lookup ready".into()));
-    Ok(LocateBookmarkResponse {
-        position,
-        annotation_revision,
     })
 }

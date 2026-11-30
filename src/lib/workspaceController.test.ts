@@ -214,105 +214,90 @@ test("real navigation controller resolves original IDs after sorting and never r
   }
 });
 
-test("bookmark navigation cycles through the current sorted result even when its last rows share a scroll position", async () => {
+test("choosing a bookmark clears only the bookmark filter and opens the row in context", async () => {
   const total = 5199;
-  const bookmarks = [12, total - 2, total - 1];
-  const lookups: Array<Parameters<Backend["locateProjectBookmark"]>[0]> = [];
+  const lookups: Array<Parameters<Backend["locateProjectRow"]>[0]> = [];
   const { workspace, queries, backend } = setup({
-    locateProjectBookmark: async (args) => {
+    locateProjectRow: async (args) => {
       lookups.push(args);
-      const position = bookmarks.find((item) => args.afterPosition === null || item > args.afterPosition) ?? bookmarks[0];
-      return { position, annotation_revision: 0 };
+      return { position: 267, total_rows: total, total_filtered_rows: total };
     },
-  }, "ordered-bookmark-navigation", total);
-  workspace.totalFilteredRows.set(total);
+  }, "bookmark-context", total);
+  workspace.totalFilteredRows.set(5);
   workspace.search.set(" needle ");
   workspace.searchColumns.set(["c1"]);
   workspace.flagFilter.set("critical");
   workspace.filterByValue("c1", "in scope");
   workspace.sortKey.set("c1");
   workspace.sortDirection.set("desc");
+  workspace.bookmarkedOnly.set(true);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
     backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
   });
 
-  await navigation.jumpToNextBookmark();
-  await navigation.jumpToNextBookmark();
-  const endScroll = get(workspace.scrollTop);
-  await navigation.jumpToNextBookmark();
-  assert.equal(get(workspace.scrollTop), endScroll, "both final bookmarks are in the same bottom viewport");
-  await navigation.jumpToNextBookmark();
-  assert.deepEqual(lookups.map(({ afterPosition }) => afterPosition), [null, ...bookmarks]);
-  assert.ok(get(workspace.scrollTop) < endScroll, "navigation wraps to the first bookmark");
-  for (const lookup of lookups) {
-    assert.equal(lookup.projectId, "ordered-bookmark-navigation");
-    assert.equal(lookup.search, "needle");
-    assert.deepEqual(lookup.searchColumns, ["c1"]);
-    assert.equal(lookup.flagFilter, "critical");
-    assert.deepEqual(lookup.condition, get(workspace.conditionPayload));
-    assert.equal(lookup.sortKey, "c1");
-    assert.equal(lookup.sortDirection, "desc");
-    assert.equal(lookup.bookmarkedOnly, false);
-  }
+  let restoredTop = -1;
+  await navigation.jumpToBookmark(100, top => {
+    restoredTop = top;
+    workspace.bookmarkedOnly.set(false);
+    return queries.applyFilters({
+      ...filters("needle"), flag: "critical", searchColumns: ["c1"], condition: get(workspace.conditionPayload),
+    }, false, false, top);
+  });
+
+  const [{ requestId, ...lookup }] = lookups;
+  assert.equal(typeof requestId, "string");
+  assert.deepEqual(lookup, {
+    projectId: "bookmark-context", rowIndex: 100, search: "needle", searchColumns: ["c1"],
+    flagFilter: "critical", condition: get(workspace.conditionPayload),
+    sortKey: "c1", sortDirection: "desc", bookmarkedOnly: false,
+  });
+  assert.equal(restoredTop, 267 - Math.floor(get(workspace.viewportHeight) / get(workspace.rowHeight) / 2));
+  assert.equal(navigation.rowOffset(), restoredTop);
+  assert.equal(get(navigation.bookmarkRowIndex), 100, "highlight follows the original row ID, not the result position");
   assert.equal(get(workspace.search), " needle ");
   assert.equal(get(workspace.bookmarkedOnly), false);
   assert.deepEqual(notices, []);
   workspace.dispose();
 });
 
-test("bookmark navigation uses the new viewport after scrolling or Go and leaves an empty lookup in place", async () => {
-  const total = 5199;
-  const offsets: Array<number | null> = [];
-  let position: number | null = 150;
+test("a missing bookmark leaves bookmarked-only filtering and the viewport intact", async () => {
   const { workspace, queries, backend } = setup({
-    locateProjectBookmark: async ({ afterPosition }) => {
-      offsets.push(afterPosition);
-      return { position, annotation_revision: 0 };
-    },
-    locateProjectRow: async () => ({ position: 4800, total_rows: total, total_filtered_rows: total }),
-  }, "bookmark-viewport", total);
-  workspace.totalFilteredRows.set(total);
+    locateProjectRow: async () => ({ position: null, total_rows: 5199, total_filtered_rows: 30 }),
+  }, "missing-bookmark");
+  workspace.totalFilteredRows.set(30);
+  workspace.bookmarkedOnly.set(true);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
     backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
   });
 
-  await navigation.jumpToNextBookmark();
-  workspace.scrollTop.set(scrollTopForRow(300, total, get(workspace.viewportHeight), get(workspace.rowHeight)));
-  const afterManualScroll = navigation.rowOffset() - 1;
-  position = 900;
-  await navigation.jumpToNextBookmark();
-  await navigation.jumpToEnteredRow(4801);
-  const afterGo = navigation.rowOffset() - 1;
-  const beforeUnsuccessfulJump = get(workspace.scrollTop);
-  position = null;
-  await navigation.jumpToNextBookmark();
-  assert.deepEqual(offsets, [null, afterManualScroll, afterGo]);
-  assert.equal(get(workspace.scrollTop), beforeUnsuccessfulJump);
-  assert.equal(notices.length, 1);
-  assert.match(notices[0], /bookmark/i);
-  assert.equal(get(navigation.locatingRow), false);
+  await navigation.jumpToBookmark(100, async () => assert.fail("no context to open"));
+  assert.equal(get(workspace.bookmarkedOnly), true);
+  assert.equal(get(workspace.scrollTop), 0);
+  assert.equal(get(navigation.bookmarkRowIndex), null);
+  assert.match(notices[0], /not in the current filtered result/);
   workspace.dispose();
 });
 
 test("a bookmark lookup cannot move the view after the query scope changes", async () => {
-  const lookup = deferred<{ position: number; annotation_revision: number }>();
+  const lookup = deferred<{ position: number; total_rows: number; total_filtered_rows: number }>();
   const { workspace, queries, backend, cancelled } = setup({
-    locateProjectBookmark: () => lookup.promise,
+    locateProjectRow: () => lookup.promise,
   }, "stale-bookmark-navigation");
   workspace.totalFilteredRows.set(5199);
+  workspace.bookmarkedOnly.set(true);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
     backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
   });
 
-  const moving = navigation.jumpToNextBookmark();
+  const moving = navigation.jumpToBookmark(100, async () => assert.fail("stale context must not open"));
   await settle();
   assert.equal(get(navigation.locatingRow), true);
   workspace.search.set("replacement");
   const updating = queries.applyFilters(filters("replacement"), false, false);
-  lookup.resolve({ position: 5000, annotation_revision: 0 });
+  lookup.resolve({ position: 5000, total_rows: 5199, total_filtered_rows: 5199 });
   await Promise.all([moving, updating]);
   assert.equal(get(workspace.scrollTop), 0);
   assert.equal(get(navigation.locatingRow), false);

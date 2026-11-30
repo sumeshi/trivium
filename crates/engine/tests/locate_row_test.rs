@@ -19,10 +19,9 @@ use trivium_engine::{
         flags::{update_flag, UpdateFlagPayload},
         projects::{create_project, CreateProjectPayload},
         rows::{
-            locate_project_bookmark_with_job, locate_project_row, locate_project_row_with_job,
-            query_project_rows, reset_resolve_count, resolve_count, LocateBookmarkPayload,
-            LocateBookmarkResponse, LocateRowPayload, LocateRowResponse, QueryRowsPayload,
-            QuerySpec,
+            locate_project_row, locate_project_row_with_job, query_project_rows,
+            reset_resolve_count, resolve_count, LocateRowPayload, LocateRowResponse,
+            QueryRowsPayload, QuerySpec,
         },
     },
     project_io::{
@@ -95,105 +94,6 @@ fn update(store: &ProjectsStore, id: Uuid, row: usize, flag: Option<&str>, bookm
         },
     )
     .unwrap();
-}
-
-fn next_bookmark(
-    store: &ProjectsStore,
-    id: Uuid,
-    after: Option<usize>,
-    spec: QuerySpec,
-) -> LocateBookmarkResponse {
-    locate_project_bookmark_with_job(
-        store,
-        LocateBookmarkPayload {
-            project_id: id,
-            after_position: after,
-            spec,
-        },
-        &JobContext::none(),
-    )
-    .unwrap()
-}
-
-#[test]
-fn source_order_bookmark_navigation_wraps_without_resolving_all_rows() {
-    let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let (root, store, id, _) = csv_fixture();
-    update(&store, id, 5, Some("critical"), None);
-    let initial = next_bookmark(&store, id, None, QuerySpec::default());
-    assert_eq!(initial.position, None, "flags alone are not bookmarks");
-    update(&store, id, 0, None, Some(true));
-    update(&store, id, 5198, None, Some(true));
-    reset_project_read_counters();
-    reset_resolve_count();
-    for (after, expected) in [
-        (None, 0),
-        (Some(0), 5198),
-        (Some(5198), 0),
-        (Some(usize::MAX), 0),
-    ] {
-        let found = next_bookmark(&store, id, after, QuerySpec::default());
-        assert_eq!(found.position, Some(expected));
-        assert!(found.annotation_revision > initial.annotation_revision);
-    }
-    assert_eq!(project_data_reads(), 0);
-    assert_eq!(project_page_reads(), 0);
-    assert_eq!(resolve_count(), 0);
-    drop(store);
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
-fn next_bookmark_uses_positions_from_the_same_filtered_sorted_result_as_paging() {
-    let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let (root, store, id, ids) = csv_fixture();
-    for row in [3, 300, 5196, 5198] {
-        update(&store, id, row, None, Some(true));
-    }
-    let spec = QuerySpec {
-        search: Some("keep".into()),
-        search_columns: Some(vec![common::id(&ids, "group")]),
-        sort_key: Some(common::id(&ids, "key")),
-        sort_direction: Some("desc".into()),
-        ..Default::default()
-    };
-    let mut after = None;
-    for expected in [5196, 300, 3, 5196] {
-        let found = next_bookmark(&store, id, after, spec.clone());
-        let position = found.position.expect("visible bookmark");
-        let page = query_project_rows(
-            &store,
-            QueryRowsPayload {
-                project_id: id,
-                spec: spec.clone(),
-                offset: Some(position),
-                limit: Some(2),
-            },
-        )
-        .unwrap();
-        assert_eq!(page.annotation_revision, found.annotation_revision);
-        assert_eq!(page.rows[0].row_index, expected);
-        assert!(page.rows[0].bookmarked);
-        assert!(
-            !page.rows[1].bookmarked,
-            "adjacent nonbookmarked rows remain visible"
-        );
-        after = Some(position);
-    }
-    let empty = QuerySpec {
-        condition: Some(trivium_engine::condition::Node::Condition(
-            trivium_engine::condition::Condition {
-                column: common::id(&ids, "key"),
-                op: trivium_engine::condition::Op::Eq,
-                values: vec!["5".into()],
-                negated: false,
-            },
-        )),
-        ..Default::default()
-    };
-    assert_eq!(next_bookmark(&store, id, None, empty).position, None);
-    drop(store);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -343,17 +243,6 @@ fn running_lookup_observes_cancellation_before_source_data_reads() {
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "Cancelled.");
-    let bookmark_error = locate_project_bookmark_with_job(
-        &store,
-        LocateBookmarkPayload {
-            project_id: id,
-            after_position: None,
-            spec: QuerySpec::default(),
-        },
-        &job,
-    )
-    .unwrap_err();
-    assert_eq!(bookmark_error.to_string(), "Cancelled.");
     assert_eq!(project_data_reads(), 0);
     drop(job);
     drop(store);

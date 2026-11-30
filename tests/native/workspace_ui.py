@@ -54,6 +54,7 @@ from recent_delete_checks import verify_recent_delete
 from storage_responsiveness_checks import verify_storage_responsiveness
 from graceful_close_checks import verify_graceful_close
 from review_fixes_checks import verify_review_fixes
+from bookmark_checks import verify_bookmarks
 from file_drop_checks import verify_file_drop
 from extract_checks import verify_extract
 from appearance_checks import verify_appearance
@@ -69,7 +70,7 @@ IPC_COMMANDS = frozenset({
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
     "list_projects", "create_project", "delete_project", "load_project", "query_project_rows",
-    "locate_project_row", "locate_project_bookmark", "get_cell", "cancel_job", "cancel_request_jobs", "active_jobs",
+    "locate_project_row", "get_cell", "cancel_job", "cancel_request_jobs", "active_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "set_hidden_columns", "export_project",
     "column_stats", "duplicate_rows", "search_projects", "diff_projects", "histogram", "group_tree",
     "time_analysis", "surrounding_rows", "build_report", "bulk_preview", "bulk_update", "bulk_undo",
@@ -1126,6 +1127,7 @@ def main() -> None:
                 ("failed annotation reconciliation", lambda: verify_annotation_failures(web, data, root, report)),
                 ("analysis preserves investigation rules", lambda: verify_investigation_filters(web, data, root, evidence, report)),
                 ("compact responsive toolbar", lambda: verify_toolbar(web, data, evidence, report)),
+                ("bookmark menu and surrounding rows", lambda: verify_bookmarks(web, data, root, report)),
                 ("drawer switching and blank-area dismissal", lambda: verify_drawer_interaction(web, data, evidence, report)),
                 ("condition add button affordance", lambda: verify_condition_buttons(web, evidence, report)),
                 ("feedback usability and sticky cells", lambda: verify_feedback(web, data, root, evidence, report)),
@@ -1173,7 +1175,8 @@ def main() -> None:
                     continue
                 if args.integrity_only and stage not in {"native content security policy", "scoped native filesystem access", "failed annotation reconciliation", "analysis preserves investigation rules"}:
                     continue
-                if args.table_presentation_only and stage not in {"column ordering, widths and ISO display", "table text size without layout changes"}:
+                if args.table_presentation_only and stage not in {"compact responsive toolbar", "bookmark menu and surrounding rows",
+                        "column ordering, widths and ISO display", "table text size without layout changes"}:
                     continue
                 print(f"CHECK: {stage}", flush=True)
                 run()
@@ -1186,7 +1189,7 @@ def main() -> None:
             assert not any(session.get("ipc_errors_lost", 0) for session in sessions), "Native IPC error history overflowed"
             assert not any(session["js_errors"] for session in sessions)
             errors = [entry for session in sessions for entry in session["ipc"] if "error" in entry]
-            cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"query_project_rows", "load_project", "locate_project_row", "locate_project_bookmark", "get_cell", "surrounding_rows", "group_tree", "bulk_preview"}]
+            cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"query_project_rows", "load_project", "locate_project_row", "get_cell", "surrounding_rows", "group_tree", "bulk_preview"}]
             # The feedback scenario deliberately types one invalid timestamp;
             # its query must reject that exact literal rather than coerce it.
             expected_invalid = [entry for entry in errors if entry["name"] == "query_project_rows"

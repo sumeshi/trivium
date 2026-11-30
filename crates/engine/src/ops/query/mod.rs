@@ -12,8 +12,7 @@ mod target;
 
 pub(super) use labels::resolve_search_column;
 pub use locate::{
-    locate_project_bookmark_with_job, locate_project_row, locate_project_row_with_job,
-    LocateBookmarkPayload, LocateBookmarkResponse, LocateRowPayload, LocateRowResponse,
+    locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
 pub(crate) use page::materialize_page_rows;
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
@@ -128,9 +127,9 @@ pub fn query_project_rows_with_projection(
         .cloned()
         .collect();
     // CSV originals are arrays of source strings and CSV cells are never null,
-    // so the page does not need `__original` to classify them. JSON pages do:
-    // the original object separates null from a missing key and carries the
-    // per-cell JSON type.
+    // so the page does not need `__original` to classify them. JSON cells use
+    // the original object to separate null from a missing key and preserve
+    // the per-cell JSON type.
     let needs_original = meta.source_format.as_deref() != Some("csv");
     let project_columns = ProjectColumns::from_meta(&meta);
     let known_columns: std::collections::HashSet<&str> =
@@ -178,7 +177,7 @@ pub fn query_project_rows_with_projection(
         .iter()
         .map(|column| column.id.clone())
         .collect();
-    if needs_original {
+    if needs_original && !visible_columns.is_empty() {
         page_projection.push(INTERNAL_ORIGINAL.to_string());
     }
     // Color rules may read a hidden column. Add only rule columns that are not

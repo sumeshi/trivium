@@ -313,7 +313,7 @@ class WebView:
           const wrapped=(input,options,...rest)=>{
 """ + IPC_COMMAND_JS + """
             const promise=original.call(window,input,options,...rest);
-            if(!['query_project_rows','locate_project_row','locate_project_bookmark','create_project','list_projects','load_project','export_project'].includes(name))
+            if(!['query_project_rows','locate_project_row','create_project','list_projects','load_project','export_project'].includes(name))
               return promise;
             let args={};
             try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
