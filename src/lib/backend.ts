@@ -242,6 +242,11 @@ export interface LocateProjectRowArgs extends QuerySpec, RequestOwned {
 }
 
 export type LocateProjectRowResponse = Wire.LocateRowResponse;
+export interface LocateProjectBookmarkArgs extends QuerySpec, RequestOwned {
+  projectId: string;
+  afterPosition: number | null;
+}
+export type LocateProjectBookmarkResponse = Wire.LocateBookmarkResponse;
 export type QueryProjectRowsResponse = Omit<Wire.QueryRowsResponse, "rows"> & { rows: ProjectRow[] };
 
 export interface GetCellArgs extends RequestOwned {
@@ -304,6 +309,7 @@ export interface Backend extends ExtractBackend {
     args: QueryProjectRowsArgs
   ): Promise<QueryProjectRowsResponse>;
   locateProjectRow(args: LocateProjectRowArgs): Promise<LocateProjectRowResponse>;
+  locateProjectBookmark(args: LocateProjectBookmarkArgs): Promise<LocateProjectBookmarkResponse>;
   getCell(args: GetCellArgs): Promise<GetCellResult>;
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
@@ -531,6 +537,11 @@ class NativeBackend implements Backend {
   locateProjectRow(args: LocateProjectRowArgs): Promise<LocateProjectRowResponse> {
     const { requestId: _owner, ...payload } = args;
     return invokeOwned("locate_project_row", { payload }, args);
+  }
+
+  locateProjectBookmark(args: LocateProjectBookmarkArgs): Promise<LocateProjectBookmarkResponse> {
+    const { requestId: _owner, ...payload } = args;
+    return invokeOwned("locate_project_bookmark", { payload }, args);
   }
 
   getCell(args: GetCellArgs): Promise<GetCellResult> {

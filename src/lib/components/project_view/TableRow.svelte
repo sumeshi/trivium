@@ -21,6 +21,7 @@
   export let position: number;
   export let projectId: string;
   export let selected = false;
+  export let bookmarkTarget = false;
   export let largePage = false;
   export let showLargeNotice = false;
   export let columns: readonly TableColumn[];
@@ -124,7 +125,8 @@
         />
       {/if}
     </div>
-    <div class="cell index sticky sticky-index" title={row?.bookmarked ? 'Bookmarked row' : undefined}>{row ? row.row_index + 1 : '…'}</div>
+    <div class="cell index sticky sticky-index" aria-current={bookmarkTarget ? 'location' : undefined}
+      title={bookmarkTarget ? 'Current bookmark' : row?.bookmarked ? 'Bookmarked row' : undefined}>{row ? row.row_index + 1 : '…'}</div>
     <div class="cell flag sticky sticky-flag">
       {#if row}
         <div class="flag-buttons">

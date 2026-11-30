@@ -724,6 +724,12 @@ button.primary:disabled {
   font-size: calc(10px * var(--table-text-scale, 1));
 }
 
+.data-row > .index[aria-current='location'] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--fg);
+  font-weight: 700;
+}
+
 .data-row > .index,
 .data-header > .sticky-index {
   /* Leave room for seven-digit source row numbers at the largest text size. */

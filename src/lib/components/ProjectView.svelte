@@ -289,11 +289,11 @@
   const navigation = createWorkspaceNavigation(workspace, queries, {
     backend,
     isReady: () => initialized && !destroyed,
-    isFilterPending: () => filterTimeout !== null,
+    isFilterPending: () => filterTimeout !== null || annotationRefreshTimer !== null,
     beforeScroll: () => { pendingScrollRow = null; },
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
-  const { locatingRow, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
+  const { locatingRow, bookmarkPosition, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow, jumpToNextBookmark } = navigation;
   const jumpToEnteredRow = () => navigation.jumpToEnteredRow(gotoRowInput);
 
   const queueAnnotationRefresh = () => {
@@ -881,6 +881,19 @@
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 5v14M6 5l7 7-7 7" /></svg>
     </button>
+    <button
+      type="button"
+      class="ghost"
+      on:click={jumpToNextBookmark}
+      aria-label="Next bookmark"
+      aria-busy={$locatingRow}
+      title="Jump to the next bookmark in the current result"
+      disabled={!initialized || !$queryCountKnown || $totalFilteredRows === 0 || $appliedResultLoading || filterTimeout !== null || annotationRefreshTimer !== null}
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m9 4 2.1 4.3 4.7.7-3.4 3.3.8 4.7L9 14.8 4.8 17l.8-4.7L2.2 9l4.7-.7L9 4Zm9 4 4 4-4 4" />
+      </svg>
+    </button>
     </div>
   </div>
   </FilterControls>
@@ -897,7 +910,8 @@
     />
   {/if}
 
-  <DataTable {columnWidths} {noteColumnWidth} {ensureRangeLoaded} on:notify={(e) => dispatch('notify', e.detail)}
+  <DataTable {columnWidths} {noteColumnWidth} {ensureRangeLoaded} bookmarkPosition={$bookmarkPosition}
+    on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}
     on:noteWidth={changeNoteWidth}
     on:retry={() => void queries.retryFailedPage()}

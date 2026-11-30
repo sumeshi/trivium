@@ -56,6 +56,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ops::rows::QueryRowsResponse,
         ops::rows::LocateRowPayload,
         ops::rows::LocateRowResponse,
+        ops::rows::LocateBookmarkPayload,
+        ops::rows::LocateBookmarkResponse,
         analysis::stats::ValueCount,
         analysis::stats::ColumnStats,
         ops::extract::ExtractScope,

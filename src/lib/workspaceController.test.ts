@@ -11,7 +11,7 @@ import { createWorkspaceNavigation } from "./workspaceNavigation.ts";
 import { createOwnedRequests } from "./workspaceRequests.ts";
 import { createWorkspaceAnnotationObserver } from "./workspaceAnnotations.ts";
 import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "./annotationVersions.ts";
-import { maxScrollTop, virtualWindow } from "./virtualScroll.ts";
+import { maxScrollTop, scrollTopForRow, virtualWindow } from "./virtualScroll.ts";
 import { estimatePageBytes } from "./pageCache.ts";
 import { createWorkspaceView } from "./workspaceView.ts";
 import { effectiveSearchScopeKey } from "./searchScope.ts";
@@ -212,6 +212,113 @@ test("real navigation controller resolves original IDs after sorting and never r
     assert.ok([...get(workspace.loadedPages)].every((page) => Number.isInteger(page) && page * PAGE_SIZE < total));
     workspace.dispose();
   }
+});
+
+test("bookmark navigation cycles through the current sorted result even when its last rows share a scroll position", async () => {
+  const total = 5199;
+  const bookmarks = [12, total - 2, total - 1];
+  const lookups: Array<Parameters<Backend["locateProjectBookmark"]>[0]> = [];
+  const { workspace, queries, backend } = setup({
+    locateProjectBookmark: async (args) => {
+      lookups.push(args);
+      const position = bookmarks.find((item) => args.afterPosition === null || item > args.afterPosition) ?? bookmarks[0];
+      return { position, annotation_revision: 0 };
+    },
+  }, "ordered-bookmark-navigation", total);
+  workspace.totalFilteredRows.set(total);
+  workspace.search.set(" needle ");
+  workspace.searchColumns.set(["c1"]);
+  workspace.flagFilter.set("critical");
+  workspace.filterByValue("c1", "in scope");
+  workspace.sortKey.set("c1");
+  workspace.sortDirection.set("desc");
+  const notices: string[] = [];
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
+  });
+
+  await navigation.jumpToNextBookmark();
+  await navigation.jumpToNextBookmark();
+  const endScroll = get(workspace.scrollTop);
+  await navigation.jumpToNextBookmark();
+  assert.equal(get(workspace.scrollTop), endScroll, "both final bookmarks are in the same bottom viewport");
+  await navigation.jumpToNextBookmark();
+  assert.deepEqual(lookups.map(({ afterPosition }) => afterPosition), [null, ...bookmarks]);
+  assert.ok(get(workspace.scrollTop) < endScroll, "navigation wraps to the first bookmark");
+  for (const lookup of lookups) {
+    assert.equal(lookup.projectId, "ordered-bookmark-navigation");
+    assert.equal(lookup.search, "needle");
+    assert.deepEqual(lookup.searchColumns, ["c1"]);
+    assert.equal(lookup.flagFilter, "critical");
+    assert.deepEqual(lookup.condition, get(workspace.conditionPayload));
+    assert.equal(lookup.sortKey, "c1");
+    assert.equal(lookup.sortDirection, "desc");
+    assert.equal(lookup.bookmarkedOnly, false);
+  }
+  assert.equal(get(workspace.search), " needle ");
+  assert.equal(get(workspace.bookmarkedOnly), false);
+  assert.deepEqual(notices, []);
+  workspace.dispose();
+});
+
+test("bookmark navigation uses the new viewport after scrolling or Go and leaves an empty lookup in place", async () => {
+  const total = 5199;
+  const offsets: Array<number | null> = [];
+  let position: number | null = 150;
+  const { workspace, queries, backend } = setup({
+    locateProjectBookmark: async ({ afterPosition }) => {
+      offsets.push(afterPosition);
+      return { position, annotation_revision: 0 };
+    },
+    locateProjectRow: async () => ({ position: 4800, total_rows: total, total_filtered_rows: total }),
+  }, "bookmark-viewport", total);
+  workspace.totalFilteredRows.set(total);
+  const notices: string[] = [];
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
+  });
+
+  await navigation.jumpToNextBookmark();
+  workspace.scrollTop.set(scrollTopForRow(300, total, get(workspace.viewportHeight), get(workspace.rowHeight)));
+  const afterManualScroll = navigation.rowOffset() - 1;
+  position = 900;
+  await navigation.jumpToNextBookmark();
+  await navigation.jumpToEnteredRow(4801);
+  const afterGo = navigation.rowOffset() - 1;
+  const beforeUnsuccessfulJump = get(workspace.scrollTop);
+  position = null;
+  await navigation.jumpToNextBookmark();
+  assert.deepEqual(offsets, [null, afterManualScroll, afterGo]);
+  assert.equal(get(workspace.scrollTop), beforeUnsuccessfulJump);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /bookmark/i);
+  assert.equal(get(navigation.locatingRow), false);
+  workspace.dispose();
+});
+
+test("a bookmark lookup cannot move the view after the query scope changes", async () => {
+  const lookup = deferred<{ position: number; annotation_revision: number }>();
+  const { workspace, queries, backend, cancelled } = setup({
+    locateProjectBookmark: () => lookup.promise,
+  }, "stale-bookmark-navigation");
+  workspace.totalFilteredRows.set(5199);
+  const notices: string[] = [];
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: (message) => notices.push(message),
+  });
+
+  const moving = navigation.jumpToNextBookmark();
+  await settle();
+  assert.equal(get(navigation.locatingRow), true);
+  workspace.search.set("replacement");
+  const updating = queries.applyFilters(filters("replacement"), false, false);
+  lookup.resolve({ position: 5000, annotation_revision: 0 });
+  await Promise.all([moving, updating]);
+  assert.equal(get(workspace.scrollTop), 0);
+  assert.equal(get(navigation.locatingRow), false);
+  assert.equal(cancelled.length, 1);
+  assert.deepEqual(notices, []);
+  workspace.dispose();
 });
 
 test("First/Last cancel their replaced Go request without cancelling independent page reads", async () => {

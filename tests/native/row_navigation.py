@@ -207,7 +207,7 @@ class WebView:
     def view(self) -> dict[str, Any]:
         return self.read_only_script(r"""
           const input=document.querySelector('.row-jump input');
-          const boundary=[...document.querySelectorAll('.row-jump button')];
+          const boundary=[...document.querySelectorAll('.row-jump [aria-label="First"],.row-jump [aria-label="Last"]')];
           const trace=window.__navigationIpc??window.__workspaceIpc??[];
           const latestQuery=trace.findLast(entry=>entry.name==='query_project_rows');
           const navigation={lookup_busy:input?.getAttribute('aria-busy')==='true',
@@ -313,7 +313,7 @@ class WebView:
           const wrapped=(input,options,...rest)=>{
 """ + IPC_COMMAND_JS + """
             const promise=original.call(window,input,options,...rest);
-            if(!['query_project_rows','locate_project_row','create_project','list_projects','load_project','export_project'].includes(name))
+            if(!['query_project_rows','locate_project_row','locate_project_bookmark','create_project','list_projects','load_project','export_project'].includes(name))
               return promise;
             let args={};
             try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}

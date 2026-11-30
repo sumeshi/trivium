@@ -218,6 +218,16 @@ export type LocateRowResponse = {
  * Zero-based position inside the current filtered/sorted result, if any.
  */
 position: number | null, total_rows: number, total_filtered_rows: number, };
+export type LocateBookmarkPayload = { projectId: string,
+/**
+ * Exclusive zero-based position in the current result. Omit to start at the beginning.
+ */
+afterPosition?: number | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, sortKey?: string | null, sortDirection?: string | null, };
+export type LocateBookmarkResponse = {
+/**
+ * Next bookmarked position in the current result, wrapping at its end.
+ */
+position: number | null, annotation_revision: number, };
 export type ValueCount = { value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
 export type ExtractScope = "all" | "filtered";

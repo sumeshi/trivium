@@ -98,7 +98,9 @@ Assign one of three flags to rows as you investigate:
 - **Suspicious** — Rows that may need further investigation
 - **Critical** — Rows you have identified as significant or problematic
 
-You can also add notes, tags, and bookmarks to individual rows. Use **Annotate → Bulk annotate** to apply flags, notes, or tags to selected rows, the current results, or all rows. You can undo the most recent bulk operation.
+You can also add notes, tags, and bookmarks to individual rows. Use **Next bookmark** in the table toolbar to jump to bookmarks in the current results and inspect the surrounding rows.
+
+Use **Annotate → Bulk annotate** to apply flags, notes, or tags to selected rows, the current results, or all rows. You can undo the most recent bulk operation.
 
 Right-click a cell or use its record details to create an IOC rule from the exact value. Edit rules in **Annotate → IOC rules**; **Save rules** keeps their definitions, while **Apply** annotates matching rows across the project.
 

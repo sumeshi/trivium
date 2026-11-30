@@ -12,7 +12,8 @@ mod target;
 
 pub(super) use labels::resolve_search_column;
 pub use locate::{
-    locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
+    locate_project_bookmark_with_job, locate_project_row, locate_project_row_with_job,
+    LocateBookmarkPayload, LocateBookmarkResponse, LocateRowPayload, LocateRowResponse,
 };
 pub(crate) use page::materialize_page_rows;
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};

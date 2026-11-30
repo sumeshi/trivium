@@ -14,7 +14,8 @@ def _geometry(web) -> dict:
         ['Forward','.history-buttons [aria-label="Forward"]'],
         ['Bookmark','.bookmark-toggle'],['Flag','.flag-trigger'],
         ['Original row','.row-jump input'],['First','.row-jump [aria-label="First"]'],
-        ['Last','.row-jump [aria-label="Last"]'],['Filter','#tool-group-filters'],
+        ['Last','.row-jump [aria-label="Last"]'],['Next bookmark','.row-jump [aria-label="Next bookmark"]'],
+        ['Filter','#tool-group-filters'],
         ['Analyze','#tool-group-analysis'],['Annotate','#tool-group-annotations'],
         ['Search','.search-controls'],['Columns','.column-picker>button'],
         ['Export','.export-button']
@@ -45,7 +46,7 @@ def verify_toolbar(web, data, evidence: Path, report: dict) -> None:
                 assert all(right["left"] >= left["right"] - 1
                     for left, right in zip(state["controls"], state["controls"][1:])), state
             elif width == 800:
-                primary, secondary = state["controls"][:10], state["controls"][10:]
+                primary, secondary = state["controls"][:11], state["controls"][11:]
                 assert max(item["center"] for item in primary) - min(item["center"] for item in primary) <= 1, state
                 assert max(item["center"] for item in secondary) - min(item["center"] for item in secondary) <= 1, state
                 assert min(item["top"] for item in secondary) >= max(item["bottom"] for item in primary), state
