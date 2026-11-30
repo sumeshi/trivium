@@ -1,6 +1,6 @@
 Trivium third-party copyright notices and license terms
-Cargo.lock SHA256: 32e887ab6be2b3b5a7565597e968cfee3a310745e19cfe545a726d982cb5875b
-package-lock.json SHA256: 562604ff11adc04e9c5705d3e2a1b3a00ddd92121e15de8946c19aff045d018f
+Cargo.lock SHA256: e02df9fd609f208e78d60148ebc7a17cd5529d3858c6cb5c3cda1ebcf99385f1
+package-lock.json SHA256: 896f5617e620415beb3f156e6d78d1caf00c88d4703bd49008e7f590b8d1b025
 rust-toolchain.toml SHA256: f715f440167e20fd8ea9afa0498c3d1ab80174cfcb8cbc895f106a34d907a1e1
 Includes Rust dependencies for Linux/Windows (including build tools) and npm production dependencies.
 License alternatives are reproduced as supplied; inclusion does not imply that every component is used on every platform.
