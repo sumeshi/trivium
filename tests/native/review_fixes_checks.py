@@ -138,11 +138,11 @@ def _detail_navigation(web, columns: dict[str, str], report: dict) -> None:
     def at(original: int, position: int):
         return wait_for(lambda: web.script("""
           const d=document.querySelector('.row-detail-dialog');return d?{label:d.getAttribute('aria-label'),
-            position:d.querySelector('.row-detail-position')?.textContent??'',
+            position:d.querySelector('.row-detail-position')?.textContent.trim()??'',
             previous:d.querySelector('[aria-label="Previous row"]').disabled,
             next:d.querySelector('[aria-label="Next row"]').disabled}:null;
         """), lambda value: value is not None and value["label"] == f"Row {original}"
-            and value["position"] == f"{position} / 4" and value["previous"] == (position == 1)
+            and value["position"] == f"{position}/4" and value["previous"] == (position == 1)
             and value["next"] == (position == 4), f"inspector original row {original} at result position {position}")
 
     at(7, 1)
