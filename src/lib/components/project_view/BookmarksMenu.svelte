@@ -98,9 +98,10 @@
       {#each bookmarks as bookmark (bookmark.rowIndex)}
         <button type="button" class="bookmark-row"
           aria-label={`Go to bookmarked row ${bookmark.rowIndex + 1}`} disabled={!jumpReady}
+          aria-describedby={bookmark.note ? `bookmark-note-${bookmark.rowIndex}` : undefined}
           on:click={() => dispatch('jump', bookmark.rowIndex)}>
           <span class="bookmark-number">#{(bookmark.rowIndex + 1).toLocaleString()}</span>
-          {#if bookmark.note}<span class="bookmark-note">{bookmark.note}</span>{/if}
+          {#if bookmark.note}<span class="bookmark-note" id={`bookmark-note-${bookmark.rowIndex}`} title={bookmark.note}>{bookmark.note}</span>{/if}
         </button>
       {/each}
     {/if}
@@ -110,7 +111,6 @@
     <div class="bookmark-pages" role="group" aria-label="Bookmark pages">
       <button type="button" aria-disabled={pending || pageStart === 0} aria-label="Previous bookmark page" title="Previous bookmark page"
         on:click={() => movePage(-1)}>‹</button>
-      <span>{(pageStart + 1).toLocaleString()}–{Math.min(pageStart + pageSize, total).toLocaleString()} of {total.toLocaleString()}</span>
       <button type="button" aria-disabled={pending || pageStart + pageSize >= total} aria-label="Next bookmark page" title="Next bookmark page"
         on:click={() => movePage(1)}>›</button>
     </div>
@@ -197,7 +197,8 @@
   .bookmark-pages {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
+    gap: 4px;
     margin-top: 4px;
     padding-top: 4px;
     border-top: 1px solid var(--border);

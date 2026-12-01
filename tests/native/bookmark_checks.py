@@ -37,13 +37,29 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
     def entries() -> list[dict[str, str]]:
         return web.script("""
           return [...document.querySelectorAll('.bookmark-menu button[aria-label^="Go to bookmarked row "]')]
-            .map(button=>({label:button.getAttribute('aria-label'),text:button.textContent.trim()}));
+            .map(button=>({label:button.getAttribute('aria-label'),text:button.textContent.trim(),
+              number:button.querySelector('.bookmark-number')?.textContent.trim(),
+              note:button.querySelector('.bookmark-note')?.textContent.trim()??'',
+              extra:[...button.children].filter(e=>!e.matches('.bookmark-number,.bookmark-note')).map(e=>e.textContent).join('')}));
         """)
 
     def wait_entries(rows: list[int]) -> list[dict[str, str]]:
         labels = [f"Go to bookmarked row {row}" for row in rows]
-        return wait_for(entries, lambda items: [item["label"] for item in items] == labels,
-                        "bookmark page follows the sorted search result")
+        items = wait_for(entries, lambda items: [item["label"] for item in items] == labels,
+                         "bookmark page follows the sorted search result")
+        assert [item["number"] for item in items] == [f"#{row:,}" for row in rows], items
+        assert all(not item["extra"].strip() for item in items), items
+        return items
+
+    def page_controls(previous: bool, following: bool) -> None:
+        observed = web.script("""
+          const pages=document.querySelector('.bookmark-pages');
+          return pages&&{labels:[...pages.querySelectorAll('button')].map(e=>e.getAttribute('aria-label')),
+            disabled:[...pages.querySelectorAll('button')].map(e=>e.getAttribute('aria-disabled')==='true'),
+            text:pages.textContent.replace(/\\s/g,'')};
+        """)
+        assert observed == {"labels": ["Previous bookmark page", "Next bookmark page"],
+            "disabled": [not previous, not following], "text": "‹›"}, observed
 
     try:
         open_project(web, case["name"])
@@ -59,12 +75,14 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
         open_menu()
         result_bookmarks = [480, 180, *lower_bookmarks]
         listed = wait_entries(result_bookmarks[:50])
-        assert "Check sequence" in listed[0]["text"] and "Investigate this row" in listed[1]["text"], listed
-        assert all(str(row) in item["text"] for row, item in zip((480, 180), listed)), listed
+        assert [item["note"] for item in listed] == ["Check sequence", "Investigate this row", *([""] * 48)], listed
+        page_controls(previous=False, following=True)
         web.named("Next bookmark page", ".bookmark-menu")
         wait_entries(result_bookmarks[50:])
+        page_controls(previous=True, following=False)
         web.named("Previous bookmark page", ".bookmark-menu")
         wait_entries(result_bookmarks[:50])
+        page_controls(previous=False, following=True)
 
         assert web.script("return document.querySelector('.bookmark-filter').textContent.trim();") == "Show bookmarked rows only"
         toggle = '.bookmark-menu .bookmark-filter input[type="checkbox"]'
@@ -93,6 +111,7 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
         wait_for(closed, bool, "pointer action outside dismisses bookmarks")
 
         report["bookmark_menu"] = {"rows": len(result_bookmarks), "paging": True, "notes_visible": True, "jump_row": 180,
+            "original_row_numbers_without_extra_page_range": True,
             "adjacent_visible": [182, 178], "scope_preserved": True, "escape_and_outside_dismissal": True}
     finally:
         web.tab(data["id"])
