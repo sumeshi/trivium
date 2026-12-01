@@ -202,7 +202,7 @@
   .ioc-editor-status { display: flex; align-items: center; flex: 0 0 27px; min-width: 0; }
   .ioc-intro { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ioc-content { display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 7fr); flex: 1; min-width: 0; min-height: 0; gap: 6px; }
-  .ioc-editor { display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; overflow: auto; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  .ioc-editor { display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
   .ioc-labels { display: grid; grid-template-columns: 48px 112px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; flex: 0 0 auto; }
   .ioc-rule-body { display: flex; flex-direction: column; gap: 5px; flex: 1 0 auto; min-width: 0; min-height: 61px; }
   .ioc-editor .ioc-empty { margin: auto 0; }

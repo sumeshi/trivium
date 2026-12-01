@@ -95,6 +95,18 @@ def _editor_layout(web) -> dict:
     """)
 
 
+def _assert_editor_layout(baseline: dict, observed: dict) -> None:
+    measurements = ("top", "height", "left", "width", "listTop", "statusHeight")
+    differences = [f"{name} {baseline[name]:.2f}→{observed[name]:.2f}"
+                   for name in measurements if abs(baseline[name] - observed[name]) > 1]
+    if observed["overflow"]:
+        differences.append("horizontal overflow")
+    if differences:
+        message = "IOC editor geometry changed: " + ", ".join(differences)
+        print(f"::error title=IOC editor layout::{message}", flush=True)
+        raise AssertionError(message)
+
+
 def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original: list[dict],
                                 root: Path, picker) -> dict:
     query = "cohort:keep -source_id:r1"
@@ -372,12 +384,11 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         wait_for(lambda: web.script("return !!document.querySelector('.ioc-query input');"), bool,
                  "adding a query rule selects the shared editor")
         query_layout = _editor_layout(web)
-        assert not query_layout["overflow"]
-        assert all(abs(query_layout[key] - cell_layout[key]) <= 1 for key in ["top", "height", "left", "width", "listTop"]), (cell_layout, query_layout)
+        _assert_editor_layout(cell_layout, query_layout)
         _select_rule(web, 0)
         assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == raw
         saved_layout = _editor_layout(web)
-        assert saved_layout == cell_layout, ("Switching back to source text keeps the editor and list geometry", cell_layout, saved_layout)
+        _assert_editor_layout(cell_layout, saved_layout)
         web.named("Discard", ".ioc-panel")
         web.screenshot(evidence / "ioc-cell-inline-panel.png")
         exported = root / "exact-cell-iocs.csv"
