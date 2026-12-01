@@ -69,7 +69,8 @@ def _select_rule(web, index: int) -> None:
       const button=arguments[0],r=button.getBoundingClientRect(),list=button.closest('.ioc-table');
       const bounds=list.getBoundingClientRect();
       const x=Math.floor((Math.max(r.left,bounds.left)+Math.min(r.right,bounds.right))/2);
-      const y=Math.floor((Math.max(r.top,bounds.top)+Math.min(r.bottom,bounds.top+list.clientHeight))/2);
+      const top=Math.max(r.top,bounds.top),bottom=Math.min(r.bottom,bounds.top+list.clientHeight);
+      const y=Math.floor(top+(bottom-top)*.75);
       const hit=document.elementFromPoint(x,y);
       return {x,y,hit:button.contains(hit),target:hit?.className,button:r.toJSON(),
               list:bounds.toJSON(),scrollTop:list.scrollTop,scrollHeight:list.scrollHeight};

@@ -200,7 +200,7 @@
   .ioc-labels { display: grid; grid-template-columns: 48px 112px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; flex: 0 0 auto; }
   .ioc-rule-body { display: flex; flex-direction: column; gap: 5px; flex: 1 0 auto; min-width: 0; min-height: 61px; }
   .ioc-editor .ioc-empty { margin: auto 0; }
-  .ioc-table { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .ioc-table { min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
   .ioc-row { display: flex; align-items: center; min-width: 0; min-height: 42px; border-bottom: 1px solid var(--border); border-left: 2px solid transparent; }
   .ioc-row.selected { border-left-color: var(--accent-border); background: var(--accent-soft); }
   .ioc-select { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; padding: 4px 6px; text-align: left; border: 0; background: transparent; color: var(--fg); }
