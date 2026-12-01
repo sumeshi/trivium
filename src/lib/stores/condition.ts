@@ -63,7 +63,14 @@ export interface EditorFormatCondition {
   negated: boolean;
 }
 
-export type EditorNode = EditorCondition | EditorFormatCondition | EditorGroup;
+export interface EditorTagCondition {
+  type: "tag";
+  id: string;
+  tag: string;
+  negated: boolean;
+}
+
+export type EditorNode = EditorCondition | EditorFormatCondition | EditorTagCondition | EditorGroup;
 
 /** Newly added text-match rules stay inactive until their value is entered. */
 export function isIncompleteTextCondition(row: Pick<EditorCondition, "op" | "value" | "sourceValues">): boolean {
@@ -222,6 +229,19 @@ export function createConditionState(scope: {
     conditionTree.update((root) => appendConditionsAnd(root, children));
   }
 
+  /** Tags are literal annotation values, independent of the text search scope. */
+  function addTagFilter(tag: string): boolean {
+    if (!tag) return false;
+    let added = false;
+    conditionTree.update(root => {
+      if (root.kind === "and" && root.children.some(child =>
+        child.type === "tag" && !child.negated && child.tag === tag)) return root;
+      added = true;
+      return appendConditionsAnd(root, [{ type: "tag", id: crypto.randomUUID(), tag, negated: false }]);
+    });
+    return added;
+  }
+
   /** One replaceable group drilldown; repeated clicks do not add more Rules. */
   function filterByGroupPath(columns: string[], path: GroupTreeNode[]): void {
     const children = groupPathConditions(columns, path);
@@ -373,6 +393,11 @@ export function createConditionState(scope: {
       ? { ...node, ...snapshot } : node) as EditorGroup);
   }
 
+  function patchTagCondition(id: string, patch: Partial<Pick<EditorTagCondition, "negated">>): void {
+    edit(root => mapNode(root, node => node.type === "tag" && node.id === id
+      ? { ...node, ...patch } : node) as EditorGroup);
+  }
+
   function addPatternSnippet(format: FormatDefinition): void {
     const snapshot = structuredClone(format);
     conditionTree.update(root => root.snippets?.some(snippet => formatDefinitionKey(snippet.format) === formatDefinitionKey(snapshot))
@@ -464,6 +489,7 @@ export function createConditionState(scope: {
       return { columns: [...node.columns], format: structuredClone(node.format),
         negated: node.negated, ...(node.equals === undefined ? {} : { equals: node.equals }) };
     }
+    if (node.type === "tag") return { tag: node.tag, negated: node.negated };
     const children = node.children
       .map((child) => toNode(child))
       .filter((child): child is ConditionNode => child != null);
@@ -493,7 +519,8 @@ export function createConditionState(scope: {
   return { conditionTree, restoreViewConditions, groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
     snapshotGroupFilter, restoreGroupFilter, filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition, filterByRange, clearTimelineRange, addCondition, addGroup,
-    addFormatCondition, setConditionFormat, patchFormatCondition, patternSnippets, addPatternSnippet, removePatternSnippet,
+    addFormatCondition, setConditionFormat, patchFormatCondition, addTagFilter, patchTagCondition,
+    patternSnippets, addPatternSnippet, removePatternSnippet,
     removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };
 }
 
@@ -555,6 +582,9 @@ function fromNode(value: unknown): EditorNode | null {
     return { type: "format", id: crypto.randomUUID(), columns: [...value.columns],
       format: structuredClone(value.format), negated: value.negated === true,
       ...(value.equals === undefined ? {} : { equals: value.equals }) };
+  }
+  if (typeof value.tag === "string") {
+    return { type: "tag", id: crypto.randomUUID(), tag: value.tag, negated: value.negated === true };
   }
   return conditionFromNode(value);
 }

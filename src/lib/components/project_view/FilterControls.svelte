@@ -8,6 +8,7 @@
   import { parseFlagFilter, toggleFlagFilter } from '../../flagFilters';
   import { showToast } from '../../utils/toast';
   import { errorMessage } from '../../errors';
+  import { tagSearch } from '../../tagSearch';
   import ConditionEditor from './ConditionEditor.svelte';
   import BookmarksMenu from './BookmarksMenu.svelte';
   import SearchControls from './SearchControls.svelte';
@@ -25,7 +26,7 @@
   const workspace = useWorkspace();
   const {
     visibleColumns, hiddenColumns, flagFilter, bookmarkedOnly,
-    isExporting, projectDetail, backend, columnLabels, conditionTree,
+    isExporting, projectDetail, backend, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable,
   } = workspace;
 
   export let columnWidths: ReadonlyMap<string, number> = new Map();
@@ -131,6 +132,21 @@
   const closeTool = (restoreFocus = true) => {
     activeTool = null;
     if (restoreFocus && drawerTrigger?.isConnected) drawerTrigger.focus({ preventScroll: true });
+  };
+  const searchByTag = (tag: string) => {
+    search.set(tagSearch(tag));
+    closeTool(false);
+    searchControls?.focusInput();
+  };
+  const filterByTag = (tag: string) => {
+    const added = addTagFilter(tag);
+    showToast(added ? 'Tag filter added.' : 'Tag filter already applied.');
+  };
+  const convertGroupsToRules = () => {
+    makeGroupRulesEditable();
+    groupColumns = [];
+    groupGranularities = {};
+    drawerEl?.focus({ preventScroll: true });
   };
   const selectTool = async (tool: Tool, focusPanel = false) => {
     activeTool = tool;
@@ -494,7 +510,7 @@
       <div class="analysis-body" class:extract-content={activeTool === 'extract'} id="analysis-tool-content" bind:this={drawerContentEl}
         role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
         {#if activeTool === 'conditions'}
-          <ConditionEditor />
+          <ConditionEditor on:convertGroups={convertGroupsToRules} />
         {:else if activeTool === 'extract'}
           <ExtractPanel open={true} pending={extractPending} error={extractError}
             bind:selectedColumns={extractColumns} bind:scope={extractScope}
@@ -513,7 +529,8 @@
         {:else if activeTool === 'bulk'}
           <BulkControls on:refresh />
         {:else if activeTool === 'tags'}
-          <TagsPanel />
+          <TagsPanel on:search={(event) => searchByTag(event.detail.tag)}
+            on:filter={(event) => filterByTag(event.detail.tag)} />
         {:else}
           <IocRulesPanel bind:this={iocPanel} />
         {/if}
@@ -521,7 +538,9 @@
       {#if activeTool === 'conditions' || activeTool === 'groups'}
         <div class="analysis-drawer-footer">
           <button type="button" class="ghost" on:click={() => void openRelatedTool(activeTool === 'conditions' ? 'groups' : 'conditions')}>
-            {activeTool === 'conditions' ? 'Open Groups' : 'Open Filters'}
+            {activeTool === 'conditions' ? 'Go to Groups' : 'Go to Rules'}
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
           </button>
         </div>
       {/if}
@@ -603,7 +622,7 @@
   .analysis-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
   .analysis-body.extract-content { display: flex; flex-direction: column; overflow: hidden; }
   .analysis-drawer-footer { flex: 0 0 auto; padding: 5px 10px; border-top: 1px solid var(--border); }
-  .analysis-drawer-footer button { width: 100%; height: 26px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
+  .analysis-drawer-footer button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; height: 26px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
   .flag-checkbox-option {
     display: flex;
     align-items: center;

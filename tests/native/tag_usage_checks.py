@@ -18,7 +18,7 @@ def _badge(web, row: int):
     return web.node(f'.data-row[data-row-index="{row}"] .row-tags-button')
 
 
-def _case_tags(web, project_id: str) -> list[dict]:
+def _case_tags(web, project_id: str, *, close: bool = True) -> list[dict]:
     checkpoint = web.checkpoint()
     web.named("Open Annotate")
     web.click(web.node("#tool-tab-tags"))
@@ -31,8 +31,80 @@ def _case_tags(web, project_id: str) -> list[dict]:
                     {"tag": 'say "hi"', "count": 1}], tags
     assert any(entry["name"] == "list_project_tags" and entry["request"].get("projectId") == project_id
                for entry in web.trace(after=checkpoint)), "The panel reads the current case's saved tags"
-    web.close_drawer()
+    if close:
+        web.close_drawer()
     return tags
+
+
+def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query: dict, inventory: list[dict]) -> dict:
+    def row_ids() -> list[int]:
+        result = web.command("query_project_rows", {**web.query(), "offset": 0, "limit": 10})
+        return [row["row_index"] for row in result["rows"]]
+
+    def source_rule() -> None:
+        web.drawer("Conditions")
+        web.named("Add condition", ".condition-editor")
+        web.choose('.condition-row select[aria-label="Column"]', columns["tag"])
+        web.choose('.condition-row select[aria-label="Operator"]', "eq")
+        web.write('.condition-row input[aria-label="Value"]', "review")
+        web.results(1)
+        assert row_ids() == [2], "Existing text search and source-column Rule intersect at row 3"
+
+    def add_tag(tag: str, expected: list[int]) -> None:
+        checkpoint = web.checkpoint()
+        web.named(f"Add tag filter {tag}", ".tags-panel")
+        web.refreshed(checkpoint)
+        web.applied(search="beacon", searchColumns=[columns["message"]])
+        web.results(len(expected))
+        assert row_ids() == expected, (tag, expected)
+        assert web.script("return document.querySelector('#tool-tab-tags')?.getAttribute('aria-selected')==='true'&&!!document.querySelector('.tags-panel');"), "Adding a tag Rule keeps the Tags drawer open"
+        assert web.query()["search"] == "beacon" and web.query()["searchColumns"] == [columns["message"]]
+        current = web.script("return [...document.querySelectorAll('.tags-panel .tag-count-row')].map(e=>({tag:e.querySelector('.tag-label').textContent.trim(),count:Number(e.querySelector('.tag-count').textContent.trim())}));")
+        assert current == inventory, "Tag counts describe the whole case even when the result is empty"
+
+    web.named('Search tag say "hi"', ".tags-panel")
+    web.applied(search="@tag:say%20%22hi%22", searchColumns=[columns["id"]])
+    web.results(1)
+    assert row_ids() == [2], "A quoted tag from the case list searches its exact annotation label"
+    wait_for(lambda: web.script("return !document.querySelector('#analysis-drawer')&&document.activeElement?.getAttribute('aria-label')==='Search rows';"),
+             bool, "tag Search closes the drawer and returns focus to the search input")
+
+    _scope(web, "id")
+    _scope(web, "message")
+    web.write('input[aria-label="Search rows"]', "beacon")
+    web.applied(search="beacon", searchColumns=[columns["message"]])
+    web.results(2)
+    source_rule()
+    _case_tags(web, owner, close=False)
+    # Search alone intersects review at row 1; the source Rule alone intersects
+    # it at row 2. Keeping both and AND-ing the annotation tag yields no rows.
+    add_tag("review", [])
+
+    web.named("Clear all filters")
+    web.applied(search="", condition=None)
+    web.results(100)
+    _scope(web, "message")
+    web.write('input[aria-label="Search rows"]', "beacon")
+    web.applied(search="beacon", searchColumns=[columns["message"]])
+    web.results(2)
+    source_rule()
+    _case_tags(web, owner, close=False)
+    add_tag("a|b:blue", [2])
+    web.drawer("Conditions")
+    assert web.script("return [...document.querySelectorAll('.condition-row')].some(e=>e.querySelector('[aria-label=\"Column\"]')?.value===arguments[0]&&e.querySelector('[aria-label=\"Operator\"]')?.value==='eq'&&e.querySelector('[aria-label=\"Value\"]')?.value==='review');", columns["tag"]), "The existing source Rule remains editable after a tag filter is added"
+
+    web.named("Clear all filters")
+    web.applied(search="", condition=None)
+    web.results(100)
+    web.close_drawer()
+    _scope(web, "id")
+    web.write('input[aria-label="Search rows"]', original_query["search"])
+    web.applied(search=original_query["search"], searchColumns=original_query["searchColumns"])
+    web.results(2)
+    assert web.query() == original_query, "The case-list action checks leave the remaining tag investigation unchanged"
+    return {"quoted_tag_search": True, "search_scope_preserved": True, "search_focus_and_drawer_close": True,
+            "and_with_existing_search_and_rule_rows": [], "punctuation_tag_rule_rows": [2],
+            "source_rule_preserved": True, "tag_filter_keeps_drawer_open": True, "whole_case_counts_preserved": True}
 
 
 def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -116,8 +188,9 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         query = web.query()
         tagged = web.command("query_project_rows", {**query, "offset": 0, "limit": 10})
         assert [row["row_index"] for row in tagged["rows"]] == [0, 1]
-        inventory = _case_tags(web, owner)
+        inventory = _case_tags(web, owner, close=False)
         assert web.query() == query, "Opening the case's Tags pane preserves the current search"
+        panel_actions = _tag_panel_actions(web, owner, columns, query, inventory)
         web.drawer("Groups")
         web.choose('select[aria-label="Group column"]', columns["message"])
         groups = wait_for(lambda: _rows(web), lambda rows: len(rows) == 2 and sum(row["count"] for row in rows) == 2,
@@ -172,6 +245,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert source.read_bytes() == original
         report["tag_usage"] = {"tag_only_row": first, "sticky": sticky, "metadata_rows": [0, 1],
                               "ordinary_tag_column_rows": [1, 2], "analysis": groups, "ordered_case_tags": inventory,
+                              "case_tag_actions": panel_actions,
                               "quoted_label_search": True, "cached_membership_after_remove_and_undo": True,
                               "keyboard": True, "escape_from_trigger": True, "source_unchanged": True}
         web.screenshot(evidence / "tag-usage.png")

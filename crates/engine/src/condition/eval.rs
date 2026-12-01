@@ -49,23 +49,29 @@ pub enum PreparedNode {
 
 #[derive(Debug)]
 pub struct PreparedTag {
-    value: String,
-    any: bool,
+    matcher: TagMatch,
     negated: bool,
+}
+
+#[derive(Debug)]
+enum TagMatch {
+    Any,
+    CaseInsensitive(String),
+    Exact(String),
 }
 
 impl PreparedTag {
     fn eval(&self, tags: &[String]) -> bool {
-        let matched = if self.any {
-            !tags.is_empty()
-        } else {
-            tags.iter().any(|tag| {
-                if tag.is_ascii() && self.value.is_ascii() {
-                    tag.eq_ignore_ascii_case(&self.value)
+        let matched = match &self.matcher {
+            TagMatch::Any => !tags.is_empty(),
+            TagMatch::Exact(value) => tags.contains(value),
+            TagMatch::CaseInsensitive(value) => tags.iter().any(|tag| {
+                if tag.is_ascii() && value.is_ascii() {
+                    tag.eq_ignore_ascii_case(value)
                 } else {
-                    tag.to_lowercase() == self.value
+                    tag.to_lowercase() == *value
                 }
-            })
+            }),
         };
         self.negated ^ matched
     }
@@ -134,8 +140,7 @@ impl PreparedNode {
         Self::prepare_inner(node, false)
     }
 
-    /// Metadata markers come only from the search tokenizer; structured
-    /// conditions continue to address source columns without a new wire op.
+    /// Reserved metadata markers come only from the search tokenizer.
     pub(crate) fn prepare_search(node: &Node) -> Result<Self, EvalError> {
         budget::validate(node)?;
         Self::prepare_inner(node, true)
@@ -168,11 +173,20 @@ impl PreparedNode {
                     && matches!(condition.column.as_str(), TAG_EXACT_COLUMN | TAG_ANY_COLUMN) =>
             {
                 Ok(Self::Tag(PreparedTag {
-                    value: condition.values.first().cloned().unwrap_or_default(),
-                    any: condition.column == TAG_ANY_COLUMN,
+                    matcher: if condition.column == TAG_ANY_COLUMN {
+                        TagMatch::Any
+                    } else {
+                        TagMatch::CaseInsensitive(
+                            condition.values.first().cloned().unwrap_or_default(),
+                        )
+                    },
                     negated: condition.negated,
                 }))
             }
+            Node::Tag(condition) => Ok(Self::Tag(PreparedTag {
+                matcher: TagMatch::Exact(condition.tag.clone()),
+                negated: condition.negated,
+            })),
             Node::Condition(condition) => {
                 let ordered_values = if matches!(condition.op, Op::Gt | Op::Ge | Op::Lt | Op::Le) {
                     condition
@@ -222,14 +236,22 @@ impl PreparedNode {
 
     /// Evaluates the prepared tree against one row. No regex is compiled here.
     pub fn eval(&self, row: &HashMap<String, Value>) -> Result<bool, EvalError> {
+        self.eval_with_tags(row, &[])
+    }
+
+    pub(crate) fn eval_with_tags(
+        &self,
+        row: &HashMap<String, Value>,
+        tags: &[String],
+    ) -> Result<bool, EvalError> {
         match self {
             Self::Condition(condition) => condition.eval(row),
-            Self::Tag(condition) => Ok(condition.eval(&[])),
+            Self::Tag(condition) => Ok(condition.eval(tags)),
             Self::Format(condition) => Ok(condition.eval(row)),
             Self::Group(group) => match group.kind {
                 GroupKind::And => {
                     for child in &group.children {
-                        if !child.eval(row)? {
+                        if !child.eval_with_tags(row, tags)? {
                             return Ok(false);
                         }
                     }
@@ -237,7 +259,7 @@ impl PreparedNode {
                 }
                 GroupKind::Or => {
                     for child in &group.children {
-                        if child.eval(row)? {
+                        if child.eval_with_tags(row, tags)? {
                             return Ok(true);
                         }
                     }

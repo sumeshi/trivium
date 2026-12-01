@@ -10,8 +10,9 @@ export type FormatValidation = "ipv4-like" | "ipv6-like" | "domain-like" | "http
 export type FormatDefinition = { schemaVersion: number, id: string, name: string, pattern: string, valueGroup?: string, validation?: FormatValidation, examples?: Array<FormatExample>, };
 export type FormatCatalogEntry = { definition: FormatDefinition, builtin: boolean, };
 export type FormatCondition = { columns: Array<string>, format: FormatDefinition, equals?: string, negated: boolean, };
+export type TagCondition = { tag: string, negated: boolean, };
 export type Group = { kind: GroupKind, children: Array<Node>, };
-export type Node = Condition | FormatCondition | Group;
+export type Node = Condition | FormatCondition | TagCondition | Group;
 export type AnnotationPatch = {
 /**
  * `None` keeps the stored flag; `Some("")` clears it.

@@ -28,6 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         formats::FormatDefinition,
         formats::FormatCatalogEntry,
         condition::FormatCondition,
+        condition::TagCondition,
         condition::Group,
         condition::Node,
         annotation::AnnotationPatch,

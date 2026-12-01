@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
+use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, TagCondition};
 use trivium_engine::ops;
 use trivium_engine::ops::preset::{load_preset, save_preset, LoadPresetPayload, SavePresetPayload};
 use trivium_engine::ops::preset::PresetFilters;
@@ -90,6 +90,10 @@ fn nested_condition(ids: &std::collections::HashMap<String, String>) -> Node {
                         op: Op::Eq,
                         values: vec!["cmd".into()],
                         negated: true,
+                    }),
+                    Node::Tag(TagCondition {
+                        tag: "c000002".into(),
+                        negated: false,
                     }),
                 ],
             }),

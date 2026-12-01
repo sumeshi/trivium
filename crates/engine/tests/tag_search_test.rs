@@ -3,7 +3,7 @@ use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
 
 use trivium_engine::{
     annotation::AnnotationPatch,
-    condition::{Condition, Node, Op},
+    condition::{Condition, Group, GroupKind, Node, Op, TagCondition},
     jobs::JobContext,
     models::IocEntry,
     ops::{
@@ -166,6 +166,89 @@ fn encoded_tag(tag: &str) -> String {
         .collect()
 }
 
+fn tag_condition(tag: &str, negated: bool) -> Node {
+    Node::Tag(TagCondition {
+        tag: tag.into(),
+        negated,
+    })
+}
+
+#[test]
+fn structured_tags_match_literal_inventory_values_and_invalidate_cached_results() {
+    let _serial = SERIAL.lock().unwrap();
+    let f = Fixture::new();
+    let ids = |condition: Node| {
+        f.query_spec(QuerySpec {
+            condition: Some(condition),
+            ..Default::default()
+        })
+        .rows
+        .into_iter()
+        .map(|row| row.row_index)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(tag_condition("Review", false)), [0]);
+    assert_eq!(ids(tag_condition("review", false)), [2]);
+    assert_eq!(ids(tag_condition("*", false)), [2]);
+    assert_eq!(ids(tag_condition(" spaced ", false)), [2]);
+    assert_eq!(ids(tag_condition("review", true)), [0, 1, 3, 4, 5]);
+    assert_eq!(f.ids("@tag:review"), [0, 2]);
+
+    let nested = Node::Group(Group {
+        kind: GroupKind::And,
+        children: vec![Node::Group(Group {
+            kind: GroupKind::Or,
+            children: vec![tag_condition("review", false), tag_condition("*", false)],
+        })],
+    });
+    assert_eq!(ids(nested.clone()), [2]);
+    assert_eq!(ids(nested.clone()), [2]);
+    f.tags(0, vec!["review"]);
+    assert_eq!(ids(nested), [0, 2]);
+}
+
+#[test]
+fn structural_tag_rule_shares_filtered_export_and_bulk_targets() {
+    let _serial = SERIAL.lock().unwrap();
+    let f = Fixture::new();
+    let spec = QuerySpec {
+        search: Some("alpha".into()),
+        condition: Some(tag_condition("review", false)),
+        ..Default::default()
+    };
+    let preview = ops::bulk::bulk_preview(
+        &f.store,
+        BulkAnnotatePayload {
+            project_id: f.id,
+            target: "filtered".into(),
+            row_indices: None,
+            spec: spec.clone(),
+            patch: AnnotationPatch::default(),
+            preview_token: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(preview.count, 1);
+    let destination = f.root.join("rule.csv");
+    let exported = ops::export::export_project(
+        &f.store,
+        ExportProjectPayload {
+            allow_overwrite: false,
+            project_id: f.id,
+            destination: destination.to_string_lossy().into_owned(),
+            scope: Some("filtered".into()),
+            spec,
+            columns: Some(vec![f.columns["message"].clone()]),
+            row_indices: None,
+            include_annotations: Some(false),
+        },
+    )
+    .unwrap();
+    assert_eq!(exported.rows, 1);
+    let csv = fs::read_to_string(destination).unwrap();
+    assert_eq!(csv.lines().collect::<Vec<_>>(), ["message", "alpha normal"]);
+}
+
 #[test]
 fn boolean_tag_search_keeps_source_terms_scope_and_exact_tag_identity() {
     let _serial = SERIAL.lock().unwrap();
@@ -304,22 +387,28 @@ fn tag_only_resolution_reads_annotations_without_source_columns_or_full_text() {
     clear_result_cache();
     reset_project_read_stats();
     reset_stringified_columns();
-    let resolved = resolve_project_target(
-        &f.store,
-        f.id,
-        &QuerySpec {
-            search: Some("@tag:review".into()),
-            search_columns: Some(vec!["unused-source-scope".into()]),
-            ..Default::default()
-        },
-        &JobContext::none(),
-    )
-    .unwrap();
-    assert_eq!(*resolved.ids, [0, 2]);
-    assert_eq!(
-        resolved.annotated_filtered, 0,
-        "tag-only rows are not flagged"
-    );
+    for (search, condition, expected) in [
+        (Some("@tag:review".into()), None, vec![0, 2]),
+        (None, Some(tag_condition("review", false)), vec![2]),
+    ] {
+        let resolved = resolve_project_target(
+            &f.store,
+            f.id,
+            &QuerySpec {
+                search,
+                condition,
+                search_columns: Some(vec!["unused-source-scope".into()]),
+                ..Default::default()
+            },
+            &JobContext::none(),
+        )
+        .unwrap();
+        assert_eq!(*resolved.ids, expected);
+        assert_eq!(
+            resolved.annotated_filtered, 0,
+            "tag-only rows are not flagged"
+        );
+    }
     assert_eq!(project_read_stats().column_bytes, 0);
     assert_eq!(project_read_stats().decoded_rows, 0);
     for id in f.columns.values() {

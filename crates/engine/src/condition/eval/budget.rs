@@ -48,7 +48,7 @@ pub(super) fn validate(root: &Node) -> Result<(), EvalError> {
                 }
                 pending.extend(group.children.iter().rev().map(|child| (child, depth + 1)));
             }
-            Node::Condition(_) => {}
+            Node::Condition(_) | Node::Tag(_) => {}
         }
     }
     Ok(())

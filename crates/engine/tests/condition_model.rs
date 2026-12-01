@@ -1,4 +1,4 @@
-use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
+use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, TagCondition};
 
 fn cond(column: &str, op: Op, values: &[&str], negated: bool) -> Node {
     Node::Condition(Condition {
@@ -95,4 +95,24 @@ fn nested_groups_and_edge_values_roundtrip() {
 fn omitted_negated_and_values_default_to_empty() {
     let parsed: Node = serde_json::from_str(r#"{"column":"host","op":"eq"}"#).unwrap();
     assert_eq!(parsed, cond("host", Op::Eq, &[], false));
+}
+
+#[test]
+fn tag_wire_shape_is_disjoint_from_source_and_group_predicates() {
+    let node = Node::Tag(TagCondition {
+        tag: " * | 日本語 ".into(),
+        negated: true,
+    });
+    assert_eq!(
+        serde_json::to_value(&node).unwrap(),
+        serde_json::json!({"tag":" * | 日本語 ","negated":true})
+    );
+    assert_roundtrip(&node);
+    assert!(node.columns().is_empty());
+    for input in [
+        r#"{"tag":"review","column":"tag","op":"eq"}"#,
+        r#"{"tag":"review","kind":"and","children":[]}"#,
+    ] {
+        assert!(serde_json::from_str::<Node>(input).is_err(), "{input}");
+    }
 }

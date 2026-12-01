@@ -153,8 +153,8 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         # Navigation is available before any group or managed rule exists.
         original_query, checkpoint = web.query(), web.checkpoint()
         web.drawer("Conditions")
-        _check_drawer_footer(web, "Open Groups")
-        web.named("Open Groups", DRAWER_FOOTER)
+        _check_drawer_footer(web, "Go to Groups")
+        web.named("Go to Groups", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "empty Rules opens Groups")
         assert _levels(web) == [] and not _rows(web)
@@ -167,8 +167,8 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
           return [...document.querySelectorAll('.grouping-panel button')]
             .find(button=>(button.getAttribute('aria-label')??button.textContent.trim())==='Ungroup all')?.disabled===true;
         """), "Ungroup all is disabled in an empty hierarchy"
-        _check_drawer_footer(web, "Open Filters")
-        web.named("Open Filters", DRAWER_FOOTER)
+        _check_drawer_footer(web, "Go to Rules")
+        web.named("Go to Rules", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "empty Groups opens Filter Rules")
         _settle(web)
@@ -288,7 +288,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         assert not web.script("return !!document.querySelector('.group-granularity');"), "Text and integer groups use exact values without a redundant selector"
 
         # Build a real OR in the editor; one matching group member is excluded.
-        web.named("Open Filters", DRAWER_FOOTER)
+        web.named("Go to Rules", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "configured Groups opens Filter Rules without a selected path")
         assert web.query()["condition"] is None
@@ -409,7 +409,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         _select_path(web, ["alpha"])
         web.applied(projectId=project_id, condition=_condition(columns, path[:1], original_or))
         web.results(3)
-        web.named("Open Filters", DRAWER_FOOTER)
+        web.named("Go to Rules", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "the selected Groups path opens its Filter Rules")
         assert web.query()["condition"] == _condition(columns, path[:1], original_or)
@@ -419,19 +419,25 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.screenshot(evidence / "group-managed-rules.png")
         connectors = web.script("const control=document.querySelector('.condition-row input[aria-label=\"Value\"]');return [...document.querySelectorAll('.condition-connector')].map(e=>({font:parseFloat(getComputedStyle(e).fontSize),control:parseFloat(getComputedStyle(control).fontSize),weight:Number(getComputedStyle(e).fontWeight)}));")
         assert connectors and all(item["font"] <= item["control"] and item["weight"] <= 500 for item in connectors), connectors
-        web.named("Open Groups", DRAWER_FOOTER)
+        web.named("Go to Groups", DRAWER_FOOTER)
         wait_for(lambda: _levels(web), lambda levels: levels == [columns["level1"]], "Rules links to the active group hierarchy")
         assert web.query()["condition"] == _condition(columns, path[:1], original_or)
         assert web.script("return !!document.querySelector('nav[aria-label=\"Selected group path\"]');")
-        web.named("Open Filters", DRAWER_FOOTER)
+        web.named("Go to Rules", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "reciprocal navigation returns to the unchanged group Rules")
         checkpoint = web.checkpoint()
-        web.named("Make rule", ".condition-editor")
+        web.named("Convert to Rules", ".condition-editor")
         _settle(web)
         assert not web.script("return !!document.querySelector('.managed-rule,.managed-group-actions');")
         assert web.query()["condition"] == _condition(columns, path[:1], original_or), "Conversion changes ownership, not matching rows"
         assert not [entry for entry in web.trace(after=checkpoint) if entry["name"] == "query_project_rows"], "Converting the same query needs no new scan"
+        web.named("Go to Groups", DRAWER_FOOTER)
+        wait_for(lambda: web.script("return !!document.querySelector('.grouping-panel');"), bool, "Groups opens after conversion")
+        assert _levels(web) == [] and not _rows(web), "Conversion already removed the grouping levels and aggregate list"
+        assert not web.script("return !!document.querySelector('nav[aria-label=\"Selected group path\"]');")
+        assert web.query()["condition"] == _condition(columns, path[:1], original_or)
+        web.named("Go to Rules", DRAWER_FOOTER)
         value_index = web.script("return [...document.querySelectorAll('.condition-row')].findIndex(e=>e.querySelector('select[aria-label=\"Column\"]').value===arguments[0]);", columns["level1"])
         assert value_index >= 0
         web.write('.condition-row input[aria-label="Value"]', "beta", value_index)
@@ -440,10 +446,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.results(2)
         web.close_drawer()
         web.drawer("Groups")
-        web.named("Ungroup all", ".grouping-panel")
-        _settle(web)
-        assert _levels(web) == []
-        assert web.query()["condition"] == manually_edited, "Ungroup all preserves a group condition converted to a manual Rule"
+        assert _levels(web) == [] and web.query()["condition"] == manually_edited
         web.results(2)
         report["nested_groups"] = {"header_action_opens_groups": True, "levels": 3,
             "selecting_a_group_column_immediately_adds_level": True,
@@ -454,11 +457,11 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
             "group_hierarchy_path_and_ownership_survive_tab_switch": True,
             "global_rules_back_forward_restores_group_ownership": True,
             "breadcrumb_ancestor_shortens_filter_path": True, "current_breadcrumb_does_not_reload": True,
-            "all_groups_keeps_configured_hierarchy": True, "manually_edited_rule_survives_ungroup": True,
+            "all_groups_keeps_configured_hierarchy": True, "converted_rule_editable_after_group_reset": True,
             "group_rules_readonly_until_converted": True, "open_groups_from_rules": True,
             "navigation_permanent_in_empty_state_without_scan": True, "navigation_stays_visible_during_scroll": True,
             "selected_group_rules_roundtrip": True,
-            "make_rule_preserves_query_without_rescan": True,
+            "convert_to_rules_clears_levels_without_rescan": True,
             "remove_buttons_keep_parent_levels_and_filters": remove_steps,
             "repeated_single_group_does_not_duplicate_or_reload": True,
             "ungroup_all_clears_levels_and_preserves_manual_rules": True,

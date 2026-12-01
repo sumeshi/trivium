@@ -23,6 +23,7 @@
     ? selectedNames[0] : `${selectedNames.length} columns`;
   $: scopeTitle = `Search columns: ${selectedNames.length ? selectedNames.join(', ') : 'all data columns'}. Applies to text and patterns.`;
   export function close(): void { scopeOpen = helpOpen = patternsOpen = false; }
+  export function focusInput(): void { searchInput?.focus({ preventScroll: true }); }
   const toggleSearchColumn = (column: string) => {
     searchColumns.update((current) => current.includes(column)
       ? current.filter((item) => item !== column) : [...current, column]);

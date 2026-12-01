@@ -10,7 +10,7 @@
   import { COMPARE_OPS } from '../../stores/condition';
   import { useWorkspace } from "../../workspaceContext";
   const {
-    columnLabels, addCondition, addGroup, moveNode, patchCondition, removeNode,
+    columnLabels, addCondition, addGroup, moveNode, patchCondition, patchTagCondition, removeNode,
     setGroupKind, toggleCollapsed, backend, groupRuleIds,
   } = useWorkspace();
 
@@ -106,9 +106,22 @@
         <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><span aria-hidden="true">×</span></button>
       </div>
     </div>
+  {:else if node.type === 'tag'}
+    <div class="condition-row tag-condition" data-condition-id={node.id}>
+      <div class="tag-value"><span class="tag-kind">Tag</span><span class="tag-label" title={node.tag}>{node.tag === '' ? '(empty string)' : node.tag}</span></div>
+      <label class="condition-not">
+        <input type="checkbox" checked={node.negated} on:change={(event) => patchTagCondition(node.id, { negated: event.currentTarget.checked })} aria-label="Negate tag condition" />
+        Not
+      </label>
+      <div class="condition-actions">
+        <button type="button" class="branch-icon" disabled={index === 0} on:click={() => moveNode(node.id, -1)} aria-label="Move condition up" title="Move condition up"><span aria-hidden="true">↑</span></button>
+        <button type="button" class="branch-icon" disabled={index >= siblingCount - 1} on:click={() => moveNode(node.id, 1)} aria-label="Move condition down" title="Move condition down"><span aria-hidden="true">↓</span></button>
+        <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><span aria-hidden="true">×</span></button>
+      </div>
+    </div>
   {:else if managed}
     <div class="managed-rule" role="group" aria-label="Rule from Groups" data-condition-id={node.id}>
-      <span class="managed-source" title="Managed by Groups. Use Make rule to edit.">Group</span>
+      <span class="managed-source" title="Managed by Groups. Use Convert to Rules to edit.">Group</span>
       <span class="managed-column" title={$columnLabels.get(node.column) ?? node.column}>{$columnLabels.get(node.column) ?? node.column}</span>
       <span class="managed-operator">{COMPARE_OPS.find(op => op.value === node.op)?.label ?? node.op}</span>
       <span class="managed-value" title={node.value}>{node.value === '' ? '(empty string)' : node.value}</span>
@@ -181,6 +194,10 @@
   .condition-row :global(.condition-value-input) { grid-column: 1 / 3; min-width: 0; }
   .condition-not { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 3px; padding-right: 4px; font-size: 10px; color: var(--muted); }
   .condition-not input { width: 12px; height: 12px; }
+  .tag-condition { grid-template-columns: minmax(0, 1fr) 45px 77px; min-height: 27px; }
+  .tag-value { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; }
+  .tag-kind { color: var(--muted); }
+  .tag-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .managed-rule { display: grid; grid-template-columns: auto minmax(45px, .7fr) auto minmax(0, 1fr); align-items: center; gap: 6px; min-height: 27px; padding: 3px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); font-size: 11px; }
   .managed-source { padding: 1px 4px; border: 1px solid var(--accent-border); border-radius: 3px; color: var(--accent); font-size: 10px; }
   .managed-column, .managed-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -32,6 +32,9 @@ function isNode(value: unknown): boolean {
       && value.columns.every(column => typeof column === "string") && isFormatDefinition(value.format)
       && typeof value.negated === "boolean" && (value.equals === undefined || typeof value.equals === "string");
   }
+  if (value.type === "tag") {
+    return typeof value.id === "string" && typeof value.tag === "string" && typeof value.negated === "boolean";
+  }
   if (value.type === "group") {
     return (
       typeof value.id === "string" &&

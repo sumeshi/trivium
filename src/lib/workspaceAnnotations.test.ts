@@ -91,6 +91,24 @@ test("tag search refreshes for changed tags and ignores unrelated edits", () => 
   assert.equal(annotationChangeAffectsResult({ ...filters, search: "review" }, tagEdit), false);
 });
 
+test("structured tag rules refresh for tag membership edits in nested and negated expressions", () => {
+  const condition: AppliedFilters["condition"] = { kind: "or", children: [
+    { column: "c1", op: "eq", values: ["WS01"], negated: false },
+    { kind: "and", children: [{ tag: "review", negated: true }, { tag: 'quoted:"a|b"', negated: false }] },
+  ] };
+  const tagFilter = { ...filters, condition };
+  const noteEdit = flagChange("safe", "safe");
+  const tagEdit = { ...noteEdit, tagsChanged: true };
+  assert.equal(annotationChangeAffectsResult(tagFilter, tagEdit), true);
+  assert.equal(annotationChangeAffectsResult(tagFilter, noteEdit), false);
+  assert.equal(annotationChangeAffectsResult(tagFilter, flagChange("safe", "critical")), false);
+  assert.equal(annotationChangeAffectsResult(tagFilter, undefined), true);
+  assert.equal(annotationChangeAffectsResult({ ...tagFilter, flag: "critical" }, tagEdit), false,
+    "a row excluded by the independent flag gate cannot enter by changing tags");
+  assert.equal(annotationChangeAffectsResult({ ...tagFilter, bookmarkedOnly: true }, tagEdit), false);
+  assert.equal(annotationChangeAffectsResult({ ...tagFilter, bookmarkedOnly: true }, { ...tagEdit, bookmarked: true }), true);
+});
+
 test("an unknown annotation update only refreshes annotation-dependent results", () => {
   assert.equal(annotationChangeAffectsResult(filters, undefined), false);
   assert.equal(annotationChangeAffectsResult({ ...filters, flag: "safe|suspicious|critical|none" }, undefined), false);

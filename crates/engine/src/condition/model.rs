@@ -48,19 +48,27 @@ pub struct FormatCondition {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TagCondition {
+    pub tag: String,
+    #[serde(default)]
+    pub negated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Group {
     pub kind: GroupKind,
     #[serde(default)]
     pub children: Vec<Node>,
 }
 
-/// A condition tree. JSON is untagged: a condition object has `column`,
-/// a group object has `kind`.
+/// An untagged tree of source, format, and annotation predicates.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(untagged)]
 pub enum Node {
     Condition(Condition),
     Format(FormatCondition),
+    Tag(TagCondition),
     Group(Group),
 }
 
@@ -70,6 +78,7 @@ impl Node {
         match self {
             Self::Condition(condition) => visit(condition.column.as_str()),
             Self::Format(condition) => condition.columns.iter().for_each(|column| visit(column)),
+            Self::Tag(_) => {}
             Self::Group(group) => {
                 for child in &group.children {
                     child.visit_columns(visit);
@@ -83,5 +92,13 @@ impl Node {
         let mut columns = Vec::new();
         self.visit_columns(&mut |column| columns.push(column));
         columns
+    }
+
+    pub(crate) fn reads_tags(&self) -> bool {
+        match self {
+            Self::Tag(_) => true,
+            Self::Group(group) => group.children.iter().any(Self::reads_tags),
+            Self::Condition(_) | Self::Format(_) => false,
+        }
     }
 }

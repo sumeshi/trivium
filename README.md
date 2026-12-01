@@ -104,7 +104,7 @@ You can also add notes, tags, and bookmarks to individual rows. Open **Bookmarks
 
 Use **Annotate → Bulk annotate** to apply flags, notes, or tags to selected rows, the current results, or all rows. You can undo the most recent bulk operation.
 
-Open **Annotate → Tags** to see the tags used in the project, ordered by the number of rows carrying each tag.
+Open **Annotate → Tags** to see the tags used in the project, ordered by row count. Click a tag to search for it, or use its filter icon to add an exact tag condition to the current Rules.
 
 Right-click a cell or use its record details to create an IOC rule from the exact value. In **Annotate → IOC rules**, select one rule and choose **Save & apply** to annotate matching rows across the project. New rules are selected automatically. Select imported rules yourself. **Undo** restores the affected annotations.
 

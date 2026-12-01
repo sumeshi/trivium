@@ -96,6 +96,10 @@ fn negate(node: Node) -> Node {
             condition.negated = !condition.negated;
             Node::Format(condition)
         }
+        Node::Tag(mut condition) => {
+            condition.negated = !condition.negated;
+            Node::Tag(condition)
+        }
         Node::Group(group) => {
             let kind = match group.kind {
                 GroupKind::And => GroupKind::Or,

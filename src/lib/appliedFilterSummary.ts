@@ -28,6 +28,10 @@ export function describeCondition(node: ConditionNode | null, labels: ReadonlyMa
       node.equals === undefined ? "" : ` = ${JSON.stringify(node.equals)}`}`;
     return node.negated ? `NOT (${expression})` : expression;
   }
+  if ("tag" in node) {
+    const expression = `Tag is ${JSON.stringify(node.tag)}`;
+    return node.negated ? `NOT (${expression})` : expression;
+  }
   const column = node.column ? labels.get(node.column) ?? node.column : "Any search column";
   const values = node.values.map((value) => JSON.stringify(value));
   const value = node.op === "in" ? `[${values.join(", ")}]` : values.join(", ");

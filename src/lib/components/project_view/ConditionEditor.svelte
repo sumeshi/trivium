@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { createEventDispatcher } from "svelte";
   import ConditionBranch from "./ConditionBranch.svelte";
   import { useWorkspace } from "../../workspaceContext";
-  const { projectDetail, conditionTree, groupRuleIds, makeGroupRulesEditable } = useWorkspace();
+  const { projectDetail, conditionTree, groupRuleIds } = useWorkspace();
+  const dispatch = createEventDispatcher<{ convertGroups: void }>();
 
   $: columns = $projectDetail?.columns ?? [];
 </script>
@@ -11,7 +13,8 @@
   {#if $groupRuleIds.length}
     <div class="rules-actions managed-group-actions" aria-label="Rule tools">
       <span>From Groups</span>
-      <button type="button" on:click={makeGroupRulesEditable} title="Keep this path as editable rules, independent of Groups">Make rule</button>
+      <button type="button" on:click={() => dispatch('convertGroups')}
+        title="Keep these filters as editable rules and clear the grouping levels">Convert to Rules</button>
     </div>
   {/if}
   <ConditionBranch node={$conditionTree} {columns} isRoot />
