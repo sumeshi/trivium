@@ -9,17 +9,24 @@ use crate::{
 };
 
 use super::sqlite::{
-    advance_revision, connect, revision, revision_and_flagged_count, PROJECT_DATABASE,
+    advance_revision, connect, connect_existing, revision, revision_and_flagged_count,
+    PROJECT_DATABASE,
 };
 
 pub(crate) fn connection(path: &Path) -> Result<Connection> {
+    connect(project_dir(path)?)
+}
+
+pub(crate) fn existing_connection(path: &Path) -> Result<Connection> {
+    connect_existing(project_dir(path)?)
+}
+
+fn project_dir(path: &Path) -> Result<&Path> {
     if path.file_name().is_none_or(|name| name != PROJECT_DATABASE) {
         bail!("Unsupported annotation storage path {path:?}: project.sqlite is required.");
     }
-    let parent = path
-        .parent()
-        .context("Annotation path has no project directory")?;
-    connect(parent)
+    path.parent()
+        .context("Annotation path has no project directory")
 }
 
 pub(crate) fn read_entry(db: &Connection, index: usize) -> Result<Option<FlagEntry>> {

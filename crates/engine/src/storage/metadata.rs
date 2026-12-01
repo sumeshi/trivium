@@ -5,13 +5,13 @@ use rusqlite::OptionalExtension;
 
 use crate::models::ProjectMeta;
 
-use super::sqlite::{connect, project_database_path, revision};
+use super::sqlite::{connect, connect_existing, project_database_path, revision};
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
     if !project_database_path(project_dir).exists() {
         return Ok(None);
     }
-    let db = connect(project_dir)?;
+    let db = connect_existing(project_dir)?;
     let text: Option<String> = db
         .query_row(
             "SELECT metadata FROM project_state WHERE singleton=1 AND deleted=0",
@@ -32,7 +32,7 @@ pub fn project_was_registered(project_dir: &Path) -> Result<bool> {
     if !project_database_path(project_dir).exists() {
         return Ok(false);
     }
-    let db = connect(project_dir)?;
+    let db = connect_existing(project_dir)?;
     Ok(db.query_row(
         "SELECT metadata IS NOT NULL OR deleted=1 FROM project_state WHERE singleton=1",
         [],

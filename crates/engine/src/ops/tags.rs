@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use anyhow::{bail, Context, Result};
 use rusqlite::Connection;
@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    error::AppError, jobs::JobContext, storage::annotation_connection, store::ProjectsStore,
+    error::AppError, jobs::JobContext, storage::existing_annotation_connection,
+    store::ProjectsStore,
 };
 
 const PAGE_SIZE: usize = 100;
@@ -45,8 +46,20 @@ pub fn list_project_tags(
     if store.try_find(&payload.project_id)?.is_none() {
         return Err(AppError::Message("Project not found.".into()));
     }
-    let db = annotation_connection(&store.database_path(&payload.project_id))?;
-    tag_inventory(&db, payload.offset, job).map_err(AppError::from)
+    read_tag_inventory(
+        &store.database_path(&payload.project_id),
+        payload.offset,
+        job,
+    )
+}
+
+fn read_tag_inventory(
+    path: &Path,
+    offset: usize,
+    job: &JobContext,
+) -> Result<TagInventory, AppError> {
+    let db = existing_annotation_connection(path)?;
+    tag_inventory(&db, offset, job).map_err(AppError::from)
 }
 
 fn tag_inventory(db: &Connection, offset: usize, job: &JobContext) -> Result<TagInventory> {
@@ -95,6 +108,37 @@ fn tag_inventory(db: &Connection, offset: usize, job: &JobContext) -> Result<Tag
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tag_read_after_metadata_lookup_cannot_recreate_a_deleted_case() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+        let id = Uuid::new_v4();
+        store
+            .insert(
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "name": "deleted", "created_at": "2026-12-01T00:00:00Z",
+                    "total_records": 1, "flagged_records": 0, "hidden_columns": [],
+                    "storage_version": 2, "columns": []
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        // Deterministically interleave deletion between the lookup and the
+        // exact database-read step used by list_project_tags.
+        assert!(store.try_find(&id).unwrap().is_some());
+        crate::ops::projects::delete_project(
+            &store,
+            crate::ops::projects::ProjectRequest { project_id: id },
+        )
+        .unwrap();
+        let result = read_tag_inventory(&store.database_path(&id), 0, &JobContext::none());
+        assert!(
+            !store.project_dir(&id).exists(),
+            "A tag read recreated the deleted case directory"
+        );
+        assert!(result.is_err());
+    }
 
     fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();

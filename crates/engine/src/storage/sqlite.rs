@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, OpenFlags};
 
 pub const PROJECT_DATABASE: &str = "project.sqlite";
 
@@ -34,8 +34,22 @@ pub(crate) fn connect(project_dir: &Path) -> Result<Connection> {
     }
     fs::create_dir_all(project_dir)
         .with_context(|| format!("failed to create project directory {project_dir:?}"))?;
-    let mut db = Connection::open(&path)
+    let db = Connection::open(&path)
         .with_context(|| format!("failed to open project database {path:?}"))?;
+    configure(db)
+}
+
+/// Read paths must not recreate a case if deletion wins after an existence
+/// check. Keep the normal open flags and schema checks, without CREATE/mkdir.
+pub(crate) fn connect_existing(project_dir: &Path) -> Result<Connection> {
+    let path = project_database_path(project_dir);
+    let flags = OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE;
+    let db = Connection::open_with_flags(&path, flags)
+        .with_context(|| format!("failed to open existing project database {path:?}"))?;
+    configure(db)
+}
+
+fn configure(mut db: Connection) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "cache_size", -2048)?;
     db.pragma_update(None, "foreign_keys", true)?;

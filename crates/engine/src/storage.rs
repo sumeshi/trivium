@@ -4,7 +4,7 @@ mod settings;
 mod sqlite;
 mod undo;
 
-pub(crate) use annotations::connection as annotation_connection;
+pub(crate) use annotations::existing_connection as existing_annotation_connection;
 pub use annotations::{
     apply_flag_batch, count_flagged, load_flag, load_flag_snapshot, load_flags,
     load_page_flag_snapshot, patch_flag_atomic, save_flags, upsert_flag,

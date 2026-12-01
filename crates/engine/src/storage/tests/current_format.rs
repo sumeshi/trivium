@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn existing_database_opens_do_not_recreate_missing_cases_or_database_files() {
+    let fixture = Fixture::new();
+    let directory = fixture.path().join("case");
+    let metadata = meta(Uuid::new_v4());
+    insert_project_meta(&directory, &metadata).unwrap();
+    assert_eq!(
+        read_project_meta(&directory).unwrap().unwrap().id,
+        metadata.id
+    );
+    assert!(project_was_registered(&directory).unwrap());
+    // Match metadata lookup's existence-check/open window exactly.
+    assert!(project_database_path(&directory).exists());
+    fs::remove_dir_all(&directory).unwrap();
+    assert!(sqlite::connect_existing(&directory).is_err());
+    assert!(read_project_meta(&directory).unwrap().is_none());
+    assert!(!project_was_registered(&directory).unwrap());
+    assert!(!directory.exists());
+
+    fs::create_dir(&directory).unwrap();
+    let evidence = directory.join("data.parquet");
+    fs::write(&evidence, b"preserved case data").unwrap();
+    assert!(sqlite::connect_existing(&directory).is_err());
+    assert!(!project_database_path(&directory).exists());
+    assert_eq!(fs::read(&evidence).unwrap(), b"preserved case data");
+    let corrupt = b"invalid SQLite data";
+    fs::write(project_database_path(&directory), corrupt).unwrap();
+    assert!(read_project_meta(&directory).is_err());
+    assert!(project_was_registered(&directory).is_err());
+    assert_eq!(
+        fs::read(project_database_path(&directory)).unwrap(),
+        corrupt
+    );
+}
+
+#[test]
 fn sqlite_cases_persist_annotations_settings_and_metadata() {
     let fixture = Fixture::new();
     let id = Uuid::new_v4();
