@@ -10,6 +10,7 @@
 
   const reads = createReadScope();
   const MAX_SEARCH_BYTES = 64 * 1024;
+  const NO_SEARCH_TEXT = 'This cell has no text to search.';
 
   export let projectId: string;
   export let rowIndex: number;
@@ -172,10 +173,12 @@
     if (!searchable) return;
     return withFullValue(value => {
       // Match what the single-line search input displays and submits.
-      const query = value.replace(/\r\n?|\n/g, ' ');
-      const normalized = normalizeSearchText(query);
-      if (!normalized) return;
-      if (normalized.length > MAX_SEARCH_BYTES || new TextEncoder().encode(normalized).byteLength > MAX_SEARCH_BYTES) {
+      const query = normalizeSearchText(value.replace(/\r\n?|\n/g, ' '));
+      if (!query) {
+        dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
+        return;
+      }
+      if (query.length > MAX_SEARCH_BYTES || new TextEncoder().encode(query).byteLength > MAX_SEARCH_BYTES) {
         dispatch('notify', { message: 'This cell exceeds the 64 KiB search query limit.', tone: 'error' });
         return;
       }
@@ -223,7 +226,7 @@
     Filter out
   </button>
   <button type="button" role="menuitem" disabled={busy || !searchable}
-    title={searchable ? 'Use this value as the search query' : 'This cell has no text to search.'} on:click={searchValue}>
+    title={searchable ? 'Use this value as the search query' : NO_SEARCH_TEXT} on:click={searchValue}>
     Search
   </button>
   <button type="button" role="menuitem" disabled={busy || kind === 'missing'}

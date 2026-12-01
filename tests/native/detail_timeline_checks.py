@@ -75,9 +75,42 @@ def _copy_audit(web) -> None:
     """), "Copy audit must forward to the actual clipboard implementation"
 
 
+def _missing_cell_actions(web, project_id: str, column_id: str, total: int) -> None:
+    before = web.query()
+
+    def context(row_index: int) -> None:
+        cell = web.node(f'.data-row[data-row-index="{row_index}"] button[data-column-id="{column_id}"]')
+        web.script("""
+          const cell=arguments[0],rect=cell.getBoundingClientRect();
+          cell.dispatchEvent(new MouseEvent('contextmenu', {
+            bubbles:true,cancelable:true,button:2,clientX:rect.left+2,clientY:rect.top+2
+          }));
+        """, cell)
+        _settle(web)
+
+    context(1)
+    assert not web.script("return !!document.querySelector('.cell-context-menu,.row-detail-dialog');"), "A missing cell must not open an all-disabled popup or row details on right-click"
+    assert web.query() == before
+
+    context(2)
+    actions = web.script("return [...document.querySelectorAll('.cell-context-menu [role=menuitem]')].map(e=>({label:e.textContent.trim(),disabled:e.disabled}));")
+    assert actions and [action["label"] for action in actions if not action["disabled"]] == ["Copy value"], actions
+    assert web.query() == before, "Inspecting NULL must not add a filter or replace the search"
+
+    web.click(web.node(f'.data-row[data-row-index="1"] button[data-column-id="{column_id}"]'))
+    _detail_position(web, 2, total, 2)
+    assert not web.script("return !!document.querySelector('.cell-context-menu');"), "A normal cell click dismisses the preceding NULL menu"
+    wait_for(lambda: web.script("return arguments[0].querySelector('[data-value-kind=\"missing\"]')?.textContent;", _field(web, column_id)),
+             lambda value: value == "Missing field", "normal left-click still opens the missing field's row details")
+    web.named("Close", ".row-detail-dialog")
+    wait_for(lambda: web.script("return !document.querySelector('.row-detail-dialog');"), bool, "missing-cell row details close")
+    assert web.query() == before and before["projectId"] == project_id
+
+
 def _details(web, project_id: str, columns: dict[str, str], first_row: dict, total: int, evidence: Path) -> dict:
     message = first_row["message"]
     checkpoint = web.checkpoint()
+    _missing_cell_actions(web, project_id, columns["id"], total)
     _open_detail(web)
     wait_for(lambda: web.script("return document.querySelector(arguments[0])?.querySelector('.row-field-value')?.textContent;", f'.row-detail-field[data-column-id="{columns["message"]}"]'), lambda value: value == message, "truncated message is fetched and shown in full")
     assert web.script("return document.querySelector('.row-detail-dialog').getAttribute('aria-label');") == "Row 1"
@@ -184,6 +217,8 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         "clipboard_audit": "Payload recorded while forwarding to the actual clipboard implementation",
         "exact_in_out_filters": True, "filter_out_uses_cell_context_menu": True, "context_input": context_input,
         "cell_search_preserves_scope_and_rules": True, "result_position_between_detail_arrows": True,
+        "missing_cell_context_menu_suppressed": True, "missing_cell_left_click_detail": True,
+        "null_cell_keeps_copy_without_search_or_filters": True,
         "right_click_preserves_horizontal_position": True, "empty_string_filter": True, "nullable_filter_disabled": True,
         "surrounding_rows_requests": 0, "owned_full_cell_reads": len(full_reads)}
 
@@ -294,6 +329,8 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
         "message": message if i == 0 else f"ordinary-{i}", "huge": 18446744073709551615 if i == 0 else i,
         "nullable": None if i == 0 else "present", "empty": "" if i == 0 else "present"} for i in range(202)]
     records[0]["hidden_value"] = "  hidden first line\r\nsecond\rthird\nlast  "
+    del records[1]["id"]
+    records[2]["id"] = None
     records[1]["missing_in_first"] = "present"
     records[2]["message"] = CELL_SEARCH_QUERY
     records[3]["nullable"] = "prefix evidence-keep suffix"

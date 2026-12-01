@@ -227,15 +227,20 @@
   const openCellMenu = (event: MouseEvent, row: CachedRow, column: string) => {
     event.preventDefault();
     if (!projectId) return;
+    const cell = row.cells[column];
     focusedColumnId = column;
     columnMenu = null;
+    if (cell?.kind === 'missing') {
+      cellMenu = null;
+      return;
+    }
     cellMenu = {
       projectId,
       rowIndex: row.row_index,
       columnId: column,
-      preview: copyText(row.cells[column]),
-      truncated: row.cells?.[column]?.truncated === true,
-      kind: row.cells?.[column]?.kind ?? 'string',
+      preview: copyText(cell),
+      truncated: cell?.truncated === true,
+      kind: cell?.kind ?? 'string',
       x: event.clientX,
       y: event.clientY
     };

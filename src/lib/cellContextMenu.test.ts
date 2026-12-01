@@ -108,11 +108,26 @@ await menu.$capture_state().searchValue();
 assert.equal(get(search),'evidence:alpha | "keep value" -exclude');
 assert.equal(focuses,1);
 menu.$destroy();
+const whitespace=' '.repeat(600);
+read=async ()=>({kind:'string',text:whitespace,truncated:false,length:whitespace.length});
+const blank=await mountHeadless(Menu,{...props,preview:' '.repeat(256)});
+const notices=[];
+blank.$on('notify',event=>notices.push(event.detail));
+await blank.$capture_state().searchValue();
+assert.deepEqual(notices,[{message:'This cell has no text to search.',tone:'error'}]);
+assert.equal(get(search),'evidence:alpha | "keep value" -exclude');
+blank.$destroy();
+const paddedValue=' '.repeat(65536)+'needle';
+read=async ()=>({kind:'string',text:paddedValue,truncated:false,length:paddedValue.length});
+const padded=await mountHeadless(Menu,{...props,preview:' '.repeat(256)});
+await padded.$capture_state().searchValue();
+assert.equal(get(search),'needle','only the bounded and normalized query is saved');
+padded.$destroy();
 for (const [kind,preview] of [['null','null'],['missing',''],['string',' \t\r\n '],['string','あ'.repeat(24000)]]) {
  const invalid=await mountHeadless(Menu,{...props,kind,preview,truncated:false});
  await invalid.$capture_state().searchValue();
- assert.equal(get(search),'evidence:alpha | "keep value" -exclude');
+ assert.equal(get(search),'needle');
  invalid.$destroy();
 }
-assert.equal(focuses,1);
+assert.equal(focuses,2);
 `));
