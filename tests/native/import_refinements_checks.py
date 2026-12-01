@@ -10,7 +10,7 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
-from import_recovery_checks import _install_picker, _pick, _set_checkbox, _import, _show_report, _values
+from import_recovery_checks import _install_picker, _pick, _set_checkbox, _import, _values
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 
@@ -30,6 +30,37 @@ def _close_report(web) -> None:
     web.named("Close import report", ".import-report-dialog")
     wait_for(lambda: web.script("return !document.querySelector('.import-report-dialog');"),
              bool, "saved import settings close")
+
+
+def _dismiss_report_from_outside(web) -> None:
+    point = {"x": 8, "y": 8}
+    assert web.script("return document.elementFromPoint(arguments[0],arguments[1])?.classList.contains('import-report-backdrop');",
+                      point["x"], point["y"]), "The pointer must hit the backdrop outside the dialog"
+    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse",
+        "parameters": {"pointerType": "mouse"}, "actions": [
+            {"type": "pointerMove", **point, "origin": "viewport", "duration": 0},
+            {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0},
+        ]}]})
+    wait_for(lambda: web.script("return !document.querySelector('.import-report-dialog');"),
+             bool, "outside click closes the import report popup")
+
+
+def _check_skipped_preview(web, evidence: str) -> None:
+    buttons = web.script("""
+      return [...document.querySelectorAll('.import-report-dialog footer button')]
+        .map(button=>({text:button.textContent.trim(),left:button.getBoundingClientRect().left}));
+    """)
+    assert [button["text"] for button in buttons][-2:] == ["Preview skipped", "Export JSONL"], buttons
+    assert buttons[-2]["left"] < buttons[-1]["left"], buttons
+    web.named("Preview skipped", ".import-report-dialog")
+    snippet = wait_for(lambda: web.read_only_script("""
+      const pre=document.querySelector('.import-report-dialog pre');
+      return pre&&{text:pre.textContent,markup:pre.childElementCount};
+    """), bool, "the real importer shows the readable skipped record")
+    assert snippet["text"].startswith(evidence) and snippet["markup"] == 0, snippet
+    web.click(web.node(".import-report-dialog pre"))
+    assert web.script("return !!document.querySelector('.import-report-dialog pre');"), "An inside click must leave the preview open"
+    _dismiss_report_from_outside(web)
 
 
 def _save_picker(web) -> None:
@@ -55,9 +86,12 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
     unicode_lines = root / f"encoded-recovery-{token}.jsonl"
     exported = root / f"import-report-{token}.jsonl"
     tabbed.write_bytes(b"name\tvalue\nalpha\t00123\nbeta\t00045\n")
-    broken.write_bytes(b'{"message":"first"}\n' + b"not-json\n" * 35 + b'{"message":"last"}\n')
+    rejected = "not-json <b>preview evidence</b>"
+    broken.write_bytes(b'{"message":"first"}\n' + f"{rejected}\n".encode("utf-8")
+                       + b"not-json\n" * 34 + b'{"message":"last"}\n')
+    readable_prefix = '{"message":"読める部分'
     unicode_lines.write_bytes(b"\xff\xfe" + '{"message":"日本語"}\n'.encode("utf-16le")
-                             + '{"message":"'.encode("utf-16le") + b"\x00\xd8"
+                             + readable_prefix.encode("utf-16le") + b"\x00\xd8"
                              + '"}\n{"message":"last"}\n'.encode("utf-16le"))
     paths = [tabbed, broken, unicode_lines]
     originals = {path: path.read_bytes() for path in paths}
@@ -99,7 +133,8 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         assert settings["delimiter"] == "\t" and settings["recover"] is False and settings["restoreAnnotations"] is False, settings
         fields = _open_report(web)
         assert fields["CSV delimiter"] == "Tab" and fields["Mode"] == "Strict" and fields["Restore annotations"] == "Off", fields
-        _close_report(web)
+        assert not web.script("return [...document.querySelectorAll('.import-report-dialog button')].some(button=>button.textContent.trim()==='Preview skipped');"), "A clean import has no skipped record preview"
+        _dismiss_report_from_outside(web)
 
         _pick(web, broken, csv=False)
         assert not web.script("return document.querySelector('.import-preview').open;"), "A new drawer starts with preview disabled"
@@ -132,7 +167,9 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         web.results(2)
         reopened = web.command("load_project", {"projectId": recovered["id"]}, request=True)
         assert reopened["project"]["meta"]["import_report"] == diagnostics
-        _show_report(web, diagnostics)
+        _open_report(web)
+        _check_skipped_preview(web, rejected)
+        assert _values(web, recovered) == [["first"], ["last"]], "Skipped preview data does not enter the investigation table"
 
         _pick(web, unicode_lines, csv=False)
         _set_checkbox(web, "Recover readable records", True)
@@ -142,11 +179,15 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         assert encoded_report["encoding"] == "utf-16le" and encoded_report["bom"] is True
         assert encoded_report["skippedRecords"] == 1 and encoded_report["importedRecords"] == 2
         assert encoded_report["issues"][0]["sourceRecord"] == 2 and encoded_report["issues"][0]["action"] == "skipped", encoded_report
+        _open_report(web)
+        _check_skipped_preview(web, readable_prefix)
         assert all(path.read_bytes() == before for path, before in originals.items())
         report["import_refinements"] = {"preview_default_off_no_reads": True, "preview_expands_and_collapses": True,
             "delimiter_suggestion_requires_explicit_click": True, "preview_uses_real_engine": True,
             "actual_import_settings_persist": True, "all_35_diagnostics_exported": True,
             "ui_examples_remain_bounded_at_30": True, "settings_and_report_survive_reopen": True,
+            "skipped_preview_after_reopening": True, "skipped_text_displays_as_plain_text": True,
+            "outside_click_dismisses_report_and_preview": True,
             "utf16_bad_middle_line_recovers_valid_records": True, "original_bytes_and_hashes_preserved": True}
     finally:
         if web.script("return !!document.querySelector('.import-report-dialog');"):

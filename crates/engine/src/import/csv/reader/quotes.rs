@@ -2,8 +2,11 @@
 //! that unknown tail instead of fabricating a final merged record.
 use super::positions::PhysicalPositions;
 use crate::{
-    import::record_limit::{
-        check_job, limit_error, RecordTooLarge, CHECKPOINT_BYTES, MAX_RECORD_BYTES,
+    import::{
+        diagnostics::MAX_SKIPPED_PREVIEW_BYTES,
+        record_limit::{
+            check_job, limit_error, RecordTooLarge, CHECKPOINT_BYTES, MAX_RECORD_BYTES,
+        },
     },
     jobs::JobId,
 };
@@ -100,6 +103,7 @@ pub(crate) struct QuoteCheckedReader<R> {
     stopped: bool,
     positions: PhysicalPositions,
     active_record: bool,
+    preview: Option<Box<[u8; MAX_SKIPPED_PREVIEW_BYTES]>>,
 }
 
 impl<R: Read> QuoteCheckedReader<R> {
@@ -110,6 +114,11 @@ impl<R: Read> QuoteCheckedReader<R> {
         positions: PhysicalPositions,
     ) -> Self {
         Self::with_positions_limit(inner, separator, job, MAX_RECORD_BYTES, positions)
+    }
+
+    pub(super) fn with_previews(mut self, capture: bool) -> Self {
+        self.preview = capture.then(|| Box::new([0; MAX_SKIPPED_PREVIEW_BYTES]));
+        self
     }
 
     #[cfg(test)]
@@ -141,6 +150,7 @@ impl<R: Read> QuoteCheckedReader<R> {
             stopped: false,
             positions,
             active_record: false,
+            preview: None,
         }
     }
 
@@ -172,6 +182,13 @@ impl<R: Read> QuoteCheckedReader<R> {
             if self.record_bytes >= self.limit {
                 return Err(limit_error(self.limit, Some(self.record_line)));
             }
+            if let Some(slot) = self
+                .preview
+                .as_mut()
+                .and_then(|bytes| bytes.get_mut(self.record_bytes))
+            {
+                *slot = byte;
+            }
             self.record_bytes += 1;
         }
         let next = self.state.next(byte, self.separator);
@@ -186,12 +203,22 @@ impl<R: Read> QuoteCheckedReader<R> {
         }
         self.previous_cr = byte == b'\r';
         if record_end {
+            self.finish_preview();
             self.record_bytes = 0;
             self.record_line = self.line;
             self.record_fields = 1;
             self.active_record = false;
         }
         Ok(())
+    }
+
+    fn finish_preview(&self) {
+        if let (true, Some(preview)) = (self.active_record, &self.preview) {
+            self.positions.finish_preview(
+                &preview[..self.record_bytes.min(preview.len())],
+                self.record_bytes > preview.len(),
+            );
+        }
     }
 
     fn start_record(&mut self) {
@@ -205,6 +232,9 @@ impl<R: Read> QuoteCheckedReader<R> {
             self.state = State::Plain;
             self.record_bytes += self.bom_prefix;
             self.start_record();
+            if let Some(preview) = &mut self.preview {
+                preview[..self.bom_prefix].copy_from_slice(&[0xEF, 0xBB][..self.bom_prefix]);
+            }
         }
         self.bom_prefix = 3;
     }
@@ -236,6 +266,10 @@ impl<R: Read> Read for QuoteCheckedReader<R> {
                     record_line: self.record_line,
                 },
             ));
+        }
+        if read == 0 {
+            self.finish_preview();
+            self.active_record = false;
         }
         for (position, byte) in buffer[..read].iter().enumerate() {
             if let Err(error) = self.observe(*byte) {

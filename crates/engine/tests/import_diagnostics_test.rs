@@ -10,7 +10,8 @@ use trivium_engine::{
     models::ProjectSummary,
     ops::{
         import_report::{
-            export_import_report, export_import_report_with_job, ExportImportReportPayload,
+            export_import_report, export_import_report_with_job, preview_skipped_records,
+            ExportImportReportPayload, PreviewSkippedRecordsPayload,
         },
         projects::{create_project, CreateProjectPayload},
     },
@@ -79,7 +80,32 @@ fn full_streamed_diagnostics_survive_reopen_without_duplicating_json_passes() {
     assert_eq!(journal[0]["sourceRecord"], 1);
     assert_eq!(journal[79]["sourceRecord"], 80);
     drop(store);
+    fs::remove_file(&source).unwrap();
     let store = ProjectsStore::new(cases).unwrap();
+    let preview = |cursor| {
+        preview_skipped_records(
+            &store,
+            PreviewSkippedRecordsPayload {
+                project_id: project.meta.id,
+                cursor,
+            },
+            &JobContext::none(),
+        )
+    };
+    let mut cursor = None;
+    for page in 0..4 {
+        let result = preview(cursor).unwrap();
+        assert_eq!(result.records.len(), 20);
+        for (index, record) in result.records.into_iter().enumerate() {
+            assert_eq!(record.source_record, Some(page * 20 + index + 1));
+            let excerpt = record.preview.unwrap();
+            assert_eq!(excerpt.text, "not-json");
+            assert!(!excerpt.truncated);
+        }
+        cursor = result.next_cursor;
+        assert_eq!(cursor.is_some(), page < 3);
+    }
+    assert!(preview(Some(1)).is_err());
     let destination = root.path().join("import-report.jsonl");
     let result =
         export_import_report(&store, export(project.meta.id, &destination, false)).unwrap();

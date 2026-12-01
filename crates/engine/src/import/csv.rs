@@ -259,11 +259,13 @@ impl CsvImporter {
                                     break;
                                 }
                                 if matches!(err.kind(), csv::ErrorKind::Utf8 { .. }) {
-                                    diagnostics::skipped_record(
+                                    let start = positions.record(err.position())?;
+                                    diagnostics::skipped_record_with_preview(
                                         report,
                                         diagnostics.as_ref(),
-                                        positions.line(err.position())?,
+                                        start.line,
                                         positions.error(&err),
+                                        positions.preview(start),
                                     );
                                     continue;
                                 }
@@ -282,11 +284,12 @@ impl CsvImporter {
                     if !*recover {
                         return Err(error);
                     }
-                    diagnostics::skipped_record(
+                    diagnostics::skipped_record_with_preview(
                         report,
                         diagnostics.as_ref(),
                         source_line,
                         error.to_string(),
+                        positions.preview(start),
                     );
                     continue;
                 }
@@ -302,11 +305,12 @@ impl CsvImporter {
                     match flag_entry(columns, &record) {
                         Ok(entry) => entry,
                         Err(error) if *recover => {
-                            diagnostics::skipped_record(
+                            diagnostics::skipped_record_with_preview(
                                 report,
                                 diagnostics.as_ref(),
                                 source_line,
                                 format!("Invalid restored annotation: {error}"),
+                                positions.preview(start),
                             );
                             continue;
                         }

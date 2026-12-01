@@ -12,7 +12,7 @@ use crate::{
     error::AppError,
     import::{
         blank_json_line,
-        diagnostics::{self, IssueSink},
+        diagnostics::{self, IssueSink, SkippedRecordPreview},
         options::{ImportIssueAction, ImportReport, TextEncoding},
         record_limit::{RecordBudget, MAX_RECORD_BYTES},
         strict_json,
@@ -77,7 +77,9 @@ where
             Ok(text) => text,
             Err(DecodeError::Fatal(error)) => return Err(error),
             Err(DecodeError::Record(reason)) => {
-                reject(&mut report, sink, line, reason, recover)?;
+                reject(&mut report, sink, line, reason, recover, || {
+                    decode::preview_encoded(&raw.bytes, encoding, raw.oversized)
+                })?;
                 continue;
             }
         };
@@ -102,11 +104,14 @@ where
                     line,
                     "Record is not a JSON object.".into(),
                     recover,
+                    || decode::preview_text(&text, false),
                 )?;
                 continue;
             }
             Err(error) => {
-                reject(&mut report, sink, line, error.to_string(), recover)?;
+                reject(&mut report, sink, line, error.to_string(), recover, || {
+                    decode::preview_text(&text, false)
+                })?;
                 continue;
             }
         };
@@ -134,14 +139,13 @@ fn reject(
     line: usize,
     reason: String,
     recover: bool,
+    preview: impl FnOnce() -> SkippedRecordPreview,
 ) -> Result<(), AppError> {
     if !recover {
         return Err(AppError::Message(format!(
             "Failed to parse JSONL line {line}: {reason}"
         )));
     }
-    report.source_records += 1;
-    report.skipped_records += 1;
-    diagnostics::issue(report, sink, Some(line), ImportIssueAction::Skipped, reason);
+    diagnostics::skipped_record_with_preview(report, sink, line, reason, sink.map(|_| preview()));
     Ok(())
 }

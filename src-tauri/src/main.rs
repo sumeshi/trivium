@@ -58,6 +58,7 @@ fn main() {
             save_theme_profile,
             create_project,
             preview_import,
+            preview_skipped_records,
             export_import_report,
             delete_project,
             load_project,

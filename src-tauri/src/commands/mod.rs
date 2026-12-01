@@ -49,7 +49,7 @@ pub use flags::{set_hidden_columns, update_flag};
 pub use formats::{delete_format, list_formats, save_format};
 pub use group::group_tree;
 pub use histogram::histogram;
-pub use import_tools::{export_import_report, preview_import};
+pub use import_tools::{export_import_report, preview_import, preview_skipped_records};
 pub use iocs::{export_iocs, import_iocs, save_iocs};
 pub use job::{active_jobs, cancel_job, cancel_request_jobs};
 pub use preset::{load_preset, save_preset};

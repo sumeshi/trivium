@@ -1,7 +1,9 @@
 //! Deterministic Rust -> TypeScript wire contract generation.
 use std::{env, fs, path::PathBuf};
 use trivium_engine::{
-    analysis, annotation, condition, formats, import::options, jobs, models, ops,
+    analysis, annotation, condition, formats,
+    import::{diagnostics, options},
+    jobs, models, ops,
 };
 use ts_rs::TS;
 
@@ -36,6 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         options::ImportReport,
         ops::import_preview::ImportPreview,
         ops::import_report::ExportImportReportResult,
+        diagnostics::SkippedRecordPreview,
+        ops::import_report::SkippedRecord,
+        ops::import_report::SkippedRecordsPage,
         models::ColumnMeta,
         models::ProjectMeta,
         models::ProjectSummary,

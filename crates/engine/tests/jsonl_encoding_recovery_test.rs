@@ -4,7 +4,10 @@ use std::{fs, path::Path};
 
 use sha2::{Digest, Sha256};
 use trivium_engine::{
-    import::options::{ImportIssueAction, ImportOptions, TextEncoding},
+    import::{
+        diagnostics::ISSUES_FILE,
+        options::{ImportIssueAction, ImportOptions, TextEncoding},
+    },
     ops::{
         projects::{create_project, CreateProjectPayload},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
@@ -106,6 +109,13 @@ fn unicode_jsonl_recovers_an_invalid_middle_line_without_shifting_source_positio
         assert_eq!(report.issues[0].source_record, Some(3));
         assert_eq!(report.issues[0].action, ImportIssueAction::Skipped);
         assert!(!report.unreadable_tail);
+        let journal =
+            fs::read_to_string(store.project_dir(&project.meta.id).join(ISSUES_FILE)).unwrap();
+        let issue: serde_json::Value = serde_json::from_str(&journal).unwrap();
+        assert_eq!(
+            issue["preview"],
+            serde_json::json!({"text":"{\"bad\":\"", "truncated":true})
+        );
         let rows = query_project_rows(
             &store,
             QueryRowsPayload {

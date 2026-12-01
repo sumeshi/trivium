@@ -7,11 +7,50 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 
 use super::options::{ImportIssue, ImportIssueAction, ImportReport};
 use crate::error::AppError;
 
 pub const ISSUES_FILE: &str = "import-issues.jsonl";
+pub const MAX_SKIPPED_PREVIEW_BYTES: usize = 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+pub struct SkippedRecordPreview {
+    pub text: String,
+    pub truncated: bool,
+}
+
+impl SkippedRecordPreview {
+    pub fn from_bytes(bytes: &[u8], truncated: bool) -> Self {
+        let end = bytes.len().min(MAX_SKIPPED_PREVIEW_BYTES);
+        let truncated = truncated || end < bytes.len();
+        let prefix = &bytes[..end];
+        let incomplete_suffix = if truncated {
+            prefix.utf8_chunks().last().map_or(0, |chunk| {
+                let invalid = chunk.invalid();
+                match std::str::from_utf8(invalid) {
+                    Err(error) if error.error_len().is_none() => invalid.len(),
+                    _ => 0,
+                }
+            })
+        } else {
+            0
+        };
+        Self {
+            text: String::from_utf8_lossy(&prefix[..end - incomplete_suffix]).into_owned(),
+            truncated,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct JournalEntry {
+    #[serde(flatten)]
+    pub issue: ImportIssue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<SkippedRecordPreview>,
+}
 
 #[derive(Clone)]
 pub struct IssueSink(Arc<Mutex<Journal>>);
@@ -46,7 +85,7 @@ impl IssueSink {
         }))))
     }
 
-    fn record(&self, issue: &ImportIssue) {
+    fn record(&self, entry: &JournalEntry) {
         let mut journal = self.0.lock();
         if journal.error.is_some() {
             return;
@@ -65,7 +104,7 @@ impl IssueSink {
                 ));
             }
             let writer = journal.writer.as_mut().unwrap();
-            serde_json::to_writer(&mut *writer, issue).map_err(std::io::Error::other)?;
+            serde_json::to_writer(&mut *writer, entry).map_err(std::io::Error::other)?;
             writer.write_all(b"\n")
         })();
         match result {
@@ -99,15 +138,33 @@ impl IssueSink {
     }
 }
 
-pub(crate) fn skipped_record(
+pub(crate) fn skipped_record_with_preview(
     report: &mut ImportReport,
     sink: Option<&IssueSink>,
     line: usize,
     reason: impl AsRef<str>,
+    preview: Option<SkippedRecordPreview>,
 ) {
     report.source_records += 1;
+    skipped_issue_with_preview(report, sink, line, reason, preview);
+}
+
+pub(crate) fn skipped_issue_with_preview(
+    report: &mut ImportReport,
+    sink: Option<&IssueSink>,
+    line: usize,
+    reason: impl AsRef<str>,
+    preview: Option<SkippedRecordPreview>,
+) {
     report.skipped_records += 1;
-    issue(report, sink, Some(line), ImportIssueAction::Skipped, reason);
+    record_issue(
+        report,
+        sink,
+        Some(line),
+        ImportIssueAction::Skipped,
+        reason,
+        preview,
+    );
 }
 
 /// Record once in both destinations, with the same bounded reason and order.
@@ -119,6 +176,17 @@ pub fn issue(
     action: ImportIssueAction,
     reason: impl AsRef<str>,
 ) {
+    record_issue(report, sink, source_record, action, reason, None);
+}
+
+fn record_issue(
+    report: &mut ImportReport,
+    sink: Option<&IssueSink>,
+    source_record: Option<usize>,
+    action: ImportIssueAction,
+    reason: impl AsRef<str>,
+    preview: Option<SkippedRecordPreview>,
+) {
     let entry = ImportIssue {
         source_record,
         action,
@@ -126,7 +194,10 @@ pub fn issue(
     };
     report.issue(entry.source_record, entry.action.clone(), &entry.reason);
     if let Some(sink) = sink {
-        sink.record(&entry);
+        sink.record(&JournalEntry {
+            issue: entry,
+            preview,
+        });
     }
 }
 

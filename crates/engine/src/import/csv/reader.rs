@@ -52,6 +52,7 @@ fn open_reader(
     limits: BatchLimits,
     options: &ImportOptions,
     job: &JobContext,
+    capture_previews: bool,
 ) -> Result<(csv::Reader<Box<dyn Read>>, PhysicalPositions), AppError> {
     let mut file =
         File::open(path).map_err(|e| AppError::Message(format!("Failed to open file: {e}")))?;
@@ -89,12 +90,10 @@ fn open_reader(
     }
     let input: Box<dyn Read> = Box::new(Cursor::new(prefix[..prefix_len].to_vec()).chain(input));
     let positions = PhysicalPositions::default();
-    let input: Box<dyn Read> = Box::new(quotes::QuoteCheckedReader::new(
-        input,
-        separator,
-        job.id(),
-        positions.clone(),
-    ));
+    let input: Box<dyn Read> = Box::new(
+        quotes::QuoteCheckedReader::new(input, separator, job.id(), positions.clone())
+            .with_previews(capture_previews),
+    );
     let reader = csv::ReaderBuilder::new()
         .delimiter(separator)
         .has_headers(options.has_headers)
@@ -117,7 +116,7 @@ pub(super) fn prepare(
     if !valid_delimiter(separator) {
         return Err(invalid_delimiter());
     }
-    let (mut reader, mut positions) = open_reader(path, separator, limits, options, job)?;
+    let (mut reader, mut positions) = open_reader(path, separator, limits, options, job, false)?;
     let first_kind = if options.has_headers {
         "CSV header"
     } else {
@@ -196,7 +195,7 @@ pub(super) fn prepare(
         while headers.len() < width {
             headers.push_field("");
         }
-        (reader, positions) = open_reader(path, separator, limits, options, job)?;
+        (reader, positions) = open_reader(path, separator, limits, options, job, sink.is_some())?;
         if options.has_headers {
             reader.headers().map_err(|e| {
                 AppError::Message(format!(

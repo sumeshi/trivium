@@ -19,6 +19,25 @@ pub async fn preview_import(
 }
 
 #[tauri::command]
+pub async fn preview_skipped_records(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: import_report::PreviewSkippedRecordsPayload,
+    request_id: Option<String>,
+) -> Result<import_report::SkippedRecordsPage, String> {
+    let store = state.projects.clone();
+    let project_id = payload.project_id;
+    run_job_with_request(
+        app,
+        JobKind::Load,
+        Some(project_id),
+        request_id,
+        move |job| import_report::preview_skipped_records(&store, payload, &job),
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn export_import_report(
     app: tauri::AppHandle,
     state: State<'_, AppState>,

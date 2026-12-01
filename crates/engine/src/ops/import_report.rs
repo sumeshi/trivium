@@ -1,7 +1,8 @@
-//! Export an import's complete diagnostics without loading them all into RAM.
+//! Read an import's saved diagnostics without loading them all into RAM.
 use std::{
-    io::{BufRead, BufReader, Write},
-    path::PathBuf,
+    fs::File,
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
 };
 
 use anyhow::Context;
@@ -13,14 +14,15 @@ use crate::{
     error::AppError,
     export::atomic::{validate_destination, write_atomically},
     import::{
-        diagnostics::ISSUES_FILE,
-        options::{ImportIssue, ImportReport},
+        diagnostics::{JournalEntry, SkippedRecordPreview, ISSUES_FILE},
+        options::{ImportIssue, ImportIssueAction, ImportReport},
     },
     jobs::JobContext,
     store::ProjectsStore,
 };
 
 const MAX_ISSUE_LINE_BYTES: usize = 16 * 1024;
+const SKIPPED_PAGE_SIZE: usize = 20;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +40,101 @@ pub struct ExportImportReportResult {
     pub issues_written: usize,
     /// Whether every recorded issue is present, independently of source recovery.
     pub complete: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewSkippedRecordsPayload {
+    pub project_id: Uuid,
+    pub cursor: Option<u64>,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedRecord {
+    pub source_record: Option<usize>,
+    pub reason: String,
+    pub preview: Option<SkippedRecordPreview>,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedRecordsPage {
+    pub records: Vec<SkippedRecord>,
+    #[ts(type = "number | null")]
+    pub next_cursor: Option<u64>,
+}
+
+pub fn preview_skipped_records(
+    store: &ProjectsStore,
+    payload: PreviewSkippedRecordsPayload,
+    job: &JobContext,
+) -> Result<SkippedRecordsPage, AppError> {
+    job.check_cancelled()?;
+    let meta = store
+        .try_find(&payload.project_id)?
+        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let report = meta
+        .import_report
+        .ok_or_else(|| AppError::Message("This case has no saved import report.".into()))?;
+    let offset = payload.cursor.unwrap_or_default();
+    let mut records = Vec::new();
+    let mut next_cursor = None;
+    if report.full_diagnostics != Some(true) {
+        // Earlier imports may contain only the issue sample saved in metadata.
+        for (index, issue) in report.issues.into_iter().filter(is_skipped).enumerate() {
+            if (index as u64) < offset {
+                continue;
+            }
+            if records.len() == SKIPPED_PAGE_SIZE {
+                next_cursor = Some(index as u64);
+                break;
+            }
+            records.push(skipped(issue, None));
+        }
+    } else if let Some(mut reader) = open_journal(&store.project_dir(&meta.id), report.issue_count)?
+    {
+        if offset > 0 {
+            reader
+                .seek(SeekFrom::Start(offset - 1))
+                .context("failed to seek within saved import diagnostics")?;
+            let mut boundary = [0];
+            if reader.read_exact(&mut boundary).is_err() || boundary[0] != b'\n' {
+                return Err(AppError::Message(
+                    "Invalid skipped record preview cursor.".into(),
+                ));
+            }
+        }
+        let mut position = offset;
+        let mut line = Vec::new();
+        while let Some(entry) = read_saved_issue(&mut reader, &mut line, job)? {
+            let start = position;
+            position += line.len() as u64;
+            if is_skipped(&entry.issue) {
+                if records.len() == SKIPPED_PAGE_SIZE {
+                    next_cursor = Some(start);
+                    break;
+                }
+                records.push(skipped(entry.issue, entry.preview));
+            }
+        }
+    }
+    Ok(SkippedRecordsPage {
+        records,
+        next_cursor,
+    })
+}
+
+fn is_skipped(issue: &ImportIssue) -> bool {
+    issue.action == ImportIssueAction::Skipped
+}
+
+fn skipped(issue: ImportIssue, preview: Option<SkippedRecordPreview>) -> SkippedRecord {
+    SkippedRecord {
+        source_record: issue.source_record,
+        reason: issue.reason,
+        preview,
+    }
 }
 
 pub fn export_import_report(
@@ -82,23 +179,10 @@ pub fn export_import_report_with_job(
                     "report": summary_report,
                 }),
             )?;
-            let path = store.project_dir(&meta.id).join(ISSUES_FILE);
-            let metadata = match std::fs::symlink_metadata(&path) {
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::NotFound && report.issue_count == 0 =>
-                {
-                    return Ok(0)
-                }
-                result => result.context("failed to inspect saved import diagnostics")?,
-            };
-            if !metadata.file_type().is_file() {
-                return Err(AppError::Message(
-                    "Saved import diagnostics are not a regular case file.".into(),
-                ));
+            match open_journal(&store.project_dir(&meta.id), report.issue_count)? {
+                Some(reader) => write_journal(reader, writer, report, job),
+                None => Ok(0),
             }
-            let file = crate::source_file::open_regular(&path)
-                .context("failed to open saved import diagnostics")?;
-            write_journal(BufReader::new(file), writer, report, job)
         },
     )?;
     Ok(ExportImportReportResult {
@@ -106,6 +190,48 @@ pub fn export_import_report_with_job(
         issues_written: written,
         complete: true,
     })
+}
+
+fn open_journal(directory: &Path, issue_count: usize) -> Result<Option<BufReader<File>>, AppError> {
+    let path = directory.join(ISSUES_FILE);
+    let metadata = match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && issue_count == 0 => {
+            return Ok(None);
+        }
+        result => result.context("failed to inspect saved import diagnostics")?,
+    };
+    if !metadata.file_type().is_file() {
+        return Err(AppError::Message(
+            "Saved import diagnostics are not a regular case file.".into(),
+        ));
+    }
+    let file = crate::source_file::open_regular(&path)
+        .context("failed to open saved import diagnostics")?;
+    Ok(Some(BufReader::new(file)))
+}
+
+fn read_saved_issue(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    job: &JobContext,
+) -> Result<Option<JournalEntry>, AppError> {
+    job.check_cancelled()?;
+    line.clear();
+    let length = reader
+        .take((MAX_ISSUE_LINE_BYTES + 1) as u64)
+        .read_until(b'\n', line)
+        .context("failed to read saved import diagnostics")?;
+    if length == 0 {
+        return Ok(None);
+    }
+    if length > MAX_ISSUE_LINE_BYTES || line.last() != Some(&b'\n') {
+        return Err(invalid_journal());
+    }
+    let entry: JournalEntry = serde_json::from_slice(line).map_err(|_| invalid_journal())?;
+    if entry.issue.reason.chars().count() > 320 {
+        return Err(invalid_journal());
+    }
+    Ok(Some(entry))
 }
 
 fn write_journal(
@@ -116,46 +242,16 @@ fn write_journal(
 ) -> Result<usize, AppError> {
     let mut line = Vec::new();
     let mut count = 0;
-    loop {
-        job.check_cancelled()?;
-        line.clear();
-        loop {
-            let bytes = reader
-                .fill_buf()
-                .context("failed to read saved import diagnostics")?;
-            if bytes.is_empty() {
-                break;
-            }
-            let take = bytes
-                .iter()
-                .position(|&byte| byte == b'\n')
-                .map_or(bytes.len(), |index| index + 1);
-            if line.len().saturating_add(take) > MAX_ISSUE_LINE_BYTES {
-                return Err(invalid_journal());
-            }
-            line.extend_from_slice(&bytes[..take]);
-            let ended = bytes[take - 1] == b'\n';
-            reader.consume(take);
-            if ended {
-                break;
-            }
-        }
-        if line.is_empty() {
-            break;
-        }
-        if line.last() != Some(&b'\n') || count >= report.issue_count {
-            return Err(invalid_journal());
-        }
-        let issue: ImportIssue = serde_json::from_slice(&line).map_err(|_| invalid_journal())?;
-        if issue.reason.chars().count() > 320
+    while let Some(entry) = read_saved_issue(&mut reader, &mut line, job)? {
+        if count >= report.issue_count
             || report
                 .issues
                 .get(count)
-                .is_some_and(|sample| sample != &issue)
+                .is_some_and(|sample| sample != &entry.issue)
         {
             return Err(invalid_journal());
         }
-        write_issue(writer, &issue)?;
+        write_issue(writer, &entry.issue)?;
         count += 1;
     }
     if count != report.issue_count {
@@ -181,7 +277,5 @@ fn write_line(writer: &mut impl Write, value: &impl Serialize) -> Result<(), App
 }
 
 fn invalid_journal() -> AppError {
-    AppError::Message(
-        "Saved import diagnostics are incomplete or invalid. No report was exported.".into(),
-    )
+    AppError::Message("Saved import diagnostics are incomplete or invalid.".into())
 }

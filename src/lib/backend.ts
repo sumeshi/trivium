@@ -61,6 +61,11 @@ export interface PreviewImportArgs extends RequestOwned {
   importOptions?: ImportOptions;
 }
 
+export interface PreviewSkippedRecordsArgs extends RequestOwned {
+  projectId: string;
+  cursor?: number;
+}
+
 export interface ExportImportReportArgs extends RequestOwned {
   projectId: string;
   destination: string;
@@ -294,6 +299,7 @@ export interface Backend extends ExtractBackend {
   listProjects(): Promise<ProjectSummary[]>;
   createProject(args: CreateProjectArgs): Promise<ProjectSummary>;
   previewImport(args: PreviewImportArgs): Promise<ImportPreview>;
+  previewSkippedRecords(args: PreviewSkippedRecordsArgs): Promise<Wire.SkippedRecordsPage>;
   exportImportReport(args: ExportImportReportArgs): Promise<ExportImportReportResult>;
   deleteProject(projectId: string): Promise<void>;
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse>;
@@ -411,6 +417,12 @@ class NativeBackend implements Backend {
       path: args.path, delimiter: args.delimiter ?? null,
       ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
     } }, args);
+  }
+
+  previewSkippedRecords(args: PreviewSkippedRecordsArgs): Promise<Wire.SkippedRecordsPage> {
+    return invokeOwned<Wire.SkippedRecordsPage>("preview_skipped_records", {
+      payload: { projectId: args.projectId, cursor: args.cursor },
+    }, args);
   }
 
   exportImportReport(args: ExportImportReportArgs): Promise<ExportImportReportResult> {

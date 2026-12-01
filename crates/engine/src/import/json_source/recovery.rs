@@ -13,27 +13,11 @@ use super::{starts_with_array, strip_utf8_bom};
 use crate::error::AppError;
 use crate::import::strict_json;
 use crate::import::{
-    diagnostics::{self, IssueSink},
+    diagnostics::{self, IssueSink, SkippedRecordPreview},
     options::{ImportIssueAction, ImportReport},
     record_limit::RecordBudget,
 };
 use crate::jobs::JobContext;
-
-fn skip(
-    report: &mut ImportReport,
-    sink: Option<&IssueSink>,
-    record: usize,
-    reason: impl AsRef<str>,
-) {
-    report.skipped_records += 1;
-    diagnostics::issue(
-        report,
-        sink,
-        Some(record),
-        ImportIssueAction::Skipped,
-        reason,
-    );
-}
 
 fn object(raw: &[u8], job: &JobContext) -> Result<Value, String> {
     let value = strict_json::from_reader(RecordBudget::new(job).reader(raw))
@@ -86,12 +70,22 @@ where
             };
             self.report.source_records += 1;
             let record = self.report.source_records;
-            let result = match object(raw.get().as_bytes(), self.job) {
+            let bytes = raw.get().as_bytes();
+            let result = match object(bytes, self.job) {
                 Ok(value) => (self.visit)(record, value).map(|()| {
                     self.report.imported_records += 1;
                 }),
                 Err(reason) => {
-                    skip(self.report, self.sink, record, reason);
+                    let preview = self
+                        .sink
+                        .map(|_| SkippedRecordPreview::from_bytes(bytes, false));
+                    diagnostics::skipped_issue_with_preview(
+                        self.report,
+                        self.sink,
+                        record,
+                        reason,
+                        preview,
+                    );
                     Ok(())
                 }
             }

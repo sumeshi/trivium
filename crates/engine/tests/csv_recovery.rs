@@ -425,6 +425,15 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
         store.try_find(&id).unwrap().unwrap().import_report.as_ref(),
         Some(&report)
     );
+    let journal_path = store.project_dir(&id).join(trivium_engine::import::diagnostics::ISSUES_FILE);
+    let journal = fs::read_to_string(journal_path).unwrap();
+    let skipped = journal
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|issue| issue["action"] == "skipped")
+        .unwrap();
+    assert_eq!(skipped["sourceRecord"], 3);
+    assert_eq!(skipped["preview"], serde_json::json!({"text": "�,invalid", "truncated": false}));
     let note = "Sender: <alice@example.test>\n<CommandLine>whoami</CommandLine>";
     update_flag(
         &store,

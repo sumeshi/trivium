@@ -61,6 +61,9 @@ export type ExportImportReportResult = { destination: string, issuesWritten: num
  * Whether every recorded issue is present, independently of source recovery.
  */
 complete: boolean, };
+export type SkippedRecordPreview = { text: string, truncated: boolean, };
+export type SkippedRecord = { sourceRecord: number | null, reason: string, preview: SkippedRecordPreview | null, };
+export type SkippedRecordsPage = { records: Array<SkippedRecord>, nextCursor: number | null, };
 export type ColumnMeta = {
 /**
  * Internal column id, such as `c000001`.

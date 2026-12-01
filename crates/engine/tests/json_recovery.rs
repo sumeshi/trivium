@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use polars::prelude::DataFrame;
 use tempfile::TempDir;
+use trivium_engine::import::diagnostics::ISSUES_FILE;
 use trivium_engine::import::jsonl::{BatchLimits, JsonImportSummary, JsonImporter, RecordFormat};
 use trivium_engine::import::options::{ImportIssueAction, ImportOptions, ImportReport};
 use trivium_engine::jobs::{
@@ -190,6 +191,35 @@ fn array_recovery_skips_complete_nonobjects_and_duplicate_keys_without_guessing(
     assert!(summary.report.issues[1]
         .reason
         .contains("Duplicate JSON key"));
+}
+
+#[test]
+fn skipped_json_array_elements_keep_source_text_and_unknown_tails_stay_separate() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("array.json");
+    let duplicate = r#"{ "a": 1, "\u0061": 2 }"#;
+    fs::write(&path, format!(r#"[{{"ok":1}},null,{duplicate},broken"#)).unwrap();
+    let store = ProjectsStore::new(dir.path().join("cases")).unwrap();
+    let project = create_project(&store, payload(&path, Some(recover()))).unwrap();
+    let journal =
+        fs::read_to_string(store.project_dir(&project.meta.id).join(ISSUES_FILE)).unwrap();
+    let issues: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(issues.len(), 3);
+    assert_eq!(issues[0]["sourceRecord"], 2);
+    assert_eq!(
+        issues[0]["preview"],
+        serde_json::json!({"text":"null", "truncated":false})
+    );
+    assert_eq!(issues[1]["sourceRecord"], 3);
+    assert_eq!(
+        issues[1]["preview"],
+        serde_json::json!({"text":duplicate, "truncated":false})
+    );
+    assert_eq!(issues[2]["action"], "unreadableTail");
+    assert!(issues[2].get("preview").is_none());
 }
 
 #[test]

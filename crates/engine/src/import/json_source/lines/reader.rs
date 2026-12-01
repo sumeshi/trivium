@@ -3,9 +3,11 @@
 //! boundary without allocating their remainder.
 use std::io::{BufRead, BufReader, Read};
 
-use crate::{error::AppError, jobs::JobContext};
+use crate::{error::AppError, import::diagnostics::MAX_SKIPPED_PREVIEW_BYTES, jobs::JobContext};
 
 const READ_BYTES: usize = 64 * 1024;
+// A complete character may take four source bytes before decoding.
+pub(super) const PREVIEW_SOURCE_BYTES: usize = MAX_SKIPPED_PREVIEW_BYTES * 4;
 
 pub(super) struct RawLine {
     pub bytes: Vec<u8>,
@@ -73,6 +75,7 @@ impl<R: Read> Lines<R> {
                 if !oversized {
                     if bytes.len().saturating_add(used) > self.limit {
                         oversized = true;
+                        retain_prefix(&mut bytes, &available[..used], self.limit);
                     } else {
                         bytes.extend_from_slice(&available[..used]);
                     }
@@ -87,6 +90,9 @@ impl<R: Read> Lines<R> {
                         if !oversized {
                             if bytes.len().saturating_add(self.width) > self.limit {
                                 oversized = true;
+                                // Never retain a partial UTF-16 or UTF-32 unit.
+                                let limit = self.limit / self.width * self.width;
+                                retain_prefix(&mut bytes, &unit[..self.width], limit);
                             } else {
                                 bytes.extend_from_slice(&unit[..self.width]);
                             }
@@ -117,6 +123,14 @@ impl<R: Read> Lines<R> {
     }
 }
 
+fn retain_prefix(bytes: &mut Vec<u8>, chunk: &[u8], limit: usize) {
+    let preview_limit = limit.min(PREVIEW_SOURCE_BYTES);
+    bytes.truncate(preview_limit);
+    let remaining = preview_limit - bytes.len();
+    bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+    bytes.shrink_to_fit();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,7 +144,7 @@ mod tests {
         let mut lines = Lines::new(data.as_slice(), 1, false, 16);
         let line = lines.next(&JobContext::none(), true).unwrap().unwrap();
         assert!(line.oversized);
-        assert!(line.bytes.len() <= 16);
+        assert_eq!(line.bytes, [b'a'; 16]);
         assert_eq!(
             lines
                 .next(&JobContext::none(), true)
