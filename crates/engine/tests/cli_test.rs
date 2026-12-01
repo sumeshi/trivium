@@ -424,6 +424,27 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
             "Invalid sort direction",
         ),
         (
+            "query",
+            json!({"projectId":id,"sortKey":"c000777"}),
+            "Unknown sort column: \"c000777\"",
+        ),
+        (
+            "locate",
+            json!({"projectId":id,"rowIndex":0,"sortKey":"c000777"}),
+            "Unknown sort column: \"c000777\"",
+        ),
+        (
+            "export",
+            json!({"projectId":id,"destination":destination,"allowOverwrite":true,"scope":"all",
+                "sortKey":"c000777"}),
+            "Unknown sort column: \"c000777\"",
+        ),
+        (
+            "bulk_preview",
+            json!({"projectId":id,"target":"filtered","flag":"safe","sortKey":"c000777"}),
+            "Unknown sort column: \"c000777\"",
+        ),
+        (
             "update_flag",
             json!({"projectId":id,"row_index":0,"flag":"critcal","memo":"wrong"}),
             "Invalid flag value",
@@ -479,6 +500,16 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
     assert_eq!(page["annotated_total"], 1);
     assert_eq!(page["rows"][0]["row_index"], 0);
     assert_eq!(page["rows"][0]["memo"], "saved");
+    let reversed = cli.call(
+        "query",
+        json!({"projectId":id,"sortKey":"C000001","sortDirection":"desc"}),
+    );
+    assert_eq!(reversed["rows"][0]["row_index"], 2);
+    let unsorted = cli.call(
+        "query",
+        json!({"projectId":id,"sortKey":" \t","sortDirection":"desc"}),
+    );
+    assert_eq!(unsorted["rows"][0]["row_index"], 0);
     cli.finish();
     fs::remove_dir_all(root).unwrap();
 }

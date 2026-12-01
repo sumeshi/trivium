@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { frozenColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from "./frozenColumns.ts";
+import { annotationColumnLayout, frozenColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from "./frozenColumns.ts";
+import { tableColumnLayout, visibleTableColumns } from "./columnWindow.ts";
 import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { createWorkspaceView } from "./workspaceView.ts";
@@ -45,6 +46,33 @@ test("the default freezes the first visible column while explicit unfreeze freez
   assert.equal(unfreeze.width, annotations); assert.equal(unfreeze.offsets.size, 0);
   const empty = frozenColumnLayout(columns, [], [], undefined, annotations);
   assert.equal(empty.offsets.size, 0);
+});
+
+test("a wide saved Note leaves evidence reachable as the table viewport narrows", () => {
+  const noteWidth = 600;
+  const ordinary = annotationColumnLayout(noteWidth, 1280, true);
+  assert.equal(ordinary.noteWidth, noteWidth);
+  const constrained = annotationColumnLayout(noteWidth, 800, true);
+  assert.equal(constrained.noteWidth, 470);
+  assert.equal(constrained.pinnedWidth, 720);
+  const narrow = annotationColumnLayout(noteWidth, 320, true);
+  assert.equal(narrow.pinNote, false);
+  assert.equal(narrow.pinControls, true);
+  assert.equal(narrow.pinnedWidth, 250);
+  assert.equal(narrow.dataStart, 850);
+  for (const [viewport, geometry] of [[800, constrained], [320, narrow]] as const) {
+    for (const boundary of ["", "source"]) {
+      const frozen = frozenColumnLayout(columns, columns, widths, boundary, geometry.pinnedWidth, geometry.dataStart);
+      const layout = tableColumnLayout(columns, widths, frozen.offsets, geometry.dataStart);
+      const target = columns.indexOf("host");
+      const left = horizontalScrollForColumn(target, columns, widths, frozen, geometry.pinnedWidth, 0, viewport);
+      const { edge } = frozenColumnViewport(frozen, columns.length, geometry.pinnedWidth, viewport, left, widths[target]);
+      const visible = visibleTableColumns(layout, left, viewport, edge, [], 0);
+      assert.ok(visible.some(column => column.id === "host"), JSON.stringify({ viewport, boundary, left, edge }));
+    }
+  }
+  assert.equal(annotationColumnLayout(noteWidth, 240, true).pinnedWidth, 0);
+  assert.equal(annotationColumnLayout(noteWidth, 1280, true).noteWidth, noteWidth);
 });
 
 test("keyboard focus reveals nonfrozen columns beside the whole prefix and preserves frozen focus", () => {

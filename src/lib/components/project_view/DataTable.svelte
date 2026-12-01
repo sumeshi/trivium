@@ -12,12 +12,11 @@
   import { visibleColumnWidth } from '../../columnAutoFit';
   import TableRow from './TableRow.svelte';
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
-  import { frozenColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../frozenColumns';
+  import { annotationColumnLayout, frozenColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../frozenColumns';
   import { errorMessage } from '../../errors';
   import {
     ROW_HEIGHT, PAGE_SIZE, SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH, MEMO_COL_WIDTH,
-    MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
-    STICKY_COLUMNS_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
+    MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
   } from './state';
   import type { CachedRow, VirtualRow } from './state';
   import type { CellKind, ColumnKind } from '../../types';
@@ -139,19 +138,20 @@
   };
 
   $: dataWidths = $visibleColumns.map((column) => resolveColumnWidth(column, columnWidths));
-  $: stickyWidth = STICKY_COLUMNS_WIDTH - MEMO_COL_WIDTH + noteColumnWidth;
-  $: frozenLayout = frozenColumnLayout($orderedColumns, $visibleColumns, dataWidths, $frozenThrough, stickyWidth);
+  $: annotationLayout = annotationColumnLayout(noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
+  $: stickyWidth = annotationLayout.pinnedWidth;
+  $: frozenLayout = frozenColumnLayout($orderedColumns, $visibleColumns, dataWidths, $frozenThrough, stickyWidth, annotationLayout.dataStart);
   $: focusedScrollingWidth = focusedColumnId && !frozenLayout.offsets.has(focusedColumnId)
     ? dataWidths[$visibleColumns.indexOf(focusedColumnId)] : undefined;
   $: frozenViewport = frozenColumnViewport(frozenLayout, $visibleColumns.length, stickyWidth,
     $tableWidth, $scrollLeft, focusedScrollingWidth);
-  $: columnLayout = tableColumnLayout($visibleColumns, dataWidths, frozenLayout.offsets, stickyWidth);
+  $: columnLayout = tableColumnLayout($visibleColumns, dataWidths, frozenLayout.offsets, annotationLayout.dataStart);
   $: {
     const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport.edge, renderedColumns, 2, draggedColumnId ?? focusedColumnId);
     if (next !== renderedColumns) renderedColumns = next;
   }
   $: totalDataWidth = dataWidths.reduce((sum, width) => sum + width, 0);
-  $: totalTableWidth = stickyWidth + totalDataWidth;
+  $: totalTableWidth = annotationLayout.dataStart + totalDataWidth;
   $: effectiveTableWidth = Math.max(totalTableWidth, $tableWidth);
   $: horizontalMaximum = Math.max(0, effectiveTableWidth - $tableWidth);
   // Until rAF publishes the body's latest offset, the store is intentionally
@@ -164,7 +164,7 @@
     `${SELECT_COL_WIDTH}px`,
     `${INDEX_COL_WIDTH}px`,
     `${FLAG_COL_WIDTH}px`,
-    `${noteColumnWidth}px`,
+    `${annotationLayout.noteWidth}px`,
     ...dataWidths.map((width) => `${width}px`)
   ].join(' ');
 
@@ -333,7 +333,7 @@
       : [...header.querySelectorAll<HTMLElement>('.column-heading')].find(element => element.dataset.columnId === columnId);
     if (!heading) return;
     const width = visibleColumnWidth(body, heading, columnId,
-      columnId === null ? MIN_MEMO_WIDTH : MIN_DATA_WIDTH, columnId === null ? MAX_MEMO_WIDTH : MAX_DATA_WIDTH);
+      columnId === null ? MIN_MEMO_WIDTH : MIN_DATA_WIDTH, columnId === null ? annotationLayout.maxNoteWidth : MAX_DATA_WIDTH);
     if (columnId === null) dispatch('noteWidth', { width });
     else dispatch('columnWidth', { columnId, width });
   };
@@ -725,7 +725,7 @@
       {/if}
       {#if frozenViewport.overflow}
         <span class="meta-dot">·</span>
-        <span class="frozen-overflow-hint" title="The frozen data columns are wider than the available space. Scroll horizontally or focus a column to reveal them; annotation columns stay fixed.">Wide frozen columns · scroll horizontally</span>
+        <span class="frozen-overflow-hint" title="Scroll horizontally or focus a column to reveal it.">Wide frozen columns · scroll horizontally</span>
       {/if}
       {#if $selectedCount > 0}
         <span class="meta-dot">·</span>
@@ -764,7 +764,7 @@
           use:protectRecycledActivation={headerActivationIdentity}
           style={`grid-template-columns: ${gridTemplate}; width: ${effectiveTableWidth}px;`}
         >
-          <div class="header-cell sticky sticky-select">
+          <div class="header-cell sticky-select" class:sticky={annotationLayout.pinControls}>
             <input
               type="checkbox"
               bind:this={selectAllEl}
@@ -775,11 +775,12 @@
               title="Select or clear the rows currently on screen"
             />
           </div>
-          <div class="header-cell sticky sticky-index">#</div>
-          <div class="header-cell sticky sticky-flag">Flag</div>
-          <div class="header-cell sticky sticky-memo note-heading" class:frozenDataEdge={frozenLayout.offsets.size === 0}>
+          <div class="header-cell sticky-index" class:sticky={annotationLayout.pinControls}>#</div>
+          <div class="header-cell sticky-flag" class:sticky={annotationLayout.pinControls}>Flag</div>
+          <div class="header-cell sticky-memo note-heading" class:sticky={annotationLayout.pinNote}
+            class:frozenDataEdge={frozenLayout.offsets.size === 0}>
             <span class="note-label">Note</span>
-            <ColumnResizeHandle label="Note" width={noteColumnWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={MAX_MEMO_WIDTH}
+            <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
               tabIndex={0} on:resize={(event) => dispatch('noteWidth', event.detail)}
               on:fit={() => fitColumn(null)}
               on:keydown={(event) => { if (isTabKey(event) && !event.shiftKey) columnTab(event, -1); }} />
@@ -863,6 +864,7 @@
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
                 {largePage} showLargeNotice={item.position === startIndex}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}
+                pinControls={annotationLayout.pinControls} pinNote={annotationLayout.pinNote}
                 frozenOffsets={frozenLayout.offsets} frozenPan={frozenViewport.pan} lastFrozen={frozenLayout.lastColumn}
                 {focusColumn} {openCellMenu} {columnTab}
               />

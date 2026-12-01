@@ -5,15 +5,31 @@ use crate::{error::AppError, models::ColumnMeta};
 use super::QuerySpec;
 
 impl QuerySpec {
-    /// The editor/API continue to store the user's original query. Only this
-    /// request's search is normalized; condition and sort IDs stay untouched.
+    /// Normalize search labels and validate any requested sort column before
+    /// the operation can use a cached result.
     pub fn resolve_search_labels(&mut self, columns: &[ColumnMeta]) -> Result<(), AppError> {
         self.validate_filter()?;
+        if let Some(key) = self
+            .sort_key
+            .as_deref()
+            .filter(|key| !key.trim().is_empty())
+        {
+            if !columns
+                .iter()
+                .any(|column| column.id.eq_ignore_ascii_case(key))
+            {
+                return Err(unknown_sort_column(key));
+            }
+        }
         if let Some(search) = self.search.as_deref().filter(|search| search.contains(':')) {
             self.search = Some(rewrite_scopes(search, columns)?);
         }
         Ok(())
     }
+}
+
+pub(super) fn unknown_sort_column(key: &str) -> AppError {
+    AppError::Message(format!("Unknown sort column: {key:?}."))
 }
 
 pub(crate) fn resolve_search_column<'a>(

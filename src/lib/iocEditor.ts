@@ -53,7 +53,7 @@ export function createIocEditor(options: EditorOptions) {
       const columns = options.project()?.columns ?? [];
       return entries.flatMap((entry, index) => {
         const prepared = prepareIocEntry(entry, index + 1);
-        if (!prepared && requireDraft && entry.id === draftId) {
+        if (!prepared && (requireDraft || entry.id !== draftId)) {
           throw new Error(`IOC rule ${index + 1}: Enter a query first.`);
         }
         if (!prepared) return [];

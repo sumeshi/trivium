@@ -14,11 +14,11 @@ function deferred<T>() {
 }
 const stored: IocEntry = { flag: 'critical', tag: 'review', query: 'message:beacon' };
 const definitions = (entries: IocEntry[]) => entries.map(({ id: _, ...entry }) => entry);
-function fixture(overrides: Partial<Backend> = {}) {
+function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored]) {
   const calls: Array<{ name: string; args: unknown }> = [];
   const saved: Array<{ projectId: string; entries: IocEntry[] }> = [];
   let changed = 0;
-  let project = { project: { meta: { id: 'case-a' } }, columns: ['c000001', 'c1'], iocs: [structuredClone(stored)] } as LoadProjectResponse;
+  let project = { project: { meta: { id: 'case-a' } }, columns: ['c000001', 'c1'], iocs: structuredClone(entries) } as LoadProjectResponse;
   const api = {
     saveIocs: async args => { calls.push({ name: 'save', args: structuredClone(args) }); },
     importIocs: async args => { calls.push({ name: 'import', args }); return [{ ...stored, tag: 'imported', pendingApply: true }]; },
@@ -31,7 +31,7 @@ function fixture(overrides: Partial<Backend> = {}) {
     annotationsChanged: () => { changed += 1; },
     saved: (projectId, entries) => { saved.push({ projectId, entries }); if (project.project.meta.id === projectId) project.iocs = entries; },
   });
-  editor.initialize('case-a', [stored]);
+  editor.initialize('case-a', entries);
   return { editor, api, calls, saved, get changed() { return changed; }, get project() { return project; },
     switchCase() {
       project = { ...project, project: { meta: { id: 'case-b' } } } as LoadProjectResponse;
@@ -77,6 +77,31 @@ test('Save normalizes existing definitions without reapplying them', async () =>
   assert.equal(get(f.editor.state).notice, 'Rules saved.');
   f.editor.update(get(f.editor.state).entries[0].id!, 'tag', 'new draft');
   assert.deepEqual(f.saved[0].entries, entries, 'subsequent drafts cannot mutate the saved snapshot');
+  f.editor.dispose();
+});
+
+test('blanking a saved untagged rule cannot delete it during Save or omit it from Export', async () => {
+  const untagged = { ...stored, tag: '' };
+  const f = fixture({}, [untagged]);
+  f.editor.update(get(f.editor.state).entries[0].id!, 'query', '');
+  assert.equal(await f.editor.save(), false);
+  assert.equal(await f.editor.exportFile('/rules.csv'), false);
+  assert.match(get(f.editor.state).error, /IOC rule 1: Enter a query first/);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.project.iocs, [untagged]);
+  f.editor.discard();
+  assert.deepEqual(definitions(get(f.editor.state).entries), [untagged]);
+  f.editor.dispose();
+});
+
+test('a blank new draft does not prevent exporting the saved rules', async () => {
+  const f = fixture();
+  f.editor.add();
+  assert.equal(await f.editor.exportFile('/rules.csv'), true);
+  assert.deepEqual(f.calls, [{ name: 'export', args: {
+    projectId: 'case-a', destination: '/rules.csv', entries: [stored], allowOverwrite: true,
+  } }]);
+  assert.equal(f.editor.hasUnsavedChanges(), true);
   f.editor.dispose();
 });
 

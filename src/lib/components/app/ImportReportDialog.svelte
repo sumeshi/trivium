@@ -23,9 +23,10 @@
   let showSkipped = false;
   let previewPage: SkippedRecordsPage | null = null;
   let previewPageIndex = 0;
-  let cursors: (number | undefined)[] = [undefined];
+  let cursors: { cursor?: number; skippedBefore: number }[] = [{ skippedBefore: 0 }];
   let previewLoading = false;
   let previewError = '';
+  let previewMismatch = '';
   let exporting = false;
   let error = '';
   let notice = '';
@@ -61,17 +62,28 @@
     if (!backend || !projectId || previewLoading) return;
     const service = backend, owner = projectId;
     const isCurrent = () => !destroyed && projectId === owner && backend === service;
+    const { cursor, skippedBefore } = cursors[pageIndex];
     previewLoading = true;
     previewError = '';
-    const cursor = cursors[pageIndex];
     try {
       const next = await reads.run('skipped-preview', service,
         requestId => service.previewSkippedRecords({ projectId: owner, cursor, requestId }));
       if (!isCurrent()) return;
       previewPage = next;
       previewPageIndex = pageIndex;
+      const skippedThroughPage = skippedBefore + next.records.length;
       cursors = cursors.slice(0, pageIndex + 1);
-      if (next.nextCursor !== null) cursors.push(next.nextCursor);
+      const { nextCursor } = next;
+      const hasNext = nextCursor !== null;
+      if (hasNext) cursors.push({ cursor: nextCursor, skippedBefore: skippedThroughPage });
+      previewMismatch = '';
+      if (report.fullDiagnostics === true) {
+        if (!hasNext && skippedThroughPage < report.skippedRecords) {
+          previewMismatch = `Only ${skippedThroughPage.toLocaleString()} of ${report.skippedRecords.toLocaleString()} skipped records are available.`;
+        } else if (skippedThroughPage > report.skippedRecords || (hasNext && skippedThroughPage === report.skippedRecords)) {
+          previewMismatch = 'The skipped record count differs from the import report.';
+        }
+      }
       if (showSkipped && reportBody) reportBody.scrollTop = 0;
     } catch (failure) {
       if (isCurrent()) previewError = errorMessage(failure, 'Failed to preview skipped records.');
@@ -89,7 +101,7 @@
     void loadSkipped(pageIndex);
   };
   const exportReport = async () => {
-    if (!backend || !projectId || exporting) return;
+    if (!backend || !projectId || exporting || report.fullDiagnostics !== true) return;
     const service = backend, owner = projectId;
     const isCurrent = () => !destroyed && projectId === owner && backend === service;
     const stem = (fileName.split(/[/\\]/).at(-1) ?? 'data').replace(/\.[^.]*$/, '') || 'data';
@@ -102,8 +114,8 @@
         });
         if (!destination || !isCurrent()) return;
         // Native Save confirms replacing an existing destination.
-        const result = await service.exportImportReport({ projectId: owner, destination, allowOverwrite: true });
-        if (isCurrent()) notice = result.complete ? 'Report exported.' : 'Report exported with retained issue details.';
+        await service.exportImportReport({ projectId: owner, destination, allowOverwrite: true });
+        if (isCurrent()) notice = 'Report exported.';
       });
     } catch (failure) {
       if (isCurrent()) error = errorMessage(failure, 'Failed to export import report.');
@@ -136,6 +148,7 @@
         {/if}
         {#if previewLoading}<p class="report-hint" role="status">Loading skipped records…</p>{/if}
         {#if previewError}<p class="report-error" role="alert">{previewError}</p>{/if}
+        {#if previewMismatch}<p class="report-warning" role="status">{previewMismatch}</p>{/if}
         {#if previewPage?.records.length}
           <ul class="skipped-records">
             {#each previewPage.records as record}
@@ -153,7 +166,7 @@
               </li>
             {/each}
           </ul>
-        {:else if !previewLoading && !previewError}
+        {:else if !previewLoading && !previewError && !previewMismatch}
           <p class="report-hint">No skipped record details are available.</p>
         {/if}
       {:else}
@@ -209,7 +222,8 @@
             <button type="button" aria-controls="import-report-body"
               on:click={togglePreview}>{showSkipped ? 'Report details' : 'Preview skipped'}</button>
           {/if}
-          <button type="button" disabled={exporting}
+          <button type="button" disabled={exporting || report.fullDiagnostics !== true}
+            title={report.fullDiagnostics === true ? undefined : 'This import has no complete diagnostic journal to export.'}
             on:click={exportReport}>{exporting ? 'Exporting…' : 'Export JSONL'}</button>
         </div>
       </footer>

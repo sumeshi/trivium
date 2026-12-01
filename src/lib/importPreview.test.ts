@@ -105,10 +105,10 @@ test('report export uses native overwrite approval, reports failures, and never 
 globalThis.HTMLElement=class {};
 globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
-let chosen='/output/report.jsonl';
-mockIPC((command)=>{assert.equal(command,'plugin:dialog|save');return chosen;});
+let chosen='/output/report.jsonl',pickers=0;
+mockIPC((command)=>{assert.equal(command,'plugin:dialog|save');pickers++;return chosen;});
 const Report=await compileHeadless('../app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:true,sourceRecords:3,importedRecords:2,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
+const report={encoding:'utf-8',bom:false,hasHeaders:true,sourceRecords:3,importedRecords:2,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
 const saved=structuredClone(report),calls=[];let failure=false;
 const backend={exportImportReport:async args=>{calls.push(args);if(failure)throw new Error('Disk unavailable');return {destination:args.destination,issuesWritten:1,complete:true};}};
 const dialog=await mountHeadless(Report,{report,fileName:'source.csv',format:'csv',projectId:'owner',backend});
@@ -128,13 +128,16 @@ assert.deepEqual(calls,[{projectId:'owner',destination:'/output/report.jsonl',al
 assert.equal(dialog.$capture_state().notice,'Report exported.');
 failure=true;await dialog.$capture_state().exportReport();assert.match(dialog.$capture_state().error,/Disk unavailable/);
 chosen=null;await dialog.$capture_state().exportReport();assert.equal(calls.length,2);
+assert.equal(pickers,3);
+dialog.$set({report:{...report,fullDiagnostics:false}});await tick();
+await dialog.$capture_state().exportReport();assert.equal(pickers,3,'an incomplete report cannot open the save picker');
 assert.deepEqual(report,saved);dialog.$destroy();clearMocks();
 `));
 
 test('skipped record details are loaded on demand and the backdrop dismisses either view', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 const Report=await compileHeadless('../app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:3,importedRecords:1,skippedRecords:2,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:2,issues:[]};
+const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:3,importedRecords:1,skippedRecords:2,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:2,issues:[],fullDiagnostics:true};
 const calls=[],cancelled=[];
 let hold=false,finish;
 const backend={cancelRequest:async id=>{cancelled.push(id);},previewSkippedRecords:async args=>{
@@ -155,6 +158,7 @@ await dialog.$capture_state().togglePreview();
 assert.equal(dialog.$capture_state().previewPage.records[0].preview.text,'<example>');
 await dialog.$capture_state().loadSkipped(1);
 assert.equal(dialog.$capture_state().previewPage.records[0].preview,null);
+assert.equal(dialog.$capture_state().previewMismatch,'');
 await dialog.$capture_state().loadSkipped(0);
 assert.deepEqual(calls.map(({projectId,cursor})=>({projectId,cursor})),
   [{projectId:'owner',cursor:undefined},{projectId:'owner',cursor:42},{projectId:'owner',cursor:undefined}]);
@@ -171,12 +175,34 @@ assert.deepEqual(cancelled,[calls.at(-1).requestId]);
 finish({records:[],nextCursor:null});await pending;
 `));
 
+test('an incomplete saved preview retains readable records and reports the cumulative shortfall', () => runSvelteTest(String.raw`
+globalThis.HTMLElement=class {};
+const Report=await compileHeadless('../app/ImportReportDialog');
+const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:4,importedRecords:1,skippedRecords:3,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:3,issues:[],fullDiagnostics:true};
+const record=sourceRecord=>({sourceRecord,reason:'Malformed',preview:{text:'retained '+sourceRecord,truncated:false}});
+let onePage=true;
+const backend={previewSkippedRecords:async ({cursor})=>cursor===42
+  ? {records:[record(3)],nextCursor:null}
+  : {records:[record(2)],nextCursor:onePage?null:42}};
+const dialog=await mountHeadless(Report,{report,fileName:'source.jsonl',format:'jsonl',projectId:'owner',backend});
+await dialog.$capture_state().togglePreview();
+assert.match(dialog.$capture_state().previewMismatch,/Only 1 of 3 skipped records/);
+assert.equal(dialog.$capture_state().previewPage.records[0].preview.text,'retained 2');
+onePage=false;
+await dialog.$capture_state().loadSkipped(0);
+assert.equal(dialog.$capture_state().previewMismatch,'');
+await dialog.$capture_state().loadSkipped(1);
+assert.match(dialog.$capture_state().previewMismatch,/Only 2 of 3 skipped records/);
+assert.equal(dialog.$capture_state().previewPage.records[0].preview.text,'retained 3');
+dialog.$destroy();
+`));
+
 test('a report picker returning after the report closes cannot export a different case', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 let finish;mockIPC(command=>{assert.equal(command,'plugin:dialog|save');return new Promise(resolve=>{finish=resolve;});});
 const Report=await compileHeadless('../app/ImportReportDialog');
-const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:0,importedRecords:0,skippedRecords:0,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:0,issues:[]};
+const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:0,importedRecords:0,skippedRecords:0,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:0,issues:[],fullDiagnostics:true};
 let writes=0;
 const backend={exportImportReport:async()=>{writes++;throw new Error('No write should be accepted');}};
 const dialog=await mountHeadless(Report,{report,fileName:'source.jsonl',format:'jsonl',projectId:'owner',backend});

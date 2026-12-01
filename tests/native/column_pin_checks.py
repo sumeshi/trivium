@@ -164,6 +164,40 @@ def _oversized_prefix(web, data, evidence: Path, checks: dict) -> None:
     web.screenshot(evidence / "columns-oversized-frozen-prefix.png")
 
 
+def _narrow_note(web, project_id: str) -> dict:
+    original = web.request("GET", web.route("window/rect"))
+    measurements = {}
+
+    def note():
+        return web.script("""const e=document.querySelector('.note-heading');
+          return {width:e.getBoundingClientRect().width,pinned:getComputedStyle(e).position==='sticky'};
+        """)
+
+    try:
+        _horizontal_to(web, 0)
+        web.script("document.querySelector('.note-heading [role=slider]').focus();")
+        _key(web, "\ue010")  # End sets the largest user-selected Note width.
+        _saved(web, project_id, lambda state: state.get("noteColumnWidth") == 600, "wide Note preference saved")
+        for width, pinned in ((800, True), (320, False)):
+            web.request("POST", web.route("window/rect"), {"width": width, "height": original["height"]})
+            _settle(web)
+            measurement = wait_for(note, lambda item: item["pinned"] == pinned and (not pinned or item["width"] < 600),
+                                   "Note adjusts its pinning to leave evidence reachable")
+            web.script("document.querySelector('.table-horizontal-scroll').focus();")
+            _key(web, "\ue010")
+            geometry = _geometry(web)
+            assert geometry["scroll"] > 0, geometry
+            assert any(item["visible"] and item["topmost"] for item in geometry["headers"]), geometry
+            assert any(item["visible"] and item["topmost"] for item in geometry["cells"]), geometry
+            assert len(geometry["annotationHeaders"]) == (4 if pinned else 3), geometry
+            measurements[width] = measurement
+    finally:
+        web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
+        _settle(web)
+    wait_for(note, lambda item: item["pinned"] and item["width"] == 600, "widening restores the saved Note width")
+    return measurements
+
+
 def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -> None:
     web.close_drawer()
     web.results(data["total"])
@@ -258,6 +292,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         assert web.visible_column_count() == 27
         checks["query_unchanged_by_visibility_and_freeze"] = True
         _oversized_prefix(web, data, evidence, checks)
+        checks["narrow_note_keeps_data_reachable"] = _narrow_note(web, data["id"])
         report["column_pinning"] = checks
     finally:
         # Closing clears the tab snapshot; restore only synthetic fixture settings

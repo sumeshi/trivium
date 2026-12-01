@@ -1,23 +1,42 @@
+import { MAX_MEMO_WIDTH, MEMO_COL_WIDTH, MIN_DATA_WIDTH, MIN_MEMO_WIDTH, STICKY_COLUMNS_WIDTH } from "./components/project_view/state.ts";
+
 /** Missing freezes the first visible column; empty means no frozen data. */
 export type FrozenThrough = string | undefined;
+
+/** Leave at least one minimum-width data column beside the pinned Note where it fits. */
+export function annotationColumnLayout(noteWidth: number, viewport: number, hasData: boolean) {
+  const controlWidth = STICKY_COLUMNS_WIDTH - MEMO_COL_WIDTH;
+  const roomForNote = viewport - controlWidth - (hasData ? MIN_DATA_WIDTH : 0);
+  const measured = viewport > 0;
+  const pinControls = !measured || viewport > controlWidth;
+  const pinNote = !measured || roomForNote >= MIN_MEMO_WIDTH;
+  const maxNoteWidth = measured && pinNote ? Math.min(MAX_MEMO_WIDTH, Math.floor(roomForNote)) : MAX_MEMO_WIDTH;
+  const visibleNoteWidth = Math.min(noteWidth, maxNoteWidth);
+  return {
+    pinControls, pinNote, maxNoteWidth, noteWidth: visibleNoteWidth,
+    pinnedWidth: (pinControls ? controlWidth : 0) + (pinNote ? visibleNoteWidth : 0),
+    dataStart: controlWidth + visibleNoteWidth,
+  };
+}
 
 export interface FrozenColumnLayout {
   offsets: Map<string, number>;
   boundary: string | null;
   lastColumn: string | null;
   width: number;
+  dataStart: number;
 }
 
 /** Freeze the configured display-order prefix; hidden columns contribute no physical width. */
 export function frozenColumnLayout(
   columns: readonly string[], visible: readonly string[], widths: readonly number[],
-  frozenThrough: FrozenThrough, annotationWidth: number,
+  frozenThrough: FrozenThrough, annotationWidth: number, dataStart = annotationWidth,
 ): FrozenColumnLayout {
   const boundary = frozenThrough === undefined ? visible[0] ?? null : frozenThrough || null;
   const sourceIndexes = new Map(columns.map((column, index) => [column, index]));
   const boundaryIndex = boundary === null ? -1 : sourceIndexes.get(boundary) ?? -1;
   const offsets = new Map<string, number>();
-  let width = annotationWidth;
+  let width = dataStart;
   let lastColumn: string | null = null;
   for (let index = 0; index < visible.length; index += 1) {
     const sourceIndex = sourceIndexes.get(visible[index]) ?? -1;
@@ -26,7 +45,7 @@ export function frozenColumnLayout(
     width += Number.isFinite(widths[index]) ? Math.max(0, widths[index]) : 0;
     lastColumn = visible[index];
   }
-  return { offsets, boundary, lastColumn, width };
+  return { offsets, boundary, lastColumn, width: lastColumn === null ? annotationWidth : width, dataStart };
 }
 
 export interface FrozenViewport {
@@ -64,7 +83,7 @@ export function horizontalScrollForColumn(
   const isFrozen = frozen.offsets.has(visible[index]);
   const geometry = frozenColumnViewport(frozen, visible.length, annotationWidth, viewport, current,
     isFrozen ? undefined : widths[index]);
-  const left = annotationWidth + widths.slice(0, index).reduce((sum, width) => sum + width, 0);
+  const left = frozen.dataStart + widths.slice(0, index).reduce((sum, width) => sum + width, 0);
   const right = left + widths[index];
   if (isFrozen) {
     if (!geometry.overflow) return current;

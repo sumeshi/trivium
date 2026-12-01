@@ -1,9 +1,9 @@
 use std::{collections::HashMap, sync::Arc};
 
-use polars::prelude::{DataFrame, DataType, Series};
 use uuid::Uuid;
 
 use super::{
+    labels::unknown_sort_column,
     page::{flag_population, is_unrestricted_flag_filter},
     page_read::is_unconditional_page,
     result_cache::{self, CachedResult},
@@ -18,7 +18,7 @@ use crate::{
     models::FlagEntry,
     project_io::{
         is_internal_column, read_project_columns_with_job, read_project_schema_and_row_count,
-        record_column_read_projection, INTERNAL_ROW_ID,
+        record_column_read_projection,
     },
     storage::load_flag_snapshot,
     store::ProjectsStore,
@@ -132,11 +132,27 @@ pub(super) fn resolve_project_target_with_metadata(
                 annotated_filtered: 0,
                 annotated_total,
             }
-        } else if spec
+        } else if let Some(sort_key) = spec
             .sort_key
             .as_deref()
-            .is_none_or(|key| key.trim().is_empty())
+            .filter(|key| !key.trim().is_empty())
         {
+            // Sorting retains the materialized path until sorted keys can be
+            // bounded too. Validate the physical schema as well as metadata.
+            let key = columns
+                .iter()
+                .find(|column| column.eq_ignore_ascii_case(sort_key))
+                .ok_or_else(|| unknown_sort_column(sort_key))?;
+            if !projection.contains(key) {
+                projection.push(key.clone());
+            }
+            let frame =
+                read_project_columns_with_job(&path, &projection, job).map_err(AppError::from)?;
+            // User-sorted cached IDs are not in source order. Mark source
+            // positions, then retain the existing exact/stable sort path.
+            let eligible = candidates.map(|rows| candidate_mask(rows, 0, total_rows));
+            resolve_target_prepared(&frame, spec, &flags, &prepared, eligible.as_deref(), job)?
+        } else {
             record_column_read_projection(&projection);
             resolve_source_order(
                 &path,
@@ -148,33 +164,6 @@ pub(super) fn resolve_project_target_with_metadata(
                 candidates.map(Vec::as_slice),
                 job,
             )?
-        } else {
-            // Sorting retains the current materialized path. Only source-order
-            // queries switch to streaming until sorted keys can be bounded too.
-            if let Some(key) = spec.sort_key.as_deref().and_then(|key| {
-                columns
-                    .iter()
-                    .find(|column| column.eq_ignore_ascii_case(key))
-            }) {
-                if !projection.contains(key) {
-                    projection.push(key.clone());
-                }
-            }
-            let frame = if projection.is_empty() {
-                DataFrame::new_infer_height(vec![Series::full_null(
-                    INTERNAL_ROW_ID.into(),
-                    total_rows,
-                    &DataType::Null,
-                )
-                .into()])
-                .map_err(|error| AppError::from(anyhow::Error::from(error)))?
-            } else {
-                read_project_columns_with_job(&path, &projection, job).map_err(AppError::from)?
-            };
-            // User-sorted cached IDs are not in source order. Mark source
-            // positions, then retain the existing exact/stable sort path.
-            let eligible = candidates.map(|rows| candidate_mask(rows, 0, total_rows));
-            resolve_target_prepared(&frame, spec, &flags, &prepared, eligible.as_deref(), job)?
         };
         job.check_cancelled()?;
         if store

@@ -63,6 +63,26 @@ def _check_skipped_preview(web, evidence: str) -> None:
     _dismiss_report_from_outside(web)
 
 
+def _check_incomplete_skipped_preview(web, root: Path, project: dict) -> None:
+    journal, = root.glob(f"**/projects/{project['id']}/import-issues.jsonl")
+    saved = journal.read_bytes()
+    try:
+        journal.write_bytes(b"".join(saved.splitlines(keepends=True)[:22]))
+        _open_report(web)
+        web.named("Preview skipped", ".import-report-dialog")
+        wait_for(lambda: web.script("return document.querySelectorAll('.skipped-records pre').length;"),
+                 lambda count: count == 20, "first page of retained skipped records")
+        assert not web.script("return !!document.querySelector('.import-report-dialog .report-warning');")
+        web.named("Next", ".import-report-dialog")
+        wait_for(lambda: web.script("return document.querySelector('.import-report-dialog .report-warning')?.textContent;"),
+                 lambda warning: warning == "Only 22 of 35 skipped records are available.",
+                 "terminal skipped-record preview reports missing journal entries")
+        assert web.script("return document.querySelectorAll('.skipped-records pre').length;") == 2
+        _close_report(web)
+    finally:
+        journal.write_bytes(saved)
+
+
 def _save_picker(web) -> None:
     web.script("""
       const previous=window.fetch;
@@ -169,6 +189,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         assert reopened["project"]["meta"]["import_report"] == diagnostics
         _open_report(web)
         _check_skipped_preview(web, rejected)
+        _check_incomplete_skipped_preview(web, root, recovered)
         assert _values(web, recovered) == [["first"], ["last"]], "Skipped preview data does not enter the investigation table"
 
         _pick(web, unicode_lines, csv=False)
@@ -187,7 +208,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
             "actual_import_settings_persist": True, "all_35_diagnostics_exported": True,
             "ui_examples_remain_bounded_at_30": True, "settings_and_report_survive_reopen": True,
             "skipped_preview_after_reopening": True, "skipped_text_displays_as_plain_text": True,
-            "outside_click_dismisses_report_and_preview": True,
+            "outside_click_dismisses_report_and_preview": True, "incomplete_skipped_preview_keeps_readable_text": True,
             "utf16_bad_middle_line_recovers_valid_records": True, "original_bytes_and_hashes_preserved": True}
     finally:
         if web.script("return !!document.querySelector('.import-report-dialog');"):

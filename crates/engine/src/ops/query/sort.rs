@@ -8,6 +8,8 @@ use crate::jobs::JobContext;
 use crate::number::ExactNumber;
 use crate::value_utils::anyvalue_text;
 
+use super::labels::unknown_sort_column;
+
 const SORT_RUN_ROWS: usize = 262_144;
 
 enum SortKey<'a> {
@@ -122,7 +124,7 @@ pub fn sort_row_indices(
     job: &JobContext,
 ) -> Result<Vec<usize>, AppError> {
     job.check_cancelled()?;
-    let Some(sort_key) = sort_key else {
+    let Some(sort_key) = sort_key.filter(|key| !key.trim().is_empty()) else {
         return Ok(indices);
     };
     // Projection already resolves internal IDs case-insensitively. Resolve
@@ -133,7 +135,7 @@ pub fn sort_row_indices(
             .iter()
             .find(|series| series.name().eq_ignore_ascii_case(sort_key))
     }) else {
-        return Ok(indices);
+        return Err(unknown_sort_column(sort_key));
     };
     let series = series.as_materialized_series();
     // Query targets already arrive in source order. Normalize only an unusual
@@ -422,7 +424,7 @@ mod tests {
             .unwrap(),
             [0, 1, 3]
         );
-        for key in [None, Some("unknown")] {
+        for key in [None, Some(" \t")] {
             assert_eq!(
                 sort_row_indices(&frame, selected.clone(), key, None, &JobContext::none()).unwrap(),
                 selected

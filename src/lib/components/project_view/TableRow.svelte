@@ -28,6 +28,8 @@
   export let columnKinds: Readonly<Record<string, ColumnKind>> = {};
   export let columnCount: number;
   export let gridTemplate: string;
+  export let pinControls = true;
+  export let pinNote = true;
   export let frozenOffsets: ReadonlyMap<string, number>;
   export let frozenPan: number;
   export let lastFrozen: string | null;
@@ -99,8 +101,8 @@
   }`}
 >
   {#if largePage}
-    <div class="cell select-cell sticky sticky-select" aria-hidden="true"></div>
-    <div class="cell index sticky sticky-index" aria-label="Original row not loaded">…</div>
+    <div class="cell select-cell sticky-select" class:sticky={pinControls} aria-hidden="true"></div>
+    <div class="cell index sticky-index" class:sticky={pinControls} aria-label="Original row not loaded">…</div>
     {#if position % PAGE_SIZE === 0 || showLargeNotice}
       <div
         class="cell large-page-notice"
@@ -112,7 +114,7 @@
       <div class="large-page-blank" aria-hidden="true"></div>
     {/if}
   {:else}
-    <div class="cell select-cell sticky sticky-select">
+    <div class="cell select-cell sticky-select" class:sticky={pinControls}>
       {#if row}
         <input
           type="checkbox"
@@ -125,9 +127,9 @@
         />
       {/if}
     </div>
-    <div class="cell index sticky sticky-index" aria-current={bookmarkTarget ? 'location' : undefined}
+    <div class="cell index sticky-index" class:sticky={pinControls} aria-current={bookmarkTarget ? 'location' : undefined}
       title={bookmarkTarget ? 'Current bookmark' : row?.bookmarked ? 'Bookmarked row' : undefined}>{row ? row.row_index + 1 : '…'}</div>
-    <div class="cell flag sticky sticky-flag">
+    <div class="cell flag sticky-flag" class:sticky={pinControls}>
       {#if row}
         <div class="flag-buttons">
           {#each FLAG_OPTIONS as option}
@@ -149,7 +151,7 @@
         <div class="flag-buttons loading-placeholder">…</div>
       {/if}
     </div>
-    <div class="cell memo-cell sticky sticky-memo"
+    <div class="cell memo-cell sticky-memo" class:sticky={pinNote}
       class:frozenDataEdge={frozenOffsets.size === 0}
     >
     <button
