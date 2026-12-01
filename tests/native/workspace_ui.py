@@ -347,7 +347,7 @@ class WorkspaceView(WebView):
     def drawer(self, name: str) -> None:
         before = self.view().get("viewportHeight")
         tool = TOOLS[name]
-        group = "Filter" if tool in {"conditions", "presets", "extract"} else "Annotate" if tool in {"bulk", "iocs"} else "Analyze"
+        group = "Filter" if tool in {"conditions", "presets", "extract"} else "Mark" if tool in {"bulk", "iocs"} else "Analyze"
         if not self.script("return !!document.querySelector(arguments[0]);", f"#tool-tab-{tool}"):
             self.named(f"Open {group}")
         self.click(self.element(f"#tool-tab-{tool}"))

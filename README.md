@@ -102,11 +102,11 @@ Assign one of three flags to rows as you investigate:
 
 You can also add notes, tags, and bookmarks to individual rows. Open **Bookmarks** in the table toolbar to list bookmarks in the current results. Choose a row to jump to it with its surrounding results, or turn on **Show bookmarked rows only** to filter the table.
 
-Use **Annotate → Bulk annotate** to apply flags, notes, or tags to selected rows, the current results, or all rows. You can undo the most recent bulk operation.
+Use **Mark → Bulk annotate** to apply flags, notes, or tags to selected rows, the current results, or all rows. You can undo the most recent bulk operation.
 
-Open **Annotate → Tags** to see the tags used in the project, ordered by row count. Click a tag to search for it, or use its filter icon to add an exact tag condition to the current Rules.
+Open **Mark → Tags** to see the tags used in the project, ordered by row count. Click a tag to search for it, or use its filter icon to add an exact tag condition to the current Rules.
 
-Right-click a cell or use its record details to create an IOC rule from the exact value. In **Annotate → IOC rules**, select one rule and choose **Save & apply** to annotate matching rows across the project. New rules are selected automatically. Select imported rules yourself. **Undo** restores the affected annotations.
+Right-click a cell or use its record details to create an IOC rule from the exact value. In **Mark → IOC rules**, select one rule and choose **Save & apply** to annotate matching rows across the project. New rules are selected automatically. Select imported rules yourself. **Undo** restores the affected annotations.
 
 <img src="assets/screenshots/bulk-annotation.png" alt="Bulk annotation of flags and notes" width="720">
 

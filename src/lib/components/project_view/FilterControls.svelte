@@ -50,7 +50,7 @@
   const groups = [
     { id: 'filters', label: 'Filter', first: 'conditions' },
     { id: 'analysis', label: 'Analyze', first: 'timeline' },
-    { id: 'annotations', label: 'Annotate', first: 'bulk' },
+    { id: 'annotations', label: 'Mark', first: 'bulk' },
   ] as const;
   const tools = [
     { id: 'conditions', label: 'Rules', group: 'filters' },

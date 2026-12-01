@@ -16,7 +16,7 @@ def _geometry(web) -> dict:
         ['Original row','.row-jump input'],['First','.row-jump [aria-label="First"]'],
         ['Last','.row-jump [aria-label="Last"]'],
         ['Filter','#tool-group-filters'],
-        ['Analyze','#tool-group-analysis'],['Annotate','#tool-group-annotations'],
+        ['Analyze','#tool-group-analysis'],['Mark','#tool-group-annotations'],
         ['Search','.search-controls'],['Columns','.column-picker>button'],
         ['Export','.export-button']
       ];
@@ -116,7 +116,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
         for width in [1280, 800, 320]:
             web.request("POST", web.route("window/rect"), {"width": width, "height": 827})
             _settle(web)
-            for label in ["Filter", "Analyze", "Annotate"]:
+            for label in ["Filter", "Analyze", "Mark"]:
                 trigger = web.node(f'button[aria-label="Open {label}"]')
                 web.tap(trigger)  # Native hit testing catches controls covered by the drawer.
                 selected = wait_for(lambda: web.script("return document.querySelector('#analysis-tool-label')?.textContent;"),

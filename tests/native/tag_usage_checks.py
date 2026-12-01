@@ -20,12 +20,12 @@ def _badge(web, row: int):
 
 def _case_tags(web, project_id: str, *, close: bool = True) -> list[dict]:
     checkpoint = web.checkpoint()
-    web.named("Open Annotate")
+    web.named("Open Mark")
     web.click(web.node("#tool-tab-tags"))
     tags = wait_for(lambda: web.script("""
       return [...document.querySelectorAll('.tags-panel .tag-count-row')].map(e=>({
         tag:e.querySelector('.tag-label').textContent.trim(),count:Number(e.querySelector('.tag-count').textContent.trim())}));
-    """), lambda items: len(items) == 5, "Annotate Tags shows the whole case despite a table filter")
+    """), lambda items: len(items) == 5, "Mark Tags shows the whole case despite a table filter")
     assert tags == [{"tag": "review", "count": 2}, {"tag": "100%", "count": 1},
                     {"tag": "a|b:blue", "count": 1}, {"tag": "needs triage", "count": 1},
                     {"tag": 'say "hi"', "count": 1}], tags
