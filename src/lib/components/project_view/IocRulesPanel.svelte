@@ -31,7 +31,6 @@
   $: activeProblem = activeEntry ? iocEntryError(activeEntry, columns) : null;
   $: draft = $editorState.draftId ? $editorState.entries.at(-1) : null;
   $: draftProblem = draft ? iocEntryError(draft, columns) : null;
-  $: hasPendingRule = Boolean(draft) || $editorState.entries.some(entry => entry.pendingApply);
   $: applying = $editorState.entries.find(entry => entry.id === $editorState.applyId);
   $: applyProblem = applying ? iocEntryError(applying, columns) : null;
 
@@ -133,7 +132,10 @@
         {/if}
         </div>
       {#if activeProblem}<small id="ioc-editor-error" class="ioc-query-error" title={activeProblem}>{activeProblem}</small>
-      {:else if hasPendingRule}<p class="condition-count ioc-intro">Only the rule switched on runs when you save.</p>{/if}
+      {:else if !entry.pendingApply && id !== $editorState.draftId && id !== $editorState.applyId}
+        <button type="button" class="ghost compact-action ioc-rearm" disabled={busy}
+          title="Select this saved rule to run once when saving" on:click={() => iocEditor.selectForApply(id, true)}>Run on save</button>
+      {:else}<p class="condition-count ioc-intro">Only the rule switched on runs when you save.</p>{/if}
     {:else}<p class="condition-count ioc-empty">Add a rule to start.</p>{/if}
     </div>
     <div class="ioc-table" role="list" aria-label="Registered IOC rules">
@@ -143,7 +145,7 @@
         {@const flag = FLAG_OPTIONS.find(option => option.value === entry.flag)}
         {@const id = entry.id ?? ''}
         {@const checked = id === $editorState.applyId}
-        {@const canApply = Boolean(entry.pendingApply) || id === $editorState.draftId}
+        {@const canApply = checked || Boolean(entry.pendingApply) || id === $editorState.draftId}
         <div class="ioc-row" class:selected={index === activeIndex} data-rule-id={entry.id} data-rule-index={index} role="listitem">
           <button type="button" class="ioc-select" aria-label={`Edit rule ${index + 1}`} aria-pressed={index === activeIndex}
             on:click={() => void focusRule(id)} title={problem ?? (entry.cell
@@ -195,6 +197,7 @@
   .ioc-controls .icon-button { padding: 4px 7px; }
   .ioc-spacer { flex: 1; }
   .ioc-intro, .ioc-empty { margin: 0; }
+  .ioc-rearm { flex-shrink: 0; align-self: flex-start; }
   .ioc-content { display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 7fr); flex: 1; min-width: 0; min-height: 0; gap: 6px; }
   .ioc-editor { display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; overflow: auto; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
   .ioc-labels { display: grid; grid-template-columns: 48px 112px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; flex: 0 0 auto; }

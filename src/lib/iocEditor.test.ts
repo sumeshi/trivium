@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { get } from 'svelte/store';
 import { createIocEditor } from './iocEditor.ts';
 import { flushAllSaves } from './saveDrain.ts';
+import { persistAndApplyIocRule } from './iocRules.ts';
 import type { Backend, BulkAnnotateArgs } from './backend';
 import type { IocEntry, LoadProjectResponse } from './types';
 
@@ -27,6 +28,7 @@ function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored
     bulkUndo: async args => { calls.push({ name: 'undo', args }); return { updated: 2 }; },
     ...overrides,
   } as Backend;
+  api.applyIocRule ??= (args, progress) => persistAndApplyIocRule(api, args, progress);
   const editor = createIocEditor({ backend: () => api, project: () => project,
     annotationsChanged: () => { changed += 1; },
     saved: (projectId, entries) => { saved.push({ projectId, entries }); if (project.project.meta.id === projectId) project.iocs = entries; },
@@ -266,8 +268,21 @@ test('Save & apply runs exactly one selected imported rule, and Undo restores it
   const [unapplied, applied] = get(f.editor.state).entries;
   assert.equal(unapplied.pendingApply, true);
   assert.equal(applied.pendingApply, undefined);
-  f.editor.selectForApply(applied.id!, true);
-  assert.equal(get(f.editor.state).applyId, null, 'Undo leaves the registered rule without pending application');
+  assert.equal(get(f.editor.state).applyId, null, 'Undo does not automatically rearm the registered rule');
+  f.editor.dispose();
+});
+
+test('a valid saved or pre-upgrade rule can be explicitly armed again', async () => {
+  const f = fixture();
+  const existing = get(f.editor.state).entries[0];
+  assert.equal(existing.pendingApply, undefined);
+  assert.equal(get(f.editor.state).applyId, null);
+  f.editor.selectForApply(existing.id!, true);
+  assert.equal(get(f.editor.state).applyId, existing.id);
+  assert.equal(await f.editor.save(), true);
+  assert.deepEqual(f.calls.map(call => call.name), ['apply']);
+  assert.equal(get(f.editor.state).entries[0].pendingApply, undefined);
+  assert.equal(get(f.editor.state).applyId, null);
   f.editor.dispose();
 });
 
@@ -294,6 +309,20 @@ test('if automatic application fails, the saved pending rule remains selectable 
   f.api.bulkApply = async () => ({ updated: 1 });
   assert.equal(await f.editor.save(), true);
   assert.equal(get(f.editor.state).entries.at(-1)?.pendingApply, undefined);
+  f.editor.dispose();
+});
+
+test('a failed apply-status write reports committed annotations without leaving the rule armed', async () => {
+  const f = fixture({ saveIocs: async () => { throw new Error('disk full'); } }, [{ ...stored, pendingApply: true }]);
+  const id = get(f.editor.state).entries[0].id!;
+  f.editor.selectForApply(id, true);
+  assert.equal(await f.editor.save(), false);
+  assert.deepEqual(f.calls.map(call => call.name), ['apply']);
+  assert.equal(f.changed, 1);
+  assert.match(get(f.editor.state).error, /2 rows annotated\. Could not save the rule's apply status: disk full/);
+  assert.equal(get(f.editor.state).applyId, null);
+  assert.equal(get(f.editor.state).entries[0].pendingApply, true);
+  assert.equal(f.editor.hasUnsavedChanges(), false);
   f.editor.dispose();
 });
 

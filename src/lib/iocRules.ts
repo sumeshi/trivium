@@ -1,5 +1,6 @@
-import type { BulkAnnotateArgs } from "./backend";
+import type { Backend, BulkAnnotateArgs, SaveIocsArgs } from "./backend";
 import type { FlagSymbol, IocEntry } from "./types";
+import { errorMessage } from "./errors.ts";
 import { normalizeSearchText } from "./searchScope.ts";
 
 export function isIocFlag(value: string): value is FlagSymbol {
@@ -104,4 +105,47 @@ export function iocBulkArgs(projectId: string, entry: IocEntry): BulkAnnotateArg
     flag: requireIocFlag(rule.flag),
     ...(rule.tag ? { add_tags: [rule.tag] } : {}),
   };
+}
+
+export interface ApplyIocRuleArgs extends SaveIocsArgs {
+  index: number;
+  saveDefinitions: boolean;
+}
+
+export type IocApplyProgress = (step: { kind: "definitions-saved" } | { kind: "annotations-saved"; updated: number }) => void;
+export type IocApplyResult = { entries: IocEntry[]; updated: number } | { statusError: string; updated: number };
+
+/** Runs inside the caller's annotation queue reservation. */
+export async function persistAndApplyIocRule(
+  api: Pick<Backend, "saveIocs" | "bulkApply">,
+  { projectId, entries, index, saveDefinitions }: ApplyIocRuleArgs,
+  progress: IocApplyProgress,
+): Promise<IocApplyResult> {
+  const bulkArgs = iocBulkArgs(projectId, entries[index]);
+  if (saveDefinitions) {
+    await api.saveIocs({ projectId, entries });
+    progress({ kind: "definitions-saved" });
+  }
+  let result;
+  try {
+    result = await api.bulkApply(bulkArgs, () => true);
+    if (!result) throw new Error("The rule application did not complete.");
+  } catch (error) {
+    throw new Error(`${saveDefinitions ? "Rules saved. " : ""}Apply failed: ${errorMessage(error)}`);
+  }
+  const { updated } = result;
+  progress({ kind: "annotations-saved", updated });
+  if (!entries[index].pendingApply) return { entries, updated };
+  const completed = entries.map((rule, position) => {
+    if (position !== index) return rule;
+    const { pendingApply: _, ...definition } = rule;
+    return definition;
+  });
+  try {
+    await api.saveIocs({ projectId, entries: completed });
+  } catch (error) {
+    // An export can still read the committed annotations if only this setting failed.
+    return { statusError: errorMessage(error), updated };
+  }
+  return { entries: completed, updated };
 }

@@ -10,6 +10,7 @@ import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVer
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
+import { persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
 import type {
   CellKind,
   ColorRule,
@@ -327,6 +328,7 @@ export interface Backend extends ExtractBackend {
   bulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied>;
   bulkUndo(args: BulkUndoArgs): Promise<BulkApplied>;
   saveIocs(args: SaveIocsArgs): Promise<void>;
+  applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult>;
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]>;
   exportIocs(args: ExportIocsArgs): Promise<void>;
   savePreset(args: SavePresetArgs): Promise<void>;
@@ -616,10 +618,14 @@ class NativeBackend implements Backend {
     const snapshot = structuredClone(args);
     // Reserve the whole Apply before its internal preview: an export or later
     // edit must not overtake the user's accepted operation while it counts rows.
-    return queueAnnotationWrite(snapshot.projectId, () => applyBulkAnnotation({
+    return queueAnnotationWrite(snapshot.projectId, () => this.performBulkApply(snapshot, isCurrent));
+  }
+
+  private performBulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null> {
+    return applyBulkAnnotation({
       bulkPreview: payload => this.bulkPreview(payload),
       bulkUpdate: payload => this.performBulkUpdate(payload),
-    }, snapshot, { isCurrent }));
+    }, args, { isCurrent });
   }
 
   bulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied> {
@@ -662,12 +668,25 @@ class NativeBackend implements Backend {
   }
 
   saveIocs(args: SaveIocsArgs): Promise<void> {
-    return acceptSave(() => invoke<void>("save_iocs", {
+    return acceptSave(() => this.performSaveIocs(args));
+  }
+
+  applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult> {
+    const snapshot = structuredClone(args);
+    // Reserve before saving definitions so later edits and exports cannot overtake Apply.
+    return queueAnnotationWrite(snapshot.projectId, () => persistAndApplyIocRule({
+      saveIocs: payload => this.performSaveIocs(payload),
+      bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
+    }, snapshot, progress));
+  }
+
+  private performSaveIocs(args: SaveIocsArgs): Promise<void> {
+    return invoke<void>("save_iocs", {
       payload: {
         projectId: args.projectId,
         entries: args.entries,
       },
-    }));
+    });
   }
 
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]> {

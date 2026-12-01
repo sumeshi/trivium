@@ -4,6 +4,7 @@ import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 test('the compact IOC panel selects among many rules without losing drafts or changing accepted operations', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
 const {createIocEditor}=await import('./src/lib/iocEditor.ts');
+const {persistAndApplyIocRule}=await import('./src/lib/iocRules.ts');
 const raw='  "quoted" | -value:\\path\n'+'z'.repeat(400);
 const entries=Array.from({length:60},(_,index)=>({flag:index%2?'suspicious':'critical',tag:'tag-'+index,query:'host:ws'+index}));
 entries[58]={flag:'critical',tag:'literal',query:'',cell:{column:'c2',value:raw},pendingApply:true};
@@ -12,6 +13,7 @@ const calls=[];let changed=0,release,hold=true;
 const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
  importIocs:async()=>[{flag:'safe',tag:'imported',query:'host:imported',pendingApply:true}],
  bulkApply:async args=>{calls.push(['apply',structuredClone(args)]);return hold ? new Promise(resolve=>{release=()=>resolve({updated:2});}) : {updated:2};},
+ applyIocRule:(args,progress)=>persistAndApplyIocRule(api,args,progress),
  bulkUndo:async args=>{calls.push(['undo',args]);return {updated:2};}};
 const editor=createIocEditor({backend:()=>api,project:()=>get(detail),annotationsChanged:()=>changed++,saved(){}});
 editor.initialize('case-a',entries);

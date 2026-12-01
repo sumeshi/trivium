@@ -14,7 +14,7 @@ from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 from preset_state_checks import verify_preset_state, verify_preset_filter_snapshot
-from cell_ioc_checks import _assert_rule_saved, _assert_rule_switch, _notice, _rule_can_apply, _rule_selected, _select_rule, verify_cell_iocs, verify_compact_ioc_list
+from cell_ioc_checks import _assert_rule_saved, _assert_rule_switch, _notice, _rule_can_apply, _rule_selected, _select_rule, _toggle_rule, verify_cell_iocs, verify_compact_ioc_list
 from storage_responsiveness_checks import _case_database
 
 
@@ -259,6 +259,11 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         _notice(web, "2 rows restored.")
         assert _rows(web, project_id) == original
         _assert_rule_saved(web, 0)
+        web.named("Run on save", ".ioc-editor")
+        _assert_rule_switch(web, 0, True)
+        _toggle_rule(web, 0)
+        _assert_rule_saved(web, 0)
+        assert _rows(web, project_id) == original
         export_path = root / "ioc-draft.csv"
         _picker(web, export_path)
         web.named("Export IOC rules", ".ioc-panel")

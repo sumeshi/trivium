@@ -1,7 +1,7 @@
 import { get, writable } from 'svelte/store';
 import type { Backend } from './backend';
 import type { IocEntry, LoadProjectResponse } from './types';
-import { createCellIocEntry, iocBulkArgs, iocEntryError, prepareIocEntry } from './iocRules.ts';
+import { createCellIocEntry, iocEntryError, prepareIocEntry } from './iocRules.ts';
 import { errorMessage } from './errors.ts';
 import { acceptSave } from './saveDrain.ts';
 
@@ -98,31 +98,6 @@ export function createIocEditor(options: EditorOptions) {
     return id;
   };
 
-  async function applySavedRule(
-    api: Backend, projectId: string, rules: IocEntry[], index: number, current: () => boolean, definitionsSaved: boolean,
-  ): Promise<void> {
-    let result;
-    try {
-      result = await api.bulkApply(iocBulkArgs(projectId, rules[index]), () => true);
-      if (!result) throw new Error('The rule application did not complete.');
-    } catch (error) {
-      const prefix = definitionsSaved ? 'Rules saved. ' : '';
-      throw new Error(`${prefix}Apply failed: ${errorMessage(error)}`);
-    }
-    if (result.updated > 0 && current()) options.annotationsChanged();
-    const completed = rules.map((rule, position) => {
-      if (position !== index) return rule;
-      const { pendingApply: _, ...definition } = rule;
-      return definition;
-    });
-    try { await api.saveIocs({ projectId, entries: completed }); }
-    catch (error) { throw new Error(`Could not save the rule's apply status: ${errorMessage(error)}`); }
-    if (current()) {
-      replaceSaved(completed);
-      notice(`${definitionsSaved ? 'Rules saved. ' : ''}${result.updated.toLocaleString()} rows annotated.`);
-    }
-  }
-
   return {
     state: { subscribe: state.subscribe },
     initialize(projectId: string, entries: readonly IocEntry[]) {
@@ -143,8 +118,7 @@ export function createIocEditor(options: EditorOptions) {
         return;
       }
       const entry = entries.find(rule => rule.id === id);
-      if (!entry || (id !== draftId && !entry.pendingApply)) return;
-      if (iocEntryError(entry, options.project()?.columns ?? [])) return;
+      if (!entry || iocEntryError(entry, options.project()?.columns ?? [])) return;
       publishEntries(entries, draftId, id);
     },
     update(id: string, field: 'flag' | 'tag' | 'query', value: string) {
@@ -180,12 +154,27 @@ export function createIocEditor(options: EditorOptions) {
       const saveDefinitions = changedDefinitions(entries);
       if (!saveDefinitions && index < 0) return Promise.resolve(false);
       return run(async (api, projectId, current) => {
-        if (saveDefinitions) {
+        if (index < 0) {
           await api.saveIocs({ projectId, entries });
-          if (current()) replaceSaved(entries);
+          if (current()) { replaceSaved(entries); notice('Rules saved.'); }
+          return;
         }
-        if (index >= 0) await applySavedRule(api, projectId, entries, index, current, saveDefinitions);
-        else if (current()) notice('Rules saved.');
+        const result = await api.applyIocRule({ projectId, entries, index, saveDefinitions }, step => {
+          if (!current()) return;
+          if (step.kind === 'definitions-saved') replaceSaved(entries);
+          else {
+            // The row update is complete even when its final pending-state save fails.
+            state.update(value => ({ ...value, applyId: null }));
+            if (step.updated > 0) options.annotationsChanged();
+          }
+        });
+        if ('statusError' in result) {
+          throw new Error(`${result.updated.toLocaleString()} rows annotated. Could not save the rule's apply status: ${result.statusError}`);
+        }
+        if (current()) {
+          replaceSaved(result.entries);
+          notice(`${saveDefinitions ? 'Rules saved. ' : ''}${result.updated.toLocaleString()} rows annotated.`);
+        }
       });
     },
     importFile(path: string): Promise<boolean> {
