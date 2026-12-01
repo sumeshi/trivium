@@ -14,7 +14,7 @@ from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 from preset_state_checks import verify_preset_state, verify_preset_filter_snapshot
-from cell_ioc_checks import _notice, _rule_can_apply, _rule_selected, _select_rule, verify_cell_iocs, verify_compact_ioc_list
+from cell_ioc_checks import _assert_rule_saved, _assert_rule_switch, _notice, _rule_can_apply, _rule_selected, _select_rule, verify_cell_iocs, verify_compact_ioc_list
 from storage_responsiveness_checks import _case_database
 
 
@@ -70,7 +70,9 @@ def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original
     flags = web.script("return [...document.querySelectorAll('.ioc-row .ioc-list-flag')].map(e=>({flag:e.dataset.flag,label:e.getAttribute('aria-label')??'',title:e.title}));")
     assert flags[0]["flag"] == "critical" and "Critical" in flags[0]["label"], flags
     assert flags[1]["flag"] == "critcal" and "Invalid" in flags[1]["label"] and "critcal" in flags[1]["title"], flags
-    assert _rule_can_apply(web, 0) and not _rule_can_apply(web, 1)
+    assert _rule_can_apply(web, 0), "The previously imported rule is still pending"
+    _assert_rule_switch(web, 0, False)
+    _assert_rule_saved(web, 1)
     _select_rule(web, 1)
     web.write('input[aria-label="Rule tag 2"]', "needs correction")
     web.named("Save rules", ".ioc-panel")
@@ -89,7 +91,7 @@ def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original
     assert _rows(web, project_id) == original
     return {"project_id": project_id, "csv_path": str(invalid),
             "csv_error_line": 3, "csv_error": csv_error, "rejected_import_preserves_rules": True,
-            "invalid_stored_visible": True, "invalid_apply_disabled": True,
+            "invalid_stored_visible": True, "invalid_stored_rule_has_no_apply_control": True,
             "explicit_correction_preserves_valid_rules": True, "annotations_unchanged": True}
 
 
@@ -221,6 +223,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         web.write('input[aria-label="Rule tag 1"]', "IOC")
         web.write('input[aria-label="Rule query 1"]', "message:beacon")
         assert _rule_selected(web, 0), "A new rule is selected for application on save"
+        _assert_rule_switch(web, 0, True)
         assert not web.script("return [...document.querySelectorAll('.ioc-panel button')].some(e=>e.textContent.trim()==='Preview');")
         help_text = web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').title;")
         assert all(term in help_text for term in ["AND", "OR", "-noise", '"failed login"', "column:value", "@tag:review", "@tag:*"]), help_text
@@ -235,7 +238,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         assert all(entry["request"]["target"] == "filtered" and entry["request"]["search"] == "message:beacon"
                    for entry in operations[1:3]), "A new rule uses its own all-row query, independent of the current table search"
         assert operations[1]["result"]["count"] == 2
-        assert not _rule_can_apply(web, 0), "A successful save already applied this rule"
+        _assert_rule_saved(web, 0)
         applied = _rows(web, project_id)
         assert [row["flag"] for row in applied] == ["critical", "", "critical"], applied
         assert applied[0]["memo"] == "human note" and applied[0]["tags"] == ["manual", "IOC"] and applied[0]["bookmarked"], applied[0]
@@ -251,11 +254,11 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         _open_iocs(web)
         assert web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').value;") == "message:beacon"
         assert _rows(web, project_id) == applied
-        assert not _rule_can_apply(web, 0), "The rule remains applied after reloading the project"
+        _assert_rule_saved(web, 0)
         web.named("Undo", ".ioc-footer")
         _notice(web, "2 rows restored.")
         assert _rows(web, project_id) == original
-        assert not _rule_can_apply(web, 0), "Undo restores annotations while leaving the rule registered"
+        _assert_rule_saved(web, 0)
         export_path = root / "ioc-draft.csv"
         _picker(web, export_path)
         web.named("Export IOC rules", ".ioc-panel")
@@ -270,6 +273,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
                  lambda text: text == "Rules imported.", "query CSV imports without changing annotations")
         assert _rows(web, project_id) == original
         assert _rule_can_apply(web, 0) and not _rule_selected(web, 0), "Choose an imported rule before applying it"
+        _assert_rule_switch(web, 0, False)
         web.write('input[aria-label="Rule query 1"]', "")
         assert not _rule_can_apply(web, 0), "A blank rule cannot apply"
         web.named("Discard", ".ioc-panel")

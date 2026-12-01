@@ -22,7 +22,7 @@ def _notice(web, text: str, *, exact: bool = True) -> None:
 
 
 def _apply_checkbox(index: int) -> str:
-    return f'.ioc-rule-actions input[aria-label="Apply rule {index + 1} on save"]'
+    return f'.ioc-rule-actions input[type="checkbox"][role="switch"][aria-label="Apply rule {index + 1} on save"]'
 
 
 def _rule_can_apply(web, index: int) -> bool:
@@ -33,10 +33,51 @@ def _rule_selected(web, index: int) -> bool:
     return web.script("return !!document.querySelector(arguments[0]+':checked');", _apply_checkbox(index))
 
 
+def _assert_rule_switch(web, index: int, checked: bool) -> None:
+    wait_for(lambda: web.script("""
+      const input=document.querySelector(arguments[0]),label=input?.closest('label'),rect=label?.getBoundingClientRect();
+      return input?{checked:input.checked,text:label?.innerText.trim(),visible:!!rect&&rect.width>0&&rect.height>0}:null;
+    """, _apply_checkbox(index)),
+             lambda state: bool(state and state["checked"] is checked and state["text"] == ("On" if checked else "Off") and state["visible"]),
+             f"rule {index + 1} has a visible {'On' if checked else 'Off'} apply switch")
+
+
+def _toggle_rule(web, index: int) -> None:
+    target = web.script("return document.querySelector(arguments[0])?.closest('label');", _apply_checkbox(index))
+    assert target, f"rule {index + 1} has an apply switch"
+    web.script("arguments[0].scrollIntoView({block:'nearest'});", target)
+    web.click(target)
+
+
+def _assert_rule_saved(web, index: int) -> None:
+    wait_for(lambda: web.script("""
+      const row=document.querySelectorAll('.ioc-row')[arguments[0]],actions=row?.querySelector('.ioc-rule-actions');
+      return !!actions&&!actions.querySelector('[aria-label^="Apply rule "]')&&[...actions.querySelectorAll('span')]
+        .some(e=>e.textContent.trim()==='Saved'&&!e.closest('button,label,a,[role=button],[role=switch]'));
+    """, index), bool, f"saved rule {index + 1} has a noninteractive Saved marker and no Apply control")
+
+
 def _select_rule(web, index: int) -> None:
     button = web.node(f'.ioc-row [aria-label="Edit rule {index + 1}"]')
-    web.script("arguments[0].scrollIntoView({block:'nearest'});", button)
-    web.click(button)
+    web.script("""
+      const button=arguments[0],list=button.closest('.ioc-table');
+      const target=button.getBoundingClientRect(),viewport=list.getBoundingClientRect();
+      list.scrollTop+=target.top-viewport.top+(target.height-list.clientHeight)/2;
+    """, button)
+    _settle(web)
+    point = wait_for(lambda: web.script("""
+      const button=arguments[0],r=button.getBoundingClientRect(),list=button.closest('.ioc-table');
+      const bounds=list.getBoundingClientRect();
+      const x=Math.floor((Math.max(r.left,bounds.left)+Math.min(r.right,bounds.right))/2);
+      const y=Math.floor((Math.max(r.top,bounds.top)+Math.min(r.bottom,bounds.top+list.clientHeight))/2);
+      const hit=document.elementFromPoint(x,y);
+      return {x,y,hit:button.contains(hit),target:hit?.className,button:r.toJSON(),
+              list:bounds.toJSON(),scrollTop:list.scrollTop,scrollHeight:list.scrollHeight};
+    """, button), lambda point: point["hit"], f"rule {index + 1} is reachable within the rule list", timeout=6)
+    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse",
+        "parameters": {"pointerType": "mouse"}, "actions": [
+            {"type": "pointerMove", "x": point["x"], "y": point["y"], "duration": 0, "origin": "viewport"},
+            {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
     wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);",
                                f'.ioc-editor [aria-label="Rule tag {index + 1}"]'),
              bool, f"rule {index + 1} is selected in the shared editor")
@@ -74,6 +115,8 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     saved = lambda: web.command("load_project", {"projectId": owner}, request=True)["iocs"]
     rows = lambda: web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"]
     assert saved() == [pending[0], expected[1]], "Editing a pending import keeps it eligible without applying it"
+    _assert_rule_switch(web, 0, False)
+    _assert_rule_saved(web, 1)
     updates = [item for item in web.trace(after=start) if item["name"] == "bulk_update"]
     assert len(updates) == 1 and updates[0]["request"]["search"] == query, "Only the new rule applies on save"
     applied = rows()
@@ -119,10 +162,16 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     assert saved() == pending and web.query() == visible_query
     assert web.script("return document.querySelectorAll('.ioc-row').length;") == 2
     assert not _rule_selected(web, 0) and not _rule_selected(web, 1), "Import does not select a rule to apply"
-    web.click(web.node(_apply_checkbox(0)))
+    _assert_rule_switch(web, 0, False)
+    _assert_rule_switch(web, 1, False)
+    _toggle_rule(web, 0)
     assert _rule_selected(web, 0) and not _rule_selected(web, 1)
-    web.click(web.node(_apply_checkbox(1)))
+    _assert_rule_switch(web, 0, True)
+    _assert_rule_switch(web, 1, False)
+    _toggle_rule(web, 1)
     assert not _rule_selected(web, 0) and _rule_selected(web, 1), "Only one rule may apply on save"
+    _assert_rule_switch(web, 0, False)
+    _assert_rule_switch(web, 1, True)
     for index, entry in enumerate(expected):
         _select_rule(web, index)
         assert web.script("return document.querySelector('.ioc-editor .flag-select').dataset.flag;") == entry["flag"]
@@ -133,8 +182,9 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
         else:
             assert web.script("return document.querySelector(arguments[0]).value;", f'[aria-label="Rule query {index + 1}"]') == query
         assert _rule_can_apply(web, index), "Imported rules remain pending across a reload"
-        web.click(web.node(_apply_checkbox(index)))
+        _toggle_rule(web, index)
         assert _rule_selected(web, index)
+        _assert_rule_switch(web, index, True)
         before = web.checkpoint()
         web.named("Save & apply", ".ioc-panel")
         _notice(web, "2 rows annotated.", exact=False)
@@ -152,11 +202,11 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
             assert row["flag"] == entry["flag"] and row["tags"] == original[row_index]["tags"] + [entry["tag"]]
             assert row["memo"] == original[row_index]["memo"] and row["bookmarked"] == original[row_index]["bookmarked"]
         assert web.query() == visible_query, "Restored IOC rules keep their own all-row scope"
-        assert not _rule_can_apply(web, index), "An applied import no longer has a pending application"
+        _assert_rule_saved(web, index)
         web.named("Undo", ".ioc-footer")
         _notice(web, "2 rows restored.")
         assert web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"] == original
-        assert not _rule_can_apply(web, index), "Undo restores annotations while keeping the rule registered"
+        _assert_rule_saved(web, index)
     assert saved() == expected and export_path.read_bytes() == exported
     return {"mixed_query_and_cell_rules": True, "special_characters_preserved": True,
             "replaced_saved_definitions_restored": True, "gui_reload_fields_verified": True,
@@ -197,12 +247,14 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
         rowHeights:rows.map(row=>row.getBoundingClientRect().height),listHeight:l.height,editorHeight:e.height,
         listOverflow:getComputedStyle(list).overflowY,scrollable:list.scrollHeight>list.clientHeight,
         editorFraction:e.height/(e.height+l.height),listEditorInputs:list.querySelectorAll('input:not([type=checkbox]),textarea,select').length,
-        rowsWithApplyCheckbox:rows.filter(row=>row.querySelectorAll('input[type=checkbox][aria-label^="Apply rule "]').length===1).length,
+        rowsWithApplySwitch:rows.filter(row=>row.querySelectorAll('input[type=checkbox][role=switch][aria-label^="Apply rule "]').length===1).length,
+        applyStates:rows.map(row=>{const input=row.querySelector('input[role=switch]');return {checked:input?.checked,text:input?.closest('label')?.innerText.trim()};}),
         flags:rows.map(row=>row.querySelector('.ioc-list-flag').dataset.flag),
         queries:rows.map(row=>row.querySelector('.ioc-rule-text').textContent.trim())};
     """)
     assert layout["rows"] == 36 and layout["editors"] == 1 and layout["listEditorInputs"] == 0, layout
-    assert layout["rowsWithApplyCheckbox"] == layout["rows"], layout
+    assert layout["rowsWithApplySwitch"] == layout["rows"], layout
+    assert all(state == {"checked": False, "text": "Off"} for state in layout["applyStates"]), layout
     assert layout["scrollable"] and layout["listOverflow"] in ["auto", "scroll"], layout
     assert .1 <= layout["editorFraction"] <= .5 and max(layout["rowHeights"]) <= 64, layout
     assert layout["flags"] == [entry["flag"] for entry in canonical], layout
@@ -272,6 +324,13 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert web.script("return document.querySelector('[aria-label=\"Rule column 1\"]').value;") == ids["message"]
         assert any(e["name"] == "get_cell" and e["request"].get("columnId") == ids["message"] for e in web.trace(after=checkpoint))
         assert saved_rules() == [] and rows() == original, "Creating a draft neither saves rules nor annotates"
+        _assert_rule_switch(web, 0, True)
+        _toggle_rule(web, 0)
+        _assert_rule_switch(web, 0, False)
+        assert web.script("return [...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Save rules'&&!e.disabled);"), "An Off draft saves without applying"
+        _toggle_rule(web, 0)
+        _assert_rule_switch(web, 0, True)
+        assert web.script("return [...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Save & apply'&&!e.disabled);"), "An On draft saves and applies"
         cell_layout = _editor_layout(web)
         assert web.script("return [...document.querySelectorAll('.ioc-controls button')].find(button=>button.textContent.trim()==='Add rule')?.disabled;"), "A second new rule cannot replace an unsaved draft"
         web.write('[aria-label="Rule tag 1"]', "cell-review")
@@ -302,11 +361,11 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert applied[0]["memo"] == original[0]["memo"] and applied[0]["tags"] == ["manual", "cell-review"] and applied[0]["bookmarked"]
         wait_for(selected, lambda value: value == selection, "saving and applying a rule preserves selection")
         assert web.query() == query, "Saving and applying a rule preserves the active filters"
-        assert not _rule_can_apply(web, 0), "A successful save already applied the exact-cell rule"
+        _assert_rule_saved(web, 0)
         web.named("Undo", ".ioc-footer")
         _notice(web, "2 rows restored.")
         assert rows() == original
-        assert not _rule_can_apply(web, 0)
+        _assert_rule_saved(web, 0)
         web.named("Add rule", ".ioc-panel")
         wait_for(lambda: web.script("return !!document.querySelector('.ioc-query input');"), bool,
                  "adding a query rule selects the shared editor")

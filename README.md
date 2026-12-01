@@ -106,7 +106,7 @@ Use **Mark → Bulk annotate** to apply flags, notes, or tags to selected rows, 
 
 Open **Mark → Tags** to see the tags used in the project, ordered by row count. Click a tag to search for it, or use its filter icon to add an exact tag condition to the current Rules.
 
-Right-click a cell or use its record details to create an IOC rule from the exact value. In **Mark → IOC rules**, select one rule and choose **Save & apply** to annotate matching rows across the project. New rules are selected automatically. Select imported rules yourself. **Undo** restores the affected annotations.
+Right-click a cell or use its record details to create an IOC rule from the exact value. In **Mark → IOC rules**, switch a rule on and choose **Save & apply** to annotate matching rows across the project. The switch controls the next save. New rules start on, and imported rules start off. **Undo** restores the affected annotations.
 
 <img src="assets/screenshots/bulk-annotation.png" alt="Bulk annotation of flags and notes" width="720">
 

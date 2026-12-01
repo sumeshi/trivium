@@ -155,6 +155,8 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         assert _stored(web, owner)["memo"] == samples[-1]
 
         tag_input = '.memo-dialog .tag-input'
+        hint = web.script("const e=document.querySelector(arguments[0]);return [e.getAttribute('aria-label'),e.placeholder];", tag_input)
+        assert hint == ["Add tags", "Add tags (Enter to add)"], hint
         _draft(web, tag_input, "調査中")
         tag_probes = web.script("""
           const e=document.querySelector('.memo-dialog .tag-input');e.focus();

@@ -95,6 +95,7 @@
 </script>
 
 <div class="stats-panel bulk-form">
+  <p class="bulk-help bulk-wide">Apply flags, notes, or tags to the rows you choose.</p>
   <label class="bulk-field bulk-inline">Rows
     <select bind:value={target} aria-label="Bulk target" disabled={busy} on:change={invalidate}>
       <option value="selection" disabled={$selectedCount === 0}>Selected ({$selectedCount})</option>
@@ -135,7 +136,6 @@
       </select>
       <input id="bulk-tag" bind:value={tagInput} placeholder="Tag name" aria-label="Bulk tag" title="One exact tag name; blank leaves tags unchanged" disabled={busy || tagOperation === 'clear'} on:input={invalidate} />
     </div>
-    <span class="condition-count">Labels for related rows. Click tags to search.</span>
   </div>
   <div class="bulk-actions bulk-wide">
     <button type="button" class="primary" on:click={() => void run("apply")} disabled={busy || !hasPatch || targetEmpty || filteredResultUnavailable}>Apply</button>
@@ -148,6 +148,7 @@
 
 <style>
   .bulk-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .bulk-help { color: var(--muted); font-size: 10px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bulk-field { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
   .bulk-field > label { color: var(--muted); }
   .bulk-inline { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 6px; }

@@ -31,6 +31,7 @@
   $: activeProblem = activeEntry ? iocEntryError(activeEntry, columns) : null;
   $: draft = $editorState.draftId ? $editorState.entries.at(-1) : null;
   $: draftProblem = draft ? iocEntryError(draft, columns) : null;
+  $: hasPendingRule = Boolean(draft) || $editorState.entries.some(entry => entry.pendingApply);
   $: applying = $editorState.entries.find(entry => entry.id === $editorState.applyId);
   $: applyProblem = applying ? iocEntryError(applying, columns) : null;
 
@@ -132,7 +133,7 @@
         {/if}
         </div>
       {#if activeProblem}<small id="ioc-editor-error" class="ioc-query-error" title={activeProblem}>{activeProblem}</small>
-      {:else}<p class="condition-count ioc-intro">Select one rule to apply when saving.</p>{/if}
+      {:else if hasPendingRule}<p class="condition-count ioc-intro">Only the rule switched on runs when you save.</p>{/if}
     {:else}<p class="condition-count ioc-empty">Add a rule to start.</p>{/if}
     </div>
     <div class="ioc-table" role="list" aria-label="Registered IOC rules">
@@ -155,13 +156,16 @@
             </span>
           </button>
           <div class="ioc-rule-actions">
-          <label class="ioc-apply" class:inactive={!canApply || busy} title={problem ?? (canApply
-              ? 'Annotate matching rows in this case on save.' : 'This rule has no pending application.')}>
-            <input type="checkbox" {checked} aria-label={`Apply rule ${index + 1} on save`}
-              disabled={busy || !canApply || (!checked && Boolean(problem))}
-              on:change={event => iocEditor.selectForApply(id, event.currentTarget.checked)} />
-            Apply
-          </label>
+          {#if canApply}
+            <label class="ioc-apply" title={problem ?? 'Run this rule once when saving.'}>
+              <input type="checkbox" role="switch" {checked} aria-label={`Apply rule ${index + 1} on save`}
+                disabled={busy || (!checked && Boolean(problem))}
+                on:change={event => iocEditor.selectForApply(id, event.currentTarget.checked)} />
+              <span aria-hidden="true">{checked ? 'On' : 'Off'}</span>
+            </label>
+          {:else}
+            <span class="ioc-rule-status">Saved</span>
+          {/if}
           <button type="button" class="icon-button danger" aria-label={`Delete rule ${index + 1}`} title="Delete rule"
             on:click={() => remove(id)} disabled={busy}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></svg>
@@ -222,9 +226,15 @@
   .ioc-cell-value { flex: 1; min-height: 40px; resize: none; font-family: var(--font-mono); }
   .ioc-rule-actions { flex: 0 0 auto; gap: 3px; padding-right: 3px; }
   .ioc-rule-actions .icon-button { width: 25px; height: 25px; padding: 4px; }
-  .ioc-apply { display: flex; align-items: center; min-height: 26px; gap: 3px; padding: 0 3px; font-size: 11px; cursor: pointer; }
-  .ioc-apply input { margin: 0; }
-  .ioc-apply.inactive { color: var(--muted); cursor: default; }
+  .ioc-apply, .ioc-rule-status { flex: 0 0 58px; color: var(--muted); font-size: 11px; }
+  .ioc-apply { display: flex; align-items: center; gap: 5px; min-height: 26px; cursor: pointer; }
+  .ioc-rule-status { text-align: center; }
+  .ioc-apply input { appearance: none; display: inline-flex; align-items: center; width: 27px; height: 16px; margin: 0; padding: 2px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface-weak); color: inherit; cursor: inherit; }
+  .ioc-apply input::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+  .ioc-apply input:checked { justify-content: flex-end; border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
+  .ioc-apply input:disabled { opacity: .55; cursor: default; }
+  .ioc-apply input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (forced-colors: active) { .ioc-apply input { appearance: auto; } .ioc-apply input::after { content: none; } }
   .ioc-query-error { color: var(--danger); font-size: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ioc-footer { flex-wrap: wrap; flex: 0 0 auto; padding-top: 6px; background: var(--surface); border-top: 1px solid var(--border); }
 </style>

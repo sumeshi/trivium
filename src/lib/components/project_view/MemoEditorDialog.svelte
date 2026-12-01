@@ -237,7 +237,9 @@
         <input
           class="tag-input"
           bind:value={tagDraft}
-          placeholder="Add tags (comma separated)"
+          placeholder="Add tags (Enter to add)"
+          aria-label="Add tags"
+          title="Press Enter to add tags. Separate multiple tags with commas."
           disabled={memoSaving}
           on:compositionstart={tagComposition.start}
           on:compositionend={tagComposition.end}

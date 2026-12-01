@@ -42,6 +42,8 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.write('input[aria-label="Search rows"]', "match")
         web.applied(search="match"); web.results(2)
         web.drawer("Bulk annotation")
+        purpose = web.script("return document.querySelector('.bulk-form')?.firstElementChild.textContent.trim();")
+        assert purpose == "Apply flags, notes, or tags to the rows you choose.", purpose
         assert not web.script("return !!document.querySelector('[aria-label=\"Bulk flag\"] [aria-pressed=true]');")
         assert not web.script("return [...document.querySelectorAll('.bulk-form button')].some(e=>e.textContent.trim()==='Preview');")
         assert not web.script("return [...document.querySelectorAll('.bulk-form input')].some(e=>e.placeholder==='Keep');")
