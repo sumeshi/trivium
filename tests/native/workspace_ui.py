@@ -584,9 +584,12 @@ def columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Path, rep
     sha = web.element('[aria-label="Copy full SHA-256"]')
     assert data["sha"] in web.script("return arguments[0].title;", sha)
     assert not web.script("return !!document.querySelector('.brand-icon');")
+    header_geometry = "return [...document.querySelectorAll('.project-title,.sha-button,.workspace-menu')].map(e=>e.getBoundingClientRect().toJSON());"
+    before_copy = web.script(header_geometry)
     web.click(sha)
-    copy = wait_for(lambda: web.script("return document.querySelector('.copy-status')?.textContent;"), bool, "SHA copy result")
-    assert copy == "SHA-256 copied", copy
+    copy = wait_for(lambda: web.script("return document.querySelector('.toast.success')?.textContent.trim();"),
+                    lambda text: text == "SHA-256 copied.", "SHA copy is confirmed by the toast")
+    assert web.script(header_geometry) == before_copy, "Copy feedback must not shift the header"
     # Reopen a page that was actually materialized without this source column.
     # Its later reveal must retrieve evidence cells, not leave loading slots.
     reveal_column = data["columns"]["col_27"]

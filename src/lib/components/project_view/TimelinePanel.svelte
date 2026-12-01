@@ -370,15 +370,25 @@
   <div class="stats-panel timeline-panel" aria-busy={loading}>
     <div class="condition-toolbar">
       <TimeColumnSelect bind:column label="Timeline column" />
-      <button type="button" class="ghost" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
-      <button type="button" class="ghost" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>
-      <button type="button" class="ghost" disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
-      <button type="button" class="ghost" disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
-      <button type="button" class="ghost" disabled={!$backend || !projectId || !column} on:click={showAll}
-        title="Clear the timeline time filter and show the full period" aria-label="Show all events">Show all</button>
-      <div class="timeline-view-toggle" role="group" aria-label="Timeline breakdown">
-        <button type="button" class="ghost" aria-pressed={view === "flags"} on:click={() => view = "flags"}>Flags</button>
-        <button type="button" class="ghost" aria-pressed={view === "tags"} on:click={() => view = "tags"}>Tags</button>
+      <div class="timeline-actions">
+        <button type="button" class="ghost" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
+        <button type="button" class="ghost" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>
+        <button type="button" class="ghost" disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
+        <button type="button" class="ghost" disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
+        <button type="button" class="ghost" disabled={!$backend || !projectId || !column} on:click={showAll}
+          title="Clear the timeline time filter and show the full period" aria-label="Show all events">Show all</button>
+        <button type="button" class="ghost timeline-view-toggle"
+          title={view === "flags" ? "Show tags" : "Show flags"}
+          aria-label={view === "flags" ? "Show tags" : "Show flags"}
+          on:click={() => view = view === "flags" ? "tags" : "flags"}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            {#if view === "flags"}
+              <path d="M20 13 11 22 2 13V2h11l9 9Z" /><circle cx="7.5" cy="7.5" r="1" />
+            {:else}
+              <path d="M4 22V3m0 0c5-4 9 4 14 0v11c-5 4-9-4-14 0" />
+            {/if}
+          </svg>
+        </button>
       </div>
     </div>
     {#if open}
@@ -535,9 +545,9 @@
 
 <style>
   .timeline-panel { padding: 0; min-width: 0; }
-  .timeline-view-toggle { display: flex; gap: 2px; margin-left: auto; }
-  .timeline-view-toggle button { height: 25px; padding: 0 7px; font-size: 11px; }
-  .timeline-view-toggle button[aria-pressed='true'] { border-color: var(--accent-border); background: var(--accent-soft); }
+  .timeline-actions { display: flex; align-items: center; gap: 4px; }
+  .timeline-actions button { flex: 0 0 auto; height: 27px; padding: 0 7px; white-space: nowrap; }
+  .timeline-actions .timeline-view-toggle { display: inline-flex; align-items: center; justify-content: center; width: 27px; padding: 0; }
   .timeline-chart { width: 100%; min-width: 0; }
   .timeline-svg { width: 100%; height: 202px; background: var(--surface-weak); border: 1px solid var(--border); cursor: crosshair; touch-action: none; user-select: none; }
   .timeline-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; margin: 6px 0; }

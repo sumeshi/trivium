@@ -75,6 +75,45 @@ def _copy_audit(web) -> None:
     """), "Copy audit must forward to the actual clipboard implementation"
 
 
+def _copy_notice(web, message: str) -> None:
+    notice = wait_for(lambda: web.script("""
+      const toast=document.querySelector('.background-notices .toast.success[role=status]');
+      if(!toast)return null;
+      const host=toast.parentElement,rect=toast.getBoundingClientRect();
+      return {message:toast.textContent.trim(),fixed:getComputedStyle(host).position==='fixed',
+        right:rect.left>=innerWidth/2,bottom:rect.top>=innerHeight/2};
+    """), lambda value: value and value["message"] == message, "copy succeeds in the existing bottom-right notification")
+    assert notice["fixed"] and notice["right"] and notice["bottom"], notice
+    assert not web.script("return !!document.querySelector('.row-detail-copy-status');"), "Clipboard feedback must not add a status row to the dialog"
+
+
+def _detail_layout(web) -> dict:
+    return web.script("""
+      return Object.fromEntries(['.row-detail-dialog','.cell-dialog-header','.row-detail-scroll','.row-fields']
+        .map(selector=>{const r=document.querySelector(selector).getBoundingClientRect();
+          return [selector,[r.x,r.y,r.width,r.height].map(n=>Math.round(n*100)/100)];}));
+    """)
+
+
+def _field_action_affordance(web, column_id: str) -> None:
+    point = web.script("const r=document.querySelector('.cell-dialog-header h3').getBoundingClientRect();document.querySelector('.row-detail-dialog [aria-label=Close]').focus();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};")
+    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "detail-action-hover",
+        "parameters": {"pointerType": "mouse"}, "actions": [{"type": "pointerMove", **point, "duration": 0, "origin": "viewport"}]}]})
+    initial = web.script("""
+      return {accessible:matchMedia('(hover: none), (pointer: coarse), (prefers-contrast: more), (forced-colors: active)').matches,
+        opacity:[...document.querySelectorAll('.row-field-actions button:not(:disabled)')].map(e=>Number(getComputedStyle(e).opacity))};
+    """)
+    assert initial["opacity"] and all(value == 1 if initial["accessible"] else 0 < value < 1 for value in initial["opacity"]), initial
+    button = web.script("return arguments[0].querySelector('.row-field-actions button:not(:disabled)');", _field(web, column_id))
+    web.script("arguments[0].focus();", button)
+    assert web.script("return Number(getComputedStyle(arguments[0]).opacity);", button) == 1, "Keyboard focus reveals the field action clearly"
+    web.script("document.querySelector('.row-detail-dialog [aria-label=Close]').focus();")
+    point = web.script("const r=arguments[0].getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};", button)
+    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "detail-action-hover",
+        "parameters": {"pointerType": "mouse"}, "actions": [{"type": "pointerMove", **point, "duration": 0, "origin": "viewport"}]}]})
+    assert web.script("return Number(getComputedStyle(arguments[0]).opacity);", button) == 1, "Hover reveals the field action clearly"
+
+
 def _missing_cell_actions(web, project_id: str, column_id: str, total: int) -> None:
     before = web.query()
 
@@ -119,6 +158,7 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
     assert len(fields) == len(columns) and all(any(width > 0 for width in item["borders"]) for item in fields), fields
     assert web.script("return arguments[0].querySelector('.row-field-value').textContent;", _field(web, columns["huge"])) == "18446744073709551615"
     assert web.script("return arguments[0].querySelector('button[aria-label^=\"Filter in \"]').disabled;", _field(web, columns["nullable"]))
+    _field_action_affordance(web, columns["id"])
     _copy_audit(web)
     try:
         expected_row = "\n".join(f"{label}: {'null' if first_row[label] is None else first_row[label]}"
@@ -127,10 +167,11 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
                                         _field(web, columns["hidden_value"]))
         assert not web.script("return !!document.querySelector('.data-header [data-column-id=\"'+arguments[0]+'\"]');",
                               columns["hidden_value"])
+        layout = _detail_layout(web)
         before = web.checkpoint()
         web.named("Copy all fields", ".cell-dialog-header")
-        wait_for(lambda: web.script("return document.querySelector('.row-detail-copy-status')?.textContent;"),
-                 lambda status: bool(status and "Copied" in status), "the full row reaches the real clipboard")
+        _copy_notice(web, "Copied all fields.")
+        assert _detail_layout(web) == layout, "Copy feedback must not move the dialog header or fields"
         copied = web.script("return window.__detailCopyAudit.values;")
         assert copied and all(value == expected_row for value in copied), [len(value) for value in copied]
         reads = [entry for entry in web.trace(after=before) if entry["name"] == "get_row_cells"]
@@ -148,7 +189,7 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
                     {"type": "keyDown", "value": "\ue007"}, {"type": "keyUp", "value": "\ue007"}]}]})
             else:
                 web.named(f"Copy {label}", ".row-detail-dialog")
-            wait_for(lambda: web.script("return document.querySelector('.row-detail-copy-status')?.textContent;"), lambda value: bool(value and "Copied" in value and label in value), f"{label} reaches the real clipboard")
+            _copy_notice(web, f"Copied {label}.")
             assert web.script("return !!document.querySelector('.row-detail-dialog');"), 'Copy must keep the row dialog open'
             copied = web.script("return window.__detailCopyAudit.values.slice(arguments[0]);", before)
             assert copied and all(value == expected for value in copied), (label, copied)
@@ -215,6 +256,8 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         "full_row_copy_preserves_hidden_fields_null_empty_and_line_endings": True,
         "missing_fields_omitted_from_row_copy": True, "owned_full_row_reads": len(reads),
         "clipboard_audit": "Payload recorded while forwarding to the actual clipboard implementation",
+        "copy_feedback_uses_bottom_right_toast_without_layout_shift": True,
+        "field_actions_reveal_on_hover_and_keyboard_focus": True,
         "exact_in_out_filters": True, "filter_out_uses_cell_context_menu": True, "context_input": context_input,
         "cell_search_preserves_scope_and_rules": True, "result_position_between_detail_arrows": True,
         "missing_cell_context_menu_suppressed": True, "missing_cell_left_click_detail": True,
@@ -230,6 +273,15 @@ def _timeline(web, project_id: str, evidence: Path) -> dict:
     wait_for(lambda: web.script("return !!document.querySelector('.timeline-chart');"), bool, "real timestamp histogram opens")
     web.named("Show all", ".analysis-drawer")
     wait_for(lambda: web.script("return Number(document.querySelector('.timeline-chart')?.dataset.outside??-1);"), lambda count: count == 0, "all sparse and dense events included")
+    toolbar = web.script("""
+      const buttons=[...document.querySelectorAll('.timeline-actions > button.timeline-view-toggle')],toggle=buttons[0];
+      const all=document.querySelector('.timeline-actions > [aria-label="Show all events"]');
+      if(!toggle||!all)return null;
+      const t=toggle.getBoundingClientRect(),a=all.getBoundingClientRect();
+      return {count:buttons.length,label:toggle.getAttribute('aria-label'),text:toggle.textContent.trim(),
+        aligned:Math.abs((t.top+t.bottom-a.top-a.bottom)/2)<=1};
+    """)
+    assert toolbar == {"count": 1, "label": "Show tags", "text": "", "aligned": True}, toolbar
     legend = web.script("const legend=document.querySelector('.timeline-legend'),chart=document.querySelector('.timeline-chart');return {labels:[...legend.children].map(e=>e.textContent),below:legend.getBoundingClientRect().top>=chart.getBoundingClientRect().bottom-1};")
     assert legend == {"labels": ["Critical", "Suspicious", "Safe", "Unflagged"], "below": True}, legend
     assert not web.script("return !!document.querySelector('.timeline-summary,.timeline-help,.timeline-notice');"), "An inclusive valid timeline has no redundant count or help row"
@@ -283,7 +335,7 @@ def _timeline_tags(web, project_id: str) -> dict:
         """)
 
     checkpoint = web.checkpoint()
-    web.named("Tags", ".timeline-view-toggle")
+    web.named("Show tags", ".timeline-panel")
     complete = {"review": 2, "priority": 1}
     wait_for(counts, lambda value: value == complete, "Tag mode counts both labels on the same event")
     assert web.script("return !!document.querySelector('.timeline-tag-legend');")
@@ -315,10 +367,11 @@ def _timeline_tags(web, project_id: str) -> dict:
     web.applied(projectId=project_id, search='@tag:"priority"')
     web.results(1)
     wait_for(counts, lambda value: value == overlap, "Tag histogram follows the current row query")
-    web.named("Flags", ".timeline-view-toggle")
+    web.named("Show flags", ".timeline-panel")
     wait_for(lambda: web.script("return !!document.querySelector('.timeline-flag-marker[data-flag=\"critical\"][data-count=\"1\"]')"),
              bool, "Flags remain available after inspecting tags")
-    return {"all_counts": complete, "selected_counts": overlap, "overlap_preserves_event_total": True}
+    return {"all_counts": complete, "selected_counts": overlap, "overlap_preserves_event_total": True,
+        "single_icon_toggle_shows_the_opposite_action": True}
 
 
 def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) -> None:

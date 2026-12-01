@@ -6,7 +6,7 @@ from pathlib import Path
 import statistics
 import uuid
 
-from detail_timeline_checks import _copy_audit
+from detail_timeline_checks import _copy_audit, _copy_notice
 from feedback_checks import _clear, _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
@@ -129,7 +129,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict, m
             _copy_audit(web)
             try:
                 web.named("Copy very_long", ".row-detail-dialog")
-                wait_for(lambda: web.script("return document.querySelector('.row-detail-copy-status').textContent;"), lambda text: "Copied very_long" in text, "the full long field is copied")
+                _copy_notice(web, "Copied very_long.")
                 values = web.script("return window.__detailCopyAudit.values;")
                 assert values and all(value == long_value for value in values), [len(value) for value in values]
             finally:

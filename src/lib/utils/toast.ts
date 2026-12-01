@@ -5,12 +5,16 @@ export const toast = writable<{
   tone: "success" | "error";
 } | null>(null);
 
+let timer: ReturnType<typeof setTimeout> | undefined;
+
 export function showToast(
   message: string,
   tone: "success" | "error" = "success"
 ) {
+  clearTimeout(timer);
   toast.set({ message, tone });
-  setTimeout(() => {
+  timer = setTimeout(() => {
+    timer = undefined;
     toast.set(null);
   }, 3200);
 }

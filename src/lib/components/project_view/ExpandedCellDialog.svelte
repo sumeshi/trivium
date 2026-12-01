@@ -28,7 +28,6 @@
   let alive = true;
   let fields: ReadonlyMap<string, DetailField> = new Map();
   let loadedKey = '';
-  let copyStatus = '';
   let copyingTarget: DetailTarget | null = null;
   let closeButton: HTMLButtonElement | null = null;
   let dialogEl: HTMLDivElement | null = null;
@@ -189,14 +188,12 @@
       focusColumn = previousFocus?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId;
     }
     loadedKey = sourceKey;
-    copyStatus = '';
     details.load($expandedCell, detailColumns, $expandedCell.row.cells);
     void revealFocus(sourceKey, $expandedCell.columnId, focusClose);
   } else if (!sourceKey && loadedKey) {
     fieldObserver?.disconnect();
     fieldObserver = null;
     loadedKey = '';
-    copyStatus = '';
     details.clear();
     restoreFocus();
   }
@@ -227,12 +224,10 @@
     try {
       await writeClipboard(text);
       if (key !== sourceKey || !$expandedCell) return;
-      copyStatus = text === '' ? `Copied empty string from ${label}.` : `Copied ${label}.`;
-      dispatch('notify', { message: copyStatus, tone: 'success' });
+      dispatch('notify', { message: text === '' ? `Copied empty string from ${label}.` : `Copied ${label}.`, tone: 'success' });
     } catch (error) {
       if (key !== sourceKey || !$expandedCell) return;
-      copyStatus = errorMessage(error, 'Failed to copy field value.');
-      dispatch('notify', { message: copyStatus, tone: 'error' });
+      dispatch('notify', { message: errorMessage(error, 'Failed to copy field value.'), tone: 'error' });
     }
   };
 
@@ -244,7 +239,6 @@
     const labels = get(columnLabels);
     const isCurrent = () => alive && get(expandedCell) === target && get(projectDetail)?.project.meta.id === target.projectId;
     copyingTarget = target;
-    copyStatus = 'Preparing row…';
     try {
       const cells = await reads.run('copy-row', api, requestId => api.getRowCells({
         projectId: target.projectId, rowIndex: target.rowIndex, requestId,
@@ -252,17 +246,15 @@
       if (!isCurrent()) return;
       const text = detailCopyRow(project.columns, labels, cells);
       if (text === null) {
-        copyStatus = 'This row has no field values to copy.';
+        dispatch('notify', { message: 'This row has no field values to copy.', tone: 'error' });
         return;
       }
       await writeClipboard(text);
       if (!isCurrent()) return;
-      copyStatus = 'Copied all fields.';
-      dispatch('notify', { message: copyStatus, tone: 'success' });
+      dispatch('notify', { message: 'Copied all fields.', tone: 'success' });
     } catch (error) {
       if (!isCurrent()) return;
-      copyStatus = errorMessage(error, 'Failed to copy row fields.');
-      dispatch('notify', { message: copyStatus, tone: 'error' });
+      dispatch('notify', { message: errorMessage(error, 'Failed to copy row fields.'), tone: 'error' });
     } finally {
       if (copyingTarget === target) copyingTarget = null;
     }
@@ -319,7 +311,6 @@
         </div>
       </div>
       {#if navigationState.error}<p class="memo-error" role="alert">{navigationState.error}</p>{/if}
-      <p class="row-detail-copy-status" role="status" aria-live="polite">{copyStatus}</p>
       <!-- Scrollable content needs a tab stop for keyboard navigation. -->
       <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
       <div class="row-detail-scroll" bind:this={scrollEl} tabindex="0" role="region" aria-label="Row fields" on:scroll={handleFieldScroll}>
@@ -386,13 +377,16 @@
   dd { margin: 0; min-width: 0; }
   .row-field-body { padding: 4px 8px; }
   .row-field-actions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 3px 3px 3px 0; }
-  .row-field-actions button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); }
-  .row-field-actions button:hover:not(:disabled) { color: var(--fg); background: var(--surface-weak); }
+  .row-field-actions button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); opacity: .7; }
+  .row-detail-field:hover .row-field-actions button:not(:disabled),
+  .row-detail-field:focus-within .row-field-actions button:not(:disabled) { color: var(--fg); opacity: 1; }
+  .row-field-actions button:hover:not(:disabled), .row-field-actions button:focus-visible:not(:disabled) { background: var(--surface-weak); }
   .row-field-actions button:disabled { opacity: .4; }
   .row-field-value { margin: 0; color: var(--fg); font: 11.5px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
   .row-field-empty { color: var(--muted); font-size: 11.5px; line-height: 18px; }
-  .row-detail-copy-status { margin: 0; min-height: 0; color: var(--muted); font-size: 11px; }
-  .row-detail-copy-status:empty { display: none; }
   .memo-error { margin: 0 0 6px; }
+  @media (hover: none), (pointer: coarse), (prefers-contrast: more), (forced-colors: active) {
+    .row-field-actions button:not(:disabled) { color: var(--fg); opacity: 1; }
+  }
   @media (max-width: 480px) { .row-detail-field { grid-template-columns: minmax(76px, 28%) minmax(0, 1fr) 75px; } }
 </style>

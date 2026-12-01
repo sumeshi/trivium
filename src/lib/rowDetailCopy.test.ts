@@ -61,7 +61,6 @@ try {
   await Promise.all([copying,duplicate]);
   assert.deepEqual(copied,['Message: literal "quotes"\nHidden: '+values.hidden.text+'\nEmpty: \nNullable: null']);
   assert.equal(dialog.$capture_state().$expandedCell.rowIndex,91);
-  assert.equal(dialog.$capture_state().copyStatus,'Copied all fields.');
   assert.deepEqual(notices,[{message:'Copied all fields.',tone:'success'}]);
 } finally {dialog.$destroy();}
 `));

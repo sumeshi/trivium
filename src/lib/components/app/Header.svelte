@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { createEventDispatcher } from 'svelte';
   import type { LoadProjectResponse } from '../../types';
   import type { Backend } from '../../backend';
   import { theme, setTheme, themeOptions } from '../../theme';
@@ -9,6 +9,7 @@
   import { parseTheme } from '../../themeModel';
   import { BUILD_LABEL } from '../../buildInfo';
   import { writeClipboard } from '../../clipboard';
+  import { showToast } from '../../utils/toast';
   import { tableTextSize, TABLE_TEXT_SIZES, DEFAULT_TABLE_TEXT_SIZE, adjustTableTextSize, setTableTextSize } from '../../tableTextSize';
 
   export let projectDetail: LoadProjectResponse | null;
@@ -20,8 +21,6 @@
   let appearanceOpen = false;
   let importReportOpen = false;
   let reportProjectId = projectDetail?.project.meta.id ?? null;
-  let copyMessage = '';
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   $: meta = projectDetail?.project.meta;
   $: if ((meta?.id ?? null) !== reportProjectId) {
@@ -33,14 +32,12 @@
   const shortSha = (sha: string) => `${sha.slice(0, 12)}${sha.length > 12 ? '…' : ''}`;
 
   const copyText = async (value: string, label: string) => {
-    let copied = false;
     try {
       await writeClipboard(value);
-      copied = true;
-    } catch { /* The status below reports denied access. */ }
-    copyMessage = copied ? `${label} copied` : `Could not copy ${label}`;
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => { copyMessage = ''; }, 2400);
+      showToast(`${label} copied.`);
+    } catch {
+      showToast(`Could not copy ${label}.`, 'error');
+    }
   };
   const copySha = async () => {
     if (meta?.source_sha256) await copyText(meta.source_sha256, 'SHA-256');
@@ -60,7 +57,6 @@
     if (next) void setTheme(next);
   };
 
-  onDestroy(() => { if (copyTimer) clearTimeout(copyTimer); });
 </script>
 
 <svelte:document on:click={closeOutside} on:keydown={closeOnEscape} />
@@ -105,7 +101,6 @@
   </div>
 
   <div class="header-actions">
-    <span class="copy-status" role="status" aria-live="polite">{copyMessage}</span>
     {#if importNeedsAttention(meta?.import_report) && meta?.import_report}
       <button type="button" class="import-report-indicator"
         class:incomplete={meta.import_report.skippedRecords > 0 || meta.import_report.unreadableTail}
@@ -265,7 +260,6 @@
   .icon-button::-webkit-details-marker { display: none; }
   .icon-button:hover, .workspace-menu[open] > summary { background: var(--surface-weak); color: var(--fg); }
   button:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
-  .copy-status { color: var(--muted); font-size: 11px; white-space: nowrap; }
   .workspace-menu { position: relative; }
   .workspace-options {
     position: absolute;
@@ -291,5 +285,4 @@
   .menu-action:disabled { opacity: .45; cursor: default; }
   .project-description { margin: 5px 5px 2px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; overflow-wrap: anywhere; max-height: 96px; overflow-y: auto; }
   .build-identity { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 5px 2px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10.5px; }
-  @media (max-width: 540px) { .copy-status { position: absolute; right: 44px; bottom: 0; font-size: 10px; } }
 </style>
