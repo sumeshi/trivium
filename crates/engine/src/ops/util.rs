@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use polars::prelude::Series;
 use serde_json::Value;
 
-use crate::condition::PreparedNode;
+use crate::condition::eval;
 use crate::error::AppError;
 use crate::models::ColorRule;
 use crate::value_utils::anyvalue_to_json;
@@ -37,16 +37,8 @@ pub fn matched_rule_color(
     row: &HashMap<String, Value>,
     rules: &[ColorRule],
 ) -> Result<Option<String>, AppError> {
-    matched_rule_color_with_tags(row, &[], rules)
-}
-
-pub(crate) fn matched_rule_color_with_tags(
-    row: &HashMap<String, Value>,
-    tags: &[String],
-    rules: &[ColorRule],
-) -> Result<Option<String>, AppError> {
     for rule in rules {
-        if PreparedNode::prepare(&rule.condition)?.eval_with_tags(row, tags)? {
+        if eval(&rule.condition, row)? {
             return Ok(Some(rule.color.clone()));
         }
     }

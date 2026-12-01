@@ -17,7 +17,7 @@ use crate::{
     storage::load_color_rules,
 };
 
-use super::super::util::{collect_row_record_from_series, matched_rule_color_with_tags};
+use super::super::util::{collect_row_record_from_series, matched_rule_color};
 use super::page::is_unrestricted_flag_filter;
 use super::target::QuerySpec;
 
@@ -81,7 +81,7 @@ pub(super) fn apply_page_colors(
         .collect();
     for (position, row) in rows.iter_mut().enumerate() {
         let record = collect_row_record_from_series(&series_map, &column_names, position);
-        row.color = matched_rule_color_with_tags(&record, &row.tags, rules)?;
+        row.color = matched_rule_color(&record, rules)?;
     }
     Ok(())
 }

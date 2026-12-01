@@ -29,6 +29,11 @@ pub struct ColorRulesResponse {
 fn normalize_rules(rules: Vec<ColorRule>) -> Result<Vec<ColorRule>, AppError> {
     let mut normalized = Vec::with_capacity(rules.len());
     for rule in rules {
+        if rule.condition.reads_tags() {
+            return Err(AppError::Message(
+                "Color rules cannot match annotation tags.".into(),
+            ));
+        }
         let name = rule.name.trim();
         if name.is_empty() {
             continue;

@@ -6,13 +6,14 @@ use std::path::PathBuf;
 
 use uuid::Uuid;
 
-use trivium_engine::condition::{Condition, Node, Op};
+use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, TagCondition};
 use trivium_engine::models::ColorRule;
 use trivium_engine::ops;
 use trivium_engine::ops::flags::UpdateFlagPayload;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec};
 use trivium_engine::ops::rules::{color_rules, save_color_rules, SaveColorRulesPayload};
+use trivium_engine::storage::{load_setting_bytes, save_setting_bytes};
 use trivium_engine::store::ProjectsStore;
 
 mod common;
@@ -326,6 +327,65 @@ fn invalid_colors_and_too_many_rules_fail_and_missing_columns_are_ignored() {
     let response = query(&store, id);
     assert_eq!(response.total_filtered_rows, 12);
     assert!(response.rows.iter().all(|row| row.color.is_none()));
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn annotation_tag_color_rules_are_rejected_on_save_and_ignored_on_load() {
+    let (root, store, id, ids) = setup();
+    let project_dir = store.project_dir(&id);
+    let valid = save(
+        &store,
+        id,
+        vec![rule(
+            "alice-red",
+            condition(&common::id(&ids, "user"), Op::Eq, &["alice"]),
+            "#ff0000",
+        )],
+    );
+    let original = load_setting_bytes(&project_dir, "colors").unwrap();
+    let invalid = rule(
+        "without-review",
+        Node::Group(Group {
+            kind: GroupKind::And,
+            children: vec![Node::Group(Group {
+                kind: GroupKind::Or,
+                children: vec![Node::Tag(TagCondition {
+                    tag: "review".into(),
+                    negated: true,
+                })],
+            })],
+        }),
+        "#00ff00",
+    );
+    let mut replacement = valid.clone();
+    replacement[0].color = "#0000ff".into();
+    replacement.push(invalid.clone());
+    let error = save_color_rules(
+        &store,
+        SaveColorRulesPayload {
+            project_id: id,
+            rules: replacement,
+        },
+    )
+    .expect_err("nested tag predicate must be rejected");
+    assert!(error.to_string().contains("annotation tags"), "{error}");
+    assert_eq!(
+        load_setting_bytes(&project_dir, "colors").unwrap(),
+        original
+    );
+
+    let stored = serde_json::to_vec(&[invalid, valid[0].clone()]).unwrap();
+    save_setting_bytes(&project_dir, "colors", &stored).unwrap();
+    assert_eq!(load(&store, id), valid);
+    let response = query(&store, id);
+    assert_eq!(response.rows[0].color.as_deref(), Some("#ff0000"));
+    assert_eq!(response.rows[6].color, None);
+    assert_eq!(
+        load_setting_bytes(&project_dir, "colors").unwrap(),
+        Some(stored)
+    );
 
     let _ = fs::remove_dir_all(root);
 }

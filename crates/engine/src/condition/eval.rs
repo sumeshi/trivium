@@ -236,22 +236,14 @@ impl PreparedNode {
 
     /// Evaluates the prepared tree against one row. No regex is compiled here.
     pub fn eval(&self, row: &HashMap<String, Value>) -> Result<bool, EvalError> {
-        self.eval_with_tags(row, &[])
-    }
-
-    pub(crate) fn eval_with_tags(
-        &self,
-        row: &HashMap<String, Value>,
-        tags: &[String],
-    ) -> Result<bool, EvalError> {
         match self {
             Self::Condition(condition) => condition.eval(row),
-            Self::Tag(condition) => Ok(condition.eval(tags)),
+            Self::Tag(condition) => Ok(condition.eval(&[])),
             Self::Format(condition) => Ok(condition.eval(row)),
             Self::Group(group) => match group.kind {
                 GroupKind::And => {
                     for child in &group.children {
-                        if !child.eval_with_tags(row, tags)? {
+                        if !child.eval(row)? {
                             return Ok(false);
                         }
                     }
@@ -259,7 +251,7 @@ impl PreparedNode {
                 }
                 GroupKind::Or => {
                     for child in &group.children {
-                        if child.eval_with_tags(row, tags)? {
+                        if child.eval(row)? {
                             return Ok(true);
                         }
                     }

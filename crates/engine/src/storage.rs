@@ -38,9 +38,14 @@ pub(crate) fn is_recognized_flag(entry: &crate::models::FlagEntry) -> bool {
 }
 
 pub fn load_color_rules(project_dir: &Path) -> Result<Option<Vec<ColorRule>>> {
-    load_setting_bytes(project_dir, "colors")?
-        .map(|bytes| serde_json::from_slice(&bytes).context("invalid color rules"))
-        .transpose()
+    let Some(bytes) = load_setting_bytes(project_dir, "colors")? else {
+        return Ok(None);
+    };
+    let mut rules: Vec<ColorRule> =
+        serde_json::from_slice(&bytes).context("invalid color rules")?;
+    // Keep source-based colors usable when a saved set contains a tag predicate.
+    rules.retain(|rule| !rule.condition.reads_tags());
+    Ok(Some(rules))
 }
 
 pub fn save_color_rules(project_dir: &Path, rules: &[ColorRule]) -> Result<()> {
