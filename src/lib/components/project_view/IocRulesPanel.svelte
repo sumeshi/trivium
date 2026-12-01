@@ -86,7 +86,7 @@
 
 <div class="ioc-panel" bind:this={panel} aria-label="IOC rules">
   <div class="ioc-controls">
-    <button type="button" class="ghost" on:click={add} disabled={busy || Boolean(draft)}
+    <button type="button" class="ghost compact-action" on:click={add} disabled={busy || Boolean(draft)}
       title={draft ? 'Save or discard the new rule before adding another.' : undefined}>Add rule</button>
     <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} rules · All rows</span>
     <span class="ioc-spacer"></span>
@@ -178,11 +178,11 @@
   {#if pickerError || $editorState.error}<p class="memo-error" role="alert">{pickerError || $editorState.error}</p>
   {:else if $editorState.notice || busy}<p class="condition-count" role="status">{busy ? 'Working…' : $editorState.notice}</p>{/if}
   <div class="ioc-footer">
-    <button type="button" class="ghost" on:click={() => void iocEditor.undo()} disabled={busy}
+    <button type="button" class="ghost compact-action" on:click={() => void iocEditor.undo()} disabled={busy}
       title="Restore the last bulk operation in this case">Undo</button>
     <span class="ioc-spacer"></span>
-    <button type="button" class="ghost" on:click={() => iocEditor.discard()} disabled={busy || !dirty}>Discard</button>
-    <button type="button" class="primary" title={draftProblem ?? applyProblem ?? (applying ? 'Save changes and annotate matching rows.' : undefined)}
+    <button type="button" class="ghost compact-action" on:click={() => iocEditor.discard()} disabled={busy || !dirty}>Discard</button>
+    <button type="button" class="primary compact-action" title={draftProblem ?? applyProblem ?? (applying ? 'Save changes and annotate matching rows.' : undefined)}
       on:click={() => void iocEditor.save()} disabled={busy || !dirty || Boolean(draftProblem || applyProblem)}>
       {applying ? 'Save & apply' : 'Save rules'}
     </button>
@@ -192,7 +192,7 @@
 <style>
   .ioc-panel { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; height: 100%; }
   .ioc-controls, .ioc-rule-actions, .ioc-footer { display: flex; align-items: center; gap: 6px; }
-  .ioc-controls button, .ioc-rule-actions button, .ioc-footer button { padding: 4px 7px; }
+  .ioc-controls .icon-button { padding: 4px 7px; }
   .ioc-spacer { flex: 1; }
   .ioc-intro, .ioc-empty { margin: 0; }
   .ioc-content { display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 7fr); flex: 1; min-width: 0; min-height: 0; gap: 6px; }

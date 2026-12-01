@@ -227,6 +227,19 @@ button.primary:disabled {
   cursor: not-allowed;
 }
 
+button.compact-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .tool-button {
   display: inline-flex;
   align-items: center;

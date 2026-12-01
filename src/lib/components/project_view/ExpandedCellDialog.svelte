@@ -326,7 +326,7 @@
               <dd class="row-field-body">
                 {#if field?.state === 'error'}
                   <p class="memo-error">Failed to load the full field value: {field.error}</p>
-                  <button type="button" class="ghost" aria-label={`Retry ${label}`} on:click={() => details.retry(column)}>Retry</button>
+                  <button type="button" class="ghost compact-action" aria-label={`Retry ${label}`} on:click={() => details.retry(column)}>Retry</button>
                 {:else if value}
                   {#if value.kind === 'missing'}
                     <span class="row-field-value row-field-empty" data-value-kind="missing">Missing field</span>

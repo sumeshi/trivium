@@ -537,7 +537,7 @@
       </div>
       {#if activeTool === 'conditions' || activeTool === 'groups'}
         <div class="analysis-drawer-footer">
-          <button type="button" class="ghost" on:click={() => void openRelatedTool(activeTool === 'conditions' ? 'groups' : 'conditions')}>
+          <button type="button" class="ghost compact-action" on:click={() => void openRelatedTool(activeTool === 'conditions' ? 'groups' : 'conditions')}>
             {activeTool === 'conditions' ? 'Go to Groups' : 'Go to Rules'}
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
@@ -622,7 +622,7 @@
   .analysis-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
   .analysis-body.extract-content { display: flex; flex-direction: column; overflow: hidden; }
   .analysis-drawer-footer { flex: 0 0 auto; padding: 5px 10px; border-top: 1px solid var(--border); }
-  .analysis-drawer-footer button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; height: 26px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
+  .analysis-drawer-footer button { width: 100%; }
   .flag-checkbox-option {
     display: flex;
     align-items: center;

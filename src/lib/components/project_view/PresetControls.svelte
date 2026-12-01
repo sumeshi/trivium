@@ -129,10 +129,10 @@
   <p class="condition-count preset-description">Saves search, flag / bookmark filters, rules, hidden columns, sort and column layout.</p>
   <div class="condition-toolbar">
     <span class="filter-label">Preset</span>
-    <button type="button" class="ghost" on:click={savePreset} disabled={busy || !ready}>
+    <button type="button" class="ghost compact-action" on:click={savePreset} disabled={busy || !ready}>
       Save preset file
     </button>
-    <button type="button" class="ghost" on:click={applyPreset} disabled={busy || !ready}>
+    <button type="button" class="ghost compact-action" on:click={applyPreset} disabled={busy || !ready}>
       Load preset file
     </button>
   </div>

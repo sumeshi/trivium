@@ -295,9 +295,9 @@
     </div>
     {#if presentation.pages > 1}
       <nav class="group-pages" aria-label="Group result pages">
-        <button type="button" class="ghost" on:click={() => page = presentation.page - 1} disabled={presentation.page === 0} aria-label="Previous group page">Previous</button>
+        <button type="button" class="ghost compact-action" on:click={() => page = presentation.page - 1} disabled={presentation.page === 0} aria-label="Previous group page">Previous</button>
         <span>{presentation.page + 1} / {presentation.pages} · {GROUP_PAGE_SIZE} per page</span>
-        <button type="button" class="ghost" on:click={() => page = presentation.page + 1} disabled={presentation.page + 1 >= presentation.pages} aria-label="Next group page">Next</button>
+        <button type="button" class="ghost compact-action" on:click={() => page = presentation.page + 1} disabled={presentation.page + 1 >= presentation.pages} aria-label="Next group page">Next</button>
       </nav>
     {/if}
   {:else if !loading && !error}
@@ -344,5 +344,4 @@
   .path-column { color: var(--muted); }
   .group-count { flex: 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
   .group-pages { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 10px; color: var(--muted); }
-  .group-pages .ghost { font-size: 10px; }
 </style>

@@ -371,13 +371,13 @@
     <div class="condition-toolbar">
       <TimeColumnSelect bind:column label="Timeline column" />
       <div class="timeline-actions">
-        <button type="button" class="ghost" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
-        <button type="button" class="ghost" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>
-        <button type="button" class="ghost" disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
-        <button type="button" class="ghost" disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
-        <button type="button" class="ghost" disabled={!$backend || !projectId || !column} on:click={showAll}
+        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
+        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>
+        <button type="button" class="ghost compact-action timeline-icon" disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
+        <button type="button" class="ghost compact-action timeline-icon" disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
+        <button type="button" class="ghost compact-action" disabled={!$backend || !projectId || !column} on:click={showAll}
           title="Clear the timeline time filter and show the full period" aria-label="Show all events">Show all</button>
-        <button type="button" class="ghost timeline-view-toggle"
+        <button type="button" class="ghost compact-action timeline-icon timeline-view-toggle"
           title={view === "flags" ? "Show tags" : "Show flags"}
           aria-label={view === "flags" ? "Show tags" : "Show flags"}
           on:click={() => view = view === "flags" ? "tags" : "flags"}>
@@ -546,8 +546,8 @@
 <style>
   .timeline-panel { padding: 0; min-width: 0; }
   .timeline-actions { display: flex; align-items: center; gap: 4px; }
-  .timeline-actions button { flex: 0 0 auto; height: 27px; padding: 0 7px; white-space: nowrap; }
-  .timeline-actions .timeline-view-toggle { display: inline-flex; align-items: center; justify-content: center; width: 27px; padding: 0; }
+  .timeline-actions button { flex: 0 0 auto; }
+  .timeline-icon { width: 27px; padding: 0; }
   .timeline-chart { width: 100%; min-width: 0; }
   .timeline-svg { width: 100%; height: 202px; background: var(--surface-weak); border: 1px solid var(--border); cursor: crosshair; touch-action: none; user-select: none; }
   .timeline-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; margin: 6px 0; }

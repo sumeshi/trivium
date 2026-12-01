@@ -83,10 +83,10 @@
     </table>
     {#if inventory.total > inventory.pageSize}
       <nav aria-label="Tag pages">
-        <button type="button" class="ghost" disabled={inventory.offset === 0}
+        <button type="button" class="ghost compact-action" disabled={inventory.offset === 0}
           on:click={() => { if (inventory) offset = Math.max(0, inventory.offset - inventory.pageSize); }}>Previous</button>
         <span>{(inventory.offset + 1).toLocaleString()}–{(inventory.offset + inventory.tags.length).toLocaleString()} of {inventory.total.toLocaleString()}</span>
-        <button type="button" class="ghost" disabled={inventory.offset + inventory.tags.length >= inventory.total}
+        <button type="button" class="ghost compact-action" disabled={inventory.offset + inventory.tags.length >= inventory.total}
           on:click={() => { if (inventory) offset = inventory.offset + inventory.pageSize; }}>Next</button>
       </nav>
     {/if}
@@ -113,5 +113,4 @@
   .tag-search:hover, .tag-filter:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--fg); }
   .tag-search:focus-visible, .tag-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   nav { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 7px; color: var(--muted); }
-  nav button { height: 26px; font-size: 11px; }
 </style>

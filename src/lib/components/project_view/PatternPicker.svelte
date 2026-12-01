@@ -108,8 +108,8 @@
         <label>Definition JSON<textarea class="definition-json" aria-label="Pattern definition JSON" bind:value={json} rows="12" spellcheck="false"></textarea></label>
       {/if}
       <div class="pattern-actions">
-        <button type="button" on:click={() => { editing = null; error = ''; }} disabled={busy}>Cancel</button>
-        <button type="button" class="primary" on:click={storePattern} disabled={busy || (editing === 'new' && (!name.trim() || !pattern))}>{busy ? 'Saving…' : 'Save pattern'}</button>
+        <button type="button" class="ghost compact-action" on:click={() => { editing = null; error = ''; }} disabled={busy}>Cancel</button>
+        <button type="button" class="primary compact-action" on:click={storePattern} disabled={busy || (editing === 'new' && (!name.trim() || !pattern))}>{busy ? 'Saving…' : 'Save pattern'}</button>
       </div>
     </div>
   {:else}
@@ -138,8 +138,8 @@
       {#if loading}<p role="status">Loading patterns…</p>{:else if !visible.length}<p>No matching patterns</p>{/if}
     </div>
     <div class="pattern-actions">
-      <button type="button" on:click={newPattern} disabled={busy}>New pattern</button>
-      <button type="button" on:click={importPattern} disabled={busy}>Import JSON</button>
+      <button type="button" class="ghost compact-action" on:click={newPattern} disabled={busy}>New pattern</button>
+      <button type="button" class="ghost compact-action" on:click={importPattern} disabled={busy}>Import JSON</button>
       <button type="button" class="pattern-icon" aria-label="Reload pattern definitions" title="Reload definitions" on:click={() => { const service = get(backend); if (service) void ensureFormatsLoaded(service, true).catch(() => {}); }} disabled={busy || loading}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 7M4 12l2 7a7 7 0 0 0 12-2" /></svg>
       </button>
@@ -161,8 +161,6 @@
   .pattern-icon { flex: 0 0 25px; width: 25px; height: 25px; display: inline-flex; align-items: center; justify-content: center; padding: 2px; color: var(--muted); border: 1px solid transparent; background: transparent; border-radius: 4px; }
   .pattern-icon:hover { color: var(--fg); background: var(--surface-weak); }
   .pattern-actions { display: flex; gap: 5px; align-items: center; justify-content: flex-end; margin-top: 7px; }
-  .pattern-actions > button:not(.pattern-icon) { padding: 4px 7px; border: 1px solid var(--border); border-radius: 4px; color: var(--fg); background: var(--surface); font: inherit; }
-  .pattern-actions > button.primary { color: var(--accent-contrast); background: var(--accent); border-color: var(--accent); }
   .pattern-form { display: grid; gap: 6px; }
   label { display: grid; gap: 3px; color: var(--muted); }
   p { margin: 5px 0; color: var(--muted); }

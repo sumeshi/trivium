@@ -138,8 +138,8 @@
     </div>
   </div>
   <div class="bulk-actions bulk-wide">
-    <button type="button" class="primary" on:click={() => void run("apply")} disabled={busy || !hasPatch || targetEmpty || filteredResultUnavailable}>Apply</button>
-    <button type="button" class="ghost" on:click={() => void run("undo")} disabled={busy} title="Undo the last bulk annotation">Undo</button>
+    <button type="button" class="primary compact-action" on:click={() => void run("apply")} disabled={busy || !hasPatch || targetEmpty || filteredResultUnavailable}>Apply</button>
+    <button type="button" class="ghost compact-action" on:click={() => void run("undo")} disabled={busy} title="Undo the last bulk annotation">Undo</button>
     {#if count !== null}<span class="condition-count" role="status">{count.toLocaleString()} rows {resultKind}</span>{/if}
     {#if selectedTargetEmpty}<span class="condition-count">No rows selected</span>{/if}
   </div>
@@ -171,6 +171,5 @@
   .bulk-tag select { flex: 0 0 92px; }
   .bulk-tag input { flex: 1; }
   .bulk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
-  .bulk-actions button { padding: 4px 8px; }
   .bulk-form > p { margin: 0; }
 </style>
