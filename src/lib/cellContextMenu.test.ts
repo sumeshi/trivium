@@ -6,9 +6,9 @@ globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{append(){}}
  createElement:()=>({style:{},select(){},remove(){}})};
 globalThis.HTMLElement=class {};
 globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
- openCell(){},addFilterCondition(){},createReadScope:()=>({dispose(){}})};
+ addFilterCondition(){},createReadScope:()=>({dispose(){}})};
 const Menu=await compileHeadless('CellContextMenu');
-const props={projectId:'case',rowIndex:1,columnId:'c1',preview:'exact old value',truncated:false,kind:'string',row:{},x:0,y:0};
+const props={projectId:'case',rowIndex:1,columnId:'c1',preview:'exact old value',truncated:false,kind:'string',x:0,y:0};
 console.error=()=>{};let copies=0;
 for(const destroyed of [false,true])for(const failed of [false,true]){
  let release;
@@ -46,10 +46,10 @@ globalThis.document={dispatchEvent:()=>true,activeElement:null};globalThis.HTMLE
 console.error=()=>{};
 const projectDetail=writable({project:{meta:{id:'case'}}});let read;
 globalThis.__workspace={backend:writable({getCell:args=>read(args)}),projectDetail,
- openCell(){throw Error('must not open details');},addFilterCondition(){throw Error('must not filter or annotate');},
+ addFilterCondition(){throw Error('must not filter or annotate');},
  createReadScope:()=>({run:(_key,api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('CellContextMenu');
-const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview only',truncated:false,kind:'string',row:{},x:0,y:0};
+const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview only',truncated:false,kind:'string',x:0,y:0};
 for(const [kind,value] of [['string',''],['string','  -literal:a|b "quoted" C:\\Temp\\  '],
  ['array','["a|b", "C:\\Temp"]'],['object','{"name":"quoted value"}']]){
  read=()=>{throw Error('complete cells must not be fetched');};
@@ -84,4 +84,35 @@ for(const outcome of ['success','empty','failed','missing','null','truncated','c
  assert.equal(notices.length,['failed','missing','null','truncated'].includes(outcome)?1:0,outcome);
  if(outcome!=='destroyed')menu.$destroy();
 }
+`));
+
+test('cell Search uses the full value as the ordinary query and keeps invalid values out of the input', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+let focuses=0;
+globalThis.document={dispatchEvent:()=>true,querySelector:()=>({focus(){focuses++;}})};
+const search=writable('previous query');
+let read;
+globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
+ projectDetail:writable({project:{meta:{id:'case'}}}),search,
+ addFilterCondition(){throw Error('Search must not create a Rule');},
+ createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview',truncated:true,kind:'string',x:0,y:0};
+const raw='evidence:alpha | "keep value"\r\n-exclude';
+read=async args=>{
+ assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});
+ return {kind:'string',text:raw,truncated:false,length:raw.length};
+};
+const menu=await mountHeadless(Menu,props);
+await menu.$capture_state().searchValue();
+assert.equal(get(search),'evidence:alpha | "keep value" -exclude');
+assert.equal(focuses,1);
+menu.$destroy();
+for (const [kind,preview] of [['null','null'],['missing',''],['string',' \t\r\n '],['string','あ'.repeat(24000)]]) {
+ const invalid=await mountHeadless(Menu,{...props,kind,preview,truncated:false});
+ await invalid.$capture_state().searchValue();
+ assert.equal(get(search),'evidence:alpha | "keep value" -exclude');
+ invalid.$destroy();
+}
+assert.equal(focuses,1);
 `));

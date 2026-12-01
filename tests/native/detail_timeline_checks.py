@@ -7,8 +7,12 @@ import uuid
 
 from feedback_checks import _clear, _settle
 from fixture_cleanup import delete_fixture_project
+from refinement_checks import _scope
 from row_navigation import open_project, wait_for
 from runtime import context_click
+
+
+CELL_SEARCH_QUERY = "evidence-alpha | evidence-keep"
 
 
 def _field(web, column_id: str):
@@ -18,6 +22,19 @@ def _field(web, column_id: str):
 def _open_detail(web) -> None:
     web.click(web.script("return document.querySelector('.data-row .stickyData');"))
     wait_for(lambda: web.script("return !!document.querySelector('.row-detail-dialog');"), bool, "actual row detail opens")
+
+
+def _open_cell_menu(web, column_id: str, row_index: int):
+    cell = web.node(f'.data-row[data-row-index="{row_index}"] button[data-column-id="{column_id}"]')
+    point = web.script("""
+      const cell=arguments[0], r=cell.getBoundingClientRect(), v=document.querySelector('.virtual-viewport').getBoundingClientRect();
+      const x=Math.round((Math.max(r.left,v.left)+Math.min(r.right,v.right))/2), y=Math.round((r.top+r.bottom)/2);
+      return {x,y,hit:cell.contains(document.elementFromPoint(x,y))};
+    """, cell)
+    assert point.pop("hit"), "The source cell must be reachable for a trusted context click"
+    method = context_click(web, point)
+    wait_for(lambda: web.script("return !!document.querySelector('.cell-context-menu');"), bool, "right-click opens the real cell menu")
+    return method
 
 
 def _copy_audit(web) -> None:
@@ -100,18 +117,28 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
     web.applied(projectId=project_id, condition={"column": columns["empty"], "op": "eq", "values": [""], "negated": False})
     web.results(1)
     _clear(web, total)
-    target = web.script("return document.querySelector('.data-row button[data-column-id=\"'+arguments[0]+'\"]');", columns["message"])
-    point = web.script("const r=arguments[0].getBoundingClientRect(),v=document.querySelector('.virtual-viewport').getBoundingClientRect();const x=Math.round((Math.max(r.left,v.left)+Math.min(r.right,v.right))/2),y=Math.round((r.top+r.bottom)/2);return {x,y,hit:arguments[0].contains(document.elementFromPoint(x,y))};", target)
-    assert point.pop("hit"), "The source cell must be reachable for a trusted context click"
+    _scope(web, "nullable")
+    _settle(web)
     left = web.script("return document.querySelector('.virtual-viewport').scrollLeft;")
-    context_input = context_click(web, point)
-    wait_for(lambda: web.script("return !!document.querySelector('.cell-context-menu');"), bool, "right-click opens the real cell menu")
+    context_input = _open_cell_menu(web, columns["message"], 0)
     _settle(web)
     assert web.script("return document.querySelector('.virtual-viewport').scrollLeft;") == left, "Right-click must not pan a partly visible column and dismiss its menu"
     assert not web.script("return !!document.querySelector('.row-detail-dialog');"), "A context click must not open row details"
+    labels = web.script("return [...document.querySelectorAll('.cell-context-menu [role=menuitem]')].map(e=>e.textContent.trim());")
+    assert "Search" in labels and "View details" not in labels, labels
+    filter_out = {"column": columns["message"], "op": "ne", "values": [message], "negated": False}
     web.named("Filter out", '[aria-label="Cell actions"]')
-    web.applied(projectId=project_id, condition={"column": columns["message"], "op": "ne", "values": [message], "negated": False})
+    web.applied(projectId=project_id, condition=filter_out)
     web.results(total - 1)
+    _settle(web)
+    _open_cell_menu(web, columns["message"], 2)
+    web.named("Search", '[aria-label="Cell actions"]')
+    web.applied(projectId=project_id, search=CELL_SEARCH_QUERY, searchColumns=[columns["nullable"]], condition=filter_out)
+    assert web.results(1)["rows"][0]["id"] == 4, "Search uses the selected scope and interprets the raw query normally"
+    assert web.script("""
+      return document.querySelector('[aria-label="Search rows"]').value === arguments[0]
+        && !document.querySelector('.cell-context-menu,.row-detail-dialog');
+    """, CELL_SEARCH_QUERY), "Search fills the search box and closes the menu"
     _clear(web, total)
     requests = web.trace(after=checkpoint)
     assert not any(entry["name"] == "surrounding_rows" for entry in requests), requests
@@ -122,6 +149,7 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         "missing_fields_omitted_from_row_copy": True, "owned_full_row_reads": len(reads),
         "clipboard_audit": "Payload recorded while forwarding to the actual clipboard implementation",
         "exact_in_out_filters": True, "filter_out_uses_cell_context_menu": True, "context_input": context_input,
+        "cell_search_preserves_scope_and_rules": True,
         "right_click_preserves_horizontal_position": True, "empty_string_filter": True, "nullable_filter_disabled": True,
         "surrounding_rows_requests": 0, "owned_full_cell_reads": len(full_reads)}
 
@@ -233,6 +261,9 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
         "nullable": None if i == 0 else "present", "empty": "" if i == 0 else "present"} for i in range(202)]
     records[0]["hidden_value"] = "  hidden first line\r\nsecond\rthird\nlast  "
     records[1]["missing_in_first"] = "present"
+    records[2]["message"] = CELL_SEARCH_QUERY
+    records[3]["nullable"] = "prefix evidence-keep suffix"
+    records[4]["message"] = "prefix evidence-alpha suffix"
     source.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]

@@ -65,7 +65,6 @@
     preview: string;
     truncated: boolean;
     kind: CellKind;
-    row: CachedRow;
     x: number;
     y: number;
   };
@@ -237,7 +236,6 @@
       preview: copyText(row.cells[column]),
       truncated: row.cells?.[column]?.truncated === true,
       kind: row.cells?.[column]?.kind ?? 'string',
-      row,
       x: event.clientX,
       y: event.clientY
     };

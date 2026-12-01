@@ -1,14 +1,15 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import type { CellKind } from '../../types';
-  import type { CachedRow } from './state';
 
   import { copyText } from '../../ipcValues';
   import { writeClipboard } from '../../clipboard';
+  import { normalizeSearchText } from '../../searchScope';
   import { useWorkspace } from "../../workspaceContext";
-  const { backend, openCell, projectDetail, addFilterCondition, createReadScope } = useWorkspace();
+  const { backend, projectDetail, search, addFilterCondition, createReadScope } = useWorkspace();
 
   const reads = createReadScope();
+  const MAX_SEARCH_BYTES = 64 * 1024;
 
   export let projectId: string;
   export let rowIndex: number;
@@ -16,7 +17,6 @@
   export let preview: string;
   export let truncated: boolean;
   export let kind: CellKind;
-  export let row: CachedRow;
   export let x: number;
   export let y: number;
 
@@ -37,6 +37,7 @@
   // evaluator intentionally treats null as non-matching. Do not offer a filter
   // that would silently match a literal "null" or empty string instead.
   $: filterable = kind !== 'null' && kind !== 'missing';
+  $: searchable = filterable && (truncated || Boolean(normalizeSearchText(preview)));
 
   onDestroy(() => {
     alive = false;
@@ -136,12 +137,7 @@
     close();
   };
 
-  const viewDetails = () => {
-    openCell(projectId, columnId, preview, row);
-    close();
-  };
-
-  const createIocRule = async () => {
+  const withFullValue = async (use: (value: string, owner: { projectId: string; columnId: string }) => void) => {
     if (busy || !filterable || closed) return;
     const owner = { projectId, rowIndex, columnId };
     const current = () => alive && !closed && projectId === owner.projectId
@@ -163,7 +159,7 @@
       }
       if (!current()) return;
       close();
-      dispatch('iocRule', { projectId: owner.projectId, columnId: owner.columnId, value });
+      use(value, owner);
     } catch (error) {
       if (!current()) return;
       console.error(error);
@@ -171,6 +167,26 @@
       close();
     }
   };
+
+  const searchValue = () => {
+    if (!searchable) return;
+    return withFullValue(value => {
+      // Match what the single-line search input displays and submits.
+      const query = value.replace(/\r\n?|\n/g, ' ');
+      const normalized = normalizeSearchText(query);
+      if (!normalized) return;
+      if (normalized.length > MAX_SEARCH_BYTES || new TextEncoder().encode(normalized).byteLength > MAX_SEARCH_BYTES) {
+        dispatch('notify', { message: 'This cell exceeds the 64 KiB search query limit.', tone: 'error' });
+        return;
+      }
+      search.set(query);
+      document.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')?.focus();
+    });
+  };
+
+  const createIocRule = () => withFullValue((value, { projectId, columnId }) => {
+    dispatch('iocRule', { projectId, columnId, value });
+  });
 </script>
 
 <svelte:window
@@ -206,12 +222,13 @@
   >
     Filter out
   </button>
+  <button type="button" role="menuitem" disabled={busy || !searchable}
+    title={searchable ? 'Use this value as the search query' : 'This cell has no text to search.'} on:click={searchValue}>
+    Search
+  </button>
   <button type="button" role="menuitem" disabled={busy || kind === 'missing'}
     title={kind === 'missing' ? 'This field is missing; there is no value to copy.' : ''} on:click={copyValue}>
     Copy value
-  </button>
-  <button type="button" role="menuitem" disabled={busy} on:click={viewDetails}>
-    View details
   </button>
   <button type="button" role="menuitem" disabled={busy || !filterable}
     title={filterable ? 'Create a Critical IOC rule from this exact value.' : 'Null and missing cells have no IOC rule value.'}

@@ -46,6 +46,8 @@ You can also drag and drop files into the window to review the import settings b
 
 Search for keywords, restrict searches to selected columns, or build more complex conditions using AND, OR, and NOT. Use the back and forward buttons to revisit previous filter rules.
 
+Right-click a cell and choose **Search** to use its value in the search box.
+
 Save filter rules, column layouts, and sort order as presets for files with matching columns.
 
 <img src="assets/screenshots/filter-rules.png" alt="Filter rules matching EventID 4624" width="720">
