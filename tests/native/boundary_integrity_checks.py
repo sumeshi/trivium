@@ -66,16 +66,15 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
     _open_iocs(web)
     for query in ["|", "||", '""', "\u0085"]:
         web.named("Add rule", ".ioc-panel")
-        index = web.script("return document.querySelectorAll('.ioc-row').length-1;")
         web.write('.ioc-editor input[aria-label^="Rule query"]', query)
         invalid = web.script("""
-          const row=document.querySelectorAll('.ioc-row')[arguments[0]];
-          return {disabled:row.querySelector('.ioc-rule-actions button').disabled,
-            invalid:document.querySelector('.ioc-editor input[aria-label^="Rule query"]').getAttribute('aria-invalid'),
+          const save=[...document.querySelectorAll('.ioc-footer button')]
+            .find(button=>button.textContent.trim()==='Save & apply');
+          return {disabled:save?.disabled,invalid:document.querySelector('.ioc-editor input[aria-label^="Rule query"]').getAttribute('aria-invalid'),
             message:document.querySelector('.ioc-editor .ioc-query-error')?.textContent??''};
-        """, index)
+        """)
         assert invalid["disabled"] and invalid["invalid"] == "true" and invalid["message"], invalid
-    web.named("Discard", ".ioc-panel")
+        web.named("Discard", ".ioc-panel")
     assert web.script("return document.querySelectorAll('.ioc-row').length;") == len(saved)
     web.close_drawer()
     assert _rows(web, owner) == initial

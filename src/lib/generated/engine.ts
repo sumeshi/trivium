@@ -153,7 +153,11 @@ export type ColorRule = { name: string, condition: Node,
  */
 color: string, };
 export type IocCellMatch = { column: string, value: string, };
-export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCellMatch, };
+export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCellMatch,
+/**
+ * The rule still needs to be applied to the project rows.
+ */
+pendingApply?: boolean, };
 export type LoadProjectResponse = { project: ProjectSummary,
 /**
  * Data column ids in source order.

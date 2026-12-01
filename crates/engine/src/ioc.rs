@@ -82,6 +82,7 @@ pub fn read_ioc_csv(path: &Path) -> Result<Vec<IocEntry>> {
                 tag,
                 query,
                 cell,
+                pending_apply: false,
             },
             "IOC CSV",
         ) {
@@ -246,6 +247,7 @@ fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>
         tag: entry.tag.trim().into(),
         query,
         cell: entry.cell,
+        pending_apply: entry.pending_apply,
     }))
 }
 

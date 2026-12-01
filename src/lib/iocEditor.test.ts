@@ -21,7 +21,7 @@ function fixture(overrides: Partial<Backend> = {}) {
   let project = { project: { meta: { id: 'case-a' } }, columns: ['c000001', 'c1'], iocs: [structuredClone(stored)] } as LoadProjectResponse;
   const api = {
     saveIocs: async args => { calls.push({ name: 'save', args: structuredClone(args) }); },
-    importIocs: async args => { calls.push({ name: 'import', args }); return [{ ...stored, tag: 'imported' }]; },
+    importIocs: async args => { calls.push({ name: 'import', args }); return [{ ...stored, tag: 'imported', pendingApply: true }]; },
     exportIocs: async args => { calls.push({ name: 'export', args: structuredClone(args) }); },
     bulkApply: async args => { calls.push({ name: 'apply', args: structuredClone(args) }); return { updated: 2 }; },
     bulkUndo: async args => { calls.push({ name: 'undo', args }); return { updated: 2 }; },
@@ -46,6 +46,10 @@ test('IOC drafts retain edits and exact cell values until explicit Save or Disca
   assert.equal(get(f.editor.state).entries.at(-1)?.flag, 'critical');
   f.editor.update(queryId, 'query', 'host:evil');
   const value = '  "quoted" | -value:\\path\n18446744073709551615  ';
+  assert.equal(f.editor.addCell('source column:"', value), queryId, 'a second Add returns the existing draft');
+  assert.equal(get(f.editor.state).entries.length, 2);
+  assert.equal(get(f.editor.state).entries.at(-1)?.query, 'host:evil');
+  f.editor.discard();
   const cellId = f.editor.addCell('source column:"', value);
   f.editor.update(cellId, 'tag', 'triage');
   assert.deepEqual(get(f.editor.state).entries.at(-1)?.cell, { column: 'source column:"', value });
@@ -59,16 +63,13 @@ test('IOC drafts retain edits and exact cell values until explicit Save or Disca
   f.editor.dispose();
 });
 
-test('Save normalizes an owned snapshot and updates definitions without annotations or a case reload', async () => {
+test('Save normalizes existing definitions without reapplying them', async () => {
   const f = fixture();
   const id = get(f.editor.state).entries[0].id!;
   f.editor.update(id, 'query', ' host:evil ');
   f.editor.update(id, 'tag', ' investigated ');
-  const value = ' "full source"\n ';
-  f.editor.addCell('c000001', value);
   assert.equal(await f.editor.save(), true);
-  const entries = [{ ...stored, query: 'host:evil', tag: 'investigated' },
-    { flag: 'critical', tag: '', query: '', cell: { column: 'c000001', value } }];
+  const entries = [{ ...stored, query: 'host:evil', tag: 'investigated' }];
   assert.deepEqual(f.calls, [{ name: 'save', args: { projectId: 'case-a', entries } }]);
   assert.deepEqual(f.saved, [{ projectId: 'case-a', entries }]);
   assert.equal(f.editor.hasUnsavedChanges(), false);
@@ -79,11 +80,28 @@ test('Save normalizes an owned snapshot and updates definitions without annotati
   f.editor.dispose();
 });
 
+test('Save & apply persists the new rule before applying just that rule, then clears its pending status', async () => {
+  const f = fixture();
+  const value = ' "full source"\n ';
+  f.editor.addCell('c000001', value);
+  assert.equal(await f.editor.save(), true);
+  const newRule = { flag: 'critical', tag: '', query: '', cell: { column: 'c000001', value } };
+  assert.deepEqual(f.calls.map(call => call.name), ['save', 'apply', 'save']);
+  assert.deepEqual(f.calls[0].args, { projectId: 'case-a', entries: [stored, { ...newRule, pendingApply: true }] });
+  assert.deepEqual((f.calls[1].args as BulkAnnotateArgs).condition,
+    { column: 'c000001', op: 'eq', values: [value], negated: false });
+  assert.deepEqual(f.calls[2].args, { projectId: 'case-a', entries: [stored, newRule] });
+  assert.equal(f.editor.hasUnsavedChanges(), false);
+  assert.equal(f.changed, 1);
+  assert.equal(get(f.editor.state).notice, 'Rules saved. 2 rows annotated.');
+  f.editor.dispose();
+});
+
 test('Export includes unsaved definitions while Import replaces the saved baseline without applying them', async () => {
   const exact = '  "quoted", C:\\Temp\\証拠\nsecond line  ';
   const imported: IocEntry[] = [
-    { ...stored, tag: 'query,"調査"', query: 'c1:beacon' },
-    { flag: 'suspicious', tag: 'cell,"証拠"', query: '', cell: { column: 'c1', value: exact } },
+    { ...stored, tag: 'query,"調査"', query: 'c1:beacon', pendingApply: true },
+    { flag: 'suspicious', tag: 'cell,"証拠"', query: '', cell: { column: 'c1', value: exact }, pendingApply: true },
   ];
   const f = fixture({ importIocs: async () => structuredClone(imported) });
   f.editor.addCell('c1', '');
@@ -94,6 +112,7 @@ test('Export includes unsaved definitions while Import replaces the saved baseli
   assert.deepEqual(f.project.iocs, [stored]);
   assert.equal(await f.editor.importFile('/import.csv'), true);
   assert.deepEqual(definitions(get(f.editor.state).entries), imported);
+  assert.equal(get(f.editor.state).applyId, null);
   assert.equal(f.editor.hasUnsavedChanges(), false);
   assert.deepEqual(f.saved[0], { projectId: 'case-a', entries: imported });
   f.editor.updateCell(get(f.editor.state).entries[1].id!, 'c1', 'changed after restore');
@@ -106,27 +125,31 @@ test('Export includes unsaved definitions while Import replaces the saved baseli
 
 test('a whitespace-only IOC cannot start a bulk change, even with a pasted next-line character', async () => {
   const f = fixture();
-  const id = get(f.editor.state).entries[0].id!;
+  const id = f.editor.add();
   for (const query of ['\u0085', ' \t\u0085 \uFEFF\u0085 ']) {
     f.editor.update(id, 'query', query);
-    assert.equal(await f.editor.apply(id), false);
+    assert.equal(await f.editor.save(), false);
     assert.match(get(f.editor.state).error, /query/i);
     assert.deepEqual(f.calls, []);
   }
   f.editor.dispose();
 });
 
-test('an accepted IOC Apply freezes its case and full literal through panel teardown and save drain', async () => {
+test('an accepted Save & apply freezes its case and full literal through panel teardown and save drain', async () => {
   await flushAllSaves().catch(() => {});
   const reply = deferred<{ updated: number }>();
+  const started = deferred<void>();
   let target: BulkAnnotateArgs | undefined;
   let permits: (() => boolean) | undefined;
-  const f = fixture({ bulkApply: async (args, isCurrent) => { target = structuredClone(args); permits = isCurrent; return reply.promise; } });
+  const f = fixture({ bulkApply: async (args, isCurrent) => {
+    target = structuredClone(args); permits = isCurrent; started.resolve(); return reply.promise;
+  } });
   const id = f.editor.addCell('c000001', '"literal" | -x:\\y\n');
-  const applying = f.editor.apply(id);
+  const applying = f.editor.save();
   assert.equal(f.editor.isBusy(), true);
   assert.equal(await f.editor.save(), false, 'a busy rule operation admits no second write');
   f.editor.updateCell(id, 'different', 'changed');
+  await started.promise;
   f.editor.dispose();
   assert.equal(permits?.(), true, 'an accepted Apply survives panel/case disposal');
   assert.equal(target?.projectId, 'case-a');
@@ -174,7 +197,6 @@ test('failed rule saves keep the editable draft for retry and invalid rules neve
   assert.deepEqual(definitions(get(f.editor.state).entries), [stored]);
   const invalid = f.editor.add();
   f.editor.update(invalid, 'query', '|');
-  assert.equal(await f.editor.apply(invalid), false);
   assert.equal(await f.editor.save(), false);
   assert.deepEqual(f.calls, []);
   assert.equal(f.saved.length, 0);
@@ -184,7 +206,6 @@ test('failed rule saves keep the editable draft for retry and invalid rules neve
 test('unavailable cell columns cannot be saved, exported or applied until corrected', async () => {
   const f = fixture();
   const id = f.editor.addCell('other-case-column', 'source value');
-  assert.equal(await f.editor.apply(id), false);
   assert.equal(await f.editor.save(), false);
   assert.equal(await f.editor.exportFile('/rules.csv'), false);
   assert.match(get(f.editor.state).error, /column is unavailable/);
@@ -195,30 +216,67 @@ test('unavailable cell columns cannot be saved, exported or applied until correc
   f.editor.dispose();
 });
 
-test('Apply and Undo use explicit case-wide operations and leave the rule draft unsaved', async () => {
-  const f = fixture();
-  const id = get(f.editor.state).entries[0].id!;
-  f.editor.update(id, 'tag', 'unsaved tag');
-  assert.equal(await f.editor.apply(id), true);
+test('Save & apply runs exactly one selected imported rule, and Undo restores its annotations', async () => {
+  const imported = [{ ...stored, pendingApply: true }, { ...stored, tag: 'chosen', pendingApply: true }];
+  const f = fixture({ importIocs: async () => imported });
+  assert.equal(await f.editor.importFile('/import.csv'), true);
+  const [first, second] = get(f.editor.state).entries;
+  assert.equal(get(f.editor.state).applyId, null);
+  f.editor.selectForApply(first.id!, true);
+  f.editor.selectForApply(second.id!, true);
+  assert.equal(get(f.editor.state).applyId, second.id);
+  assert.equal(f.editor.hasUnsavedChanges(), true);
+  assert.equal(await f.editor.save(), true);
   assert.equal(await f.editor.undo(), true);
-  assert.deepEqual(f.calls.map(call => call.name), ['apply', 'undo']);
+  assert.deepEqual(f.calls.map(call => call.name), ['apply', 'save', 'undo']);
   const args = f.calls[0].args as BulkAnnotateArgs;
   assert.equal(args.target, 'filtered');
   assert.equal(args.projectId, 'case-a');
   assert.equal(args.search, stored.query);
   assert.deepEqual(args.searchColumns, []);
   assert.equal(args.flagFilter, 'all');
-  assert.deepEqual(args.add_tags, ['unsaved tag']);
+  assert.deepEqual(args.add_tags, ['chosen']);
   assert.equal(f.changed, 2);
-  assert.equal(f.editor.hasUnsavedChanges(), true);
-  assert.deepEqual(f.saved, []);
+  assert.equal(f.editor.hasUnsavedChanges(), false);
+  const [unapplied, applied] = get(f.editor.state).entries;
+  assert.equal(unapplied.pendingApply, true);
+  assert.equal(applied.pendingApply, undefined);
+  f.editor.selectForApply(applied.id!, true);
+  assert.equal(get(f.editor.state).applyId, null, 'Undo leaves the registered rule without pending application');
+  f.editor.dispose();
+});
+
+test('saving with the new rule unchecked retains a pending rule without annotating', async () => {
+  const f = fixture();
+  const newId = f.editor.addCell('c000001', 'literal');
+  assert.equal(get(f.editor.state).applyId, newId);
+  f.editor.selectForApply(newId, false);
+  assert.equal(await f.editor.save(), true);
+  assert.deepEqual(f.calls.map(call => call.name), ['save']);
+  assert.equal(get(f.editor.state).entries.at(-1)?.pendingApply, true);
+  f.editor.dispose();
+});
+
+test('if automatic application fails, the saved pending rule remains selectable for retry', async () => {
+  const f = fixture({ bulkApply: async () => { throw new Error('target unavailable'); } });
+  f.editor.addCell('c000001', 'literal');
+  assert.equal(await f.editor.save(), false);
+  assert.match(get(f.editor.state).error, /Rules saved\. Apply failed: target unavailable/);
+  const pending = get(f.editor.state).entries.at(-1)!;
+  assert.equal(pending.pendingApply, true);
+  assert.equal(f.editor.hasUnsavedChanges(), false);
+  f.editor.selectForApply(pending.id!, true);
+  f.api.bulkApply = async () => ({ updated: 1 });
+  assert.equal(await f.editor.save(), true);
+  assert.equal(get(f.editor.state).entries.at(-1)?.pendingApply, undefined);
   f.editor.dispose();
 });
 
 test('IOC actions report zero changed rows without refreshing the table', async () => {
   const f = fixture({ bulkApply: async () => ({ updated: 0 }), bulkUndo: async () => ({ updated: 0 }) });
-  assert.equal(await f.editor.apply(get(f.editor.state).entries[0].id!), true);
-  assert.equal(get(f.editor.state).notice, '0 rows annotated.');
+  f.editor.addCell('c000001', '');
+  assert.equal(await f.editor.save(), true);
+  assert.equal(get(f.editor.state).notice, 'Rules saved. 0 rows annotated.');
   assert.equal(await f.editor.undo(), true);
   assert.equal(get(f.editor.state).notice, '0 rows restored.');
   assert.equal(f.changed, 0);

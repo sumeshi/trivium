@@ -55,6 +55,7 @@ impl Fixture {
                     flag: "safe".into(),
                     tag: "kept".into(),
                     query: "literal".into(),
+                    pending_apply: false,
                     cell: None,
                 }],
             },
@@ -114,6 +115,7 @@ fn cell(column: &str, value: &str) -> IocEntry {
         flag: "critical".into(),
         tag: "portable".into(),
         query: String::new(),
+        pending_apply: false,
         cell: Some(IocCellMatch {
             column: column.into(),
             value: value.into(),
@@ -175,7 +177,13 @@ fn csv_source_names_and_json_pointers_follow_fields_across_reordered_cases() {
         assert_eq!(exported[0].cell.as_ref().unwrap().column, source);
         let before = fixture.snapshot(next.id);
         let imported = fixture.import(next.id, &output).unwrap();
-        assert_eq!(imported, [cell(new_id, value)]);
+        assert_eq!(
+            imported,
+            [IocEntry {
+                pending_apply: true,
+                ..cell(new_id, value)
+            }]
+        );
         assert_eq!(fixture.snapshot(next.id).1, before.1);
         assert_eq!(fixture.snapshot(next.id).2, before.2);
         // Re-exporting the imported API rule still writes the stable source.
@@ -195,7 +203,10 @@ fn csv_import_treats_id_like_names_as_sources_and_never_falls_back_to_ids() {
     write_cell_csv(&csv, "c000001", "literal");
     assert_eq!(
         fixture.import(meta.id, &csv).unwrap(),
-        [cell(actual_id, "literal")]
+        [IocEntry {
+            pending_apply: true,
+            ..cell(actual_id, "literal")
+        }]
     );
     let before = fixture.snapshot(meta.id);
     // c000002 is a valid ID, but not a source name in this case.

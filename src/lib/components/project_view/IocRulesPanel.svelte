@@ -22,13 +22,17 @@
   let focusTicket = 0;
   onDestroy(() => { alive = false; });
   $: busy = picking || $editorState.busy;
-  $: dirty = ($editorState.entries, iocEditor.hasUnsavedChanges());
+  $: dirty = ($editorState.entries, $editorState.applyId, iocEditor.hasUnsavedChanges());
   $: columns = $projectDetail?.columns ?? [];
   $: selectedIndex = Math.max(0, $editorState.entries.findIndex(entry => entry.id === selectedId));
   $: activeIndex = $editorState.entries.some(entry => entry.id === selectedId) ? selectedIndex
     : Math.min(selectedPosition, Math.max(0, $editorState.entries.length - 1));
   $: activeEntry = $editorState.entries[activeIndex] ?? null;
   $: activeProblem = activeEntry ? iocEntryError(activeEntry, columns) : null;
+  $: draft = $editorState.draftId ? $editorState.entries.at(-1) : null;
+  $: draftProblem = draft ? iocEntryError(draft, columns) : null;
+  $: applying = $editorState.entries.find(entry => entry.id === $editorState.applyId);
+  $: applyProblem = applying ? iocEntryError(applying, columns) : null;
 
   const summary = (entry: IocEntry) => {
     const text = entry.cell ? entry.cell.value : entry.query;
@@ -81,10 +85,11 @@
 
 <div class="ioc-panel" bind:this={panel} aria-label="IOC rules">
   <div class="ioc-controls">
-    <button type="button" class="ghost" on:click={add} disabled={busy}>Add rule</button>
-    <span class="condition-count" title="Apply searches every row, independently of table filters.">{$editorState.entries.length} rules · All rows</span>
+    <button type="button" class="ghost" on:click={add} disabled={busy || Boolean(draft)}
+      title={draft ? 'Save or discard the new rule before adding another.' : undefined}>Add rule</button>
+    <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} rules · All rows</span>
     <span class="ioc-spacer"></span>
-    <button type="button" class="icon-button" aria-label="Import IOC rules" title="Replace saved rules from CSV"
+    <button type="button" class="icon-button" aria-label="Import IOC rules" title="Replace saved rules from CSV. Apply them when ready."
       on:click={() => void pick('import')} disabled={busy}>
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 18v3h16v-3" /></svg>
     </button>
@@ -127,7 +132,7 @@
         {/if}
         </div>
       {#if activeProblem}<small id="ioc-editor-error" class="ioc-query-error" title={activeProblem}>{activeProblem}</small>
-      {:else}<p class="condition-count ioc-intro">Save keeps rules. Apply changes matching rows.</p>{/if}
+      {:else}<p class="condition-count ioc-intro">Select one rule to apply when saving.</p>{/if}
     {:else}<p class="condition-count ioc-empty">Add a rule to start.</p>{/if}
     </div>
     <div class="ioc-table" role="list" aria-label="Registered IOC rules">
@@ -136,6 +141,8 @@
         {@const problem = iocEntryError(entry, columns)}
         {@const flag = FLAG_OPTIONS.find(option => option.value === entry.flag)}
         {@const id = entry.id ?? ''}
+        {@const checked = id === $editorState.applyId}
+        {@const canApply = Boolean(entry.pendingApply) || id === $editorState.draftId}
         <div class="ioc-row" class:selected={index === activeIndex} data-rule-id={entry.id} data-rule-index={index} role="listitem">
           <button type="button" class="ioc-select" aria-label={`Edit rule ${index + 1}`} aria-pressed={index === activeIndex}
             on:click={() => void focusRule(id)} title={problem ?? (entry.cell
@@ -148,8 +155,13 @@
             </span>
           </button>
           <div class="ioc-rule-actions">
-          <button type="button" class="ghost" title={problem ?? 'Set this flag and add this tag to matching rows'}
-            on:click={() => void iocEditor.apply(id)} disabled={busy || Boolean(problem)}>Apply</button>
+          <label class="ioc-apply" class:inactive={!canApply || busy} title={problem ?? (canApply
+              ? 'Annotate matching rows in this case on save.' : 'This rule has no pending application.')}>
+            <input type="checkbox" {checked} aria-label={`Apply rule ${index + 1} on save`}
+              disabled={busy || !canApply || (!checked && Boolean(problem))}
+              on:change={event => iocEditor.selectForApply(id, event.currentTarget.checked)} />
+            Apply
+          </label>
           <button type="button" class="icon-button danger" aria-label={`Delete rule ${index + 1}`} title="Delete rule"
             on:click={() => remove(id)} disabled={busy}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></svg>
@@ -166,7 +178,10 @@
       title="Restore the last bulk operation in this case">Undo</button>
     <span class="ioc-spacer"></span>
     <button type="button" class="ghost" on:click={() => iocEditor.discard()} disabled={busy || !dirty}>Discard</button>
-    <button type="button" class="primary" on:click={() => void iocEditor.save()} disabled={busy || !dirty}>Save rules</button>
+    <button type="button" class="primary" title={draftProblem ?? applyProblem ?? (applying ? 'Save changes and annotate matching rows.' : undefined)}
+      on:click={() => void iocEditor.save()} disabled={busy || !dirty || Boolean(draftProblem || applyProblem)}>
+      {applying ? 'Save & apply' : 'Save rules'}
+    </button>
   </div>
 </div>
 
@@ -207,6 +222,9 @@
   .ioc-cell-value { flex: 1; min-height: 40px; resize: none; font-family: var(--font-mono); }
   .ioc-rule-actions { flex: 0 0 auto; gap: 3px; padding-right: 3px; }
   .ioc-rule-actions .icon-button { width: 25px; height: 25px; padding: 4px; }
+  .ioc-apply { display: flex; align-items: center; min-height: 26px; gap: 3px; padding: 0 3px; font-size: 11px; cursor: pointer; }
+  .ioc-apply input { margin: 0; }
+  .ioc-apply.inactive { color: var(--muted); cursor: default; }
   .ioc-query-error { color: var(--danger); font-size: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ioc-footer { flex-wrap: wrap; flex: 0 0 auto; padding-top: 6px; background: var(--surface); border-top: 1px solid var(--border); }
 </style>

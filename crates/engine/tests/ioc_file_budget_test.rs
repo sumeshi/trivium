@@ -61,6 +61,7 @@ impl Fixture {
                     flag: "critical".into(),
                     tag: "existing investigation".into(),
                     query: "other".into(),
+                    pending_apply: false,
                     cell: None,
                 }],
             },
@@ -140,6 +141,7 @@ fn query_rule(query: &str) -> IocEntry {
         flag: "safe".into(),
         tag: "review".into(),
         query: query.into(),
+        pending_apply: false,
         cell: None,
     }
 }
@@ -178,7 +180,13 @@ fn exported_rules_fit_the_import_limit_after_csv_quoting() {
     export(&existing, &rule).unwrap();
     let before = source_digest(&existing);
     assert_eq!(before.0, MAX_FILE_BYTES);
-    assert!(f.import(&existing).unwrap() == std::slice::from_ref(&rule));
+    assert_eq!(
+        f.import(&existing).unwrap(),
+        [IocEntry {
+            pending_apply: true,
+            ..rule.clone()
+        }]
+    );
     rule.tag.push('x');
     for path in [&existing, &new] {
         let error = export(path, &rule)
@@ -207,7 +215,10 @@ fn exactly_four_mib_are_accepted_and_one_extra_byte_is_rejected() {
 
     let before = source_digest(&source);
     assert_eq!(before.0, MAX_FILE_BYTES);
-    let expected = vec![query_rule("needle")];
+    let expected = vec![IocEntry {
+        pending_apply: true,
+        ..query_rule("needle")
+    }];
     assert_eq!(f.import(&source).unwrap(), expected);
     let saved: Vec<IocEntry> = serde_json::from_slice(&f.saved()).unwrap();
     assert_eq!(saved, expected);

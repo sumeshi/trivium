@@ -26,6 +26,7 @@ fn query_rule(tag: &str) -> IocEntry {
         flag: "critical".into(),
         tag: tag.into(),
         query: "powershell".into(),
+        pending_apply: false,
         cell: None,
     }
 }
@@ -35,6 +36,7 @@ fn cell_rule(tag: &str, column: &str, value: &str) -> IocEntry {
         flag: "suspicious".into(),
         tag: tag.into(),
         query: String::new(),
+        pending_apply: false,
         cell: Some(IocCellMatch {
             column: column.into(),
             value: value.into(),
@@ -195,6 +197,15 @@ fn query_rules_export_and_import_with_the_current_five_column_header() {
     assert_eq!(imported.len(), 1);
     assert!(imported[0].cell.is_none());
     assert_eq!(imported[0].query, "powershell");
+    assert!(imported[0].pending_apply);
+    assert_eq!(
+        serde_json::to_value(&imported[0]).unwrap()["pendingApply"],
+        true
+    );
+    let project_dir = f.store.project_dir(&f.id);
+    assert_eq!(load_ioc_entries(&project_dir).unwrap(), imported);
+    f.save(imported.clone()).unwrap();
+    assert_eq!(load_ioc_entries(&project_dir).unwrap(), imported);
     let output = f.root.join("query-export.csv");
     f.export(&output, None).unwrap();
     let mut csv = csv::Reader::from_path(&output).unwrap();
@@ -202,10 +213,18 @@ fn query_rules_export_and_import_with_the_current_five_column_header() {
         csv.headers().unwrap(),
         &csv::StringRecord::from(vec!["flag", "tag", "query", "column", "value"])
     );
+    let csv_entries = read_ioc_csv(&output).unwrap();
     assert_eq!(
-        serde_json::to_value(read_ioc_csv(&output).unwrap()).unwrap(),
-        serde_json::to_value(imported).unwrap()
+        csv_entries,
+        [IocEntry {
+            pending_apply: false,
+            ..imported[0].clone()
+        }]
     );
+    assert!(serde_json::to_value(&csv_entries[0])
+        .unwrap()
+        .get("pendingApply")
+        .is_none());
     assert_eq!(f.annotations(), before);
 }
 
@@ -246,10 +265,11 @@ fn cell_literals_survive_saved_rules_and_mixed_csv_roundtrips_without_auto_annot
         serde_json::to_value(read_ioc_csv(&output).unwrap()).unwrap(),
         serde_json::to_value(csv_entries).unwrap()
     );
-    assert_eq!(
-        serde_json::to_value(f.import(&output).unwrap()).unwrap(),
-        expected
-    );
+    let mut imported_entries = entries;
+    for entry in &mut imported_entries {
+        entry.pending_apply = true;
+    }
+    assert_eq!(f.import(&output).unwrap(), imported_entries);
 
     assert_eq!(
         f.annotations(),

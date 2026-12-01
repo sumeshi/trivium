@@ -94,6 +94,7 @@ fn rule(query: &str) -> IocEntry {
         flag: "critical".into(),
         tag: "review".into(),
         query: query.into(),
+        pending_apply: false,
         cell: None,
     }
 }

@@ -76,7 +76,10 @@ pub fn import_iocs(
         return Err(AppError::Message("Selected file does not exist.".into()));
     }
     let entries = read_ioc_csv(&source).map_err(AppError::from)?;
-    let entries = prepare_csv_entries(&meta, entries, CsvColumns::Import)?;
+    let mut entries = prepare_csv_entries(&meta, entries, CsvColumns::Import)?;
+    for entry in &mut entries {
+        entry.pending_apply = true;
+    }
     save_prepared_ioc_entries(&project_dir, &entries).map_err(AppError::from)?;
 
     let final_entries = load_ioc_entries(&project_dir).map_err(AppError::from)?;

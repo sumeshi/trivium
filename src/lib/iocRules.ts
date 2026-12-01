@@ -52,37 +52,40 @@ export function requireIocQuery(value: string, location = "IOC rule"): string {
 const MAX_CELL_VALUE_BYTES = 64 * 1024;
 
 /** Saved cell rules use the same exact-value predicate as Filter in. */
+export function prepareIocEntry(entry: IocEntry, ruleNumber = 1): IocEntry | null {
+  const location = `IOC rule ${ruleNumber}`;
+  const flag = requireIocFlag(entry.flag, location), tag = entry.tag.trim();
+  const query = normalizeSearchText(entry.query);
+  const pending = entry.pendingApply ? { pendingApply: true } : {};
+  if (entry.cell) {
+    if (query) throw new Error(`${location}: choose a query or a cell value, not both.`);
+    const { column, value } = entry.cell;
+    if (typeof column !== "string" || !column.trim() || typeof value !== "string") {
+      throw new Error(`${location}: choose a column and enter its exact value.`);
+    }
+    if (new TextEncoder().encode(value).length > MAX_CELL_VALUE_BYTES) {
+      throw new Error(`${location}: cell values must be at most 64 KiB.`);
+    }
+    return { flag, tag, query: "", cell: { column, value }, ...pending };
+  }
+  if (!query) {
+    if (tag) throw new Error(`${location}: Enter a query first.`);
+    return null;
+  }
+  return { flag, tag, query: requireIocQuery(query, location), ...pending };
+}
+
 export function prepareIocEntries(entries: readonly IocEntry[]): IocEntry[] {
-  return entries.flatMap<IocEntry>((entry, index) => {
-    const location = `IOC rule ${index + 1}`;
-    const flag = requireIocFlag(entry.flag, location), tag = entry.tag.trim();
-    const query = normalizeSearchText(entry.query);
-    if (entry.cell) {
-      if (query) throw new Error(`${location}: choose a query or a cell value, not both.`);
-      const { column, value } = entry.cell;
-      if (typeof column !== "string" || !column.trim() || typeof value !== "string") {
-        throw new Error(`${location}: choose a column and enter its exact value.`);
-      }
-      if (new TextEncoder().encode(value).length > MAX_CELL_VALUE_BYTES) {
-        throw new Error(`${location}: cell values must be at most 64 KiB.`);
-      }
-      return [{ flag, tag, query: "", cell: { column, value } }];
-    }
-    if (!query) {
-      if (tag) throw new Error(`${location}: Enter a query first.`);
-      return [];
-    }
-    return [{ flag, tag, query: requireIocQuery(query, location) }];
-  });
+  return entries.map((entry, index) => prepareIocEntry(entry, index + 1)).filter(entry => entry !== null);
 }
 
 export function createCellIocEntry(column: string, value: string): IocEntry {
-  return prepareIocEntries([{ flag: "critical", tag: "", query: "", cell: { column, value } }])[0];
+  return prepareIocEntry({ flag: "critical", tag: "", query: "", cell: { column, value } })!;
 }
 
 export function iocEntryError(entry: IocEntry, columns?: readonly string[]): string | null {
   try {
-    if (!prepareIocEntries([entry]).length) return "Enter a query first.";
+    if (!prepareIocEntry(entry)) return "Enter a query first.";
     if (entry.cell && columns && !columns.includes(entry.cell.column)) {
       return "This column is unavailable in the current project.";
     }
@@ -92,7 +95,7 @@ export function iocEntryError(entry: IocEntry, columns?: readonly string[]): str
 
 /** IOC rules use the normal bulk preview/apply transaction, never a live overlay. */
 export function iocBulkArgs(projectId: string, entry: IocEntry): BulkAnnotateArgs {
-  const rule = prepareIocEntries([entry])[0];
+  const rule = prepareIocEntry(entry);
   if (!rule) throw new Error("Enter a query first.");
   return {
     projectId, target: "filtered", search: rule.query, searchColumns: [],

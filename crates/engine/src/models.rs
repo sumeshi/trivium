@@ -224,6 +224,14 @@ pub struct IocEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cell: Option<IocCellMatch>,
+    /// The rule still needs to be applied to the project rows.
+    #[serde(
+        default,
+        rename = "pendingApply",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[ts(as = "Option<bool>", optional)]
+    pub pending_apply: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]

@@ -645,8 +645,12 @@
       return;
     }
     try {
+      const existingDraft = get(workspace.iocEditor.state).draftId;
       const id = workspace.iocEditor.addCell(columnId, value);
       if (id) await filterControls?.openIocEditor(id);
+      if (existingDraft) {
+        dispatch('notify', { message: 'Save or discard the open IOC rule before adding another.', tone: 'error' });
+      }
     } catch (error) {
       dispatch('notify', { message: errorMessage(error, 'Could not create IOC rule.'), tone: 'error' });
     }

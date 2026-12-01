@@ -24,6 +24,7 @@ fn rule(flag: &str) -> IocEntry {
         flag: flag.into(),
         tag: "review".into(),
         query: "powershell".into(),
+        pending_apply: false,
         cell: None,
     }
 }

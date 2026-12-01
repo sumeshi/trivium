@@ -1,4 +1,4 @@
-"""Exact raw-cell IOC drafts, explicit application, and portable CSV rules."""
+"""Exact raw-cell IOC drafts, application and portable CSV rules."""
 from __future__ import annotations
 
 import csv
@@ -16,9 +16,21 @@ def _panel(web) -> None:
     wait_for(lambda: web.script("return !!document.querySelector('.ioc-panel');"), bool, "inline IOC panel opens")
 
 
-def _notice(web, text: str) -> None:
+def _notice(web, text: str, *, exact: bool = True) -> None:
     wait_for(lambda: web.script("return document.querySelector('.ioc-panel [role=status]')?.textContent;"),
-             lambda value: value == text, text)
+             lambda value: value == text if exact else text in (value or ""), text)
+
+
+def _apply_checkbox(index: int) -> str:
+    return f'.ioc-rule-actions input[aria-label="Apply rule {index + 1} on save"]'
+
+
+def _rule_can_apply(web, index: int) -> bool:
+    return web.script("return !!document.querySelector(arguments[0]+':enabled');", _apply_checkbox(index))
+
+
+def _rule_selected(web, index: int) -> bool:
+    return web.script("return !!document.querySelector(arguments[0]+':checked');", _apply_checkbox(index))
 
 
 def _select_rule(web, index: int) -> None:
@@ -51,14 +63,25 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     web.named("Add rule", ".ioc-panel")
     web.write('[aria-label="Rule tag 2"]', query_tag)
     web.write('[aria-label="Rule query 2"]', query)
-    web.named("Save rules", ".ioc-panel")
-    _notice(web, "Rules saved.")
+    start = web.checkpoint()
+    web.named("Save & apply", ".ioc-panel")
+    _notice(web, "2 rows annotated.", exact=False)
     expected = [
         {"flag": "suspicious", "tag": cell_tag, "query": "", "cell": {"column": ids["message"], "value": raw}},
         {"flag": "critical", "tag": query_tag, "query": query},
     ]
+    pending = [{**entry, "pendingApply": True} for entry in expected]
     saved = lambda: web.command("load_project", {"projectId": owner}, request=True)["iocs"]
-    assert saved() == expected and web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"] == original
+    rows = lambda: web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"]
+    assert saved() == [pending[0], expected[1]], "Editing a pending import keeps it eligible without applying it"
+    updates = [item for item in web.trace(after=start) if item["name"] == "bulk_update"]
+    assert len(updates) == 1 and updates[0]["request"]["search"] == query, "Only the new rule applies on save"
+    applied = rows()
+    assert [row["flag"] for row in applied] == ["critical", "", "critical", ""], applied
+    assert applied[1] == original[1] and applied[3] == original[3]
+    web.named("Undo", ".ioc-footer")
+    _notice(web, "2 rows restored.")
+    assert rows() == original
     export_path = root / "mixed-query-cell-iocs.csv"
     picker(web, export_path)
     web.named("Export IOC rules", ".ioc-panel")
@@ -82,18 +105,24 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     _notice(web, "Rules saved.")
     assert saved() != expected
     assert saved()[0]["cell"]["value"] == "replaced source value" and saved()[1]["query"] == "cohort:hide"
+    assert rows() == original, "Editing existing rules does not apply annotations"
     picker(web, export_path)
     web.named("Import IOC rules", ".ioc-panel")
     _notice(web, "Rules imported.")
-    assert saved() == expected
+    assert saved() == pending
     visible_query = web.query()
     web.close_drawer()
     web.named("Workspace options")
     web.named("Reload saved project", ".workspace-options")
     web.results(1)
     _panel(web)
-    assert saved() == expected and web.query() == visible_query
+    assert saved() == pending and web.query() == visible_query
     assert web.script("return document.querySelectorAll('.ioc-row').length;") == 2
+    assert not _rule_selected(web, 0) and not _rule_selected(web, 1), "Import does not select a rule to apply"
+    web.click(web.node(_apply_checkbox(0)))
+    assert _rule_selected(web, 0) and not _rule_selected(web, 1)
+    web.click(web.node(_apply_checkbox(1)))
+    assert not _rule_selected(web, 0) and _rule_selected(web, 1), "Only one rule may apply on save"
     for index, entry in enumerate(expected):
         _select_rule(web, index)
         assert web.script("return document.querySelector('.ioc-editor .flag-select').dataset.flag;") == entry["flag"]
@@ -103,9 +132,12 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
             assert web.script("return document.querySelector(arguments[0]).value;", f'[aria-label="Rule column {index + 1}"]') == ids["message"]
         else:
             assert web.script("return document.querySelector(arguments[0]).value;", f'[aria-label="Rule query {index + 1}"]') == query
+        assert _rule_can_apply(web, index), "Imported rules remain pending across a reload"
+        web.click(web.node(_apply_checkbox(index)))
+        assert _rule_selected(web, index)
         before = web.checkpoint()
-        web.named("Apply", f'.ioc-row[data-rule-index="{index}"]')
-        _notice(web, "2 rows annotated.")
+        web.named("Save & apply", ".ioc-panel")
+        _notice(web, "2 rows annotated.", exact=False)
         updates = [item for item in web.trace(after=before) if item["name"] == "bulk_update"]
         assert len(updates) == 1 and updates[0]["request"]["flag"] == entry["flag"]
         assert updates[0]["request"]["add_tags"] == [entry["tag"]]
@@ -120,14 +152,16 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
             assert row["flag"] == entry["flag"] and row["tags"] == original[row_index]["tags"] + [entry["tag"]]
             assert row["memo"] == original[row_index]["memo"] and row["bookmarked"] == original[row_index]["bookmarked"]
         assert web.query() == visible_query, "Restored IOC rules keep their own all-row scope"
+        assert not _rule_can_apply(web, index), "An applied import no longer has a pending application"
         web.named("Undo", ".ioc-footer")
         _notice(web, "2 rows restored.")
         assert web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"] == original
+        assert not _rule_can_apply(web, index), "Undo restores annotations while keeping the rule registered"
     assert saved() == expected and export_path.read_bytes() == exported
     return {"mixed_query_and_cell_rules": True, "special_characters_preserved": True,
             "replaced_saved_definitions_restored": True, "gui_reload_fields_verified": True,
             "restored_cell_source_rows": [0, 3], "restored_query_source_rows": [0, 2],
-            "both_restored_rules_apply_and_undo": True}
+            "only_new_rule_applies_on_save": True, "both_restored_rules_apply_and_undo": True}
 
 
 def _context(web, column: str) -> None:
@@ -162,11 +196,13 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
       return {rows:rows.length,editors:panel.querySelectorAll('.ioc-editor').length,
         rowHeights:rows.map(row=>row.getBoundingClientRect().height),listHeight:l.height,editorHeight:e.height,
         listOverflow:getComputedStyle(list).overflowY,scrollable:list.scrollHeight>list.clientHeight,
-        editorFraction:e.height/(e.height+l.height),listInputs:list.querySelectorAll('input,textarea,select').length,
+        editorFraction:e.height/(e.height+l.height),listEditorInputs:list.querySelectorAll('input:not([type=checkbox]),textarea,select').length,
+        rowsWithApplyCheckbox:rows.filter(row=>row.querySelectorAll('input[type=checkbox][aria-label^="Apply rule "]').length===1).length,
         flags:rows.map(row=>row.querySelector('.ioc-list-flag').dataset.flag),
         queries:rows.map(row=>row.querySelector('.ioc-rule-text').textContent.trim())};
     """)
-    assert layout["rows"] == 36 and layout["editors"] == 1 and layout["listInputs"] == 0, layout
+    assert layout["rows"] == 36 and layout["editors"] == 1 and layout["listEditorInputs"] == 0, layout
+    assert layout["rowsWithApplyCheckbox"] == layout["rows"], layout
     assert layout["scrollable"] and layout["listOverflow"] in ["auto", "scroll"], layout
     assert .1 <= layout["editorFraction"] <= .5 and max(layout["rowHeights"]) <= 64, layout
     assert layout["flags"] == [entry["flag"] for entry in canonical], layout
@@ -237,18 +273,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert any(e["name"] == "get_cell" and e["request"].get("columnId") == ids["message"] for e in web.trace(after=checkpoint))
         assert saved_rules() == [] and rows() == original, "Creating a draft neither saves rules nor annotates"
         cell_layout = _editor_layout(web)
-        for _ in range(2):
-            web.named("Add rule", ".ioc-panel")
-            wait_for(lambda: web.script("return !!document.querySelector('.ioc-query input');"), bool,
-                     "adding a query rule selects the same fixed editor")
-            query_layout = _editor_layout(web)
-            assert not query_layout["overflow"]
-            assert all(abs(query_layout[key] - cell_layout[key]) <= 1 for key in ["top", "height", "left", "width", "listTop"]), (cell_layout, query_layout)
-        _select_rule(web, 0)
-        assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == raw
-        assert _editor_layout(web) == cell_layout, "Switching back to source text keeps the editor and list geometry"
-        web.named("Delete rule 3", ".ioc-panel")
-        web.named("Delete rule 2", ".ioc-panel")
+        assert web.script("return [...document.querySelectorAll('.ioc-controls button')].find(button=>button.textContent.trim()==='Add rule')?.disabled;"), "A second new rule cannot replace an unsaved draft"
         web.write('[aria-label="Rule tag 1"]', "cell-review")
         web.close_drawer()
         _panel(web)
@@ -264,23 +289,34 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert not any(e["name"] == "load_project" for e in web.trace(after=checkpoint))
         _panel(web)
         web.screenshot(evidence / "ioc-cell-draft-panel.png")
-        web.named("Save rules", ".ioc-panel")
-        _notice(web, "Rules saved.")
-        expected = [{"flag": "critical", "tag": "cell-review", "query": "", "cell": {"column": ids["message"], "value": raw}}]
-        assert saved_rules() == expected and rows() == original
-        assert web.query() == query and selected() == selection, "Saving definitions preserves filters and selection"
         checkpoint = web.checkpoint()
-        web.named("Apply", ".ioc-row")
-        _notice(web, "2 rows annotated.")
-        operations = [e for e in web.trace(after=checkpoint) if e["name"] in {"bulk_preview", "bulk_update"}]
-        assert [e["name"] for e in operations] == ["bulk_preview", "bulk_update"]
-        assert all(e["request"]["search"] == "" and e["request"]["condition"] == {"column": ids["message"], "op": "eq", "values": [raw], "negated": False} for e in operations)
+        web.named("Save & apply", ".ioc-panel")
+        _notice(web, "2 rows annotated.", exact=False)
+        expected = [{"flag": "critical", "tag": "cell-review", "query": "", "cell": {"column": ids["message"], "value": raw}}]
+        assert saved_rules() == expected
+        operations = [e for e in web.trace(after=checkpoint) if e["name"] in {"save_iocs", "bulk_preview", "bulk_update"}]
+        assert [e["name"] for e in operations] == ["save_iocs", "bulk_preview", "bulk_update", "save_iocs"], operations
+        assert all(e["request"]["search"] == "" and e["request"]["condition"] == {"column": ids["message"], "op": "eq", "values": [raw], "negated": False} for e in operations[1:3])
         applied = rows()
         assert [row["flag"] for row in applied] == ["critical", "", "", "critical"], "Match exact values in the selected column across all source rows"
         assert applied[0]["memo"] == original[0]["memo"] and applied[0]["tags"] == ["manual", "cell-review"] and applied[0]["bookmarked"]
+        wait_for(selected, lambda value: value == selection, "saving and applying a rule preserves selection")
+        assert web.query() == query, "Saving and applying a rule preserves the active filters"
+        assert not _rule_can_apply(web, 0), "A successful save already applied the exact-cell rule"
         web.named("Undo", ".ioc-footer")
         _notice(web, "2 rows restored.")
         assert rows() == original
+        assert not _rule_can_apply(web, 0)
+        web.named("Add rule", ".ioc-panel")
+        wait_for(lambda: web.script("return !!document.querySelector('.ioc-query input');"), bool,
+                 "adding a query rule selects the shared editor")
+        query_layout = _editor_layout(web)
+        assert not query_layout["overflow"]
+        assert all(abs(query_layout[key] - cell_layout[key]) <= 1 for key in ["top", "height", "left", "width", "listTop"]), (cell_layout, query_layout)
+        _select_rule(web, 0)
+        assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == raw
+        assert _editor_layout(web) == cell_layout, "Switching back to source text keeps the editor and list geometry"
+        web.named("Discard", ".ioc-panel")
         web.screenshot(evidence / "ioc-cell-inline-panel.png")
         exported = root / "exact-cell-iocs.csv"
         picker(web, exported)
@@ -295,7 +331,8 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         picker(web, exported)
         web.named("Import IOC rules", ".ioc-panel")
         _notice(web, "Rules imported.")
-        assert saved_rules() == expected and rows() == original
+        pending = [{**expected[0], "pendingApply": True}]
+        assert saved_rules() == pending and rows() == original
         assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == raw
         web.close_drawer()
         web.click(web.node(f'.data-row[data-row-index="0"] [data-column-id="{ids["source_id"]}"]'))
@@ -307,10 +344,11 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert web.script("return document.querySelectorAll('.ioc-row .ioc-list-flag')[1].dataset.flag;") == "critical"
         web.named("Discard", ".ioc-panel")
         assert web.script("return document.querySelectorAll('.ioc-row').length;") == 1
-        assert saved_rules() == expected and rows() == original
+        assert saved_rules() == pending and rows() == original
         roundtrip = _verify_mixed_rule_roundtrip(web, owner, raw, ids, original, root, picker)
         report["cell_iocs"] = {"full_raw_value_characters": len(raw), "truncated_preview_resolved": True,
-            "critical_draft_only": True, "save_keeps_query_and_selection": True, "exact_column_matching_rows": [0, 3],
+            "critical_draft_only": True, "save_applies_cell_rule": True,
+            "save_keeps_query_and_selection": True, "exact_column_matching_rows": [0, 3],
             "manual_annotations_preserved": True, "undo_restores_original": True, "extended_csv_roundtrip": True,
             "hidden_draft_retained": True, "dirty_close_and_reload_blocked": True, "row_detail_flag_action": True}
         report["cell_iocs"]["mixed_rule_saved_csv_roundtrip"] = roundtrip
