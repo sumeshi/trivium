@@ -245,6 +245,7 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: event_id,
             buckets: 4,

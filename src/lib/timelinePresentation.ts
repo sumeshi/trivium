@@ -1,4 +1,5 @@
 import type { HistogramBucket } from "./types";
+import type { HistogramTagBreakdown } from "./generated/engine";
 import { formatTimelineNanos, parseTimelineNanos } from "./timelineRange.ts";
 import type { TimelineRange } from "./timelineRange";
 
@@ -8,6 +9,18 @@ export const TIMELINE_MARKER_FLAGS = ["safe", "suspicious", "critical"] as const
 export function timelineFlagMarkers(bucket: HistogramBucket) {
   return TIMELINE_MARKER_FLAGS.flatMap((flag, row) =>
     bucket.flags[flag] > 0 ? [{ flag, count: bucket.flags[flag], row }] : []);
+}
+
+export const timelineTagLabel = (tag: string | null) => tag === null ? "Untagged" : tag || "(empty tag)";
+
+/** Each series counts distinct rows with that tag; one row can appear in more than one series. */
+export function timelineTagCounts(breakdown: HistogramTagBreakdown, low: number, high = low) {
+  const tagCount = (counts: readonly number[]) => low === high ? (counts[low] ?? 0)
+    : counts.slice(low, high + 1).reduce((sum, count) => sum + count, 0);
+  return [
+    ...breakdown.series.map(({ tag, counts }) => ({ tag, count: tagCount(counts) })),
+    { tag: null, count: tagCount(breakdown.untagged) },
+  ];
 }
 
 /** Start with an annotated bucket when possible, otherwise the busiest bucket. */

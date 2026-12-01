@@ -80,6 +80,7 @@ fn main() {
             delete_format,
             extract_values,
             column_stats,
+            list_project_tags,
             duplicate_rows,
             search_projects,
             diff_projects,

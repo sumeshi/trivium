@@ -46,6 +46,11 @@ export interface RequestOwned {
   requestId?: string;
 }
 
+export interface ListProjectTagsArgs extends RequestOwned {
+  projectId: string;
+  offset?: number;
+}
+
 export interface CreateProjectArgs extends RequestOwned {
   description?: string | null;
   path?: string;
@@ -206,6 +211,7 @@ export interface HistogramArgs extends RequestOwned {
   range?: { min: string; max: string } | null;
   /** Focus the initial datetime histogram on its main populated interval. */
   focus?: boolean;
+  tagBreakdown?: boolean;
 }
 
 export interface SurroundingRowsArgs extends RequestOwned {
@@ -305,6 +311,7 @@ export interface Backend extends ExtractBackend {
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse>;
   validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation>;
   columnStats(args: ColumnStatsArgs): Promise<ColumnStats>;
+  listProjectTags(args: ListProjectTagsArgs): Promise<Wire.TagInventory>;
   histogram(args: HistogramArgs): Promise<Histogram>;
   timeAnalysis(args: TimeAnalysisArgs): Promise<TimeAnalysis>;
   surroundingRows(args: SurroundingRowsArgs): Promise<SurroundingRows>;
@@ -474,6 +481,12 @@ class NativeBackend implements Backend {
     }, args);
   }
 
+  listProjectTags(args: ListProjectTagsArgs): Promise<Wire.TagInventory> {
+    return invokeOwned("list_project_tags", {
+      payload: { projectId: args.projectId, offset: args.offset ?? 0 },
+    }, args);
+  }
+
   histogram(args: HistogramArgs): Promise<Histogram> {
     return invokeOwned("histogram", {
       payload: {
@@ -488,6 +501,7 @@ class NativeBackend implements Backend {
         condition: args.condition ?? null,
         range: args.range ?? null,
         focus: args.focus ?? false,
+        ...(args.tagBreakdown ? { tagBreakdown: true } : {}),
       },
     }, args);
   }

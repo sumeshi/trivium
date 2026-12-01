@@ -117,7 +117,7 @@ It matches accepted pattern occurrences in any chosen cell. Omit `valueGroup` to
 | `save_view` | **`projectId`**, **`state`** | `null`; replaces the saved GUI view |
 | `set_hidden_columns` | **`projectId`**, **`hidden_columns`** (array of IDs) | `null`; persists metadata visibility, without changing search scope |
 | `stats` | **`projectId`**, **`column`**, Query, `rareMax=1` | `{column,kind,missing,unique,top,rare}`; value lists contain `{value,count}` |
-| `histogram` | **`projectId`**, **`column`**, Filters, `asDatetime=false`, `buckets=50`, `range?`, `focus=false` | `{column,kind,buckets,missing,invalid,outside,full_range,auto_focused}` |
+| `histogram` | **`projectId`**, **`column`**, Filters, `asDatetime=false`, `buckets=50`, `range?`, `focus=false`, `tagBreakdown=false` | `{column,kind,buckets,missing,invalid,outside,full_range,auto_focused,tags?}` |
 | `time_analysis` | **`projectId`**, **`column`**, Filters, `asDatetime=false`, `gapSeconds=60`, `sessionMinutes=30`, `burstWindowSeconds=60`, `burstMin=10` | `{column,missing,invalid,gaps,sessions,bursts}` |
 | `group_tree` | **`projectId`**, **`groupColumns`** (array of IDs), Filters, `groupGranularities=[]` | `{columns,nodes,total}`; nodes contain `{value,label,count,children,range?}` |
 | `surround` | **`projectId`**, **`rowIndex`**, **`column`**, **`mode`**, **`count`** | `{rows}`; anchor plus datetime neighbors/window |
@@ -152,6 +152,7 @@ Replace `PROJECT_UUID` and `TOKEN_FROM_PREVIEW` with returned values. Any interv
 
 - `stats.top` and `stats.rare` each contain at most 20 values. Rare means count ≤ `rareMax`; neither list is a full inventory. Exact aggregation can fail at its memory/cardinality limit; narrow the query rather than treating an error as an empty result.
 - Histogram `range` is `{"min":"...","max":"..."}`; boundaries stay strings. Each bucket has `{start,end,count,flags:{safe,suspicious,critical,unflagged},end_inclusive}`. Respect `end_inclusive` when filtering a bucket. Maximum 4,096 buckets; `0` uses the default 50. `focus:true` can choose a dense datetime window; inspect `outside`, `auto_focused`, and `full_range` before interpreting its extent.
+- A datetime histogram with `tagBreakdown:true` returns `tags:{series:[{tag,counts}],untagged,omittedTags}`. Counts align with `buckets`. The series cover the six most frequent tags in the window, and a row can count in several series.
 - `asDatetime:true` lets histogram/time analysis interpret a mixed column as datetime. Check `missing` and `invalid`. Time spans contain `{start,end,start_utc,end_utc,duration_nanos,count}`; preserve `duration_nanos` as a string. Gap `count` is elapsed whole seconds; session/burst counts are events. Gaps/session breaks use `>=` thresholds; bursts require **more than** `burstMin` events within the window.
 - Groups require 1–8 columns. `groupGranularities` is omitted/empty for exact values, or one of `exact`, `year`, `month`, `day`, `hour`, `minute` per column. Calendar groups use UTC and return half-open `range:{start,end}`. The exact group tree fails above its node/memory limit instead of returning a partial tree.
 - `surround.mode` is `neighbors` (up to `count` datetime-ordered rows each side) or `window` (±`count` seconds, inclusive). Both include the anchor. Supply a datetime column and a parseable anchor.
@@ -160,6 +161,7 @@ Replace `PROJECT_UUID` and `TOKEN_FROM_PREVIEW` with returned values. Any interv
 - `report` includes matching rows with any annotation, plus statistics over all matching rows. `hit_rows` is the query match count; `flagged_in_matches` counts flags only. These need not equal the number of HTML rows.
 - For `save_view`, load and preserve the existing state first: saving replaces it, and omitted fields reset to defaults. Required `state.version` is 1. Fields: `search`, `searchColumns`, `condition`, `flagFilter`, `bookmarkedOnly`, `sortKey`, `sortDirection`, `hiddenColumns`, `frozenThrough`, `columnWidths`, `noteColumnWidth`, `columnOrder`, `columnFormats`, `logicalRow`. `condition` here is the **GUI editor tree**, not the query node above; preserve it rather than inventing its shape. `columnFormats` maps IDs to `"iso"`; `logicalRow` is a result position. Preserve unreadable/newer state. Keep `state.hiddenColumns` and `set_hidden_columns` aligned when changing both GUI and query visibility.
 - View `columnWidths` maps IDs to positive pixel widths; `noteColumnWidth` is a positive width; `columnOrder` is an ID array. Omitted `frozenThrough` uses first-visible-column pinning; `""` unfreezes data columns; an ID freezes the display prefix through that column. ISO formatting changes display only, not source cell text.
+- Preserve the optional GUI `groupPanel` returned by `load_view` when saving unrelated view changes.
 
 ## Minimal investigation flow
 

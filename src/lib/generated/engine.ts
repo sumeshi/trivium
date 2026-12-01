@@ -113,7 +113,11 @@ export type ViewState = { version: number, search: string, searchColumns: Array<
  * Missing keeps first-visible-column freezing; empty unfreezes data.
  * A column id freezes the display prefix through that id, excluding hidden widths.
  */
-frozenThrough?: string, columnWidths: { [key in string]?: number }, noteColumnWidth?: number, columnOrder?: Array<string>, columnFormats?: { [key in string]?: string }, logicalRow: number, };
+frozenThrough?: string, columnWidths: { [key in string]?: number }, noteColumnWidth?: number, columnOrder?: Array<string>, columnFormats?: { [key in string]?: string },
+/**
+ * Frontend grouping controls and the active drilldown's provenance.
+ */
+groupPanel?: JsonValue, logicalRow: number, };
 export type Cell = {
 /**
  * Preview text for list responses; full text from `get_cell`. `None` for
@@ -232,16 +236,32 @@ export type LocateRowResponse = {
 position: number | null, total_rows: number, total_filtered_rows: number, };
 export type ValueCount = { value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
+export type TagCount = { tag: string, count: number, };
+export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
 export type ExtractScope = "all" | "filtered";
 export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, sortKey?: string | null, sortDirection?: string | null, };
 export type HistogramBucket = { start: string, end: string, count: number, flags: HistogramFlags, end_inclusive: boolean, };
 export type HistogramFlags = { safe: number, suspicious: number, critical: number, unflagged: number, };
 export type HistogramRangeInfo = { min: string, max: string, };
+export type HistogramTagSeries = { tag: string, counts: number[], };
+export type HistogramTagBreakdown = {
+/**
+ * Top tag names in the visible window and their independent row counts.
+ */
+series: Array<HistogramTagSeries>,
+/**
+ * Rows without any tags, in histogram bucket order.
+ */
+untagged: number[],
+/**
+ * Distinct visible tag names outside the returned ranking.
+ */
+omittedTags: number, };
 export type Histogram = { column: string, kind: string, buckets: Array<HistogramBucket>, missing: number,
 /**
  * Present values that could not be parsed under the requested interpretation.
  */
-invalid: number, outside: number, full_range: HistogramRangeInfo | null, auto_focused: boolean, };
+invalid: number, outside: number, full_range: HistogramRangeInfo | null, auto_focused: boolean, tags?: HistogramTagBreakdown, };
 export type TimeSpan = {
 /**
  * Original endpoint text for display and evidence inspection.

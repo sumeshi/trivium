@@ -118,6 +118,8 @@ fn sample_state() -> ViewState {
         column_order: Some(vec!["c000002".to_string(), "c000001".to_string(), "c000003".to_string()]),
         column_formats: Some(HashMap::from([("c000003".to_string(), "iso".to_string())])),
         frozen_through: None,
+        group_panel: Some(json!({"open": true, "columns": ["c000003"], "granularities": {},
+            "sortBy": "count", "sortDirection": "desc", "filter": null})),
         logical_row: 17,
     }
 }

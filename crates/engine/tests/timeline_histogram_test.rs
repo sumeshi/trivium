@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::sync::Mutex;
 
 use polars::prelude::*;
 use uuid::Uuid;
@@ -8,7 +9,7 @@ use trivium_engine::analysis::histogram::{histogram_series_annotated, Histogram}
 use trivium_engine::models::FlagEntry;
 use trivium_engine::ops::{
     flags::{update_flag, UpdateFlagPayload},
-    histogram::{histogram, HistogramPayload},
+    histogram::{histogram, HistogramPayload, HistogramRange},
     projects::{create_project, CreateProjectPayload},
 };
 use trivium_engine::project_io::{
@@ -17,6 +18,9 @@ use trivium_engine::project_io::{
 use trivium_engine::store::ProjectsStore;
 
 mod common;
+
+// Project I/O instrumentation is shared by tests in this process.
+static PROJECT_IO: Mutex<()> = Mutex::new(());
 
 fn flag(value: &str) -> FlagEntry {
     FlagEntry {
@@ -273,6 +277,7 @@ fn uniform_period_is_not_arbitrarily_zoomed_and_numeric_flags_are_accurate() {
 
 #[test]
 fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read() {
+    let _io = PROJECT_IO.lock().unwrap();
     let root = std::env::temp_dir().join(format!("trivium-timeline-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let source = root.join("timeline.csv");
@@ -317,6 +322,7 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: common::id(&ids, "ts"),
             buckets: 2,
@@ -341,6 +347,7 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
         "one projected query scan and one timestamp scan; focus adds no scan"
     );
     assert_counts(&result, 1);
+    assert!(serde_json::to_value(&result).unwrap().get("tags").is_none());
     assert_eq!(
         result
             .buckets
@@ -359,4 +366,101 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
     );
     drop(store);
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn tag_counts_follow_the_same_filtered_nanosecond_intervals_as_total_events() {
+    let _io = PROJECT_IO.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("timeline-tags.csv");
+    fs::write(
+        &source,
+        "ts,cohort\n\
+         2024-01-01T00:00:00.000000001,keep\n\
+         2024-01-01T09:00:00.000000002+09:00,keep\n\
+         2024-01-01T00:00:00.000000003,keep\n\
+         2024-01-01T00:00:00.000000004,drop\n\
+         2024-01-01T00:00:00.000000005,keep\n\
+         invalid,keep\n\
+         ,keep\n",
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let project_id = create_project(
+        &store,
+        CreateProjectPayload {
+            import_options: None,
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+        },
+    )
+    .unwrap()
+    .meta
+    .id;
+    for (row_index, tags) in [
+        (0, &["review", "review", "urgent"][..]),
+        (1, &["review"]),
+        (3, &["filtered out"]),
+        (4, &["outside"]),
+        (5, &["invalid"]),
+        (6, &["missing"]),
+    ] {
+        update_flag(
+            &store,
+            UpdateFlagPayload {
+                project_id,
+                row_index,
+                flag: None,
+                memo: None,
+                tags: Some(tags.iter().map(|tag| (*tag).to_owned()).collect()),
+                bookmarked: None,
+            },
+        )
+        .unwrap();
+    }
+    let ids = common::column_ids(&store, project_id);
+    let result = histogram(
+        &store,
+        HistogramPayload {
+            as_datetime: true,
+            tag_breakdown: true,
+            project_id,
+            column: common::id(&ids, "ts"),
+            buckets: 2,
+            search: Some("keep".into()),
+            search_columns: Some(vec![common::id(&ids, "cohort")]),
+            flag_filter: None,
+            bookmarked_only: None,
+            condition: None,
+            range: Some(HistogramRange {
+                min: "2024-01-01T00:00:00.000000001".into(),
+                max: "2024-01-01T00:00:00.000000004".into(),
+            }),
+            focus: true,
+        },
+    )
+    .unwrap();
+    assert_eq!((result.invalid, result.missing, result.outside), (1, 1, 1));
+    assert_eq!(
+        result
+            .buckets
+            .iter()
+            .map(|bucket| bucket.count)
+            .collect::<Vec<_>>(),
+        [2, 1]
+    );
+    let wire = serde_json::to_value(&result).unwrap();
+    assert_eq!(
+        wire["tags"],
+        serde_json::json!({
+            "series": [
+                { "tag": "review", "counts": [2, 0] },
+                { "tag": "urgent", "counts": [1, 0] }
+            ],
+            "untagged": [0, 1],
+            "omittedTags": 0
+        })
+    );
 }

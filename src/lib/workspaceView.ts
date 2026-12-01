@@ -7,12 +7,14 @@ import type { SavedView } from "./viewState";
 import { cloneTree } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./workspaceSession.ts";
 import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
+import type { GroupPanelState } from "./grouping";
 
 interface ViewOptions {
   backend: Backend;
   isReady: () => boolean;
   columnWidths: () => Map<string, number>;
   noteColumnWidth?: () => number;
+  groupPanel?: () => GroupPanelState | undefined;
   logicalRow: () => number;
   scrollLeft: () => number;
   signature: () => string;
@@ -47,23 +49,33 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (connected) lastViewport = current;
     return current;
   };
-  const buildViewState = (): ViewState => ({
-    version: 1,
-    search: get(workspace.search),
-    searchColumns: [...get(workspace.searchColumns)],
-    condition: cloneTree(get(workspace.conditionTree)) as unknown as Record<string, unknown>,
-    flagFilter: get(workspace.flagFilter),
-    bookmarkedOnly: get(workspace.bookmarkedOnly),
-    sortKey: get(workspace.sortKey),
-    sortDirection: get(workspace.sortDirection),
-    hiddenColumns: Array.from(get(workspace.hiddenColumns)),
-    ...(get(workspace.frozenThrough) !== undefined ? { frozenThrough: get(workspace.frozenThrough) } : {}),
-    columnWidths: Object.fromEntries(options.columnWidths()),
-    ...(options.noteColumnWidth ? { noteColumnWidth: options.noteColumnWidth() } : {}),
-    columnOrder: [...get(workspace.columnOrder)],
-    columnFormats: { ...get(workspace.columnFormats) },
-    logicalRow: viewportSnapshot().logicalRow,
-  });
+  const buildViewState = (): ViewState => {
+    const panel = options.groupPanel?.();
+    const groupPanel = panel && (panel.open || panel.columns.length > 0 || panel.filter) ? {
+      ...panel,
+      granularities: Object.fromEntries(panel.columns.filter(column => Object.hasOwn(panel.granularities, column))
+        .map(column => [column, panel.granularities[column]])),
+      filter: panel.filter ? { ids: panel.filter.ids, selection: panel.filter.selection } : null,
+    } : undefined;
+    return {
+      version: 1,
+      search: get(workspace.search),
+      searchColumns: [...get(workspace.searchColumns)],
+      condition: cloneTree(get(workspace.conditionTree)) as unknown as Record<string, unknown>,
+      flagFilter: get(workspace.flagFilter),
+      bookmarkedOnly: get(workspace.bookmarkedOnly),
+      sortKey: get(workspace.sortKey),
+      sortDirection: get(workspace.sortDirection),
+      hiddenColumns: Array.from(get(workspace.hiddenColumns)),
+      ...(get(workspace.frozenThrough) !== undefined ? { frozenThrough: get(workspace.frozenThrough) } : {}),
+      columnWidths: Object.fromEntries(options.columnWidths()),
+      ...(options.noteColumnWidth ? { noteColumnWidth: options.noteColumnWidth() } : {}),
+      columnOrder: [...get(workspace.columnOrder)],
+      columnFormats: { ...get(workspace.columnFormats) },
+      ...(groupPanel ? { groupPanel } : {}),
+      logicalRow: viewportSnapshot().logicalRow,
+    };
+  };
   const snapshotSession = (): WorkspaceSession | null => {
     const projectId = get(workspace.currentProjectId);
     if (disposed || !options.isReady() || !projectId) return null;
@@ -98,7 +110,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     watching = true;
     for (const store of [workspace.search, workspace.searchColumns, workspace.flagFilter,
       workspace.bookmarkedOnly, workspace.sortKey, workspace.sortDirection,
-      workspace.hiddenColumns, workspace.frozenThrough, workspace.conditionTree,
+      workspace.hiddenColumns, workspace.frozenThrough, workspace.conditionTree, workspace.groupSelection,
       workspace.scrollTop, workspace.scrollLeft, workspace.columnOrder, workspace.columnFormats]) {
       let initial = true;
       subscriptions.push(store.subscribe(() => {

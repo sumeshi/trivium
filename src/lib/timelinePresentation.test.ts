@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HistogramBucket } from "./types";
-import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers } from "./timelinePresentation.ts";
+import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts } from "./timelinePresentation.ts";
 import { parseTimelineNanos } from "./timelineRange.ts";
 
 function bucket(flags: HistogramBucket["flags"]): HistogramBucket {
@@ -21,6 +21,19 @@ test("one annotated event stays discoverable independently of its count proporti
 test("default inspection has a stable busiest-bucket fallback, including empty input", () => {
   assert.equal(initialTimelineBucket([]), null);
   assert.equal(initialTimelineBucket([bucket({ safe: 0, suspicious: 0, critical: 0, unflagged: 1 }), bucket({ safe: 0, suspicious: 0, critical: 0, unflagged: 4 })]), 1);
+});
+
+test("timeline selection sums each tag series separately from untagged events", () => {
+  const breakdown = {
+    series: [{ tag: "review", counts: [1, 2, 0] }, { tag: "priority", counts: [1, 0, 2] }],
+    untagged: [0, 1, 4], omittedTags: 0,
+  };
+  assert.deepEqual(timelineTagCounts(breakdown, 0), [
+    { tag: "review", count: 1 }, { tag: "priority", count: 1 }, { tag: null, count: 0 },
+  ]);
+  assert.deepEqual(timelineTagCounts(breakdown, 0, 1), [
+    { tag: "review", count: 3 }, { tag: "priority", count: 1 }, { tag: null, count: 1 },
+  ]);
 });
 
 test("normal drawer widths have an intermediate axis label and exact nanosecond endpoints", () => {

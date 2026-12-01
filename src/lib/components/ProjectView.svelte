@@ -19,6 +19,7 @@
   import './project-view.css';
 
   import { cloneTree } from '../viewState';
+  import type { GroupPanelSettings, SavedGroupPanel } from '../grouping';
   import type { WorkspaceSession } from '../workspaceSession';
   import {
     MIN_DATA_WIDTH, MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
@@ -73,6 +74,8 @@
   }>();
 
   let filterControls: FilterControls | undefined;
+  let groupSettings: GroupPanelSettings | undefined;
+  let groupRestore: SavedGroupPanel | null = null;
   let initialized = false;
   let filterStatusHeight = 26;
   let filterTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -223,6 +226,8 @@
     isReady: () => initialized && !destroyed,
     columnWidths: () => columnWidths,
     noteColumnWidth: () => noteColumnWidth,
+    groupPanel: () => filterControls?.snapshotGrouping() ?? (groupSettings
+      ? { ...groupSettings, filter: workspace.snapshotGroupFilter() } : undefined),
     logicalRow: () => pendingFilters?.resetScroll ? 0 : pendingFilters?.restoredRow ?? pendingScrollRow ?? rowOffset(),
     scrollLeft: () => {
       if (pendingFilters?.resetScroll) return 0;
@@ -239,7 +244,6 @@
   export function snapshotSession(): WorkspaceSession | null {
     const snapshot = view.snapshotSession();
     if (snapshot) snapshot.extractPanel = filterControls?.snapshotExtraction() ?? session?.extractPanel;
-    if (snapshot) snapshot.groupPanel = filterControls?.snapshotGrouping() ?? session?.groupPanel;
     return snapshot;
   }
 
@@ -343,6 +347,8 @@
     queries.cancel();
     initialized = false;
     applyingProjectId = projectId;
+    groupSettings = undefined;
+    groupRestore = null;
     const tabSession = session?.projectId === projectId ? session : null;
     currentProjectId.set(projectId);
     workspace.iocEditor.initialize(projectId, detail.iocs);
@@ -385,7 +391,9 @@
 
     const savedRow = saved?.logicalRow ?? 0;
     workspace.restoreViewConditions(saved ? cloneTree(saved.condition) : emptyTree);
-    workspace.restoreGroupFilter(tabSession?.groupPanel?.filter);
+    workspace.restoreGroupFilter(saved?.groupPanel?.filter);
+    groupSettings = saved?.groupPanel;
+    groupRestore = saved?.groupPanel ?? null;
     lastConditionJson = JSON.stringify(get(conditionPayload));
     search.set(saved?.search ?? '');
     searchColumns.set(saved ? [...saved.searchColumns] : []);
@@ -426,7 +434,11 @@
     expandedCell.set(null);
     memoEditor.set(null);
     if (tabSession) restoreHistory(tabSession.history);
-    else resetHistory(get(conditionTree), savedRow);
+    else {
+      resetHistory(get(conditionTree), savedRow);
+      const groupFilter = workspace.snapshotGroupFilter();
+      if (groupFilter) recordAppliedCondition(savedRow, get(conditionTree), savedRow, groupFilter);
+    }
 
     // Always fetch fresh data from backend to ensure flags and memos are current
     totalRows.set(detail.project.meta.total_records);
@@ -834,12 +846,13 @@
   <FilterControls bind:this={filterControls} {columnWidths} {defaultColumnWidths}
     {extractPending} {extractError}
     extractSession={session?.projectId === projectDetail.project.meta.id ? session.extractPanel ?? null : null}
-    groupSession={session?.projectId === projectDetail.project.meta.id ? session.groupPanel ?? null : null}
+    groupSession={groupRestore}
     groupReady={initialized}
     bookmarkJumpReady={initialized && !$locatingRow && $queryCountKnown && !$appliedResultLoading && filterTimeout === null && annotationRefreshTimer === null}
     on:extract={(event) => dispatch('extract', event.detail)}
     on:jump={jumpToBookmark}
     on:columnWidths={event => applyPresetColumnWidths(event.detail)}
+    on:grouping={event => { groupSettings = event.detail; schedulePersist(); }}
     on:export={openExportDialog} on:refresh={queueAnnotationRefresh} on:submit={submitSearch}>
 
   <HistoryButtons slot="history" />

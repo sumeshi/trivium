@@ -174,6 +174,56 @@ def _timeline(web, project_id: str, evidence: Path) -> dict:
         "keyboard_and_hover_inspection_without_requery": True}
 
 
+def _timeline_tags(web, project_id: str) -> dict:
+    def counts():
+        return web.script("""
+          const totals=new Map();
+          for(const e of document.querySelectorAll('.timeline-tag-bar[data-tag][data-count]')){
+            const count=Number(e.dataset.count),tag=e.dataset.tag;
+            if(count)totals.set(tag,(totals.get(tag)??0)+count);
+          }
+          return Object.fromEntries(totals);
+        """)
+
+    checkpoint = web.checkpoint()
+    web.named("Tags", ".timeline-view-toggle")
+    complete = {"review": 2, "priority": 1}
+    wait_for(counts, lambda value: value == complete, "Tag mode counts both labels on the same event")
+    assert web.script("return !!document.querySelector('.timeline-tag-legend');")
+    assert any(entry["name"] == "histogram" and entry["request"].get("tagBreakdown") is True
+               for entry in web.trace(after=checkpoint)), "Tag mode must request the real histogram tag breakdown"
+
+    point = web.script("""
+      const bar=document.querySelector('.timeline-tag-bar[data-tag="priority"][data-count="1"]');
+      const rect=bar.getBoundingClientRect(),svg=bar.ownerSVGElement.getBoundingClientRect();
+      return {x:Math.round((rect.left+rect.right)/2),y:Math.round(svg.top+30)};
+    """)
+    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "timeline-tags-pointer",
+        "parameters": {"pointerType": "mouse"}, "actions": [
+            {"type": "pointerMove", **point, "duration": 0, "origin": "viewport"}]}]})
+
+    def detail():
+        return web.script("""
+          const pane=document.querySelector('.timeline-bucket-detail');
+          return pane && {total:pane.querySelector('.timeline-detail-heading span')?.textContent?.trim(),
+            tags:Object.fromEntries([...pane.querySelectorAll('.timeline-detail-count[data-tag][data-count]')]
+              .map(e=>[e.dataset.tag,Number(e.dataset.count)]).filter(([,count])=>count>0))};
+        """)
+
+    overlap = {"review": 1, "priority": 1}
+    inspected = wait_for(detail, lambda value: value and value["tags"] == overlap,
+                         "one timeline bucket shows both tags on its single source event")
+    assert inspected["total"] == "Total 1", inspected
+    web.write('input[aria-label="Search rows"]', '@tag:"priority"')
+    web.applied(projectId=project_id, search='@tag:"priority"')
+    web.results(1)
+    wait_for(counts, lambda value: value == overlap, "Tag histogram follows the current row query")
+    web.named("Flags", ".timeline-view-toggle")
+    wait_for(lambda: web.script("return !!document.querySelector('.timeline-flag-marker[data-flag=\"critical\"][data-count=\"1\"]')"),
+             bool, "Flags remain available after inspecting tags")
+    return {"all_counts": complete, "selected_counts": overlap, "overlap_preserves_event_total": True}
+
+
 def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) -> None:
     message = 'A long source value with "quotes", comma, colon: and newline\n' + "literal\\path and original text " * 24
     source = root / f"detail-timeline-{uuid.uuid4().hex[:8]}.jsonl"
@@ -188,7 +238,8 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
     project_id = case["meta"]["id"]
     hidden = next(column["id"] for column in case["meta"]["columns"] if column["label"] == "hidden_value")
     web.command("set_hidden_columns", {"projectId": project_id, "hidden_columns": [hidden]})
-    web.command("update_flag", {"projectId": project_id, "row_index": 200, "flag": "critical"})
+    web.command("update_flag", {"projectId": project_id, "row_index": 0, "tags": ["review"]})
+    web.command("update_flag", {"projectId": project_id, "row_index": 200, "flag": "critical", "tags": ["review", "priority"]})
     try:
         open_project(web, case["meta"]["name"])
         web.results(len(records))
@@ -196,6 +247,7 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
         report["followup_detail"] = _details(web, project_id, columns, records[0], len(records), evidence)
         report["followup_timeline"] = _timeline(web, project_id, evidence)
+        report["followup_timeline"]["tag_breakdown"] = _timeline_tags(web, project_id)
     finally:
         if web.script("return !!document.querySelector('.row-detail-dialog');"):
             web.named("Close", ".row-detail-dialog")

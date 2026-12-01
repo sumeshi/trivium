@@ -388,6 +388,16 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         _select_path(web, [value for _, value in path])
         web.applied(projectId=project_id, condition=expected)
         web.results(1)
+        web.choose('select[aria-label="Sort groups by"]', "name")
+        web.named(f"Close {source.name}")
+        wait_for(lambda: web.script("return document.getElementById(arguments[0])===null;", f"project-tab-{project_id}"),
+                 bool, "grouped tab closes before reopening")
+        open_project(web, case["meta"]["name"])
+        web.applied(projectId=project_id, condition=expected)
+        web.results(1)
+        wait_for(lambda: _levels(web), lambda levels: levels == [columns[name] for name, _ in path], "saved group levels reopen with the case")
+        assert web.script("return document.querySelector('select[aria-label=\"Sort groups by\"]').value;") == "name"
+        assert web.script("return document.querySelectorAll('nav[aria-label=\"Selected group path\"] .path-part').length;") == len(path)
         web.named("Ungroup all", ".grouping-panel")
         web.applied(projectId=project_id, condition=original_or)
         web.results(9)
@@ -452,6 +462,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
             "remove_buttons_keep_parent_levels_and_filters": remove_steps,
             "repeated_single_group_does_not_duplicate_or_reload": True,
             "ungroup_all_clears_levels_and_preserves_manual_rules": True,
+            "group_levels_sort_and_ownership_survive_closed_tab": True,
             "sort_does_not_rescan": True, "non_datetime_granularity_hidden": True,
             "root_groups": initial, "second_level": children, "third_level": grandchildren, "drilldowns": checks}
     finally:

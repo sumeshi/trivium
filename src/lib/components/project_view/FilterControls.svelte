@@ -3,7 +3,7 @@
   import { FLAG_FILTER_OPTIONS } from './state';
   import { appendEmptyColumnRule } from '../../appliedFilterSummary';
   import { MAX_GROUP_LEVELS } from '../../grouping';
-  import type { GroupGranularity, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../grouping';
+  import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../grouping';
   import type { FlagFilterSelection } from '../../types';
   import { parseFlagFilter, toggleFlagFilter } from '../../flagFilters';
   import { showToast } from '../../utils/toast';
@@ -12,6 +12,7 @@
   import BookmarksMenu from './BookmarksMenu.svelte';
   import SearchControls from './SearchControls.svelte';
   import StatsPanel from './StatsPanel.svelte';
+  import TagsPanel from './TagsPanel.svelte';
   import GroupingPanel from './GroupingPanel.svelte';
   import TimePanel from './TimePanel.svelte';
   import PresetControls from './PresetControls.svelte';
@@ -32,7 +33,7 @@
   export let extractPending: ExtractPending | null = null;
   export let extractError: string | null = null;
   export let extractSession: ExtractPanelState | null = null;
-  export let groupSession: GroupPanelState | null = null;
+  export let groupSession: GroupPanelSettings | null = null;
   export let groupReady = true;
   export let bookmarkJumpReady = true;
 
@@ -60,6 +61,7 @@
     { id: 'groups', label: 'Groups', group: 'analysis' },
     { id: 'bulk', label: 'Bulk annotate', group: 'annotations' },
     { id: 'iocs', label: 'IOC rules', group: 'annotations' },
+    { id: 'tags', label: 'Tags', group: 'annotations' },
   ] as const;
   type Tool = typeof tools[number]['id'];
   type ToolGroup = typeof groups[number]['id'];
@@ -75,9 +77,12 @@
   let groupGranularities: Record<string, GroupGranularity> = {};
   let groupSortBy: GroupSortKey = "count";
   let groupSortDirection: GroupSortDirection = "desc";
+  let groupingProjectId = "";
+  let restoredGrouping: GroupPanelSettings | null = null;
   // Keep small analysis inputs while inactive panels are unmounted. Results
   // and request scopes remain owned by the mounted panel.
   let timelineColumn = "";
+  let timelineView: "flags" | "tags" = "flags";
   let timeColumn = "";
   let statsColumn = "";
   let statsHistogramMode: "auto" | "datetime" = "auto";
@@ -88,21 +93,30 @@
     analysisProjectId = $projectDetail?.project.meta.id ?? "";
     bookmarkMenuOpen = false;
     timelineColumn = timeColumn = statsColumn = "";
+    timelineView = "flags";
     extractColumns = extractSession?.selectedColumns ? [...extractSession.selectedColumns] : null;
     extractScope = extractSession?.scope ?? 'filtered';
+    if (extractSession?.open) {
+      activeTool = 'extract';
+      rememberedTools.filters = 'extract';
+    }
+    statsHistogramMode = "auto";
+  }
+  $: if (analysisProjectId !== groupingProjectId || groupSession !== restoredGrouping) {
+    groupingProjectId = analysisProjectId;
+    restoredGrouping = groupSession;
     groupColumns = [...(groupSession?.columns ?? [])];
     groupGranularities = { ...(groupSession?.granularities ?? {}) };
     groupSortBy = groupSession?.sortBy ?? 'count';
     groupSortDirection = groupSession?.sortDirection ?? 'desc';
-    if (extractSession?.open) {
-      activeTool = 'extract';
-      rememberedTools.filters = 'extract';
-    } else if (groupSession?.open) {
+    if (groupSession?.open && !extractSession?.open) {
       activeTool = 'groups';
       rememberedTools.analysis = 'groups';
     }
-    statsHistogramMode = "auto";
   }
+  $: groupOpen = activeTool === 'groups';
+  $: if (groupReady) dispatch('grouping', { open: groupOpen, columns: groupColumns, granularities: groupGranularities,
+    sortBy: groupSortBy, sortDirection: groupSortDirection } satisfies GroupPanelSettings);
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
   }
@@ -493,11 +507,13 @@
         {:else if activeTool === 'time'}
           <TimePanel open={true} bind:column={timeColumn} />
         {:else if activeTool === 'timeline'}
-          <TimelinePanel open={true} bind:column={timelineColumn} />
+          <TimelinePanel open={true} bind:column={timelineColumn} bind:view={timelineView} />
         {:else if activeTool === 'presets'}
           <PresetControls ready={groupReady} {columnWidths} {defaultColumnWidths} on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}
           <BulkControls on:refresh />
+        {:else if activeTool === 'tags'}
+          <TagsPanel />
         {:else}
           <IocRulesPanel bind:this={iocPanel} />
         {/if}

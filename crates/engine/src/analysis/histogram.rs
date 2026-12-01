@@ -4,6 +4,7 @@ use crate::analysis::infer::{series_kind_for_rows_with_job, ColumnKind};
 mod annotated;
 mod float;
 mod integer;
+mod tags;
 mod values;
 
 pub use annotated::histogram_series_annotated;
@@ -54,6 +55,25 @@ pub struct HistogramRangeInfo {
 }
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq, ts_rs::TS)]
+pub struct HistogramTagSeries {
+    pub tag: String,
+    #[ts(type = "number[]")]
+    pub counts: Vec<u64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistogramTagBreakdown {
+    /// Top tag names in the visible window and their independent row counts.
+    pub series: Vec<HistogramTagSeries>,
+    /// Rows without any tags, in histogram bucket order.
+    #[ts(type = "number[]")]
+    pub untagged: Vec<u64>,
+    /// Distinct visible tag names outside the returned ranking.
+    pub omitted_tags: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq, ts_rs::TS)]
 pub struct Histogram {
     pub column: String,
     pub kind: String,
@@ -69,6 +89,9 @@ pub struct Histogram {
     pub outside: u64,
     pub full_range: Option<HistogramRangeInfo>,
     pub auto_focused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tags: Option<HistogramTagBreakdown>,
 }
 
 /// Equal-width buckets over the filtered row indexes. Every present value lands in one bucket.
@@ -154,6 +177,7 @@ pub(crate) fn histogram_series_ranged_kind(
                 range,
                 &Default::default(),
                 false,
+                false,
                 job,
             )?;
             // Only the timeline response includes full-range navigation metadata.
@@ -208,6 +232,7 @@ fn histogram_i128(
         outside: 0,
         full_range: None,
         auto_focused: false,
+        tags: None,
     }
 }
 
@@ -248,6 +273,7 @@ fn histogram_i128_range(
         outside,
         full_range: None,
         auto_focused: false,
+        tags: None,
     })
 }
 

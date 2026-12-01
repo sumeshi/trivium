@@ -730,6 +730,7 @@ fn histogram_bucket_sum_matches_filtered_rows() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
@@ -769,6 +770,7 @@ fn histogram_bucket_sum_matches_filtered_rows() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
@@ -800,6 +802,7 @@ fn histogram_bucket_sum_matches_filtered_rows() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: user_id.clone(),
             buckets: 4,
@@ -843,6 +846,7 @@ fn histogram_places_values_in_equal_width_buckets() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: n_id,
             buckets: 2,
@@ -869,6 +873,7 @@ fn histogram_places_values_in_equal_width_buckets() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: x_id,
             buckets: 2,
@@ -899,6 +904,7 @@ fn histogram_range_counts_outside_values() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: event_id.clone(),
             buckets: 2,
@@ -925,6 +931,7 @@ fn histogram_range_counts_outside_values() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: ts_id.clone(),
             buckets: 2,
@@ -960,6 +967,7 @@ fn histogram_range_counts_outside_values() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: ts_id.clone(),
             buckets: 2,
@@ -981,6 +989,7 @@ fn histogram_range_counts_outside_values() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: event_id.clone(),
             buckets: 2,

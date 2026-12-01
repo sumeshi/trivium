@@ -20,6 +20,7 @@ pub mod rows;
 pub mod rules;
 pub mod stats;
 pub mod surround;
+pub mod tags;
 pub mod time;
 pub mod util;
 pub mod value_validation;

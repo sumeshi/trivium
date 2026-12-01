@@ -1,7 +1,7 @@
 import type { EditorGroup, EditorNode } from "./stores/condition";
 import type { FlagFilterValue } from "./types";
 import type { ColumnDisplayFormat } from "./dateDisplay";
-import type { GroupFilterSnapshot } from "./grouping";
+import type { GroupFilterSnapshot, SavedGroupPanel } from "./grouping";
 
 export interface HistoryEntry {
   condition: EditorGroup;
@@ -30,6 +30,7 @@ export interface SavedView {
   noteColumnWidth?: number;
   columnOrder?: string[];
   columnFormats?: Record<string, ColumnDisplayFormat>;
+  groupPanel?: SavedGroupPanel;
   /** Result-relative row at the top of the viewport. */
   logicalRow: number;
 }

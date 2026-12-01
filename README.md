@@ -102,6 +102,8 @@ You can also add notes, tags, and bookmarks to individual rows. Open **Bookmarks
 
 Use **Annotate → Bulk annotate** to apply flags, notes, or tags to selected rows, the current results, or all rows. You can undo the most recent bulk operation.
 
+Open **Annotate → Tags** to see the tags used in the project, ordered by the number of rows carrying each tag.
+
 Right-click a cell or use its record details to create an IOC rule from the exact value. In **Annotate → IOC rules**, select one rule and choose **Save & apply** to annotate matching rows across the project. New rules are selected automatically. Select imported rules yourself. **Undo** restores the affected annotations.
 
 <img src="assets/screenshots/bulk-annotation.png" alt="Bulk annotation of flags and notes" width="720">
@@ -109,6 +111,8 @@ Right-click a cell or use its record details to create an IOC rule from the exac
 ### Timeline & Analysis
 
 For logs with a datetime column, the timeline shows when events occurred, including event counts broken down by Safe, Suspicious, Critical, and unflagged rows.
+
+Switch from **Flags** to **Tags** to see the six most frequent tags in the visible time window. An event can count toward several tags, and the interval total counts it once.
 
 Datetime analysis accepts year-first dates with `-`, `/`, or `.`, unpadded components, comma or dot fractions, UTC/GMT and numeric offsets, and English month names with an explicit zone. Missing zones mean UTC. Nanoseconds and source text are preserved; ambiguous month/day ordering and numeric epochs are not guessed.
 

@@ -17,14 +17,20 @@ export interface GroupFilterSnapshot {
   path: string;
   selection: GroupSelection;
 }
+export type SavedGroupFilter = Pick<GroupFilterSnapshot, "ids" | "selection">;
 /** Small tab controls and owned predicates only; never aggregate result trees. */
-export interface GroupPanelState {
+export interface GroupPanelSettings {
   open: boolean;
   columns: string[];
   granularities: Record<string, GroupGranularity>;
   sortBy: GroupSortKey;
   sortDirection: GroupSortDirection;
+}
+export interface GroupPanelState extends GroupPanelSettings {
   filter: GroupFilterSnapshot | null;
+}
+export interface SavedGroupPanel extends GroupPanelSettings {
+  filter: SavedGroupFilter | null;
 }
 export const GROUP_GRANULARITIES = [
   ["exact", "Exact"], ["year", "Year (UTC)"], ["month", "Month (UTC)"],

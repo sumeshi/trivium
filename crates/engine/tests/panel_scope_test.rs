@@ -99,6 +99,7 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
         &store,
         HistogramPayload {
             as_datetime: false,
+            tag_breakdown: false,
             project_id: id,
             column: ts_column.clone(),
             buckets: 6,

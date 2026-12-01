@@ -36,6 +36,8 @@ pub struct HistogramPayload {
     pub range: Option<HistogramRange>,
     #[serde(default)]
     pub focus: bool,
+    #[serde(default, rename = "tagBreakdown")]
+    pub tag_breakdown: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +94,7 @@ pub fn histogram_with_job(
         &source.target.flags,
         payload.focus,
         payload.as_datetime,
+        payload.tag_breakdown,
         job,
     )
     .map_err(AppError::Message)

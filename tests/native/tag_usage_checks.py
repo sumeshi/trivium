@@ -18,6 +18,23 @@ def _badge(web, row: int):
     return web.node(f'.data-row[data-row-index="{row}"] .row-tags-button')
 
 
+def _case_tags(web, project_id: str) -> list[dict]:
+    checkpoint = web.checkpoint()
+    web.named("Open Annotate")
+    web.click(web.node("#tool-tab-tags"))
+    tags = wait_for(lambda: web.script("""
+      return [...document.querySelectorAll('.tags-panel .tag-count-row')].map(e=>({
+        tag:e.querySelector('.tag-label').textContent.trim(),count:Number(e.querySelector('.tag-count').textContent.trim())}));
+    """), lambda items: len(items) == 5, "Annotate Tags shows the whole case despite a table filter")
+    assert tags == [{"tag": "review", "count": 2}, {"tag": "100%", "count": 1},
+                    {"tag": "a|b:blue", "count": 1}, {"tag": "needs triage", "count": 1},
+                    {"tag": 'say "hi"', "count": 1}], tags
+    assert any(entry["name"] == "list_project_tags" and entry["request"].get("projectId") == project_id
+               for entry in web.trace(after=checkpoint)), "The panel reads the current case's saved tags"
+    web.close_drawer()
+    return tags
+
+
 def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> None:
     source = root / f"tag-usage-{uuid.uuid4().hex[:8]}.csv"
     records = [("r1", "beacon", "other"), ("r2", "normal", "review"),
@@ -99,6 +116,8 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         query = web.query()
         tagged = web.command("query_project_rows", {**query, "offset": 0, "limit": 10})
         assert [row["row_index"] for row in tagged["rows"]] == [0, 1]
+        inventory = _case_tags(web, owner)
+        assert web.query() == query, "Opening the case's Tags pane preserves the current search"
         web.drawer("Groups")
         web.choose('select[aria-label="Group column"]', columns["message"])
         groups = wait_for(lambda: _rows(web), lambda rows: len(rows) == 2 and sum(row["count"] for row in rows) == 2,
@@ -152,7 +171,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert web.query()["search"] == ""
         assert source.read_bytes() == original
         report["tag_usage"] = {"tag_only_row": first, "sticky": sticky, "metadata_rows": [0, 1],
-                              "ordinary_tag_column_rows": [1, 2], "analysis": groups,
+                              "ordinary_tag_column_rows": [1, 2], "analysis": groups, "ordered_case_tags": inventory,
                               "quoted_label_search": True, "cached_membership_after_remove_and_undo": True,
                               "keyboard": True, "escape_from_trigger": True, "source_unchanged": True}
         web.screenshot(evidence / "tag-usage.png")

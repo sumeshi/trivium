@@ -4,6 +4,8 @@ import type { SavedView } from "./viewState";
 import { isFlagFilterValue } from "./flagFilters.ts";
 import type { ColumnDisplayFormat } from "./dateDisplay";
 import { isFormatDefinition } from "./formats.ts";
+import { GROUP_GRANULARITIES, MAX_GROUP_LEVELS, type SavedGroupFilter, type SavedGroupPanel } from "./grouping.ts";
+import type { GroupTreeNode } from "./types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -72,6 +74,57 @@ function columnFormats(value: Record<string, unknown>, known: Set<string>): Reco
   return Object.fromEntries(Object.entries(value).filter(([id]) => known.has(id))) as Record<string, ColumnDisplayFormat>;
 }
 
+const groupGranularities = new Set<string>(GROUP_GRANULARITIES.map(([key]) => key));
+// The engine caps all group labels at 32 MiB. Never retain a nested result tree.
+const GROUP_LABEL_LIMIT = 32 * 1024 * 1024;
+
+function groupColumns(value: unknown, known: Set<string>): value is string[] {
+  return Array.isArray(value) && value.length <= MAX_GROUP_LEVELS && strings(value)
+    && new Set(value).size === value.length && value.every(column => known.has(column));
+}
+
+function savedGroupFilter(value: unknown, known: Set<string>): SavedGroupFilter | null {
+  if (!isRecord(value) || !Array.isArray(value.ids) || value.ids.length === 0 || value.ids.length > 3 * MAX_GROUP_LEVELS
+    || !strings(value.ids) || new Set(value.ids).size !== value.ids.length || value.ids.some(id => id.length === 0 || id.length > 128)
+    || !isRecord(value.selection)) return null;
+  const { columns, path } = value.selection;
+  if (!groupColumns(columns, known) || columns.length === 0 || !Array.isArray(path) || path.length !== columns.length) return null;
+  let labelLength = 0;
+  const selected: GroupTreeNode[] = [];
+  for (const node of path) {
+    if (!isRecord(node) || typeof node.label !== "string" || (node.value !== null && node.value !== node.label)
+      || typeof node.count !== "number" || !Number.isSafeInteger(node.count) || node.count < 1
+      || !Array.isArray(node.children) || node.children.length !== 0) return null;
+    labelLength += node.label.length;
+    if (labelLength > GROUP_LABEL_LIMIT) return null;
+    let range: GroupTreeNode["range"];
+    if (node.range !== undefined) {
+      const bounds = node.range;
+      if (!isRecord(bounds) || typeof bounds.start !== "string" || typeof bounds.end !== "string"
+        || bounds.start.length === 0 || bounds.end.length === 0 || bounds.start.length > 128 || bounds.end.length > 128) return null;
+      range = { start: bounds.start, end: bounds.end };
+    }
+    selected.push({ label: node.label, value: node.value, count: node.count, children: [],
+      ...(range ? { range } : {}) });
+  }
+  return { ids: [...value.ids], selection: { columns: [...columns], path: selected } };
+}
+
+function savedGroupPanel(value: unknown, known: Set<string>): SavedGroupPanel | null {
+  if (!isRecord(value) || typeof value.open !== "boolean" || !groupColumns(value.columns, known)
+    || (value.sortBy !== "count" && value.sortBy !== "name") || (value.sortDirection !== "asc" && value.sortDirection !== "desc")
+    || !isRecord(value.granularities)) return null;
+  const columns = value.columns;
+  const granularities = Object.entries(value.granularities);
+  if (granularities.length > MAX_GROUP_LEVELS || granularities.some(([name, granularity]) =>
+    !columns.includes(name) || typeof granularity !== "string" || !groupGranularities.has(granularity))) return null;
+  const filter = value.filter === null ? null : savedGroupFilter(value.filter, known);
+  if (value.filter !== null && filter === null) return null;
+  return { open: value.open, columns: [...columns],
+    sortBy: value.sortBy, sortDirection: value.sortDirection,
+    granularities: Object.fromEntries(granularities) as SavedGroupPanel["granularities"], filter };
+}
+
 /**
  * Validates the current persisted schema before resolving its column IDs.
  */
@@ -100,6 +153,7 @@ export function savedViewFromUnknown(
     return null;
   }
   const known = new Set(columns);
+  const groupPanel = savedGroupPanel(value.groupPanel, known);
   const frozenThrough = typeof value.frozenThrough === "string" &&
     (value.frozenThrough === "" || known.has(value.frozenThrough)) ? value.frozenThrough : undefined;
   return {
@@ -120,6 +174,7 @@ export function savedViewFromUnknown(
       ? { noteColumnWidth: value.noteColumnWidth } : {}),
     ...(Array.isArray(value.columnOrder) ? { columnOrder: [...new Set(knownColumns(value.columnOrder, known))] } : {}),
     ...(isRecord(value.columnFormats) ? { columnFormats: columnFormats(value.columnFormats, known) } : {}),
+    ...(groupPanel ? { groupPanel } : {}),
     logicalRow: value.logicalRow,
   };
 }
@@ -156,5 +211,6 @@ export function viewStateWarnings(
   if (Object.entries(state.columnFormats ?? {}).some(([id, format]) => !known.has(id) || format !== 'iso')) warnings.push('column formats');
   if (Object.entries(state.columnWidths).some(([id, width]) => !known.has(id) || !Number.isFinite(width) || width <= 0)) warnings.push('column widths');
   if (state.noteColumnWidth !== undefined && (!Number.isFinite(state.noteColumnWidth) || state.noteColumnWidth <= 0)) warnings.push('note column width');
+  if (state.groupPanel !== undefined && !savedGroupPanel(state.groupPanel, known)) warnings.push("grouping");
   return warnings;
 }

@@ -2,7 +2,7 @@ import { derived, get, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import type { CompareOp, ConditionNode, GroupTreeNode } from "../types";
 import { groupPathConditions, MAX_GROUP_LEVELS } from "../grouping.ts";
-import type { GroupFilterSnapshot, GroupSelection } from "../grouping.ts";
+import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../grouping.ts";
 import type { FormatDefinition } from "../formats";
 import { isFormatDefinition, formatDefinitionKey } from "../formats.ts";
 import {
@@ -269,17 +269,23 @@ export function createConditionState(scope: {
     setGroupFilter(null);
   }
 
-  /** Only the unchanged predicates in this tab's restored editor can be reclaimed. */
-  function restoreGroupFilter(snapshot: GroupFilterSnapshot | null | undefined): void {
+  /** Reclaim only the saved IDs that still match this drilldown's exact predicates. */
+  function restoreGroupFilter(snapshot: SavedGroupFilter | GroupFilterSnapshot | null | undefined): void {
     setGroupFilter(null);
+    const root = get(tree);
     if (!snapshot || !snapshot.ids.length || !snapshot.selection.path.length || snapshot.selection.path.length > MAX_GROUP_LEVELS
       || snapshot.selection.path.length !== snapshot.selection.columns.length
-      || groupSignature(get(tree), snapshot.ids) !== snapshot.signature
-      || !groupPathPresent(get(tree), snapshot.selection)) return;
+      || !groupPathPresent(root, snapshot.selection)) return;
     const expected = groupPathConditions(snapshot.selection.columns, snapshot.selection.path, () => "");
-    const key = JSON.stringify(expected, (name, value: unknown) => name === "id" ? undefined : value);
-    if (key !== snapshot.path) return;
-    setGroupFilter(structuredClone(snapshot));
+    const path = JSON.stringify(expected, (name, value: unknown) => name === "id" ? undefined : value);
+    const signature = groupSignature(root, snapshot.ids);
+    if (signature === null || ("signature" in snapshot && (snapshot.signature !== signature || snapshot.path !== path))) return;
+    const allowed = new Set(expected.map(node => JSON.stringify(toNode(node))));
+    const owned = new Set(snapshot.ids);
+    const nodes = root.children.filter(node => owned.has(node.id));
+    if (owned.size !== snapshot.ids.length || nodes.length !== owned.size
+      || !nodes.every(node => node.type === "condition" && node.exact === true && allowed.delete(JSON.stringify(toNode(node))))) return;
+    setGroupFilter({ ids: [...snapshot.ids], selection: structuredClone(snapshot.selection), path, signature });
   }
 
   /**

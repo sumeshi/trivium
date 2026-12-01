@@ -206,6 +206,7 @@ pub(super) fn histogram(
         outside: 0,
         full_range: None,
         auto_focused: false,
+        tags: None,
     };
     let Some((min, max)) = bounds else {
         result.buckets = super::empty_buckets(buckets);

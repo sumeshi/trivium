@@ -7,6 +7,7 @@ import { createWorkspaceController } from "./workspaceController.ts";
 import { createWorkspaceView } from "./workspaceView.ts";
 import { normalizeRow } from "./components/project_view/state.ts";
 import { flushAllSaves } from "./saveDrain.ts";
+import type { GroupPanelState } from "./grouping.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -23,7 +24,7 @@ function saved(search = "restored"): ViewState {
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },
     sortKey: "c1", sortDirection: "desc", hiddenColumns: [], columnWidths: { c1: 155 }, logicalRow: 2999 };
 }
-function setup(api: Partial<Backend> = {}, id = "view-test") {
+function setup(api: Partial<Backend> = {}, id = "view-test", groupPanel?: () => GroupPanelState) {
   const writes: ViewState[] = [], notices: string[] = [];
   const backend = { loadViewState: async () => ({ state: null, status: "missing" }),
     saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); }, ...api } as Backend;
@@ -33,6 +34,7 @@ function setup(api: Partial<Backend> = {}, id = "view-test") {
   workspace.setHistoryProject(id);
   const view = createWorkspaceView(workspace, { backend, isReady: () => true,
     columnWidths: () => new Map([["c1", 155]]), noteColumnWidth: () => 154,
+    groupPanel,
     logicalRow: () => 2999, scrollLeft: () => 200,
     signature: () => "applied scope", notify: (message) => notices.push(message) });
   return { workspace, view, writes, notices, backend };
@@ -75,6 +77,34 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   });
   assert.equal((writes[0].condition!.children as unknown[]).length, 1);
   assert.equal(view.snapshotSession(), null);
+});
+
+test("closed-tab group settings and exact ownership round-trip with the saved view", async () => {
+  const source = setup({}, "group-view", () => ({ open: true, columns: ["c1"], granularities: { stale: "year" },
+    sortBy: "name", sortDirection: "asc", filter: source.workspace.snapshotGroupFilter() }));
+  source.workspace.filterByValue("c1", "independent");
+  const manual = get(source.workspace.conditionPayload);
+  source.workspace.filterByGroupPath(["c1"], [{ label: "alpha", value: "alpha", count: 1, children: [] }]);
+  const ownership = source.workspace.snapshotGroupFilter()!;
+  const grouped = get(source.workspace.conditionPayload);
+  const session = source.view.snapshotSession()!;
+  await source.view.flushPersist("group-view");
+  source.workspace.dispose();
+  const wire: ViewState = JSON.parse(JSON.stringify(source.writes[0]));
+  assert.deepEqual(wire.groupPanel, { open: true, columns: ["c1"], granularities: {},
+    sortBy: "name", sortDirection: "asc", filter: { ids: ownership.ids, selection: ownership.selection } });
+  assert.deepEqual(session.view.groupPanel, wire.groupPanel);
+
+  const reopened = setup({ loadViewState: async () => ({ status: "ok", state: wire }) }, "group-view");
+  const restored = await reopened.view.loadSavedView(detail("group-view"), null, () => true);
+  assert.ok(restored?.groupPanel);
+  reopened.workspace.restoreViewConditions(restored.condition);
+  reopened.workspace.restoreGroupFilter(restored.groupPanel.filter);
+  assert.deepEqual(get(reopened.workspace.conditionPayload), grouped);
+  assert.deepEqual(get(reopened.workspace.groupRuleIds), ownership.ids);
+  reopened.workspace.clearGroupFilter();
+  assert.deepEqual(get(reopened.workspace.conditionPayload), manual);
+  reopened.workspace.dispose();
 });
 
 test("session restores bypass disk while preserving read-only view protection", async () => {

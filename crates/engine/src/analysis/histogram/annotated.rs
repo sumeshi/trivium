@@ -10,6 +10,7 @@ use crate::analysis::{
 use crate::models::FlagEntry;
 
 use super::integer::IntegerBins;
+use super::tags::TagCounts;
 use super::values::{format_nanos, int_point};
 use super::{Histogram, HistogramBucket, HistogramFlags, HistogramRangeInfo};
 
@@ -33,6 +34,7 @@ pub fn histogram_series_annotated(
         flags,
         focus,
         false,
+        false,
         &crate::jobs::JobContext::none(),
     )
 }
@@ -47,6 +49,7 @@ pub(crate) fn histogram_series_annotated_with_job(
     flags: &HashMap<usize, FlagEntry>,
     focus: bool,
     as_datetime: bool,
+    tag_breakdown: bool,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
     super::validate_bucket_count(buckets)?;
@@ -64,8 +67,12 @@ pub(crate) fn histogram_series_annotated_with_job(
             range,
             flags,
             focus,
+            tag_breakdown,
             job,
         );
+    }
+    if tag_breakdown {
+        return Err("Tag breakdown requires a datetime column.".into());
     }
     if kind == ColumnKind::Float {
         return super::float::histogram(
@@ -129,6 +136,7 @@ pub(super) fn datetime_histogram(
     range: Option<(&str, &str)>,
     flags: &HashMap<usize, FlagEntry>,
     focus: bool,
+    tag_breakdown: bool,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
     let mut points = Vec::with_capacity(rows.len());
@@ -210,13 +218,22 @@ pub(super) fn datetime_histogram(
         })
         .collect::<Vec<_>>();
     let mut outside = 0;
-    for (position, (point, row)) in points.into_iter().enumerate() {
+    let mut tags = tag_breakdown.then(|| TagCounts::new(buckets));
+    for (position, &(point, row)) in points.iter().enumerate() {
         if position % 1024 == 0 {
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
         if let Some(index) = bins.as_ref().and_then(|bins| bins.index(i128::from(point))) {
+            let entry = flags.get(&row);
             output[index].count += 1;
-            add_flag(&mut output[index].flags, flags.get(&row));
+            add_flag(&mut output[index].flags, entry);
+            if let Some(tags) = &mut tags {
+                tags.record(
+                    index,
+                    position,
+                    entry.map_or(&[], |entry| entry.tags.as_slice()),
+                )?;
+            }
         } else {
             outside += 1;
         }
@@ -230,6 +247,9 @@ pub(super) fn datetime_histogram(
         outside,
         full_range,
         auto_focused: suggested.is_some(),
+        tags: tags
+            .map(|tags| tags.finish(&points, bins.as_ref(), flags, job))
+            .transpose()?,
     })
 }
 

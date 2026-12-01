@@ -53,6 +53,30 @@ test("current view DTO restores search, search columns, flag filter, widths and 
   assert.deepEqual({ version: 1, ...restored }, state);
 });
 
+test("invalid stored group settings cannot claim unrelated rules or widen the saved filter", () => {
+  const source = createConditionState();
+  source.filterByValue(columns[0], "manual");
+  const manualId = get(source.conditionTree).children[0].id;
+  source.filterByGroupPath([columns[0]], [{ label: "alpha", value: "alpha", count: 1, children: [] }]);
+  const owned = source.snapshotGroupFilter()!;
+  const wire = stored({ condition: get(source.conditionTree) as unknown as Record<string, unknown>, groupPanel: {
+    open: true, columns: [columns[0]], granularities: {}, sortBy: "count", sortDirection: "desc",
+    filter: { ids: [manualId, ...owned.ids], selection: owned.selection },
+  } });
+  const validShape = savedViewFromUnknown(wire, columns)!;
+  const restored = createConditionState();
+  restored.restoreViewConditions(validShape.condition);
+  restored.restoreGroupFilter(validShape.groupPanel?.filter);
+  assert.deepEqual(get(restored.groupRuleIds), []);
+  restored.clearGroupFilter();
+  assert.deepEqual(get(restored.conditionPayload), get(source.conditionPayload));
+
+  const malformed = { ...wire, groupPanel: { ...wire.groupPanel!, columns: Array(9).fill(columns[0]) } };
+  assert.equal(savedViewFromUnknown(malformed, columns)?.groupPanel, undefined);
+  assert.deepEqual(savedViewFromUnknown(malformed, columns)?.condition, validShape.condition);
+  assert.deepEqual(viewStateWarnings(malformed, columns), ["grouping"]);
+});
+
 test('note width restores separately from source column widths', () => {
   const wire = stored({ noteColumnWidth: 154 });
   assert.deepEqual({ version: 1, ...savedViewFromUnknown(wire, columns) }, wire);
