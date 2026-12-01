@@ -75,7 +75,14 @@ pub(super) fn dispatch(
         "query" => operation(store, params, ops::rows::query_project_rows),
         "locate" => operation(store, params, ops::rows::locate_project_row),
         "cell" => operation(store, params, ops::cell::get_cell),
-        "update_flag" => operation(store, params, ops::flags::update_flag),
+        "update_flag" => operation(store, params, |store, payload| {
+            let result = ops::flags::update_flag(store, payload)?;
+            Ok(json!({
+                "entry": result.entry,
+                "revision": result.revision,
+                "flaggedRecords": result.flagged_records,
+            }))
+        }),
         "bulk_preview" => operation(store, params, ops::bulk::bulk_preview),
         "bulk_apply" => operation(store, params, ops::bulk::bulk_update),
         "bulk_undo" => operation(store, params, ops::bulk::bulk_undo),

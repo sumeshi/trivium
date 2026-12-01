@@ -141,7 +141,7 @@ import { get } from 'svelte/store';
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
-import { annotationVersions, bulkAnnotationVersions } from './src/lib/annotationVersions.ts';
+import { annotationChanges, annotationVersions } from './src/lib/annotationVersions.ts';
 globalThis.window = {};
 let updated = 0;
 mockIPC(command => {
@@ -159,6 +159,8 @@ workspace.backend.set(createBackend());
 const Panel = await compileHeadless('BulkControls');
 const panel = await mountHeadless(Panel);
 let refreshes = 0, expected = 0;
+const changes = [];
+const unsubscribe = annotationChanges.subscribe(event => { if (event) changes.push(event); });
 panel.$on('refresh', () => refreshes++);
 panel.$capture_state().chooseFlag('critical');
 await tick();
@@ -170,10 +172,10 @@ for (const operation of ['apply', 'undo']) {
     assert.equal(panel.$capture_state().count, updated);
     assert.equal(refreshes, expected, operation + ' table refresh');
     assert.equal(get(annotationVersions).case ?? 0, expected, operation + ' analyses');
-    assert.equal(get(bulkAnnotationVersions).case ?? 0, expected, operation + ' cached rows');
+    assert.deepEqual(changes, Array.from({ length: expected }, () => ({ projectId: 'case', kind: 'bulk' })), operation + ' cached rows');
   }
 }
-panel.$destroy(); workspace.dispose(); clearMocks();
+unsubscribe(); panel.$destroy(); workspace.dispose(); clearMocks();
 `));
 
 test("an expired operation does not start either preview or apply", async () => {

@@ -2,7 +2,7 @@ use serde_json::json;
 use trivium_engine::{
     annotation::AnnotationPatch,
     jobs::{JobInfo, JobKind},
-    models::{Cell, UpdateFlagResponse},
+    models::{AnnotationChange, Cell, UpdateFlagResponse},
     ops::rows::QuerySpec,
 };
 
@@ -42,11 +42,29 @@ fn counters_are_json_numbers_and_evidence_values_remain_exact_strings() {
         entry: None,
         revision: 91,
         flagged_records: 2,
+        change: Some(AnnotationChange {
+            previous_flag: "critical".into(),
+            flag: String::new(),
+            bookmarked: false,
+            bookmark_changed: true,
+            tags_changed: true,
+        }),
     };
     let value = serde_json::to_value(response).unwrap();
     assert_eq!(
         value,
-        json!({"entry":null,"revision":91,"flaggedRecords":2})
+        json!({
+            "entry": null,
+            "revision": 91,
+            "flaggedRecords": 2,
+            "change": {
+                "previousFlag": "critical",
+                "flag": "",
+                "bookmarked": false,
+                "bookmarkChanged": true,
+                "tagsChanged": true
+            }
+        })
     );
     let job = JobInfo {
         id: 3,

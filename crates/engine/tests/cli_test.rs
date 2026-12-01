@@ -131,6 +131,7 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     assert_eq!(cell["text"], "2026-11-08T01:02:03.000000001+09:00");
     let updated = cli.call("update_flag", json!({"projectId":id,"row_index":0,"flag":"critical","memo":"reviewed","tags":["manual"],"bookmarked":true}));
     assert_eq!(updated["entry"]["flag"], "critical");
+    assert_eq!(updated.as_object().unwrap().len(), 3);
     let stats = cli.call(
         "stats",
         json!({"projectId":id,"column":number,"flagFilter":"critical"}),

@@ -266,6 +266,17 @@ impl FlagEntry {
     }
 }
 
+/// Membership-relevant values before and after a committed annotation update.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotationChange {
+    pub previous_flag: String,
+    pub flag: String,
+    pub bookmarked: bool,
+    pub bookmark_changed: bool,
+    pub tags_changed: bool,
+}
+
 /// Result of a single-row annotation update.
 ///
 /// The updated row data is not included: the frontend already has it and
@@ -280,4 +291,6 @@ pub struct UpdateFlagResponse {
     pub revision: u64,
     /// Whole-project count after applying this update.
     pub flagged_records: usize,
+    /// `None` when the patch left the saved annotation unchanged.
+    pub change: Option<AnnotationChange>,
 }

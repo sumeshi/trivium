@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
-    models::{FlagEntry, UpdateFlagResponse},
+    models::{AnnotationChange, FlagEntry, UpdateFlagResponse},
 };
 
 use super::sqlite::{
@@ -156,18 +156,32 @@ pub fn patch_flag_atomic(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let previous = read_entry(&tx, index)?;
     let entry = apply_annotation_patch(previous.as_ref(), patch);
-    let (revision, flagged_records) = if entry == previous {
-        revision_and_flagged_count(&tx)?
-    } else {
+    let change = (entry != previous).then(|| {
+        let before = previous.as_ref();
+        let after = entry.as_ref();
+        let bookmarked = after.is_some_and(|value| value.bookmarked);
+        AnnotationChange {
+            previous_flag: before.map_or("", |value| value.flag.as_str()).to_owned(),
+            flag: after.map_or("", |value| value.flag.as_str()).to_owned(),
+            bookmarked,
+            bookmark_changed: bookmarked != before.is_some_and(|value| value.bookmarked),
+            tags_changed: before.map_or(&[][..], |value| value.tags.as_slice())
+                != after.map_or(&[][..], |value| value.tags.as_slice()),
+        }
+    });
+    let (revision, flagged_records) = if change.is_some() {
         let delta = i64::from(entry.as_ref().is_some_and(super::is_recognized_flag))
             - i64::from(previous.as_ref().is_some_and(super::is_recognized_flag));
         write_entry(&tx, index, entry.as_ref())?;
         advance_revision(&tx, delta)?
+    } else {
+        revision_and_flagged_count(&tx)?
     };
     tx.commit()?;
     Ok(UpdateFlagResponse {
         entry,
         revision,
         flagged_records,
+        change,
     })
 }

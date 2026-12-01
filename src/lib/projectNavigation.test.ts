@@ -50,14 +50,18 @@ const extract=()=>state.startExtraction({sourceName:'a.csv',request:{projectId:'
 test('Recent shows committed flag counts after tab changes without requerying a hidden project list', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const counts={a:0,b:0};
+let flag='';
 let lists=0, release, entered;
 const started=new Promise(resolve=>{entered=resolve;});
 const held=new Promise(resolve=>{release=resolve;});
 mockIPC(async(command,args)=>{
  if(command==='update_flag'){
   if(args.payload.flag==='critical'){entered();await held;}
-  counts.a=args.payload.flag ? 1 : 0;
-  return {flaggedRecords:counts.a,revision:1,entry:{flag:args.payload.flag,tags:[],memo:null,bookmarked:false}};
+  const previousFlag=flag;
+  flag=args.payload.flag;
+  counts.a=flag ? 1 : 0;
+  return {flaggedRecords:counts.a,revision:1,entry:{flag,tags:[],memo:null,bookmarked:false},
+    change:{previousFlag,flag,bookmarked:false,bookmarkChanged:false,tagsChanged:false}};
  }
  if(command==='list_projects'){
   lists++;

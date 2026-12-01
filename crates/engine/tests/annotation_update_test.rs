@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use trivium_engine::models::UpdateFlagResponse;
+use trivium_engine::models::{AnnotationChange, UpdateFlagResponse};
 use trivium_engine::ops;
 use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
@@ -69,6 +69,71 @@ fn update(
 
 fn database_path(store: &ProjectsStore, id: Uuid) -> PathBuf {
     store.database_path(&id)
+}
+
+#[test]
+fn annotation_change_describes_the_committed_transition() {
+    let (root, store, id) = setup(1);
+    let added = update(
+        &store,
+        id,
+        0,
+        Some("safe"),
+        None,
+        Some(vec!["review"]),
+        Some(true),
+    )
+    .unwrap();
+    assert_eq!(
+        added.change,
+        Some(AnnotationChange {
+            previous_flag: String::new(),
+            flag: "safe".into(),
+            bookmarked: true,
+            bookmark_changed: true,
+            tags_changed: true,
+        })
+    );
+
+    let note = Some(Some("investigation"));
+    let annotated = update(&store, id, 0, None, note, None, None).unwrap();
+    assert_eq!(
+        annotated.change,
+        Some(AnnotationChange {
+            previous_flag: "safe".into(),
+            flag: "safe".into(),
+            bookmarked: true,
+            bookmark_changed: false,
+            tags_changed: false,
+        })
+    );
+    let unchanged = update(&store, id, 0, None, note, None, None).unwrap();
+    assert_eq!(unchanged.change, None);
+    assert_eq!(unchanged.revision, annotated.revision);
+
+    let cleared = update(
+        &store,
+        id,
+        0,
+        Some(""),
+        Some(None),
+        Some(vec![]),
+        Some(false),
+    )
+    .unwrap();
+    assert_eq!(cleared.entry, None);
+    assert_eq!(
+        cleared.change,
+        Some(AnnotationChange {
+            previous_flag: "safe".into(),
+            flag: String::new(),
+            bookmarked: false,
+            bookmark_changed: true,
+            tags_changed: true,
+        })
+    );
+
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]

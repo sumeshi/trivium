@@ -46,6 +46,7 @@ from memo_ime_checks import verify_memo_ime
 from history_scroll_checks import verify_history_scroll
 from decimal_filter_checks import verify_decimal_filters
 from annotation_failure_checks import verify_annotation_failures
+from annotation_render_checks import verify_annotation_rendering
 from investigation_filter_checks import verify_investigation_filters
 from csp_checks import verify_content_policy
 from boundary_integrity_checks import verify_boundary_integrity
@@ -1125,6 +1126,7 @@ def main() -> None:
                 ("native content security policy", lambda: verify_content_policy(web, report)),
                 ("scoped native filesystem access", lambda: verify_fs_scope(web, root, report)),
                 ("failed annotation reconciliation", lambda: verify_annotation_failures(web, data, root, report)),
+                ("annotation edits preserve unchanged table rows", lambda: verify_annotation_rendering(web, data, root, report)),
                 ("analysis preserves investigation rules", lambda: verify_investigation_filters(web, data, root, evidence, report)),
                 ("compact responsive toolbar", lambda: verify_toolbar(web, data, evidence, report)),
                 ("bookmark menu and surrounding rows", lambda: verify_bookmarks(web, data, root, report)),
@@ -1173,7 +1175,9 @@ def main() -> None:
                     continue
                 if args.ioc_only and stage != "portable presets and explicit IOC application":
                     continue
-                if args.integrity_only and stage not in {"native content security policy", "scoped native filesystem access", "failed annotation reconciliation", "analysis preserves investigation rules"}:
+                if args.integrity_only and stage not in {"native content security policy", "scoped native filesystem access",
+                        "failed annotation reconciliation", "annotation edits preserve unchanged table rows",
+                        "analysis preserves investigation rules"}:
                     continue
                 if args.table_presentation_only and stage not in {"compact responsive toolbar", "bookmark menu and surrounding rows",
                         "column ordering, widths and ISO display", "table text size without layout changes"}:

@@ -47,6 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         models::IocEntry,
         models::LoadProjectResponse,
         models::FlagEntry,
+        models::AnnotationChange,
         models::UpdateFlagResponse,
         ops::view::ViewStateLoad,
         ops::view::ViewStateRequest,

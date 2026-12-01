@@ -28,6 +28,7 @@ export function createWorkspacePages(currentVisiblePage: () => number) {
     const existing = get(rowsCache).get(rowIndex);
     if (!existing) return null;
     const updated = updater(existing);
+    if (updated === existing) return existing;
     // Annotation updates preserve source caches, so even very wide rows only
     // need a note/tag delta. Keep the general updater correct if cells change.
     const byteDelta = updated.cells === existing.cells

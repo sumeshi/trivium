@@ -2,7 +2,7 @@ import type { ConditionNode, FlagEntry, FlagFilterValue, FlagFilterSelection, Fl
 import { buildCellCaches } from "../../ipcValues.ts";
 import { FLAG_HINTS } from "../../skin.ts";
 import { ROW_HEIGHT } from "../../virtualScroll.ts";
-export { annotationVersions, bulkAnnotationVersions } from "../../annotationVersions.ts";
+export { annotationVersions } from "../../annotationVersions.ts";
 
 export const FLAG_OPTIONS = [
   {
@@ -136,12 +136,11 @@ export function applyAnnotationEntry(
   row: CachedRow,
   entry: FlagEntry | null
 ): CachedRow {
+  const flag = normalizeFlag(entry?.flag);
   const memo = entry?.memo ?? "";
-  return {
-    ...row,
-    flag: normalizeFlag(entry?.flag),
-    memo,
-    tags: entry?.tags ?? [],
-    bookmarked: entry?.bookmarked ?? false,
-  };
+  const tags = entry?.tags ?? [];
+  const bookmarked = entry?.bookmarked ?? false;
+  if (row.flag === flag && row.memo === memo && row.bookmarked === bookmarked
+    && (row.tags ?? []).length === tags.length && tags.every((tag, index) => tag === row.tags?.[index])) return row;
+  return { ...row, flag, memo, tags, bookmarked };
 }

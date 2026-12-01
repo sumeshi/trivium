@@ -81,7 +81,7 @@ export interface UpdateFlagArgs extends AnnotationPatch {
   rowIndex: number;
 }
 
-export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "entry"> & {
+export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "entry" | "change"> & {
   entry: FlagEntry | null;
 };
 
@@ -711,14 +711,14 @@ class NativeBackend implements Backend {
   async updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult> {
     const snapshot = structuredClone(args);
     return queueAnnotationWrite(snapshot.projectId, async () => {
-      const result = await invoke<UpdateFlagResult>("update_flag", {
+      const { change, ...result } = await invoke<UpdateFlagResult & Pick<Wire.UpdateFlagResponse, "change">>("update_flag", {
         payload: {
           projectId: snapshot.projectId,
           row_index: snapshot.rowIndex,
           ...annotationFields(snapshot),
         },
       });
-      markAnnotationsChanged(snapshot.projectId);
+      if (change) markAnnotationsChanged(snapshot.projectId, change);
       return result;
     });
   }

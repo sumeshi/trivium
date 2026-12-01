@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { createWorkspaceController } from "./workspaceController.ts";
-import { createWorkspaceAnnotationObserver } from "./workspaceAnnotations.ts";
+import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "./workspaceAnnotations.ts";
 import { forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged } from "./annotationVersions.ts";
+import type { AppliedFilters } from "./components/project_view/state.ts";
+import type { AnnotationChange } from "./generated/engine.ts";
+
+const filters: AppliedFilters = { search: "", flag: "all", bookmarkedOnly: false, searchColumns: [], condition: null };
+const flagChange = (previousFlag: string, flag: string, bookmarked = false): AnnotationChange => ({
+  previousFlag, flag, bookmarked, bookmarkChanged: false, tagsChanged: false,
+});
 
 test("restoring an existing revision baseline does not publish a refresh or replace saved scroll", () => {
   const projectId = "annotation-restored-baseline";
@@ -36,21 +43,58 @@ test("restoring an existing revision baseline does not publish a refresh or repl
   forgetAnnotationVersion("another-case");
 });
 
-test("active observers follow only their own case and release subscriptions on disposal", () => {
+test("active observers receive only their own case's changes, with one notification for a bulk write", () => {
   const a = createWorkspaceController(), b = createWorkspaceController();
   a.currentProjectId.set("observer-a"); b.currentProjectId.set("observer-b");
-  const first: string[] = [], second: string[] = [];
-  const left = createWorkspaceAnnotationObserver(a, { single: () => first.push("single"), bulk: () => first.push("bulk") });
-  const right = createWorkspaceAnnotationObserver(b, { single: () => second.push("single"), bulk: () => second.push("bulk") });
+  const first: unknown[] = [], second: unknown[] = [];
+  const left = createWorkspaceAnnotationObserver(a, { single: change => first.push(change), bulk: () => first.push("bulk") });
+  const right = createWorkspaceAnnotationObserver(b, { single: change => second.push(change), bulk: () => second.push("bulk") });
   left.initialize(); right.initialize();
+  const change = flagChange("", "safe");
+  markAnnotationsChanged("observer-a", change);
   markBulkAnnotationsChanged("observer-a");
-  assert.deepEqual(first, ["single", "bulk"]);
+  assert.deepEqual(first, [change, "bulk"]);
   assert.deepEqual(second, []);
   a.dispose();
   markAnnotationsChanged("observer-a");
   markAnnotationsChanged("observer-b");
-  assert.deepEqual(first, ["single", "bulk"]);
-  assert.deepEqual(second, ["single"]);
+  assert.deepEqual(first, [change, "bulk"]);
+  assert.deepEqual(second, [undefined]);
   b.dispose();
   forgetAnnotationVersion("observer-a"); forgetAnnotationVersion("observer-b");
+});
+
+test("a flag or bookmark edit refreshes only when it changes the combined eligibility", () => {
+  const multiFlag: AppliedFilters = { ...filters, flag: "safe|suspicious" };
+  const bookmarkOnly = { ...filters, bookmarkedOnly: true };
+  const combined = { ...multiFlag, bookmarkedOnly: true };
+  const addBookmark = { ...flagChange("safe", "safe", true), bookmarkChanged: true };
+  const removeBookmark = { ...addBookmark, bookmarked: false };
+  assert.equal(annotationChangeAffectsResult(filters, flagChange("", "safe")), false);
+  assert.equal(annotationChangeAffectsResult(multiFlag, flagChange("safe", "suspicious")), false);
+  assert.equal(annotationChangeAffectsResult(multiFlag, flagChange("safe", "")), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flag: "none" }, flagChange("safe", "")), true);
+  assert.equal(annotationChangeAffectsResult(multiFlag, addBookmark), false);
+  assert.equal(annotationChangeAffectsResult(bookmarkOnly, flagChange("safe", "", true)), false);
+  assert.equal(annotationChangeAffectsResult(bookmarkOnly, removeBookmark), true);
+  assert.equal(annotationChangeAffectsResult(combined, flagChange("", "safe")), false);
+  assert.equal(annotationChangeAffectsResult(combined, removeBookmark), true);
+});
+
+test("tag search refreshes for changed tags and ignores unrelated edits", () => {
+  const tagSearch = { ...filters, search: "@tag:review" };
+  const noteEdit = flagChange("safe", "safe");
+  const tagEdit = { ...noteEdit, tagsChanged: true };
+  assert.equal(annotationChangeAffectsResult(tagSearch, tagEdit), true);
+  assert.equal(annotationChangeAffectsResult(tagSearch, noteEdit), false);
+  assert.equal(annotationChangeAffectsResult({ ...tagSearch, bookmarkedOnly: true }, tagEdit), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, search: "review" }, tagEdit), false);
+});
+
+test("an unknown annotation update only refreshes annotation-dependent results", () => {
+  assert.equal(annotationChangeAffectsResult(filters, undefined), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flag: "safe|suspicious|critical|none" }, undefined), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flag: "none" }, undefined), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, bookmarkedOnly: true }, undefined), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, search: "-@tag:*" }, undefined), true);
 });

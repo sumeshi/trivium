@@ -11,7 +11,6 @@
   import FilterStatus from './project_view/FilterStatus.svelte';
   import { clearFilterInputs } from '../appliedFilterSummary';
   import { effectiveSearchScopeKey, normalizeSearchText } from '../searchScope';
-  import { parseFlagFilter } from '../flagFilters';
   import type { LoadProjectResponse } from '../types';
   import type { Backend } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../extractTypes';
@@ -37,7 +36,7 @@
   import { createWorkspaceQuery } from "../workspaceQuery";
   import { createWorkspaceNavigation } from "../workspaceNavigation";
   import { createWorkspaceView } from "../workspaceView";
-  import { createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
+  import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
   import { formatIsoCell } from "../dateDisplay";
   import type { ColumnDisplayFormat } from "../dateDisplay";
   import { acceptSave } from '../saveDrain';
@@ -312,14 +311,8 @@
 
   const annotationObserver = createWorkspaceAnnotationObserver(workspace, {
     bulk: queueAnnotationRefresh,
-    single: () => {
-      const selectedFlags = parseFlagFilter(get(flagFilter)) ?? [];
-      // Ordinary source-order rows are updated in place. Annotation-dependent
-      // result membership needs a fresh query after a single-row edit.
-      if (get(bookmarkedOnly) || get(appliedFilters).search.toLowerCase().includes('@tag:')
-        || (selectedFlags.length > 0 && selectedFlags.length < 4)) {
-        queueAnnotationRefresh();
-      }
+    single: (change) => {
+      if (annotationChangeAffectsResult(get(appliedFilters), change)) queueAnnotationRefresh();
     },
   });
 

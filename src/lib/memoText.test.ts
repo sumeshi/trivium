@@ -35,7 +35,7 @@ test("annotation responses update notes losslessly without changing source cells
     assert.equal(updated.memo, memo);
     assert.equal(updated.displayCache, row.displayCache);
     assert.equal(updated.cells, row.cells);
-    assert.equal(applyAnnotationEntry(updated, entry).memo, memo, "read/edit responses must not strip again");
+    assert.equal(applyAnnotationEntry(updated, entry), updated, "an identical save response keeps the rendered row");
   }
   const cleared = applyAnnotationEntry(row, null);
   assert.equal(cleared.memo, "");

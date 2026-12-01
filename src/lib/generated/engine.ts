@@ -169,6 +169,7 @@ tags: Array<string>,
  * Independent bookmark flag.
  */
 bookmarked: boolean, };
+export type AnnotationChange = { previousFlag: string, flag: string, bookmarked: boolean, bookmarkChanged: boolean, tagsChanged: boolean, };
 export type UpdateFlagResponse = {
 /**
  * `None` when the patch removed the last annotation on the row.
@@ -181,7 +182,11 @@ revision: number,
 /**
  * Whole-project count after applying this update.
  */
-flaggedRecords: number, };
+flaggedRecords: number,
+/**
+ * `None` when the patch left the saved annotation unchanged.
+ */
+change: AnnotationChange | null, };
 export type ViewStateLoad = { state: ViewState | null, status: string, };
 export type ViewStateRequest = { projectId: string, };
 export type SaveViewStatePayload = { projectId: string, state: ViewState, };

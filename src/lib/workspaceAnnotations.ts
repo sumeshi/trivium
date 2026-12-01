@@ -1,45 +1,43 @@
 import { get } from "svelte/store";
-import { annotationVersions, bulkAnnotationVersions } from "./annotationVersions.ts";
+import { annotationChanges } from "./annotationVersions.ts";
+import type { AnnotationChange } from "./generated/engine";
+import { parseFlagFilter } from "./flagFilters.ts";
+import { normalizeFlag, type AppliedFilters } from "./components/project_view/state.ts";
 import type { WorkspaceController } from "./workspaceController";
 
 interface AnnotationCallbacks {
-  single: () => void;
+  single: (change?: AnnotationChange) => void;
   bulk: () => void;
 }
 
-/** Observe changes after a case's restored revision baseline, never during setup. */
+export function annotationChangeAffectsResult(filters: AppliedFilters, change?: AnnotationChange): boolean {
+  const selected = parseFlagFilter(filters.flag) ?? [];
+  const readsTags = filters.search.toLowerCase().includes("@tag:");
+  if (!change) return filters.bookmarkedOnly || readsTags || (selected.length > 0 && selected.length < 4);
+
+  const matches = (flag: string, bookmarked: boolean) =>
+    (!filters.bookmarkedOnly || bookmarked) && (selected.length === 0 || selected.includes(normalizeFlag(flag) || "none"));
+  const before = matches(change.previousFlag, change.bookmarkChanged ? !change.bookmarked : change.bookmarked);
+  const after = matches(change.flag, change.bookmarked);
+  return before !== after || (after && readsTags && change.tagsChanged);
+}
+
+/** Observe only the active case's commits after setup. */
 export function createWorkspaceAnnotationObserver(workspace: WorkspaceController, callbacks: AnnotationCallbacks) {
   let active = false;
   let disposed = false;
-  let lastSingle = 0;
-  let lastBulk = 0;
-  const revisions = () => {
-    const projectId = get(workspace.currentProjectId) ?? "";
-    return { single: get(annotationVersions)[projectId] ?? 0, bulk: get(bulkAnnotationVersions)[projectId] ?? 0 };
-  };
-  const changed = () => {
-    if (!active || disposed) return;
-    const next = revisions();
-    const single = next.single !== lastSingle, bulk = next.bulk !== lastBulk;
-    lastSingle = next.single;
-    lastBulk = next.bulk;
-    if (bulk) callbacks.bulk();
-    else if (single) callbacks.single();
-  };
-  const subscriptions = [annotationVersions.subscribe(changed), bulkAnnotationVersions.subscribe(changed)];
+  const unsubscribe = annotationChanges.subscribe(event => {
+    if (!active || !event || event.projectId !== get(workspace.currentProjectId)) return;
+    if (event.kind === "bulk") callbacks.bulk();
+    else callbacks.single(event.change);
+  });
   workspace.onDispose(() => {
     disposed = true;
     active = false;
-    for (const unsubscribe of subscriptions) unsubscribe();
+    unsubscribe();
   });
   return {
-    initialize() {
-      if (disposed) return;
-      const current = revisions();
-      lastSingle = current.single;
-      lastBulk = current.bulk;
-      active = true;
-    },
+    initialize() { if (!disposed) active = true; },
     suspend() { active = false; },
   };
 }
