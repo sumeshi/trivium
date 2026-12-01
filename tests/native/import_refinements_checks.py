@@ -13,6 +13,7 @@ from fixture_cleanup import delete_fixture_project
 from import_recovery_checks import _install_picker, _pick, _set_checkbox, _import, _values
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
+from storage_responsiveness_checks import _case_database
 
 
 def _open_report(web) -> dict:
@@ -64,7 +65,8 @@ def _check_skipped_preview(web, evidence: str) -> None:
 
 
 def _check_incomplete_skipped_preview(web, root: Path, project: dict) -> None:
-    journal, = root.glob(f"**/projects/{project['id']}/import-issues.jsonl")
+    journal = _case_database(root, project["id"]).with_name("import-issues.jsonl")
+    assert journal.is_file(), "The owned case import diagnostic journal was not found"
     saved = journal.read_bytes()
     try:
         journal.write_bytes(b"".join(saved.splitlines(keepends=True)[:22]))
