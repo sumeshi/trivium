@@ -24,8 +24,26 @@ def _open_detail(web) -> None:
     wait_for(lambda: web.script("return !!document.querySelector('.row-detail-dialog');"), bool, "actual row detail opens")
 
 
-def _open_cell_menu(web, column_id: str, row_index: int):
-    cell = web.node(f'.data-row[data-row-index="{row_index}"] button[data-column-id="{column_id}"]')
+def _detail_position(web, position: int, total: int, source_row: int) -> None:
+    expected = f"{position}/{total}"
+    observed = wait_for(lambda: web.script(r"""
+      const counter=document.querySelector('.row-detail-position');
+      if(!counter)return null;
+      const previous=counter.previousElementSibling,next=counter.nextElementSibling;
+      const [left,center,right]=[previous,counter,next].map(element=>element.getBoundingClientRect());
+      return {counter:counter.textContent.replace(/\s/g,''),
+        title:counter.closest('.row-detail-dialog').getAttribute('aria-label'),
+        previous:previous.getAttribute('aria-label'), next:next.getAttribute('aria-label'),
+        aligned:left.right<=center.left+1&&center.right<=right.left+1,
+        previousDisabled:previous.disabled, nextDisabled:next.disabled};
+    """), lambda value: value and value["counter"] == expected, f"row detail shows result {expected}")
+    assert observed["title"] == f"Row {source_row}", observed
+    assert observed["previous"] == "Previous row" and observed["next"] == "Next row" and observed["aligned"], observed
+    assert observed["previousDisabled"] == (position == 1) and observed["nextDisabled"] == (position == total), observed
+
+
+def _open_cell_menu(web, column_id: str):
+    cell = web.node(f'.data-row[data-row-index="0"] button[data-column-id="{column_id}"]')
     point = web.script("""
       const cell=arguments[0], r=cell.getBoundingClientRect(), v=document.querySelector('.virtual-viewport').getBoundingClientRect();
       const x=Math.round((Math.max(r.left,v.left)+Math.min(r.right,v.right))/2), y=Math.round((r.top+r.bottom)/2);
@@ -104,6 +122,11 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         web.screenshot(evidence / "followup-row-detail.png")
     finally:
         web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
+    _detail_position(web, 1, total, 1)
+    web.named("Next row", ".row-detail-navigation")
+    _detail_position(web, 2, total, 2)
+    web.named("Previous row", ".row-detail-navigation")
+    _detail_position(web, 1, total, 1)
     web.named("Filter in message", ".row-detail-dialog")
     web.applied(projectId=project_id, condition={"column": columns["message"], "op": "eq", "values": [message], "negated": False})
     web.results(1)
@@ -120,7 +143,7 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
     _scope(web, "nullable")
     _settle(web)
     left = web.script("return document.querySelector('.virtual-viewport').scrollLeft;")
-    context_input = _open_cell_menu(web, columns["message"], 0)
+    context_input = _open_cell_menu(web, columns["message"])
     _settle(web)
     assert web.script("return document.querySelector('.virtual-viewport').scrollLeft;") == left, "Right-click must not pan a partly visible column and dismiss its menu"
     assert not web.script("return !!document.querySelector('.row-detail-dialog');"), "A context click must not open row details"
@@ -131,7 +154,15 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
     web.applied(projectId=project_id, condition=filter_out)
     web.results(total - 1)
     _settle(web)
-    _open_cell_menu(web, columns["message"], 2)
+    # WebKit on Xvfb can miss successive native right clicks. The
+    # trusted click above covers pointer routing and the menu's scroll behavior.
+    search_cell = web.node(f'.data-row[data-row-index="2"] button[data-column-id="{columns["message"]}"]')
+    web.script("""
+      const cell=arguments[0],rect=cell.getBoundingClientRect();
+      cell.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles:true,cancelable:true,button:2,clientX:rect.left+2,clientY:rect.top+2
+      }));
+    """, search_cell)
     web.named("Search", '[aria-label="Cell actions"]')
     web.applied(projectId=project_id, search=CELL_SEARCH_QUERY, searchColumns=[columns["nullable"]], condition=filter_out)
     assert web.results(1)["rows"][0]["id"] == 4, "Search uses the selected scope and interprets the raw query normally"
@@ -139,6 +170,9 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
       return document.querySelector('[aria-label="Search rows"]').value === arguments[0]
         && !document.querySelector('.cell-context-menu,.row-detail-dialog');
     """, CELL_SEARCH_QUERY), "Search fills the search box and closes the menu"
+    _open_detail(web)
+    _detail_position(web, 1, 1, 4)
+    web.named("Close", ".row-detail-navigation")
     _clear(web, total)
     requests = web.trace(after=checkpoint)
     assert not any(entry["name"] == "surrounding_rows" for entry in requests), requests
@@ -149,7 +183,7 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         "missing_fields_omitted_from_row_copy": True, "owned_full_row_reads": len(reads),
         "clipboard_audit": "Payload recorded while forwarding to the actual clipboard implementation",
         "exact_in_out_filters": True, "filter_out_uses_cell_context_menu": True, "context_input": context_input,
-        "cell_search_preserves_scope_and_rules": True,
+        "cell_search_preserves_scope_and_rules": True, "result_position_between_detail_arrows": True,
         "right_click_preserves_horizontal_position": True, "empty_string_filter": True, "nullable_filter_disabled": True,
         "surrounding_rows_requests": 0, "owned_full_cell_reads": len(full_reads)}
 

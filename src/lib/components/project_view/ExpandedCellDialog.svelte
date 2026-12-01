@@ -294,14 +294,14 @@
       <div class="cell-dialog-header">
         <h3>Row {$expandedCell.rowIndex + 1}</h3>
         <div class="row-detail-navigation">
-          {#if navigationState.position !== null}
-            <span class="row-detail-position">{navigationState.position + 1} / {navigationState.total}</span>
-          {/if}
           <button type="button" class="ghost dialog-close" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
             on:click={() => navigation.move(-1)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
           </button>
+          <span class="row-detail-position" role="status" aria-label="Position in current results" title="Position in current results">
+            {navigationState.position === null ? '—' : `${navigationState.position + 1}/${navigationState.total}`}
+          </span>
           <button type="button" class="ghost dialog-close" aria-label="Next row" title="Next row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position >= navigationState.total - 1}
             on:click={() => navigation.move(1)}>
@@ -374,8 +374,9 @@
 {/if}
 
 <style>
-  .row-detail-navigation { display: flex; align-items: center; gap: 3px; }
-  .row-detail-position { color: var(--muted); font-size: 11px; margin-right: 5px; }
+  .cell-dialog-header { flex-wrap: wrap; gap: 6px 12px; }
+  .row-detail-navigation { display: flex; align-items: center; gap: 3px; margin-inline-start: auto; }
+  .row-detail-position { min-width: 3ch; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
   .row-fields { display: block; margin: 0; border: 1px solid var(--border); border-radius: 4px; }
   .row-detail-field { display: grid; grid-template-columns: minmax(110px, 20%) minmax(0, 1fr) 75px; min-height: 29px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; min-width: 0; }
   .row-detail-field:last-child { border-bottom: 0; }
