@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy, tick } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
   import { errorMessage } from "../../errors";
   import { createLatestRequest } from "../../latestRequest";
@@ -12,7 +12,6 @@
   import { useWorkspace } from "../../workspaceContext";
 
   const { backend, columnLabels, projectDetail, appliedFilters, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope } = useWorkspace();
-  const dispatch = createEventDispatcher<{ openFilters: void }>();
   const reads = createReadScope();
   const requests = createLatestRequest();
   export let open = true;
@@ -21,7 +20,7 @@
   export let sortBy: GroupSortKey = "count";
   export let sortDirection: GroupSortDirection = "desc";
   let panel: HTMLElement | null = null;
-  let pendingColumn = "";
+  let nextLevelSelect: HTMLSelectElement | undefined;
   let tree: GroupTreeResponse | null = null;
   let expanded = new Set<string>();
   let page = 0;
@@ -38,7 +37,6 @@
   $: columns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: availableColumns = columns.filter((name) => !groupColumns.includes(name));
-  $: if (!availableColumns.includes(pendingColumn)) pendingColumn = availableColumns[0] ?? "";
   $: annotationRevision = $annotationVersions[projectId] ?? 0;
   $: filterKey = JSON.stringify([
     $appliedFilters.search.trim(), $appliedFilters.search.trim() ? $appliedFilters.searchColumns : [],
@@ -100,17 +98,28 @@
     if (panel?.isConnected) panel.querySelector<HTMLElement>(`#group-level-${index}`)?.focus({ preventScroll: true });
   }
 
-  function ungroup() {
-    const removed = groupColumns.at(-1);
-    groupColumns = groupColumns.slice(0, -1);
-    if (removed) {
-      const next = { ...granularities };
-      delete next[removed];
-      granularities = next;
-    }
-    expanded = new Set();
-    page = 0;
-    error = "";
+  async function addLevel(event: Event) {
+    const select = event.currentTarget as HTMLSelectElement;
+    const hadFocus = document.activeElement === select;
+    await groupByColumn(select.value);
+    if (!hadFocus || select.isConnected || !nextLevelSelect) return;
+    const nextFocus = nextLevelSelect.disabled
+      ? panel?.querySelector<HTMLElement>(`#group-level-${groupColumns.length - 1}`)
+      : nextLevelSelect;
+    nextFocus?.focus({ preventScroll: true });
+  }
+
+  function removeLevel(column: string) {
+    groupColumns = groupColumns.filter(name => name !== column);
+    const next = { ...granularities };
+    delete next[column];
+    granularities = next;
+  }
+
+  function ungroupAll() {
+    groupColumns = [];
+    granularities = {};
+    clearGroupFilter();
   }
 
   function changeGranularity(name: string, event: Event) {
@@ -181,12 +190,10 @@
 <section class="grouping-panel" aria-label="Nested grouping" bind:this={panel}>
   <div class="group-setup-heading">
     <span class="section-label">Grouping</span>
-    <button type="button" class="text-button related-tool" on:click={() => dispatch('openFilters')}
-      title="Open investigation rules">Open Filters</button>
     <button type="button" class="text-button" on:click={() => selectPath(($groupSelection?.path.length ?? 1) - 1)} disabled={!$groupSelection}
       aria-label="Back one group" title="Remove the last group filter; keep grouping levels">← Back</button>
-    <button type="button" class="text-button" on:click={ungroup} disabled={groupColumns.length === 0}
-      aria-label="Ungroup last level" title="Remove the last grouping level and its filter">Ungroup</button>
+    <button type="button" class="text-button" on:click={ungroupAll} disabled={groupColumns.length === 0 && !$groupSelection}
+      title="Remove all grouping levels and their filters">Ungroup all</button>
     <button type="button" class="icon-button" on:click={() => refreshRevision += 1}
       disabled={loading || groupColumns.length === 0} title="Recalculate groups" aria-label="Recalculate groups">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 7a7 7 0 0 1 11.6-2L20 8M4 16l2.3 3A7 7 0 0 0 17.9 17" /></svg>
@@ -214,20 +221,23 @@
             aria-label={`Move group ${$columnLabels.get(name) ?? name} up`} title="Move level up">↑</button>
           <button type="button" class="icon-button" on:click={() => moveColumn(index, 1)} disabled={index === groupColumns.length - 1}
             aria-label={`Move group ${$columnLabels.get(name) ?? name} down`} title="Move level down">↓</button>
-          <button type="button" class="icon-button" on:click={() => groupColumns = groupColumns.filter((_, position) => position !== index)}
+          <button type="button" class="icon-button" on:click={() => removeLevel(name)}
             aria-label={`Remove group ${$columnLabels.get(name) ?? name}`} title="Remove group level">×</button>
         </li>
       {/each}
     </ol>
   {/if}
   <div class="add-level">
-    <select id="group-next-column" bind:value={pendingColumn} aria-label="Group column" disabled={!pendingColumn || groupColumns.length >= MAX_GROUP_LEVELS}>
-      {#each availableColumns as name}
-        <option value={name}>{$columnLabels.get(name) ?? name}</option>
-      {/each}
-    </select>
-    <button type="button" class="ghost" on:click={() => groupByColumn(pendingColumn)}
-      disabled={!pendingColumn || groupColumns.length >= MAX_GROUP_LEVELS} title="Add a nested group level">Add level</button>
+    <!-- WebKit can suppress a second change at the same option index after an addition. -->
+    {#key groupColumns.length}
+      <select id="group-next-column" bind:this={nextLevelSelect} value="" aria-label="Group column"
+        on:change={addLevel} disabled={availableColumns.length === 0 || groupColumns.length >= MAX_GROUP_LEVELS}>
+        <option value="" disabled>Add level…</option>
+        {#each availableColumns as name (name)}
+          <option value={name}>{$columnLabels.get(name) ?? name}</option>
+        {/each}
+      </select>
+    {/key}
   </div>
   {#if $groupSelection}
     <nav class="group-path" aria-label="Selected group path">
@@ -300,9 +310,7 @@
   .group-setup-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
   .section-label { font-weight: 600; color: var(--fg); font-size: 10px; }
   .group-setup-heading > .section-label { flex: 1; }
-  .add-level { display: flex; align-items: center; gap: 5px; }
-  .add-level select { flex: 1; min-width: 0; }
-  .add-level .ghost { flex: 0 0 auto; font-size: 11px; }
+  .add-level select { width: 100%; min-width: 0; }
   .icon-button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--muted); }
   .icon-button:hover:not(:disabled), .text-button:hover:not(:disabled) { color: var(--fg); background: var(--accent-soft); }
   .icon-button:focus-visible, .expand-group:focus-visible, .group-value:focus-visible, .text-button:focus-visible, .path-part:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
@@ -317,7 +325,6 @@
   .group-sort select { flex: 0 0 auto; width: auto; min-width: 65px; height: 24px; padding: 2px 4px; font-size: 10px; }
   .group-sort .text-button { white-space: nowrap; }
   .text-button { background: transparent; border: 0; padding: 2px 4px; border-radius: 3px; color: var(--muted); font-size: 10px; }
-  .text-button.related-tool { min-height: 25px; padding: 2px 6px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); font-size: 11px; }
   .panel-error { margin: 0; color: var(--critical); font-size: 11px; }
   .group-tree { display: grid; gap: 2px; min-width: 0; }
   .group-result-heading { display: flex; justify-content: space-between; padding: 0 6px 3px 22px; color: var(--muted); font-size: 10px; }

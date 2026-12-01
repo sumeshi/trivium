@@ -35,7 +35,6 @@ def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) 
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
         web.drawer("Groups")
         web.choose('select[aria-label="Group column"]', columns["timestamp"])
-        web.named("Add level", ".grouping-panel")
         assert web.script("return [...document.querySelector('select[aria-label=\"Group timestamp by\"]').options].map(e=>e.value);") == ["exact", "year", "month", "day", "hour", "minute"], "Datetime groups retain Exact and UTC calendar units"
         web.choose('select[aria-label="Group timestamp by"]', "day")
 
@@ -62,7 +61,6 @@ def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) 
         web.results(9)
         wait_for(day_groups, lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 9, "all UTC days restored")
         web.choose('select[aria-label="Group column"]', columns["host"])
-        web.named("Add level", ".grouping-panel")
         wait_for(lambda: web.script("return document.querySelectorAll('[aria-label=\"Group levels\"] li').length;"),
             lambda count: count == 2, "ordinary host nested below the day level")
         assert not web.script("return !!document.querySelector('select[aria-label=\"Group host by\"]');"), "Ordinary host groups have no datetime selector"

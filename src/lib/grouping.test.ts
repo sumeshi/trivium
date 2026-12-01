@@ -173,8 +173,7 @@ try{
  await flush();assert.equal(pending.length,1);
  pending[0].reject(Error('Invalid timestamp in the selected level.'));await flush();
  assert.equal(state().error,'Invalid timestamp in the selected level.');
- // The remove-level button writes the remaining columns directly.
- panel.$set({groupColumns:[]});await flush();
+ state().removeLevel('timestamp');await flush();
  assert.equal(state().error,'','An ungrouped panel must not retain a failure for removed criteria.');
  assert.equal(state().tree,null);assert.equal(state().loading,false);
  panel.$set({groupColumns:['timestamp']});await flush();assert.equal(pending.length,2);
@@ -387,7 +386,7 @@ test("a tab can restore verified group ownership without changing or reclaiming 
   assert.deepEqual(get(changed.conditionTree), edited, "mismatched snapshots cannot claim manual Rules");
 });
 
-test("Ungroup removes one level and owned filter at a time while local Back keeps the hierarchy", () => runSvelteTest(String.raw`
+test("Remove level and Ungroup all clear their owned filters while local Back keeps the hierarchy", () => runSvelteTest(String.raw`
 const {get,derived}=await import('svelte/store');
 const {createConditionState,presetCondition}=await import('./src/lib/stores/condition.ts');
 const conditions=createConditionState();
@@ -409,12 +408,17 @@ try{
  await flush();assert.equal(state().sortBy,'count');assert.equal(state().sortDirection,'desc');
  state().applyPath(path);await flush();
  for(const length of [2,1,0]){
-  state().ungroup();await flush();
+  state().removeLevel(columns[length]);await flush();
   assert.deepEqual(state().groupColumns,columns.slice(0,length));
   assert.deepEqual(get(conditions.conditionPayload),expected(length));
   assert.equal(get(conditions.groupSelection)?.path.length??0,length);
  }
  assert.equal(state().tree,null);
+ panel.$set({groupColumns:[...columns]});await flush();state().applyPath(path);await flush();
+ state().ungroupAll();await flush();
+ assert.deepEqual(state().groupColumns,[]);
+ assert.deepEqual(get(conditions.conditionPayload),original);
+ assert.equal(get(conditions.groupSelection),null);
  panel.$set({groupColumns:[...columns]});await flush();state().applyPath(path);await flush();
  for(const length of [2,1,0]){
   state().selectPath(length);await flush();
@@ -454,7 +458,7 @@ const Panel=await compileHeadless('GroupingPanel');let panel=await mountHeadless
 try{
  await flush();panel.$capture_state().applyPath(path);await flush();record();
  const selected=structuredClone(get(conditions.conditionPayload));
- panel.$capture_state().ungroup();await flush();record();
+ panel.$capture_state().removeLevel('event');await flush();record();
  assert.deepEqual(panel.$capture_state().groupColumns,columns.slice(0,2));
  history.goBack();const restored=get(history.historyRestore);
  conditions.conditionTree.set(structuredClone(restored.tree));conditions.restoreGroupFilter(restored.groupFilter);await flush();
@@ -462,7 +466,7 @@ try{
  panel.$destroy();panel=await mountHeadless(Panel,{groupColumns:columns.slice(0,2)});await flush();
  assert.deepEqual(get(conditions.conditionPayload),selected,'mounting with shorter configured levels must preserve exact historical Rules');
  assert.equal(get(conditions.groupSelection).path.length,3);
- panel.$capture_state().ungroup();await flush();
+ panel.$capture_state().removeLevel('user');await flush();
  assert.deepEqual(panel.$capture_state().groupColumns,['host']);
  assert.equal(get(conditions.groupSelection).path.length,1);
  conditions.clearGroupFilter();await flush();
@@ -494,7 +498,7 @@ try{
  for(let i=0;i<5;i++){state().applyPath(path);await flush();}
  assert.equal(requests.length,2,'Repeated clicks must not reload the same group results');
  assert.equal(get(conditions.conditionTree).children.length,2);
- state().ungroup();await flush();
+ state().ungroupAll();await flush();
  assert.deepEqual(get(conditions.conditionPayload),original);
  assert.deepEqual(state().groupColumns,[]);assert.equal(state().tree,null);
  panel.$set({groupColumns:['host']});await flush();state().applyPath(path);await flush();

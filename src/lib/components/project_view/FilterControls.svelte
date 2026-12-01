@@ -66,6 +66,7 @@
   let activeTool: Tool | null = null;
   let rememberedTools: Partial<Record<ToolGroup, Tool>> = {};
   let drawerEl: HTMLDivElement | null = null;
+  let drawerContentEl: HTMLDivElement | undefined;
   let drawerTrigger: HTMLButtonElement | null = null;
   let searchControls: SearchControls | undefined;
   let groupingPanel: GroupingPanel | undefined;
@@ -175,6 +176,7 @@
     const category = tool === 'groups' ? 'analysis' : 'filters';
     drawerTrigger = document.getElementById(`tool-group-${category}`) as HTMLButtonElement | null;
     await selectTool(tool, true);
+    if (drawerContentEl) drawerContentEl.scrollTop = 0;
   };
   export async function openIocEditor(ruleId?: string): Promise<void> {
     drawerTrigger = document.getElementById('tool-group-annotations') as HTMLButtonElement | null;
@@ -475,9 +477,10 @@
             on:click={() => void selectTool(tool.id)} on:keydown={(event) => void moveToolTab(event, tool.id)}>{tool.label}</button>
         {/each}
       </div>
-      <div class="analysis-body" class:extract-content={activeTool === 'extract'} id="analysis-tool-content" role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
+      <div class="analysis-body" class:extract-content={activeTool === 'extract'} id="analysis-tool-content" bind:this={drawerContentEl}
+        role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
         {#if activeTool === 'conditions'}
-          <ConditionEditor on:openGroups={() => void openRelatedTool('groups')} />
+          <ConditionEditor />
         {:else if activeTool === 'extract'}
           <ExtractPanel open={true} pending={extractPending} error={extractError}
             bind:selectedColumns={extractColumns} bind:scope={extractScope}
@@ -486,8 +489,7 @@
           <StatsPanel open={true} bind:column={statsColumn} bind:histogramMode={statsHistogramMode} />
         {:else if activeTool === 'groups'}
           <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
-            bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection}
-            on:openFilters={() => void openRelatedTool('conditions')} />
+            bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} />
         {:else if activeTool === 'time'}
           <TimePanel open={true} bind:column={timeColumn} />
         {:else if activeTool === 'timeline'}
@@ -500,6 +502,13 @@
           <IocRulesPanel bind:this={iocPanel} />
         {/if}
       </div>
+      {#if activeTool === 'conditions' || activeTool === 'groups'}
+        <div class="analysis-drawer-footer">
+          <button type="button" class="ghost" on:click={() => void openRelatedTool(activeTool === 'conditions' ? 'groups' : 'conditions')}>
+            {activeTool === 'conditions' ? 'Open Groups' : 'Open Filters'}
+          </button>
+        </div>
+      {/if}
     </div>
   {/if}
 </section>
@@ -577,6 +586,8 @@
   .analysis-close:hover { background: var(--surface-weak); color: var(--fg); }
   .analysis-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
   .analysis-body.extract-content { display: flex; flex-direction: column; overflow: hidden; }
+  .analysis-drawer-footer { flex: 0 0 auto; padding: 5px 10px; border-top: 1px solid var(--border); }
+  .analysis-drawer-footer button { width: 100%; height: 26px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
   .flag-checkbox-option {
     display: flex;
     align-items: center;

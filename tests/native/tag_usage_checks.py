@@ -101,7 +101,6 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert [row["row_index"] for row in tagged["rows"]] == [0, 1]
         web.drawer("Groups")
         web.choose('select[aria-label="Group column"]', columns["message"])
-        web.named("Add level", ".grouping-panel")
         groups = wait_for(lambda: _rows(web), lambda rows: len(rows) == 2 and sum(row["count"] for row in rows) == 2,
                           "Analysis uses the annotation-tag result")
         web.close_drawer()

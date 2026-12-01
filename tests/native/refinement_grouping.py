@@ -10,6 +10,49 @@ from row_navigation import open_project, wait_for
 from feedback_checks import _settle
 
 
+DRAWER_FOOTER = ".analysis-drawer-footer"
+
+
+def _check_drawer_footer(web, label: str) -> None:
+    layout = web.script("""
+      const footer=document.querySelector(arguments[0]),body=document.querySelector('.analysis-body');
+      if(!footer||!body)return null;
+      const buttons=[...footer.querySelectorAll('button')],button=buttons[0];
+      const footerBox=footer.getBoundingClientRect(),bodyBox=body.getBoundingClientRect();
+      const style=getComputedStyle(footer),innerWidth=footer.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+      return {outsideScroll:!body.contains(footer)&&footerBox.top>=bodyBox.bottom-1,
+        fullWidth:!!button&&Math.abs(innerWidth-button.getBoundingClientRect().width)<=1,
+        buttons:buttons.map(node=>({label:node.textContent.trim(),enabled:!node.disabled}))};
+    """, DRAWER_FOOTER)
+    assert layout == {"outsideScroll": True, "fullWidth": True,
+                      "buttons": [{"label": label, "enabled": True}]}, layout
+
+
+def _check_footer_while_scrolling_groups(web) -> None:
+    def read():
+        return web.script("""
+          const body=document.querySelector('.analysis-body'),button=document.querySelector(arguments[0]+' button');
+          const rect=button.getBoundingClientRect();
+          return {scroll:body.scrollTop,overflow:body.scrollHeight-body.clientHeight,top:rect.top,
+            reachable:button.contains(document.elementFromPoint((rect.left+rect.right)/2,(rect.top+rect.bottom)/2))};
+        """, DRAWER_FOOTER)
+
+    original = web.request("GET", web.route("window/rect"))
+    try:
+        web.request("POST", web.route("window/rect"), {"width": original["width"], "height": 420})
+        _settle(web)
+        web.script("document.querySelector('.analysis-body').scrollTop=0;")
+        before = read()
+        assert before["reachable"] and before["overflow"] > 16, before
+        web.script("const body=document.querySelector('.analysis-body');body.scrollTop=body.scrollHeight;")
+        after = wait_for(read, lambda layout: layout["scroll"] > 16, "the populated Groups pane actually scrolls")
+        assert after["reachable"] and abs(after["top"] - before["top"]) <= 1, (before, after)
+    finally:
+        web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
+        _settle(web)
+        web.script("document.querySelector('.analysis-body').scrollTop=0;")
+
+
 def _rows(web):
     return web.script("return [...document.querySelectorAll('.group-row')].map(e=>({depth:Number(e.dataset.depth),label:e.dataset.groupLabel,missing:e.dataset.groupMissing==='true',column:e.querySelector('.group-value-column').textContent.trim(),display:e.querySelector('.group-value-label').textContent,count:Number(e.querySelector('.group-count').textContent.replaceAll(',',''))}));")
 
@@ -110,13 +153,22 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         # Navigation is available before any group or managed rule exists.
         original_query, checkpoint = web.query(), web.checkpoint()
         web.drawer("Conditions")
-        assert not web.script("return [...document.querySelectorAll('.condition-editor button')].find(e=>e.textContent.trim()==='Open Groups')?.disabled??true;"), "Open Groups is enabled without a selected path"
-        web.named("Open Groups", ".condition-editor")
+        _check_drawer_footer(web, "Open Groups")
+        web.named("Open Groups", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "empty Rules opens Groups")
         assert _levels(web) == [] and not _rows(web)
-        assert not web.script("return [...document.querySelectorAll('.grouping-panel button')].find(e=>e.textContent.trim()==='Open Filters')?.disabled??true;"), "Open Filters is enabled without configured levels"
-        web.named("Open Filters", ".grouping-panel")
+        assert web.script("""
+          const select=document.getElementById('group-next-column');
+          return select.value===''&&select.options[select.selectedIndex]?.textContent.trim()==='Add level…'
+            &&!document.querySelector('.add-level button');
+        """), "The dropdown itself offers adding a level"
+        assert web.script("""
+          return [...document.querySelectorAll('.grouping-panel button')]
+            .find(button=>(button.getAttribute('aria-label')??button.textContent.trim())==='Ungroup all')?.disabled===true;
+        """), "Ungroup all is disabled in an empty hierarchy"
+        _check_drawer_footer(web, "Open Filters")
+        web.named("Open Filters", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "empty Groups opens Filter Rules")
         _settle(web)
@@ -153,18 +205,18 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
             _settle(web)
         assert web.query() == selected_query, "Repeated clicks must not duplicate a group filter"
         assert not [entry for entry in web.trace(after=checkpoint) if entry["name"] in {"query_project_rows", "group_tree"}], "Repeated selection must not reload the same results"
-        web.named("Ungroup last level", ".grouping-panel")
+        web.named("Ungroup all", ".grouping-panel")
         web.applied(projectId=project_id, condition=None)
         web.results(len(records))
-        assert _levels(web) == [], "Ungroup removes the only configured level and its filter"
+        assert _levels(web) == [], "Ungroup all removes the only configured level and its filter"
         web.choose('select[aria-label="Group column"]', columns["level1"])
-        web.named("Add level", ".grouping-panel")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10,
-                 "Ungroup removes its own filter before rebuilding the hierarchy")
+                 "selecting a column immediately rebuilds the unfiltered group hierarchy")
+        assert _levels(web) == [columns["level1"]]
+        assert web.script("return document.getElementById('group-next-column').value;") == "", "The dropdown resets for another column"
 
         for name in ("level2", "level3"):
             web.choose('select[aria-label="Group column"]', columns[name])
-            web.named("Add level", ".grouping-panel")
             wait_for(lambda: web.script("return [...document.querySelectorAll('[aria-label=\"Group levels\"] li')].map(e=>e.dataset.groupColumn);"),
                 lambda selected: selected == [columns[f"level{i}"] for i in range(1, int(name[-1]) + 1)], f"{name} added as nested level")
             wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, f"{name} aggregation completed")
@@ -194,6 +246,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         _settle(web)
         clipped_columns = web.script("return [...document.querySelectorAll('.group-value-column')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.textContent);")
         assert not clipped_columns, f"Short nested column names must remain readable: {clipped_columns}"
+        _check_footer_while_scrolling_groups(web)
         web.screenshot(evidence / "refinement-nested-groups.png")
         web.named("Collapse all", ".grouping-panel")
         assert all(row["depth"] == 0 for row in _rows(web)), "Collapsed child groups must leave the rendered tree"
@@ -229,14 +282,13 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.named("Remove group level3", ".grouping-panel")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "removed level aggregation completes")
         web.choose('select[aria-label="Group column"]', columns["large"])
-        web.named("Add level", ".grouping-panel")
         wait_for(lambda: web.script("return [...document.querySelectorAll('[aria-label=\"Group levels\"] li')].map(e=>e.dataset.groupColumn);"),
             lambda selected: selected == [columns["level1"], columns["level2"], columns["large"]], "removed and replaced nesting level")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "replacement level aggregation completes")
         assert not web.script("return !!document.querySelector('.group-granularity');"), "Text and integer groups use exact values without a redundant selector"
 
         # Build a real OR in the editor; one matching group member is excluded.
-        web.named("Open Filters", ".grouping-panel")
+        web.named("Open Filters", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "configured Groups opens Filter Rules without a selected path")
         assert web.query()["condition"] is None
@@ -322,24 +374,32 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         _select_path(web, [value for _, value in path])
         web.applied(projectId=project_id, condition=expected)
         web.results(1)
-        ungroup_steps = []
-        for depth, count in ((2, 2), (1, 3), (0, 9)):
-            web.named("Ungroup last level", ".grouping-panel")
+        remove_steps = []
+        for depth, count in ((2, 2), (1, 3)):
+            web.named(f"Remove group {path[depth][0]}", ".grouping-panel")
             web.applied(projectId=project_id, condition=_condition(columns, path[:depth], original_or))
             web.results(count)
             wait_for(lambda: _levels(web), lambda selected: selected == [columns[name] for name, _ in path[:depth]],
-                     f"Ungroup removes only level {depth + 1} and its corresponding filter")
-            ungroup_steps.append({"levels_remaining": depth, "rows": count})
-        assert not _rows(web), "Removing the last level removes the aggregate list"
-        assert web.query() == before_clear, "Ungroup removes its drilldown while preserving investigation Rules"
+                     f"the level {depth + 1} remove button preserves its parent levels and filters")
+            remove_steps.append({"levels_remaining": depth, "rows": count})
+        for depth, (name, _) in enumerate(path[1:], start=2):
+            web.choose('select[aria-label="Group column"]', columns[name])
+            wait_for(lambda: _levels(web), lambda selected: len(selected) == depth, f"rebuild group level {depth}")
+        _select_path(web, [value for _, value in path])
+        web.applied(projectId=project_id, condition=expected)
+        web.results(1)
+        web.named("Ungroup all", ".grouping-panel")
+        web.applied(projectId=project_id, condition=original_or)
+        web.results(9)
+        assert _levels(web) == [] and not _rows(web), "Ungroup all removes every level and its aggregate list"
+        assert web.query() == before_clear, "Ungroup all removes its drilldown while preserving investigation Rules"
         web.choose('select[aria-label="Group column"]', columns["level1"])
-        web.named("Add level", ".grouping-panel")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 9,
                  "grouping can be rebuilt after clearing without losing prior Rules")
         _select_path(web, ["alpha"])
         web.applied(projectId=project_id, condition=_condition(columns, path[:1], original_or))
         web.results(3)
-        web.named("Open Filters", ".grouping-panel")
+        web.named("Open Filters", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "the selected Groups path opens its Filter Rules")
         assert web.query()["condition"] == _condition(columns, path[:1], original_or)
@@ -349,11 +409,11 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.screenshot(evidence / "group-managed-rules.png")
         connectors = web.script("const control=document.querySelector('.condition-row input[aria-label=\"Value\"]');return [...document.querySelectorAll('.condition-connector')].map(e=>({font:parseFloat(getComputedStyle(e).fontSize),control:parseFloat(getComputedStyle(control).fontSize),weight:Number(getComputedStyle(e).fontWeight)}));")
         assert connectors and all(item["font"] <= item["control"] and item["weight"] <= 500 for item in connectors), connectors
-        web.named("Open Groups", ".condition-editor")
+        web.named("Open Groups", DRAWER_FOOTER)
         wait_for(lambda: _levels(web), lambda levels: levels == [columns["level1"]], "Rules links to the active group hierarchy")
         assert web.query()["condition"] == _condition(columns, path[:1], original_or)
         assert web.script("return !!document.querySelector('nav[aria-label=\"Selected group path\"]');")
-        web.named("Open Filters", ".grouping-panel")
+        web.named("Open Filters", DRAWER_FOOTER)
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-conditions')?.getAttribute('aria-selected');"),
                  lambda value: value == "true", "reciprocal navigation returns to the unchanged group Rules")
         checkpoint = web.checkpoint()
@@ -370,12 +430,13 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.results(2)
         web.close_drawer()
         web.drawer("Groups")
-        web.named("Ungroup last level", ".grouping-panel")
+        web.named("Ungroup all", ".grouping-panel")
         _settle(web)
         assert _levels(web) == []
-        assert web.query()["condition"] == manually_edited, "Ungroup must not remove a group constraint after the user edits it in Rules"
+        assert web.query()["condition"] == manually_edited, "Ungroup all preserves a group condition converted to a manual Rule"
         web.results(2)
         report["nested_groups"] = {"header_action_opens_groups": True, "levels": 3,
+            "selecting_a_group_column_immediately_adds_level": True,
             "reorder_remove_replace": True, "large_integer_exact": True, "existing_or_preserved": True,
             "default_count_descending": True, "values_identify_source_column": True,
             "name_and_count_sort_both_directions": True, "nested_sort_preserves_expansion_and_values": True,
@@ -385,10 +446,12 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
             "breadcrumb_ancestor_shortens_filter_path": True, "current_breadcrumb_does_not_reload": True,
             "all_groups_keeps_configured_hierarchy": True, "manually_edited_rule_survives_ungroup": True,
             "group_rules_readonly_until_converted": True, "open_groups_from_rules": True,
-            "navigation_permanent_in_empty_state_without_scan": True, "selected_group_rules_roundtrip": True,
+            "navigation_permanent_in_empty_state_without_scan": True, "navigation_stays_visible_during_scroll": True,
+            "selected_group_rules_roundtrip": True,
             "make_rule_preserves_query_without_rescan": True,
-            "ungroup_removes_one_level_and_filter_at_a_time": ungroup_steps,
-            "repeated_single_group_does_not_duplicate_or_reload": True, "ungroup_removes_only_group_filter": True,
+            "remove_buttons_keep_parent_levels_and_filters": remove_steps,
+            "repeated_single_group_does_not_duplicate_or_reload": True,
+            "ungroup_all_clears_levels_and_preserves_manual_rules": True,
             "sort_does_not_rescan": True, "non_datetime_granularity_hidden": True,
             "root_groups": initial, "second_level": children, "third_level": grandchildren, "drilldowns": checks}
     finally:
