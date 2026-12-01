@@ -37,8 +37,10 @@ test("a tag narrows the complete OR expression without rewriting text search or 
 
 test("tag addition is idempotent only for the same positive immediate AND child", () => {
   const state = createConditionState();
+  assert.equal(state.addTagFilter(""), true);
   assert.equal(state.addTagFilter(""), false);
-  assert.equal(get(state.conditionPayload), null);
+  assert.deepEqual(get(state.conditionPayload), tagNode(""));
+  state.removeNode(rootTag(state).id);
   assert.equal(state.addTagFilter("review"), true);
   const first = rootTag(state);
   assert.equal(state.addTagFilter("review"), false);

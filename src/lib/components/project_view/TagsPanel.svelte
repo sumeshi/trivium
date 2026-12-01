@@ -5,6 +5,7 @@
   import { errorMessage } from '../../errors';
   import type { TagInventory } from '../../generated/engine';
   import { createLatestRequest } from '../../latestRequest';
+  import { tagLabel } from '../../tagSearch';
   import { useWorkspace } from '../../workspaceContext';
 
   const { backend, currentProjectId, createReadScope } = useWorkspace();
@@ -59,22 +60,21 @@
       <thead><tr><th scope="col">Tag</th><th scope="col" aria-sort="descending">Rows</th></tr></thead>
       <tbody>
         {#each inventory.tags as entry (entry.tag)}
+          {@const label = tagLabel(entry.tag)}
           <tr class="tag-count-row">
             <td class="tag-label">
               {#if entry.tag}
-                <button type="button" class="tag-search" aria-label={`Search tag ${entry.tag}`}
-                  title={`Search rows tagged ${entry.tag}`} on:click={() => dispatch('search', { tag: entry.tag })}>{entry.tag}</button>
-              {:else}<span class="empty-tag">(empty tag)</span>{/if}
+                <button type="button" class="tag-search" aria-label={`Search tag ${label}`}
+                  title={`Search rows tagged ${label}`} on:click={() => dispatch('search', { tag: entry.tag })}>{label}</button>
+              {:else}<span class="empty-tag">{label}</span>{/if}
             </td>
             <td class="tag-count">
               <div class="tag-actions">
                 <span>{entry.count.toLocaleString()}</span>
-                {#if entry.tag}
-                  <button type="button" class="tag-filter" aria-label={`Add tag filter ${entry.tag}`}
-                    title={`Add ${entry.tag} to Filter rules`} on:click={() => dispatch('filter', { tag: entry.tag })}>
-                    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v4l-6 6v5l-4 2v-7L4 8Z" /></svg>
-                  </button>
-                {:else}<span class="tag-filter-space" aria-hidden="true"></span>{/if}
+                <button type="button" class="tag-filter" aria-label={`Add tag filter ${label}`}
+                  title={`Add ${label} to Filter rules`} on:click={() => dispatch('filter', { tag: entry.tag })}>
+                  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v4l-6 6v5l-4 2v-7L4 8Z" /></svg>
+                </button>
               </div>
             </td>
           </tr>
@@ -105,11 +105,10 @@
   th:last-child, .tag-count { width: 8rem; text-align: right; font-variant-numeric: tabular-nums; }
   th:last-child { padding-inline-end: 35px; }
   .tag-label { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-  .tag-search { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 3px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--fg); font: inherit; text-align: left; }
+  .tag-search { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; padding: 2px 3px; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--fg); font: inherit; text-align: left; }
   .empty-tag { color: var(--muted); }
   .tag-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
   .tag-filter { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 23px; width: 23px; height: 23px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--muted); }
-  .tag-filter-space { flex: 0 0 23px; }
   .tag-search, .tag-filter { cursor: pointer; }
   .tag-search:hover, .tag-filter:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--fg); }
   .tag-search:focus-visible, .tag-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

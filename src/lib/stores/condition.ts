@@ -231,7 +231,6 @@ export function createConditionState(scope: {
 
   /** Tags are literal annotation values, independent of the text search scope. */
   function addTagFilter(tag: string): boolean {
-    if (!tag) return false;
     let added = false;
     conditionTree.update(root => {
       if (root.kind === "and" && root.children.some(child =>

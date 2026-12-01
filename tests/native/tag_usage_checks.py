@@ -25,8 +25,9 @@ def _case_tags(web, project_id: str, *, close: bool = True) -> list[dict]:
     tags = wait_for(lambda: web.script("""
       return [...document.querySelectorAll('.tags-panel .tag-count-row')].map(e=>({
         tag:e.querySelector('.tag-label').textContent.trim(),count:Number(e.querySelector('.tag-count').textContent.trim())}));
-    """), lambda items: len(items) == 5, "Mark Tags shows the whole case despite a table filter")
-    assert tags == [{"tag": "review", "count": 2}, {"tag": "100%", "count": 1},
+    """), lambda items: len(items) == 8, "Mark Tags shows the whole case despite a table filter")
+    assert tags == [{"tag": "review", "count": 2}, {"tag": "(empty tag)", "count": 1},
+                    {"tag": '"  "', "count": 1}, {"tag": '" review "', "count": 1}, {"tag": "100%", "count": 1},
                     {"tag": "a|b:blue", "count": 1}, {"tag": "needs triage", "count": 1},
                     {"tag": 'say "hi"', "count": 1}], tags
     assert any(entry["name"] == "list_project_tags" and entry["request"].get("projectId") == project_id
@@ -90,6 +91,8 @@ def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query:
     source_rule()
     _case_tags(web, owner, close=False)
     add_tag("a|b:blue", [2])
+    add_tag("(empty tag)", [2])
+    assert web.query()["condition"]["children"][-1] == {"tag": "", "negated": False}
     web.drawer("Conditions")
     assert web.script("return [...document.querySelectorAll('.condition-row')].some(e=>e.querySelector('[aria-label=\"Column\"]')?.value===arguments[0]&&e.querySelector('[aria-label=\"Operator\"]')?.value==='eq'&&e.querySelector('[aria-label=\"Value\"]')?.value==='review');", columns["tag"]), "The existing source Rule remains editable after a tag filter is added"
 
@@ -122,7 +125,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
     for row, flag, memo, tags in [
         (0, "", "", ["review", "needs triage"]),
         (1, "critical", "existing", ["review"]),
-        (2, "safe", "", ['say "hi"', "a|b:blue", "100%"]),
+        (2, "safe", "", ['say "hi"', "a|b:blue", "100%", "", "  ", " review "]),
     ]:
         web.command("update_flag", {"projectId": owner, "row_index": row, "flag": flag, "memo": memo, "tags": tags})
     try:

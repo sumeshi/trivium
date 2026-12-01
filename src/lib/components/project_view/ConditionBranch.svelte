@@ -8,6 +8,7 @@
   import { formatCatalogError, ensureFormatsLoaded } from '../../patternCatalog';
 
   import { COMPARE_OPS } from '../../stores/condition';
+  import { tagLabel } from '../../tagSearch';
   import { useWorkspace } from "../../workspaceContext";
   const {
     columnLabels, addCondition, addGroup, moveNode, patchCondition, patchTagCondition, removeNode,
@@ -108,7 +109,7 @@
     </div>
   {:else if node.type === 'tag'}
     <div class="condition-row tag-condition" data-condition-id={node.id}>
-      <div class="tag-value"><span class="tag-kind">Tag</span><span class="tag-label" title={node.tag}>{node.tag === '' ? '(empty string)' : node.tag}</span></div>
+      <div class="tag-value"><span class="tag-kind">Tag</span><span class="tag-label" title={tagLabel(node.tag)}>{tagLabel(node.tag)}</span></div>
       <label class="condition-not">
         <input type="checkbox" checked={node.negated} on:change={(event) => patchTagCondition(node.id, { negated: event.currentTarget.checked })} aria-label="Negate tag condition" />
         Not

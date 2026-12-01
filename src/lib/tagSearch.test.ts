@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { tagSearch } from './tagSearch.ts';
+import { tagLabel, tagSearch } from './tagSearch.ts';
+
+test('tag labels expose edge whitespace and keep adjacent labels distinguishable', () => {
+  assert.equal(tagLabel('review'), 'review');
+  assert.equal(tagLabel(' review '), '" review "');
+  assert.equal(tagLabel('  '), '"  "');
+  assert.equal(tagLabel('line\nbreak'), '"line\\nbreak"');
+  assert.notEqual(tagLabel('" review "'), tagLabel(' review '));
+  assert.notEqual(tagLabel('(empty tag)'), tagLabel(''));
+});
 
 test('tag searches quote readable labels without interpreting search operators', () => {
   assert.equal(tagSearch('needs review'), '@tag:"needs review"');
