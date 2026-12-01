@@ -1,0 +1,131 @@
+import { test } from 'node:test';
+import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
+
+const fixture = String.raw`
+globalThis.document={dispatchEvent:()=>true,activeElement:null};
+globalThis.HTMLElement=class {};
+const copied=[];
+Object.defineProperty(globalThis,'navigator',{
+  configurable:true,value:{clipboard:{writeText:async text=>{copied.push(text);}}}
+});
+globalThis.__annotations=writable({});
+const columns=['focus','hidden','empty','nullable','absent'];
+const projectDetail=writable({project:{meta:{id:'case-a'}},columns});
+const expandedCell=writable(null);
+const requests=[];
+const pending=[];
+const full=(text,kind='string')=>({text,kind,truncated:false,length:text===null?null:text.length});
+const makeTarget=(rowIndex,projectId='case-a')=>({
+  projectId,rowIndex,columnId:'focus',preview:'not the raw value',
+  row:{row_index:rowIndex,cells:{focus:full('complete table cell')},tags:[],flag:'',bookmarked:false},
+});
+const fullRow=(message,hidden='    first\r\nsecond\t日本語  '+'x'.repeat(4096))=>({
+  nullable:full(null,'null'), absent:full(null,'missing'), empty:full(''), hidden:full(hidden), focus:full(message),
+});
+globalThis.__workspace={backend:writable({
+  getCell(){throw Error('The complete clicked cell needs no field request.');},
+  getRowCells(args){
+    requests.push(args);
+    return new Promise((resolve,reject)=>pending.push({resolve,reject}));
+  },
+  locateProjectRow:async()=>({position:0,total_filtered_rows:2,total_rows:2}),
+}),
+  projectDetail,expandedCell,hiddenColumns:writable(new Set(['hidden'])),
+  columnLabels:writable(new Map([['focus','Message'],['hidden','Hidden'],['empty','Empty'],['nullable','Nullable'],['absent','Absent']])),
+  createReadScope:()=>({run:(_key,_api,request)=>request('detail-copy-owner'),cancelAll(){},dispose(){}}),
+  appliedFilters:writable({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null}),
+  sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),totalFilteredRows:writable(2),
+};
+const Dialog=await compileHeadless('ExpandedCellDialog');
+async function open(rowIndex=91){
+  projectDetail.set({project:{meta:{id:'case-a'}},columns});
+  expandedCell.set(makeTarget(rowIndex));
+  const dialog=await mountHeadless(Dialog);
+  await tick();
+  return dialog;
+}
+`;
+
+test('Copy all fields uses one owned read and copies full values in field order', () => runSvelteTest(fixture + String.raw`
+const dialog=await open();
+const notices=[];
+dialog.$on('notify',event=>notices.push(event.detail));
+try {
+  const copy=dialog.$capture_state().copyAllFields;
+  const copying=copy();
+  const duplicate=copy();
+  assert.deepEqual(requests,[{projectId:'case-a',rowIndex:91,requestId:'detail-copy-owner'}]);
+  assert.deepEqual(copied,[]);
+  const values=fullRow('literal "quotes"');
+  pending[0].resolve(values);
+  await Promise.all([copying,duplicate]);
+  assert.deepEqual(copied,['Message: literal "quotes"\nHidden: '+values.hidden.text+'\nEmpty: \nNullable: null']);
+  assert.equal(dialog.$capture_state().$expandedCell.rowIndex,91);
+  assert.equal(dialog.$capture_state().copyStatus,'Copied all fields.');
+  assert.deepEqual(notices,[{message:'Copied all fields.',tone:'success'}]);
+} finally {dialog.$destroy();}
+`));
+
+test('a complete response after changing rows, closing or destroying the dialog cannot copy', () => runSvelteTest(fixture + String.raw`
+for(const outcome of ['row','project','closed','destroyed']){
+  const dialog=await open();
+  const notices=[];
+  dialog.$on('notify',event=>notices.push(event.detail));
+  const copying=dialog.$capture_state().copyAllFields();
+  if(outcome==='row')expandedCell.set(makeTarget(92));
+  if(outcome==='project')projectDetail.set({project:{meta:{id:'case-b'}},columns});
+  if(outcome==='closed')dialog.$capture_state().closeCell();
+  if(outcome==='destroyed')dialog.$destroy();
+  await tick();
+  pending.at(-1).resolve(fullRow('obsolete evidence'));
+  await copying;
+  assert.deepEqual(copied,[],outcome);
+  assert.deepEqual(notices,[],outcome);
+  if(outcome!=='destroyed')dialog.$destroy();
+}
+assert.equal(requests.length,4);
+
+const reopened=await open();
+try {
+  const copy=reopened.$capture_state().copyAllFields;
+  const oldCopy=copy();
+  reopened.$capture_state().closeCell();
+  await tick();
+  expandedCell.set(makeTarget(91));
+  await tick();
+  const newCopy=copy();
+  pending.at(-2).resolve(fullRow('before reopening'));
+  await oldCopy;
+  assert.deepEqual(copied,[],'reopening the same row creates a new owner');
+  const duplicate=copy();
+  assert.equal(requests.length,6,'an older completion does not unlock the reopened row');
+  pending.at(-1).resolve(fullRow('after reopening','fresh'));
+  await Promise.all([newCopy,duplicate]);
+  assert.deepEqual(copied,['Message: after reopening\nHidden: fresh\nEmpty: \nNullable: null']);
+} finally {reopened.$destroy();}
+`));
+
+test('a failed or incomplete full-row read never copies partial evidence', () => runSvelteTest(fixture + String.raw`
+const dialog=await open();
+const notices=[];
+dialog.$on('notify',event=>notices.push(event.detail));
+try {
+  const copy=dialog.$capture_state().copyAllFields;
+  for(const outcome of ['failed','truncated','absent']){
+    const copying=copy();
+    const values=fullRow('previous table preview is insufficient');
+    if(outcome==='failed')pending.at(-1).reject(Error('Row read failed.'));
+    else {
+      if(outcome==='truncated')values.hidden.truncated=true;
+      if(outcome==='absent')delete values.hidden;
+      pending.at(-1).resolve(values);
+    }
+    await copying;
+    assert.deepEqual(copied,[],outcome);
+    assert.equal(notices.at(-1)?.tone,'error',outcome);
+    assert.equal(dialog.$capture_state().$expandedCell.rowIndex,91);
+  }
+  assert.equal(requests.length,3,'the user can retry after every failure');
+  assert.equal(notices.length,3);
+} finally {dialog.$destroy();}
+`));

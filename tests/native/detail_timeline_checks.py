@@ -25,12 +25,23 @@ def _copy_audit(web) -> None:
       const clip=navigator.clipboard,write=clip?.writeText,exec=document.execCommand;
       window.__detailCopyAudit={values:[],restore(){if(clip&&write)Object.defineProperty(clip,'writeText',{value:write,configurable:true,writable:true});document.execCommand=exec;}};
       if(clip&&write)Object.defineProperty(clip,'writeText',{configurable:true,writable:true,value:function(text){window.__detailCopyAudit.values.push(text);return write.call(clip,text);}});
-      document.execCommand=function(command,...args){if(command==='copy')window.__detailCopyAudit.values.push(document.activeElement?.value??[...document.querySelectorAll('textarea')].at(-1)?.value??getSelection().toString());return exec.call(document,command,...args);};
+      document.execCommand=function(command,...args){
+        if(command!=='copy')return exec.call(document,command,...args);
+        const fallback=document.activeElement?.value??[...document.querySelectorAll('textarea')].at(-1)?.value??getSelection().toString();
+        let text;
+        // The textarea normalizes CRLF in its value. The target's copy handler
+        // writes the exact text before this event bubbles to the document.
+        const observe=event=>{if(event.defaultPrevented)text=event.clipboardData?.getData('text/plain');};
+        document.addEventListener('copy',observe);
+        try{return exec.call(document,command,...args);}
+        finally{document.removeEventListener('copy',observe);window.__detailCopyAudit.values.push(text??fallback);}
+      };
       return true;
     """), "Copy audit must forward to the actual clipboard implementation"
 
 
-def _details(web, project_id: str, columns: dict[str, str], message: str, total: int, evidence: Path) -> dict:
+def _details(web, project_id: str, columns: dict[str, str], first_row: dict, total: int, evidence: Path) -> dict:
+    message = first_row["message"]
     checkpoint = web.checkpoint()
     _open_detail(web)
     wait_for(lambda: web.script("return document.querySelector(arguments[0])?.querySelector('.row-field-value')?.textContent;", f'.row-detail-field[data-column-id="{columns["message"]}"]'), lambda value: value == message, "truncated message is fetched and shown in full")
@@ -42,6 +53,22 @@ def _details(web, project_id: str, columns: dict[str, str], message: str, total:
     assert web.script("return arguments[0].querySelector('button[aria-label^=\"Filter in \"]').disabled;", _field(web, columns["nullable"]))
     _copy_audit(web)
     try:
+        expected_row = "\n".join(f"{label}: {'null' if first_row[label] is None else first_row[label]}"
+                                 for label in columns if label in first_row)
+        assert "(hidden)" in web.script("return arguments[0].querySelector('.row-field-label').textContent;",
+                                        _field(web, columns["hidden_value"]))
+        assert not web.script("return !!document.querySelector('.data-header [data-column-id=\"'+arguments[0]+'\"]');",
+                              columns["hidden_value"])
+        before = web.checkpoint()
+        web.named("Copy all fields", ".cell-dialog-header")
+        wait_for(lambda: web.script("return document.querySelector('.row-detail-copy-status')?.textContent;"),
+                 lambda status: bool(status and "Copied" in status), "the full row reaches the real clipboard")
+        copied = web.script("return window.__detailCopyAudit.values;")
+        assert copied and all(value == expected_row for value in copied), [len(value) for value in copied]
+        reads = [entry for entry in web.trace(after=before) if entry["name"] == "get_row_cells"]
+        assert len(reads) == 1 and reads[0]["requestId"] and "result" in reads[0], reads
+        assert reads[0]["request"] == {"projectId": project_id, "rowIndex": 0}, reads
+        assert web.script("return !!document.querySelector('.row-detail-dialog');")
         for label, expected in (("message", message), ("huge", "18446744073709551615")):
             before = len(web.script("return window.__detailCopyAudit.values;"))
             available = web.script("return [...document.querySelectorAll('.row-detail-dialog button')].map(e=>({label:e.getAttribute('aria-label'),text:e.textContent.trim(),disabled:e.disabled}));")
@@ -91,6 +118,8 @@ def _details(web, project_id: str, columns: dict[str, str], message: str, total:
     full_reads = [entry for entry in requests if entry["name"] == "get_cell" and entry["request"].get("columnId") == columns["message"]]
     assert full_reads and all(entry["requestId"] for entry in full_reads), full_reads
     return {"fields_have_borders": True, "full_long_value_and_integer_copy": True,
+        "full_row_copy_preserves_hidden_fields_null_empty_and_line_endings": True,
+        "missing_fields_omitted_from_row_copy": True, "owned_full_row_reads": len(reads),
         "clipboard_audit": "Payload recorded while forwarding to the actual clipboard implementation",
         "exact_in_out_filters": True, "filter_out_uses_cell_context_menu": True, "context_input": context_input,
         "right_click_preserves_horizontal_position": True, "empty_string_filter": True, "nullable_filter_disabled": True,
@@ -152,16 +181,20 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
         "2026-11-12T12:00:10.987654321Z" if i == 200 else "2026-11-12T12:00:20.123456789Z",
         "message": message if i == 0 else f"ordinary-{i}", "huge": 18446744073709551615 if i == 0 else i,
         "nullable": None if i == 0 else "present", "empty": "" if i == 0 else "present"} for i in range(202)]
+    records[0]["hidden_value"] = "  hidden first line\r\nsecond\rthird\nlast  "
+    records[1]["missing_in_first"] = "present"
     source.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]
+    hidden = next(column["id"] for column in case["meta"]["columns"] if column["label"] == "hidden_value")
+    web.command("set_hidden_columns", {"projectId": project_id, "hidden_columns": [hidden]})
     web.command("update_flag", {"projectId": project_id, "row_index": 200, "flag": "critical"})
     try:
         open_project(web, case["meta"]["name"])
         web.results(len(records))
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
-        report["followup_detail"] = _details(web, project_id, columns, message, len(records), evidence)
+        report["followup_detail"] = _details(web, project_id, columns, records[0], len(records), evidence)
         report["followup_timeline"] = _timeline(web, project_id, evidence)
     finally:
         if web.script("return !!document.querySelector('.row-detail-dialog');"):

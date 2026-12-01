@@ -37,7 +37,7 @@ mod view;
 pub use appearance::{clear_wallpaper, import_wallpaper, load_wallpaper};
 pub use bounded_file::read_import_text;
 pub use bulk::{bulk_preview, bulk_undo, bulk_update};
-pub use cell::get_cell;
+pub use cell::{get_cell, get_row_cells};
 pub use close::{app_close_requested, cancel_app_close, finish_app_close};
 pub(crate) use close::{request_app_close, CloseState};
 pub use cross::search_projects;

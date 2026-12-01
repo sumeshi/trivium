@@ -253,6 +253,8 @@ export interface GetCellArgs extends RequestOwned {
 
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Omit<Wire.Cell, "kind"> & { kind: CellKind };
+export type GetRowCellsArgs = Omit<GetCellArgs, "columnId">;
+export type GetRowCellsResult = Record<string, GetCellResult>;
 
 export interface GroupTreeArgs extends RequestOwned {
   projectId: string;
@@ -305,6 +307,7 @@ export interface Backend extends ExtractBackend {
   ): Promise<QueryProjectRowsResponse>;
   locateProjectRow(args: LocateProjectRowArgs): Promise<LocateProjectRowResponse>;
   getCell(args: GetCellArgs): Promise<GetCellResult>;
+  getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult>;
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
   bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null>;
@@ -541,6 +544,11 @@ class NativeBackend implements Backend {
         columnId: args.columnId,
       },
     }, args);
+  }
+
+  getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult> {
+    const { requestId: _owner, ...payload } = args;
+    return invokeOwned("get_row_cells", { payload }, args);
   }
 
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse> {

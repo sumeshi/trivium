@@ -1,4 +1,4 @@
-import type { GetCellResult } from "./backend";
+import type { GetCellResult, GetRowCellsResult } from "./backend";
 import type { Cell } from "./types";
 import { errorMessage } from "./errors.ts";
 
@@ -17,6 +17,18 @@ export function detailFilterValue(value: GetCellResult | undefined): string | nu
 export function detailCopyValue(value: GetCellResult | undefined): string | null {
   if (!value || value.truncated || value.kind === "missing") return null;
   return value.kind === "null" ? "null" : value.text;
+}
+
+/** Keep display order and source text, including whitespace and line breaks within values. */
+export function detailCopyRow(columns: readonly string[], labels: ReadonlyMap<string, string>, cells: GetRowCellsResult): string | null {
+  const lines: string[] = [];
+  for (const column of columns) {
+    const cell = cells[column];
+    if (!cell || cell.truncated) throw new Error("The full row was not returned.");
+    const value = detailCopyValue(cell);
+    if (value !== null) lines.push(`${labels.get(column) ?? column}: ${value}`);
+  }
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 interface DetailOptions {

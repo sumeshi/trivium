@@ -1,13 +1,14 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
+  import { get } from 'svelte/store';
   import { errorMessage } from '../../errors';
   import { isTabKey } from '../../keyboard';
   import { displayText } from '../../ipcValues';
   import { writeClipboard } from '../../clipboard';
-  import { createRowDetails, detailCopyValue, detailFilterValue } from '../../rowDetails';
+  import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../rowDetails';
   import { createRowDetailsNavigation } from '../../rowDetailsNavigation';
   import type { DetailNavigationState, DetailResultScope } from '../../rowDetailsNavigation';
-  import type { DetailField } from '../../rowDetails';
+  import type { DetailField, DetailTarget } from '../../rowDetails';
   import type { GetCellResult } from '../../backend';
   import { useWorkspace } from '../../workspaceContext';
   import { normalizeRow } from './state';
@@ -28,6 +29,7 @@
   let fields: ReadonlyMap<string, DetailField> = new Map();
   let loadedKey = '';
   let copyStatus = '';
+  let copyingTarget: DetailTarget | null = null;
   let closeButton: HTMLButtonElement | null = null;
   let dialogEl: HTMLDivElement | null = null;
   let scrollEl: HTMLDivElement | null = null;
@@ -217,6 +219,7 @@
   };
 
   const copyField = async (column: string) => {
+    if (copyingTarget && copyingTarget === get(expandedCell)) return;
     const text = detailCopyValue(loadedValue(column));
     if (text === null) return;
     const key = sourceKey;
@@ -230,6 +233,38 @@
       if (key !== sourceKey || !$expandedCell) return;
       copyStatus = errorMessage(error, 'Failed to copy field value.');
       dispatch('notify', { message: copyStatus, tone: 'error' });
+    }
+  };
+
+  const copyAllFields = async () => {
+    const api = get(backend);
+    const target = get(expandedCell);
+    const project = get(projectDetail);
+    if (!alive || !api || !target || copyingTarget === target || target.projectId !== project?.project.meta.id) return;
+    const labels = get(columnLabels);
+    const isCurrent = () => alive && get(expandedCell) === target && get(projectDetail)?.project.meta.id === target.projectId;
+    copyingTarget = target;
+    copyStatus = 'Preparing row…';
+    try {
+      const cells = await reads.run('copy-row', api, requestId => api.getRowCells({
+        projectId: target.projectId, rowIndex: target.rowIndex, requestId,
+      }));
+      if (!isCurrent()) return;
+      const text = detailCopyRow(project.columns, labels, cells);
+      if (text === null) {
+        copyStatus = 'This row has no field values to copy.';
+        return;
+      }
+      await writeClipboard(text);
+      if (!isCurrent()) return;
+      copyStatus = 'Copied all fields.';
+      dispatch('notify', { message: copyStatus, tone: 'success' });
+    } catch (error) {
+      if (!isCurrent()) return;
+      copyStatus = errorMessage(error, 'Failed to copy row fields.');
+      dispatch('notify', { message: copyStatus, tone: 'error' });
+    } finally {
+      if (copyingTarget === target) copyingTarget = null;
     }
   };
   const filterField = (column: string) => {
@@ -272,6 +307,11 @@
             on:click={() => navigation.move(1)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg>
           </button>
+          <button type="button" class="ghost dialog-close" aria-label="Copy all fields" title="Copy all fields"
+            aria-busy={copyingTarget === $expandedCell} aria-disabled={copyingTarget === $expandedCell}
+            disabled={!$backend || detailColumns.length === 0} on:click={copyAllFields}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
+          </button>
         <button type="button" class="ghost dialog-close" bind:this={closeButton}
           aria-label="Close" title="Close row details" on:click={closeCell}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
@@ -312,7 +352,7 @@
               </dd>
               <dd class="row-field-actions">
                 <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
-                  disabled={detailCopyValue(value) === null} on:click={() => copyField(column)}>
+                  disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
                 </button>
                 <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}

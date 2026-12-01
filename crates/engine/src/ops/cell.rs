@@ -1,15 +1,19 @@
-//! On-demand full-cell fetch.
+//! On-demand full-cell and row fetches.
 //!
 //! List pages carry truncated previews. The detail dialog and Copy call this
-//! operation with the project id, original row id, and column id to obtain the
-//! untruncated value without reading the whole frame.
+//! operation with a project id and original row id to obtain untruncated
+//! values without reading the whole frame.
 
+use std::collections::HashMap;
+
+use polars::prelude::{AnyValue, DataFrame};
 use serde::Deserialize;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::jobs::JobContext;
-use crate::models::Cell;
+use crate::models::{Cell, ColumnMeta, ProjectMeta};
 use crate::project_io::{is_internal_column, read_page_rows_dataframe_with_job, INTERNAL_ORIGINAL};
 use crate::store::ProjectsStore;
 use crate::value_utils::{build_full_cell, original_record_at};
@@ -25,9 +29,18 @@ pub struct GetCellPayload {
     pub column_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetRowCellsPayload {
+    pub project_id: Uuid,
+    /// Original row id, not a position in the current query result.
+    pub row_index: usize,
+}
+
 /// Full cell value. The shape matches the list `Cell` DTO so the frontend can
 /// reuse its display/copy rules; `text` is never truncated here.
 pub type GetCellResponse = Cell;
+pub type GetRowCellsResponse = HashMap<String, Cell>;
 
 /// Reads one cell with its full text.
 ///
@@ -46,51 +59,109 @@ pub fn get_cell_with_job(
     job: &JobContext,
 ) -> Result<GetCellResponse, AppError> {
     job.check_cancelled()?;
-    let meta = store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let meta = project_meta(store, payload.project_id)?;
     if is_internal_column(&payload.column_id) {
         return Err(AppError::Message("Column not found.".into()));
     }
-    let project_dir = store.project_dir(&meta.id);
-    let parquet_path = project_dir.join("data.parquet");
-    if !parquet_path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-    if payload.row_index >= meta.total_records {
-        return Err(AppError::Message("Row not found.".into()));
-    }
-
     let column = meta
         .columns
         .iter()
         .find(|column| column.id == payload.column_id)
         .ok_or_else(|| AppError::Message("Column not found.".into()))?;
+    let row = read_cell_row(
+        store,
+        &meta,
+        payload.row_index,
+        vec![column.id.clone()],
+        job,
+    )?;
+    let original = cell_row_original(&row);
+    let cell = full_cell(&row, original.as_ref(), column);
+    job.check_cancelled()?;
+    Ok(cell)
+}
 
-    let mut projection = vec![payload.column_id.clone()];
+pub fn get_row_cells(
+    store: &ProjectsStore,
+    payload: GetRowCellsPayload,
+) -> Result<GetRowCellsResponse, AppError> {
+    get_row_cells_with_job(store, payload, &JobContext::none())
+}
+
+/// Reads all data cells in one projection and interprets the original record once.
+pub fn get_row_cells_with_job(
+    store: &ProjectsStore,
+    payload: GetRowCellsPayload,
+    job: &JobContext,
+) -> Result<GetRowCellsResponse, AppError> {
+    job.check_cancelled()?;
+    let meta = project_meta(store, payload.project_id)?;
+    let columns: Vec<_> = meta
+        .columns
+        .iter()
+        .filter(|column| !is_internal_column(&column.id))
+        .collect();
+    let projection = columns.iter().map(|column| column.id.clone()).collect();
+    let row = read_cell_row(store, &meta, payload.row_index, projection, job)?;
+    let original = cell_row_original(&row);
+    let mut cells = HashMap::with_capacity(columns.len());
+    for column in columns {
+        job.check_cancelled()?;
+        cells.insert(
+            column.id.clone(),
+            full_cell(&row, original.as_ref(), column),
+        );
+    }
+    job.check_cancelled()?;
+    Ok(cells)
+}
+
+fn project_meta(store: &ProjectsStore, project_id: Uuid) -> Result<ProjectMeta, AppError> {
+    store
+        .try_find(&project_id)
+        .map_err(AppError::from)?
+        .ok_or_else(|| AppError::Message("Project not found.".into()))
+}
+
+fn read_cell_row(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    row_index: usize,
+    mut projection: Vec<String>,
+    job: &JobContext,
+) -> Result<DataFrame, AppError> {
+    let parquet_path = store.project_dir(&meta.id).join("data.parquet");
+    if !parquet_path.exists() {
+        return Err(AppError::Message("Project data file missing.".into()));
+    }
+    if row_index >= meta.total_records {
+        return Err(AppError::Message("Row not found.".into()));
+    }
     if meta.source_format.as_deref() != Some("csv") {
         projection.push(INTERNAL_ORIGINAL.to_string());
     }
-    let df =
-        read_page_rows_dataframe_with_job(&parquet_path, &projection, &[payload.row_index], job)
-            .map_err(AppError::from)?;
-    if df.height() != 1 {
+    let row = read_page_rows_dataframe_with_job(&parquet_path, &projection, &[row_index], job)
+        .map_err(AppError::from)?;
+    if row.height() != 1 {
         return Err(AppError::Message("Row not found.".into()));
     }
+    Ok(row)
+}
 
-    let value = df
-        .column(&payload.column_id)
-        .ok()
-        .and_then(|series| series.get(0).ok())
-        .unwrap_or(polars::prelude::AnyValue::Null);
-    let original = original_record_at(
-        df.column(INTERNAL_ORIGINAL)
+fn cell_row_original(row: &DataFrame) -> Option<Value> {
+    original_record_at(
+        row.column(INTERNAL_ORIGINAL)
             .ok()
             .map(|column| column.as_materialized_series()),
         0,
-    );
-    let cell = build_full_cell(&value, original.as_ref(), &column.source);
-    job.check_cancelled()?;
-    Ok(cell)
+    )
+}
+
+fn full_cell(row: &DataFrame, original: Option<&Value>, column: &ColumnMeta) -> Cell {
+    let value = row
+        .column(&column.id)
+        .ok()
+        .and_then(|series| series.get(0).ok())
+        .unwrap_or(AnyValue::Null);
+    build_full_cell(&value, original, &column.source)
 }

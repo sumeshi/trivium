@@ -64,6 +64,7 @@ fn main() {
             query_project_rows,
             locate_project_row,
             get_cell,
+            get_row_cells,
             cancel_job,
             cancel_request_jobs,
             active_jobs,

@@ -10,13 +10,13 @@ use std::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 use trivium_engine::ops;
-use trivium_engine::ops::cell::{get_cell, GetCellPayload};
+use trivium_engine::ops::cell::{get_cell, get_row_cells, GetCellPayload, GetRowCellsPayload};
 use trivium_engine::ops::flags::{set_hidden_columns, HiddenColumnsPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{
-    last_page_projection, project_full_reads, project_page_reads, project_read_stats,
-    reset_project_read_counters,
+    is_internal_column, last_page_projection, project_full_reads, project_page_reads,
+    project_read_stats, reset_project_read_counters, INTERNAL_ORIGINAL,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -202,6 +202,69 @@ fn get_cell_keeps_null_missing_and_empty_kinds() {
 }
 
 #[test]
+fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
+    let _guard = test_guard();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("row-copy.jsonl");
+    let multiline = format!("first\r\n{}\nlast\t", "値".repeat(400));
+    let first = serde_json::json!({"note": multiline, "empty": "", "nullv": null});
+    fs::write(&source, format!("{first}\n{{\"missing\":true}}\n")).unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let id = create(&store, &source);
+    let ids = common::column_ids(&store, id);
+    let note = common::id(&ids, "/note");
+    set_hidden_columns(
+        &store,
+        HiddenColumnsPayload {
+            project_id: id,
+            hidden_columns: vec![note.clone()],
+        },
+    )
+    .unwrap();
+
+    reset_project_read_counters();
+    let cells = get_row_cells(
+        &store,
+        GetRowCellsPayload {
+            project_id: id,
+            row_index: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(cells.len(), ids.len());
+    assert!(cells.keys().all(|id| !is_internal_column(id)));
+    assert_eq!(cells[&note].text.as_deref(), Some(multiline.as_str()));
+    assert_eq!(cells[&common::id(&ids, "/empty")].text.as_deref(), Some(""));
+    assert_eq!(cells[&common::id(&ids, "/nullv")].kind, "null");
+    assert_eq!(cells[&common::id(&ids, "/missing")].kind, "missing");
+    assert_eq!(project_page_reads(), 1);
+    assert_eq!(project_full_reads(), 0);
+    assert_eq!(project_read_stats().decoded_rows, 1);
+    let projection = last_page_projection();
+    assert_eq!(projection.len(), cells.len() + 1);
+    assert!(projection
+        .iter()
+        .all(|id| id == INTERNAL_ORIGINAL || cells.contains_key(id)));
+    assert!(get_row_cells(
+        &store,
+        GetRowCellsPayload {
+            project_id: id,
+            row_index: 2
+        }
+    )
+    .is_err());
+    assert_eq!(project_page_reads(), 1);
+
+    for (column, cell) in cells {
+        assert!(!cell.truncated);
+        assert_eq!(
+            cell,
+            get_cell(&store, cell_payload(id, 0, &column)).unwrap()
+        );
+    }
+}
+
+#[test]
 fn get_cell_rejects_internal_unknown_and_out_of_range_rows() {
     let _guard = test_guard();
     let root = temp_root("errors");
@@ -224,7 +287,11 @@ fn get_cell_rejects_internal_unknown_and_out_of_range_rows() {
         "unknown column must be rejected"
     );
 
-    let total_rows = store.try_find(&id).unwrap().expect("project meta").total_records;
+    let total_rows = store
+        .try_find(&id)
+        .unwrap()
+        .expect("project meta")
+        .total_records;
     assert!(
         get_cell(&store, cell_payload(id, total_rows, &payload_id)).is_err(),
         "out-of-range row must be rejected"
