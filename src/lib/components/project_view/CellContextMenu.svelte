@@ -28,7 +28,6 @@
   }>();
 
   let menuEl: HTMLDivElement | null = null;
-  let firstButton: HTMLButtonElement | null = null;
   let left = x;
   let top = y;
   let busy = false;
@@ -57,8 +56,9 @@
 
   onMount(async () => {
     await tick();
+    if (!alive || closed) return;
     placeMenu();
-    firstButton?.focus();
+    menuEl?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   });
 
   const handleWindowMouseDown = (event: MouseEvent) => {
@@ -209,7 +209,6 @@
   <button
     type="button"
     role="menuitem"
-    bind:this={firstButton}
     disabled={busy || !filterable}
     title={filterable ? '' : 'Null and missing cells have no filter value.'}
     on:click={() => applyFilter('eq')}

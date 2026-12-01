@@ -135,7 +135,21 @@ def _missing_cell_actions(web, project_id: str, column_id: str, total: int) -> N
     actions = web.script("return [...document.querySelectorAll('.cell-context-menu [role=menuitem]')].map(e=>({label:e.textContent.trim(),disabled:e.disabled}));")
     assert actions and [action["label"] for action in actions if not action["disabled"]] == ["Copy value"], actions
     assert web.query() == before, "Inspecting NULL must not add a filter or replace the search"
+    wait_for(lambda: web.script("return document.activeElement?.closest('.cell-context-menu')&&document.activeElement.textContent.trim();"),
+             lambda text: text == "Copy value", "the NULL menu focuses its first enabled action")
+    _copy_audit(web)
+    try:
+        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "null-cell-copy", "actions": [
+            {"type": "keyDown", "value": "\ue007"}, {"type": "keyUp", "value": "\ue007"}]}]})
+        _copy_notice(web, "Copied cell value.")
+        copied = web.script("return window.__detailCopyAudit.values;")
+        assert copied and all(value == "null" for value in copied), "Enter copies the exact explicit null spelling"
+        assert not web.script("return !!document.querySelector('.cell-context-menu');"), "Keyboard copy closes its menu"
+        assert web.query() == before, "Keyboard copy must not change the investigation query"
+    finally:
+        web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
 
+    context(2)
     web.click(web.node(f'.data-row[data-row-index="1"] button[data-column-id="{column_id}"]'))
     _detail_position(web, 2, total, 2)
     assert not web.script("return !!document.querySelector('.cell-context-menu');"), "A normal cell click dismisses the preceding NULL menu"
@@ -262,6 +276,7 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         "cell_search_preserves_scope_and_rules": True, "result_position_between_detail_arrows": True,
         "missing_cell_context_menu_suppressed": True, "missing_cell_left_click_detail": True,
         "null_cell_keeps_copy_without_search_or_filters": True,
+        "null_cell_focus_and_enter_copy": True,
         "right_click_preserves_horizontal_position": True, "empty_string_filter": True, "nullable_filter_disabled": True,
         "surrounding_rows_requests": 0, "owned_full_cell_reads": len(full_reads)}
 
