@@ -88,9 +88,10 @@ def _editor_layout(web) -> dict:
     _settle(web)
     return web.script("""
       const editor=document.querySelector('.ioc-editor'),list=document.querySelector('.ioc-table'),
+        status=editor.querySelector('.ioc-editor-status').getBoundingClientRect(),
         field=editor.querySelector('.ioc-cell-value,.ioc-query input'),e=editor.getBoundingClientRect(),f=field.getBoundingClientRect();
       return {top:e.top,height:e.height,left:f.left,width:f.width,listTop:list.getBoundingClientRect().top,
-        overflow:editor.scrollWidth>editor.clientWidth};
+        statusHeight:status.height,overflow:editor.scrollWidth>editor.clientWidth};
     """)
 
 
@@ -375,7 +376,8 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert all(abs(query_layout[key] - cell_layout[key]) <= 1 for key in ["top", "height", "left", "width", "listTop"]), (cell_layout, query_layout)
         _select_rule(web, 0)
         assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == raw
-        assert _editor_layout(web) == cell_layout, "Switching back to source text keeps the editor and list geometry"
+        saved_layout = _editor_layout(web)
+        assert saved_layout == cell_layout, ("Switching back to source text keeps the editor and list geometry", cell_layout, saved_layout)
         web.named("Discard", ".ioc-panel")
         web.screenshot(evidence / "ioc-cell-inline-panel.png")
         exported = root / "exact-cell-iocs.csv"
