@@ -4,10 +4,11 @@ from __future__ import annotations
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import subprocess
 import time
 
 from row_navigation import wait_for
-from runtime import PickerStep
+from runtime import PickerStep, PickerTimeout
 
 
 OPEN_TITLE = "Trivium native permission open"
@@ -286,6 +287,20 @@ class _OwnedDialog:
         return False
 
 
+def _set_windows_save_filename(dialog: int, pid: int, path: Path) -> None:
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = [str(shell), "-NoProfile", "-NonInteractive", "-File",
+               str(Path(__file__).with_name("set_save_filename.ps1")), str(dialog), str(pid), str(path)]
+    try:
+        completed = subprocess.run(command, capture_output=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        raise PickerTimeout(PickerStep.FILENAME, {}) from None
+    if completed.returncode == 4:
+        count = completed.stdout.strip()
+        raise PickerTimeout(PickerStep.FILENAME, {"filenameFields": int(count) if count.isdigit() else None})
+    assert completed.returncode == 0, "The owned Save dialog must accept and report the exact fixture filename"
+
+
 def _accept_windows_file(application, title: str, path: Path, save: bool, result) -> None:
     from ctypes import byref, create_unicode_buffer, cast, c_void_p, c_ssize_t
     from ctypes.wintypes import BOOL, DWORD, HWND, INT, LPARAM, UINT, WPARAM
@@ -348,12 +363,15 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
             return True
         user.EnumChildWindows(dialog, visit, 0)
         return {"filenameFields": len(edits), "edit": edits[0] if len(edits) == 1 else None}
-    edit = wait_for(filename_edit, lambda found: found["edit"], PickerStep.FILENAME, 15)["edit"]
-    text = create_unicode_buffer(str(path))
-    assert user.SendMessageW(edit, 0x000C, 0, cast(text, c_void_p).value), "Set the fixture's full filename"
-    entered = create_unicode_buffer(len(text))
-    user.SendMessageW(edit, 0x000D, len(entered), cast(entered, c_void_p).value)  # WM_GETTEXT across processes.
-    assert entered.value == str(path), "The owned filename field must contain the exact fixture path"
+    if save:
+        _set_windows_save_filename(dialog, pid, path)
+    else:
+        edit = wait_for(filename_edit, lambda found: found["edit"], PickerStep.FILENAME, 15)["edit"]
+        text = create_unicode_buffer(str(path))
+        assert user.SendMessageW(edit, 0x000C, 0, cast(text, c_void_p).value), "Set the fixture's full filename"
+        entered = create_unicode_buffer(len(text))
+        user.SendMessageW(edit, 0x000D, len(entered), cast(entered, c_void_p).value)
+        assert entered.value == str(path), "The owned filename field must contain the exact fixture path"
     assert user.PostMessageW(user.GetDlgItem(dialog, 1), 0x00F5, 0, 0), "Submit this owned file chooser"
     if save and path.exists():
         def confirm():

@@ -5,6 +5,7 @@ import io
 from contextlib import redirect_stdout
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 from threading import Thread, Timer
 from urllib.error import URLError
@@ -12,7 +13,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from row_navigation import WebView
-from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace
+from native_file_picker import _set_windows_save_filename
+from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerTimeout
 
 
 class Process:
@@ -102,6 +104,21 @@ class WorkspaceCleanupTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_native_save_uses_literal_fixture_path_and_fails_closed_on_ambiguous_fields(self):
+        fixture = Path("private fixture [01] $events.csv")
+        with patch.dict(os.environ, {"SystemRoot": "Windows"}), \
+                patch("native_file_picker.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout=b"")
+            _set_windows_save_filename(123, 456, fixture)
+            arguments = run.call_args.args[0]
+            self.assertEqual(Path(arguments[4]).name, "set_save_filename.ps1")
+            self.assertEqual(arguments[-3:], ["123", "456", str(fixture)])
+            run.return_value = subprocess.CompletedProcess([], 4, stdout=b"2", stderr=b"private fixture")
+            with self.assertRaises(PickerTimeout) as result:
+                _set_windows_save_filename(123, 456, fixture)
+            self.assertIn("filenameFields=2", str(result.exception))
+            self.assertNotIn("private", str(result.exception))
+
     @staticmethod
     def window(**changes):
         return {"handle": 0x123456789, "pid": 42, "visible": True, "is_root": True,
