@@ -301,7 +301,10 @@ test("a full theme catalog rejects a new ID without changing the palette but per
     const replacement = { ...custom("catalog-slot-0"), name: "Replacement", colors: { accent: "#665544" } };
     f.files.set("/source/replacement.json", JSON.stringify(replacement));
     const writesBefore = f.writes.length;
-    assert.equal(await importThemeFile("/source/replacement.json", () => false), null);
+    assert.equal(await importThemeFile("/source/replacement.json", name => {
+      assert.equal(name, "Custom test", "identify the existing palette even if the incoming name differs");
+      return false;
+    }), null);
     assert.equal(f.writes.length, writesBefore, "cancelling replacement must not write the managed file");
     assert.equal(await importThemeFile("/source/replacement.json", () => true), "user:catalog-slot-0");
     assert.equal(getUserTheme("user:catalog-slot-0")?.colors.accent, "#665544");
@@ -317,7 +320,8 @@ test("an on-disk duplicate waits for the native replacement decision before writ
     f.files.set("/source/replacement.json", JSON.stringify({ ...existing, name: "Updated" }));
     const gate = deferred();
     let asked = false;
-    const importing = importThemeFile("/source/replacement.json", async () => {
+    const importing = importThemeFile("/source/replacement.json", async name => {
+      assert.equal(name, "pending-confirmation.json", "identify the existing managed file before the catalog loads");
       asked = true;
       await gate.promise;
       return false;

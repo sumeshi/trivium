@@ -2,7 +2,7 @@
   import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspaceContext';
   import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patternCatalog';
   import { formatFileName, parseFormatDefinition } from '../../formats';
@@ -16,6 +16,7 @@
   const dispatch = createEventDispatcher<{ choose: FormatDefinition }>();
   let find = '', name = '', pattern = '', valueGroup = '', json = '', error = '';
   let editing: 'new' | 'json' | null = null;
+  let original: FormatDefinition | null = null;
   let busy = false, loading = true, destroyed = false;
   $: visible = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
   onDestroy(() => { destroyed = true; });
@@ -30,9 +31,10 @@
     finally { if (!destroyed) loading = false; }
   }
   function newPattern() {
-    name = pattern = valueGroup = error = ''; editing = 'new';
+    original = null; name = pattern = valueGroup = error = ''; editing = 'new';
   }
   function edit(entry: FormatCatalogEntry) {
+    original = entry.builtin ? null : entry.definition;
     const definition = structuredClone(entry.definition);
     if (entry.builtin) { definition.id = `user-${crypto.randomUUID()}`; definition.name += ' copy'; }
     json = JSON.stringify(definition, null, 2); error = ''; editing = 'json';
@@ -46,8 +48,9 @@
         schemaVersion: 1, id: `user-${crypto.randomUUID()}`, name: name.trim(), pattern,
         ...(valueGroup.trim() ? { valueGroup: valueGroup.trim() } : {}),
       };
-      await saveCustomFormat(service, definition);
-      if (!destroyed) editing = null;
+      const saved = await saveCustomFormat(service, definition, original, async name =>
+        !destroyed && await confirm(`Replace the existing pattern “${name}”?`) && !destroyed);
+      if (saved && !destroyed) editing = null;
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not save pattern.'); }
     finally { if (!destroyed) busy = false; }
   }
@@ -76,7 +79,7 @@
           definition.name += ' copy';
         }
         // Inspect imported IDs and examples before saving.
-        json = JSON.stringify(definition, null, 2); editing = 'json';
+        original = null; json = JSON.stringify(definition, null, 2); editing = 'json';
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not read pattern file.'); }
     finally { if (!destroyed) busy = false; }

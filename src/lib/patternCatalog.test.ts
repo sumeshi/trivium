@@ -40,7 +40,7 @@ test("catalog mutations serialize without changing frozen definitions already ap
   }, deleteFormat: async id => { order.push(`delete:${id}`); } });
   await ensureFormatsLoaded(service);
   const frozen = structuredClone(get(formats)[0].definition);
-  const saving = saveCustomFormat(service, { ...definition, name: "first" });
+  const saving = saveCustomFormat(service, { ...definition, name: "first" }, definition);
   const deleting = deleteCustomFormat(service, definition.id);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(order, ["save:first"]);
@@ -61,13 +61,46 @@ test("a failed reload reports its reason and retains the last valid definitions"
   assert.equal(get(formatCatalogError), "Invalid pattern regex");
 });
 
+test("imported or retargeted pattern IDs cannot silently replace another definition", async () => {
+  const saved: string[] = [];
+  const service = backend({ saveFormat: async format => {
+    saved.push(format.name);
+    return { definition: format, builtin: false };
+  } });
+  const incoming = { ...definition, name: "Alternative" };
+  const decision = deferred<boolean>();
+  const asked = deferred<string>();
+  const imported = saveCustomFormat(service, incoming, null, name => {
+    asked.resolve(name);
+    return decision.promise;
+  });
+  assert.equal(await asked.promise, "IPv4");
+  assert.deepEqual(saved, []);
+  decision.resolve(false);
+  assert.equal(await imported, null);
+  assert.deepEqual(get(formats), [entry]);
+  const unrelated = { ...definition, id: "other" };
+  assert.equal(await saveCustomFormat(service, incoming, unrelated), null);
+  assert.equal((await saveCustomFormat(service, incoming, null, async () => true))?.definition.name, "Alternative");
+  assert.deepEqual(saved, ["Alternative"]);
+});
+
+test("a second editor checks the committed version before replacing a pattern", async () => {
+  const service = backend();
+  const first = saveCustomFormat(service, { ...definition, name: "First edit" }, definition);
+  const second = saveCustomFormat(service, { ...definition, name: "Stale edit" }, definition);
+  await first;
+  assert.equal(await second, null);
+  assert.equal(get(formats)[0].definition.name, "First edit");
+});
+
 test("a reload started during a save cannot replace its committed catalog entry", async () => {
   const saved = deferred<FormatCatalogEntry>(), reloaded = deferred<FormatCatalogEntry[]>();
   let loads = 0;
   const service = backend({ listFormats: () => ++loads === 1 ? Promise.resolve([entry]) : reloaded.promise,
     saveFormat: () => saved.promise });
   await ensureFormatsLoaded(service);
-  const saving = saveCustomFormat(service, { ...definition, name: "committed" });
+  const saving = saveCustomFormat(service, { ...definition, name: "committed" }, definition);
   await new Promise(resolve => setImmediate(resolve));
   const reload = ensureFormatsLoaded(service, true);
   saved.resolve({ ...entry, definition: { ...definition, name: "committed" } });

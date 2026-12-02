@@ -1,6 +1,7 @@
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import type { Backend } from "./backend";
 import type { FormatCatalogEntry, FormatDefinition } from "./formats";
+import { formatDefinitionKey } from "./formats.ts";
 import { acceptSave } from "./saveDrain.ts";
 import { errorMessage } from "./errors.ts";
 
@@ -49,10 +50,20 @@ function enqueue<T>(work: () => Promise<T>): Promise<T> {
   });
 }
 
-export function saveCustomFormat(backend: FormatCatalogBackend, definition: FormatDefinition): Promise<FormatCatalogEntry> {
+export function saveCustomFormat(
+  backend: FormatCatalogBackend, definition: FormatDefinition, original: FormatDefinition | null,
+  confirmReplace: (name: string) => Promise<boolean> = async () => false,
+): Promise<FormatCatalogEntry | null> {
   const snapshot = structuredClone(definition);
+  const originalKey = original && formatDefinitionKey(original);
   return enqueue(async () => {
     await ensureFormatsLoaded(backend);
+    const existing = get(formats).find(entry => entry.definition.id === snapshot.id);
+    if (existing && !existing.builtin) {
+      const existingKey = formatDefinitionKey(existing.definition);
+      if (existingKey === formatDefinitionKey(snapshot)) return existing;
+      if (existingKey !== originalKey && !await confirmReplace(existing.definition.name)) return null;
+    }
     const entry = await backend.saveFormat(snapshot);
     if (activeBackend === backend) {
       // A reload may have read the directory before this write committed.

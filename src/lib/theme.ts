@@ -122,7 +122,8 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
     const filename = `${definition.id}.json`;
     const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json"));
     const exists = files.some(entry => entry.name === filename);
-    if (confirmReplace && (exists || parseTheme(value)) && !await confirmReplace(definition.name)) return;
+    const current = getUserTheme(value);
+    if (confirmReplace && (exists || current) && !await confirmReplace(current?.name ?? filename)) return;
     if (!exists && files.length >= MAX_USER_THEMES) {
       throw new Error(`The theme folder already contains ${MAX_USER_THEMES} theme files. Replace an existing theme to import another.`);
     }
