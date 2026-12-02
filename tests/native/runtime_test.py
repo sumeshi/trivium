@@ -122,10 +122,10 @@ class RuntimeTests(unittest.TestCase):
             self.assertIn("filenameFields=2", str(result.exception))
             self.assertIn("foreground=1", str(result.exception))
             self.assertNotIn("private", str(result.exception))
-            run.return_value = subprocess.CompletedProcess([], 4, stdout=b'{"yesButtons":2,"value":"private"}')
+            run.return_value = subprocess.CompletedProcess([], 4, stdout=b'{"modalHandle":1,"mnemonic":1,"value":"private"}')
             with self.assertRaises(PickerTimeout) as result:
                 _windows_save_action(123, 456, fixture, PickerStep.REPLACE)
-            self.assertIn("confirm replacement (yesButtons=2)", str(result.exception))
+            self.assertIn("confirm replacement (modalHandle=1, mnemonic=1)", str(result.exception))
             self.assertNotIn("private", str(result.exception))
 
     @staticmethod

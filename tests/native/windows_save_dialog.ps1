@@ -18,6 +18,8 @@ public static class PickerWindow {
     [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint relation);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint relation);
@@ -33,58 +35,55 @@ if ($Action -eq 'Replace') {
     $deadline = [DateTime]::UtcNow.AddSeconds(12)
     $title = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty, 'Confirm Save As')
-    $buttons = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-    $text = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
-    $basename = [IO.Path]::GetFileName($FixturePath)
     $appRoot = [PickerWindow]::GetAncestor($dialog, 3) # GA_ROOTOWNER
+    $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+    $target = [IntPtr]::Zero
+    $mnemonicSent = $false
     do {
         Start-Sleep -Milliseconds 100
-        # The Shell can finish without an additional prompt. The caller still verifies its result.
         if (![PickerWindow]::IsWindow($dialog)) { exit 0 }
-        $state = @{ sameOwner = 0; ownedDialogs = 0; titleMatches = 0; expectedFile = 0; yesButtons = 0; noButtons = 0 }
+        if ($target -ne [IntPtr]::Zero -and ![PickerWindow]::IsWindowVisible($target)) { exit 0 }
+        $state = @{ titleMatches = 0; ownedDialogs = 0; modalHandle = 0; dialogEnabled = 0;
+                    taskButton = [int]($target -ne [IntPtr]::Zero); mnemonic = [int]$mnemonicSent }
+        # An owned popup can appear as a desktop child or in the Save dialog's UIA tree.
+        $candidates = @(foreach ($item in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children, $title)) { $item }
+                        foreach ($item in $root.FindAll($descendants, $title)) { $item })
         $active = [PickerWindow]::GetForegroundWindow()
         if ($active -eq $dialog -or [PickerWindow]::GetAncestor($active, 3) -ne $appRoot) {
             $active = [PickerWindow]::GetLastActivePopup($appRoot)
         }
-        if ($active -eq [IntPtr]::Zero -or [PickerWindow]::GetAncestor($active, 3) -ne $appRoot) { continue }
-        $candidate = [System.Windows.Automation.AutomationElement]::FromHandle($active)
-        if ($candidate.Current.ProcessId -ne $ApplicationId) { continue }
-        $state.sameOwner = 1
-        $owned = ($active -eq $dialog -or [PickerWindow]::IsChild($dialog, $active))
-        for ($owner = [PickerWindow]::GetWindow($active, 4); $owner -ne [IntPtr]::Zero; $owner = [PickerWindow]::GetWindow($owner, 4)) {
-            if ($owner -eq $dialog) { $owned = $true; break }
+        if ($active -ne [IntPtr]::Zero -and $active -ne $dialog -and $active -ne $appRoot) {
+            $candidates += [System.Windows.Automation.AutomationElement]::FromHandle($active)
         }
-        $state.ownedDialogs = [int]$owned
-        if ($candidate.Current.Name -eq 'Confirm Save As') {
+        foreach ($candidate in $candidates) {
+            if ($candidate.Current.ProcessId -ne $ApplicationId -or $candidate.Current.Name -ne 'Confirm Save As') { continue }
             $state.titleMatches = 1
-        } else {
-            $nested = $candidate.FindFirst($descendants, $title)
-            if ($null -ne $nested) {
-                $state.titleMatches = 1
-                if ($nested.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window) { $candidate = $nested }
+            $modal = [IntPtr]$candidate.Current.NativeWindowHandle
+            if ($modal -eq [IntPtr]::Zero -or $modal -eq $dialog -or $modal -eq $appRoot) { continue }
+            $top = [PickerWindow]::GetAncestor($modal, 2) # A title bar can expose its own HWND.
+            if ($top -ne $dialog -and $top -ne $appRoot) { $modal = $top }
+            if (![PickerWindow]::IsWindowVisible($modal)) { continue }
+            $actual = [System.Windows.Automation.AutomationElement]::FromHandle($modal)
+            if ($actual.Current.ProcessId -ne $ApplicationId -or $actual.Current.Name -ne 'Confirm Save As') { continue }
+            $state.modalHandle = 1
+            $owned = [PickerWindow]::IsChild($dialog, $modal)
+            for ($owner = [PickerWindow]::GetWindow($modal, 4); $owner -ne [IntPtr]::Zero; $owner = [PickerWindow]::GetWindow($owner, 4)) {
+                if ($owner -eq $dialog) { $owned = $true; break }
             }
-        }
-        # A sibling modal additionally needs the known title and disabled Save.
-        # A differently titled, directly owned task dialog needs the exact replacement text.
-        if (!$owned -and (!$state.titleMatches -or [PickerWindow]::IsWindowEnabled($dialog))) { continue }
-        if (!$owned -or !$state.titleMatches) {
-            $message = @($candidate.FindAll($descendants, $text) | ForEach-Object { $_.Current.Name }) -join ' '
-            if ($message.IndexOf($basename, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or $message -notmatch '\breplace\b') { continue }
-            $state.expectedFile = 1
-        }
-        $yes = @()
-        foreach ($button in $candidate.FindAll($descendants, $buttons)) {
-            if (!$button.Current.IsEnabled -or $button.Current.IsOffscreen) { continue }
-            $label = $button.Current.Name.Replace('&','').Trim()
-            if ($label -in 'Yes','Replace') { $yes += $button }
-            if ($label -in 'No','Cancel') { $state.noButtons++ }
-        }
-        $state.yesButtons = $yes.Count
-        if ($yes.Count -eq 1 -and $state.noButtons -gt 0) {
-            $yes[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            exit 0
+            if (!$owned) { continue }
+            $state.ownedDialogs = 1
+            if (![PickerWindow]::IsWindowEnabled($modal)) { continue }
+            $state.dialogEnabled = 1
+            if ($target -eq [IntPtr]::Zero) {
+                # TDM_CLICK_BUTTON, IDYES. Only the verified confirmation HWND receives it.
+                if ([PickerWindow]::PostMessageW($modal, 0x466, [IntPtr]6, [IntPtr]::Zero)) {
+                    $target = $modal
+                    $sentAt = [DateTime]::UtcNow
+                }
+            } elseif ($modal -eq $target -and !$mnemonicSent -and ([DateTime]::UtcNow - $sentAt).TotalMilliseconds -gt 500) {
+                # Standard dialogs handle their English Yes mnemonic through WM_SYSCHAR.
+                $mnemonicSent = [PickerWindow]::PostMessageW($modal, 0x106, [IntPtr]121, [IntPtr]0x20150001)
+            }
         }
     } while ([DateTime]::UtcNow -lt $deadline)
     Write-Output ($state | ConvertTo-Json -Compress)
