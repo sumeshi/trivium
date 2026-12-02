@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -289,15 +290,15 @@ class _OwnedDialog:
 
 def _set_windows_save_filename(dialog: int, pid: int, path: Path) -> None:
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    command = [str(shell), "-NoProfile", "-NonInteractive", "-File",
+    command = [str(shell), "-NoProfile", "-NonInteractive", "-STA", "-File",
                str(Path(__file__).with_name("set_save_filename.ps1")), str(dialog), str(pid), str(path)]
     try:
-        completed = subprocess.run(command, capture_output=True, timeout=20)
+        completed = subprocess.run(command, capture_output=True, timeout=20,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         raise PickerTimeout(PickerStep.FILENAME, {}) from None
     if completed.returncode == 4:
-        count = completed.stdout.strip()
-        raise PickerTimeout(PickerStep.FILENAME, {"filenameFields": int(count) if count.isdigit() else None})
+        raise PickerTimeout(PickerStep.FILENAME, json.loads(completed.stdout))
     assert completed.returncode == 0, "The owned Save dialog must accept and report the exact fixture filename"
 
 

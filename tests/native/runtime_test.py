@@ -111,12 +111,15 @@ class RuntimeTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, stdout=b"")
             _set_windows_save_filename(123, 456, fixture)
             arguments = run.call_args.args[0]
-            self.assertEqual(Path(arguments[4]).name, "set_save_filename.ps1")
+            self.assertEqual(Path(arguments[arguments.index("-File") + 1]).name, "set_save_filename.ps1")
+            self.assertIn("-STA", arguments)
             self.assertEqual(arguments[-3:], ["123", "456", str(fixture)])
-            run.return_value = subprocess.CompletedProcess([], 4, stdout=b"2", stderr=b"private fixture")
+            run.return_value = subprocess.CompletedProcess([], 4, stdout=b'{"filenameFields":2,"foreground":1,"value":"private"}',
+                                                          stderr=b"private fixture")
             with self.assertRaises(PickerTimeout) as result:
                 _set_windows_save_filename(123, 456, fixture)
             self.assertIn("filenameFields=2", str(result.exception))
+            self.assertIn("foreground=1", str(result.exception))
             self.assertNotIn("private", str(result.exception))
 
     @staticmethod
