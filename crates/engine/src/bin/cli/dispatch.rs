@@ -1,6 +1,6 @@
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
-use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStore};
+use trivium_engine::{error::AppError, ops, store::ProjectsStore};
 
 use super::protocol::Failure;
 
@@ -69,9 +69,7 @@ pub(super) fn dispatch(
         "export_import_report" => {
             operation(store, params, ops::import_report::export_import_report)
         }
-        "load" => operation(store, params, |store, payload| {
-            ops::projects::load_project_with_job(store, payload, &JobContext::none())
-        }),
+        "load" => operation(store, params, ops::projects::load_project),
         "query" => operation(store, params, ops::rows::query_project_rows),
         "locate" => operation(store, params, ops::rows::locate_project_row),
         "cell" => operation(store, params, ops::cell::get_cell),

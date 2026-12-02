@@ -11,7 +11,7 @@ use crate::{
         sorted_runs::ExternalSorter,
     },
     jobs::JobContext,
-    project_io::INTERNAL_ROW_ID,
+    project_io::{ProjectColumns, INTERNAL_ROW_ID},
     store::ProjectsStore,
 };
 use anyhow::Context;
@@ -26,23 +26,11 @@ const REPORT_STATS_BYTES: usize = 64 * 1024 * 1024;
 pub struct BuildReportPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
-    #[serde(default)]
-    pub search: Option<String>,
     /// Columns included in the report, independent of the search scope.
     #[serde(default)]
     pub columns: Option<Vec<String>>,
-    #[serde(default, rename = "searchColumns")]
-    pub search_columns: Option<Vec<String>>,
-    #[serde(default, rename = "flagFilter")]
-    pub flag_filter: Option<String>,
-    #[serde(default, rename = "bookmarkedOnly")]
-    pub bookmarked_only: Option<bool>,
-    #[serde(default, rename = "sortKey")]
-    pub sort_key: Option<String>,
-    #[serde(default, rename = "sortDirection")]
-    pub sort_direction: Option<String>,
-    #[serde(default)]
-    pub condition: Option<crate::condition::Node>,
+    #[serde(flatten)]
+    pub spec: QuerySpec,
     pub destination: String,
     #[serde(default, rename = "allowOverwrite")]
     pub allow_overwrite: bool,
@@ -78,21 +66,14 @@ fn build_with_stats_budget(
     job: &JobContext,
     stats_budget: usize,
 ) -> Result<ReportMeta, AppError> {
-    let spec = QuerySpec {
-        search: payload.search.clone(),
-        search_columns: payload.search_columns.clone(),
-        condition: payload.condition.clone(),
-        flag_filter: payload.flag_filter.clone(),
-        bookmarked_only: payload.bookmarked_only,
-        sort_key: payload.sort_key.clone(),
-        sort_direction: payload.sort_direction.clone(),
-    };
-    let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
+    let spec = &payload.spec;
+    let source = AnalysisSource::open(store, payload.project_id, spec, job)?;
+    let project_columns = ProjectColumns::from_meta(&source.meta);
     let display = match &payload.columns {
         Some(columns) => source.columns(columns, "display columns")?,
         None => source.target.columns.clone(),
     };
-    let mut projection = if display.is_empty() {
+    let projection = if display.is_empty() {
         vec![source
             .target
             .columns
@@ -102,8 +83,6 @@ fn build_with_stats_budget(
     } else {
         display.clone()
     };
-    let mut unique = std::collections::HashSet::new();
-    projection.retain(|column| unique.insert(column.clone()));
     let mut reader = source.selected_reader(&projection)?;
     let selected = SelectedRows::new(source.target.total_rows, &source.target.ids);
     let empty = reader.empty_frame().map_err(AppError::from)?;
@@ -143,7 +122,7 @@ fn build_with_stats_budget(
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
     write_atomically(&destination, job, validate, |workspace, writer| {
         writer
-            .write_all(render::prefix(&source, &spec).as_bytes())
+            .write_all(render::prefix(&source, spec).as_bytes())
             .context("failed to write report header")?;
         let ordered = annotated.windows(2).all(|ids| ids[0] < ids[1]);
         let mut ranks = (!ordered)
@@ -166,7 +145,7 @@ fn build_with_stats_budget(
                 .context("failed to write empty report")?;
         } else {
             writer
-                .write_all(render::rows_header(&display).as_bytes())
+                .write_all(render::rows_header(&display, &project_columns).as_bytes())
                 .context("failed to write report table")?;
         }
         let mut written = 0;
@@ -238,7 +217,7 @@ fn build_with_stats_budget(
             .map(|acc| acc.finish(1, job))
             .collect::<Result<Vec<_>, _>>()?;
         writer
-            .write_all(render::suffix(&stats).as_bytes())
+            .write_all(render::suffix(&stats, &project_columns).as_bytes())
             .context("failed to finish report")?;
         Ok(())
     })?;

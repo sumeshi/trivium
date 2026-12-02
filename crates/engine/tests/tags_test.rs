@@ -289,14 +289,8 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
         BuildReportPayload {
             allow_overwrite: false,
             project_id: id,
-            search: None,
             columns: None,
-            search_columns: None,
-            flag_filter: None,
-            bookmarked_only: None,
-            sort_key: None,
-            sort_direction: None,
-            condition: None,
+            spec: QuerySpec::default(),
             destination: root.join("report.html").to_string_lossy().to_string(),
         },
     )

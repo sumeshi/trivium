@@ -99,14 +99,13 @@ fn report_payload(
     BuildReportPayload {
         allow_overwrite: false,
         project_id: id,
-        search: Some("alice".to_string()),
         columns: None,
-        search_columns: None,
-        flag_filter: None,
-        bookmarked_only: None,
-        sort_key: Some(common::id(ids, "EventID")),
-        sort_direction: Some("desc".to_string()),
-        condition: None,
+        spec: QuerySpec {
+            search: Some("alice".to_string()),
+            sort_key: Some(common::id(ids, "EventID")),
+            sort_direction: Some("desc".to_string()),
+            ..QuerySpec::default()
+        },
         destination: destination.to_string_lossy().to_string(),
     }
 }
@@ -168,9 +167,7 @@ fn report_escapes_memos_and_omits_script_tags() {
     let (root, store, id, ids) = setup();
     let destination = root.join("report.html");
     let mut payload = report_payload(id, &ids, &destination);
-    payload.search = None;
-    payload.sort_key = None;
-    payload.sort_direction = None;
+    payload.spec = QuerySpec::default();
     let meta = build_report(&store, payload).expect("report failed");
     assert_eq!(meta.total_rows, 12);
     assert_eq!(meta.hit_rows, 12);
@@ -196,9 +193,7 @@ fn report_resolves_display_columns_case_insensitively() {
     let (root, store, id, ids) = setup();
     let destination = root.join("columns.html");
     let mut payload = report_payload(id, &ids, &destination);
-    payload.search = None;
-    payload.sort_key = None;
-    payload.sort_direction = None;
+    payload.spec = QuerySpec::default();
     let host_id = common::id(&ids, "host");
     let event_id = common::id(&ids, "EventID");
     payload.columns = Some(vec![host_id.to_uppercase(), event_id.clone()]);
@@ -239,8 +234,8 @@ fn report_preserves_tags_bookmarks_and_the_filters_that_selected_them() {
     }
     let destination = root.join("annotations.html");
     let mut payload = report_payload(id, &ids, &destination);
-    payload.search_columns = Some(vec![user.clone()]);
-    payload.flag_filter = Some("none".into());
+    payload.spec.search_columns = Some(vec![user.clone()]);
+    payload.spec.flag_filter = Some("none".into());
     let result = build_report(&store, payload).unwrap();
     assert_eq!((result.hit_rows, result.flagged_in_matches), (3, 0));
     let html = fs::read_to_string(destination).unwrap();
@@ -251,7 +246,7 @@ fn report_preserves_tags_bookmarks_and_the_filters_that_selected_them() {
 
     let destination = root.join("bookmarks.html");
     let mut payload = report_payload(id, &ids, &destination);
-    payload.bookmarked_only = Some(true);
+    payload.spec.bookmarked_only = Some(true);
     assert_eq!(build_report(&store, payload).unwrap().hit_rows, 1);
     let html = fs::read_to_string(destination).unwrap();
     assert!(html.contains("Bookmarked rows only"));

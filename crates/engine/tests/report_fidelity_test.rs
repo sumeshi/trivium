@@ -6,6 +6,7 @@ use trivium_engine::{
         flags::{update_flag, UpdateFlagPayload},
         projects::{create_project, CreateProjectPayload},
         report::{build_report, BuildReportPayload},
+        rows::QuerySpec,
     },
     store::ProjectsStore,
 };
@@ -14,14 +15,8 @@ use uuid::Uuid;
 fn payload(project_id: Uuid, destination: &Path) -> BuildReportPayload {
     BuildReportPayload {
         project_id,
-        search: None,
         columns: None,
-        search_columns: None,
-        flag_filter: None,
-        bookmarked_only: None,
-        sort_key: None,
-        sort_direction: None,
-        condition: None,
+        spec: QuerySpec::default(),
         destination: destination.to_string_lossy().into(),
         allow_overwrite: false,
     }
@@ -47,7 +42,7 @@ fn filtered_report_statistics_cover_matching_rows_including_unannotated_matches(
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let source = root.path().join("scope.csv");
-    let bytes = "scope,value\nkeep,alpha\nkeep,beta\ndrop,excluded-secret\n";
+    let bytes = "scope,Source & Value\nkeep,alpha\nkeep,beta\ndrop,excluded-secret\n";
     fs::write(&source, bytes).unwrap();
     let imported = create_project(
         &store,
@@ -74,17 +69,20 @@ fn filtered_report_statistics_cover_matching_rows_including_unannotated_matches(
     {
         let destination = root.path().join(format!("{index}.html"));
         let mut request = payload(id, &destination);
-        request.search = Some(search.into());
+        request.spec.search = Some(search.into());
         request.columns = Some(vec!["c000002".into()]);
-        request.search_columns = search_column.map(|column| vec![column.into()]);
+        request.spec.search_columns = search_column.map(|column| vec![column.into()]);
         let result = build_report(&store, request).unwrap();
         assert_eq!(result.hit_rows, hits);
         assert_eq!(result.flagged_in_matches, usize::from(hits > 0));
         let html = fs::read_to_string(&destination).unwrap();
+        if hits > 0 {
+            assert!(html.contains("<th>Source &amp; Value</th>"));
+        }
         let stats = html.split("<section class=\"stats\">").nth(1).unwrap();
         assert!(!stats.contains("excluded-secret"));
         assert!(stats.contains(&format!(
-            "<tr data-column=\"c000002\"><td>c000002</td><td>{}</td><td>0</td><td>{hits}</td>",
+            "<tr data-column=\"c000002\"><td>Source &amp; Value</td><td>{}</td><td>0</td><td>{hits}</td>",
             if hits == 0 { "null" } else { "string" }
         )));
         for value in expected_values {
@@ -125,8 +123,8 @@ fn sorted_report_rows_keep_full_unicode_and_escape_source_fields_and_notes() {
     annotate(&store, imported.meta.id, 1);
     let destination = root.path().join("full.html");
     let mut request = payload(imported.meta.id, &destination);
-    request.sort_key = Some("c000001".into());
-    request.sort_direction = Some("desc".into());
+    request.spec.sort_key = Some("c000001".into());
+    request.spec.sort_direction = Some("desc".into());
     let result = build_report(&store, request).unwrap();
     assert_eq!(result.flagged_in_matches, 2);
     let html = fs::read_to_string(&destination).unwrap();

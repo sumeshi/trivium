@@ -176,14 +176,8 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         allow_overwrite: false,
         project_id: id,
         destination: destination.to_string_lossy().into(),
-        search: spec.search.clone(),
         columns: Some(vec![common::id(&ids, "id")]),
-        search_columns: spec.search_columns.clone(),
-        flag_filter: spec.flag_filter.clone(),
-        bookmarked_only: spec.bookmarked_only,
-        sort_key: spec.sort_key.clone(),
-        sort_direction: spec.sort_direction.clone(),
-        condition: spec.condition.clone(),
+        spec: spec.clone(),
     };
     let metadata =
         ops::report::build_report_with_job(&store, report_payload(&report), &JobContext::none())

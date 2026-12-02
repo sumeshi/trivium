@@ -4,6 +4,7 @@ use crate::{
     flags::normalize_flag_value,
     models::FlagEntry,
     ops::{analysis_data::AnalysisSource, query::QuerySpec},
+    project_io::ProjectColumns,
     value_utils::anyvalue_to_search_string,
 };
 use polars::prelude::DataFrame;
@@ -79,9 +80,9 @@ pub(super) fn prefix(source: &AnalysisSource, spec: &QuerySpec) -> String {
     html
 }
 
-pub(super) fn suffix(stats: &[ColumnStats]) -> String {
+pub(super) fn suffix(stats: &[ColumnStats], project_columns: &ProjectColumns) -> String {
     let mut html = String::from("</section>\n<section class=\"stats\"><h2>Column stats</h2>\n");
-    render_stats_table(&mut html, stats);
+    render_stats_table(&mut html, stats, project_columns);
     html.push_str("</section>\n</body>\n</html>\n");
     html
 }
@@ -101,11 +102,14 @@ fn push_stat_li(html: &mut String, label: &str, value: &str) {
     ));
 }
 
-pub(super) fn rows_header(columns: &[String]) -> String {
+pub(super) fn rows_header(columns: &[String], project_columns: &ProjectColumns) -> String {
     let mut html = String::new();
     html.push_str("<table><thead><tr><th>row</th>");
     for column in columns {
-        html.push_str(&format!("<th>{}</th>", html_escape(column)));
+        html.push_str(&format!(
+            "<th>{}</th>",
+            html_escape(&project_columns.label(column))
+        ));
     }
     html.push_str(
         "<th>flag</th><th>memo</th><th>tags</th><th>bookmarked</th></tr></thead><tbody>\n",
@@ -160,7 +164,7 @@ pub(super) fn row(
     Ok(html)
 }
 
-fn render_stats_table(html: &mut String, stats: &[ColumnStats]) {
+fn render_stats_table(html: &mut String, stats: &[ColumnStats], project_columns: &ProjectColumns) {
     html.push_str(
         "<table><thead><tr><th>column</th><th>kind</th><th>missing</th><th>unique</th>\
          <th>top values</th></tr></thead><tbody>\n",
@@ -169,7 +173,7 @@ fn render_stats_table(html: &mut String, stats: &[ColumnStats]) {
         html.push_str(&format!(
             "<tr data-column=\"{}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
             html_escape(&stat.column),
-            html_escape(&stat.column),
+            html_escape(&project_columns.label(&stat.column)),
             html_escape(&stat.kind),
             stat.missing,
             stat.unique
