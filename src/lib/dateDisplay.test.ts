@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatIsoCell } from './dateDisplay.ts';
+import { formatDateTimeInColumn, formatIsoCell, isColumnDisplayFormat, UTC_OFFSETS } from './dateDisplay.ts';
+import { parseTimelineNanos } from './timelineRange.ts';
 import { copyText } from './ipcValues.ts';
 import type { Cell } from './types';
 
@@ -40,6 +41,37 @@ test('ISO display formats exact engine datetime keys without changing source or 
     assert.equal(copyText(value), source);
     assert.deepEqual(value, before);
     assert.equal(formatIsoCell(value), formatIsoCell(value));
+  }
+});
+
+test('fixed offsets preserve the exact instant across dates and display format changes', () => {
+  const source = '1970-01-01T00:29:59.999999999+00:30';
+  const value = Object.freeze(cell(source, { datetime_nanos: '-1' }));
+  for (const [format, text] of [
+    ['+05:45', '1970-01-01T05:44:59.999999999+05:45'],
+    ['-03:30', '1969-12-31T20:29:59.999999999-03:30'],
+    ['+00:00', '1969-12-31T23:59:59.999999999+00:00'],
+    ['iso', '1969-12-31T23:59:59.999999999Z'],
+  ] as const) {
+    assert.deepEqual(formatIsoCell(value, format), { text });
+    assert.equal(formatIsoCell(value, format), formatIsoCell(value, format));
+    assert.equal(formatDateTimeInColumn('1969-12-31T23:59:59.999999999', format), text);
+    assert.equal(parseTimelineNanos(text), -1n);
+    assert.equal(copyText(value), source);
+  }
+  assert.equal(formatDateTimeInColumn(source), source);
+  assert.equal(formatDateTimeInColumn('N/A', '+05:45'), 'N/A');
+});
+
+test('display formats accept canonical UTC offsets and reject malformed settings', () => {
+  assert.ok(UTC_OFFSETS.includes('+05:45'));
+  assert.ok(UTC_OFFSETS.every(isColumnDisplayFormat));
+  assert.equal(new Set(UTC_OFFSETS).size, UTC_OFFSETS.length);
+  for (const value of ['iso', '+00:00', '+05:35', '-12:00', '+14:00']) {
+    assert.equal(isColumnDisplayFormat(value), true, value);
+  }
+  for (const value of [null, 330, '-00:00', '+05:60', '+05:30\n', '+5:30', '-12:01', '+14:01', 'UTC+00:00']) {
+    assert.equal(isColumnDisplayFormat(value), false, String(value));
   }
 });
 

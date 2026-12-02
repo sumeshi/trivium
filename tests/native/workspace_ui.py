@@ -35,6 +35,7 @@ from review_integrity_checks import verify_review_integrity
 from scroll_render_checks import verify_scroll_rendering
 from toolbar_checks import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
 from datetime_group_checks import verify_datetime_groups
+from observed_events_checks import verify_observed_events
 from preset_ioc_checks import verify_presets_iocs
 from column_presentation_checks import verify_column_presentation
 from bulk_form_checks import verify_bulk_form
@@ -66,14 +67,14 @@ from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_
 
 FLAGS = [("Safe", "safe"), ("Suspicious", "suspicious"), ("Critical", "critical"), ("Unflagged", "none")]
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
-HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "extract_values"}
+HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "extract_values"}
 IPC_COMMANDS = frozenset({
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
     "list_projects", "create_project", "delete_project", "load_project", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "cancel_job", "cancel_request_jobs", "active_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "set_hidden_columns", "export_project",
-    "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree",
+    "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree", "open_group_csv",
     "time_analysis", "surrounding_rows", "bulk_preview", "bulk_update", "bulk_undo",
     "save_color_rules", "color_rules", "save_preset", "load_preset", "validate_condition_values",
     "load_view_state", "save_view_state", "finish_app_close", "cancel_app_close", "app_close_requested",
@@ -1156,6 +1157,7 @@ def main() -> None:
                 ("columns and header", lambda: columns_and_header(web, data, root, report)),
                 ("analysis drawers and timeline", lambda: analysis(web, data, evidence, report)),
                 ("UTC datetime grouping", lambda: verify_datetime_groups(web, data, root, evidence, report)),
+                ("observation ranges, nearby events and UTC offsets", lambda: verify_observed_events(web, data, root, evidence, report)),
                 ("portable presets and explicit IOC application", lambda: verify_presets_iocs(web, data, root, evidence, report)),
                 ("timeline wheel/pan/drag", lambda: timeline_gestures(web, data, report)),
                 ("project tab close menu", lambda: verify_tab_close_menu(web, data, root, evidence, report)),
@@ -1169,7 +1171,8 @@ def main() -> None:
             ]:
                 if args.import_recovery_only and stage not in {"explicit import recovery and persisted diagnostics", "explicit GUI annotation restore", "opt-in preview, complete diagnostics and encoded recovery", "flexible datetime display and exact comparisons", "review source positions and report ownership"}:
                     continue
-                if args.grouping_only and stage not in {"refined imports, scope, grouping and styling", "UTC datetime grouping", "deep rule history scroll restoration"}:
+                if args.grouping_only and stage not in {"refined imports, scope, grouping and styling", "UTC datetime grouping",
+                        "deep rule history scroll restoration", "observation ranges, nearby events and UTC offsets"}:
                     continue
                 if args.extensions_only and stage not in {"project tab close menu", "shared patterns and extraction result tabs", "custom themes and managed wallpaper", "scoped native filesystem access"}:
                     continue
@@ -1188,7 +1191,8 @@ def main() -> None:
                         "analysis preserves investigation rules"}:
                     continue
                 if args.table_presentation_only and stage not in {"compact responsive toolbar", "bookmark menu and surrounding rows",
-                        "column ordering, widths and ISO display", "table text size without layout changes"}:
+                        "column ordering, widths and ISO display", "observation ranges, nearby events and UTC offsets",
+                        "table text size without layout changes"}:
                     continue
                 print(f"CHECK: {stage}", flush=True)
                 run()

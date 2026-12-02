@@ -6,6 +6,7 @@ use crate::{
     jobs::JobContext,
     ops::{
         analysis_data::{AnalysisSource, SelectedRows},
+        derived_csv::safe_name,
         query::QuerySpec,
     },
     project_io::{ProjectBatchReader, INTERNAL_ORIGINAL},
@@ -118,29 +119,6 @@ fn revision(path: &Path) -> Result<(u64, SystemTime), AppError> {
             .modified()
             .map_err(|error| AppError::Message(error.to_string()))?,
     ))
-}
-
-fn safe_name(name: &str) -> String {
-    let mut safe = String::new();
-    for character in name.chars() {
-        let character = if character.is_control() || r#"<>:"/\|?*"#.contains(character) {
-            '_'
-        } else {
-            character
-        };
-        // Leave room for the format ID and extension on filesystems whose
-        // component limit is measured in bytes, including Japanese filenames.
-        if safe.len() + character.len_utf8() > 80 {
-            break;
-        }
-        safe.push(character);
-    }
-    let name = safe.trim_end_matches([' ', '.']);
-    if name.is_empty() {
-        "source".into()
-    } else {
-        name.into()
-    }
 }
 
 fn walk(
@@ -257,18 +235,4 @@ fn validate_metadata_size(payload: &ExtractPayload) -> Result<(), AppError> {
             "Extraction request exceeds 512 KiB. Reduce its columns or conditions.".into(),
         )
     })
-}
-
-#[cfg(test)]
-mod filename_tests {
-    use super::safe_name;
-
-    #[test]
-    fn generated_csv_names_bound_utf8_bytes_and_remove_path_separators() {
-        let name = safe_name(&"調査🔍".repeat(50));
-        assert!(name.len() <= 80 && !name.is_empty());
-        assert!("調査🔍".repeat(50).starts_with(&name));
-        assert_eq!(safe_name("host/path\\log:one. "), "host_path_log_one");
-        assert_eq!(safe_name("..."), "source");
-    }
 }

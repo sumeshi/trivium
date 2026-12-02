@@ -79,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         analysis::time::TimeAnalysis,
         analysis::group_time::GroupGranularity,
         analysis::group_time::GroupTimeRange,
+        ops::group::GroupOccurrence,
         ops::group::GroupTreeNode,
         ops::group::GroupTreeResponse,
         ops::bulk::BulkCount,

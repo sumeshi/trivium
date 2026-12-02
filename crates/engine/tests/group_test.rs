@@ -68,6 +68,7 @@ fn payload(id: Uuid, group_columns: Vec<&str>, search: Option<&str>) -> GroupTre
             .map(|name| name.to_string())
             .collect(),
         group_granularities: Vec::new(),
+        time_column: None,
     }
 }
 

@@ -13,7 +13,34 @@ struct PartialNode {
     count: usize,
     value: Value,
     range: Option<GroupTimeRange>,
+    observed: Option<ObservedBounds>,
     children: HashMap<(String, bool), PartialNode>,
+}
+
+/// A timestamp and the zero-based identity of the original event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Observation {
+    pub nanos: i64,
+    pub row_index: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservedBounds {
+    pub first: Observation,
+    pub last: Observation,
+}
+
+impl ObservedBounds {
+    fn include(&mut self, event: Observation) {
+        if (event.nanos, event.row_index) < (self.first.nanos, self.first.row_index) {
+            self.first = event;
+        }
+        if event.nanos > self.last.nanos
+            || (event.nanos == self.last.nanos && event.row_index < self.last.row_index)
+        {
+            self.last = event;
+        }
+    }
 }
 
 /// A normalized node. Text is exact, including whitespace; null is not empty.
@@ -24,6 +51,7 @@ pub struct GroupNode {
     pub count: usize,
     pub children: Vec<GroupNode>,
     pub range: Option<GroupTimeRange>,
+    pub observed: Option<ObservedBounds>,
 }
 
 /// Bounded aggregation. Exceeding a limit rejects the entire result rather
@@ -40,16 +68,24 @@ impl GroupTreeBuilder {
         self.add_with_limits(labels, values, MAX_GROUP_NODES, MAX_LABEL_BYTES)
     }
 
-    pub fn add_row_with_ranges(
+    pub fn add_row_with_times(
         &mut self,
         labels: &[String],
         values: &[Value],
         ranges: &[Option<GroupTimeRange>],
+        observation: Option<Observation>,
     ) -> Result<(), &'static str> {
         if ranges.len() != labels.len() {
             return Err("Each group level must have a matching time range.");
         }
-        self.add_with_range_limits(labels, values, ranges, MAX_GROUP_NODES, MAX_LABEL_BYTES)
+        self.add_with_range_limits(
+            labels,
+            values,
+            ranges,
+            observation,
+            MAX_GROUP_NODES,
+            MAX_LABEL_BYTES,
+        )
     }
 
     fn add_with_limits(
@@ -59,7 +95,7 @@ impl GroupTreeBuilder {
         max_nodes: usize,
         max_bytes: usize,
     ) -> Result<(), &'static str> {
-        self.add_with_range_limits(labels, values, &[], max_nodes, max_bytes)
+        self.add_with_range_limits(labels, values, &[], None, max_nodes, max_bytes)
     }
 
     fn add_with_range_limits(
@@ -67,6 +103,7 @@ impl GroupTreeBuilder {
         labels: &[String],
         values: &[Value],
         ranges: &[Option<GroupTimeRange>],
+        observation: Option<Observation>,
         max_nodes: usize,
         max_bytes: usize,
     ) -> Result<(), &'static str> {
@@ -94,6 +131,15 @@ impl GroupTreeBuilder {
                 }
             };
             child.count += 1;
+            if let Some(event) = observation {
+                child
+                    .observed
+                    .get_or_insert(ObservedBounds {
+                        first: event,
+                        last: event,
+                    })
+                    .include(event);
+            }
             node = child;
         }
         Ok(())
@@ -115,6 +161,7 @@ fn finalize(children: HashMap<(String, bool), PartialNode>) -> Vec<GroupNode> {
             count: child.count,
             children: finalize(child.children),
             range: child.range,
+            observed: child.observed,
         })
         .collect()
 }
@@ -185,7 +232,7 @@ mod tests {
             (json!("first"), first_range.clone()),
             (json!("later"), later_range),
         ] {
-            tree.add_with_range_limits(&["slot".into()], &[value], &[Some(range)], 1, 4)
+            tree.add_with_range_limits(&["slot".into()], &[value], &[Some(range)], None, 1, 4)
                 .unwrap();
         }
         assert_eq!((tree.nodes, tree.label_bytes), (1, 4));
@@ -208,7 +255,9 @@ mod tests {
         assert_eq!((tree.nodes, tree.label_bytes), (2, 0));
         let nodes = tree.finish();
         assert_eq!(nodes.len(), 2);
-        assert!(nodes.iter().all(|node| node.label.is_empty() && node.count == 2));
+        assert!(nodes
+            .iter()
+            .all(|node| node.label.is_empty() && node.count == 2));
         assert!(nodes.iter().any(|node| node.value == Value::Null));
         assert!(nodes.iter().any(|node| node.value == json!("")));
     }

@@ -269,11 +269,17 @@ export interface GroupTreeArgs extends RequestOwned {
   projectId: string;
   groupColumns: string[];
   groupGranularities?: Wire.GroupGranularity[];
+  timeColumn?: string;
   search?: string;
   searchColumns?: string[];
   flagFilter?: FlagFilterValue;
   bookmarkedOnly?: boolean;
   condition?: ConditionNode | null;
+}
+
+export interface OpenGroupCsvArgs extends GroupTreeArgs {
+  groupSortBy: "name" | "count";
+  groupSortDirection: "asc" | "desc";
 }
 
 export interface BulkAnnotateArgs extends AnnotationPatch, RequestOwned {
@@ -320,6 +326,7 @@ export interface Backend extends ExtractBackend {
   getCell(args: GetCellArgs): Promise<GetCellResult>;
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult>;
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
+  openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary>;
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
   bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null>;
   bulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied>;
@@ -380,7 +387,7 @@ function invokeOwned<T>(command: string, wire: Record<string, unknown>, owner: R
 
 class NativeBackend implements Backend {
   readonly isNative = true;
-  private readonly pendingExtractions = new Map<string, { cancelled: boolean }>();
+  private readonly pendingAnalysisReads = new Map<string, { cancelled: boolean }>();
 
   listFormats(): Promise<FormatCatalogEntry[]> { return invoke("list_formats"); }
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry> {
@@ -391,13 +398,21 @@ class NativeBackend implements Backend {
   }
 
   extractValues(args: ExtractPayload & RequestOwned): Promise<ProjectSummary> {
+    return this.openAnalysisCsv("extract_values", args, "Extraction");
+  }
+
+  private openAnalysisCsv(
+    command: "extract_values" | "open_group_csv",
+    args: (ExtractPayload & RequestOwned) | OpenGroupCsvArgs,
+    label: "Extraction" | "Grouping",
+  ): Promise<ProjectSummary> {
     const { requestId, ...payload } = structuredClone(args);
     const token = { cancelled: false };
-    if (requestId) this.pendingExtractions.set(requestId, token);
+    if (requestId) this.pendingAnalysisReads.set(requestId, token);
     return queueAnnotationRead(payload.projectId,
-      () => invokeOwned<ProjectSummary>("extract_values", { payload }, { requestId }),
-      () => token.cancelled,
-    ).finally(() => { if (requestId) this.pendingExtractions.delete(requestId); });
+      () => invokeOwned<ProjectSummary>(command, { payload }, { requestId }),
+      () => token.cancelled, label,
+    ).finally(() => { if (requestId) this.pendingAnalysisReads.delete(requestId); });
   }
   listProjects(): Promise<ProjectSummary[]> {
     return invoke("list_projects");
@@ -577,18 +592,12 @@ class NativeBackend implements Backend {
   }
 
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse> {
-    return invokeOwned("group_tree", {
-      payload: {
-        projectId: args.projectId,
-        search: args.search ?? null,
-        searchColumns: args.searchColumns ?? null,
-        flagFilter: args.flagFilter ?? null,
-        bookmarkedOnly: args.bookmarkedOnly ?? null,
-        condition: args.condition ?? null,
-        groupColumns: args.groupColumns,
-        groupGranularities: args.groupGranularities ?? [],
-      },
-    }, args);
+    const { requestId, ...payload } = args;
+    return invokeOwned("group_tree", { payload }, { requestId });
+  }
+
+  openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary> {
+    return this.openAnalysisCsv("open_group_csv", args, "Grouping");
   }
 
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount> {
@@ -823,7 +832,7 @@ class NativeBackend implements Backend {
   }
 
   cancelRequest(requestId: string): Promise<number> {
-    const pending = this.pendingExtractions.get(requestId);
+    const pending = this.pendingAnalysisReads.get(requestId);
     if (pending) pending.cancelled = true;
     return invoke("cancel_request_jobs", { requestId });
   }

@@ -25,7 +25,7 @@
     {:else}
       <span class="filter-summary-empty">No filters applied</span>
     {/if}
-    {#if temporary}<span class="temporary-result" title="This extracted CSV is removed when its tab closes. Export it to keep the data and annotations.">Temporary CSV · export to keep</span>{/if}
+    {#if temporary}<span class="temporary-result" title="This generated CSV is removed when its tab closes. Export it to keep the data and annotations.">Temporary CSV · export to keep</span>{/if}
     <button type="button" class="clear-filters" aria-label="Clear all filters"
       title="Clear search, search columns, rules, flags and bookmark filters"
       disabled={!canClear} on:click={() => { expanded = false; dispatch('clear'); }}>Clear filters</button>

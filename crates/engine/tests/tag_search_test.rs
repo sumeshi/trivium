@@ -520,6 +520,7 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
             condition: None,
             group_columns: vec![f.columns["kind"].clone()],
             group_granularities: vec![],
+            time_column: None,
         },
     )
     .unwrap();

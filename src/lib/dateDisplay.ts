@@ -1,25 +1,63 @@
 import type { Cell } from './types';
 import { displayText } from './ipcValues.ts';
-import { formatTimelineNanos } from './timelineRange.ts';
+import { formatTimelineNanos, parseTimelineNanos } from './timelineRange.ts';
 
-export type ColumnDisplayFormat = 'iso';
+export type UtcOffset = `${'+' | '-'}${string}`;
+export type ColumnDisplayFormat = 'iso' | UtcOffset;
 export interface FormattedCell { text: string; error?: string }
-const cache = new WeakMap<Cell, FormattedCell>();
+const cache = new WeakMap<Cell, { format: ColumnDisplayFormat; result: FormattedCell }>();
+
+function offsetMinutes(value: string): number {
+  const minutes = Number(value.slice(1, 3)) * 60 + Number(value.slice(4));
+  return value.startsWith('-') ? -minutes : minutes;
+}
+
+export function isColumnDisplayFormat(value: unknown): value is ColumnDisplayFormat {
+  if (value === 'iso') return true;
+  if (typeof value !== 'string' || value.length !== 6 || !/^[+-]\d{2}:[0-5]\d$/.test(value) || value === '-00:00') return false;
+  const minutes = offsetMinutes(value);
+  return minutes >= -12 * 60 && minutes <= 14 * 60;
+}
+
+function offsetLabel(minutes: number): UtcOffset {
+  const absolute = Math.abs(minutes);
+  const hours = String(Math.floor(absolute / 60)).padStart(2, '0');
+  const remainder = String(absolute % 60).padStart(2, '0');
+  return `${minutes < 0 ? '-' : '+'}${hours}:${remainder}`;
+}
+
+export const UTC_OFFSETS = [
+  ...Array.from({ length: 27 }, (_, index) => (index - 12) * 60),
+  -570, -210, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825,
+].sort((left, right) => left - right).map(offsetLabel);
+
+function formatInZone(nanos: bigint, format: ColumnDisplayFormat): string {
+  if (format === 'iso') return `${formatTimelineNanos(nanos)}Z`;
+  const shifted = nanos + BigInt(offsetMinutes(format)) * 60_000_000_000n;
+  return `${formatTimelineNanos(shifted)}${format}`;
+}
+
+/** Display a canonical analysis timestamp using the column's presentation. */
+export function formatDateTimeInColumn(value: string, format?: ColumnDisplayFormat): string {
+  if (!format) return value;
+  const nanos = parseTimelineNanos(value);
+  return nanos === null ? value : formatInZone(nanos, format);
+}
 
 /** Presentation only. Source text remains the copy, filter and export value. */
-export function formatIsoCell(cell: Cell | null | undefined): FormattedCell {
+export function formatIsoCell(cell: Cell | null | undefined, format: ColumnDisplayFormat = 'iso'): FormattedCell {
   if (!cell) return { text: '' };
   const previous = cache.get(cell);
-  if (previous) return previous;
+  if (previous?.format === format) return previous.result;
   const original = displayText(cell);
   let result: FormattedCell;
   if (cell.kind === 'null' || cell.kind === 'missing') {
     result = { text: original };
   } else if (cell.datetime_nanos != null) {
     try {
-      const iso = formatTimelineNanos(BigInt(cell.datetime_nanos));
+      const iso = formatInZone(BigInt(cell.datetime_nanos), format);
       result = /^\d{4}-\d{2}-\d{2}T/.test(iso)
-        ? { text: `${iso}Z` }
+        ? { text: iso }
         : { text: original, error: 'Timestamp is outside the display range.' };
     } catch {
       result = { text: original, error: 'Timestamp is outside the display range.' };
@@ -31,7 +69,7 @@ export function formatIsoCell(cell: Cell | null | undefined): FormattedCell {
   } else {
     result = { text: original, error: 'Unrecognized timestamp.' };
   }
-  cache.set(cell, result);
+  cache.set(cell, { format, result });
   return result;
 }
 

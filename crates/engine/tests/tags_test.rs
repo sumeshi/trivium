@@ -235,6 +235,7 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
             condition: None,
             group_columns: vec![event_id.clone()],
             group_granularities: Vec::new(),
+            time_column: None,
         },
     )
     .expect("group failed");

@@ -1,0 +1,293 @@
+"""Native group observation bounds, surrounding events, and UTC column display."""
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+import uuid
+
+from column_pin_checks import _saved
+from extract_checks import _close_generated
+from feedback_checks import _settle
+from fixture_cleanup import delete_fixture_project
+from refinement_grouping import _row, _rows
+from row_navigation import open_project, wait_for
+from runtime import context_click
+
+
+ANCHOR = "2026-11-15T00:00:00.123456789Z"
+FIRST_AUDIT_SECURITY = "2026-11-14T23:50:00.000000001Z"
+SHIFTED_ANCHOR = "2026-11-15T05:30:00.123456789+05:30"
+ANCHOR_ID = 2
+MATCHES = 67
+
+
+def _records():
+    records = [
+        ("2026-11-14T23:55:00.123456789Z", "Audit", "Security", "logon at the five-minute boundary"),
+        ("2026-11-14T23:30:00.123456789Z", "Audit", "Security", "logon at the thirty-minute boundary"),
+        (ANCHOR, "Audit", "Security", "powershell target"),
+        ("2026-11-15T00:02:00.000000001Z", "Audit", "System", "service started"),
+        ("2026-11-14T23:55:00.123456788Z", "Audit", "Security", "one nanosecond outside five minutes"),
+        ("", "Audit", "Security", "powershell missing time"),
+        ("2026-11-15T09:00:00.123456789+09:00", "Shell", "Operational", "powershell equal instant"),
+        ("2026-11-15T09:00:00.123456789+09:00", "Audit", "Security", "powershell equal group instant"),
+        ("2026-11-15T01:00:00.123456789Z", "Audit", "System", "event exactly one hour later"),
+        (FIRST_AUDIT_SECURITY, "Audit", "Security", "powershell first in group"),
+        ("2026-11-15T00:05:00.123456790Z", "Shell", "Operational", "one nanosecond outside five minutes"),
+        ("", "Audit", "Diagnostic", "powershell also missing time"),
+        ("2026-11-14T22:00:00Z", "Audit", "System", "outside every window"),
+        ("2026-11-15T00:10:00Z", "Audit", "System", "powershell system event"),
+    ]
+    records.extend((f"2026-11-16T01:{minute:02d}:00Z", "Filler", "Operational", "powershell later event")
+                   for minute in range(60))
+    return records
+
+
+def _row_visible(web, row_id):
+    return web.script("""
+      const row=document.querySelector('.data-row[data-row-index="'+arguments[0]+'"]:not(.loading)');
+      const view=document.querySelector('.virtual-viewport');
+      if(!row||!view)return false;
+      const r=row.getBoundingClientRect(),v=view.getBoundingClientRect();
+      return r.top>=v.top-1&&r.bottom<=v.top+view.clientHeight+1;
+    """, row_id)
+
+
+def _jump(web, row_id):
+    web.input('input[aria-label="Original row number"]', str(row_id + 1), enter=True)
+    wait_for(lambda: _row_visible(web, row_id), bool, f"original row #{row_id + 1} is fully visible")
+
+
+def _right_click(web, selector):
+    target = web.node(selector)
+    point = web.script("""
+      const node=arguments[0],r=node.getBoundingClientRect();
+      const x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);
+      return {x,y,reachable:node.contains(document.elementFromPoint(x,y))};
+    """, target)
+    assert point.pop("reachable"), (selector, point)
+    context_click(web, point)
+
+
+def _timestamp_cell(web, column, row_id):
+    return web.script("""
+      return document.querySelector('.data-row[data-row-index="'+arguments[0]+'"] [data-column-id="'+arguments[1]+'"] .cell-text')?.textContent??null;
+    """, row_id, column)
+
+
+def _groups(web, project_id, columns, evidence):
+    web.drawer("Groups")
+    checkpoint = web.checkpoint()
+    for column in ("Provider", "Channel"):
+        web.choose('select[aria-label="Group column"]', columns[column])
+    web.choose('select[aria-label="Group time column"]', columns["Timestamp"])
+    wait_for(lambda: any(entry["name"] == "group_tree" and "result" in entry
+                 and entry["request"].get("timeColumn") == columns["Timestamp"]
+                 for entry in web.trace(after=checkpoint)), bool, "nested group time aggregation completes")
+    audit = _row(web, 0, "Audit")
+    web.click(web.script("return arguments[0].querySelector('.expand-group');", audit))
+    security = _row(web, 1, "Security")
+
+    def bound(name, row=security):
+        return web.script("""
+          const button=arguments[0].querySelector('[data-group-occurrence="'+arguments[1]+'"]');
+          return button?{title:button.title,label:button.getAttribute('aria-label'),
+            display:button.querySelector('time')?.textContent.trim()}:null;
+        """, row, name)
+
+    first = wait_for(lambda: bound("first"), lambda value: bool(value and FIRST_AUDIT_SECURITY in value["title"]),
+                     "first observation reflects only the current search")
+    last = wait_for(lambda: bound("last"), lambda value: bool(value and ANCHOR in value["title"]),
+                    "last observation preserves the exact duplicate instant")
+    assert "#10" in first["label"] and "#3" in last["label"], (first, last)
+    assert (first["display"], last["display"]) == ("26-11-14 23:50", "26-11-15 00:00"), (first, last)
+    assert any(row["depth"] == 1 and row["label"] == "Security" and row["count"] == 4 for row in _rows(web))
+    assert web.script("""
+      const row=arguments[0],items=['.group-count','[data-group-occurrence=first]','[data-group-occurrence=last]']
+        .map(selector=>row.querySelector(selector).getBoundingClientRect());
+      const centers=items.map(rect=>(rect.top+rect.bottom)/2);
+      return Math.max(...centers)-Math.min(...centers)<=2
+        &&items.every((rect,index)=>index===0||rect.left>=items[index-1].right-1);
+    """, security), "Count, First and Last must fit beside one another on the same group row"
+    unparseable = _row(web, 1, "Diagnostic")
+    assert bound("first", unparseable) is None and bound("last", unparseable) is None
+    assert "current" in web.script("return document.querySelector('.grouping-panel').textContent.toLowerCase();")
+    web.screenshot(evidence / "group-observations.png")
+
+    checkpoint = web.checkpoint()
+    tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
+    project_ids = {item["meta"]["id"] for item in web.command("list_projects")}
+    open_button = web.node('.grouping-panel button[aria-label="Open group results in a new tab"]:not(:disabled)')
+    assert web.script("""
+      const button=arguments[0],r=button.getBoundingClientRect(),drawer=button.closest('#analysis-drawer').getBoundingClientRect();
+      return r.left>=drawer.left&&r.right<=drawer.right;
+    """, open_button), "The full result-tab button must fit within the drawer"
+    web.tap(open_button)
+    new_tabs = wait_for(lambda: set(web.script(
+        "return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);")) - tabs,
+        bool, "group results open in a new tab")
+    assert len(new_tabs) == 1, new_tabs
+    derived_id = new_tabs.pop().removeprefix("project-tab-")
+    derived = None
+    try:
+        wait_for(lambda: web.state()["active"], lambda active: active == f"project-tab-{derived_id}",
+                 "the newly opened Groups result tab is active")
+        entry = next(item for item in web.trace(after=checkpoint) if item["name"] == "open_group_csv")
+        assert entry["request"]["search"] == "powershell" and entry["request"]["timeColumn"] == columns["Timestamp"], entry
+        assert {item["meta"]["id"] for item in web.command("list_projects")} == project_ids
+
+        detail = web.command("load_project", {"projectId": derived_id}, request=True)
+        derived = {"id": derived_id, "meta": detail["project"]["meta"]}
+        output = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        assert list(output) == ["Provider", "Channel", "Count", "First seen", "Last seen"], output
+        web.results(5)
+        result = web.command("query_project_rows", {"projectId": derived_id, "offset": 0, "limit": 20})
+        values = {}
+        for row in result["rows"]:
+            provider, channel, count, first_seen, last_seen = [row["cells"][key]["text"] for key in output.values()]
+            values[(provider, channel)] = (int(count), first_seen, last_seen)
+        assert set(values) == {("Audit", "Security"), ("Audit", "Diagnostic"), ("Audit", "System"),
+                               ("Filler", "Operational"), ("Shell", "Operational")}, values
+        assert sum(record[0] for record in values.values()) == MATCHES
+        assert values[("Audit", "Security")] == (4, FIRST_AUDIT_SECURITY, ANCHOR)
+        assert values[("Audit", "Diagnostic")] == (1, "", "")
+    finally:
+        web.tab(project_id)
+        if derived:
+            _close_generated(web, derived)
+
+    wait_for(lambda: web.script("return document.querySelector('.grouping-panel select[aria-label=\"Group time column\"]')?.value;"),
+             lambda column: column == columns["Timestamp"], "returning preserves the source Groups panel and time column")
+    audit = _row(web, 0, "Audit")
+    expand = web.script("return arguments[0].querySelector('.expand-group');", audit)
+    if web.script("return arguments[0].getAttribute('aria-expanded');", expand) != "true":
+        web.click(expand)
+    security = _row(web, 1, "Security")
+    first_button = wait_for(lambda: web.script(
+        "return arguments[0].querySelector('[data-group-occurrence=first]:not(:disabled)');", security),
+        bool, "the first observed event can be opened")
+    web.click(first_button)
+    wait_for(lambda: not web.script("return !!document.querySelector('#analysis-drawer');") and _row_visible(web, 9),
+             bool, "clicking an observation returns to the original event")
+
+
+def _timezone(web, project, source, column, query, root):
+    project_id = project["id"]
+    _jump(web, ANCHOR_ID)
+    heading = f'.data-header [data-column-id="{column}"]'
+    web.named("Actions for column Timestamp")
+    web.tap(web.node(".column-context-menu .show-utc-offsets"))
+    offset = web.node('.column-context-menu [role="menuitemradio"][aria-label="UTC+05:30"]')
+    web.tap(offset)
+    badge = lambda: web.script("return document.querySelector(arguments[0])?.textContent.trim()??null;",
+                               f"{heading} .column-utc-offset")
+    wait_for(badge, lambda value: value == "+05:30", "column header indicates the display offset")
+    wait_for(lambda: _timestamp_cell(web, column, ANCHOR_ID), lambda text: text == SHIFTED_ANCHOR,
+             "offset display keeps all nine fractional digits")
+    assert web.query() == query
+    raw = web.command("get_cell", {"projectId": project_id, "rowIndex": ANCHOR_ID, "columnId": column})
+    assert raw["text"] == ANCHOR, raw
+    destination = root / "observed-original.csv"
+    web.command("export_project", {**query, "destination": str(destination), "scope": "filtered",
+                                    "columns": [column], "includeAnnotations": False})
+    with destination.open(encoding="utf-8", newline="") as handle:
+        timestamps = [row["Timestamp"] for row in csv.DictReader(handle)]
+    assert ANCHOR in timestamps and SHIFTED_ANCHOR not in timestamps, timestamps
+    _saved(web, project_id, lambda state: state.get("columnFormats", {}).get(column) == "+05:30",
+           "display offset is persisted in the actual project view")
+    web.named(f"Close {source.name}")
+    wait_for(lambda: not web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"),
+             bool, "source tab closes")
+    open_project(web, project["name"])
+    web.applied(**query)
+    web.results(MATCHES)
+    _jump(web, ANCHOR_ID)
+    assert badge() == "+05:30" and _timestamp_cell(web, column, ANCHOR_ID) == SHIFTED_ANCHOR
+
+
+def _nearby(web, project_id, original, evidence):
+    def visible_top_row(state):
+        return next((row["id"] for row in state["rows"] if row["bottom"] > state["top"] + .5), None)
+
+    _jump(web, ANCHOR_ID)
+    selector = f'.data-row[data-row-index="{ANCHOR_ID}"]'
+    web.tap(web.node(f'{selector} input[aria-label="Select row {ANCHOR_ID + 1}"]'))
+    before = wait_for(web.state, lambda state: state["selectedIds"] == [ANCHOR_ID + 1], "original event is selected")
+    assert before["scrollTop"] > 32
+    windows = [
+        ("±5 min", {0, 2, 3, 6, 7}),
+        ("±30 min", {0, 1, 2, 3, 4, 6, 7, 9, 10, 13}),
+        ("±1 hour", {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 13}),
+    ]
+    for label, expected in windows:
+        _right_click(web, f"{selector} .cell.index")
+        button = wait_for(lambda: web.script("""
+          return [...document.querySelectorAll('.nearby-durations button:not(:disabled)')]
+            .find(button=>button.textContent.trim()===arguments[0])??null;
+        """, label), bool, f"native row menu offers {label}")
+        _settle(web)
+        web.tap(button)
+        wait_for(lambda: web.script("""
+          return {banner:document.querySelector('.nearby-events')?.textContent??'',
+            notice:document.querySelector('.toast[role=alert]')?.textContent??''};
+        """), lambda state: "Entire file" in state["banner"] and label in state["banner"],
+            "nearby scope and duration are visible")
+        web.applied(projectId=project_id, search="", sortDirection="asc")
+        web.results(len(expected))
+        visible = web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(row=>Number(row.dataset.rowIndex));")
+        assert set(visible) == expected and len(visible) == len(expected), (label, expected, visible)
+        assert web.script("return document.querySelector('.data-row.nearby-target')?.dataset.rowIndex;") == str(ANCHOR_ID)
+    web.screenshot(evidence / "nearby-observed-events.png")
+    web.named("Back to original search", ".nearby-events")
+    web.applied(**original)
+    web.results(MATCHES)
+    restored = wait_for(web.state, lambda state: visible_top_row(state) == visible_top_row(before)
+                        and state["scrollTop"] == before["scrollTop"]
+                        and state["selectedIds"] == before["selectedIds"], "nearby Back restores the original viewport and selection")
+    assert restored["search"] == "powershell" and _row_visible(web, ANCHOR_ID), restored
+
+
+def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) -> None:
+    source = root / f"event-observations-{uuid.uuid4().hex[:8]}.csv"
+    records = _records()
+    with source.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["Timestamp", "Provider", "Channel", "Message"])
+        writer.writerows(records)
+    source_bytes = source.read_bytes()
+    case = web.command("create_project", {"path": str(source)})
+    project_id = case["meta"]["id"]
+    outer_query, outer_total = web.query(), web.state()["total"]
+    try:
+        web.close_drawer()
+        open_project(web, case["meta"]["name"])
+        web.results(len(records))
+        detail = web.command("load_project", {"projectId": project_id}, request=True)
+        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        timestamp = columns["Timestamp"]
+        assert detail["column_kinds"][timestamp] == "datetime"
+        web.input('input[aria-label="Search rows"]', "powershell", enter=True)
+        web.applied(projectId=project_id, search="powershell")
+        web.results(MATCHES)
+        header = web.node(f'.data-header [data-column-id="{timestamp}"] .column-sort')
+        web.tap(header)
+        if web.applied(projectId=project_id, sortKey=timestamp)["sortDirection"] != "desc":
+            web.tap(header)
+        web.applied(projectId=project_id, sortKey=timestamp, sortDirection="desc")
+        query = web.query()
+
+        _groups(web, project_id, columns, evidence)
+        _timezone(web, case["meta"], source, timestamp, query, root)
+        _nearby(web, project_id, query, evidence)
+        assert source.read_bytes() == source_bytes
+        report["observed_events"] = {"groups_include_first_last": True, "temporary_nested_group_rows": 5,
+            "group_endpoint_navigates": True, "utc_offset": "+05:30", "raw_timestamp_exported": True,
+            "nearby_windows": [5, 30, 60], "nearby_restores_filtered_view": True}
+    finally:
+        web.close_drawer()
+        open_project(web, data["name"])
+        web.applied(**outer_query)
+        web.results(outer_total)
+        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
+            web.named(f"Close {source.name}")
+        delete_fixture_project(web, project_id)

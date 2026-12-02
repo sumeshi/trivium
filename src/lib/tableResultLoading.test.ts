@@ -31,7 +31,11 @@ assert.equal(state.virtualRows.length,5);
 assert.equal(state.virtualRows[0].row.memo,memo);assert.equal(state.virtualRows[0].row.flag,'critical');
 assert.equal(state.virtualRows[0].row.bookmarked,true);
 assert.ok(state.virtualRows.slice(1).every(item=>item.row===null),'known results keep normal uncached-page slots');
-const rightClick={preventDefault(){},clientX:12,clientY:20};
+globalThis.MouseEvent=class {};
+const rightClick=Object.assign(new MouseEvent(),{
+ preventDefault(){},stopPropagation(){},clientX:12,clientY:20,
+ currentTarget:{getBoundingClientRect:()=>({left:12,bottom:20})},
+});
 state.openCellMenu(rightClick,state.virtualRows[0].row,'pending');
 assert.equal(table.$capture_state().cellMenu,null,'an unfetched value cannot create an empty-string filter or IOC rule');
 state.openCellMenu(rightClick,state.virtualRows[0].row,'blank');

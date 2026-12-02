@@ -10,6 +10,7 @@
   import { protectRecycledActivation } from '../../recycledActivation';
   import { moveDisplayColumn } from '../../columnLayoutActions';
   import { visibleColumnWidth } from '../../columnAutoFit';
+  import type { ColumnDisplayFormat } from '../../dateDisplay';
   import TableRow from './TableRow.svelte';
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
   import { annotationColumnLayout, frozenColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../frozenColumns';
@@ -22,6 +23,8 @@
   import type { CellKind, ColumnKind } from '../../types';
   import { headerSelectionState } from '../../selection';
   import CellContextMenu from './CellContextMenu.svelte';
+  import { nearbyTimeColumns } from '../../nearbyEvents';
+  import type { NearbyIntent } from '../../nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
   import WallpaperLayer from '../app/WallpaperLayer.svelte';
 
@@ -46,6 +49,7 @@
   export let columnWidths: Map<string, number> = new Map();
   export let noteColumnWidth = MEMO_COL_WIDTH;
   export let bookmarkRowIndex: number | null = null;
+  export let nearbyRowIndex: number | null = null;
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
   const dispatch = createEventDispatcher<{
     notify: { message: string; tone: 'success' | 'error' };
@@ -53,9 +57,10 @@
     columnGroup: { columnId: string };
     columnWidth: { columnId: string; width: number };
     noteWidth: { width: number };
-    columnFormat: { columnId: string; format: 'original' | 'iso' };
+    columnFormat: { columnId: string; format: 'original' | ColumnDisplayFormat };
     retry: void;
     iocRule: { projectId: string; columnId: string; value: string };
+    nearby: NearbyIntent;
   }>();
 
   type CellMenuState = {
@@ -65,6 +70,7 @@
     preview: string;
     truncated: boolean;
     kind: CellKind;
+    timeColumns: string[];
     x: number;
     y: number;
   };
@@ -97,6 +103,7 @@
     const next = $projectDetail?.column_kinds ?? emptyColumnKinds;
     if (next !== columnKinds) columnKinds = next;
   }
+  $: nearbyAvailable = Object.values(columnKinds).includes('datetime');
 
   const resizeRows = async (height: number) => {
     const previous = previousRowHeight;
@@ -224,25 +231,29 @@
     cellMenu = null;
   }
 
-  const openCellMenu = (event: MouseEvent, row: CachedRow, column: string) => {
+  const openCellMenu = (event: MouseEvent | KeyboardEvent, row: CachedRow, column = '') => {
     event.preventDefault();
+    event.stopPropagation();
     if (!projectId) return;
     const cell = row.cells[column];
-    focusedColumnId = column;
+    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], columnKinds, column, row.cells);
+    focusedColumnId = column || null;
     columnMenu = null;
-    if (!cell || cell.kind === 'missing') {
+    if ((!cell || cell.kind === 'missing') && !timeColumns.length) {
       cellMenu = null;
       return;
     }
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     cellMenu = {
       projectId,
       rowIndex: row.row_index,
-      columnId: column,
+      columnId: cell?.kind === 'missing' ? '' : column,
       preview: copyText(cell),
-      truncated: cell.truncated,
-      kind: cell.kind,
-      x: event.clientX,
-      y: event.clientY
+      truncated: cell?.truncated ?? false,
+      kind: cell?.kind ?? 'missing',
+      timeColumns,
+      x: event instanceof MouseEvent && event.clientX ? event.clientX : rect.left,
+      y: event instanceof MouseEvent && event.clientY ? event.clientY : rect.bottom,
     };
   };
 
@@ -789,6 +800,8 @@
               on:keydown={(event) => { if (isTabKey(event) && !event.shiftKey) columnTab(event, -1); }} />
           </div>
           {#each renderedColumns as column (column.id)}
+            {@const utcOffset = columnKinds[column.id] === 'datetime' && $columnFormats[column.id] !== 'iso'
+              ? $columnFormats[column.id] : undefined}
             <div
               class="header-cell column-heading" role="group"
               aria-label={`Column ${$columnLabels.get(column.id) ?? column.id}`}
@@ -810,10 +823,15 @@
                 on:contextmenu={(event) => openColumnMenu(event, column.id)}
                 on:keydown={(event) => { columnTab(event, column.index); if (!event.defaultPrevented) columnHeaderKey(event, column.id); }}
                 aria-pressed={$sortKey === column.id}
-                aria-label={$columnLabels.get(column.id) ?? column.id}
+                aria-label={`${$columnLabels.get(column.id) ?? column.id}${utcOffset ? ` (UTC${utcOffset})` : ''}`}
                 aria-keyshortcuts="F2"
                 title={`Sort ${$columnLabels.get(column.id) ?? column.id}; drag to move; F2 to resize; right-click for actions`}>
-                <span class="header-label">{$columnLabels.get(column.id) ?? column.id}</span>
+                <span class="column-heading-title">
+                  <span class="header-label">{$columnLabels.get(column.id) ?? column.id}</span>
+                  {#if utcOffset}
+                    <span class="column-utc-offset" title={`UTC${utcOffset}`} aria-hidden="true">{utcOffset}</span>
+                  {/if}
+                </span>
                 {#if $sortKey === column.id}
                   <span class="sort-indicator" aria-hidden="true">{$sortDirection === 'asc' ? '▲' : '▼'}</span>
                 {/if}
@@ -864,6 +882,9 @@
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}
+                nearbyTarget={item.row?.row_index === nearbyRowIndex}
+                nearbyActive={nearbyRowIndex !== null}
+                {nearbyAvailable}
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
                 {largePage} showLargeNotice={item.position === startIndex}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}
@@ -904,9 +925,11 @@
   {#key cellMenu}
     <CellContextMenu
       {...cellMenu}
+      nearbyActive={nearbyRowIndex !== null}
       on:close={() => (cellMenu = null)}
       on:notify={(event) => dispatch('notify', event.detail)}
       on:iocRule={(event) => dispatch('iocRule', event.detail)}
+      on:nearby={(event) => dispatch('nearby', event.detail)}
     />
   {/key}
 {/if}
@@ -915,6 +938,7 @@
   {#key columnMenu}
     <ColumnContextMenu columnId={columnMenu.columnId}
       label={$columnLabels.get(columnMenu.columnId) ?? columnMenu.columnId}
+      nearbyActive={nearbyRowIndex !== null}
       frozen={frozenLayout.offsets.has(columnMenu.columnId)}
       displayFormat={$columnFormats[columnMenu.columnId] ?? 'original'}
       columnKind={columnKinds[columnMenu.columnId]}
@@ -923,7 +947,11 @@
       on:hide={(event) => void hideColumn(event.detail.columnId)}
       on:freeze={(event) => freezeColumn(event.detail.columnId)}
       on:unfreeze={unfreezeColumns}
-      on:format={(event) => { columnMenu = null; dispatch('columnFormat', event.detail); }}
+      on:format={(event) => {
+        columnMenu?.trigger.focus({ preventScroll: true });
+        columnMenu = null;
+        dispatch('columnFormat', event.detail);
+      }}
       on:rule={(event) => { columnMenu = null; dispatch('columnRule', event.detail); }}
       on:group={(event) => { columnMenu = null; dispatch('columnGroup', event.detail); }}
       on:close={(event) => {
@@ -936,6 +964,8 @@
 <style>
   .column-heading { gap: 0; }
   .column-sort { user-select: none; -webkit-user-select: none; touch-action: none; padding-left: 8px; padding-right: 0; }
+  .column-heading-title { display: inline-flex; min-width: 0; align-items: baseline; gap: 5px; }
+  .column-utc-offset { flex-shrink: 0; color: var(--muted); font-size: 0.85em; white-space: nowrap; }
   .column-actions-trigger { flex-basis: 16px; width: 16px; }
   .column-heading.dragging .column-sort { cursor: grabbing; }
   .table-query-state { position: absolute; inset: 38px 0 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 18px; background: var(--surface); text-align: center; }

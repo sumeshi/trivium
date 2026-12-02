@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { CellKind } from '../../types';
 
   import { copyText } from '../../ipcValues';
   import { writeClipboard } from '../../clipboard';
   import { normalizeSearchText } from '../../searchScope';
   import { useWorkspace } from "../../workspaceContext";
-  const { backend, projectDetail, search, addFilterCondition, createReadScope } = useWorkspace();
+  import { NEARBY_DURATIONS } from '../../nearbyEvents';
+  import type { NearbyIntent, NearbyMinutes } from '../../nearbyEvents';
+  const { backend, projectDetail, columnLabels, search, addFilterCondition, createReadScope } = useWorkspace();
 
   const reads = createReadScope();
   const MAX_SEARCH_BYTES = 64 * 1024;
@@ -20,11 +22,14 @@
   export let kind: CellKind;
   export let x: number;
   export let y: number;
+  export let nearbyActive = false;
+  export let timeColumns: readonly string[] = [];
 
   const dispatch = createEventDispatcher<{
     close: void;
     notify: { message: string; tone: 'success' | 'error' };
     iocRule: { projectId: string; columnId: string; value: string };
+    nearby: NearbyIntent;
   }>();
 
   let menuEl: HTMLDivElement | null = null;
@@ -38,6 +43,7 @@
   // that would silently match a literal "null" or empty string instead.
   $: filterable = kind !== 'null' && kind !== 'missing';
   $: searchable = filterable && (truncated || Boolean(normalizeSearchText(preview)));
+  let timeColumn = timeColumns[0] ?? '';
 
   onDestroy(() => {
     alive = false;
@@ -54,11 +60,10 @@
     top = y + rect.height + margin > window.innerHeight ? Math.max(margin, y - rect.height) : y;
   };
 
-  onMount(async () => {
-    await tick();
+  onMount(() => {
     if (!alive || closed) return;
     placeMenu();
-    menuEl?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    menuEl?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   });
 
   const handleWindowMouseDown = (event: MouseEvent) => {
@@ -74,7 +79,9 @@
     }
   };
 
-  const handleWindowScroll = () => close();
+  const handleWindowScroll = (event: Event) => {
+    if (!(event.target instanceof Node) || !menuEl?.contains(event.target)) close();
+  };
   const handleWindowResize = () => close();
 
   /**
@@ -190,6 +197,12 @@
   const createIocRule = () => withFullValue((value, { projectId, columnId }) => {
     dispatch('iocRule', { projectId, columnId, value });
   });
+
+  const showNearby = (minutes: NearbyMinutes) => {
+    if (busy || !timeColumn || closed) return;
+    dispatch('nearby', { projectId, rowIndex, columnId: timeColumn, minutes });
+    close();
+  };
 </script>
 
 <svelte:window
@@ -204,8 +217,10 @@
   bind:this={menuEl}
   style={`left: ${left}px; top: ${top}px;`}
   role="menu"
-  aria-label="Cell actions"
+  aria-label={columnId ? 'Cell actions' : 'Row actions'}
 >
+  {#if columnId}
+  {#if !nearbyActive}
   <button
     type="button"
     role="menuitem"
@@ -228,13 +243,48 @@
     title={searchable ? 'Use this value as the search query' : NO_SEARCH_TEXT} on:click={searchValue}>
     Search
   </button>
+  {/if}
   <button type="button" role="menuitem" disabled={busy || kind === 'missing'}
     title={kind === 'missing' ? 'This field is missing; there is no value to copy.' : ''} on:click={copyValue}>
     Copy value
   </button>
+  {#if !nearbyActive}
   <button type="button" role="menuitem" disabled={busy || !filterable}
     title={filterable ? 'Create a Critical IOC rule from this exact value.' : 'Null and missing cells have no IOC rule value.'}
     on:click={createIocRule}>
     Create IOC rule…
   </button>
+  {/if}
+  {/if}
+  {#if timeColumns.length}
+    <div class="nearby-actions" class:with-cell-actions={Boolean(columnId)}>
+      <span class="nearby-menu-label">Nearby events</span>
+      {#if timeColumns.length > 1}
+        <select aria-label="Time column" bind:value={timeColumn}>
+          {#each timeColumns as column}
+            <option value={column}>{$columnLabels.get(column) ?? column}</option>
+          {/each}
+        </select>
+      {:else}
+        <span class="nearby-menu-column" title={$columnLabels.get(timeColumn) ?? timeColumn}>{$columnLabels.get(timeColumn) ?? timeColumn}</span>
+      {/if}
+      <div class="nearby-durations">
+        {#each NEARBY_DURATIONS as duration}
+          <button type="button" role="menuitem" disabled={busy} title="Show events in the entire file"
+            on:click={() => showNearby(duration.minutes)}>{duration.label}</button>
+        {/each}
+      </div>
+    </div>
+  {/if}
 </div>
+
+<style>
+  .cell-context-menu { max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+  .nearby-actions { display: grid; gap: 4px; padding: 4px; min-width: 0; }
+  .nearby-actions.with-cell-actions { margin-top: 3px; border-top: 1px solid var(--border); }
+  .nearby-menu-label { color: var(--fg); font-size: 11px; font-weight: 600; }
+  .nearby-menu-column { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nearby-actions select { width: 100%; max-width: 220px; }
+  .nearby-durations { display: flex; gap: 3px; }
+  .nearby-durations button { white-space: nowrap; border: 1px solid var(--border); padding: 3px 5px; }
+</style>

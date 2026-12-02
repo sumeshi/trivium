@@ -7,7 +7,7 @@
   import { open } from '@tauri-apps/plugin-dialog';
   import { annotationVersions } from './lib/annotationVersions';
   import { createBackend, listenToJobEvents } from './lib/backend';
-  import type { Backend } from './lib/backend';
+  import type { Backend, OpenGroupCsvArgs } from './lib/backend';
   import Sidebar from './lib/components/app/Sidebar.svelte';
   import Header from './lib/components/app/Header.svelte';
   import ProjectView from './lib/components/ProjectView.svelte';
@@ -40,6 +40,13 @@
   const extractions = createExtractScan(backend, message => showToast(message, 'error'));
   const extractState = extractions.state;
   let stopExtractJobs: UnlistenFn | undefined;
+  let pendingGroupResults: { requestId: string; projectId: string } | null = null;
+  const cancelGroupResults = () => {
+    if (!pendingGroupResults) return;
+    const { requestId } = pendingGroupResults;
+    pendingGroupResults = null;
+    void backend.cancelRequest(requestId).catch(() => {});
+  };
 
   onDestroy(() => {
     appDestroyed = true;
@@ -47,6 +54,7 @@
     stopFileDropListener?.();
     stopExtractJobs?.();
     extractions.dispose();
+    cancelGroupResults();
     fileDrop.dispose();
     close.dispose();
     projectController.dispose();
@@ -70,7 +78,7 @@
       showToast(message, 'error');
       void tick().then(() => activeView?.focusUnsavedDraft());
     },
-    freeze: () => { extractions.cancel(); activeView?.pauseForClose(); },
+    freeze: () => { extractions.cancel(); cancelGroupResults(); activeView?.pauseForClose(); },
     drain: flushAllSaves,
     flushActive: async () => {
       await tick();
@@ -199,6 +207,7 @@
   const deleteProject = async (projectId: string) => {
     if (editsBlocked()) return;
     if ($extractState.pending?.request.projectId === projectId) extractions.cancel();
+    if (pendingGroupResults?.projectId === projectId) cancelGroupResults();
     try {
       await acceptSave(async () => {
         captureActive();
@@ -273,6 +282,7 @@
   };
 
   const closeTab = async (projectId: string, selectAdjacent = true) => {
+    if (pendingGroupResults?.projectId === projectId) cancelGroupResults();
     if ($projectState.temporaryProjectIds.includes(projectId)) {
       pendingDeletions.add(projectId);
       try { await projectController.deleteProject(projectId, tick, selectAdjacent); }
@@ -301,6 +311,7 @@
     if ($projectState.creating) { showToast('Wait for the import to finish before closing multiple tabs.', 'error'); return; }
     tabCloseBusy = true;
     if (!keepProjectId || targets.includes($extractState.pending?.request.projectId ?? '')) extractions.cancel();
+    if (targets.includes(pendingGroupResults?.projectId ?? '')) cancelGroupResults();
     try {
       await acceptSave(async () => {
         captureActive();
@@ -340,6 +351,37 @@
         showToast(`Extracted CSV ready: ${result.meta.source_file_name || result.meta.name}`);
       });
     } catch (error) { showToast(errorMessage(error, 'Could not start extraction.'), 'error'); }
+  };
+
+  const startGroupResults = async (args: OpenGroupCsvArgs) => {
+    if (editsBlocked() || pendingGroupResults) return;
+    const { projectId } = args;
+    if (!$projectState.openProjectIds.includes(projectId)) return;
+    const requestId = crypto.randomUUID();
+    const current = () => pendingGroupResults?.requestId === requestId;
+    pendingGroupResults = { projectId, requestId };
+    try {
+      await acceptSave(async () => {
+        const result = await backend.openGroupCsv({ ...args, requestId }).catch(error => {
+          if (current()) showToast(errorMessage(error, 'Could not open group results.'), 'error');
+          return null;
+        });
+        if (!result) return;
+        if (!current() || appDestroyed || !closeReady || close.isBlocked() || !$projectState.openProjectIds.includes(projectId)) {
+          await backend.deleteProject(result.meta.id);
+          return;
+        }
+        const activate = $projectState.selectedProjectId === projectId && !tabCloseBusy
+          && !activeView?.unsavedDraftMessage() && activeView?.canAutoNavigate() !== false;
+        if (activate) captureActive();
+        await projectController.adoptTemporaryProject(result, activate);
+        showToast(`Group CSV ready: ${result.meta.source_file_name || result.meta.name}`);
+      });
+    } catch (error) {
+      showToast(errorMessage(error, 'Could not open group results.'), 'error');
+    } finally {
+      if (current()) pendingGroupResults = null;
+    }
   };
 
   const startCloseListener = async () => {
@@ -451,6 +493,7 @@
             projectDetail={$projectState.projectDetail}
             session={sessions.get($projectState.selectedProjectId) ?? null}
             extractPending={$extractState.pending}
+            openingGroupResults={pendingGroupResults !== null}
             extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
             onSessionSnapshot={retainSession}
             on:refresh={handleRefreshRequest}
@@ -458,6 +501,7 @@
             on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}
             on:notify={handleNotify}
             on:extract={(event) => void startExtraction(event.detail)}
+            on:openGroupResults={(event) => void startGroupResults(event.detail)}
           />
         </div>
         {/key}

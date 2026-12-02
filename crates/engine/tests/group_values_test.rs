@@ -54,6 +54,7 @@ fn payload(id: Uuid, columns: &[String]) -> GroupTreePayload {
         condition: None,
         group_columns: columns.to_vec(),
         group_granularities: Vec::new(),
+        time_column: None,
     }
 }
 

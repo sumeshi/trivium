@@ -75,9 +75,14 @@ test("invalid stored group settings cannot claim unrelated rules or widen the sa
   const owned = source.snapshotGroupFilter()!;
   const wire = stored({ condition: get(source.conditionTree) as unknown as Record<string, unknown>, groupPanel: {
     open: true, columns: [columns[0]], granularities: {}, sortBy: "count", sortDirection: "desc",
+    timeColumn: columns[1],
     filter: { ids: [manualId, ...owned.ids], selection: owned.selection },
   } });
   const validShape = savedViewFromUnknown(wire, columns)!;
+  assert.equal(validShape.groupPanel?.timeColumn, columns[1]);
+  const missingTime = { ...wire, groupPanel: { ...wire.groupPanel!, timeColumn: "missing" } };
+  assert.deepEqual(savedViewFromUnknown(missingTime, columns)?.groupPanel?.columns, [columns[0]]);
+  assert.equal(savedViewFromUnknown(missingTime, columns)?.groupPanel?.timeColumn, undefined);
   const restored = createConditionState();
   restored.restoreViewConditions(validShape.condition);
   restored.restoreGroupFilter(validShape.groupPanel?.filter);
@@ -122,7 +127,7 @@ test("malformed saved literal arrays are rejected without silently changing the 
 });
 
 test('display order and ISO settings restore without changing query scope', () => {
-  const state = stored({ columnOrder: ['c000003', 'c000001', 'c000002'], columnFormats: { c000002: 'iso' } });
+  const state = stored({ columnOrder: ['c000003', 'c000001', 'c000002'], columnFormats: { c000002: 'iso', c000003: '+09:30' } });
   assert.deepEqual({ version: 1, ...savedViewFromUnknown(state, columns) }, state);
   assert.deepEqual(state.searchColumns, ['c000002']);
   assert.equal(state.sortKey, 'c000001');
@@ -131,6 +136,7 @@ test('display order and ISO settings restore without changing query scope', () =
   assert.deepEqual(savedViewFromUnknown(stale, columns)?.columnFormats, { c000002: 'iso' });
   assert.deepEqual(viewStateWarnings(stale, columns), ['column order', 'column formats']);
   assert.equal(savedViewFromUnknown({ ...state, columnFormats: { c000001: 'future' } }, columns), null);
+  assert.equal(savedViewFromUnknown({ ...state, columnFormats: { c000002: '+17:30' } }, columns), null);
 });
 
 test("unknown saved fields are reported instead of silently reset", () => {

@@ -1,6 +1,19 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
+test('nearby row actions deliver their owned timestamp column before dismissing the menu', () => runSvelteTest(String.raw`
+globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
+ createReadScope:()=>({dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:42,columnId:'',kind:'missing',preview:'',
+ truncated:false,x:0,y:0,timeColumns:['c000003','c000002']});
+const events=[];
+menu.$on('nearby',event=>events.push(event.detail));
+menu.$on('close',()=>{events.push('close');menu.$destroy();});
+menu.$capture_state().showNearby(30);
+assert.deepEqual(events,[{projectId:'case',rowIndex:42,columnId:'c000003',minutes:30},'close']);
+`));
+
 test('a completed copy notifies and closes only its still-mounted context menu', () => runSvelteTest(String.raw`
 globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{append(){}},execCommand:()=>false,
  createElement:()=>({style:{},select(){},remove(){}})};

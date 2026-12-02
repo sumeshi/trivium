@@ -93,6 +93,7 @@ fn main() {
             search_projects,
             histogram,
             group_tree,
+            open_group_csv,
             time_analysis,
             surrounding_rows,
             bulk_preview,

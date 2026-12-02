@@ -160,7 +160,7 @@ test("removing the last group level retires errors, pending replies and displaye
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 const pending=[];
 globalThis.__annotations=writable({});
-globalThis.__workspace={backend:writable({groupTree:()=>new Promise((resolve,reject)=>pending.push({resolve,reject}))}),
+globalThis.__workspace={backend:writable({groupTree:()=>new Promise((resolve,reject)=>pending.push({resolve,reject}))}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp'],column_kinds:{timestamp:'datetime'}}),
  columnLabels:writable(new Map()),conditionTree:writable({type:'group',id:'root',kind:'and',children:[]}),
  appliedFilters:writable({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null}),
@@ -186,6 +186,52 @@ try{
  panel.$set({groupColumns:[]});await flush();
  assert.equal(state().tree,null);assert.equal(state().error,'');assert.equal(state().loading,false);
 }finally{panel.$destroy();}
+`));
+
+test("group result tabs reuse the displayed scope, datetime column and sibling sort", () => runSvelteTest(String.raw`
+const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
+const calls=[];
+const condition={column:'',op:'contains',values:['keep'],negated:false};
+const filters=writable({search:'',searchColumns:['message'],flag:'all',bookmarkedOnly:false,condition});
+const occurrence={timestamp:'2026-12-02T00:00:00.000000001Z',rowIndex:42};
+globalThis.__annotations=writable({});
+globalThis.__workspace={
+ backend:writable({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
+  nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}}),
+ columnFormats:writable({}),columnLabels:writable(new Map()),appliedFilters:filters,
+ projectDetail:writable({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}}),
+ groupSelection:writable(null),filterByGroupPath(){},clearGroupFilter(){},
+ createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
+const Panel=await compileHeadless('GroupingPanel');
+const panel=await mountHeadless(Panel,{groupColumns:['host'],timeColumn:'timestamp',sortBy:'name',sortDirection:'asc'});
+const exports=[], jumps=[];
+panel.$on('openResults',event=>exports.push(event.detail));
+panel.$on('jumpOccurrence',event=>jumps.push(event.detail));
+try{
+ await flush();
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].timeColumn,'timestamp');
+ assert.equal(panel.$capture_state().tree.nodes[0].first.rowIndex,42);
+ panel.$capture_state().openResults();
+ const {requestId,...scope}=calls[0];
+ assert.deepEqual(exports,[{...scope,groupSortBy:'name',groupSortDirection:'asc'}]);
+ panel.$capture_state().jumpOccurrence(42);
+ assert.deepEqual(jumps,[42]);
+ panel.$set({openingResults:true,jumpReady:false});
+ await flush();
+ panel.$capture_state().openResults();
+ panel.$capture_state().jumpOccurrence(42);
+ assert.equal(exports.length,1);
+ assert.equal(jumps.length,1);
+ filters.update(filter=>({...filter,searchColumns:['host']}));
+ await flush();
+ assert.equal(calls.length,2,'a condition-only scope change must rescan groups');
+ assert.deepEqual(calls[1].searchColumns,['host']);
+ panel.$set({timeColumn:''});
+ await flush();
+ assert.equal(calls.length,3);
+ assert.equal('timeColumn' in calls[2],false);
+} finally { panel.$destroy(); }
 `));
 
 test("repeated group selection is a no-op and Ungroup restores pre-existing OR rules", () => {
@@ -396,7 +442,7 @@ const columns=['host','user','event'];
 const path=['alpha','alice','9007199254740993'].map(label=>({label,value:label,count:1,children:[]}));
 const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();}};
 globalThis.__annotations=writable({});
-globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),
+globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns,column_kinds:{host:'string',user:'string',event:'int'}}),
  columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition})),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
@@ -450,7 +496,7 @@ const history=createViewHistory();history.setHistoryProject('case');history.rese
 const record=()=>history.recordAppliedCondition(0,get(conditions.conditionTree),0,conditions.snapshotGroupFilter());
 const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();}};
 globalThis.__annotations=writable({});
-globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),
+globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>({columns:request.groupColumns,nodes:[],total:1})}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns:[...columns,'gate','tenant'],column_kinds:{host:'string',user:'string',event:'int'}}),
  columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition})),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
@@ -484,7 +530,7 @@ const path=[{label:'alpha',value:'alpha',count:1,children:[]}];
 const requests=[];
 const flush=async()=>{for(let i=0;i<8;i++){await Promise.resolve();await tick();}};
 globalThis.__annotations=writable({});
-globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>{requests.push(request);return {columns:request.groupColumns,nodes:path,total:1};}}),
+globalThis.__workspace={...conditions,backend:writable({groupTree:async request=>{requests.push(request);return {columns:request.groupColumns,nodes:path,total:1};}}),columnFormats:writable({}),
  projectDetail:writable({project:{meta:{id:'case'}},columns:['host','time'],column_kinds:{host:'string',time:'datetime'}}),
  columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition})),
  goBack(){},canGoBack:writable(false),

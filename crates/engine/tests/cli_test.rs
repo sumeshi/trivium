@@ -141,10 +141,13 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     assert_eq!(stats["missing"], 0);
     let grouping = cli.call(
         "group_tree",
-        json!({"projectId":id,"groupColumns":[name],"flagFilter":"critical"}),
+        json!({"projectId":id,"groupColumns":[name],"flagFilter":"critical","timeColumn":time}),
     );
     assert_eq!(grouping["total"], 1);
     assert_eq!(grouping["nodes"][0]["label"], "alpha");
+    let observed = json!({"timestamp":"2026-11-07T16:02:03.000000001Z","rowIndex":0});
+    assert_eq!(grouping["nodes"][0]["first"], observed);
+    assert_eq!(grouping["nodes"][0]["last"], observed);
     let histogram = cli.call(
         "histogram",
         json!({"projectId":id,"column":number,"flagFilter":"critical","buckets":4}),

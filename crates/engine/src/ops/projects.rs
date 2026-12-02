@@ -193,7 +193,7 @@ pub fn create_project_from_path_with_job(
     create_project_impl(store, payload, source, job, false)
 }
 
-/// Extraction results use the ordinary import/storage/query path. Their owned
+/// Generated results use the ordinary import/storage/query path. Their owned
 /// marker is published with the case, so they never enter the Recent list.
 pub(crate) fn create_temporary_project_with_job(
     store: &ProjectsStore,
@@ -342,7 +342,7 @@ fn create_project_impl(
         save_flags(&database_path, &imported.flags).map_err(AppError::from)?;
     }
 
-    // Ordinary imports discard the copied source. Temporary extraction cases
+    // Ordinary imports discard the copied source. Temporary result cases
     // keep their generated CSV and marker inside the atomic publication.
     if temporary {
         temporary::retain_source(staging.path(), &copied.path)?;

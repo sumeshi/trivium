@@ -5,11 +5,12 @@ use serde_json::{json, Value};
 use trivium_engine::{
     analysis::group_time::GroupGranularity,
     condition::{Condition, Group, GroupKind, Node, Op},
+    jobs::JobContext,
     ops::{
         self,
         flags::UpdateFlagPayload,
-        group::{GroupTreePayload, GroupTreeResponse},
-        projects::CreateProjectPayload,
+        group::{open_group_csv, GroupTreeNode, GroupTreePayload, GroupTreeResponse},
+        projects::{CreateProjectPayload, ProjectRequest},
         rows::{QueryRowsPayload, QuerySpec},
     },
     store::ProjectsStore,
@@ -60,6 +61,7 @@ fn payload(
         condition: None,
         group_columns: columns,
         group_granularities: granularities,
+        time_column: None,
     }
 }
 
@@ -295,5 +297,171 @@ fn invalid_times_are_reported_and_existing_filters_can_exclude_them() {
     .unwrap_err()
     .to_string();
     assert!(mismatch.contains("matching granularity"), "{mismatch}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+type Endpoint<'a> = (&'a str, usize);
+
+fn endpoints(node: &GroupTreeNode) -> Option<(Endpoint<'_>, Endpoint<'_>)> {
+    let first = node.first.as_ref()?;
+    let last = node.last.as_ref()?;
+    Some((
+        (&first.timestamp, first.row_index),
+        (&last.timestamp, last.row_index),
+    ))
+}
+
+#[test]
+fn observed_endpoints_use_filtered_rows_and_exact_instants_at_every_level() {
+    let (root, store, id, ids) = setup(&[
+        json!({"provider":"A","channel":"System","ts":"2026-11-15T03:12:29.000000002Z","scope":"keep"}),
+        json!({"provider":"A","channel":"System","ts":"2026-11-15T12:12:04.000000001+09:00","scope":"keep"}),
+        json!({"provider":"A","channel":"System","ts":"2026-11-15T03:12:04.000000001Z","scope":"keep"}),
+        json!({"provider":"A","channel":"System","ts":"not-a-date","scope":"keep"}),
+        json!({"provider":"A","channel":"System","ts":"2026-11-15T00:00:00Z","scope":"exclude"}),
+        json!({"provider":"A","channel":"Application","ts":"2026-11-15T04:00:00Z","scope":"keep"}),
+        json!({"provider":"A","channel":"Invalid","ts":null,"scope":"keep"}),
+        json!({"provider":"B","channel":"System","scope":"keep"}),
+    ]);
+    let timestamp = common::id(&ids, "/ts");
+    let mut request = payload(
+        id,
+        vec![common::id(&ids, "/provider"), common::id(&ids, "/channel")],
+        vec![],
+    );
+    request.search = Some("keep".into());
+    request.search_columns = Some(vec![common::id(&ids, "/scope")]);
+    request.time_column = Some(timestamp);
+    let response = ops::group::group_tree(&store, request).unwrap();
+    assert_eq!(response.total, 7);
+    let [a, b] = response.nodes.as_slice() else {
+        panic!("expected two providers")
+    };
+    assert_eq!(a.count, 6);
+    assert_eq!(a.label, "A");
+    assert_eq!(b.count, 1);
+    assert!(endpoints(b).is_none());
+    assert_eq!(
+        endpoints(a),
+        Some((
+            ("2026-11-15T03:12:04.000000001Z", 1),
+            ("2026-11-15T04:00:00Z", 5)
+        ))
+    );
+    let [application, invalid, system] = a.children.as_slice() else {
+        panic!("expected three channels")
+    };
+    assert_eq!(application.label, "Application");
+    assert_eq!(
+        endpoints(application),
+        Some((("2026-11-15T04:00:00Z", 5), ("2026-11-15T04:00:00Z", 5)))
+    );
+    assert_eq!(invalid.label, "Invalid");
+    assert_eq!(invalid.count, 1);
+    assert!(endpoints(invalid).is_none());
+    assert_eq!(system.label, "System");
+    assert_eq!(system.count, 4);
+    assert_eq!(
+        endpoints(system),
+        Some((
+            ("2026-11-15T03:12:04.000000001Z", 1),
+            ("2026-11-15T03:12:29.000000002Z", 0)
+        ))
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
+    let (root, store, id, ids) = setup(&[
+        json!({"Provider":"A","Channel":"System","ts":"2026-11-15T03:12:29Z","scope":"keep"}),
+        json!({"Provider":"A","Channel":"System","ts":"2026-11-15T12:12:04+09:00","scope":"keep"}),
+        json!({"Provider":"A","Channel":"=raw,\ntext","ts":"2026-11-15T01:00:00Z","scope":"keep"}),
+        json!({"Provider":"B","Channel":"(missing / null)","ts":null,"scope":"keep"}),
+        json!({"Provider":"B","Channel":"","ts":null,"scope":"keep"}),
+        json!({"Provider":"B","ts":null,"scope":"keep"}),
+        json!({"Provider":"B","Channel":"Excluded","ts":"2026-11-15T00:00:00Z","scope":"exclude"}),
+    ]);
+    let request = serde_json::from_value(json!({
+        "projectId": id,
+        "groupColumns": [common::id(&ids, "/Provider"), common::id(&ids, "/Channel")],
+        "timeColumn": common::id(&ids, "/ts"),
+        "groupSortBy": "count",
+        "groupSortDirection": "desc",
+        "search": "keep",
+        "searchColumns": [common::id(&ids, "/scope")]
+    }))
+    .unwrap();
+    let project = open_group_csv(&store, request, &JobContext::none()).unwrap();
+    assert!(ops::projects::is_temporary_project(
+        &store,
+        &project.meta.id
+    ));
+    assert_eq!(ops::projects::list_projects(&store).unwrap().len(), 1);
+    assert_eq!(project.meta.total_records, 5);
+    assert_eq!(
+        project.meta.source_file_name.as_deref(),
+        Some("groups-events.csv")
+    );
+    assert_eq!(
+        project.meta.description.as_deref(),
+        Some("Grouped filtered results from events.jsonl (6 rows)")
+    );
+    let derived_path = PathBuf::from(project.meta.source_path.as_ref().unwrap());
+    let mut saved = csv::Reader::from_path(&derived_path).unwrap();
+    assert_eq!(
+        saved.headers().unwrap().iter().collect::<Vec<_>>(),
+        ["Provider", "Channel", "Count", "First seen", "Last seen"]
+    );
+    let records = saved.records().collect::<Result<Vec<_>, _>>().unwrap();
+    let rows: Vec<_> = records
+        .iter()
+        .map(|row| row.iter().collect::<Vec<_>>())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            [
+                "A",
+                "System",
+                "2",
+                "2026-11-15T03:12:04Z",
+                "2026-11-15T03:12:29Z"
+            ],
+            [
+                "A",
+                "=raw,\ntext",
+                "1",
+                "2026-11-15T01:00:00Z",
+                "2026-11-15T01:00:00Z"
+            ],
+            ["B", "", "1", "", ""],
+            ["B", "(missing / null) 2", "1", "", ""],
+            ["B", "(missing / null)", "1", "", ""],
+        ]
+    );
+    drop(saved);
+    let output_ids = common::column_ids(&store, project.meta.id);
+    let output_rows = common::rows(&store, project.meta.id);
+    for (row, expected) in output_rows.iter().zip(rows) {
+        for (column, expected) in ["Provider", "Channel", "Count", "First seen", "Last seen"]
+            .iter()
+            .zip(expected)
+        {
+            assert_eq!(
+                common::cell_text(row, &common::id(&output_ids, column)),
+                Some(expected)
+            );
+        }
+    }
+    ops::projects::delete_project(
+        &store,
+        ProjectRequest {
+            project_id: project.meta.id,
+        },
+    )
+    .unwrap();
+    assert!(!derived_path.exists());
+    assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
     fs::remove_dir_all(root).unwrap();
 }

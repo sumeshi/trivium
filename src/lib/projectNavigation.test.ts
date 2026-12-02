@@ -13,7 +13,7 @@ const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv',created_at:'2026
 const detail=id=>({project:summary(id),columns:['c1'],columns_meta:[],column_max_chars:{},
   column_kinds:{},color_rules:[],iocs:[],hidden_columns:[],});
 const failReads=new Set();
-const loaded=[],deleted=[],extractionJobs=[],deleteJobs=[];
+const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],deleteJobs=[],cancelledRequests=[];
 let failDelete=false,holdDeletes=false,finished=0;
 mockIPC((command,args)=>{
   if(command==='list_projects') return [summary('a'),summary('b')];
@@ -31,8 +31,9 @@ mockIPC((command,args)=>{
   }
   if(command==='finish_app_close') { finished++;return; }
   if(command==='cancel_app_close') return;
-  if(command==='cancel_request_jobs') return 0;
+  if(command==='cancel_request_jobs') { cancelledRequests.push(args.requestId);return 0; }
   if(command==='extract_values') return new Promise(resolve=>extractionJobs.push({request:args.payload,resolve}));
+  if(command==='open_group_csv') return new Promise(resolve=>groupJobs.push({request:args.payload,requestId:args.requestId,resolve}));
   throw new Error('Unexpected IPC '+command);
 });
 globalThis.__annotations=(await import('./src/lib/annotationVersions.ts')).annotationVersions;
@@ -45,6 +46,7 @@ const state=app.$capture_state();
 await state.projectController.loadProjects();
 const extract=()=>state.startExtraction({sourceName:'a.csv',request:{projectId:'a',columns:['c1'],scope:'filtered',
   search:'host:ws01',format:{schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'}}});
+const groups=()=>state.startGroupResults({projectId:'a',groupColumns:['c1'],timeColumn:'time',groupSortBy:'count',groupSortDirection:'desc'});
 `;
 
 test('Recent shows committed flag counts after tab changes without requerying a hidden project list', () => runSvelteTest(appFixture + String.raw`
@@ -148,6 +150,38 @@ assert.equal(get(state.projectState).selectedProjectId,'result-0');
 assert.deepEqual(loaded,['a','result-0']);
 await state.handleSelectProject('a');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
+app.$destroy();
+clearMocks();
+`));
+
+test('group results activate from the source, respect later tab changes and clean up late publication after close', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const active=groups();
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(groupJobs[0].request.timeColumn,'time');
+assert.equal(groupJobs[0].request.groupSortBy,'count');
+groupJobs[0].resolve(summary('group-results'));
+await active;
+assert.equal(get(state.projectState).selectedProjectId,'group-results');
+assert.deepEqual(get(state.projectState).temporaryProjectIds,['group-results']);
+await state.handleSelectProject('a');
+const background=groups();
+await new Promise(resolve=>setImmediate(resolve));
+await state.handleSelectProject('b');
+groupJobs[1].resolve(summary('background-groups'));
+await background;
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.ok(get(state.projectState).temporaryProjectIds.includes('background-groups'));
+assert.ok(!loaded.includes('background-groups'));
+await state.handleSelectProject('a');
+const pending=groups();
+await new Promise(resolve=>setImmediate(resolve));
+await state.handleCloseTab('a');
+assert.ok(cancelledRequests.includes(groupJobs[2].requestId));
+groupJobs[2].resolve(summary('retired-groups'));
+await pending;
+assert.ok(deleted.includes('retired-groups'));
+assert.ok(!get(state.projectState).openProjectIds.includes('retired-groups'));
 app.$destroy();
 clearMocks();
 `));

@@ -15,6 +15,7 @@ interface NavigationOptions {
   isFilterPending: () => boolean;
   beforeScroll: () => void;
   notify: (message: string) => void;
+  useAppliedFilters?: () => boolean;
 }
 
 /** Distinguishes original evidence IDs from positions in the current result. */
@@ -60,15 +61,16 @@ export function createWorkspaceNavigation(
   };
 
   const navigationQuery = () => {
-    const search = normalizeSearchText(get(workspace.search));
-    const condition = structuredClone(get(workspace.conditionPayload));
+    const applied = options.useAppliedFilters?.() ? get(workspace.appliedFilters) : null;
+    const search = normalizeSearchText(applied?.search ?? get(workspace.search));
+    const condition = structuredClone(applied ? applied.condition : get(workspace.conditionPayload));
     return {
       projectId: get(workspace.currentProjectId),
       search,
-      searchColumns: effectiveSearchColumns(search, get(workspace.searchColumns), condition),
+      searchColumns: effectiveSearchColumns(search, applied?.searchColumns ?? get(workspace.searchColumns), condition),
       condition,
-      flagFilter: get(workspace.flagFilter),
-      bookmarkedOnly: get(workspace.bookmarkedOnly),
+      flagFilter: applied?.flag ?? get(workspace.flagFilter),
+      bookmarkedOnly: applied?.bookmarkedOnly ?? get(workspace.bookmarkedOnly),
       sortKey: get(workspace.sortKey),
       sortDirection: get(workspace.sortDirection),
     };
@@ -119,6 +121,7 @@ export function createWorkspaceNavigation(
       }
       scrollToRow(result.position, true);
       if (showContext) bookmarkRowIndex.set(rowIndex);
+      return true;
     } catch (error) {
       if (isCurrent()) options.notify(errorMessage(error));
     } finally {

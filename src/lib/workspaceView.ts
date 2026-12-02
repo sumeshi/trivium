@@ -19,6 +19,7 @@ interface ViewOptions {
   scrollLeft: () => number;
   signature: () => string;
   notify: (message: string) => void;
+  persistentView?: (state: ViewState) => ViewState;
 }
 
 /** View persistence and lightweight tab snapshots share a single projection. */
@@ -89,7 +90,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   };
   const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
     if (disposed || !projectId || !writable || !options.isReady() || projectId !== get(workspace.currentProjectId)) return;
-    const state = buildViewState();
+    const current = buildViewState();
+    const state = options.persistentView?.(current) ?? current;
     try { await saveWorkspaceView(options.backend, projectId, state); }
     catch (error) {
       console.error("[view] failed to save view state:", error);

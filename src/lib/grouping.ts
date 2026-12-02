@@ -23,6 +23,7 @@ export interface GroupPanelSettings {
   open: boolean;
   columns: string[];
   granularities: Record<string, GroupGranularity>;
+  timeColumn?: string;
   sortBy: GroupSortKey;
   sortDirection: GroupSortDirection;
 }

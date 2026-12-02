@@ -22,6 +22,9 @@
   export let projectId: string;
   export let selected = false;
   export let bookmarkTarget = false;
+  export let nearbyTarget = false;
+  export let nearbyActive = false;
+  export let nearbyAvailable = false;
   export let largePage = false;
   export let showLargeNotice = false;
   export let columns: readonly TableColumn[];
@@ -34,7 +37,7 @@
   export let frozenPan: number;
   export let lastFrozen: string | null;
   export let focusColumn: (index: number) => void;
-  export let openCellMenu: (event: MouseEvent, row: CachedRow, column: string) => void;
+  export let openCellMenu: (event: MouseEvent | KeyboardEvent, row: CachedRow, column?: string) => void;
   export let columnTab: (event: KeyboardEvent, index: number, position: number) => void;
   const activationIdentity = (target: EventTarget | null) => ({
     projectId, rowIndex: row?.row_index ?? null,
@@ -100,6 +103,7 @@
   class:alt-row={position % 2 === 1}
   class:loading={!row && !largePage}
   class:bookmarked={row?.bookmarked === true}
+  class:nearby-target={nearbyTarget}
   style:grid-template-columns={gridTemplate}
   style:--row-color={displayRowColor(row?.color)}
 >
@@ -130,8 +134,21 @@
         />
       {/if}
     </div>
-    <div class="cell index sticky-index" class:sticky={pinControls} aria-current={bookmarkTarget ? 'location' : undefined}
-      title={bookmarkTarget ? 'Current bookmark' : row?.bookmarked ? 'Bookmarked row' : undefined}>{row ? row.row_index + 1 : '…'}</div>
+    {#if row && nearbyAvailable}
+      <button type="button" class="cell index sticky-index" class:sticky={pinControls}
+        aria-current={nearbyTarget || bookmarkTarget ? 'location' : undefined}
+        aria-label={`Nearby events for row ${row.row_index + 1}`} aria-haspopup="menu"
+        title={nearbyTarget ? 'Nearby events anchor' : 'Show nearby events'}
+        on:mousedown={(event) => { if (event.button === 2) event.preventDefault(); }}
+        on:contextmenu={(event) => row && openCellMenu(event, row)}
+        on:click={(event) => row && openCellMenu(event, row)}
+        on:keydown={(event) => {
+          if (row && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) openCellMenu(event, row);
+        }}>{row.row_index + 1}</button>
+    {:else}
+      <div class="cell index sticky-index" class:sticky={pinControls} aria-current={bookmarkTarget ? 'location' : undefined}
+        title={bookmarkTarget ? 'Current bookmark' : row?.bookmarked ? 'Bookmarked row' : undefined}>{row ? row.row_index + 1 : '…'}</div>
+    {/if}
     <div class="cell flag sticky-flag" class:sticky={pinControls}>
       {#if row}
         <div class="flag-buttons">
@@ -206,7 +223,8 @@
         row && column.id in row.displayCache
           ? row.displayCache[column.id]
           : null}
-      {@const formatted = columnKinds[column.id] === 'datetime' && $columnFormats[column.id] === 'iso' && row ? formatIsoCell(row.cells[column.id]) : null}
+      {@const displayFormat = columnKinds[column.id] === 'datetime' ? $columnFormats[column.id] : undefined}
+      {@const formatted = row && displayFormat ? formatIsoCell(row.cells[column.id], displayFormat) : null}
       <button
         type="button"
         class="cell"
@@ -239,6 +257,10 @@
         on:keydown={(event) => {
           columnTab(event, column.index, position);
           if (event.defaultPrevented || !row || !projectId) return;
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            openCellMenu(event, row, column.id);
+            return;
+          }
           handleCellKeydown(
             event,
             projectId,
@@ -265,6 +287,7 @@
   {#key `${tagMenu.projectId}:${tagMenu.rowIndex}`}
     <RowTagsMenu projectId={tagMenu.projectId} rowIndex={tagMenu.rowIndex} tags={tagMenu.tags}
       trigger={tagMenu.trigger} menuId={`row-tags-${tagMenu.projectId}-${tagMenu.rowIndex}`}
+      searchable={!nearbyActive}
       on:close={(event) => closeTags(event.detail)} on:choose={(event) => chooseTag(event.detail.tag)} />
   {/key}
 {/if}

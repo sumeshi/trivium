@@ -11,8 +11,8 @@
   import FilterStatus from './project_view/FilterStatus.svelte';
   import { clearFilterInputs } from '../appliedFilterSummary';
   import { effectiveSearchScopeKey, normalizeSearchText } from '../searchScope';
-  import type { LoadProjectResponse } from '../types';
-  import type { Backend } from '../backend';
+  import type { LoadProjectResponse, ViewState } from '../types';
+  import type { Backend, OpenGroupCsvArgs } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../extractTypes';
   import { errorMessage } from '../errors';
   import { buildExportArgs, exportFileName } from '../exportFlow';
@@ -38,9 +38,11 @@
   import { createWorkspaceNavigation } from "../workspaceNavigation";
   import { createWorkspaceView } from "../workspaceView";
   import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
-  import { formatIsoCell } from "../dateDisplay";
-  import type { ColumnDisplayFormat } from "../dateDisplay";
+  import { formatDateTimeInColumn, type ColumnDisplayFormat } from "../dateDisplay";
   import { acceptSave } from '../saveDrain';
+  import { makeNearbyWindow, nearbyFilters, NEARBY_DURATIONS } from '../nearbyEvents';
+  import type { NearbyIntent, NearbyWindow } from '../nearbyEvents';
+  import { shortTimelineLabel } from '../timelineRange';
 
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
@@ -50,6 +52,7 @@
   export let temporary = false;
   export let extractPending: ExtractPending | null = null;
   export let extractError: string | null = null;
+  export let openingGroupResults = false;
 
   const workspace = createWorkspaceController((projectId, entries) => dispatch('iocsSaved', { projectId, entries }));
   provideWorkspace(workspace);
@@ -70,6 +73,7 @@
     notify: { message: string; tone: 'success' | 'error' };
     summary: { projectId: string; flagged: number; hiddenColumns: string[] };
     extract: ExtractIntent;
+    openGroupResults: OpenGroupCsvArgs;
     iocsSaved: { projectId: string; entries: LoadProjectResponse['iocs'] };
   }>();
 
@@ -105,6 +109,21 @@
   let closePrepared = false;
   let persistenceWasClosing = false;
   let memoDialog: MemoEditorDialog | undefined;
+  let nearby: NearbyWindow | null = null;
+  type ViewportPosition = { top: number; height: number; rowHeight: number; totalRows: number; signature: string };
+  let nearbyOriginal: { session: WorkspaceSession; filters: AppliedFilters; viewport: ViewportPosition } | null = null;
+  let nearbyRestoreViewport: ViewportPosition | null = null;
+  let nearbyReadRevision = 0;
+  let nearbyLoading = false;
+  const nearbyReads = workspace.createReadScope();
+
+  // Persist the investigation's queries and viewport while showing a temporary
+  // window. Presentation changes can still be made on the table in either view.
+  const persistentView = (state: ViewState): ViewState => {
+    const original = nearbyOriginal?.session.view;
+    return original ? { ...state, sortKey: original.sortKey, sortDirection: original.sortDirection,
+      logicalRow: original.logicalRow } : state;
+  };
 
   const queries = createWorkspaceQuery(workspace, {
     backend,
@@ -113,12 +132,20 @@
       if (pendingScrollRow === null && pendingScrollLeft === null) return;
       const savedRow = pendingScrollRow;
       const savedLeft = pendingScrollLeft;
+      const savedViewport = nearbyRestoreViewport;
       // Restore only after the spacer and column grid have their new dimensions.
       await tick();
       if (!isCurrent() || destroyed) return;
       if (savedRow !== null) {
         const row = clampRow(savedRow, response.total_filtered_rows);
         applyScrollOffset(row, response.total_filtered_rows);
+        const body = get(bodyScrollEl);
+        if (savedViewport && body && savedViewport.signature === queries.signature
+          && savedViewport.totalRows === response.total_filtered_rows && savedViewport.height === body.clientHeight
+          && savedViewport.rowHeight === get(workspace.rowHeight)) {
+          body.scrollTop = savedViewport.top;
+          workspace.scrollTop.set(body.scrollTop);
+        }
         rememberOffset(row);
       }
       if (savedLeft !== null && $bodyScrollEl) {
@@ -129,6 +156,7 @@
       // Browser clamping during the DOM update must not replace the saved row.
       if (pendingScrollRow === savedRow) pendingScrollRow = null;
       if (pendingScrollLeft === savedLeft) pendingScrollLeft = null;
+      if (nearbyRestoreViewport === savedViewport) nearbyRestoreViewport = null;
     },
     scopeChanged: (logicalRow) => {
       pendingScrollRow = logicalRow;
@@ -203,21 +231,14 @@
     schedulePersist();
   };
 
-  const changeColumnFormat = (event: CustomEvent<{ columnId: string; format: 'original' | 'iso' }>) => {
+  const changeColumnFormat = (event: CustomEvent<{ columnId: string; format: 'original' | ColumnDisplayFormat }>) => {
     const { columnId, format } = event.detail;
     if (!projectDetail.columns.includes(columnId)) return;
-    if (format === 'iso') {
-      for (const row of get(workspace.rowsCache).values()) {
-        const result = formatIsoCell(row.cells[columnId]);
-        if (result.error) {
-          dispatch('notify', { message: `${$columnLabels.get(columnId) ?? columnId}: ${result.error}`, tone: 'error' });
-          return;
-        }
-      }
-    }
-    const next: Record<string, ColumnDisplayFormat> = format === 'iso'
-      ? { ...get(columnFormats), [columnId]: 'iso' } : { ...get(columnFormats) };
+    const formats = get(columnFormats);
+    if ((formats[columnId] ?? 'original') === format) return;
+    const next = { ...formats };
     if (format === 'original') delete next[columnId];
+    else next[columnId] = format;
     columnFormats.set(next);
   };
 
@@ -237,12 +258,15 @@
     },
     signature: () => queries.signature,
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
+    persistentView,
   });
   const { flushPersist, schedulePersist } = view;
   view.watch();
 
   export function snapshotSession(): WorkspaceSession | null {
-    const snapshot = view.snapshotSession();
+    const current = view.snapshotSession();
+    const snapshot = current && nearbyOriginal
+      ? { ...nearbyOriginal.session, view: persistentView(current.view) } : current;
     if (snapshot) snapshot.extractPanel = filterControls?.snapshotExtraction() ?? session?.extractPanel;
     return snapshot;
   }
@@ -267,6 +291,7 @@
     // before taking the final view snapshot. Inert alone cannot stop window listeners.
     window.dispatchEvent(new Event('trivium-pause-gestures'));
     view.suspendPersistence(true);
+    cancelNearbyRead();
     queries.cancel();
     annotationObserver.suspend();
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
@@ -293,16 +318,112 @@
     backend,
     isReady: () => initialized && !destroyed && !closing,
     isFilterPending: () => filterTimeout !== null || annotationRefreshTimer !== null,
+    useAppliedFilters: () => nearby !== null,
     beforeScroll: () => { pendingScrollRow = null; },
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
   const { locatingRow, bookmarkRowIndex, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
   const jumpToEnteredRow = () => navigation.jumpToEnteredRow(gotoRowInput);
+  const jumpToGroupOccurrence = async (event: CustomEvent<number>) => {
+    if (await navigation.jumpToEnteredRow(event.detail + 1)) filterControls?.closeAfterGroupJump();
+  };
   const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, top => {
     lastBookmarkedOnly = false;
     bookmarkedOnly.set(false);
     return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top);
   });
+
+  function cancelNearbyRead() {
+    nearbyReadRevision += 1;
+    nearbyLoading = false;
+    nearbyReads.cancelAll();
+  }
+
+  async function showNearby(event: CustomEvent<NearbyIntent>) {
+    const intent = event.detail;
+    if (!initialized || destroyed || closing || get(currentProjectId) !== intent.projectId
+      || !projectDetail.columns.includes(intent.columnId)) return;
+    if (!canAutoNavigate()) {
+      dispatch('notify', { message: 'Save or discard the open draft before viewing nearby events.', tone: 'error' });
+      return;
+    }
+    if (get(appliedResultLoading) || filterTimeout !== null || annotationRefreshTimer !== null) {
+      dispatch('notify', { message: 'Wait for the current search before viewing nearby events.', tone: 'error' });
+      return;
+    }
+    cancelNearbyRead();
+    const revision = nearbyReadRevision, queryRevision = queries.revision;
+    const generation = get(viewGeneration);
+    const current = () => !destroyed && !closing && initialized && revision === nearbyReadRevision
+      && generation === get(viewGeneration) && get(currentProjectId) === intent.projectId
+      && queryRevision === queries.revision && filterTimeout === null && annotationRefreshTimer === null;
+    nearbyLoading = true;
+    try {
+      const cell = await nearbyReads.run('anchor', backend, requestId =>
+        backend.getCell({ projectId: intent.projectId, rowIndex: intent.rowIndex, columnId: intent.columnId, requestId }));
+      if (!current()) return;
+      const window = makeNearbyWindow(intent, cell.datetime_nanos);
+      if (!window) {
+        const label = get(columnLabels).get(intent.columnId) ?? intent.columnId;
+        throw new Error(`Row #${intent.rowIndex + 1} has no valid timestamp in ${label}.`);
+      }
+      const filters = nearbyFilters(window);
+      const located = await nearbyReads.run('window', backend, requestId => backend.locateProjectRow({
+        projectId: intent.projectId, rowIndex: intent.rowIndex, requestId,
+        search: filters.search, searchColumns: filters.searchColumns, condition: filters.condition,
+        flagFilter: filters.flag, bookmarkedOnly: filters.bookmarkedOnly, sortKey: intent.columnId, sortDirection: 'asc',
+      }));
+      if (!current()) return;
+      if (located.position === null) throw new Error('The event is unavailable in that time window.');
+      if (!nearbyOriginal) {
+        const original = snapshotSession();
+        if (!original) return;
+        const body = get(bodyScrollEl);
+        nearbyOriginal = {
+          session: original,
+          filters: get(appliedFilters),
+          viewport: {
+            top: body?.scrollTop ?? get(workspace.scrollTop),
+            height: body?.clientHeight ?? get(workspace.viewportHeight),
+            rowHeight: get(workspace.rowHeight),
+            totalRows: get(totalFilteredRows),
+            signature: queries.signature,
+          },
+        };
+      }
+      const height = get(workspace.viewportHeight) / get(workspace.rowHeight);
+      const top = Math.max(0, located.position - Math.floor(height / 2));
+      pendingScrollLeft = get(bodyScrollEl)?.scrollLeft ?? get(scrollLeft);
+      navigation.cancelLookup();
+      nearby = window;
+      sortKey.set(intent.columnId);
+      sortDirection.set('asc');
+      void applyFilters(filters, false, true, top);
+    } catch (error) {
+      if (current()) dispatch('notify', { message: errorMessage(error, 'Could not load nearby events.'), tone: 'error' });
+    } finally {
+      if (revision === nearbyReadRevision) nearbyLoading = false;
+    }
+  }
+
+  function restoreOriginalSearch() {
+    if (!nearbyOriginal || closing) return;
+    cancelNearbyRead();
+    const original = nearbyOriginal;
+    nearby = null;
+    nearbyOriginal = null;
+    navigation.cancelLookup();
+    expandedCell.set(null);
+    sortKey.set(original.session.view.sortKey);
+    sortDirection.set(original.session.view.sortDirection);
+    restoreHistory(original.session.history);
+    pendingScrollLeft = original.session.scrollLeft;
+    nearbyRestoreViewport = original.viewport;
+    void applyFilters(original.filters, false, true, original.session.view.logicalRow);
+    if (original.session.selectionSignature === queries.signature) {
+      selectedRowIds.set(new Set(original.session.selectedRowIds));
+    }
+  }
 
   const queueAnnotationRefresh = () => {
     if (closing) return;
@@ -337,6 +458,10 @@
     annotationObserver.suspend();
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
     annotationRefreshTimer = null;
+    cancelNearbyRead();
+    nearby = null;
+    nearbyOriginal = null;
+    nearbyRestoreViewport = null;
     invalidateViewRequests();
     const generation = get(viewGeneration);
     const projectId = detail.project.meta.id;
@@ -512,7 +637,7 @@
     }
   }
 
-  $: if (initialized) {
+  $: if (initialized && !nearby) {
     const searchValue = normalizeSearchText($search);
     const flagValue = $flagFilter;
     const bookmarkedValue = $bookmarkedOnly;
@@ -554,6 +679,7 @@
     scopedColumns: string[],
     restoredRow?: number
   ) => {
+    if (nearbyLoading) cancelNearbyRead();
     navigation.cancelLookup();
     const applied = get(appliedFilters);
     const condition = get(conditionPayload);
@@ -607,6 +733,7 @@
 
   const forceRefreshFilteredRows = (resetScroll: boolean) => {
     if (!projectDetail || closing) return Promise.resolve();
+    if (nearby) return applyFilters(get(appliedFilters), resetScroll, true);
     const restoredRow = pendingFilters?.restoredRow;
     resetScroll ||= pendingFilters?.resetScroll === true;
     if (filterTimeout) {
@@ -749,6 +876,7 @@
   };
 
   const handleSortChanged = () => {
+    if (nearbyLoading) cancelNearbyRead();
     const filters = get(appliedFilters);
     void applyFilters(
       {
@@ -778,12 +906,12 @@
         target.tagName === 'SELECT' ||
         target.isContentEditable
       );
-      if (!typing && event.altKey && event.key === 'ArrowLeft') {
+      if (!nearby && !typing && event.altKey && event.key === 'ArrowLeft') {
         event.preventDefault();
         goBack();
         return;
       }
-      if (!typing && event.altKey && event.key === 'ArrowRight') {
+      if (!nearby && !typing && event.altKey && event.key === 'ArrowRight') {
         event.preventDefault();
         goForward();
         return;
@@ -841,12 +969,15 @@
 <section class="project-view" inert={!initialized} aria-busy={!initialized}
   style={`--filter-status-height: ${Math.max(26, filterStatusHeight)}px;`}>
   <FilterControls bind:this={filterControls} {columnWidths} {defaultColumnWidths}
-    {extractPending} {extractError}
+    nearbyActive={nearby !== null}
+    {extractPending} {extractError} {openingGroupResults}
     extractSession={session?.projectId === projectDetail.project.meta.id ? session.extractPanel ?? null : null}
     groupSession={groupRestore}
     groupReady={initialized}
     bookmarkJumpReady={initialized && !$locatingRow && $queryCountKnown && !$appliedResultLoading && filterTimeout === null && annotationRefreshTimer === null}
     on:extract={(event) => dispatch('extract', event.detail)}
+    on:openResults={(event) => dispatch('openGroupResults', event.detail)}
+    on:jumpOccurrence={jumpToGroupOccurrence}
     on:jump={jumpToBookmark}
     on:columnWidths={event => applyPresetColumnWidths(event.detail)}
     on:grouping={event => { groupSettings = event.detail; schedulePersist(); }}
@@ -899,7 +1030,32 @@
   </div>
   </FilterControls>
 
-  <ExpandedCellDialog on:notify={(e) => dispatch('notify', e.detail)} on:iocRule={event => void addCellIoc(event)} />
+  {#if nearby}
+    {@const duration = NEARBY_DURATIONS.find(item => item.minutes === nearby?.minutes)?.label}
+    {@const start = formatDateTimeInColumn(nearby.start, $columnFormats[nearby.columnId])}
+    {@const end = formatDateTimeInColumn(nearby.end, $columnFormats[nearby.columnId])}
+    <div class="nearby-events" aria-label="Nearby events">
+      <div class="nearby-scope">
+        <strong>Entire file · {duration} around row #{nearby.rowIndex + 1}</strong>
+        <span title={`${start} → ${end}`}>
+          {$columnLabels.get(nearby.columnId) ?? nearby.columnId} ·
+          {shortTimelineLabel(start)} → {shortTimelineLabel(end)}
+        </span>
+      </div>
+      <button type="button" class="tool-button export-button" on:click={openExportDialog} disabled={$isExporting}
+        aria-label="Export nearby events" title="Export nearby events to CSV">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4v11m0 0 4-4m-4 4-4-4M4 20h16" />
+        </svg>
+      </button>
+      <button type="button" class="ghost compact-action" on:click={restoreOriginalSearch}>Back to original search</button>
+    </div>
+  {/if}
+  {#if nearbyLoading}
+    <div class="nearby-pending" role="status">Finding nearby events…</div>
+  {/if}
+
+  <ExpandedCellDialog nearbyActive={nearby !== null} on:notify={(e) => dispatch('notify', e.detail)} on:iocRule={event => void addCellIoc(event)} />
 
   <MemoEditorDialog bind:this={memoDialog} on:notify={(e) => dispatch('notify', e.detail)} />
 
@@ -912,6 +1068,8 @@
   {/if}
 
   <DataTable {columnWidths} {noteColumnWidth} {ensureRangeLoaded} bookmarkRowIndex={$bookmarkRowIndex}
+    nearbyRowIndex={nearby?.rowIndex ?? null}
+    on:nearby={(event) => void showNearby(event)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}
     on:noteWidth={changeNoteWidth}
@@ -919,5 +1077,19 @@
     on:columnWidth={changeColumnWidth} on:columnFormat={changeColumnFormat}
     on:columnRule={(event) => void filterControls?.openRuleForColumn(event.detail.columnId)}
     on:columnGroup={(event) => void filterControls?.openGroupingForColumn(event.detail.columnId)} />
-  <FilterStatus bind:height={filterStatusHeight} {temporary} on:clear={clearAllFilters} />
+  {#if !nearby}
+    <FilterStatus bind:height={filterStatusHeight} {temporary} on:clear={clearAllFilters} />
+  {/if}
 </section>
+
+<style>
+  .nearby-events { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .nearby-scope { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; font-size: 11px; }
+  .nearby-scope span { min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nearby-events button { flex-shrink: 0; }
+  .nearby-pending {
+    position: fixed; right: 16px; bottom: 16px; z-index: 30; padding: 6px 9px;
+    border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg);
+    pointer-events: none; font-size: 11px;
+  }
+</style>

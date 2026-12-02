@@ -27,7 +27,8 @@ export function visibleColumnWidth(
 
   const sort = heading.querySelector<HTMLElement>('.column-sort');
   const indicator = heading.querySelector('.sort-indicator');
-  let width = box(heading) + text(heading.querySelector('.header-label,.note-label'));
+  let width = box(heading) + text(heading.querySelector('.column-heading-title')
+    ?? heading.querySelector('.header-label,.note-label'));
   const actions = heading.querySelector<HTMLElement>('.column-actions-trigger');
   if (sort) width += box(sort) + text(indicator) + (indicator ? gap(sort) : 0)
     + outerWidth(actions) + (actions ? gap(heading) : 0);

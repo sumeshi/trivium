@@ -279,7 +279,8 @@ duration_nanos: string, count: number, };
 export type TimeAnalysis = { column: string, missing: number, invalid: number, gaps: Array<TimeSpan>, sessions: Array<TimeSpan>, bursts: Array<TimeSpan>, };
 export type GroupGranularity = "exact" | "year" | "month" | "day" | "hour" | "minute";
 export type GroupTimeRange = { start: string, end: string, };
-export type GroupTreeNode = { value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, };
+export type GroupOccurrence = { timestamp: string, rowIndex: number, };
+export type GroupTreeNode = { value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
 export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, };
 export type BulkCount = { count: number,
 /**

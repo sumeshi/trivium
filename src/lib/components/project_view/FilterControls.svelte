@@ -36,7 +36,9 @@
   export let extractSession: ExtractPanelState | null = null;
   export let groupSession: GroupPanelSettings | null = null;
   export let groupReady = true;
+  export let openingGroupResults = false;
   export let bookmarkJumpReady = true;
+  export let nearbyActive = false;
 
   let toolbarHeight = 0;
   let toolbarEl: HTMLElement;
@@ -76,6 +78,7 @@
   let iocPanel: IocRulesPanel | undefined;
   let groupColumns: string[] = [];
   let groupGranularities: Record<string, GroupGranularity> = {};
+  let groupTimeColumn = "";
   let groupSortBy: GroupSortKey = "count";
   let groupSortDirection: GroupSortDirection = "desc";
   let groupingProjectId = "";
@@ -108,6 +111,7 @@
     restoredGrouping = groupSession;
     groupColumns = [...(groupSession?.columns ?? [])];
     groupGranularities = { ...(groupSession?.granularities ?? {}) };
+    groupTimeColumn = groupSession?.timeColumn ?? '';
     groupSortBy = groupSession?.sortBy ?? 'count';
     groupSortDirection = groupSession?.sortDirection ?? 'desc';
     if (groupSession?.open && !extractSession?.open) {
@@ -117,12 +121,13 @@
   }
   $: groupOpen = activeTool === 'groups';
   $: if (groupReady) dispatch('grouping', { open: groupOpen, columns: groupColumns, granularities: groupGranularities,
-    sortBy: groupSortBy, sortDirection: groupSortDirection } satisfies GroupPanelSettings);
+    timeColumn: groupTimeColumn || undefined, sortBy: groupSortBy, sortDirection: groupSortDirection } satisfies GroupPanelSettings);
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
   }
   export function snapshotGrouping(): GroupPanelState {
     return { open: activeTool === 'groups', columns: [...groupColumns], granularities: { ...groupGranularities },
+      ...(groupTimeColumn ? { timeColumn: groupTimeColumn } : {}),
       sortBy: groupSortBy, sortDirection: groupSortDirection, filter: workspace.snapshotGroupFilter() };
   }
   $: activeGroup = tools.find((tool) => tool.id === activeTool)?.group;
@@ -133,6 +138,9 @@
     activeTool = null;
     if (restoreFocus && drawerTrigger?.isConnected) drawerTrigger.focus({ preventScroll: true });
   };
+  export function closeAfterGroupJump(): void {
+    if (activeTool === 'groups') closeTool();
+  }
   const searchByTag = (tag: string) => {
     search.set(tagSearch(tag));
     closeTool(false);
@@ -361,7 +369,7 @@
   });
 </script>
 
-<section class="filters" bind:this={toolbarEl}>
+<section class="filters" bind:this={toolbarEl} hidden={nearbyActive} style:display={nearbyActive ? 'none' : undefined}>
   <div class="filter-row">
     <div class="filter-primary">
       <slot name="history" />
@@ -488,7 +496,7 @@
     </div>
   </div>
 
-  {#if activeTool}
+  {#if activeTool && !nearbyActive}
     <div class="analysis-drawer" id="analysis-drawer" role="dialog" aria-labelledby="analysis-tool-label"
       bind:this={drawerEl} tabindex="-1" style={`top: ${toolbarHeight + 4}px;`}>
       <div class="analysis-head">
@@ -519,7 +527,8 @@
           <StatsPanel open={true} bind:column={statsColumn} bind:histogramMode={statsHistogramMode} />
         {:else if activeTool === 'groups'}
           <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
-            bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} />
+            bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
+            openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:openResults on:jumpOccurrence />
         {:else if activeTool === 'time'}
           <TimePanel open={true} bind:column={timeColumn} />
         {:else if activeTool === 'timeline'}

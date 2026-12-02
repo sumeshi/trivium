@@ -48,7 +48,7 @@ pub use export::export_project;
 pub use extract::extract_values;
 pub use flags::{set_hidden_columns, update_flag};
 pub use formats::{delete_format, list_formats, save_format};
-pub use group::group_tree;
+pub use group::{group_tree, open_group_csv};
 pub use histogram::histogram;
 pub use import_tools::{export_import_report, preview_import, preview_skipped_records};
 pub use iocs::{export_iocs, import_iocs, save_iocs};

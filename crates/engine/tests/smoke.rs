@@ -1738,6 +1738,7 @@ fn grouping_counts_match_the_query_path() {
             condition: None,
             group_columns: vec![common::id(&ids, "EventID")],
             group_granularities: Vec::new(),
+            time_column: None,
         },
     )
     .expect("grouping failed");

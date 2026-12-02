@@ -8,7 +8,7 @@ test('column kinds distinguish inferred types and missing metadata', () => {
   assert.deepEqual(kinds.map(columnKindLabel), ['Text', 'Int', 'Float', 'Datetime', 'Null', 'Unknown']);
 });
 
-test('only inferred datetime columns expose and dispatch the ISO display toggle', () => runSvelteTest(String.raw`
+test('only inferred datetime columns expose ISO and fixed offsets', () => runSvelteTest(String.raw`
 const {readFile}=await import('node:fs/promises');
 const {dirname,extname,resolve}=await import('node:path');
 const {pathToFileURL}=await import('node:url');
@@ -26,7 +26,7 @@ const {default:RenderedMenu}=await import('data:text/javascript;base64,'+Buffer.
 const Menu=await compileHeadless('ColumnContextMenu');
 const props={columnId:'c1',label:'Evidence',x:0,y:0};
 for(const kind of ['string','int','float','null',undefined,'datetime']){
- for(const displayFormat of ['original','iso']){
+ for(const displayFormat of ['original','iso','+05:30']){
   const html=render(RenderedMenu,{props:{...props,columnKind:kind,displayFormat}}).body;
   const labels={string:'Text',int:'Int',float:'Float',datetime:'Datetime',null:'Null',unknown:'Unknown'};
   const kindLabel=labels[kind??'unknown'];
@@ -34,13 +34,19 @@ for(const kind of ['string','int','float','null',undefined,'datetime']){
   const typeMarkup=html.match(/class="column-menu-type[^\"]*"[^>]*data-column-kind="([^\"]+)"[^>]*>([^<]*)</);
   assert.deepEqual(typeMarkup?.slice(1),[kind??'unknown','['+kindLabel+']']);
   assert.match(html,new RegExp('data-column-kind="'+(kind??'unknown')+'"'));
-  assert.equal((html.match(/role="menuitem"/g)??[]).length,kind==='datetime'?6:5,kind);
-  assert.equal(html.includes(displayFormat==='iso'?'Show original values':'Show ISO datetime'),kind==='datetime',kind);
+  assert.equal((html.match(/role="menuitem"/g)??[]).length,kind==='datetime'?7:5,kind);
+  assert.equal(html.includes(displayFormat==='original'?'Show ISO datetime':'Show original values'),kind==='datetime',kind);
+  assert.equal(html.includes('UTC offset…'),kind==='datetime',kind);
   for(const text of ['Search this column','Add rule for this column','Group by this column','Hide this column','Freeze columns through this column'])assert.ok(html.includes(text),text);
   const menu=await mountHeadless(Menu,{...props,columnKind:kind,displayFormat});
   const events=[];menu.$on('format',event=>events.push(event.detail));
-  menu.$capture_state().toggleDisplayFormat();
-  assert.deepEqual(events,kind==='datetime'?[{columnId:'c1',format:displayFormat==='iso'?'original':'iso'}]:[],kind);
+  const actions=menu.$capture_state();
+  actions.toggleDisplayFormat();
+  actions.chooseOffset('-03:30');
+  assert.deepEqual(events,kind==='datetime' ? [
+    {columnId:'c1',format:displayFormat==='original'?'iso':'original'},
+    {columnId:'c1',format:'-03:30'},
+  ] : [],kind);
   menu.$destroy();
  }
 }
@@ -89,4 +95,6 @@ for(const kind of ['string','int','float','null',undefined,'datetime']){
 }
 columnFormats.set({});
 assert.equal(text(render(Row,{props:{...props,columnKinds:{c1:'datetime'}}}).body),raw,'original display remains original');
+columnFormats.set({c1:'-03:30'});
+assert.equal(text(render(Row,{props:{...props,columnKinds:{c1:'datetime'}}}).body),'2026-11-18T20:30:00.123456789-03:30');
 `));

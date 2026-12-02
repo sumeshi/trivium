@@ -2,7 +2,7 @@ import type { ViewState } from "./types";
 import { isCompareOp, rootGroup, type EditorGroup } from "./stores/condition.ts";
 import type { SavedView } from "./viewState";
 import { isFlagFilterValue } from "./flagFilters.ts";
-import type { ColumnDisplayFormat } from "./dateDisplay";
+import { isColumnDisplayFormat, type ColumnDisplayFormat } from "./dateDisplay.ts";
 import { isFormatDefinition } from "./formats.ts";
 import { GROUP_GRANULARITIES, MAX_GROUP_LEVELS, type SavedGroupFilter, type SavedGroupPanel } from "./grouping.ts";
 import type { GroupTreeNode } from "./types";
@@ -124,8 +124,10 @@ function savedGroupPanel(value: unknown, known: Set<string>): SavedGroupPanel | 
     !columns.includes(name) || typeof granularity !== "string" || !groupGranularities.has(granularity))) return null;
   const filter = value.filter === null ? null : savedGroupFilter(value.filter, known);
   if (value.filter !== null && filter === null) return null;
+  const timeColumn = typeof value.timeColumn === "string" && known.has(value.timeColumn) ? value.timeColumn : undefined;
   return { open: value.open, columns: [...columns],
     sortBy: value.sortBy, sortDirection: value.sortDirection,
+    ...(timeColumn ? { timeColumn } : {}),
     granularities: Object.fromEntries(granularities) as SavedGroupPanel["granularities"], filter };
 }
 
@@ -149,7 +151,7 @@ export function savedViewFromUnknown(
       || !Number.isFinite(value.noteColumnWidth) || value.noteColumnWidth <= 0))
     || (value.columnOrder !== undefined && !strings(value.columnOrder))
     || (value.columnFormats !== undefined && (!isRecord(value.columnFormats)
-      || Object.values(value.columnFormats).some(format => format !== "iso")))) {
+      || Object.values(value.columnFormats).some(format => !isColumnDisplayFormat(format))))) {
     return null;
   }
   const condition = value.condition === null ? rootGroup() : conditionTree(value.condition);
@@ -212,7 +214,7 @@ export function viewStateWarnings(
     warnings.push(`hidden columns ${unknownHidden.join(", ")}`);
   }
   if (state.columnOrder?.some((id) => !known.has(id))) warnings.push('column order');
-  if (Object.entries(state.columnFormats ?? {}).some(([id, format]) => !known.has(id) || format !== 'iso')) warnings.push('column formats');
+  if (Object.entries(state.columnFormats ?? {}).some(([id, format]) => !known.has(id) || !isColumnDisplayFormat(format))) warnings.push('column formats');
   if (Object.entries(state.columnWidths).some(([id, width]) => !known.has(id) || !Number.isFinite(width) || width <= 0)) warnings.push('column widths');
   if (state.noteColumnWidth !== undefined && (!Number.isFinite(state.noteColumnWidth) || state.noteColumnWidth <= 0)) warnings.push('note column width');
   if (state.groupPanel !== undefined && !savedGroupPanel(state.groupPanel, known)) warnings.push("grouping");

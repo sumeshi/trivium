@@ -1,17 +1,23 @@
+use chrono::{DateTime, SecondsFormat, Utc};
 use polars::prelude::Series;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::analysis::group::{GroupNode, GroupTreeBuilder, MAX_GROUP_LEVELS};
+use crate::analysis::group::{GroupNode, GroupTreeBuilder, Observation, MAX_GROUP_LEVELS};
 use crate::analysis::group_time::{bucket, GroupGranularity, GroupTimeRange};
+use crate::analysis::temporal::datetime_value_nanos;
 use crate::error::AppError;
 use crate::jobs::JobContext;
+use crate::models::ProjectMeta;
 use crate::store::ProjectsStore;
 use crate::value_utils::analysis_key;
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
 use super::query::QuerySpec;
+
+mod output;
+pub use output::{open_group_csv, OpenGroupCsvPayload};
 
 #[derive(Debug, Deserialize)]
 pub struct GroupTreePayload {
@@ -31,6 +37,15 @@ pub struct GroupTreePayload {
     pub group_columns: Vec<String>,
     #[serde(default, rename = "groupGranularities")]
     pub group_granularities: Vec<GroupGranularity>,
+    #[serde(default, rename = "timeColumn")]
+    pub time_column: Option<String>,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GroupOccurrence {
+    pub timestamp: String,
+    pub row_index: usize,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -42,6 +57,12 @@ pub struct GroupTreeNode {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub range: Option<GroupTimeRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub first: Option<GroupOccurrence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last: Option<GroupOccurrence>,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -64,6 +85,14 @@ pub fn group_tree_with_job(
     payload: GroupTreePayload,
     job: &JobContext,
 ) -> Result<GroupTreeResponse, AppError> {
+    build_tree(store, payload, job).map(|(_, tree)| tree)
+}
+
+fn build_tree(
+    store: &ProjectsStore,
+    payload: GroupTreePayload,
+    job: &JobContext,
+) -> Result<(ProjectMeta, GroupTreeResponse), AppError> {
     let requested: Vec<String> = payload
         .group_columns
         .iter()
@@ -87,10 +116,10 @@ pub fn group_tree_with_job(
     }
 
     let spec = QuerySpec {
-        search: payload.search.clone(),
-        search_columns: payload.search_columns.clone(),
-        condition: payload.condition.clone(),
-        flag_filter: payload.flag_filter.clone(),
+        search: payload.search,
+        search_columns: payload.search_columns,
+        condition: payload.condition,
+        flag_filter: payload.flag_filter,
         bookmarked_only: payload.bookmarked_only,
         sort_key: None,
         sort_direction: None,
@@ -103,13 +132,25 @@ pub fn group_tree_with_job(
             "Choose each grouping column only once.".into(),
         ));
     }
+    let time_column = payload
+        .time_column
+        .map(|column| {
+            source
+                .columns(&[column], "time column")
+                .map(|mut columns| columns.pop().expect("one resolved time column"))
+        })
+        .transpose()?;
+    let mut projected = resolved.clone();
+    projected.extend(time_column.iter().cloned());
     let total = source.target.ids.len();
     let selected = SelectedRows::new(source.target.total_rows, &source.target.ids);
-    let mut reader = source.selected_reader(&resolved)?;
+    let mut reader = source.selected_reader(&projected)?;
     let mut tree = GroupTreeBuilder::default();
     let mut labels = Vec::with_capacity(resolved.len());
     let mut values = Vec::with_capacity(resolved.len());
     let mut ranges = Vec::with_capacity(resolved.len());
+    let mut scanned = 0;
+    job.report_progress(0, Some(total as u64), Some("Grouping rows".into()));
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let group_series: Vec<&Series> = resolved
@@ -122,11 +163,15 @@ pub fn group_tree_with_job(
                     .as_materialized_series()
             })
             .collect();
+        let time_series = time_column
+            .as_ref()
+            .map(|name| batch.frame.column(name).expect("projected time column"));
         for row_idx in 0..batch.frame.height() {
             if row_idx % 1024 == 0 {
                 job.check_cancelled()?;
             }
-            if !selected.contains(batch.offset + row_idx) {
+            let row_index = batch.offset + row_idx;
+            if !selected.contains(row_index) {
                 continue;
             }
             for (index, series) in group_series.iter().enumerate() {
@@ -147,7 +192,7 @@ pub fn group_tree_with_job(
                     bucket(label.trim(), granularity).map_err(|message| {
                         AppError::Message(format!(
                         "Group level {}: {} (row {}). Choose Exact or filter invalid timestamps.",
-                        index + 1, message, batch.offset + row_idx + 1,
+                        index + 1, message, row_index + 1,
                     ))
                     })?
                 };
@@ -161,20 +206,38 @@ pub fn group_tree_with_job(
                     ranges.push(None);
                 }
             }
-            tree.add_row_with_ranges(&labels, &values, &ranges)
+            let observation = time_series
+                .and_then(|series| series.get(row_idx).ok())
+                .and_then(|value| datetime_value_nanos(&value))
+                .map(|nanos| Observation { nanos, row_index });
+            tree.add_row_with_times(&labels, &values, &ranges, observation)
                 .map_err(|message| AppError::Message(message.into()))?;
+            scanned += 1;
             labels.clear();
             values.clear();
             ranges.clear();
         }
+        job.report_progress(
+            scanned as u64,
+            Some(total as u64),
+            Some("Grouping rows".into()),
+        );
     }
     job.check_cancelled()?;
+    if scanned != total {
+        return Err(AppError::Message(
+            "Group source rows changed while scanning.".into(),
+        ));
+    }
     let nodes = tree.finish().into_iter().map(to_response).collect();
-    Ok(GroupTreeResponse {
-        columns: resolved,
-        nodes,
-        total,
-    })
+    Ok((
+        source.meta,
+        GroupTreeResponse {
+            columns: resolved,
+            nodes,
+            total,
+        },
+    ))
 }
 
 fn to_response(node: GroupNode) -> GroupTreeNode {
@@ -184,5 +247,15 @@ fn to_response(node: GroupNode) -> GroupTreeNode {
         count: node.count,
         children: node.children.into_iter().map(to_response).collect(),
         range: node.range,
+        first: node.observed.map(|observed| to_occurrence(observed.first)),
+        last: node.observed.map(|observed| to_occurrence(observed.last)),
+    }
+}
+
+fn to_occurrence(event: Observation) -> GroupOccurrence {
+    GroupOccurrence {
+        timestamp: DateTime::<Utc>::from_timestamp_nanos(event.nanos)
+            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        row_index: event.row_index,
     }
 }

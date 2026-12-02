@@ -14,6 +14,7 @@
   import { normalizeRow } from './state';
   import { annotationVersions } from '../../annotationVersions';
 
+  export let nearbyActive = false;
   const {
     backend, columnLabels, expandedCell, hiddenColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
@@ -346,6 +347,7 @@
                   disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
                 </button>
+                {#if !nearbyActive}
                 <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
                   disabled={detailFilterValue(value) === null} on:click={() => filterField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8Z" /><path d="M18 15v6m-3-3h6" /></svg>
@@ -355,6 +357,7 @@
                   disabled={detailFilterValue(value) === null} on:click={() => createIocField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c4-4 9 4 14 0v10c-5 4-10-4-14 0" /></svg>
                 </button>
+                {/if}
               </dd>
             </div>
           {/each}

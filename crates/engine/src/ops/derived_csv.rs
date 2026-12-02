@@ -1,0 +1,173 @@
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::PathBuf,
+};
+
+use anyhow::Context;
+
+use crate::{error::AppError, jobs::JobContext, models::ProjectSummary, store::ProjectsStore};
+
+use super::projects::{create_temporary_project_with_job, CreateProjectPayload};
+
+/// The importer retains its own copy of the generated input inside the case.
+struct CsvWorkspace(PathBuf);
+
+impl Drop for CsvWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CsvLimit {
+    pub bytes: usize,
+    pub message: &'static str,
+}
+
+pub(super) struct CsvOutput {
+    file: File,
+    remaining: Option<usize>,
+    limit_exceeded: bool,
+}
+
+impl Write for CsvOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self
+            .remaining
+            .is_some_and(|remaining| bytes.len() > remaining)
+        {
+            self.limit_exceeded = true;
+            return Err(io::Error::other("result CSV byte limit exceeded"));
+        }
+        let written = self.file.write(bytes)?;
+        if let Some(remaining) = &mut self.remaining {
+            *remaining -= written;
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+pub(super) fn open_csv(
+    store: &ProjectsStore,
+    filename: &str,
+    description: String,
+    job: &JobContext,
+    limit: Option<CsvLimit>,
+    write: impl FnOnce(&mut csv::Writer<CsvOutput>) -> Result<(), AppError>,
+) -> Result<ProjectSummary, AppError> {
+    job.check_cancelled()?;
+    fs::create_dir_all(store.staging_root()).context("failed to create result workspace")?;
+    let directory = store
+        .staging_root()
+        .join(format!("derived-csv-{}", uuid::Uuid::new_v4()));
+    crate::storage::create_private_dir(&directory).context("failed to create result workspace")?;
+    let workspace = CsvWorkspace(directory);
+    let path = workspace.0.join(filename);
+    let file = File::create(&path).context("failed to create result CSV")?;
+    let mut csv = csv::Writer::from_writer(CsvOutput {
+        file,
+        remaining: limit.map(|limit| limit.bytes),
+        limit_exceeded: false,
+    });
+    let written = write(&mut csv).and_then(|()| {
+        csv.flush().context("failed to flush result CSV")?;
+        Ok(())
+    });
+    if let Some(limit) = limit.filter(|_| csv.get_ref().limit_exceeded) {
+        return Err(AppError::Message(limit.message.into()));
+    }
+    written?;
+    drop(csv);
+    job.check_cancelled()?;
+    create_temporary_project_with_job(
+        store,
+        CreateProjectPayload {
+            import_options: None,
+            path: path.to_string_lossy().into(),
+            description: Some(description),
+            delimiter: Some(",".into()),
+            restore_annotations: Some(false),
+        },
+        job,
+    )
+}
+
+pub(super) fn safe_name(name: &str) -> String {
+    let mut safe = String::new();
+    for character in name.chars() {
+        let character = if character.is_control() || r#"<>:"/\|?*"#.contains(character) {
+            '_'
+        } else {
+            character
+        };
+        // Count UTF-8 bytes and leave room for the prefix and extension.
+        if safe.len() + character.len_utf8() > 80 {
+            break;
+        }
+        safe.push(character);
+    }
+    let name = safe.trim_end_matches([' ', '.']);
+    if name.is_empty() {
+        "source".into()
+    } else {
+        name.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_csv_names_bound_utf8_bytes_and_remove_path_separators() {
+        let name = safe_name(&"調査🔍".repeat(50));
+        assert!(name.len() <= 80 && !name.is_empty());
+        assert!("調査🔍".repeat(50).starts_with(&name));
+        assert_eq!(safe_name("host/path\\log:one. "), "host_path_log_one");
+        assert_eq!(safe_name("..."), "source");
+    }
+
+    #[test]
+    fn result_csv_limit_counts_escaped_bytes_and_cleans_failed_staging() {
+        let root = std::env::temp_dir().join(format!("trivium-csv-limit-{}", uuid::Uuid::new_v4()));
+        let store = ProjectsStore::new(root.clone()).unwrap();
+        let job = JobContext::none();
+        let expected = b"Value,Count\n\"a\"\"b\",1\n";
+        let open = |bytes| {
+            open_csv(
+                &store,
+                "grouped.csv",
+                "Group fixture".into(),
+                &job,
+                Some(CsvLimit {
+                    bytes,
+                    message: "Narrow the results or remove grouping levels.",
+                }),
+                |csv| {
+                    csv.write_record(["Value", "Count"])
+                        .context("write header")?;
+                    csv.write_record(["a\"b", "1"]).context("write group")?;
+                    Ok(())
+                },
+            )
+        };
+        let error = open(expected.len() - 1).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Narrow the results or remove grouping levels."
+        );
+        assert!(store.try_all().unwrap().is_empty());
+        assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
+
+        let project = open(expected.len()).unwrap();
+        let path = project.meta.source_path.unwrap();
+        assert_eq!(fs::read(path).unwrap(), expected);
+        assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
