@@ -145,10 +145,14 @@
         const body = get(bodyScrollEl);
         if (savedViewport && body && savedViewport.signature === queries.signature
           && savedViewport.totalRows === response.total_filtered_rows) {
+          // Restoring a long result can bring back a non-overlay vertical
+          // scrollbar. Let the narrower client width update the horizontal
+          // scrollbar before measuring how many rows fit.
+          workspace.tableWidth.set(body.clientWidth);
+          await tick();
+          if (!isCurrent() || destroyed || body !== get(bodyScrollEl)) return;
           const height = body.clientHeight;
           const rowHeight = get(workspace.rowHeight);
-          // The banner has gone, and the browser's layout can be newer than
-          // the viewport height delivered by ResizeObserver to the table.
           workspace.viewportHeight.set(height);
           const logicalTop = logicalOffsetAt(savedViewport.top, savedViewport.totalRows,
             savedViewport.height, savedViewport.rowHeight);
