@@ -44,7 +44,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let pageEpoch = 0;
   let signature = "";
   let projectionProject: string | null = null;
-  let projectionKey = "";
+  let projectedColumns = new Set<string>();
   let slots = 2;
   const waiters: SlotWaiter[] = [];
   const pageRequests = new Map<string, PageRequest>();
@@ -127,7 +127,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     retirePageReads();
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
     projectionProject = get(workspace.currentProjectId);
-    projectionKey = JSON.stringify([...get(workspace.visibleColumns)].sort());
+    projectedColumns = new Set(get(workspace.visibleColumns));
     const applied = normalize(filters);
     signature = signatureFor(applied);
     resetCache();
@@ -196,7 +196,15 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               publishError();
               timing?.rows(response.rows.length, Object.keys(response.rows[0]?.cells ?? {}).length);
               timing?.mark("normalizeStarted");
-              const rows = response.rows.map(normalizeRow);
+              const visibleColumns = get(workspace.visibleColumns);
+              // A wider read may finish after columns were hidden. Cache its
+              // requested subset without a second IPC or charging hidden cells.
+              const rows = visibleColumns.length < pageColumns.length
+                ? response.rows.map(row => normalizeRow({ ...row, cells: Object.fromEntries(
+                    visibleColumns.filter(column => Object.hasOwn(row.cells, column))
+                      .map(column => [column, row.cells[column]]),
+                  ) }))
+                : response.rows.map(normalizeRow);
               timing?.mark("normalized");
               workspace.registerLoadedPage(Math.floor(response.offset / PAGE_SIZE), response.offset, rows, response.annotation_revision);
               workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
@@ -303,9 +311,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const projectId = get(workspace.currentProjectId);
     if (disposed || !projectId || projectId !== projectionProject) return;
     // Display order does not change which cells a page contains.
-    const next = JSON.stringify([...columns].sort());
-    if (next === projectionKey) return;
-    projectionKey = next;
+    const previous = projectedColumns;
+    if (columns.length === previous.size && columns.every(column => previous.has(column))) return;
+    projectedColumns = new Set(columns);
     if (!options.isReady()) return;
     // Hiding columns, or revealing cells retained from an earlier projection,
     // does not change any delivered evidence. Future pages capture the new set.
@@ -313,7 +321,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       .every(row => columns.every(column => Object.hasOwn(row.cells, column)));
     const pendingComplete = [...pageRequests.values()]
       .every(request => columns.every(column => request.pageColumns.includes(column)));
-    if (cachedComplete && pendingComplete) return;
+    if (cachedComplete && pendingComplete) {
+      // The size limit applies to the previous set of columns. Let the
+      // viewport request discarded pages again while keeping all usable rows.
+      if (get(workspace.largePages).size && [...previous].some(column => !projectedColumns.has(column))) {
+        workspace.largePages.set(new Set());
+      }
+      return;
+    }
     const page = workspace.currentVisiblePage();
     // Membership, counts, selection and viewport still describe the same
     // query. Only cached cells and in-flight page projections are obsolete.

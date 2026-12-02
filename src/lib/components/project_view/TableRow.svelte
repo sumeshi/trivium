@@ -111,7 +111,7 @@
         class="cell large-page-notice"
         title="This page exceeds the page-cache byte limit and is not retained in memory."
       >
-        Page too large to cache. Scroll to another page or narrow the results.
+        Page too large to cache. Hide columns or narrow the results.
       </div>
     {:else}
       <div class="large-page-blank" aria-hidden="true"></div>

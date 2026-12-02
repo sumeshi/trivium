@@ -42,6 +42,52 @@ const settle=async()=>{for(let step=0;step<24;step++){await Promise.resolve();aw
  assert.equal(get(workspace.scrollTop),0);
  table.$destroy();workspace.dispose();
 }
+for (const hideWhileReading of [false, true]) {
+ const columns = Array.from({length: 150}, (_, index) => 'c' + index);
+ const cell = { kind: 'string', text: 'x'.repeat(256), length: 256, truncated: false };
+ let release;
+ const gate = new Promise(resolve => { release = resolve; });
+ const calls = [];
+ const api = { cancelRequest: async () => 0, queryProjectRows: async args => {
+   calls.push(args);
+   if (calls.length === 1) await gate;
+   const cells = Object.fromEntries(args.pageColumns.map(column => [column, cell]));
+   const rows = Array.from({length: 250}, (_, i) => ({
+     row_index: i + 100, cells, flag: 'critical', memo: '', tags: [], bookmarked: false
+   }));
+   return {rows, offset: 0, total_rows: 500, total_filtered_rows: 250,
+     annotated_total: 250, annotated_filtered: 250, annotation_revision: 1};
+ }};
+ const workspace = createWorkspaceController();
+ globalThis.__workspace = workspace;
+ workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 500}}, columns, columns_meta: [],
+   column_kinds: {}, column_max_chars: {}, hidden_columns: [], iocs: []});
+ workspace.currentProjectId.set('wide');
+ workspace.backend.set(api);
+ workspace.viewportHeight.set(800);
+ const queries = createWorkspaceQuery(workspace, {backend: api, isReady: () => true, restoreViewport: async () => {},
+   scopeChanged() {}, summary() {}, notify() {}});
+ queries.initialize({search: 'needle', searchColumns: [], flag: 'critical', bookmarkedOnly: false, condition: null});
+ workspace.toggleRowSelection(101);
+ const table = await mountHeadless(Table, {ensureRangeLoaded: queries.ensureRangeLoaded});
+ const firstPage = queries.requestPage(0);
+ await settle();
+ if (!hideWhileReading) {
+   release(); await firstPage; await settle();
+   assert.deepEqual([...get(workspace.largePages)], [0]);
+   assert.equal(calls.length, 1, 'a truly oversized page does not retry itself');
+ }
+ workspace.hiddenColumns.set(new Set(columns.slice(1)));
+ release(); await firstPage; await settle();
+ assert.equal(get(workspace.largePages).size, 0, 'the smaller projection now fits');
+ assert.equal(get(workspace.rowsCache).size, 250);
+ assert.equal(table.$capture_state().virtualRows[0].row.row_index, 100);
+ assert.deepEqual(Object.keys(get(workspace.rowsCache).get(100).cells), ['c0']);
+ assert.deepEqual([...get(workspace.selectedRowIds)], [101]);
+ assert.ok(calls.every(args => args.search === 'needle' && args.flagFilter === 'critical'));
+ assert.equal(calls.length, hideWhileReading ? 1 : 2);
+ table.$destroy(); workspace.dispose();
+}
 for(const succeeds of [false,true]){
  const offsets=[];let finish;const pending=new Promise((resolve,reject)=>{finish=()=>succeeds?resolve({entry:note,revision:1,flaggedRecords:0}):reject(Error('disk full'));});
  const row=id=>({row_index:id,cells:{c1:{kind:'string',text:String(id)}},flag:'',memo:'',tags:[],bookmarked:false});
