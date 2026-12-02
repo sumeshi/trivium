@@ -427,7 +427,7 @@
     lastSearchValue = filters.search;
     lastFlagFilter = filters.flag;
     lastBookmarkedOnly = filters.bookmarkedOnly;
-    lastSearchColumnsSignature = effectiveSearchScopeKey(filters.search, filters.searchColumns);
+    lastSearchColumnsSignature = effectiveSearchScopeKey(filters.search, filters.searchColumns, filters.condition);
     lastSummaryFlagged = -1;
     lastSummaryHiddenKey = '';
     // Dialog state belongs to the previous project and must not be applied here.
@@ -517,7 +517,7 @@
     const flagValue = $flagFilter;
     const bookmarkedValue = $bookmarkedOnly;
     const scopedColumns = [...$searchColumns];
-    const signature = effectiveSearchScopeKey(searchValue, scopedColumns);
+    const signature = effectiveSearchScopeKey(searchValue, scopedColumns, $conditionPayload);
     const conditionJson = JSON.stringify($conditionPayload);
     const searchChanged = lastSearchValue === null || searchValue !== lastSearchValue;
     const flagChanged = lastFlagFilter === null || flagValue !== lastFlagFilter;

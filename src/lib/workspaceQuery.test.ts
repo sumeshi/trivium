@@ -410,6 +410,26 @@ test("changing a failed query clears its error and establishes a fresh pending r
   workspace.dispose();
 });
 
+test("an unscoped rule preserves and reacts to Search in with empty search text", async () => {
+  const { workspace, queries, calls, filters } = queryStateSetup();
+  const condition = { kind: "and" as const, children: [
+    { column: "", op: "contains" as const, values: ["needle"], negated: false },
+    { column: "c1", op: "ne" as const, values: ["excluded"], negated: false },
+  ] };
+  queries.initialize({ ...filters(), condition, searchColumns: ["c1"] });
+  const initial = queries.requestPage(0);
+  await settle();
+  assert.deepEqual(calls[0].args.searchColumns, ["c1"]);
+  calls[0].resolve(3); await initial;
+  const rescoped = queries.applyFilters({ ...filters(), condition, searchColumns: ["c2"] }, false, false);
+  await settle();
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].args.searchColumns, ["c2"]);
+  calls[1].resolve(1); await rescoped;
+  assert.equal(get(workspace.totalFilteredRows), 1);
+  workspace.dispose();
+});
+
 test("visibility refreshes every cached page and retires old responses while preserving the applied investigation", async () => {
   const { workspace, queries, calls, notices, cancelled, filters } = queryStateSetup(["c1", "c2"], ["c2"]);
   queries.initialize({ ...filters("needle"), searchColumns: ["c2"] });

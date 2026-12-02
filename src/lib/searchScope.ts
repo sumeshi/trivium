@@ -1,3 +1,5 @@
+import type { ConditionNode } from "./types.ts";
+
 /** Strip Unicode whitespace and the BOM accepted as padding by the search box. */
 export function normalizeSearchText(search: string): string {
   let start = 0, end = search.length;
@@ -7,11 +9,17 @@ export function normalizeSearchText(search: string): string {
   return search.slice(start, end);
 }
 
-/** An empty text query does not inspect columns; retain the picker state elsewhere. */
-export function effectiveSearchColumns(search: string, columns: readonly string[]): string[] {
-  return normalizeSearchText(search).length === 0 ? [] : [...columns];
+function ruleUsesSearchScope(rule: ConditionNode): boolean {
+  if ("children" in rule) return rule.children.some(ruleUsesSearchScope);
+  return "column" in rule && rule.column === "";
 }
 
-export function effectiveSearchScopeKey(search: string, columns: readonly string[]): string {
-  return JSON.stringify(effectiveSearchColumns(search, columns));
+/** The search box and unscoped Rules share the Search in selection. */
+export function effectiveSearchColumns(search: string, columns: readonly string[], condition?: ConditionNode | null): string[] {
+  const usesScope = normalizeSearchText(search).length > 0 || (condition != null && ruleUsesSearchScope(condition));
+  return usesScope ? [...columns] : [];
+}
+
+export function effectiveSearchScopeKey(search: string, columns: readonly string[], condition?: ConditionNode | null): string {
+  return JSON.stringify(effectiveSearchColumns(search, columns, condition));
 }

@@ -91,7 +91,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     });
   };
   const signatureFor = (filters: AppliedFilters) =>
-    JSON.stringify([normalizeSearchText(filters.search), filters.flag, filters.bookmarkedOnly, effectiveSearchColumns(filters.search, filters.searchColumns),
+    JSON.stringify([normalizeSearchText(filters.search), filters.flag, filters.bookmarkedOnly,
+      effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition),
       get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
   const clearPages = () => {
     workspace.pendingPages.set(new Set());
@@ -109,7 +110,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const normalize = (filters: AppliedFilters): AppliedFilters => ({
     ...filters,
     search: normalizeSearchText(filters.search),
-    searchColumns: effectiveSearchColumns(filters.search, filters.searchColumns),
+    searchColumns: effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition),
     condition: structuredClone(filters.condition),
   });
   const retirePageReads = () => {

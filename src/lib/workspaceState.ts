@@ -214,7 +214,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   function annotationScopeKey(): string {
     const filters = get(appliedFilters);
     return JSON.stringify([normalizeSearchText(filters.search), filters.flag, filters.bookmarkedOnly,
-      effectiveSearchColumns(filters.search, filters.searchColumns), filters.condition]);
+      effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition), filters.condition]);
   }
 
   function annotationEntry(row: CachedRow): FlagEntry {

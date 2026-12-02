@@ -59,16 +59,20 @@ export function createWorkspaceNavigation(
     void queries.requestPage(Math.floor(target / PAGE_SIZE));
   };
 
-  const navigationQuery = () => ({
-    projectId: get(workspace.currentProjectId),
-    search: normalizeSearchText(get(workspace.search)),
-    searchColumns: effectiveSearchColumns(get(workspace.search), get(workspace.searchColumns)),
-    condition: structuredClone(get(workspace.conditionPayload)),
-    flagFilter: get(workspace.flagFilter),
-    bookmarkedOnly: get(workspace.bookmarkedOnly),
-    sortKey: get(workspace.sortKey),
-    sortDirection: get(workspace.sortDirection),
-  });
+  const navigationQuery = () => {
+    const search = normalizeSearchText(get(workspace.search));
+    const condition = structuredClone(get(workspace.conditionPayload));
+    return {
+      projectId: get(workspace.currentProjectId),
+      search,
+      searchColumns: effectiveSearchColumns(search, get(workspace.searchColumns), condition),
+      condition,
+      flagFilter: get(workspace.flagFilter),
+      bookmarkedOnly: get(workspace.bookmarkedOnly),
+      sortKey: get(workspace.sortKey),
+      sortDirection: get(workspace.sortDirection),
+    };
+  };
 
   const jumpToOriginalRow = async (number: number | undefined, showContext?: (top: number) => Promise<void>) => {
     if (disposed || !options.isReady() || get(locatingRow) ||
