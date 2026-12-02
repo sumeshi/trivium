@@ -1,5 +1,5 @@
 Trivium third-party copyright notices and license terms
-Cargo.lock SHA256: 9798bcc6f6bc4181100c365da1d0eaeb4372fee72eaa7a77e785593547c1d55c
+Cargo.lock SHA256: a19dd8a66a10f26831f60c2cc8ba9445202a78bc9271b6308d6b276dfb238b99
 package-lock.json SHA256: 0f551321ead224e999950e6e24fd6a58f11eb2632b2b71a087a36d3c1dba90eb
 rust-toolchain.toml SHA256: f715f440167e20fd8ea9afa0498c3d1ab80174cfcb8cbc895f106a34d907a1e1
 Includes Rust dependencies for Linux/Windows (including build tools) and npm production dependencies.
@@ -39615,9 +39615,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 
-=== Rust: cookie@0.18.2 ===
+=== Rust: cookie@0.18.3 ===
 License: MIT OR Apache-2.0
-Source: https://crates.io/crates/cookie/0.18.2
+Source: https://crates.io/crates/cookie/0.18.3
 
 --- LICENSE-APACHE ---
                               Apache License
@@ -51693,9 +51693,9 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 
-=== Rust: form_urlencoded@1.2.2 ===
+=== Rust: form_urlencoded@1.2.3 ===
 License: MIT OR Apache-2.0
-Source: https://crates.io/crates/form_urlencoded/1.2.2
+Source: https://crates.io/crates/form_urlencoded/1.2.3
 
 --- LICENSE-APACHE ---
                               Apache License
@@ -88371,9 +88371,9 @@ DEALINGS IN THE SOFTWARE.
 
 
 
-=== Rust: sha2@0.11.2 ===
+=== Rust: sha2@0.11.3 ===
 License: MIT OR Apache-2.0
-Source: https://crates.io/crates/sha2/0.11.2
+Source: https://crates.io/crates/sha2/0.11.3
 
 --- LICENSE-APACHE ---
                               Apache License
@@ -103540,9 +103540,9 @@ SOFTWARE.
 
 
 
-=== Rust: url@2.5.8 ===
+=== Rust: url@2.5.9 ===
 License: MIT OR Apache-2.0
-Source: https://crates.io/crates/url/2.5.8
+Source: https://crates.io/crates/url/2.5.9
 
 --- LICENSE-APACHE ---
                               Apache License
