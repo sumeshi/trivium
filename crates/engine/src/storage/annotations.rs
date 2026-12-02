@@ -24,6 +24,11 @@ fn project_dir(path: &Path) -> Result<&Path> {
         .context("Annotation path has no project directory")
 }
 
+pub(super) fn flagged_count_delta(before: Option<&FlagEntry>, after: Option<&FlagEntry>) -> i64 {
+    i64::from(after.is_some_and(FlagEntry::is_flagged))
+        - i64::from(before.is_some_and(FlagEntry::is_flagged))
+}
+
 pub(crate) fn read_entry(db: &Connection, index: usize) -> Result<Option<FlagEntry>> {
     let value: Option<String> = db
         .query_row(
@@ -41,7 +46,7 @@ pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntr
     if let Some(entry) = entry {
         db.execute("INSERT INTO annotations(row_id,entry,flagged) VALUES(?1,?2,?3)
                     ON CONFLICT(row_id) DO UPDATE SET entry=excluded.entry,flagged=excluded.flagged",
-            params![i64::try_from(index)?, serde_json::to_string(entry)?, super::is_recognized_flag(entry)])?;
+            params![i64::try_from(index)?, serde_json::to_string(entry)?, entry.is_flagged()])?;
     } else {
         db.execute(
             "DELETE FROM annotations WHERE row_id=?1",
@@ -107,7 +112,7 @@ pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> 
     let mut count = 0;
     for (index, entry) in flags {
         write_entry(&tx, *index, Some(entry))?;
-        count += usize::from(super::is_recognized_flag(entry));
+        count += usize::from(entry.is_flagged());
     }
     tx.execute(
         "UPDATE project_state SET flagged_count=?1 WHERE singleton=1",
@@ -127,8 +132,7 @@ pub fn apply_flag_batch(path: &Path, changes: &[(usize, Option<FlagEntry>)]) -> 
     let mut delta = 0;
     for (index, entry) in changes {
         let old = read_entry(&tx, *index)?;
-        delta += i64::from(entry.as_ref().is_some_and(super::is_recognized_flag))
-            - i64::from(old.as_ref().is_some_and(super::is_recognized_flag));
+        delta += flagged_count_delta(old.as_ref(), entry.as_ref());
         write_entry(&tx, *index, entry.as_ref())?;
     }
     advance_revision(&tx, delta)?;
@@ -172,8 +176,7 @@ pub fn patch_flag_atomic(
         }
     });
     let (revision, flagged_records) = if change.is_some() {
-        let delta = i64::from(entry.as_ref().is_some_and(super::is_recognized_flag))
-            - i64::from(previous.as_ref().is_some_and(super::is_recognized_flag));
+        let delta = flagged_count_delta(previous.as_ref(), entry.as_ref());
         write_entry(&tx, index, entry.as_ref())?;
         advance_revision(&tx, delta)?
     } else {

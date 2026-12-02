@@ -110,7 +110,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
-        &[1],
+        &[0, 1],
         &patch("safe"),
         version,
         &JobContext::none(),
@@ -133,15 +133,22 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     assert_eq!(project_revision(fixture.path()).unwrap(), version);
     assert!(load_flag(&fixture.flags(), 2).unwrap().is_none());
     patch_flag_atomic(&fixture.flags(), 1, &patch("critical")).unwrap();
+    let before_conflict = load_flag_snapshot(&fixture.flags()).unwrap();
     assert!(undo_bulk_patch(&fixture.flags(), &JobContext::none())
         .unwrap_err()
         .to_string()
         .contains("changed"));
+    assert_eq!(
+        load_flag_snapshot(&fixture.flags()).unwrap(),
+        before_conflict
+    );
+    assert_eq!(count_flagged(&fixture.flags()).unwrap(), 2);
     patch_flag_atomic(&fixture.flags(), 1, &patch("safe")).unwrap();
     assert_eq!(
         undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap(),
-        1
+        2
     );
+    assert_eq!(count_flagged(&fixture.flags()).unwrap(), 0);
 }
 
 #[test]
@@ -289,6 +296,14 @@ fn unknown_flags_are_unflagged_without_losing_raw_annotations() {
     assert_eq!(count, 0);
     assert_eq!(version, changed.revision);
     let annotation = flags.get(&0).unwrap();
+    assert!(!annotation.is_flagged());
+    let raw_only = FlagEntry {
+        flag: annotation.flag.clone(),
+        memo: None,
+        tags: vec![],
+        bookmarked: false,
+    };
+    assert!(raw_only.is_annotated());
     assert_eq!(annotation.flag, "unrecognized label");
     assert_eq!(annotation.memo.as_deref(), Some("keep note"));
 }

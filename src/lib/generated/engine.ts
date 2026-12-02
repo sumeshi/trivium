@@ -283,8 +283,7 @@ export type GroupTreeNode = { value: JsonValue, label: string, count: number, ch
 export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, };
 export type BulkCount = { count: number,
 /**
- * Binds a later `bulk_update` to the same spec, row set, and annotated
- * count that this preview observed.
+ * Binds a later `bulk_update` to the same spec, row set, and annotation revision.
  */
 previewToken: string, };
 export type BulkApplied = { updated: number, };

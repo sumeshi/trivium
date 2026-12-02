@@ -43,12 +43,6 @@ pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-/// Unknown flag text remains stored, but behaves as Unflagged in every
-/// query and counter. Memo/tag/bookmark-only entries are independent.
-pub(crate) fn is_recognized_flag(entry: &crate::models::FlagEntry) -> bool {
-    !crate::flags::normalize_flag_value(&entry.flag).is_empty()
-}
-
 pub fn load_color_rules(project_dir: &Path) -> Result<Option<Vec<ColorRule>>> {
     let Some(bytes) = load_setting_bytes(project_dir, "colors")? else {
         return Ok(None);

@@ -677,9 +677,8 @@ fn failed_preview_token_leaves_annotations_unchanged() {
     let mut stale = base;
     stale.preview_token = Some(preview.preview_token);
 
-    // The preview counted zero annotated rows; flagging row 1 changes the
-    // annotated count and therefore invalidates the token.
-    update_single(&store, id, 1, Some("safe"), None, None, None);
+    // A note-only edit invalidates the preview even though the flagged count is unchanged.
+    update_single(&store, id, 1, None, Some(Some("keep this note")), None, None);
     let before = annotations(&store, id);
 
     let error = bulk_update(&store, stale).expect_err("stale token must fail");

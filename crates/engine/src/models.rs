@@ -264,15 +264,13 @@ pub struct FlagEntry {
 }
 
 impl FlagEntry {
-    /// A row is flagged only by a non-empty flag. Memo/tag/bookmark-only rows
-    /// are annotated but not flagged.
     pub fn is_flagged(&self) -> bool {
-        !self.flag.is_empty()
+        crate::flags::recognized_flag_value(&self.flag).is_some_and(|flag| !flag.is_empty())
     }
 
-    /// True when any independent annotation field is present.
+    /// Preserve all annotation content, including unrecognized stored flag text.
     pub fn is_annotated(&self) -> bool {
-        self.is_flagged()
+        !self.flag.is_empty()
             || self.memo.as_deref().is_some_and(|memo| !memo.is_empty())
             || !self.tags.is_empty()
             || self.bookmarked

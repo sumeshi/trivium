@@ -11,7 +11,7 @@ pub fn validate_flag_value(flag: &str) -> Result<(), AppError> {
         .ok_or_else(|| AppError::Message(format!("Invalid flag value: {flag:?}.")))
 }
 
-fn recognized_flag_value(flag: &str) -> Option<&'static str> {
+pub(crate) fn recognized_flag_value(flag: &str) -> Option<&'static str> {
     match flag {
         "" => Some(""),
         "safe" => Some("safe"),

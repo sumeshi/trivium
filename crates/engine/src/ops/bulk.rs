@@ -8,7 +8,7 @@ use crate::{
     annotation::AnnotationPatch,
     error::AppError,
     jobs::JobContext,
-    storage::{apply_bulk_patch, load_page_flag_snapshot, undo_bulk_patch},
+    storage::{apply_bulk_patch, project_revision, undo_bulk_patch},
     store::ProjectsStore,
 };
 
@@ -37,8 +37,7 @@ pub struct BulkAnnotatePayload {
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct BulkCount {
     pub count: usize,
-    /// Binds a later `bulk_update` to the same spec, row set, and annotated
-    /// count that this preview observed.
+    /// Binds a later `bulk_update` to the same spec, row set, and annotation revision.
     #[serde(rename = "previewToken")]
     pub preview_token: String,
 }
@@ -76,16 +75,10 @@ fn resolve_bulk_target(
     if payload.target == "filtered" {
         spec.resolve_search_labels(&meta.columns)?;
     }
-    // All/selection operate from Parquet metadata and one batched annotation
-    // snapshot. Selecting one row must not allocate IDs or flags for every row.
-    let (ids, annotated, revision) = match payload.target.as_str() {
+    let (ids, revision) = match payload.target.as_str() {
         "filtered" => {
             let resolved = resolve_project_target(store, payload.project_id, &spec, job)?;
-            (
-                resolved.ids,
-                resolved.annotated_filtered,
-                resolved.annotation_revision,
-            )
+            (resolved.ids, resolved.annotation_revision)
         }
         "all" | "selection" => {
             let data = store.project_dir(&payload.project_id).join("data.parquet");
@@ -93,35 +86,22 @@ fn resolve_bulk_target(
                 return Err(AppError::Message("Project data file missing.".into()));
             }
             let total = crate::project_io::read_project_row_count(&data).map_err(AppError::from)?;
-            let mut ids = if payload.target == "all" {
+            let ids = if payload.target == "all" {
                 (0..total).collect()
             } else {
-                payload.row_indices.clone().unwrap_or_default()
+                let mut ids = payload.row_indices.clone().unwrap_or_default();
+                ids.sort_unstable();
+                ids.dedup();
+                if let Some(index) = ids.last().filter(|&&index| index >= total) {
+                    return Err(AppError::Message(format!(
+                        "Row index out of range: {index}."
+                    )));
+                }
+                ids
             };
-            ids.sort_unstable();
-            ids.dedup();
-            if let Some(index) = ids.iter().find(|&&index| index >= total) {
-                return Err(AppError::Message(format!(
-                    "Row index out of range: {index}."
-                )));
-            }
-            let selected = if payload.target == "selection" {
-                ids.as_slice()
-            } else {
-                &[]
-            };
-            let (flags, total_flagged, revision) =
-                load_page_flag_snapshot(&store.database_path(&payload.project_id), selected)
-                    .map_err(AppError::from)?;
-            let annotated = if payload.target == "all" {
-                total_flagged
-            } else {
-                flags
-                    .values()
-                    .filter(|entry| crate::storage::is_recognized_flag(entry))
-                    .count()
-            };
-            (Arc::new(ids), annotated, revision)
+            let revision = project_revision(&store.project_dir(&payload.project_id))
+                .map_err(AppError::from)?;
+            (Arc::new(ids), revision)
         }
         _ => return Err(AppError::Message("Unknown bulk target.".into())),
     };
@@ -130,7 +110,6 @@ fn resolve_bulk_target(
     hash.update(payload.target.as_bytes());
     hash.update(spec_token_json(&spec).as_bytes());
     hash.update(revision.to_le_bytes());
-    hash.update(annotated.to_le_bytes());
     for (position, index) in ids.iter().enumerate() {
         if position.is_multiple_of(4096) {
             job.check_cancelled()?;

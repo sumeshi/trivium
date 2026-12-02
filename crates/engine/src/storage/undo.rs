@@ -10,7 +10,7 @@ use crate::{
 };
 
 use super::{
-    annotations::{connection, read_entry, write_entry},
+    annotations::{connection, flagged_count_delta, read_entry, write_entry},
     sqlite::{advance_revision, revision},
 };
 
@@ -90,8 +90,7 @@ pub(super) fn apply_bulk_patch_with_limit(
             tx.execute("DELETE FROM bulk_undo", [])?;
             tx.execute("DELETE FROM bulk_undo_state", [])?;
         }
-        delta += i64::from(next.as_ref().is_some_and(super::is_recognized_flag))
-            - i64::from(previous.as_ref().is_some_and(super::is_recognized_flag));
+        delta += flagged_count_delta(previous.as_ref(), next.as_ref());
         let previous_json = previous.as_ref().map(serde_json::to_string).transpose()?;
         let applied_json = next.as_ref().map(serde_json::to_string).transpose()?;
         undo_bytes = undo_bytes
@@ -133,30 +132,13 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<usize> {
     if exists.is_none() {
         bail!("No bulk operation to undo.");
     }
-    let mut statement = tx.prepare("SELECT row_id,applied_entry FROM bulk_undo ORDER BY row_id")?;
-    let mut entries = statement.query([])?;
-    let mut count = 0;
-    while let Some(row) = entries.next()? {
-        checkpoint(job, count)?;
-        let index = usize::try_from(row.get::<_, i64>(0)?)?;
-        let expected: Option<FlagEntry> = row
-            .get::<_, Option<String>>(1)?
-            .map(|text| serde_json::from_str(&text))
-            .transpose()?;
-        if read_entry(&tx, index)? != expected {
-            bail!("Annotation changed since the bulk operation; undo would overwrite it.");
-        }
-        count += 1;
-    }
-    drop(entries);
-    drop(statement);
     let mut statement =
         tx.prepare("SELECT row_id,previous_entry,applied_entry FROM bulk_undo ORDER BY row_id")?;
     let mut entries = statement.query([])?;
     let mut delta = 0;
-    let mut position = 0;
+    let mut count = 0;
     while let Some(row) = entries.next()? {
-        checkpoint(job, position)?;
+        checkpoint(job, count)?;
         let index = usize::try_from(row.get::<_, i64>(0)?)?;
         let previous: Option<FlagEntry> = row
             .get::<_, Option<String>>(1)?
@@ -166,10 +148,12 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<usize> {
             .get::<_, Option<String>>(2)?
             .map(|text| serde_json::from_str(&text))
             .transpose()?;
-        delta += i64::from(previous.as_ref().is_some_and(super::is_recognized_flag))
-            - i64::from(applied.as_ref().is_some_and(super::is_recognized_flag));
+        if read_entry(&tx, index)? != applied {
+            bail!("Annotation changed since the bulk operation; undo would overwrite it.");
+        }
+        delta += flagged_count_delta(applied.as_ref(), previous.as_ref());
         write_entry(&tx, index, previous.as_ref())?;
-        position += 1;
+        count += 1;
     }
     drop(entries);
     drop(statement);
