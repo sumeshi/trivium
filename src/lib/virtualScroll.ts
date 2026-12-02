@@ -98,13 +98,23 @@ export function scrollTopForRow(
   viewportHeight: number,
   rowHeight = ROW_HEIGHT,
 ): number {
+  return scrollTopForLogicalOffset(clampRow(rowIndex, totalRows) * rowHeight, totalRows, viewportHeight, rowHeight);
+}
+
+/** Physical position corresponding to a logical offset, including partial rows. */
+export function scrollTopForLogicalOffset(
+  logicalOffset: number,
+  totalRows: number,
+  viewportHeight: number,
+  rowHeight = ROW_HEIGHT,
+): number {
   const total = normalizeTotal(totalRows);
   if (total === 0) {
     return 0;
   }
   const logicalMax = Math.max(0, total * rowHeight - normalizeViewport(viewportHeight));
   if (logicalMax === 0) return 0;
-  const logicalTop = Math.min(clampRow(rowIndex, total) * rowHeight, logicalMax);
+  const logicalTop = Number.isFinite(logicalOffset) ? clamp(logicalOffset, 0, logicalMax) : 0;
   const physicalMax = maxScrollTop(total, viewportHeight, rowHeight);
   return logicalMax === physicalMax ? logicalTop : (logicalTop / logicalMax) * physicalMax;
 }

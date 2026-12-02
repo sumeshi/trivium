@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   MAX_PHYSICAL_HEIGHT, ROW_HEIGHT, clampRow, logicalOffsetAt, logicalRowAt,
-  maxScrollTop, physicalHeight, scrollTopForRow, virtualWindow,
+  maxScrollTop, physicalHeight, scrollTopForLogicalOffset, scrollTopForRow, virtualWindow,
 } from "./virtualScroll.ts";
 
 const BUFFER = 8;
@@ -59,6 +59,19 @@ test("uncompressed offsets remain exact pixel identities", () => {
       assert.equal(logicalOffsetAt(top, total, 517), top);
       assert.equal(logicalRowAt(top, total, 517), row);
     }
+  }
+});
+
+test("viewport resizing preserves partial rows and clamps at the new bottom", () => {
+  for (const total of [5_199, 2_000_000]) {
+    const logicalTop = 4_999 * ROW_HEIGHT + 11.5;
+    const physicalTop = scrollTopForLogicalOffset(logicalTop, total, 517);
+    close(logicalOffsetAt(physicalTop, total, 517), logicalTop);
+    const newHeight = 623;
+    const resizedTop = scrollTopForLogicalOffset(logicalOffsetAt(physicalTop, total, 517), total, newHeight);
+    close(logicalOffsetAt(resizedTop, total, newHeight), logicalTop);
+    const oldBottom = total * ROW_HEIGHT - 517;
+    assert.equal(scrollTopForLogicalOffset(oldBottom, total, newHeight), maxScrollTop(total, newHeight));
   }
 });
 

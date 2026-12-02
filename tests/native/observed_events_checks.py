@@ -206,24 +206,38 @@ def _timezone(web, project, source, column, query, root):
 
 
 def _nearby(web, project_id, original, channel, evidence):
-    def visible_top_row(state):
-        return next((row["id"] for row in state["rows"] if row["bottom"] > state["top"] + .5), None)
+    def viewport():
+        state = web.state()
+        return {"first": next((row["id"] for row in state["rows"] if row["bottom"] > state["top"] + .5), None),
+                "scroll": state["scrollTop"], "height": state["viewportHeight"], "selected": state["selectedIds"]}
+
+    def go_back(before):
+        web.named("Back to original search", ".nearby-events")
+        web.applied(**original)
+        web.results(MATCHES)
+        wait_for(viewport, lambda state: state["first"] == before["first"]
+                 and abs(state["scroll"] - before["scroll"]) <= 1
+                 and state["selected"] == before["selected"], f"nearby Back restores {before}")
+        assert web.state()["search"] == "powershell" and _row_visible(web, ANCHOR_ID)
 
     _jump(web, ANCHOR_ID)
     selector = f'.data-row[data-row-index="{ANCHOR_ID}"]'
     web.tap(web.node(f'{selector} input[aria-label="Select row {ANCHOR_ID + 1}"]'))
-    before = wait_for(web.state, lambda state: state["selectedIds"] == [ANCHOR_ID + 1], "original event is selected")
-    assert before["scrollTop"] > 32
-    windows = [
-        ("±5 min", None, {0, 2, 3, 6, 7}),
-        ("±30 min", None, {0, 1, 2, 3, 4, 6, 7, 9, 10, 13}),
-        ("±1 hour", None, {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 13}),
-        ("±5 min", channel, {0, 2, 7}),
-    ]
-    for label, match_column, expected in windows:
+    _settle(web)
+    before = wait_for(viewport, lambda state: state["selected"] == [ANCHOR_ID + 1], "original event is selected")
+    assert before["scroll"] > 32
+
+    def open_window(label, match_column, expected):
+        # Let the preceding viewport update finish before sending the next
+        # native mouse event. The menu closes when its table scrolls.
+        _settle(web)
         _right_click(web, f"{selector} .cell.index")
         if match_column:
-            web.choose('select[aria-label="Nearby event scope"]', match_column)
+            option = wait_for(lambda: web.script("""
+              const select=document.querySelector('select[aria-label="Nearby event scope"]');
+              return [...(select?.options??[])].find(option=>option.value===arguments[0])??null;
+            """, match_column), bool, "native row menu offers the hidden scope column")
+            web.click(option)
         button = wait_for(lambda: web.script("""
           return [...document.querySelectorAll('.nearby-durations button:not(:disabled)')]
             .find(button=>button.textContent.trim()===arguments[0])??null;
@@ -244,14 +258,31 @@ def _nearby(web, project_id, original, channel, evidence):
         visible = web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(row=>Number(row.dataset.rowIndex));")
         assert set(visible) == expected and len(visible) == len(expected), (label, expected, visible)
         assert web.script("return document.querySelector('.data-row.nearby-target')?.dataset.rowIndex;") == str(ANCHOR_ID)
+
+    open_window("±5 min", None, {0, 2, 3, 6, 7})
+    open_window("±30 min", None, {0, 1, 2, 3, 4, 6, 7, 9, 10, 13})
+    open_window("±1 hour", None, {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 13})
+    open_window("±5 min", channel, {0, 2, 7})
     web.screenshot(evidence / "nearby-observed-events.png")
-    web.named("Back to original search", ".nearby-events")
-    web.applied(**original)
-    web.results(MATCHES)
-    restored = wait_for(web.state, lambda state: visible_top_row(state) == visible_top_row(before)
-                        and state["scrollTop"] == before["scrollTop"]
-                        and state["selectedIds"] == before["selectedIds"], "nearby Back restores the original viewport and selection")
-    assert restored["search"] == "powershell" and _row_visible(web, ANCHOR_ID), restored
+    go_back(before)
+
+    # A partial first row must stay at the same offset when the window becomes shorter.
+    web.script("""
+      const view=document.querySelector('.virtual-viewport');
+      const height=Number.parseFloat(getComputedStyle(view).getPropertyValue('--row-height'));
+      view.scrollTop=Math.floor((view.scrollTop-8)/height)*height+8;
+    """)
+    _settle(web)
+    before = viewport()
+    rect = web.request("GET", web.route("window/rect"))
+    open_window("±5 min", channel, {0, 2, 7})
+    try:
+        nearby_height = viewport()["height"]
+        web.request("POST", web.route("window/rect"), {"width": rect["width"], "height": rect["height"] - 32})
+        wait_for(viewport, lambda state: state["height"] < nearby_height, "nearby table settles at the shorter height")
+        go_back(before)
+    finally:
+        web.request("POST", web.route("window/rect"), {"width": rect["width"], "height": rect["height"]})
 
 
 def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) -> None:

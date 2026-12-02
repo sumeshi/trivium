@@ -31,7 +31,7 @@
     ExportOptions,
     ExportSnapshot
   } from './project_view/state';
-  import { clampRow } from '../virtualScroll';
+  import { clampRow, logicalOffsetAt, scrollTopForLogicalOffset } from '../virtualScroll';
   import { createWorkspaceController } from "../workspaceController";
   import { provideWorkspace } from "../workspaceContext";
   import { createWorkspaceQuery } from "../workspaceQuery";
@@ -142,15 +142,26 @@
       if (!isCurrent() || destroyed) return;
       if (savedRow !== null) {
         const row = clampRow(savedRow, response.total_filtered_rows);
-        applyScrollOffset(row, response.total_filtered_rows);
         const body = get(bodyScrollEl);
         if (savedViewport && body && savedViewport.signature === queries.signature
-          && savedViewport.totalRows === response.total_filtered_rows && savedViewport.height === body.clientHeight
-          && savedViewport.rowHeight === get(workspace.rowHeight)) {
-          body.scrollTop = savedViewport.top;
+          && savedViewport.totalRows === response.total_filtered_rows) {
+          const height = body.clientHeight;
+          const rowHeight = get(workspace.rowHeight);
+          // The banner has gone, and the browser's layout can be newer than
+          // the viewport height delivered by ResizeObserver to the table.
+          workspace.viewportHeight.set(height);
+          const logicalTop = logicalOffsetAt(savedViewport.top, savedViewport.totalRows,
+            savedViewport.height, savedViewport.rowHeight);
+          body.scrollTop = savedViewport.height === height && savedViewport.rowHeight === rowHeight
+            ? savedViewport.top
+            : scrollTopForLogicalOffset(logicalTop / savedViewport.rowHeight * rowHeight,
+              savedViewport.totalRows, height, rowHeight);
           workspace.scrollTop.set(body.scrollTop);
+          rememberOffset(rowOffset());
+        } else {
+          applyScrollOffset(row, response.total_filtered_rows);
+          rememberOffset(row);
         }
-        rememberOffset(row);
       }
       if (savedLeft !== null && $bodyScrollEl) {
         $bodyScrollEl.scrollLeft = savedLeft;
