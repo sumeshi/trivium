@@ -151,7 +151,9 @@ test("save acknowledgments retain cached pages only when the local write account
     const cached = normalizeRow(row());
     workspace.registerLoadedPage(0, 0, [cached], 5);
     const memo = changed ? "saved locally" : baseline.memo;
-    workspace.backend.set({ updateFlag: async () => ({ entry: { ...baseline, memo }, revision, changed, flaggedRecords: 0 }) } as Backend);
+    workspace.backend.set({ ...get(workspace.backend)!,
+      updateFlag: async () => ({ entry: { ...baseline, memo }, revision, changed, flaggedRecords: 0 }),
+    });
     await workspace.saveAnnotation("revision-after-save", cached, { memo });
     assert.equal(get(workspace.loadedPages).has(0), keepCached, `revision ${revision}, changed ${changed}`);
     assert.equal(get(workspace.annotationRefreshRequested), keepCached ? 0 : 1);
