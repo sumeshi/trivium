@@ -1,4 +1,6 @@
-import type { ExportProjectArgs } from "./backend";
+import { get, writable } from "svelte/store";
+import type { Backend, ExportProjectArgs } from "./backend";
+import { errorMessage, isJobCancelled } from "./errors.ts";
 import type {
   ExportOptions,
   ExportSnapshot,
@@ -47,4 +49,52 @@ export function buildExportArgs(
       : {}),
     includeAnnotations: options.includeAnnotations,
   };
+}
+
+type PendingExport = {
+  requestId: string;
+  projectId: string;
+  sourceName: string;
+  cancelling: boolean;
+};
+
+/** The app owns accepted exports so their progress survives tab changes. */
+export function createProjectExports(
+  backend: Pick<Backend, "exportProject" | "cancelOperation">,
+  notify: (message: string, tone: "success" | "error") => void,
+) {
+  const pending = writable<PendingExport[]>([]);
+
+  async function start(args: ExportProjectArgs, sourceName: string): Promise<void> {
+    if (get(pending).some(task => task.projectId === args.projectId)) return;
+    const requestId = crypto.randomUUID();
+    pending.update(tasks => [...tasks, { requestId, projectId: args.projectId, sourceName, cancelling: false }]);
+    try {
+      const result = await backend.exportProject({ ...args, requestId });
+      const warnings = result.warnings.length ? ` ${result.warnings.join(" ")}` : "";
+      const count = `${result.rows.toLocaleString()} ${result.rows === 1 ? "row" : "rows"}`;
+      notify(`Exported ${count} to CSV.${warnings}`, "success");
+    } catch (error) {
+      if (!isJobCancelled(error)) notify(errorMessage(error, "Failed to export CSV."), "error");
+    } finally {
+      pending.update(tasks => tasks.filter(task => task.requestId !== requestId));
+    }
+  }
+
+  async function cancel(requestId: string): Promise<void> {
+    const task = get(pending).find(item => item.requestId === requestId);
+    if (!task || task.cancelling) return;
+    const setCancelling = (cancelling: boolean) => pending.update(tasks => tasks.map(item =>
+      item.requestId === requestId ? { ...item, cancelling } : item));
+    setCancelling(true);
+    try {
+      await backend.cancelOperation(requestId);
+    } catch (error) {
+      if (!get(pending).some(item => item.requestId === requestId)) return;
+      setCancelling(false);
+      notify(errorMessage(error, "Could not cancel CSV export."), "error");
+    }
+  }
+
+  return { pending: { subscribe: pending.subscribe }, start, cancel };
 }

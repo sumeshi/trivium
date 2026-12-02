@@ -59,6 +59,7 @@
     noteWidth: { width: number };
     columnFormat: { columnId: string; format: 'original' | ColumnDisplayFormat };
     retry: void;
+    cancelSearch: void;
     iocRule: { projectId: string; columnId: string; value: string };
     nearby: NearbyIntent;
   }>();
@@ -734,7 +735,7 @@
         <strong>{$totalFilteredRows.toLocaleString()}</strong>
         <span>of {$totalRows.toLocaleString()} rows</span>
       {:else}
-        <strong>{$queryError ? 'Result unavailable' : 'Loading rows…'}</strong>
+        <strong>{$queryError?.cancelled ? 'Search canceled' : $queryError ? 'Result unavailable' : 'Loading rows…'}</strong>
         <span>· {$totalRows.toLocaleString()} source rows</span>
       {/if}
       {#if frozenViewport.overflow}
@@ -854,13 +855,17 @@
         </div>
       </div>
       {#if !$queryCountKnown}
-        <div class="table-query-state" role={$queryError ? 'alert' : 'status'} aria-live="polite">
+        <div class="table-query-state" role={$queryError && !$queryError.cancelled ? 'alert' : 'status'} aria-live="polite">
           {#if $queryError}
-            <p>Could not load rows.</p>
-            <span>{$queryError.message}</span>
-            <button type="button" on:click={() => dispatch('retry')}>Retry</button>
+            <p>{$queryError.cancelled ? $queryError.message : 'Could not load rows.'}</p>
+            {#if !$queryError.cancelled}<span>{$queryError.message}</span>{/if}
           {:else}
             <p>Loading rows…</p>
+          {/if}
+          {#if $queryError || $appliedResultLoading}
+            <button type="button" on:click={() => $queryError ? dispatch('retry') : dispatch('cancelSearch')}>
+              {$queryError ? 'Retry' : 'Cancel search'}
+            </button>
           {/if}
         </div>
       {/if}

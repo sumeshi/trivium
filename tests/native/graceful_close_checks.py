@@ -83,7 +83,7 @@ def _install_transport(web, holds: list[tuple[str, str]]) -> None:
 
 
 def _held(web, owner: str, name="update_flag", *, checkpoint: str) -> None:
-    assert checkpoint in {"inactive flag", "active flag", "export", "picker"}
+    assert checkpoint in {"inactive flag", "active flag", "export", "picker", "cancel export", "cancelled export annotation"}
     assert name in {"update_flag", "export_project", "choose_save_destination"}
     print(f"CLOSE CHECK: {checkpoint} ({name})", flush=True)
     observation = {}
@@ -215,6 +215,54 @@ def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[tuple[dict,
     report["normal_close_pending_tabs"] = {"closed_tab_saved": True, "active_flag_and_submitted_note_saved": True,
         "process_exited_normally": True, "same_profile_restart_verified": True}
     return [(first, first_source), (second, second_source)]
+
+
+def _cancelled_export(app, data: dict, root: Path, report: dict) -> tuple[dict, Path]:
+    web = app.web
+    case, source = _new_case(web, root, "cancel-export")
+    owner = case["meta"]["id"]
+    _open_case(web, case)
+    destination = root / "cancelled-export-existing.csv"
+    original = b"retained,evidence\n"
+    destination.write_bytes(original)
+    approve_test_output(web, destination, "project", owner)
+    _install_transport(web, [("export_project", owner), ("update_flag", owner)])
+    web.script("window.__normalClose.path=arguments[0];", str(destination))
+    _submit_export(web)
+    _held(web, owner, "export_project", checkpoint="cancel export")
+
+    web.named("Critical", ".data-row")
+    open_project(web, data["name"])
+    web.applied(projectId=data["id"])
+    before = web.checkpoint()
+    web.named("Cancel CSV export", ".export-progress")
+    cancel = wait_for(lambda: next((entry for entry in web.trace(after=before)
+        if entry["name"] == "cancel_operation_request" and "result" in entry), None),
+        bool, "explicit cancellation reached native before the held export")
+    assert cancel["requestId"]
+    assert web.script("return !!document.querySelector('.export-progress button')?.disabled;")
+
+    target = NormalWindowClose(app.application)
+    target.request(); _closing(web)
+    assert target.open(), "The queued annotation still has to drain"
+    assert _entry(root, owner).get("flag", "") == ""
+    _release(web, owner, "export_project")
+    _held(web, owner, checkpoint="cancelled export annotation")
+    diagnostic = web.diagnostics()
+    cancellation = next(entry for entry in diagnostic["ipc"] if entry["name"] == "export_project"
+                        and entry["requestId"] == cancel["requestId"])
+    assert cancellation["error"] == "Cancelled.", cancellation
+    report.setdefault("boundary_expected_errors", []).append(
+        {key: cancellation[key] for key in ("name", "request", "error")})
+    _release(web, owner)
+    web = _restart(app, target, diagnostic)
+    assert destination.read_bytes() == original
+    assert not list(root.glob(".trivium-export-*"))
+    _open_case(web, case)
+    assert _rows(web, owner)[0]["flag"] == "critical"
+    report["cancelled_project_export"] = {"cancelled_from_another_tab": True, "preserved_destination": True,
+        "released_later_annotation": True, "process_exited_normally": True}
+    return case, source
 
 
 def _pending_export(app, root: Path, report: dict) -> tuple[dict, Path]:
@@ -351,6 +399,7 @@ def verify_graceful_close(app, data: dict, root: Path, evidence: Path, report: d
     try:
         created.extend(_pending_tabs(app, data, root, report))
         created.append(_pending_picker(app, root, report))
+        created.append(_cancelled_export(app, data, root, report))
         created.append(_pending_export(app, root, report))
         created.append(_failed_save(app, root, report))
         created.append(_failed_save(app, root, report, sqlite_failure=True))

@@ -52,7 +52,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let previousStart: number | null = null;
   let direction = 1;
   const failedPages = new Map<number, string>();
+  let cancelledPage: number | null = null;
   const publishError = () => {
+    if (cancelledPage !== null) {
+      workspace.queryError.set({ page: cancelledPage, message: "Search canceled.", cancelled: true });
+      return;
+    }
     const last = [...failedPages].at(-1);
     workspace.queryError.set(last ? { page: last[0], message: last[1] } : null);
   };
@@ -131,6 +136,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     projectedColumns = new Set(get(workspace.visibleColumns));
     const applied = normalize(filters);
     signature = signatureFor(applied);
+    cancelledPage = null;
     resetCache();
     workspace.appliedFilters.set(applied);
     workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
@@ -138,7 +144,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
 
   const loadPage = async (pageIndex: number, force = false, explicit = true): Promise<void> => {
     const detail = get(workspace.projectDetail);
-    if (disposed || !detail) return;
+    if (disposed || !detail || cancelledPage !== null) return;
     const page = Math.max(0, Math.floor(pageIndex));
     const projectId = detail.project.meta.id;
     const generation = get(workspace.viewGeneration);
@@ -242,7 +248,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, force);
 
   const ensureRangeLoaded = (start: number, end: number) => {
-    if (disposed || !options.isReady() || end <= start
+    if (disposed || !options.isReady() || end <= start || cancelledPage !== null
       || (!get(workspace.queryCountKnown) && failedPages.size > 0)) return;
     const maximum = Math.floor(Math.max(get(workspace.totalFilteredRows) - 1, 0) / PAGE_SIZE);
     const first = Math.min(maximum, Math.max(0, Math.floor(start / PAGE_SIZE)));
@@ -315,7 +321,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const previous = projectedColumns;
     if (columns.length === previous.size && columns.every(column => previous.has(column))) return;
     projectedColumns = new Set(columns);
-    if (!options.isReady()) return;
+    if (!options.isReady() || cancelledPage !== null) return;
     // Hiding columns, or revealing cells retained from an earlier projection,
     // does not change any delivered evidence. Future pages capture the new set.
     const cachedComplete = [...get(workspace.rowsCache).values()]
@@ -337,6 +343,16 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     clearPages();
     void requestPage(page, true);
   });
+  const cancelResult = () => {
+    if (disposed || get(workspace.queryCountKnown) || !get(workspace.appliedResultLoading)) return;
+    const first = [...pageRequests.values()].find(request => request.explicit);
+    cancelledPage = first?.page ?? workspace.currentVisiblePage();
+    revision += 1;
+    retirePageReads();
+    reads.cancelAll();
+    resetCache();
+    workspace.appliedResultLoading.set(false);
+  };
   const dispose = () => {
     if (disposed) return;
     stopAnnotationRefresh();
@@ -356,8 +372,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     signatureFor, initialize, resetCache, requestPage, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
+      if (error?.cancelled) cancelledPage = null;
       return error ? requestPage(error.page, true) : Promise.resolve();
     },
+    cancelResult,
     cancel: () => reads.cancelAll(),
     cancelLookup: () => { reads.cancel("locate"); discardStaleWaiters(); },
     runLookup: <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>

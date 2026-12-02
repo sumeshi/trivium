@@ -12,7 +12,7 @@
   import { clearFilterInputs } from '../appliedFilterSummary';
   import { effectiveSearchScopeKey, normalizeSearchText } from '../searchScope';
   import type { LoadProjectResponse, ViewState } from '../types';
-  import type { Backend, OpenGroupCsvArgs } from '../backend';
+  import type { Backend, ExportProjectArgs, OpenGroupCsvArgs } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../extractTypes';
   import { errorMessage } from '../errors';
   import { buildExportArgs, exportFileName } from '../exportFlow';
@@ -40,7 +40,7 @@
   import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
   import { formatDateTimeInColumn, type ColumnDisplayFormat } from "../dateDisplay";
   import { acceptSave } from '../saveDrain';
-  import { makeNearbyWindow, nearbyFilters, NEARBY_DURATIONS } from '../nearbyEvents';
+  import { makeNearbyWindow, nearbyFilters, nearbyMatchValue, NEARBY_DURATIONS } from '../nearbyEvents';
   import type { NearbyIntent, NearbyWindow } from '../nearbyEvents';
   import { shortTimelineLabel } from '../timelineRange';
 
@@ -53,6 +53,8 @@
   export let extractPending: ExtractPending | null = null;
   export let extractError: string | null = null;
   export let openingGroupResults = false;
+  export let exportPending = false;
+  export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<void>;
 
   const workspace = createWorkspaceController((projectId, entries) => dispatch('iocsSaved', { projectId, entries }));
   provideWorkspace(workspace);
@@ -104,6 +106,8 @@
   let noteColumnWidth = MEMO_COL_WIDTH;
   let defaultColumnWidths: ReadonlyMap<string, number> = new Map();
   let exportSnapshot: ExportSnapshot | null = null;
+  let exportInFlight = false;
+  $: isExporting.set(exportInFlight || exportPending);
 
   let destroyed = false;
   let closePrepared = false;
@@ -340,9 +344,10 @@
   }
 
   async function showNearby(event: CustomEvent<NearbyIntent>) {
-    const intent = event.detail;
+    const { matchColumnId, ...intent } = event.detail;
     if (!initialized || destroyed || closing || get(currentProjectId) !== intent.projectId
-      || !projectDetail.columns.includes(intent.columnId)) return;
+      || !projectDetail.columns.includes(intent.columnId)
+      || (matchColumnId && !projectDetail.columns.includes(matchColumnId))) return;
     if (!canAutoNavigate()) {
       dispatch('notify', { message: 'Save or discard the open draft before viewing nearby events.', tone: 'error' });
       return;
@@ -366,6 +371,17 @@
       if (!window) {
         const label = get(columnLabels).get(intent.columnId) ?? intent.columnId;
         throw new Error(`Row #${intent.rowIndex + 1} has no valid timestamp in ${label}.`);
+      }
+      if (matchColumnId) {
+        const matchCell = matchColumnId === intent.columnId ? cell : await nearbyReads.run('match', backend, requestId =>
+          backend.getCell({ projectId: intent.projectId, rowIndex: intent.rowIndex, columnId: matchColumnId, requestId }));
+        if (!current()) return;
+        const value = nearbyMatchValue(matchCell);
+        if (value === null) {
+          const label = get(columnLabels).get(matchColumnId) ?? matchColumnId;
+          throw new Error(`Row #${intent.rowIndex + 1} has no complete, nonblank value in ${label}.`);
+        }
+        window.match = { columnId: matchColumnId, value };
       }
       const filters = nearbyFilters(window);
       const located = await nearbyReads.run('window', backend, requestId => backend.locateProjectRow({
@@ -728,11 +744,14 @@
     const projectId = $currentProjectId;
     // Let bound inputs and the filter observer publish their latest snapshot.
     await tick();
-    if (projectId === $currentProjectId) flushPendingFilters();
+    if (!initialized || destroyed || closing || projectId !== $currentProjectId) return;
+    if (!pendingFilters && get(queryError)?.cancelled) void queries.retryFailedPage();
+    else flushPendingFilters();
   };
 
   const forceRefreshFilteredRows = (resetScroll: boolean) => {
     if (!projectDetail || closing) return Promise.resolve();
+    if (!resetScroll && get(queryError)?.cancelled) return Promise.resolve();
     if (nearby) return applyFilters(get(appliedFilters), resetScroll, true);
     const restoredRow = pendingFilters?.restoredRow;
     resetScroll ||= pendingFilters?.resetScroll === true;
@@ -800,7 +819,7 @@
    * Debounced search input or later edits must not change the exported rows.
    */
   const openExportDialog = () => {
-    if (!projectDetail) {
+    if (!projectDetail || closing || get(isExporting)) {
       return;
     }
     // The displayed result counts lag the applied QuerySpec until a page of
@@ -833,7 +852,7 @@
   };
 
   const runExport = async (options: ExportOptions) => {
-    if (closing) return;
+    if (closing || get(isExporting)) return;
     const snapshot = exportSnapshot;
     exportSnapshot = null;
     if (!snapshot || !projectDetail) {
@@ -841,25 +860,20 @@
     }
     const projectId = projectDetail.project.meta.id;
     const generation = get(viewGeneration);
+    const sourceName = projectDetail.project.meta.name;
     const isCurrent = () => !destroyed && generation === get(viewGeneration)
       && projectId === get(currentProjectId);
-    isExporting.set(true);
+    exportInFlight = true;
     try {
       await acceptSave(async () => {
-        const suggested = exportFileName(projectDetail.project.meta.name);
+        const suggested = exportFileName(sourceName);
         const selected = await chooseSaveDestination('project', suggested, projectId);
         if (!selected || !isCurrent()) {
           return;
         }
         const args = buildExportArgs(projectId, snapshot, options, selected);
         // The native Save dialog confirms replacement before returning a path.
-        const result = await backend.exportProject({ ...args, allowOverwrite: true });
-        if (!isCurrent()) return;
-        const warnings = result.warnings.length ? ` ${result.warnings.join(' ')}` : '';
-        dispatch('notify', {
-          message: `Exported ${result.rows} rows to CSV.${warnings}`,
-          tone: 'success'
-        });
+        await runProjectExport({ ...args, allowOverwrite: true }, sourceName);
       });
     } catch (error) {
       if (!isCurrent()) return;
@@ -871,7 +885,7 @@
         tone: 'error'
       });
     } finally {
-      isExporting.set(false);
+      exportInFlight = false;
     }
   };
 
@@ -1034,9 +1048,14 @@
     {@const duration = NEARBY_DURATIONS.find(item => item.minutes === nearby?.minutes)?.label}
     {@const start = formatDateTimeInColumn(nearby.start, $columnFormats[nearby.columnId])}
     {@const end = formatDateTimeInColumn(nearby.end, $columnFormats[nearby.columnId])}
+    {@const scope = nearby.match ? `Same ${$columnLabels.get(nearby.match.columnId) ?? nearby.match.columnId}` : 'Entire file'}
     <div class="nearby-events" aria-label="Nearby events">
       <div class="nearby-scope">
-        <strong>Entire file · {duration} around row #{nearby.rowIndex + 1}</strong>
+        <strong>{scope} · {duration} around row #{nearby.rowIndex + 1}</strong>
+        {#if nearby.match}
+          {@const value = nearby.match.value.length > 128 ? `${nearby.match.value.slice(0, 128)}…` : nearby.match.value}
+          <span title={value}>{value}</span>
+        {/if}
         <span title={`${start} → ${end}`}>
           {$columnLabels.get(nearby.columnId) ?? nearby.columnId} ·
           {shortTimelineLabel(start)} → {shortTimelineLabel(end)}
@@ -1074,6 +1093,7 @@
     on:iocRule={event => void addCellIoc(event)}
     on:noteWidth={changeNoteWidth}
     on:retry={() => void queries.retryFailedPage()}
+    on:cancelSearch={queries.cancelResult}
     on:columnWidth={changeColumnWidth} on:columnFormat={changeColumnFormat}
     on:columnRule={(event) => void filterControls?.openRuleForColumn(event.detail.columnId)}
     on:columnGroup={(event) => void filterControls?.openGroupingForColumn(event.detail.columnId)} />

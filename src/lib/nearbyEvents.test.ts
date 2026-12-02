@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeNearbyWindow, nearbyFilters, nearbyTimeColumns } from "./nearbyEvents.ts";
+import { makeNearbyWindow, nearbyFilters, nearbyMatchValue, nearbyScopeColumns, nearbyTimeColumns } from "./nearbyEvents.ts";
 import { parseTimelineNanos } from "./timelineRange.ts";
 
 const intent = { projectId: "case", rowIndex: 45, columnId: "time", minutes: 5 } as const;
@@ -16,6 +16,36 @@ test("nearby query uses the selected timeline and inclusive precise bounds over 
       { column: "time", op: "le", values: [window.end], negated: false },
     ] },
   });
+});
+
+test("nearby column scope requires a complete nonblank value and adds an exact row filter", () => {
+  const value = `  WS:01|"Example"  `;
+  const cell = { kind: "string", text: value, truncated: false, length: value.length } as const;
+  assert.equal(nearbyMatchValue(cell), value);
+  assert.equal(nearbyMatchValue({ ...cell, truncated: true }), null);
+  assert.equal(nearbyMatchValue({ ...cell, kind: "missing" }), null);
+  assert.equal(nearbyMatchValue({ ...cell, kind: "null" }), null);
+  assert.equal(nearbyMatchValue({ ...cell, text: " \r\t", length: 3 }), null);
+  assert.equal(nearbyMatchValue({ ...cell, text: "", length: 0 }), null);
+
+  const window = makeNearbyWindow(intent, "-1")!;
+  const filters = nearbyFilters({ ...window, match: { columnId: "host", value } });
+  assert.deepEqual(filters.condition, { kind: "and", children: [
+    { column: "time", op: "ge", values: [window.start], negated: false },
+    { column: "time", op: "le", values: [window.end], negated: false },
+    { column: "host", op: "eq", values: [value], negated: false },
+  ] });
+});
+
+test("wide nearby scope lists every source column and distinguishes repeated headers", () => {
+  const columns = Array.from({ length: 4096 }, (_, index) => `c${index + 1}`);
+  const labels = new Map([["c1", "Host"], ["c2", "Time"], ["c4096", "Host"]]);
+  const scopes = nearbyScopeColumns(columns, labels);
+  assert.equal(scopes.length, 4096);
+  assert.deepEqual(scopes[0], { id: "c1", label: "Host (column 1)" });
+  assert.deepEqual(scopes[1], { id: "c2", label: "Time" });
+  assert.deepEqual(scopes[2], { id: "c3", label: "c3" });
+  assert.deepEqual(scopes[4095], { id: "c4096", label: "Host (column 4096)" });
 });
 
 test("nearby windows stay within the engine's range and require a canonical timestamp", () => {

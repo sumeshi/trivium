@@ -10,6 +10,7 @@ import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVer
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
+import { isJobCancelled } from "./errors.ts";
 import { persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
 import type {
   CellKind,
@@ -348,6 +349,8 @@ export interface Backend extends ExtractBackend {
   /** Requests cancellation of one running job; `false` means it already ended. */
   cancelJob(jobId: number): Promise<boolean>;
   cancelRequest(requestId: string): Promise<number>;
+  /** Explicitly cancels an import or export request. */
+  cancelOperation(requestId: string): Promise<number>;
   /** Lists running background jobs. */
   activeJobs(): Promise<JobInfo[]>;
 }
@@ -388,6 +391,7 @@ function invokeOwned<T>(command: string, wire: Record<string, unknown>, owner: R
 class NativeBackend implements Backend {
   readonly isNative = true;
   private readonly pendingAnalysisReads = new Map<string, { cancelled: boolean }>();
+  private readonly pendingExports = new Map<string, { cancelled: boolean }>();
 
   listFormats(): Promise<FormatCatalogEntry[]> { return invoke("list_formats"); }
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry> {
@@ -430,7 +434,7 @@ class NativeBackend implements Backend {
         restore_annotations: args.restoreAnnotations === true,
         ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
       },
-    }, args));
+    }, args), isJobCancelled);
   }
 
   previewImport(args: PreviewImportArgs): Promise<ImportPreview> {
@@ -807,7 +811,10 @@ class NativeBackend implements Backend {
     }
     // Waiting must not change the selected destination or investigation scope.
     const snapshot = structuredClone(args);
-    return queueAfterAnnotationWrites(snapshot.projectId, () => invokeOwned("export_project", {
+    const { requestId } = snapshot;
+    const token = { cancelled: false };
+    if (requestId) this.pendingExports.set(requestId, token);
+    return queueAfterAnnotationWrites(snapshot.projectId, () => invokeOwned<ExportResult>("export_project", {
       payload: {
         projectId: snapshot.projectId,
         destination: snapshot.destination,
@@ -824,7 +831,9 @@ class NativeBackend implements Backend {
         rowIndices: snapshot.rowIndices ?? null,
         includeAnnotations: snapshot.includeAnnotations ?? true,
       },
-    }, snapshot));
+    }, snapshot), () => token.cancelled).finally(() => {
+      if (requestId) this.pendingExports.delete(requestId);
+    });
   }
 
   cancelJob(jobId: number): Promise<boolean> {
@@ -835,6 +844,12 @@ class NativeBackend implements Backend {
     const pending = this.pendingAnalysisReads.get(requestId);
     if (pending) pending.cancelled = true;
     return invoke("cancel_request_jobs", { requestId });
+  }
+
+  cancelOperation(requestId: string): Promise<number> {
+    const pending = this.pendingExports.get(requestId);
+    if (pending) pending.cancelled = true;
+    return invoke("cancel_operation_request", { requestId });
   }
 
   activeJobs(): Promise<JobInfo[]> {

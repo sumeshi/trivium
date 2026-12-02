@@ -235,7 +235,11 @@ pub fn export_project_with_job(
                 DataFrame::new_infer_height(output).context("failed to build export batch")?;
             if let Some(sorter) = &mut sorter {
                 let mut sink = RecordSink::new(sorter, &batch_ranks, job);
-                write_batch(&mut sink, &mut frame).context("failed to encode sorted CSV batch")?;
+                let encoded = write_batch(&mut sink, &mut frame);
+                // Polars wraps errors from its writer, including native
+                // cancellation from the disk-backed sort sink.
+                job.check_cancelled()?;
+                encoded.context("failed to encode sorted CSV batch")?;
                 if !sink.complete() {
                     return Err(AppError::Message("Incomplete encoded CSV batch.".into()));
                 }

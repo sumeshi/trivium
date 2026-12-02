@@ -1,5 +1,7 @@
 import type { ImportOptions, ImportReport } from './types';
 
+export const isCsvSource = (path: string) => /\.csv$/i.test(path);
+
 /** A new selection must never inherit a previous file's recovery choices. */
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });
 

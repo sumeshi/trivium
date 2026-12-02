@@ -16,22 +16,22 @@ export function reopenSaveAdmission(): void {
 }
 
 /** Track an already accepted callback without rejecting it after admission seals. */
-export function trackAcceptedSave<T>(operation: Promise<T>): Promise<T> {
+export function trackAcceptedSave<T>(operation: Promise<T>, expectedFailure?: (error: unknown) => boolean): Promise<T> {
   pending.add(operation);
   void operation.then(
     () => { pending.delete(operation); },
-    () => { failures += 1; pending.delete(operation); },
+    (error) => { if (!expectedFailure?.(error)) failures += 1; pending.delete(operation); },
   );
   return operation;
 }
 
 /** Gate at enqueue time. Its accepted callback may execute after admission seals. */
-export function acceptSave<T>(start: () => Promise<T>): Promise<T> {
+export function acceptSave<T>(start: () => Promise<T>, expectedFailure?: (error: unknown) => boolean): Promise<T> {
   if (sealed) return Promise.reject(new Error("The app is closing. Wait for it to finish saving."));
   try {
-    return trackAcceptedSave(start());
+    return trackAcceptedSave(start(), expectedFailure);
   } catch (error) {
-    return trackAcceptedSave(Promise.reject(error));
+    return trackAcceptedSave(Promise.reject(error), expectedFailure);
   }
 }
 

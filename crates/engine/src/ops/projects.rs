@@ -251,7 +251,7 @@ fn create_project_impl(
     let diagnostics = crate::import::diagnostics::IssueSink::create(
         &staging.path().join(crate::import::diagnostics::ISSUES_FILE),
     )?;
-    let mut imported = parse::import_batches(
+    let imported = parse::import_batches(
         &prepared.path,
         &parquet_path,
         parse::ParseOptions {
@@ -262,7 +262,10 @@ fn create_project_impl(
             diagnostics: Some(diagnostics.clone()),
         },
         job,
-    )?;
+    );
+    // CSV and JSON parsers may wrap a cancelled reader as a parse error.
+    job.check_cancelled()?;
+    let mut imported = imported?;
     diagnostics.finish(imported.report.issue_count)?;
     imported.report.full_diagnostics = Some(true);
     imported.report.delimiter = if source_format == "csv" {

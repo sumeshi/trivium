@@ -129,6 +129,11 @@ pub fn cancel_request_jobs(request_id: String) -> usize {
     jobs::cancel_request_jobs(&request_id)
 }
 
+#[tauri::command]
+pub fn cancel_operation_request(request_id: String) -> usize {
+    jobs::cancel_operation_request(&request_id)
+}
+
 /// Lists queued and running background jobs.
 #[tauri::command]
 pub fn active_jobs() -> Vec<JobInfo> {

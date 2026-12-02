@@ -26,7 +26,7 @@ def _records():
         ("2026-11-14T23:55:00.123456789Z", "Audit", "Security", "logon at the five-minute boundary"),
         ("2026-11-14T23:30:00.123456789Z", "Audit", "Security", "logon at the thirty-minute boundary"),
         (ANCHOR, "Audit", "Security", "powershell target"),
-        ("2026-11-15T00:02:00.000000001Z", "Audit", "System", "service started"),
+        ("2026-11-15T00:02:00.000000001Z", "Audit", "Security ", "service started"),
         ("2026-11-14T23:55:00.123456788Z", "Audit", "Security", "one nanosecond outside five minutes"),
         ("", "Audit", "Security", "powershell missing time"),
         ("2026-11-15T09:00:00.123456789+09:00", "Shell", "Operational", "powershell equal instant"),
@@ -205,7 +205,7 @@ def _timezone(web, project, source, column, query, root):
     assert badge() == "+05:30" and _timestamp_cell(web, column, ANCHOR_ID) == SHIFTED_ANCHOR
 
 
-def _nearby(web, project_id, original, evidence):
+def _nearby(web, project_id, original, channel, evidence):
     def visible_top_row(state):
         return next((row["id"] for row in state["rows"] if row["bottom"] > state["top"] + .5), None)
 
@@ -215,12 +215,15 @@ def _nearby(web, project_id, original, evidence):
     before = wait_for(web.state, lambda state: state["selectedIds"] == [ANCHOR_ID + 1], "original event is selected")
     assert before["scrollTop"] > 32
     windows = [
-        ("±5 min", {0, 2, 3, 6, 7}),
-        ("±30 min", {0, 1, 2, 3, 4, 6, 7, 9, 10, 13}),
-        ("±1 hour", {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 13}),
+        ("±5 min", None, {0, 2, 3, 6, 7}),
+        ("±30 min", None, {0, 1, 2, 3, 4, 6, 7, 9, 10, 13}),
+        ("±1 hour", None, {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 13}),
+        ("±5 min", channel, {0, 2, 7}),
     ]
-    for label, expected in windows:
+    for label, match_column, expected in windows:
         _right_click(web, f"{selector} .cell.index")
+        if match_column:
+            web.choose('select[aria-label="Nearby event scope"]', match_column)
         button = wait_for(lambda: web.script("""
           return [...document.querySelectorAll('.nearby-durations button:not(:disabled)')]
             .find(button=>button.textContent.trim()===arguments[0])??null;
@@ -230,9 +233,13 @@ def _nearby(web, project_id, original, evidence):
         wait_for(lambda: web.script("""
           return {banner:document.querySelector('.nearby-events')?.textContent??'',
             notice:document.querySelector('.toast[role=alert]')?.textContent??''};
-        """), lambda state: "Entire file" in state["banner"] and label in state["banner"],
+        """), lambda state: label in state["banner"] and (
+                ("Same Channel" in state["banner"] and "Security" in state["banner"]) if match_column
+                else "Entire file" in state["banner"]),
             "nearby scope and duration are visible")
-        web.applied(projectId=project_id, search="", sortDirection="asc")
+        query = web.applied(projectId=project_id, search="", sortDirection="asc")
+        if match_column:
+            assert {"column": channel, "op": "eq", "values": ["Security"], "negated": False} in query["condition"]["children"], query
         web.results(len(expected))
         visible = web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(row=>Number(row.dataset.rowIndex));")
         assert set(visible) == expected and len(visible) == len(expected), (label, expected, visible)
@@ -278,11 +285,16 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
 
         _groups(web, project_id, columns, evidence)
         _timezone(web, case["meta"], source, timestamp, query, root)
-        _nearby(web, project_id, query, evidence)
+        web.named("Choose visible columns")
+        web.click(web.element(f'#column-{columns["Channel"]}'))
+        web.named("Done", "#visible-column-menu")
+        wait_for(web.visible_column_count, lambda count: count == len(columns) - 1, "scope column is hidden from the source table")
+        _nearby(web, project_id, query, columns["Channel"], evidence)
         assert source.read_bytes() == source_bytes
         report["observed_events"] = {"groups_include_first_last": True, "temporary_nested_group_rows": 5,
             "group_endpoint_navigates": True, "utc_offset": "+05:30", "raw_timestamp_exported": True,
-            "nearby_windows": [5, 30, 60], "nearby_restores_filtered_view": True}
+            "nearby_windows": [5, 30, 60], "nearby_exact_hidden_column_scope": True,
+            "nearby_restores_filtered_view": True}
     finally:
         web.close_drawer()
         open_project(web, data["name"])

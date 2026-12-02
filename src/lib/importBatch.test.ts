@@ -79,26 +79,90 @@ test("batch imports run in selection order, isolate a middle failure, and retain
   f.controller.dispose();
 });
 
-test("one option snapshot applies CSV delimiter and annotation restore only to CSV files", async () => {
+test("one import snapshot keeps per-file delimiters and limits CSV options to CSV files", async () => {
   const held = deferred();
   const f = fixture(async ({ path }) => { if (path?.endsWith("json")) await held.promise; });
-  f.controller.setPendingFiles(["input.json", "C:\\export.CSV", "input.jsonl", "input.ndjson", "C:\\export.CSV"]);
+  f.controller.setPendingFiles(["input.json", "C:\\export.CSV", "input.jsonl", "other.csv", "input.ndjson", "C:\\export.CSV"]);
   f.controller.setPendingDescription("Shared description");
-  f.controller.setPendingDelimiter("\t");
+  f.controller.setPendingDelimiter("C:\\export.CSV", "\t");
+  f.controller.setPendingDelimiter("other.csv", ";");
+  f.controller.setPendingDelimiter("input.json", "|");
   f.controller.setPendingRestoreAnnotations(true);
   const importing = f.controller.createProjects();
-  f.controller.setPendingDelimiter(";");
+  f.controller.setPendingDelimiter("C:\\export.CSV", "|");
   f.controller.setPendingDescription("Changed while busy");
   held.resolve(); await importing;
   assert.deepEqual(f.calls.map((a) => [a.path, a.delimiter, a.restoreAnnotations, a.description]), [
     ["input.json", "", false, "Shared description"],
     ["C:\\export.CSV", "\t", true, "Shared description"],
     ["input.jsonl", "", false, "Shared description"],
+    ["other.csv", ";", true, "Shared description"],
     ["input.ndjson", "", false, "Shared description"],
   ]);
   assert.equal(get(f.controller.state).pendingRestoreAnnotations, false);
   f.controller.dispose();
 });
+
+test("reselecting a file preserves its delimiter and a failed CSV retries with that setting", async () => {
+  let fail = true;
+  const f = fixture(async ({ path }) => {
+    if (path === "retry.csv" && fail) throw new Error("Unfinished source");
+  });
+  f.controller.setPendingFiles(["old.csv", "retry.csv"]);
+  f.controller.setPendingDelimiter("old.csv", ";");
+  f.controller.setPendingDelimiter("retry.csv", "\t");
+  f.controller.setPendingFiles(["retry.csv", "new.csv"]);
+  assert.deepEqual([...get(f.controller.state).pendingDelimiters], [["retry.csv", "\t"]]);
+  const result = await f.controller.createProjects();
+  assert.deepEqual(result.failures.map(failure => failure.path), ["retry.csv"]);
+  assert.deepEqual(get(f.controller.state).pendingFilePaths, ["retry.csv"]);
+  fail = false;
+  await f.controller.createProjects();
+  assert.deepEqual(f.calls.map(({ path, delimiter }) => [path, delimiter]), [
+    ["retry.csv", "\t"], ["new.csv", ""], ["retry.csv", "\t"],
+  ]);
+  f.controller.dispose();
+});
+
+for (const committed of [false, true]) {
+  test(`cancel stops a batch and ${committed ? "keeps a file that already committed" : "retains the interrupted file for retry"}`, async () => {
+    const hold = deferred();
+    let cancelling = false;
+    const f = fixture(async ({ path }) => {
+      if (path === "active.csv") {
+        await hold.promise;
+        if (cancelling && !committed) throw "Cancelled.";
+      }
+    });
+    const cancellations: string[] = [];
+    f.backend.cancelOperation = async requestId => {
+      cancellations.push(requestId);
+      cancelling = true;
+      hold.resolve();
+      return 1;
+    };
+    f.controller.setPendingFiles(["finished.csv", "active.csv", "remaining.csv"]);
+    f.controller.setPendingDelimiter("active.csv", ";");
+    f.controller.setPendingDelimiter("remaining.csv", "\t");
+    const importing = f.controller.createProjects();
+    await turn();
+    assert.deepEqual(f.calls.map(({ path }) => path), ["finished.csv", "active.csv"]);
+    assert.ok(f.calls[1].requestId && f.calls[1].requestId !== f.calls[0].requestId);
+    f.controller.cancelImport();
+    f.controller.cancelImport();
+    assert.deepEqual(cancellations, [f.calls[1].requestId]);
+    assert.equal(get(f.controller.state).cancellingImport, true);
+    const result = await importing;
+    assert.equal(result.cancelled, true);
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(f.calls.map(({ path }) => path), ["finished.csv", "active.csv"], "no remaining file starts");
+    assert.deepEqual(get(f.controller.state).openProjectIds, committed ? ["finished.csv", "active.csv"] : ["finished.csv"]);
+    assert.deepEqual(get(f.controller.state).pendingFilePaths, committed ? ["remaining.csv"] : ["active.csv", "remaining.csv"]);
+    assert.equal(get(f.controller.state).pendingDelimiters.get("remaining.csv"), "\t");
+    assert.equal(get(f.controller.state).cancellingImport, false);
+    f.controller.dispose();
+  });
+}
 
 test("a user tab selection during a batch wins over every later imported file", async () => {
   const held = deferred();

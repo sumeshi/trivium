@@ -1,4 +1,5 @@
 import { acceptSave } from "./saveDrain.ts";
+import { isJobCancelled } from "./errors.ts";
 
 interface AnnotationQueue {
   tail: Promise<unknown>;
@@ -45,8 +46,8 @@ export function queueAnnotationWrite<T>(projectId: string, write: () => Promise<
 }
 
 /** A strict snapshot runs after earlier saves and before later ones. */
-export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>): Promise<T> {
-  return acceptSave(() => queueSnapshot(projectId, read, "Export"));
+export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, cancelled?: () => boolean): Promise<T> {
+  return acceptSave(() => queueSnapshot(projectId, read, "Export", cancelled), isJobCancelled);
 }
 
 /** A cancellable analysis shares the snapshot order without becoming a save. */

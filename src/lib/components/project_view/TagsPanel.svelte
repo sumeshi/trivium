@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
+  import { get } from 'svelte/store';
   import { annotationVersions } from '../../annotationVersions';
   import type { Backend } from '../../backend';
   import { errorMessage } from '../../errors';
@@ -21,24 +22,32 @@
     reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId] ?? 0);
   }
 
+  const pageKey = (projectId: string, offset: number, revision: number) => `${projectId}:${offset}:${revision}`;
   let lastKey = '';
-  function reload(api: Backend, projectId: string, offset: number, revision: number) {
-    const key = `${projectId}:${offset}:${revision}`;
+  function reload(api: Backend, projectId: string, requestedOffset: number, revision: number) {
+    const key = pageKey(projectId, requestedOffset, revision);
     if (key === lastKey) return;
     lastKey = key;
-    void load(api, projectId, offset);
+    void load(api, projectId, requestedOffset, revision);
   }
 
-  async function load(api: Backend, projectId: string, offset: number) {
+  async function load(api: Backend, projectId: string, requestedOffset: number, revision: number) {
     reads.cancel('tags');
     const ticket = requests.next();
+    const isCurrent = () => requests.isCurrent(ticket) && offset === requestedOffset
+      && get(currentProjectId) === projectId && (get(annotationVersions)[projectId] ?? 0) === revision;
     loading = true;
     error = '';
     try {
-      const result = await reads.run('tags', api, requestId => api.listProjectTags({ projectId, offset, requestId }));
-      if (requests.isCurrent(ticket)) inventory = result;
+      const result = await reads.run('tags', api, requestId =>
+        api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
+      if (!isCurrent()) return;
+      inventory = result;
+      // The response already contains the page the engine clamped to.
+      lastKey = pageKey(projectId, result.offset, revision);
+      offset = result.offset;
     } catch (cause) {
-      if (requests.isCurrent(ticket)) error = errorMessage(cause, 'Could not load tags.');
+      if (isCurrent()) error = errorMessage(cause, 'Could not load tags.');
     } finally {
       if (requests.isCurrent(ticket)) loading = false;
     }

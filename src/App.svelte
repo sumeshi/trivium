@@ -19,6 +19,7 @@
   import FileDropOverlay from './lib/components/app/FileDropOverlay.svelte';
   import { initWallpaper } from './lib/appearance';
   import { createExtractScan } from './lib/extractScan';
+  import { createProjectExports } from './lib/exportFlow';
   import type { ExtractIntent } from './lib/extractTypes';
   import { createFileDrop } from './lib/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/appClose';
@@ -39,6 +40,8 @@
   const canCreateProject = projectController.canCreateProject;
   const extractions = createExtractScan(backend, message => showToast(message, 'error'));
   const extractState = extractions.state;
+  const projectExports = createProjectExports(backend, showToast);
+  const pendingExports = projectExports.pending;
   let stopExtractJobs: UnlistenFn | undefined;
   let pendingGroupResults: { requestId: string; projectId: string } | null = null;
   const cancelGroupResults = () => {
@@ -177,6 +180,7 @@
           const failure = result.failures[0];
           showToast(`${failure.fileName}: ${failure.message}`, 'error');
         } else if (result.openError) showToast(result.openError, 'error');
+        else if (result.cancelled) showToast('Import stopped. Remaining files are still selected.');
         else {
           showToast(result.imported.length === 1
             ? `Imported ${result.imported[0].meta.name}` : `Imported ${result.imported.length} files`);
@@ -446,22 +450,24 @@
       deletingProjectIds={$projectState.deletingProjectIds}
       projectsError={$projectState.projectsError}
       creating={$projectState.creating}
+      cancellingImport={$projectState.cancellingImport}
       pendingDescription={$projectState.pendingDescription}
       pendingFilePaths={$projectState.pendingFilePaths}
-      pendingDelimiter={$projectState.pendingDelimiter}
+      pendingDelimiters={$projectState.pendingDelimiters}
       pendingRestoreAnnotations={$projectState.pendingRestoreAnnotations}
       pendingImportOptions={$projectState.pendingImportOptions}
       importProgress={$projectState.importProgress}
       importFailures={$projectState.importFailures}
       canCreateProject={$canCreateProject}
       on:descriptionChange={(e) => projectController.setPendingDescription(e.detail)}
-      on:delimiterChange={(e) => projectController.setPendingDelimiter(e.detail)}
+      on:delimiterChange={(e) => projectController.setPendingDelimiter(e.detail.path, e.detail.delimiter)}
       on:restoreAnnotationsChange={(e) => projectController.setPendingRestoreAnnotations(e.detail)}
       on:importOptionsChange={(e) => projectController.setPendingImportOptions(e.detail)}
       on:selectProject={(e) => handleSelectProject(e.detail)}
       on:deleteProject={(e) => requestDeleteProject(e.detail)}
       on:pickCsv={pickCsv}
       on:createProject={createProject}
+      on:cancelImport={projectController.cancelImport}
       on:loadProjects={refreshRecent}
       on:close={() => (sidebarOpen = false)}
     />
@@ -494,6 +500,8 @@
             session={sessions.get($projectState.selectedProjectId) ?? null}
             extractPending={$extractState.pending}
             openingGroupResults={pendingGroupResults !== null}
+            exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
+            runProjectExport={projectExports.start}
             extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
             onSessionSnapshot={retainSession}
             on:refresh={handleRefreshRequest}
@@ -529,11 +537,25 @@
   {/if}
   <div class="background-notices">
     <ExtractionProgress pending={$extractState.pending} on:cancel={() => extractions.cancel()} />
+    {#each $pendingExports as task (task.requestId)}
+      <div class="export-progress">
+        <span role="status" title={task.sourceName}>
+          {task.cancelling ? 'Cancelling CSV export…' : 'Exporting CSV…'} {task.sourceName}
+        </span>
+        <button type="button" aria-label="Cancel CSV export" disabled={task.cancelling}
+          on:click={() => void projectExports.cancel(task.requestId)}>Cancel</button>
+      </div>
+    {/each}
     <Toast />
   </div>
 
 <style>
   .background-notices { position: fixed; right: 20px; bottom: 44px; z-index: 300; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(420px, calc(100vw - 40px)); pointer-events: none; }
+  .export-progress { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-strong); font-size: 11px; pointer-events: auto; }
+  .export-progress span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .export-progress button { padding: 3px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-weak); color: var(--fg); font: inherit; }
+  .export-progress button:not(:disabled):hover { border-color: var(--accent-border); }
+  .export-progress button:disabled { color: var(--muted); }
   .project-load-error { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; min-width: 0; }
   .project-load-error h2 { margin: 0; color: var(--fg); font-size: 14px; }
   .project-load-error p { margin: 0; max-width: 48rem; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

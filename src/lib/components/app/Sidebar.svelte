@@ -5,7 +5,7 @@
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
-  import { defaultImportOptions } from '../../importOptions';
+  import { defaultImportOptions, isCsvSource } from '../../importOptions';
   import type { ProjectImportFailure } from '../../stores/projects';
 
   const dispatch = createEventDispatcher();
@@ -17,17 +17,21 @@
   export let deletingProjectIds: string[] = [];
   export let projectsError = '';
   export let creating: boolean;
+  export let cancellingImport = false;
   export let pendingDescription: string;
   export let pendingFilePaths: string[] = [];
-  export let pendingDelimiter: string;
+  export let pendingDelimiters: ReadonlyMap<string, string> = new Map();
   export let pendingRestoreAnnotations = false;
   export let pendingImportOptions: ImportOptionsData = defaultImportOptions();
   export let importProgress: { index: number; total: number; fileName: string } | null = null;
   export let importFailures: ProjectImportFailure[] = [];
   export let canCreateProject: boolean;
 
+  let selectedFile = '';
   $: pendingFileName = pendingFilePaths[0]?.split(/[/\\]/).at(-1) ?? '';
-  $: csvSettingsRelevant = pendingFilePaths.some((path) => /\.csv$/i.test(path));
+  $: reviewPath = pendingFilePaths.includes(selectedFile) ? selectedFile : pendingFilePaths[0] ?? '';
+  $: reviewDelimiter = pendingDelimiters.get(reviewPath) ?? '';
+  $: csvSettingsRelevant = pendingFilePaths.some(isCsvSource);
   const shortSha = (sha: string) => `${sha.slice(0, 12)}${sha.length > 12 ? '…' : ''}`;
   const formatCreatedAt = (timestamp: string) => {
     const date = new Date(timestamp);
@@ -46,9 +50,8 @@
     dispatch('descriptionChange', nextValue);
   };
 
-  const handleDelimiterChange = (event: Event) => {
-    const nextValue = (event.target as HTMLSelectElement | null)?.value ?? '';
-    dispatch('delimiterChange', nextValue);
+  const changeDelimiter = (delimiter: string) => {
+    if (isCsvSource(reviewPath)) dispatch('delimiterChange', { path: reviewPath, delimiter });
   };
 </script>
 
@@ -100,8 +103,11 @@
         </div>
         {#if pendingFilePaths.length > 1}
           <ul class="pending-files" aria-label="Selected data files">
-            {#each pendingFilePaths as path}
-              <li title={path}>{path.split(/[/\\]/).at(-1)}</li>
+            {#each pendingFilePaths as path (path)}
+              <li title={path}>
+                <button type="button" aria-pressed={reviewPath === path} disabled={creating}
+                  on:click={() => { selectedFile = path; }}>{path.split(/[/\\]/).at(-1)}</button>
+              </li>
             {/each}
           </ul>
         {/if}
@@ -118,13 +124,13 @@
             disabled={creating}
           />
         </label>
-        {#if csvSettingsRelevant}
+        {#if isCsvSource(reviewPath)}
           <label class="field">
             <span>CSV delimiter</span>
             <select
               aria-label="CSV delimiter"
-              value={pendingDelimiter === ',' ? '' : pendingDelimiter}
-              on:change={handleDelimiterChange}
+              value={reviewDelimiter === ',' ? '' : reviewDelimiter}
+              on:change={(event) => changeDelimiter(event.currentTarget.value)}
               disabled={creating}
             >
               <option value="">Comma , (default)</option>
@@ -145,9 +151,9 @@
         </label>
       {/if}
 
-      <ImportPreview {backend} path={pendingFilePaths[0] ?? null} delimiter={pendingDelimiter}
-        options={pendingImportOptions} disabled={creating} multiple={pendingFilePaths.length > 1}
-        on:delimiter={(event) => dispatch('delimiterChange', event.detail)} />
+      <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter}
+        options={pendingImportOptions} disabled={creating}
+        on:delimiter={(event) => changeDelimiter(event.detail)} />
 
       <ImportOptions options={pendingImportOptions} csv={csvSettingsRelevant} disabled={creating}
         on:change={(event) => dispatch('importOptionsChange', event.detail)} />
@@ -157,10 +163,14 @@
         disabled={!canCreateProject || creating}
         on:click={() => dispatch('createProject')}
       >
-        {creating ? (importProgress ? `Importing ${importProgress.index} / ${importProgress.total}…` : 'Importing…') : 'Import and open'}
+        {creating ? (cancellingImport ? 'Cancelling…' : importProgress ? `Importing ${importProgress.index} / ${importProgress.total}…` : 'Importing…') : 'Import and open'}
       </button>
       {#if creating && importProgress}
-        <p class="import-help" role="status">{importProgress.fileName}</p>
+        <div class="import-progress">
+          <p class="import-help" role="status" title={importProgress.fileName}>{importProgress.fileName}</p>
+          <button type="button" class="button cancel-import" aria-label="Cancel import" disabled={cancellingImport}
+            on:click={() => dispatch('cancelImport')}>Cancel</button>
+        </div>
       {/if}
       {#if importFailures.length}
         <ul class="import-failures" aria-label="Files that could not be imported" role="status">
@@ -210,7 +220,7 @@
                 on:click={() => dispatch('selectProject', project.meta.id)}
               >
                 <div class="project-top">
-                  <span class="project-name" title={project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
+                  <span class="project-name" title={project.meta.source_path || project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
                   <span class="project-date">
                     {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
                   </span>
@@ -336,7 +346,8 @@
     background: var(--surface-weak);
   }
 
-  .import-help { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; }
+  .import-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .import-help { min-width: 0; margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .button {
     display: inline-flex;
@@ -366,6 +377,7 @@
 
   .button.choose-file { border-color: var(--border-strong); background: var(--surface); color: var(--fg); }
   .button.choose-file:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-soft); }
+  .button.cancel-import { height: 26px; padding: 0 8px; border-color: var(--border); color: var(--fg); background: var(--surface); font-size: 11px; }
 
   .button:disabled {
     opacity: 0.45;
@@ -388,8 +400,24 @@
   }
 
   .pending-files, .import-failures { margin: 0; padding-left: 16px; font-size: 11px; line-height: 1.5; max-height: 112px; overflow: auto; }
-  .pending-files { color: var(--muted); }
-  .pending-files li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pending-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 0; list-style: none; color: var(--muted); }
+  .pending-files button {
+    width: 100%;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: inherit;
+    background: transparent;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pending-files button[aria-pressed="true"], .pending-files button:hover:not(:disabled) {
+    border-color: var(--accent-border);
+    color: var(--fg);
+    background: var(--accent-soft);
+  }
   .import-failures { color: var(--danger); overflow-wrap: anywhere; }
   .project-load-error { margin: 0; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
   .project-refresh-state { margin-left: auto; color: var(--muted); font-size: 10px; }

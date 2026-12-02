@@ -42,6 +42,8 @@ Open multiple files in tabs, reorder and resize columns, hide columns you don't 
 
 You can also drag and drop files into the window to review the import settings before opening them.
 
+When importing multiple files, select a file in the list to preview it or set its CSV delimiter.
+
 ### Search & Filter
 
 Search for keywords, restrict searches to selected columns, or build more complex conditions using AND, OR, and NOT. Use the back and forward buttons to revisit previous filter rules.
@@ -122,7 +124,7 @@ Zoom in on periods of high activity, or select a time range to narrow down the t
 
 In **Analyze → Groups**, add grouping columns and choose a time column to see the first and last events in the current filtered results. Click either time to jump to its source row. Open the grouping in a temporary CSV tab to see each combination of keys, its count, and its first and last timestamps together. Export the tab to keep the results.
 
-Right-click a row and choose **Nearby events** to see a window of 5 minutes, 30 minutes, or 1 hour on either side of it. The window covers the source file, and the starting row is highlighted. Use **Back to original search** to restore your previous search and position.
+Right-click a row and choose **Nearby events** to see a window of 5 minutes, 30 minutes, or 1 hour on either side of it. The window covers the source file, and the starting row is highlighted. Choose a column under **Scope** to limit the window to rows with the same value as the starting row, such as the same host or user. Use **Back to original search** to restore your previous search and position.
 
 Right-click a datetime column header to set a UTC offset for that column. The header shows the selected offset. The setting is saved with the project and affects timestamp display. Filters, sorting, and exports still use the source values or their normalized instants.
 
@@ -137,6 +139,8 @@ Export **all rows, the current results, or selected rows** to CSV, optionally in
 CSV exports preserve source values. Spreadsheet software can interpret cells starting with `=`, `+`, `-`, or `@` as formulas; review untrusted exports in a text viewer.
 
 The Save dialog asks for confirmation before replacing an existing file.
+
+Use **Cancel** during a running search, import, or CSV export. A canceled search keeps its filters available for retry. A canceled import keeps files that finished and leaves the remaining files selected.
 
 ## Appearance
 

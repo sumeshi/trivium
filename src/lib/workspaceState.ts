@@ -105,7 +105,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const appliedResultLoading = writable(false);
   /** A result count is available only after this query has returned successfully. */
   const queryCountKnown = writable(false);
-  const queryError = writable<{ message: string; page: number } | null>(null);
+  const queryError = writable<{ message: string; page: number; cancelled?: true } | null>(null);
   /** Annotated rows in the whole project. */
   const flaggedCount = writable(0);
   /** Annotated rows inside the current result set. */

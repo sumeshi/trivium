@@ -7,8 +7,8 @@ use std::thread;
 use std::time::Duration;
 
 use trivium_engine::jobs::{
-    active_jobs, cancel_request_jobs, queue_job, queue_job_with_request, request_cancel,
-    scheduler_stats, JobContext, JobKind, MAX_CONCURRENT_JOBS, MAX_QUEUED_JOBS,
+    active_jobs, cancel_operation_request, cancel_request_jobs, queue_job, queue_job_with_request,
+    request_cancel, scheduler_stats, JobContext, JobKind, MAX_CONCURRENT_JOBS, MAX_QUEUED_JOBS,
 };
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -211,6 +211,34 @@ fn request_ownership_handles_early_cancel_and_preserves_writes() {
     drop((read, unrelated, mutation, export, import));
     assert!(queue_job_with_request(JobKind::Query, None, Some(String::new())).is_err());
     assert!(queue_job_with_request(JobKind::Query, None, Some("a".repeat(129))).is_err());
+    assert!(active_jobs().is_empty());
+}
+
+#[test]
+fn explicit_operation_cancel_covers_running_queued_and_late_jobs() {
+    let _lock = TEST_LOCK.lock().unwrap();
+    let owner = uuid::Uuid::new_v4().to_string();
+    let enqueue = |kind| queue_job_with_request(kind, None, Some(owner.clone()));
+    let read = enqueue(JobKind::Analysis).unwrap();
+    let export = enqueue(JobKind::Export).unwrap();
+    let mut import = enqueue(JobKind::Import).unwrap();
+    let mutation = enqueue(JobKind::Mutation).unwrap();
+    assert!(export.is_running());
+    assert!(!import.is_running());
+    assert_eq!(cancel_operation_request(&owner), 2);
+    assert!(export.is_cancelled());
+    assert_eq!(
+        block_on(import.wait_for_turn()).unwrap_err().to_string(),
+        "Cancelled."
+    );
+    assert!(!read.is_cancelled());
+    assert!(!mutation.is_cancelled());
+    for kind in [JobKind::Import, JobKind::Export] {
+        assert_eq!(enqueue(kind).err().unwrap().to_string(), "Cancelled.");
+    }
+    assert!(enqueue(JobKind::Query).is_ok());
+    assert!(enqueue(JobKind::Mutation).is_ok());
+    drop((read, export, import, mutation));
     assert!(active_jobs().is_empty());
 }
 

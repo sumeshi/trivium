@@ -9,7 +9,6 @@
   export let delimiter = '';
   export let options: ImportOptions;
   export let disabled = false;
-  export let multiple = false;
   const dispatch = createEventDispatcher<{ delimiter: string }>();
   const preview = createImportPreview(backend);
   const { state } = preview;
@@ -29,7 +28,7 @@
   {#if expanded && path}
     <section aria-label="Import preview" aria-busy={$state.loading}>
       <div class="preview-heading">
-        <span title={path}>{multiple ? `First file: ${fileName}` : fileName}</span>
+        <span title={path}>{fileName}</span>
         {#if $state.loading}<span role="status">Loading…</span>{/if}
       </div>
       {#if $state.error}<p class="preview-error" role="status">{$state.error}</p>{/if}

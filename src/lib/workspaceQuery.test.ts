@@ -301,6 +301,54 @@ test("an initial query failure has an unknown result count and a persistent reas
   workspace.dispose();
 });
 
+test("Cancel retires the current search, keeps its scope and makes an explicit retry safe", async () => {
+  const { workspace, queries, calls, notices, cancelled, filters } = queryStateSetup(["c1", "c2"], ["c2"]);
+  const offset = 4 * PAGE_SIZE;
+  const original = queries.applyFilters(filters("event"), false, false, offset);
+  await settle();
+  assert.equal(get(workspace.appliedResultLoading), true);
+  queries.cancelResult();
+  assert.deepEqual(cancelled, [calls[0].args.requestId]);
+  assert.equal(get(workspace.appliedResultLoading), false);
+  assert.equal(get(workspace.queryCountKnown), false);
+  assert.equal(get(workspace.pendingPages).size, 0);
+  assert.deepEqual(get(workspace.queryError), { page: 4, message: "Search canceled.", cancelled: true });
+  assert.equal(get(workspace.appliedFilters).search, "event");
+
+  workspace.hiddenColumns.set(new Set());
+  queries.ensureRangeLoaded(offset, offset + 40);
+  await settle();
+  assert.equal(calls.length, 1, "projection changes and prefetch leave a canceled query idle");
+
+  const retry = queries.retryFailedPage();
+  await settle();
+  assert.equal(calls[1].args.search, "event");
+  assert.equal(calls[1].args.offset, offset);
+  assert.deepEqual(calls[1].args.pageColumns, ["c1", "c2"]);
+  calls[1].resolve(TOTAL, 0, 1);
+  await retry;
+  calls[0].resolve(TOTAL, 0, 10);
+  await original;
+  assert.equal(get(workspace.queryError), null);
+  assert.equal(get(workspace.queryCountKnown), true);
+  assert.equal(get(workspace.positionToRowIndex).get(offset), offset + 1);
+  assert.deepEqual(notices, []);
+
+  const canceledAgain = queries.applyFilters(filters("new search"), true, false);
+  await settle();
+  queries.cancelResult();
+  const edited = queries.applyFilters(filters("different search"), true, false);
+  await settle();
+  calls[2].reject("Cancelled.");
+  await canceledAgain;
+  calls[3].resolve(0);
+  await edited;
+  assert.equal(get(workspace.queryError), null);
+  assert.equal(get(workspace.totalFilteredRows), 0);
+  assert.equal(get(workspace.queryCountKnown), true);
+  workspace.dispose();
+});
+
 test("a failed changed query clears old rows, then a successful empty retry is distinguishable from failure", async () => {
   const { workspace, queries, calls, filters } = queryStateSetup();
   const original = queries.requestPage(0);

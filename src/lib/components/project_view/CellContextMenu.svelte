@@ -6,7 +6,7 @@
   import { writeClipboard } from '../../clipboard';
   import { normalizeSearchText } from '../../searchScope';
   import { useWorkspace } from "../../workspaceContext";
-  import { NEARBY_DURATIONS } from '../../nearbyEvents';
+  import { NEARBY_DURATIONS, nearbyScopeColumns } from '../../nearbyEvents';
   import type { NearbyIntent, NearbyMinutes } from '../../nearbyEvents';
   const { backend, projectDetail, columnLabels, search, addFilterCondition, createReadScope } = useWorkspace();
 
@@ -44,6 +44,7 @@
   $: filterable = kind !== 'null' && kind !== 'missing';
   $: searchable = filterable && (truncated || Boolean(normalizeSearchText(preview)));
   let timeColumn = timeColumns[0] ?? '';
+  let matchColumnId = '';
 
   onDestroy(() => {
     alive = false;
@@ -200,7 +201,10 @@
 
   const showNearby = (minutes: NearbyMinutes) => {
     if (busy || !timeColumn || closed) return;
-    dispatch('nearby', { projectId, rowIndex, columnId: timeColumn, minutes });
+    dispatch('nearby', {
+      projectId, rowIndex, columnId: timeColumn, minutes,
+      ...(matchColumnId ? { matchColumnId } : {}),
+    });
     close();
   };
 </script>
@@ -268,9 +272,21 @@
       {:else}
         <span class="nearby-menu-column" title={$columnLabels.get(timeColumn) ?? timeColumn}>{$columnLabels.get(timeColumn) ?? timeColumn}</span>
       {/if}
+      <label class="nearby-scope-setting">
+        <span>Scope</span>
+        <select aria-label="Nearby event scope" bind:value={matchColumnId}>
+          <option value="">Entire file</option>
+          <optgroup label="Same value in">
+            {#each nearbyScopeColumns($projectDetail?.columns ?? [], $columnLabels) as column (column.id)}
+              <option value={column.id}>{column.label}</option>
+            {/each}
+          </optgroup>
+        </select>
+      </label>
       <div class="nearby-durations">
         {#each NEARBY_DURATIONS as duration}
-          <button type="button" role="menuitem" disabled={busy} title="Show events in the entire file"
+          <button type="button" role="menuitem" disabled={busy}
+            title={matchColumnId ? 'Show events with the same value in this column' : 'Show events in the entire file'}
             on:click={() => showNearby(duration.minutes)}>{duration.label}</button>
         {/each}
       </div>
@@ -285,6 +301,8 @@
   .nearby-menu-label { color: var(--fg); font-size: 11px; font-weight: 600; }
   .nearby-menu-column { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nearby-actions select { width: 100%; max-width: 220px; }
+  .nearby-scope-setting { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; }
+  .nearby-scope-setting select { width: auto; flex: 1; min-width: 0; }
   .nearby-durations { display: flex; gap: 3px; }
   .nearby-durations button { white-space: nowrap; border: 1px solid var(--border); padding: 3px 5px; }
 </style>

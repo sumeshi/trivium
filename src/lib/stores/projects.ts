@@ -1,9 +1,9 @@
 import { derived, get, writable } from "svelte/store";
 import { createOwnedRequests } from "../workspaceRequests.ts";
-import { errorMessage } from "../errors.ts";
+import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectSummary } from "../types";
-import { defaultImportOptions } from "../importOptions.ts";
+import { defaultImportOptions, isCsvSource } from "../importOptions.ts";
 
 export interface ProjectsState {
   projects: ProjectSummary[];
@@ -18,10 +18,11 @@ export interface ProjectsState {
   isLoadingDetail: boolean;
   detailError: string;
   creating: boolean;
+  cancellingImport: boolean;
   projectsLoaded: boolean;
   pendingDescription: string;
   pendingFilePaths: string[];
-  pendingDelimiter: string;
+  pendingDelimiters: ReadonlyMap<string, string>;
   pendingRestoreAnnotations: boolean;
   pendingImportOptions: ImportOptions;
   importProgress: { index: number; total: number; fileName: string } | null;
@@ -37,11 +38,20 @@ export interface ProjectImportFailure {
 export interface ProjectImportResult {
   imported: ProjectSummary[];
   failures: ProjectImportFailure[];
+  cancelled: boolean;
   openError?: string;
 }
 
 const fileName = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
-const isCsv = (path: string) => /\.csv$/i.test(path);
+
+function retainDelimiters(delimiters: ReadonlyMap<string, string>, paths: readonly string[]) {
+  const retained = new Map<string, string>();
+  for (const path of paths) {
+    const delimiter = delimiters.get(path);
+    if (delimiter !== undefined) retained.set(path, delimiter);
+  }
+  return retained;
+}
 
 export function createProjectController(backend: Backend) {
   // Only the active detail is retained; inactive tabs have IDs and UI snapshots.
@@ -49,13 +59,14 @@ export function createProjectController(backend: Backend) {
   const reads = createOwnedRequests();
   let detailGeneration = 0;
   let listGeneration = 0;
+  let importRequestId: string | null = null;
   const deletingProjects = new Set<string>();
   const temporaryProjects = new Map<string, ProjectSummary>();
   const state = writable<ProjectsState>({
     projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
-    isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false,
+    isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false, cancellingImport: false,
     projectsLoaded: false, detailError: "", pendingDescription: "", pendingFilePaths: [],
-    pendingDelimiter: "", pendingRestoreAnnotations: false,
+    pendingDelimiters: new Map(), pendingRestoreAnnotations: false,
     pendingImportOptions: defaultImportOptions(),
     importProgress: null, importFailures: [],
   });
@@ -65,13 +76,18 @@ export function createProjectController(backend: Backend) {
     state.update((value) => ({ ...value, pendingDescription }));
   }
 
-  function setPendingDelimiter(pendingDelimiter: string) {
-    state.update((value) => ({ ...value, pendingDelimiter }));
+  function setPendingDelimiter(path: string, delimiter: string) {
+    state.update((value) => {
+      if (!isCsvSource(path) || !value.pendingFilePaths.includes(path)) return value;
+      const pendingDelimiters = new Map(value.pendingDelimiters);
+      pendingDelimiters.set(path, delimiter);
+      return { ...value, pendingDelimiters };
+    });
   }
 
   function setPendingRestoreAnnotations(restore: boolean) {
     state.update((value) => ({ ...value,
-      pendingRestoreAnnotations: restore && value.pendingImportOptions.hasHeaders && value.pendingFilePaths.some(isCsv),
+      pendingRestoreAnnotations: restore && value.pendingImportOptions.hasHeaders && value.pendingFilePaths.some(isCsvSource),
     }));
   }
 
@@ -85,6 +101,7 @@ export function createProjectController(backend: Backend) {
     const pendingFilePaths = [...new Set(paths.filter((path) => path.length > 0))];
     state.update((value) => ({
       ...value, pendingFilePaths,
+      pendingDelimiters: retainDelimiters(value.pendingDelimiters, pendingFilePaths),
       pendingImportOptions: defaultImportOptions(),
       pendingRestoreAnnotations: false, importFailures: [],
     }));
@@ -93,7 +110,7 @@ export function createProjectController(backend: Backend) {
   function resetPending() {
     state.update((value) => ({
       ...value, pendingDescription: "", pendingFilePaths: [],
-      pendingDelimiter: "", pendingRestoreAnnotations: false, importFailures: [],
+      pendingDelimiters: new Map(), pendingRestoreAnnotations: false, importFailures: [],
       pendingImportOptions: defaultImportOptions(),
     }));
   }
@@ -215,6 +232,13 @@ export function createProjectController(backend: Backend) {
     await loadProjects(true);
   }
 
+  function cancelImport() {
+    const requestId = importRequestId;
+    if (requestId === null || get(state).cancellingImport) return;
+    state.update((value) => ({ ...value, cancellingImport: true }));
+    void backend.cancelOperation(requestId).catch(console.error);
+  }
+
   async function createProjects(canActivate: () => boolean = () => true): Promise<ProjectImportResult> {
     const current = get(state);
     if (!current.pendingFilePaths.length) throw new Error("Select a CSV, JSON, JSONL, or NDJSON file first.");
@@ -222,18 +246,21 @@ export function createProjectController(backend: Backend) {
     const navigationAtStart = detailGeneration;
     const paths = [...current.pendingFilePaths];
     const importOptions = { ...current.pendingImportOptions };
-    const result: ProjectImportResult = { imported: [], failures: [] };
-    state.update((value) => ({ ...value, creating: true, importFailures: [] }));
+    const result: ProjectImportResult = { imported: [], failures: [], cancelled: false };
+    state.update((value) => ({ ...value, creating: true, cancellingImport: false, importFailures: [] }));
     try {
       for (const [index, path] of paths.entries()) {
-        if (disposed) break;
+        if (disposed || get(state).cancellingImport) break;
+        const requestId = crypto.randomUUID();
+        importRequestId = requestId;
         state.update((value) => ({ ...value, importProgress: { index: index + 1, total: paths.length, fileName: fileName(path) } }));
         try {
+          const csv = isCsvSource(path);
           const summary = await backend.createProject({
-            path, description: current.pendingDescription || null,
-            delimiter: isCsv(path) ? current.pendingDelimiter : "",
-            restoreAnnotations: current.pendingRestoreAnnotations && isCsv(path) && importOptions.hasHeaders,
-            importOptions: { ...importOptions, hasHeaders: !isCsv(path) || importOptions.hasHeaders },
+            path, requestId, description: current.pendingDescription || null,
+            delimiter: current.pendingDelimiters.get(path) ?? "",
+            restoreAnnotations: current.pendingRestoreAnnotations && csv && importOptions.hasHeaders,
+            importOptions: { ...importOptions, hasHeaders: !csv || importOptions.hasHeaders },
           });
           result.imported.push(summary);
           if (disposed) continue;
@@ -249,18 +276,27 @@ export function createProjectController(backend: Backend) {
               ? value.openProjectIds : [...value.openProjectIds, summary.meta.id],
           }));
         } catch (error) {
+          if (get(state).cancellingImport && isJobCancelled(error)) break;
           const failure = { path, fileName: fileName(path), message: errorMessage(error, "Failed to import file.") };
           result.failures.push(failure);
           if (!disposed) state.update((value) => ({ ...value, importFailures: [...result.failures] }));
+        } finally {
+          importRequestId = null;
         }
       }
       if (disposed) return result;
-      if (result.failures.length) {
-        const pendingFilePaths = result.failures.map((failure) => failure.path);
+      // A reply that won the race with cancellation has already committed.
+      // Only keep failures and files without a settled import for retry.
+      const remaining = paths.slice(result.imported.length + result.failures.length);
+      result.cancelled = remaining.length > 0;
+      const pendingFilePaths = [...result.failures.map((failure) => failure.path), ...remaining];
+      state.update((value) => ({ ...value, importProgress: null }));
+      if (pendingFilePaths.length) {
         state.update((value) => ({
           ...value, pendingFilePaths,
+          pendingDelimiters: retainDelimiters(current.pendingDelimiters, pendingFilePaths),
           pendingImportOptions: { ...importOptions },
-          pendingRestoreAnnotations: current.pendingRestoreAnnotations && pendingFilePaths.some(isCsv),
+          pendingRestoreAnnotations: current.pendingRestoreAnnotations && pendingFilePaths.some(isCsvSource),
         }));
       } else resetPending();
       // A user may navigate or start a note while importing. Keep the new tabs
@@ -276,7 +312,7 @@ export function createProjectController(backend: Backend) {
       }
       return result;
     } finally {
-      if (!disposed) state.update((value) => ({ ...value, creating: false, importProgress: null }));
+      if (!disposed) state.update((value) => ({ ...value, creating: false, cancellingImport: false, importProgress: null }));
     }
   }
 
@@ -374,6 +410,7 @@ export function createProjectController(backend: Backend) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    importRequestId = null;
     detailGeneration += 1;
     listGeneration += 1;
     reads.dispose();
@@ -381,9 +418,9 @@ export function createProjectController(backend: Backend) {
     state.update((value) => ({
       ...value, projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null,
       projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "",
-      pendingFilePaths: [], pendingRestoreAnnotations: false,
+      pendingFilePaths: [], pendingDelimiters: new Map(), pendingRestoreAnnotations: false,
       pendingImportOptions: defaultImportOptions(),
-      creating: false, importProgress: null, importFailures: [],
+      creating: false, cancellingImport: false, importProgress: null, importFailures: [],
     }));
   }
 
@@ -395,7 +432,7 @@ export function createProjectController(backend: Backend) {
   return {
     dispose,
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs,
-    loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects,
+    loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, adoptTemporaryProject, cleanupTemporaryProjects,
     setPendingDescription, setPendingDelimiter, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,

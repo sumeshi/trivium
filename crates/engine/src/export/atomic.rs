@@ -82,6 +82,40 @@ pub(crate) fn write_atomically<T>(
 mod tests {
     use super::*;
 
+    #[test]
+    fn cancelled_export_preserves_existing_output_and_removes_pending_files() {
+        use crate::jobs::{cancel_operation_request, queue_job_with_request, JobKind};
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::ProjectsStore::new(directory.path().into()).unwrap();
+        let destination = directory.path().join("evidence.csv");
+        fs::write(&destination, b"existing evidence").unwrap();
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let guard =
+            queue_job_with_request(JobKind::Export, None, Some(request_id.clone())).unwrap();
+        let job = JobContext::with_job(guard, None);
+
+        let result = write_atomically(
+            &destination,
+            &job,
+            || validate_destination(&destination, &store, true),
+            |_, writer| {
+                writer
+                    .write_all(b"partial replacement")
+                    .context("write CSV")?;
+                assert_eq!(cancel_operation_request(&request_id), 1);
+                Ok(())
+            },
+        );
+        assert_eq!(result.unwrap_err().to_string(), "Cancelled.");
+        assert_eq!(fs::read(&destination).unwrap(), b"existing evidence");
+        assert!(!fs::read_dir(directory.path()).unwrap().any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".trivium-export-")));
+    }
+
     #[cfg(unix)]
     #[test]
     fn export_workspace_and_published_evidence_are_private() {

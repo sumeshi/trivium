@@ -24,6 +24,53 @@ def _pick(web, result: str | list[str] | None) -> None:
     web.click(web.node(".workspace-drawer .choose-file"))
 
 
+def _cancel_import_and_retry(web, source: Path, report: dict) -> dict:
+    web.named("Open project menu")
+    _pick(web, str(source))
+    wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"),
+             lambda name: name == source.name, "cancel fixture is selected")
+    web.choose('select[aria-label="CSV delimiter"]', ";")
+    start = web.checkpoint()
+    web.script("window.__workspaceBeforeCommit={name:'create_project',ready:false};")
+    try:
+        web.named("Import and open", ".workspace-drawer")
+        wait_for(lambda: web.script("return !!window.__workspaceBeforeCommit?.ready;"),
+                 bool, "import is held before admission to the real native engine")
+        pending = next(entry for entry in web.trace(after=start) if entry["name"] == "create_project")
+        assert pending["requestId"] and not pending["dispatched"], pending
+        web.named("Cancel import", ".workspace-drawer")
+        cancelled = wait_for(lambda: next((entry for entry in web.trace(after=start)
+                             if entry["name"] == "cancel_operation_request" and "result" in entry), None),
+                             bool, "Cancel import reaches the native operation registry")
+        assert cancelled["requestId"] == pending["requestId"], (pending, cancelled)
+    finally:
+        web.script("window.__workspaceBeforeCommit?.release?.();delete window.__workspaceBeforeCommit;")
+
+    rejected = wait_for(lambda: next((entry for entry in web.trace(after=start)
+                        if entry["name"] == "create_project" and "error" in entry), None),
+                        bool, "the cancelled import is rejected when it reaches the native engine")
+    assert rejected["error"] == "Cancelled.", rejected
+    report.setdefault("boundary_expected_errors", []).append({key: rejected[key] for key in ("name", "request", "error")})
+    preserved = wait_for(lambda: web.script("""
+      const button=document.querySelector('.workspace-drawer .button.primary');
+      return button?.textContent.trim()==='Import and open'&&!button.disabled&&{
+        file:document.querySelector('.pending-file')?.textContent.trim(),
+        delimiter:document.querySelector('[aria-label="CSV delimiter"]')?.value,
+        failures:document.querySelectorAll('.import-failures li').length};
+    """), bool, "cancelled import is ready to retry")
+    assert preserved == {"file": source.name, "delimiter": ";", "failures": 0}, preserved
+    assert not any(item["meta"].get("source_file_name") == source.name for item in web.command("list_projects"))
+
+    web.named("Import and open", ".workspace-drawer")
+    wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "retry opens the saved case")
+    meta = next(item["meta"] for item in web.command("list_projects") if item["meta"].get("source_file_name") == source.name)
+    web.applied(projectId=meta["id"])
+    web.results(2)
+    report["cancelled_import"] = {"scoped_request": True, "no_saved_case_before_retry": True,
+                                 "draft_delimiter_reused": ";", "retried_rows": 2}
+    return meta
+
+
 def verify_import_identity(web, data, root: Path, report: dict) -> None:
     detail = web.command("load_project", {"projectId": data["id"]}, request=True)
     title = web.script("return document.querySelector('.project-title').title;")
@@ -33,6 +80,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
     label = web.script("return {text:arguments[0].textContent.trim(),title:arguments[0].title};", recent)
     assert data["sha"] in label["title"] and not label["text"].lower().startswith("sha"), label
     assert data["sha"].startswith(label["text"].rstrip("…")), label
+    assert web.script("return arguments[0].parentElement.querySelector('.project-name').title;", recent) == title
     assert web.script("return document.querySelector('.choose-file').textContent.trim();") == "Choose files"
     assert not web.script("return !!document.querySelector('.import-heading,#import-formats');"), "Import uses one file chooser"
     assert not web.script("return [...document.querySelectorAll('.import-help')].some(e=>e.textContent.includes('read-only'));")
@@ -115,11 +163,13 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
         token = uuid.uuid4().hex[:8]
         batch_csv = root / f"refinement-batch-{token}.csv"
         batch_bad = root / f"refinement-batch-{token}-broken.json"
+        batch_semicolon = root / f"refinement-batch-{token}-semicolon.csv"
         batch_ndjson = root / f"refinement-batch-{token}.ndjson"
-        batch_sources = [batch_csv, batch_bad, batch_ndjson]
+        batch_sources = [batch_csv, batch_bad, batch_semicolon, batch_ndjson]
         source_paths.extend(batch_sources)
         batch_csv.write_text("host\tmessage\nx\talpha\ny\tbeta\n", encoding="utf-8")
         batch_bad.write_text('{"host":}', encoding="utf-8")
+        batch_semicolon.write_text("host;message\nx;alpha\ny;beta\n", encoding="utf-8")
         batch_ndjson.write_text('{"host":"x","message":"alpha"}\n{"host":"y","message":"beta"}\n', encoding="utf-8")
         originals = {source: source.read_bytes() for source in batch_sources}
         web.named("Open project menu")
@@ -128,6 +178,24 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
         wait_for(lambda: web.script("return [...document.querySelectorAll('.pending-files li')].map(e=>e.textContent.trim());"),
                  lambda names: names == expected_names, "multiple native picker paths populate the import form in order")
         web.choose('select[aria-label="CSV delimiter"]', "\t")
+        web.named(batch_bad.name, ".pending-files")
+        wait_for(lambda: web.script("return !document.querySelector('[aria-label=\"CSV delimiter\"]');"),
+                 bool, "selecting JSON in a mixed batch hides the CSV delimiter")
+        web.named(batch_semicolon.name, ".pending-files")
+        wait_for(lambda: web.script("return document.querySelector('[aria-label=\"CSV delimiter\"]')?.value;"),
+                 lambda value: value == "", "the second CSV starts with its own default delimiter")
+        web.choose('select[aria-label="CSV delimiter"]', ";")
+        preview_start = web.checkpoint()
+        web.named("Preview import", ".workspace-drawer")
+        wait_for(lambda: web.script("return [...document.querySelectorAll('.preview-table thead th')].map(node=>node.textContent);"),
+                 lambda labels: labels == ["host", "message"], "preview uses the delimiter for the selected CSV")
+        preview = next(entry for entry in web.trace(after=preview_start) if entry["name"] == "preview_import")
+        assert preview["request"]["path"] == str(batch_semicolon) and preview["request"]["delimiter"] == ";", preview
+        assert web.script("return document.querySelector('.preview-heading span').textContent;") == batch_semicolon.name
+        web.named(batch_csv.name, ".pending-files")
+        wait_for(lambda: web.script("return document.querySelector('[aria-label=\"CSV delimiter\"]')?.value;"),
+                 lambda value: value == "\t", "the first CSV retains its delimiter after reviewing another file")
+        web.named("Preview import", ".workspace-drawer")
         web.tap(web.node('.restore-annotations'))
         wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"),
                  bool, "annotation restoration is selected before importing the batch")
@@ -142,38 +210,47 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
             "mixed batch completes later imports and retains only the failed file for retry")
         failure = settled["failures"][0]
         assert failure.startswith(f"{batch_bad.name}:") and len(failure) > len(batch_bad.name) + 3, failure
-        assert batch_csv.name not in failure and batch_ndjson.name not in failure, failure
+        assert all(source.name not in failure for source in batch_sources if source != batch_bad), failure
         requests = [entry for entry in web.trace(after=start) if entry["name"] == "create_project"]
         assert [entry["request"]["path"] for entry in requests] == [str(source) for source in batch_sources], requests
-        assert [bool(entry.get("error")) for entry in requests] == [False, True, False], requests
+        assert [bool(entry.get("error")) for entry in requests] == [False, True, False, False], requests
         assert requests[1]["error"] == "Failed to parse JSON: expected value at line 1 column 9", requests[1]
         report.setdefault("boundary_expected_errors", []).append(
             {key: requests[1][key] for key in ("name", "request", "error")})
         assert all(later["started"] >= earlier["decode_done"] for earlier, later in zip(requests, requests[1:])), requests
-        for request, csv in zip(requests, [True, False, False]):
-            assert request["request"]["restore_annotations"] is csv, request
-            assert request["request"]["delimiter"] == ("\t" if csv else ""), request
+        for request, delimiter in zip(requests, ["\t", "", ";", ""]):
+            assert request["request"]["restore_annotations"] is bool(delimiter), request
+            assert request["request"]["delimiter"] == delimiter, request
         projects = web.command("list_projects")
         imported = []
-        for source in [batch_csv, batch_ndjson]:
+        for source in [batch_csv, batch_semicolon, batch_ndjson]:
             meta = next(item["meta"] for item in projects if item["meta"].get("source_file_name") == source.name)
             created.append((meta["id"], source))
             assert meta["total_records"] == 2 and meta["source_sha256"] == hashlib.sha256(originals[source]).hexdigest(), meta
             assert web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'), meta
+            loaded = web.command("load_project", {"projectId": meta["id"]}, request=True)
+            assert [column["label"] for column in loaded["columns_meta"]] == ["host", "message"], loaded["columns_meta"]
             rows = web.command("query_project_rows", {"projectId": meta["id"], "offset": 0, "limit": 10})["rows"]
             assert len(rows) == 2 and all(not row["flag"] for row in rows), rows
             imported.append(meta)
         assert not any(item["meta"].get("source_file_name") == batch_bad.name for item in projects), projects
         assert web.script("return document.querySelector('[role=tab][aria-selected=true]')?.id;") == f'project-tab-{imported[-1]["id"]}'
         assert all(source.read_bytes() == original for source, original in originals.items())
-        batch_check = {"selected_files": 3, "successful_files": 2, "failed_files": 1,
+        batch_check = {"selected_files": 4, "successful_files": 3, "failed_files": 1,
             "sequential_native_imports": True, "later_file_imported_after_error": True,
-            "successful_tabs_open": True, "failed_only_retry": True, "csv_options_not_applied_to_json": True}
+            "successful_tabs_open": True, "failed_only_retry": True, "csv_options_not_applied_to_json": True,
+            "per_file_csv_delimiters": True, "selected_file_preview": True}
         web.named("Close workspace menu", ".workspace-drawer")
         wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "mixed batch status menu closes")
         web.applied(projectId=imported[-1]["id"])
         web.results(2)
-        assert web.script("return window.__refinementDialog.count;") == 4
+
+        cancelled_source = root / f"refinement-cancel-{token}.csv"
+        source_paths.append(cancelled_source)
+        cancelled_source.write_bytes(originals[batch_semicolon])
+        retried = _cancel_import_and_retry(web, cancelled_source, report)
+        created.append((retried["id"], cancelled_source))
+        assert web.script("return window.__refinementDialog.count;") == 5
         assert web.script("return window.__refinementDialog.multiple.every(Boolean);")
     finally:
         web.script("window.__refinementDialog?.restore();delete window.__refinementDialog;")
@@ -192,7 +269,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
                 delete_fixture_project(web, project_id)
         for source in source_paths:
             source.unlink(missing_ok=True)
-    report["import_identity"] = {"header_full_source_path": True, "recent_short_hash_without_prefix": label,
+    report["import_identity"] = {"header_full_source_path": True, "recent_full_source_path": True, "recent_short_hash_without_prefix": label,
         "file_picker_label": "Choose files", "preview_before_import_options": True, "cases": checks,
         "cancel_preserves_selection_and_options": cancelled_selection, "mixed_batch": batch_check,
         "fixture_selection": "Each fixture is approved by the native chooser before substituting the application picker response."}

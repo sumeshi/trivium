@@ -8,3 +8,7 @@ export function errorMessage(error: unknown, fallback = "Operation failed."): st
   }
   return fallback;
 }
+
+export function isJobCancelled(error: unknown): boolean {
+  return errorMessage(error) === "Cancelled.";
+}

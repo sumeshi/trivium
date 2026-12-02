@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createBackend } from "./backend.ts";
 import type { ExportProjectArgs } from "./backend.ts";
+import { flushAllSaves } from "./saveDrain.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -10,6 +11,8 @@ function deferred() {
   return { promise, resolve };
 }
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+afterEach(async () => { await flushAllSaves().catch(() => {}); });
 
 async function withBackend(
   handler: Parameters<typeof mockIPC>[0],
@@ -100,6 +103,41 @@ test("native export captures its query and destination before waiting; later wri
     assert.deepEqual(order, ["safe", "export"]);
     exporting.resolve(); await Promise.all([output, last]);
     assert.deepEqual(order, ["safe", "export", "critical"]);
+  });
+});
+
+test("cancelling an export waiting on annotations skips native dispatch and drains later saves", async () => {
+  const hold = deferred();
+  const order: string[] = [];
+  const requestId = "queued-export-cancel";
+  await withBackend(async (command, args) => {
+    if (command === "cancel_operation_request") {
+      assert.deepEqual(args, { requestId });
+      order.push("cancel");
+      return 0;
+    }
+    assert.equal(command, "update_flag");
+    const { flag } = (args as { payload: { flag: string } }).payload;
+    if (flag === "safe") await hold.promise;
+    order.push(flag);
+    return { entry: { flag }, revision: order.length, flaggedRecords: 1 };
+  }, async (backend) => {
+    const projectId = "queued-export-cancel";
+    const first = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
+    const output = assert.rejects(backend.exportProject({ projectId, requestId, destination: "/chosen/result.csv" }), /Cancelled/);
+    const later = backend.updateFlag({ projectId, rowIndex: 0, flag: "critical" });
+    await backend.cancelOperation(requestId);
+    let drained = false;
+    const closing = flushAllSaves().then(() => { drained = true; });
+    try {
+      await turn();
+      assert.deepEqual(order, ["cancel"]);
+      assert.equal(drained, false);
+    } finally {
+      hold.resolve();
+      await Promise.all([first, output, later, closing]);
+    }
+    assert.deepEqual(order, ["cancel", "safe", "critical"]);
   });
 });
 

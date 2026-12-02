@@ -26,8 +26,26 @@ struct Registry {
     next_id: JobId,
     jobs: HashMap<JobId, JobEntry>,
     interactive_burst: usize,
-    cancelled_requests: HashSet<String>,
-    cancelled_order: VecDeque<String>,
+    cancelled_reads: CancelledRequests,
+    cancelled_operations: CancelledRequests,
+}
+
+#[derive(Default)]
+struct CancelledRequests {
+    ids: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl CancelledRequests {
+    fn insert(&mut self, request_id: &str) {
+        if self.ids.insert(request_id.to_owned()) {
+            self.order.push_back(request_id.to_owned());
+            if self.order.len() > CANCELLED_REQUEST_CAPACITY {
+                let expired = self.order.pop_front().expect("oldest cancelled request");
+                self.ids.remove(&expired);
+            }
+        }
+    }
 }
 
 impl Default for Registry {
@@ -36,8 +54,8 @@ impl Default for Registry {
             next_id: 1,
             jobs: HashMap::new(),
             interactive_burst: 0,
-            cancelled_requests: HashSet::new(),
-            cancelled_order: VecDeque::new(),
+            cancelled_reads: CancelledRequests::default(),
+            cancelled_operations: CancelledRequests::default(),
         }
     }
 }
@@ -53,6 +71,10 @@ fn interactive(kind: JobKind) -> bool {
 
 fn owned_read(kind: JobKind) -> bool {
     matches!(kind, JobKind::Query | JobKind::Load | JobKind::Analysis)
+}
+
+fn owned_operation(kind: JobKind) -> bool {
+    matches!(kind, JobKind::Import | JobKind::Export)
 }
 
 impl Registry {
@@ -163,11 +185,10 @@ pub fn queue_job_with_request(
     }
     let (guard, wake) = {
         let mut state = registry().lock();
-        if owned_read(kind)
-            && request_id
-                .as_ref()
-                .is_some_and(|id| state.cancelled_requests.contains(id))
-        {
+        if request_id.as_ref().is_some_and(|id| {
+            (owned_read(kind) && state.cancelled_reads.ids.contains(id))
+                || (owned_operation(kind) && state.cancelled_operations.ids.contains(id))
+        }) {
             return Err(cancelled_error());
         }
         if state.jobs.values().filter(|entry| !entry.running).count() >= MAX_QUEUED_JOBS {
@@ -183,27 +204,34 @@ pub fn queue_job_with_request(
     Ok(guard)
 }
 
-/// Read-scope disposal can beat IPC admission. Mutation/import/export are not
-/// aborted by closing a pane; explicit user cancellation uses request_cancel.
-/// Bounded tombstones reject delayed reads for the disposed request.
+/// Read-scope disposal can beat IPC admission. Bounded tombstones reject
+/// delayed reads for a disposed scope without aborting workspace writes.
 pub fn cancel_request_jobs(request_id: &str) -> usize {
+    cancel_owned_requests(request_id, owned_read, |state| &mut state.cancelled_reads)
+}
+
+/// Explicit cancellation of imports and exports, including before admission.
+pub fn cancel_operation_request(request_id: &str) -> usize {
+    cancel_owned_requests(request_id, owned_operation, |state| {
+        &mut state.cancelled_operations
+    })
+}
+
+fn cancel_owned_requests(
+    request_id: &str,
+    owns: fn(JobKind) -> bool,
+    tombstones: fn(&mut Registry) -> &mut CancelledRequests,
+) -> usize {
     if request_id.is_empty() || request_id.len() > REQUEST_ID_MAX_BYTES {
         return 0;
     }
     let (count, wake) = {
         let mut state = registry().lock();
-        if state.cancelled_requests.insert(request_id.to_string()) {
-            state.cancelled_order.push_back(request_id.to_string());
-            if state.cancelled_order.len() > CANCELLED_REQUEST_CAPACITY {
-                if let Some(expired) = state.cancelled_order.pop_front() {
-                    state.cancelled_requests.remove(&expired);
-                }
-            }
-        }
+        tombstones(&mut state).insert(request_id);
         let mut count = 0;
         let mut wake = Vec::new();
         for entry in state.jobs.values() {
-            if owned_read(entry.info.kind) && entry.info.request_id.as_deref() == Some(request_id) {
+            if owns(entry.info.kind) && entry.info.request_id.as_deref() == Some(request_id) {
                 if !entry.cancelled.swap(true, Ordering::SeqCst) {
                     count += 1;
                 }

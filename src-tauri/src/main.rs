@@ -76,6 +76,7 @@ fn main() {
             get_row_cells,
             cancel_job,
             cancel_request_jobs,
+            cancel_operation_request,
             active_jobs,
             save_iocs,
             import_iocs,

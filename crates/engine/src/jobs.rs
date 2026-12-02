@@ -28,8 +28,8 @@ pub const MAX_CONCURRENT_JOBS: usize = 2;
 pub const MAX_QUEUED_JOBS: usize = 32;
 
 pub use scheduler::{
-    active_jobs, cancel_request_jobs, is_cancelled, queue_job, queue_job_with_request,
-    request_cancel, scheduler_stats, JobGuard, SchedulerStats,
+    active_jobs, cancel_operation_request, cancel_request_jobs, is_cancelled, queue_job,
+    queue_job_with_request, request_cancel, scheduler_stats, JobGuard, SchedulerStats,
 };
 
 /// Minimum interval between two progress notifications from one job.

@@ -67,6 +67,34 @@ def _query_failure(web, project_id: str, report: dict) -> None:
         "no_false_zero_or_stale_rows": True, "recovered": True}
 
 
+def _cancel_search(web, project_id: str, report: dict) -> None:
+    query = "cohort:keep"
+    checkpoint = web.checkpoint()
+    web.script("""window.__workspaceHold={name:'query_project_rows',
+      projectId:arguments[0],search:arguments[1],ready:false,release:null};""", project_id, query)
+    try:
+        web.write('input[aria-label="Search rows"]', query)
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "hold the native search response")
+        search = next(entry for entry in web.trace(after=checkpoint)
+                      if entry["name"] == "query_project_rows" and entry["request"].get("search") == query)
+        web.named("Cancel search", ".table-query-state")
+        wait_for(lambda: web.script("return document.querySelector('.table-query-state p')?.textContent;"),
+                 lambda text: text == "Search canceled.", "cancellation has its own result state")
+        wait_for(lambda: any(entry["name"] == "cancel_request_jobs" and entry["requestId"] == search["requestId"]
+                            for entry in web.trace(after=checkpoint)), bool, "cancel the owned native search request")
+    finally:
+        web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
+    assert _ids(web) == []
+    assert web.script("return !document.querySelector('.empty-rows');")
+    assert web.script("return document.querySelector('[aria-label=\"Search rows\"]').value;") == query
+    web.named("Retry", ".table-query-state")
+    web.applied(search=query)
+    web.results(4)
+    wait_for(lambda: _ids(web), lambda value: value == [0, 2, 4, 6], "retry publishes the same query")
+    report["review_query_cancel"] = {"owned_request": True, "late_result_ignored": True, "same_query_retry": True}
+
+
 def _note_geometry(web) -> dict:
     return web.script("""
       const viewport=document.querySelector('.virtual-viewport'),v=viewport.getBoundingClientRect(),
@@ -186,6 +214,7 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         report["review_negated_phrases"] = {"unscoped": True, "quoted_minus_is_literal": True,
             "column_scope_preserved": True, "or_column_carry": True}
         _query_failure(web, project_id, report)
+        _cancel_search(web, project_id, report)
         _resize_note(web, case, source, report)
         _detail_navigation(web, columns, report)
         assert source.read_bytes() == original
