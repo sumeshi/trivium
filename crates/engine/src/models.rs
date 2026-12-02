@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use polars::prelude::DataFrame;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -83,7 +83,11 @@ pub struct ViewState {
     pub search_columns: Vec<String>,
     #[serde(default)]
     pub condition: Option<Value>,
-    #[serde(default, rename = "flagFilter")]
+    #[serde(
+        default = "default_view_flag_filter",
+        deserialize_with = "deserialize_view_flag_filter",
+        rename = "flagFilter"
+    )]
     pub flag_filter: String,
     #[serde(default, rename = "bookmarkedOnly")]
     pub bookmarked_only: bool,
@@ -133,6 +137,22 @@ pub struct ViewState {
     pub logical_row: usize,
 }
 
+fn default_view_flag_filter() -> String {
+    "all".to_string()
+}
+
+fn deserialize_view_flag_filter<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let flag_filter = String::deserialize(deserializer)?;
+    // Earlier saves wrote an empty string when the flag filter was omitted.
+    if flag_filter.is_empty() {
+        Ok(default_view_flag_filter())
+    } else {
+        Ok(flag_filter)
+    }
+}
+
 fn default_sort_direction() -> String {
     "asc".to_string()
 }
@@ -144,7 +164,7 @@ impl Default for ViewState {
             search: String::new(),
             search_columns: Vec::new(),
             condition: None,
-            flag_filter: "all".to_string(),
+            flag_filter: default_view_flag_filter(),
             bookmarked_only: false,
             sort_key: None,
             sort_direction: default_sort_direction(),

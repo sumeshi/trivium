@@ -117,7 +117,7 @@ function ownedPeriod(node: EditorNode, source: string): boolean {
 
 const ROOT_ID = "root";
 
-function rootGroup(): EditorGroup {
+export function rootGroup(): EditorGroup {
   return { type: "group", id: ROOT_ID, kind: "and", collapsed: false, children: [] };
 }
 

@@ -211,10 +211,11 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
         "save_view",
         json!({"projectId":id,"state":{"version":1,"search":"alpha","logicalRow":2}}),
     );
-    assert_eq!(
-        cli.call("load_view", json!({"projectId":id}))["state"]["search"],
-        "alpha"
-    );
+    let saved_view = cli.call("load_view", json!({"projectId":id}));
+    assert_eq!(saved_view["status"], "ok");
+    assert_eq!(saved_view["state"]["search"], "alpha");
+    assert_eq!(saved_view["state"]["flagFilter"], "all");
+    assert_eq!(saved_view["state"]["condition"], Value::Null);
     cli.call(
         "set_hidden_columns",
         json!({"projectId":id,"hidden_columns":[number]}),

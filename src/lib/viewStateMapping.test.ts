@@ -53,6 +53,20 @@ test("current view DTO restores search, search columns, flag filter, widths and 
   assert.deepEqual({ version: 1, ...restored }, state);
 });
 
+test("a view saved without rules keeps the rest of the investigation settings", () => {
+  const wire = stored({ condition: null, flagFilter: "all" });
+  const restored = savedViewFromUnknown(wire, columns);
+
+  assert.ok(restored);
+  assert.deepEqual({ version: 1, ...restored, condition: null }, wire);
+  assert.deepEqual(restored.condition.children, []);
+  const state = createConditionState();
+  state.restoreViewConditions(restored.condition);
+  assert.equal(get(state.conditionPayload), null);
+  assert.equal(savedViewFromUnknown({ ...wire, condition: { type: "group" } }, columns), null);
+  assert.equal(savedViewFromUnknown({ ...wire, flagFilter: "future" }, columns), null);
+});
+
 test("invalid stored group settings cannot claim unrelated rules or widen the saved filter", () => {
   const source = createConditionState();
   source.filterByValue(columns[0], "manual");

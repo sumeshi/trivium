@@ -1,5 +1,5 @@
 import type { ViewState } from "./types";
-import { isCompareOp, type EditorGroup } from "./stores/condition.ts";
+import { isCompareOp, rootGroup, type EditorGroup } from "./stores/condition.ts";
 import type { SavedView } from "./viewState";
 import { isFlagFilterValue } from "./flagFilters.ts";
 import type { ColumnDisplayFormat } from "./dateDisplay";
@@ -152,7 +152,7 @@ export function savedViewFromUnknown(
       || Object.values(value.columnFormats).some(format => format !== "iso")))) {
     return null;
   }
-  const condition = conditionTree(value.condition);
+  const condition = value.condition === null ? rootGroup() : conditionTree(value.condition);
   if (!condition) {
     return null;
   }

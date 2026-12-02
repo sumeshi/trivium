@@ -138,6 +138,50 @@ fn view_state_round_trips_all_fields() {
 }
 
 #[test]
+fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
+    let (root, store, id, _) = setup();
+    let payload = serde_json::from_value(json!({
+        "projectId": id,
+        "state": {"version": VIEW_STATE_VERSION, "search": "powershell", "hiddenColumns": []}
+    }))
+    .unwrap();
+
+    save_view_state(&store, payload).unwrap();
+    let bytes = load_setting_bytes(&store.project_dir(&id), "view_state")
+        .unwrap()
+        .unwrap();
+    let stored: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(stored["flagFilter"], "all");
+    let state = load(&store, id).unwrap();
+    assert_eq!(state.search, "powershell");
+    assert_eq!(state.flag_filter, "all");
+    assert!(state.condition.is_none());
+    assert!(state.hidden_columns.is_empty());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn view_state_recovers_the_empty_flag_filter_written_by_partial_saves() {
+    let (root, store, id, _) = setup();
+    let directory = store.project_dir(&id);
+    for (stored, expected) in [("", "all"), ("future", "future")] {
+        let bytes = serde_json::to_vec(&json!({
+            "version": VIEW_STATE_VERSION, "search": "powershell", "flagFilter": stored
+        }))
+        .unwrap();
+        save_setting_bytes(&directory, "view_state", &bytes).unwrap();
+        let state = load(&store, id).unwrap();
+        assert_eq!(state.search, "powershell");
+        assert_eq!(state.flag_filter, expected);
+        assert_eq!(
+            load_setting_bytes(&directory, "view_state").unwrap().unwrap(),
+            bytes
+        );
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn broken_view_state_does_not_block_project_or_annotations() {
     let (root, store, id, _) = setup();
     let flags = ops::flags::update_flag(
