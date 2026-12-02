@@ -270,7 +270,8 @@ def _cleanup_workspace(directory, *, platform: str | None = None, timeout: float
 def native_workspace(*, prefix: str):
     directory = tempfile.TemporaryDirectory(prefix=prefix)
     try:
-        yield directory.name
+        # Match the picker spelling even when Windows TEMP uses an 8.3 alias.
+        yield str(Path(directory.name).resolve())
     finally:
         _cleanup_workspace(directory)
 

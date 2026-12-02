@@ -70,6 +70,18 @@ class WorkspaceCleanupTests(unittest.TestCase):
                 raise ValueError('scenario failed')
         self.assertFalse(root.exists())
 
+    @unittest.skipIf(os.name == 'nt', 'Creating filesystem links on Windows can require a privilege')
+    def test_workspace_returns_the_canonical_picker_path_through_a_temp_alias(self):
+        with tempfile.TemporaryDirectory() as outer:
+            real = Path(outer) / 'actual'
+            real.mkdir()
+            alias = Path(outer) / 'alias'
+            alias.symlink_to(real, target_is_directory=True)
+            with patch.object(tempfile, 'tempdir', str(alias)):
+                with native_workspace(prefix='trivium-picker-') as name:
+                    self.assertEqual(Path(name).parent, real.resolve())
+                self.assertFalse(Path(name).exists())
+
     @unittest.skipUnless(os.name == 'nt', 'Windows enforces delete sharing on an open profile file')
     def test_real_windows_profile_handle_can_close_after_cleanup_starts(self):
         with tempfile.TemporaryDirectory() as outer:

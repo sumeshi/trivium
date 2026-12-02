@@ -310,27 +310,29 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
         return window if window and owned(window, main) and user.GetDlgItem(window, 1) else None
 
     dialog = wait_for(dialog_ready, bool, "the owned Windows file chooser is ready", 15)
-    if save:
-        def filename_edit():
-            edits = []
-            @callback
-            def visit(child, _):
-                name = create_unicode_buffer(64)
-                user.GetClassNameW(child, name, len(name))
-                if name.value == "Edit" and user.IsWindowVisible(child):
-                    ancestor = child
-                    while ancestor and ancestor != dialog:
-                        # The common file dialog's filename ComboBox or edt1.
-                        if user.GetDlgCtrlID(ancestor) in (1148, 1152):
-                            edits.append(child)
-                            break
-                        ancestor = user.GetParent(ancestor)
-                return True
-            user.EnumChildWindows(dialog, visit, 0)
-            return edits[0] if len(edits) == 1 else None
-        edit = wait_for(filename_edit, bool, "the owned Save dialog's filename field", 15)
-        text = create_unicode_buffer(str(path))
-        assert user.SendMessageW(edit, 0x000C, 0, cast(text, c_void_p).value), "Set the fixture's full filename"
+    def filename_edit():
+        edits = []
+        @callback
+        def visit(child, _):
+            name = create_unicode_buffer(64)
+            user.GetClassNameW(child, name, len(name))
+            if name.value == "Edit" and user.IsWindowVisible(child):
+                ancestor = child
+                while ancestor and ancestor != dialog:
+                    # The common file dialog's filename ComboBox or edt1.
+                    if user.GetDlgCtrlID(ancestor) in (1148, 1152):
+                        edits.append(child)
+                        break
+                    ancestor = user.GetParent(ancestor)
+            return True
+        user.EnumChildWindows(dialog, visit, 0)
+        return edits[0] if len(edits) == 1 else None
+    edit = wait_for(filename_edit, bool, "the owned file chooser's filename field", 15)
+    text = create_unicode_buffer(str(path))
+    assert user.SendMessageW(edit, 0x000C, 0, cast(text, c_void_p).value), "Set the fixture's full filename"
+    entered = create_unicode_buffer(len(text))
+    user.SendMessageW(edit, 0x000D, len(entered), cast(entered, c_void_p).value)  # WM_GETTEXT across processes.
+    assert entered.value == str(path), "The owned filename field must contain the exact fixture path"
     assert user.PostMessageW(user.GetDlgItem(dialog, 1), 0x00F5, 0, 0), "Submit this owned file chooser"
     if save and path.exists():
         def confirm():
@@ -366,7 +368,7 @@ def _choose(web, path: Path, kind=None, project_id=None) -> str:
         args = {"kind": kind, "projectId": project_id, "suggestedName": path.name}
     else:
         command = "plugin:dialog|open"
-        args = {"options": {"title": title, "defaultPath": str(path if os.name == "nt" else path.parent),
+        args = {"options": {"title": title, "defaultPath": str(path.parent),
                             "multiple": False, "directory": False}}
     web.script("""
       const command=arguments[0],args=arguments[1],state=window.__nativePermissionPicker={done:false};
