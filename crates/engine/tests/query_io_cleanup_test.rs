@@ -118,6 +118,47 @@ fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
 }
 
 #[test]
+fn portable_case_copies_keep_independent_cached_bookmarks() {
+    let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let first = Fixture::new();
+    let root = TempRoot::new();
+    let store = ProjectsStore::new(root.0.clone()).unwrap();
+    let id = first.id;
+    let second = Fixture { root, store, id };
+    let original = first.store.project_dir(&id).join("data.parquet");
+    let copy = second.store.project_dir(&id).join("data.parquet");
+    fs::create_dir_all(second.store.project_dir(&id)).unwrap();
+    fs::copy(
+        first.store.database_path(&id),
+        second.store.database_path(&id),
+    )
+    .unwrap();
+    fs::copy(&original, &copy).unwrap();
+    File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_modified(fs::metadata(original).unwrap().modified().unwrap())
+        .unwrap();
+
+    let left = first.annotate(0, "safe", true, &[]);
+    let right = second.annotate(2, "safe", true, &[]);
+    assert_eq!(left.revision, right.revision);
+    let bookmarks = QuerySpec {
+        bookmarked_only: Some(true),
+        ..Default::default()
+    };
+    assert_eq!(row_ids(&first.query(bookmarks.clone())), [0]);
+    let narrowed = QuerySpec {
+        search: Some("keep".into()),
+        ..bookmarks.clone()
+    };
+    assert_eq!(row_ids(&second.query(narrowed)), [2]);
+    assert_eq!(row_ids(&second.query(bookmarks.clone())), [2]);
+    assert_eq!(row_ids(&first.query(bookmarks)), [0]);
+}
+
+#[test]
 fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
     let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new();

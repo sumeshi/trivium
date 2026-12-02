@@ -9,6 +9,7 @@ fn key(spec: &QuerySpec) -> QueryCacheKey {
         project_id: Uuid::from_u128(42),
         spec: normalized_spec_json(spec),
         data_revision: DataRevision {
+            path: std::path::Path::new("data.parquet").into(),
             len: 100,
             modified_nanos: 200,
         },

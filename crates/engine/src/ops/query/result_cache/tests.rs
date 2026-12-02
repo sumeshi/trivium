@@ -5,6 +5,7 @@ fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
         project_id,
         spec: spec.to_string(),
         data_revision: DataRevision {
+            path: Path::new("data.parquet").into(),
             len: 10,
             modified_nanos: 20,
         },

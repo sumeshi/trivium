@@ -55,6 +55,7 @@ impl CachedResult {
 fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
     result
         .estimated_bytes
+        .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.capacity())
         .saturating_add(key.annotation_token.as_ref().map_or(0, String::capacity))
 }
@@ -74,6 +75,8 @@ pub struct ResultCacheStats {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct DataRevision {
+    // Portable copies can share a case UUID and revisions in different workspaces.
+    path: Box<Path>,
     len: u64,
     modified_nanos: u128,
 }
@@ -220,6 +223,7 @@ fn data_revision(path: &Path) -> Option<DataRevision> {
     let modified = metadata.modified().ok()?;
     let modified_nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
     Some(DataRevision {
+        path: path.into(),
         len: metadata.len(),
         modified_nanos,
     })
