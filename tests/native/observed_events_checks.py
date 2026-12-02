@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import os
 from pathlib import Path
 import uuid
 
@@ -211,13 +212,23 @@ def _nearby(web, project_id, original, channel, evidence):
         return {"first": next((row["id"] for row in state["rows"] if row["bottom"] > state["top"] + .5), None),
                 "scroll": state["scrollTop"], "height": state["viewportHeight"], "selected": state["selectedIds"]}
 
-    def go_back(before):
+    def go_back(before, resized=False):
         web.named("Back to original search", ".nearby-events")
         web.applied(**original)
         web.results(MATCHES)
-        wait_for(viewport, lambda state: state["first"] == before["first"]
-                 and abs(state["scroll"] - before["scroll"]) <= 1
-                 and state["selected"] == before["selected"], f"nearby Back restores {before}")
+        try:
+            wait_for(viewport, lambda state: state["first"] == before["first"]
+                     and abs(state["scroll"] - before["scroll"]) <= 1
+                     and state["selected"] == before["selected"], f"nearby Back restores {before}")
+        except AssertionError:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                actual = viewport()
+                print(f"::error title=Nearby Back geometry::Resized={resized}, "
+                      f"scroll delta={actual['scroll'] - before['scroll']:.2f}px, "
+                      f"viewport {before['height']} to {actual['height']}px, "
+                      f"top row restored={actual['first'] == before['first']}, "
+                      f"selection restored={actual['selected'] == before['selected']}", flush=True)
+            raise
         assert web.state()["search"] == "powershell" and _row_visible(web, ANCHOR_ID)
 
     _jump(web, ANCHOR_ID)
@@ -280,7 +291,7 @@ def _nearby(web, project_id, original, channel, evidence):
         nearby_height = viewport()["height"]
         web.request("POST", web.route("window/rect"), {"width": rect["width"], "height": rect["height"] - 32})
         wait_for(viewport, lambda state: state["height"] < nearby_height, "nearby table settles at the shorter height")
-        go_back(before)
+        go_back(before, resized=True)
     finally:
         web.request("POST", web.route("window/rect"), {"width": rect["width"], "height": rect["height"]})
 
