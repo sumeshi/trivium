@@ -2,6 +2,7 @@ import type { EditorGroup, EditorNode } from "./stores/condition";
 import type { FlagFilterValue } from "./types";
 import type { ColumnDisplayFormat } from "./dateDisplay";
 import type { GroupFilterSnapshot, SavedGroupPanel } from "./grouping";
+import { formatDefinitionKey } from "./formats.ts";
 
 export interface HistoryEntry {
   condition: EditorGroup;
@@ -45,7 +46,9 @@ function structureKey(node: EditorNode): string {
   if (node.type === "condition") {
     return `c:${node.column}:${node.op}:${node.negated ? 1 : 0}`;
   }
-  if (node.type === "format") return `f:${node.columns.join(",")}:${node.format.id}:${node.negated ? 1 : 0}`;
+  if (node.type === "format") return JSON.stringify([
+    "format", node.columns, formatDefinitionKey(node.format), node.equals !== undefined, node.negated,
+  ]);
   if (node.type === "tag") return JSON.stringify(["tag", node.tag, node.negated]);
   return `g:${node.kind}:${node.children.map((child) => structureKey(child)).join(",")}:s:${
     (node.snippets ?? []).map(snippet => `${snippet.id}:${snippet.format.id}`).join(",")}`;

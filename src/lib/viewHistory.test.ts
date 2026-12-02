@@ -40,6 +40,53 @@ test("history reset and tab restore discard offsets from the previous history", 
   assert.deepEqual(history.snapshotHistory(), saved);
 });
 
+test("replacing a saved format definition keeps the previous matcher in history", () => {
+  const conditions = createConditionState();
+  const history = createViewHistory();
+  const oldFormat = { schemaVersion: 1 as const, id: "local-pattern", name: "Local pattern", pattern: "old" };
+  conditions.addFormatCondition("root", ["c1"], oldFormat, "old");
+  const previous = structuredClone(get(conditions.conditionTree));
+  history.resetHistory(previous, 19);
+  const id = previous.children[0].id;
+  // The catalog can update a definition without changing its stable ID.
+  conditions.patchFormatCondition(id, { format: { ...oldFormat, pattern: "new" }, equals: undefined });
+  history.recordAppliedCondition(19, get(conditions.conditionTree), 0);
+  assert.equal(get(history.canGoBack), true);
+  history.goBack();
+  assert.deepEqual(get(history.historyRestore)?.tree, previous);
+  assert.equal(get(history.historyRestore)?.offset, 19);
+});
+
+test("format validation and exact-value mode changes are structural while value typing is coalesced", () => {
+  const conditions = createConditionState();
+  const history = createViewHistory();
+  conditions.addFormatCondition("root", ["c1"], {
+    schemaVersion: 1, id: "address", name: "Address", pattern: "[0-9.]+",
+  });
+  const id = get(conditions.conditionTree).children[0].id;
+  history.resetHistory(get(conditions.conditionTree), 0);
+  conditions.patchFormatCondition(id, { format: {
+    schemaVersion: 1, id: "address", name: "Address", pattern: "[0-9.]+", validation: "ipv4-like",
+  } });
+  history.recordAppliedCondition(8, get(conditions.conditionTree), 0);
+  conditions.patchFormatCondition(id, { equals: "192" });
+  history.recordAppliedCondition(3, get(conditions.conditionTree), 0);
+  conditions.patchFormatCondition(id, { equals: "192.0.2.1" });
+  history.recordAppliedCondition(4, get(conditions.conditionTree), 0);
+  assert.equal(history.snapshotHistory().entries.length, 3);
+  history.goBack();
+  conditions.restoreViewConditions(get(history.historyRestore)!.tree);
+  const restored = get(conditions.conditionPayload);
+  assert.ok(restored && "format" in restored);
+  assert.equal(restored.format.validation, "ipv4-like");
+  assert.equal(restored.equals, undefined, "Back restores the all-matching-values mode");
+  history.goBack();
+  conditions.restoreViewConditions(get(history.historyRestore)!.tree);
+  const original = get(conditions.conditionPayload);
+  assert.ok(original && "format" in original);
+  assert.equal(original.format.validation, undefined);
+});
+
 test("global Back and Forward restore verified group provenance so Ungroup preserves manual Rules", () => {
   const conditions = createConditionState();
   conditions.conditionTree.set(presetCondition({ kind: "or", children: [

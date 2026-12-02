@@ -2,6 +2,7 @@ import type { HistogramBucket } from "./types";
 import type { HistogramTagBreakdown } from "./generated/engine";
 import { formatTimelineNanos, parseTimelineNanos } from "./timelineRange.ts";
 import type { TimelineRange } from "./timelineRange";
+import { tagLabel } from "./tagSearch.ts";
 
 export const TIMELINE_MARKER_FLAGS = ["safe", "suspicious", "critical"] as const;
 
@@ -11,7 +12,8 @@ export function timelineFlagMarkers(bucket: HistogramBucket) {
     bucket.flags[flag] > 0 ? [{ flag, count: bucket.flags[flag], row }] : []);
 }
 
-export const timelineTagLabel = (tag: string | null) => tag === null ? "Untagged" : tag || "(empty tag)";
+export const timelineTagLabel = (tag: string | null) => tag === null ? "Untagged"
+  : tag === "Untagged" ? JSON.stringify(tag) : tagLabel(tag);
 
 /** Each series counts distinct rows with that tag; one row can appear in more than one series. */
 export function timelineTagCounts(breakdown: HistogramTagBreakdown, low: number, high = low) {

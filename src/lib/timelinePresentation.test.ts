@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HistogramBucket } from "./types";
-import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts } from "./timelinePresentation.ts";
+import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "./timelinePresentation.ts";
 import { parseTimelineNanos } from "./timelineRange.ts";
 
 function bucket(flags: HistogramBucket["flags"]): HistogramBucket {
@@ -34,6 +34,16 @@ test("timeline selection sums each tag series separately from untagged events", 
   assert.deepEqual(timelineTagCounts(breakdown, 0, 1), [
     { tag: "review", count: 3 }, { tag: "priority", count: 1 }, { tag: null, count: 1 },
   ]);
+});
+
+test("timeline labels distinguish literal whitespace and reserved labels from empty or absent tags", () => {
+  const tags = [null, "", " ", "review", " review ", "Untagged", "(empty tag)", '" review "', "line\nbreak"];
+  const labels = tags.map(timelineTagLabel);
+  assert.equal(new Set(labels).size, tags.length);
+  assert.equal(timelineTagLabel(null), "Untagged");
+  assert.equal(timelineTagLabel("Untagged"), '"Untagged"');
+  assert.equal(timelineTagLabel(" review "), '" review "');
+  assert.equal(timelineTagLabel("line\nbreak"), '"line\\nbreak"');
 });
 
 test("normal drawer widths have an intermediate axis label and exact nanosecond endpoints", () => {
