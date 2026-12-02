@@ -15,7 +15,6 @@ use trivium_engine::{
         group::{group_tree, GroupTreePayload},
         histogram::{histogram, HistogramPayload},
         projects::{create_project, CreateProjectPayload},
-        report::{build_report, BuildReportPayload},
         rows::{
             locate_project_row, query_project_rows, reset_resolve_count, resolve_count,
             LocateRowPayload, QueryRowsPayload, QuerySpec,
@@ -393,15 +392,6 @@ fn export_bulk_and_panels_apply_the_same_label_search_as_the_table() {
             .sum::<u64>(),
         2
     );
-    let report_payload: BuildReportPayload =
-        fixture.payload(json!({"destination":fixture.root.join("report.html"),"search":search}));
-    assert_eq!(
-        build_report(&fixture.store, report_payload)
-            .unwrap()
-            .hit_rows,
-        2
-    );
-
     let bulk = |token| BulkAnnotatePayload {
         project_id: fixture.id,
         target: "filtered".into(),

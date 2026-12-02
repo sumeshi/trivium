@@ -235,12 +235,9 @@ impl StatsAccumulator {
             + 2 * ALLOCATION_OVERHEAD
     }
 
-    pub(crate) fn accounted_bytes(&self) -> usize {
+    #[cfg(test)]
+    fn accounted_bytes(&self) -> usize {
         self.aggregation_bytes(self.key_bytes, table_bytes(self.counts.capacity()))
-    }
-
-    pub(crate) fn limit_bytes_to(&mut self, available: usize) {
-        self.limits.bytes = self.limits.bytes.min(available);
     }
 
     fn aggregation_bytes(&self, key_bytes: usize, table_bytes: usize) -> usize {

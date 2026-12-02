@@ -29,7 +29,6 @@ const METHODS: &[&str] = &[
     "surround",
     "dupes",
     "diff",
-    "report",
 ];
 
 fn encode(result: impl Serialize) -> Result<Value, Failure> {
@@ -95,7 +94,6 @@ pub(super) fn dispatch(
         "surround" => operation(store, params, ops::surround::surrounding_rows),
         "dupes" => operation(store, params, ops::dupes::duplicate_rows),
         "diff" => operation(store, params, ops::diff::diff_projects),
-        "report" => operation(store, params, ops::report::build_report),
         _ => Err(Failure::new(
             "unknown_method",
             format!("Unknown method: {method}"),

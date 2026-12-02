@@ -106,6 +106,7 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
         .as_array()
         .unwrap()
         .contains(&json!("bulk_apply")));
+    assert!(!hello["methods"].as_array().unwrap().contains(&json!("report")));
     assert_eq!(cli.call("list", json!({})), json!([]));
     let imported = cli.call("import", json!({"path":source}));
     let id = imported["meta"]["id"].as_str().unwrap().to_string();
@@ -187,13 +188,6 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
         json!({"projectIdA":id,"projectIdB":id,"keyColumns":[name]}),
     );
     assert!(diff["status_counts"]["same"].as_u64().unwrap() > 0);
-    let report_path = root.join("report.html");
-    let report = cli.call(
-        "report",
-        json!({"projectId":id,"destination":report_path,"flagFilter":"critical"}),
-    );
-    assert_eq!(report["hit_rows"], 1);
-    assert!(fs::metadata(report_path).unwrap().len() > 0);
     let mut bulk =
         json!({"projectId":id,"target":"selection","rowIndices":[1],"flag":"suspicious"});
     let preview = cli.call("bulk_preview", bulk.clone());
@@ -353,6 +347,11 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             "{\"id\":\"missing\",\"method\":\"missing\"}\n",
             "unknown_method",
             json!("missing"),
+        ),
+        (
+            "{\"id\":\"removed_report\",\"method\":\"report\"}\n",
+            "unknown_method",
+            json!("removed_report"),
         ),
         (
             "{\"id\":2,\"version\":2,\"method\":\"hello\"}\n",

@@ -171,39 +171,6 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         "only id/rank chunks should decode: {reads:?}"
     );
     reset_project_read_stats();
-    let report = root.0.join("report.html");
-    let report_payload = |destination: &std::path::Path| ops::report::BuildReportPayload {
-        allow_overwrite: false,
-        project_id: id,
-        destination: destination.to_string_lossy().into(),
-        columns: Some(vec![common::id(&ids, "id")]),
-        spec: spec.clone(),
-    };
-    let metadata =
-        ops::report::build_report_with_job(&store, report_payload(&report), &JobContext::none())
-            .unwrap();
-    assert_eq!(metadata.hit_rows, 6667);
-    assert_eq!(
-        project_read_stats().decoded_rows,
-        selected_end,
-        "report reuses the query and stops after the last matching source row"
-    );
-    let html = fs::read_to_string(&report).unwrap();
-    let mut expected = [3usize, 9999, 19998];
-    expected.sort_by_key(|row| std::cmp::Reverse((row * 3571) % ROWS));
-    let positions = expected.map(|row| html.find(&format!("<tr><td>{row}</td>")).unwrap());
-    assert!(
-        positions.windows(2).all(|pair| pair[0] < pair[1]),
-        "report annotation order matches query"
-    );
-    assert!(html.contains("&quot;quoted&quot;"));
-    let source_size = fs::metadata(&path).unwrap().len();
-    assert!(ops::report::build_report(&store, report_payload(&path))
-        .unwrap_err()
-        .to_string()
-        .contains("Overwrite confirmation required:"));
-    assert_eq!(fs::metadata(&path).unwrap().len(), source_size);
-    reset_project_read_stats();
     let selected = root.0.join("selected.csv");
     let first = query.rows[0].row_index;
     let result = ops::export::export_project(

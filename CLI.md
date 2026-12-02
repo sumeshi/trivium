@@ -76,6 +76,7 @@ Conditions are untagged objects: no `type`, `id`, or `value` wrapper. All compar
 | --- | --- |
 | Leaf | `{"column":"COLUMN_ID","op":"OP","values":["VALUE"],"negated":false}`. `values` defaults to `[]`; `negated` defaults to `false`. |
 | Group | `{"kind":"and","children":[NODE,NODE]}` or `"or"`; children can nest. A group has no `negated` field. Empty AND matches all rows; empty OR matches none. |
+| Tag | `{"tag":"review","negated":false}`. Matches the tag exactly, including case and whitespace. `negated` defaults to `false`. |
 | `eq`, `in` | Exact, case-sensitive, untrimmed equality against any listed value. |
 | `ne` | Exclude every listed equality. |
 | `contains`, `startsWith`, `endsWith` | Case-insensitive text matching; empty needles are ignored. |
@@ -123,7 +124,6 @@ It matches accepted pattern occurrences in any chosen cell. Omit `valueGroup` to
 | `surround` | **`projectId`**, **`rowIndex`**, **`column`**, **`mode`**, **`count`** | `{rows}`; anchor plus datetime neighbors/window |
 | `dupes` | **`projectId`**, **`columns`** (array of IDs), **`mode`** | `{rows}` in imported-row order |
 | `diff` | **`projectIdA`**, **`projectIdB`**, **`keyColumns`** (array), `destination?`, `allowOverwrite=false` | `{entries,status_counts}`; optional CSV output |
-| `report` | **`projectId`**, **`destination`**, Query, `columns?`, `allowOverwrite=false` | `{total_rows,hit_rows,flagged_in_matches}`; writes HTML |
 
 ### Import and export
 
@@ -158,8 +158,6 @@ Replace `PROJECT_UUID` and `TOKEN_FROM_PREVIEW` with returned values. Any interv
 - `surround.mode` is `neighbors` (up to `count` datetime-ordered rows each side) or `window` (±`count` seconds, inclusive). Both include the anchor. Supply a datetime column and a parseable anchor.
 - `dupes.mode` is `duplicates` (every row whose selected key repeats) or `unique` (keys occurring once). It has no Filters or paging.
 - `diff` compares **occurrence counts of keys**, not other cell values. `keyColumns` applies the same internal IDs to both cases: verify each ID represents the intended field in both. Separate A/B column mappings are unsupported. Statuses are `only_a`, `only_b`, `changed` (unequal counts), `same` (equal counts). Entries contain `{key,count_a,count_b,status}`. Text keys are trimmed; null and empty text are grouped together. Results are not paginated.
-- `report` includes matching rows with any annotation, plus statistics over all matching rows. `hit_rows` is the query match count; `flagged_in_matches` counts flags only. These need not equal the number of HTML rows.
-- Report statistics share a 64 MiB aggregation budget across columns. If the limit is reached, narrow the query or select fewer columns.
 - For `save_view`, load and preserve the existing state first: saving replaces it, and omitted fields reset to defaults. Required `state.version` is 1. Fields: `search`, `searchColumns`, `condition`, `flagFilter`, `bookmarkedOnly`, `sortKey`, `sortDirection`, `hiddenColumns`, `frozenThrough`, `columnWidths`, `noteColumnWidth`, `columnOrder`, `columnFormats`, `logicalRow`. `condition` here is the **GUI editor tree**, not the query node above; preserve it rather than inventing its shape. `columnFormats` maps IDs to `"iso"`; `logicalRow` is a result position. Preserve unreadable/newer state. Keep `state.hiddenColumns` and `set_hidden_columns` aligned when changing both GUI and query visibility.
 - View `columnWidths` maps IDs to positive pixel widths; `noteColumnWidth` is a positive width; `columnOrder` is an ID array. Omitted `frozenThrough` uses first-visible-column pinning; `""` unfreezes data columns; an ID freezes the display prefix through that column. ISO formatting changes display only, not source cell text.
 - Preserve the optional GUI `groupPanel` returned by `load_view` when saving unrelated view changes.

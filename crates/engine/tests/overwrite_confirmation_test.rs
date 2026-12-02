@@ -12,7 +12,6 @@ use trivium_engine::{
         iocs::{export_iocs, ExportIocsPayload},
         preset::{save_preset, SavePresetPayload},
         projects::{create_project, CreateProjectPayload},
-        report::{build_report, BuildReportPayload},
         rows::QuerySpec,
     },
     store::ProjectsStore,
@@ -92,17 +91,6 @@ fn output(
                 allow_overwrite,
             },
         ),
-        "Report" => build_report(
-            store,
-            BuildReportPayload {
-                project_id: first,
-                columns: None,
-                spec: QuerySpec::default(),
-                destination,
-                allow_overwrite,
-            },
-        )
-        .map(|_| ()),
         "Diff" => diff_projects(
             store,
             DiffProjectsPayload {
@@ -129,7 +117,7 @@ fn every_output_confirms_existing_files_and_sources_then_honors_explicit_consent
     let first = create(&store, &first_source);
     let second = create(&store, &second_source);
     create(&store, &third_source);
-    for kind in ["CSV", "IOC", "Preset", "Report", "Diff"] {
+    for kind in ["CSV", "IOC", "Preset", "Diff"] {
         for destination in [
             root.0.join("existing.out"),
             first_source.clone(),
@@ -229,12 +217,7 @@ fn missing_overwrite_option_defaults_to_false_for_every_payload() {
             .allow_overwrite
     );
     assert!(
-        !serde_json::from_value::<SavePresetPayload>(value.clone())
-            .unwrap()
-            .allow_overwrite
-    );
-    assert!(
-        !serde_json::from_value::<BuildReportPayload>(value)
+        !serde_json::from_value::<SavePresetPayload>(value)
             .unwrap()
             .allow_overwrite
     );

@@ -15,7 +15,6 @@ use trivium_engine::ops::flags::UpdateFlagPayload;
 use trivium_engine::ops::group::GroupTreePayload;
 use trivium_engine::ops::histogram::HistogramPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
-use trivium_engine::ops::report::{build_report, BuildReportPayload};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec};
 use trivium_engine::ops::time::TimeAnalysisPayload;
 use trivium_engine::store::ProjectsStore;
@@ -283,19 +282,6 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
     )
     .expect("time analysis failed");
     assert_eq!(time.sessions.iter().map(|span| span.count).sum::<u64>(), 12);
-
-    let report = build_report(
-        &store,
-        BuildReportPayload {
-            allow_overwrite: false,
-            project_id: id,
-            columns: None,
-            spec: QuerySpec::default(),
-            destination: root.join("report.html").to_string_lossy().to_string(),
-        },
-    )
-    .expect("report failed");
-    assert_eq!(report.hit_rows, 12);
 
     let _ = fs::remove_dir_all(root);
 }

@@ -15,7 +15,6 @@ pub mod iocs;
 pub mod preset;
 pub mod projects;
 pub(crate) mod query;
-pub mod report;
 pub mod rows;
 pub mod rules;
 pub mod stats;
