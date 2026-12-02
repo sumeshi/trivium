@@ -8,12 +8,12 @@ use crate::{
     jobs::JobContext,
 };
 
-fn reader(text: &str, separator: u8) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
+fn reader(source: &[u8], separator: u8) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
     // csv-core consumes one UTF-8 BOM. Supply a marker so a literal leading
     // U+FEFF in already-decoded source text remains evidence.
-    let mut bytes = Vec::with_capacity(text.len() + 3);
+    let mut bytes = Vec::with_capacity(source.len() + 3);
     bytes.extend_from_slice(b"\xef\xbb\xbf");
-    bytes.extend_from_slice(text.as_bytes());
+    bytes.extend_from_slice(source);
     let positions = PhysicalPositions::default();
     let checked = QuoteCheckedReader::new(
         std::io::Cursor::new(bytes),
@@ -29,9 +29,9 @@ fn reader(text: &str, separator: u8) -> (csv::Reader<impl std::io::Read>, Physic
     (reader, positions)
 }
 
-fn candidate(text: &str, complete: bool, separator: u8) -> Option<usize> {
-    let (text, _) = complete_prefix(text, complete, separator);
-    let (mut reader, positions) = reader(text, separator);
+fn candidate(source: &[u8], complete: bool, separator: u8) -> Option<usize> {
+    let (prefix, _) = complete_prefix(source, complete, separator);
+    let (mut reader, positions) = reader(prefix, separator);
     let mut row = csv::StringRecord::new();
     let mut count = 0;
     let mut width = 0;
@@ -49,7 +49,7 @@ fn candidate(text: &str, complete: bool, separator: u8) -> Option<usize> {
 }
 
 pub(super) fn preview(
-    text: &str,
+    source: &[u8],
     complete: bool,
     delimiter: Option<&str>,
     options: &ImportOptions,
@@ -58,26 +58,26 @@ pub(super) fn preview(
 ) -> Result<(), AppError> {
     let has_headers = options.has_headers;
     let separator = crate::import::csv::build_delimiter(delimiter)?.unwrap_or(b',');
-    let current = candidate(text, complete, separator);
+    let current = candidate(source, complete, separator);
     if current.is_none() {
         let candidates = b",\t;|"
             .iter()
             .copied()
             .filter(|candidate| *candidate != separator)
             .filter_map(|separator| {
-                candidate(text, complete, separator).map(|width| (separator, width))
+                candidate(source, complete, separator).map(|width| (separator, width))
             })
             .collect::<Vec<_>>();
         if candidates.len() == 1 {
             result.suggested_delimiter = Some(char::from(candidates[0].0).to_string());
         }
     }
-    let (text, omitted) = complete_prefix(text, complete, separator);
+    let (prefix, omitted) = complete_prefix(source, complete, separator);
     if omitted {
         result.truncated = true;
         result.warning("An incomplete CSV record at the end of the sample is not shown.");
     }
-    let (mut records, positions) = reader(text, separator);
+    let (mut records, positions) = reader(prefix, separator);
     let mut records = records.records();
     let mut headers = Vec::new();
     let mut expected = 0;
@@ -129,7 +129,11 @@ pub(super) fn preview(
                 );
             }
             Err(error) => {
-                result.warning(format!("CSV sample error: {error}"));
+                result.warning(positions.error(&error));
+                if options.recover && matches!(error.kind(), csv::ErrorKind::Utf8 { .. }) {
+                    continue;
+                }
+                result.truncated = true;
                 break;
             }
         }

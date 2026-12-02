@@ -2,7 +2,7 @@
 //! traversal in schema discovery and batch writing. No replacement text or
 //! placeholder records are fed into the source JSON.
 use std::{
-    io::{Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom},
     path::Path,
 };
 
@@ -42,6 +42,37 @@ where
     let (encoding, skip, _) = resolve_encoding(&mut file, requested)?;
     file.seek(SeekFrom::Start(skip))
         .map_err(|error| AppError::Message(format!("Failed to read file: {error}")))?;
+    let (report, _) = scan_lines(file, encoding, recover, job, sink, None, visit)?;
+    if report.imported_records == 0 && report.issue_count > 0 {
+        let first = &report.issues[0];
+        let position = first
+            .source_record
+            .map(|record| format!(" at source record {record}"))
+            .unwrap_or_default();
+        return Err(AppError::Message(format!(
+            "No readable JSON records were found. No project was created. First issue{position}: {}", first.reason
+        )));
+    }
+    Ok(report)
+}
+
+/// Bounds for a preview of an already byte-limited source prefix.
+pub(crate) struct SampleLimits {
+    pub complete: bool,
+    pub max_lines: usize,
+    pub max_rows: usize,
+    pub decoded_bytes: usize,
+}
+
+pub(crate) fn scan_lines(
+    input: impl Read,
+    encoding: TextEncoding,
+    recover: bool,
+    job: &JobContext,
+    sink: Option<&IssueSink>,
+    mut sample: Option<SampleLimits>,
+    mut visit: impl FnMut(usize, Value) -> Result<(), AppError>,
+) -> Result<(ImportReport, bool), AppError> {
     let (width, big_endian) = match encoding {
         TextEncoding::Utf16Le => (2, false),
         TextEncoding::Utf16Be => (2, true),
@@ -49,7 +80,7 @@ where
         TextEncoding::Utf32Be => (4, true),
         _ => (1, false),
     };
-    let mut reader = reader::Lines::new(file, width, big_endian, MAX_RECORD_BYTES);
+    let mut reader = reader::Lines::new(input, width, big_endian, MAX_RECORD_BYTES);
     // Project creation records the original encoding/BOM once, independently
     // from parser diagnostics (which must match across both import passes).
     let mut report = ImportReport::default();
@@ -57,6 +88,13 @@ where
     while let Some(raw) = reader.next(job, recover)? {
         line += 1;
         job.check_cancelled()?;
+        if sample.as_ref().is_some_and(|limit| {
+            line > limit.max_lines
+                || report.imported_records == limit.max_rows
+                || (!limit.complete && !reader.ends_at_newline(&raw.bytes))
+        }) {
+            return Ok((report, true));
+        }
         if line.is_multiple_of(1_024) {
             job.report_progress(line as u64, None, Some("Scanning JSON".into()));
         }
@@ -83,6 +121,12 @@ where
                 continue;
             }
         };
+        if let Some(limit) = &mut sample {
+            let Some(remaining) = limit.decoded_bytes.checked_sub(text.len()) else {
+                return Ok((report, true));
+            };
+            limit.decoded_bytes = remaining;
+        }
         if blank_json_line(&text) {
             continue;
         }
@@ -120,17 +164,7 @@ where
         report.imported_records += 1;
     }
     job.check_cancelled()?;
-    if report.imported_records == 0 && report.issue_count > 0 {
-        let first = &report.issues[0];
-        let position = first
-            .source_record
-            .map(|record| format!(" at source record {record}"))
-            .unwrap_or_default();
-        return Err(AppError::Message(format!(
-            "No readable JSON records were found. No project was created. First issue{position}: {}", first.reason
-        )));
-    }
-    Ok(report)
+    Ok((report, false))
 }
 
 fn reject(

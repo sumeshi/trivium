@@ -3,10 +3,13 @@ use std::{collections::HashMap, fmt};
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::{value::RawValue, Value};
 
-use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS, MAX_SAMPLE_RECORDS};
+use super::{ImportPreview, MAX_COLUMNS, MAX_PREVIEW_BYTES, MAX_ROWS, MAX_SAMPLE_RECORDS};
 use crate::{
     error::AppError,
-    import::{blank_json_line, parse_json_value, value_to_cell, visit_fields, visit_leaves},
+    import::{
+        options::TextEncoding, parse_json_value, scan_json_lines, value_to_cell, visit_fields,
+        visit_leaves, JsonLineSample,
+    },
     jobs::JobContext,
 };
 
@@ -19,45 +22,48 @@ fn record(raw: &[u8]) -> Result<Value, String> {
     }
 }
 
-fn lines(
-    text: &str,
+pub(super) fn lines(
+    bytes: &[u8],
+    encoding: TextEncoding,
     complete: bool,
     recover: bool,
     preview: &mut ImportPreview,
     job: &JobContext,
-) -> Result<Vec<Value>, AppError> {
+) -> Result<(), AppError> {
     let mut values = Vec::new();
-    for (index, line) in text.split_inclusive('\n').enumerate() {
-        job.check_cancelled()?;
-        if index == MAX_SAMPLE_RECORDS {
-            preview.truncated = true;
-            break;
-        }
-        if !complete && !line.ends_with('\n') {
-            preview.truncated = true;
-            preview.warning("An incomplete JSONL line at the end of the sample is not shown.");
-            break;
-        }
-        if blank_json_line(line) {
-            continue;
-        }
-        match record(line.as_bytes()) {
-            Ok(value) => {
-                if values.len() == MAX_ROWS {
-                    preview.truncated = true;
-                    break;
-                }
-                values.push(value);
-            }
-            Err(error) => {
-                preview.warning(format!("JSONL line {}: {error}", index + 1));
-                if !recover {
-                    break;
+    let sample = JsonLineSample {
+        complete,
+        max_lines: MAX_SAMPLE_RECORDS,
+        max_rows: MAX_ROWS,
+        decoded_bytes: MAX_PREVIEW_BYTES,
+    };
+    match scan_json_lines(
+        bytes,
+        encoding,
+        recover,
+        job,
+        None,
+        Some(sample),
+        |_, value| {
+            values.push(value);
+            Ok(())
+        },
+    ) {
+        Ok((report, truncated)) => {
+            preview.truncated |= truncated || report.unreadable_tail;
+            for issue in report.issues {
+                if let Some(line) = issue.source_record {
+                    preview.warning(format!("JSONL line {line}: {}", issue.reason));
                 }
             }
+        }
+        Err(error) => {
+            job.check_cancelled()?;
+            preview.truncated = true;
+            preview.warning(error.to_string());
         }
     }
-    Ok(values)
+    display(values, preview, job)
 }
 
 struct Array<'a> {
@@ -140,15 +146,11 @@ fn array(
 
 pub(super) fn preview(
     text: &str,
-    complete: bool,
-    jsonl: bool,
     recover: bool,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
-    let values = if jsonl {
-        lines(text, complete, recover, preview, job)?
-    } else if text.trim_start().starts_with('[') {
+    let values = if text.trim_start().starts_with('[') {
         array(text, recover, preview, job)?
     } else {
         match record(text.as_bytes()) {
@@ -159,6 +161,14 @@ pub(super) fn preview(
             }
         }
     };
+    display(values, preview, job)
+}
+
+fn display(
+    values: Vec<Value>,
+    preview: &mut ImportPreview,
+    job: &JobContext,
+) -> Result<(), AppError> {
     let mut pointers = Vec::new();
     let mut wide = false;
     for value in &values {

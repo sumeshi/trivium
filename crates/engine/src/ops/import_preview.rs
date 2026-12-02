@@ -139,29 +139,50 @@ pub fn preview_import_from_path_with_job(
         suggested_delimiter: None,
         warnings: Vec::new(),
     };
-    let (text, complete) = decode::prefix(&bytes, encoding, complete, &mut result, job)?;
-    if !complete {
-        result.truncated = true;
-        result.warning("Only a bounded source sample is shown. The full import may find additional records or errors.");
-    }
-    match path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("json") => json::preview(&text, complete, false, options.recover, &mut result, job)?,
-        Some("jsonl" | "ndjson") => {
-            json::preview(&text, complete, true, options.recover, &mut result, job)?
-        }
-        _ => csv::preview(
-            &text,
+    let format = crate::import::source_format(path);
+    let mut whole_sample = complete;
+    let mut decode_text = |result: &mut ImportPreview| {
+        let (text, decoded_complete) = decode::prefix(&bytes, encoding, complete, result, job)?;
+        whole_sample = decoded_complete;
+        Ok::<_, AppError>(text)
+    };
+    match format {
+        "jsonl" | "ndjson" => json::lines(
+            &bytes,
+            encoding,
             complete,
-            payload.delimiter.as_deref(),
-            &options,
+            options.recover,
             &mut result,
             job,
         )?,
+        "json" => {
+            let text = decode_text(&mut result)?;
+            json::preview(&text, options.recover, &mut result, job)?;
+        }
+        _ => {
+            // Keep UTF-8 bytes intact so the CSV parser can recover at real
+            // record boundaries, including quoted multiline fields.
+            let decoded = if encoding != crate::import::options::TextEncoding::Utf8 {
+                Some(decode_text(&mut result)?)
+            } else {
+                None
+            };
+            let sample = decoded
+                .as_ref()
+                .map_or(bytes.as_slice(), |text| text.as_bytes());
+            csv::preview(
+                sample,
+                whole_sample,
+                payload.delimiter.as_deref(),
+                &options,
+                &mut result,
+                job,
+            )?;
+        }
+    }
+    if !whole_sample {
+        result.truncated = true;
+        result.warning("Only a bounded source sample is shown. The full import may find additional records or errors.");
     }
     job.check_cancelled()?;
     Ok(result)

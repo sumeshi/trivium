@@ -384,3 +384,71 @@ fn preview_and_import_keep_the_selected_filename_and_read_the_approved_source() 
         source.canonicalize().unwrap()
     );
 }
+
+#[test]
+fn preview_and_import_recover_matching_records_after_invalid_encoding() {
+    use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
+    use trivium_engine::store::ProjectsStore;
+    let first = "{\"v\":\"日本語\"}\n";
+    let last = "{\"v\":\"last\"}";
+    let mut utf8 = first.as_bytes().to_vec();
+    utf8.extend_from_slice(b"{\"v\":\"\xff\"}\n");
+    utf8.extend_from_slice(last.as_bytes());
+    let mut utf16 = vec![0xff, 0xfe];
+    for unit in first
+        .encode_utf16()
+        .chain([0xd800, 10])
+        .chain(last.encode_utf16())
+    {
+        utf16.extend_from_slice(&unit.to_le_bytes());
+    }
+    let mut csv = "v\r日本語\r".as_bytes().to_vec();
+    csv.extend_from_slice(b"\"first\rbroken\xff\"\rlast");
+    for (name, bytes, bad_line) in [
+        ("events.csv", csv, 3),
+        ("events.jsonl", utf8, 2),
+        ("events.NdJson", utf16, 2),
+    ] {
+        let options = ImportOptions {
+            recover: true,
+            ..Default::default()
+        };
+        let (root, preview) = sample(name, &bytes, options.clone());
+        assert_eq!(
+            preview.rows,
+            [vec![Some("日本語".into())], vec![Some("last".into())]]
+        );
+        assert_eq!(preview.warnings.len(), 1);
+        assert!(
+            preview.warnings[0].contains(&format!("line {bad_line}")),
+            "{:?}",
+            preview.warnings
+        );
+        let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+        let import = create_project(
+            &store,
+            CreateProjectPayload {
+                path: root.path().join(name).to_str().unwrap().into(),
+                description: None,
+                delimiter: None,
+                restore_annotations: None,
+                import_options: Some(options),
+            },
+        )
+        .unwrap();
+        let imported_rows = common::rows(&store, import.meta.id);
+        for (index, row) in imported_rows.iter().enumerate() {
+            assert_eq!(
+                common::cell_text(row, &import.meta.columns[0].id),
+                preview.rows[index][0].as_deref()
+            );
+        }
+        let report = import.meta.import_report.unwrap();
+        assert_eq!(report.imported_records, preview.rows.len());
+        assert_eq!(report.issues[0].source_record, Some(bad_line));
+        let (_, strict) = sample(name, bytes, ImportOptions::default());
+        assert_eq!(strict.rows, [vec![Some("日本語".into())]]);
+    }
+}
+
+mod common;

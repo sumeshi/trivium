@@ -20,7 +20,7 @@ use crate::import::{
 };
 use crate::jobs::JobContext;
 
-mod lines;
+pub(super) mod lines;
 mod recovery;
 
 /// Record layout of a JSON source. `Json` accepts a single object or one

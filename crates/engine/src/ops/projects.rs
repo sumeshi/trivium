@@ -217,18 +217,7 @@ fn create_project_impl(
     }
 
     let restore_annotations = payload.restore_annotations.unwrap_or(false);
-    // The extension decides the parser; a malformed JSON/JSONL file must fail
-    // instead of falling back to the CSV reader.
-    let extension = source_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
-    let source_format = match extension.as_deref() {
-        Some("json") => "json",
-        Some("jsonl") => "jsonl",
-        Some("ndjson") => "ndjson",
-        _ => "csv",
-    };
+    let source_format = crate::import::source_format(&source_path);
 
     let project_id = Uuid::new_v4();
     fs::create_dir_all(store.staging_root()).context("failed to create import workspace")?;

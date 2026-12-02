@@ -34,6 +34,10 @@ impl<R: Read> Lines<R> {
         }
     }
 
+    pub fn ends_at_newline(&self, bytes: &[u8]) -> bool {
+        bytes.len().is_multiple_of(self.width) && bytes.ends_with(&self.newline[..self.width])
+    }
+
     pub fn next(&mut self, job: &JobContext, recover: bool) -> Result<Option<RawLine>, AppError> {
         let mut bytes = Vec::new();
         let mut oversized = false;
