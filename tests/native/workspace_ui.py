@@ -61,7 +61,7 @@ from extract_checks import verify_extract
 from appearance_checks import verify_appearance
 from fs_scope_checks import verify_fs_scope
 from tab_menu_checks import verify_tab_close_menu
-from runtime import ApplicationSession, IPC_COMMAND_JS, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
 
 
 FLAGS = [("Safe", "safe"), ("Suspicious", "suspicious"), ("Critical", "critical"), ("Unflagged", "none")]
@@ -147,7 +147,8 @@ def emit_workspace_failure(stage: str, error: Exception) -> None:
             if not wrapper or not location:
                 location = f" at {path.name}:{line}"
     # The caller selects stage only from its fixed checkpoint labels below.
-    message = f"Native workspace failed: {stage} ({kind}{location})"
+    detail = f"; {error.detail}" if isinstance(error, PickerTimeout) else ""
+    message = f"Native workspace failed: {stage} ({kind}{location}){detail}"
     message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::error title=Native workspace::{message}", flush=True)
 

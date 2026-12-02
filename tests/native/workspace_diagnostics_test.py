@@ -12,6 +12,7 @@ from unittest.mock import patch
 from urllib.error import URLError
 
 from row_navigation import emit_navigation_failure, wait_for
+from runtime import PickerStep, PickerTimeout
 from workspace_ui import WorkspaceView, emit_unexpected_ipc_errors, emit_workspace_failure, main
 
 
@@ -135,6 +136,20 @@ class WorkspaceDiagnosticsTests(unittest.TestCase):
         self.assertRegex(annotation, r"AssertionError at row_navigation\.py:[0-9]+")
         self.assertNotIn("private", annotation)
         self.assertNotIn(str(Path(__file__).resolve().parent), annotation)
+
+    def test_picker_failure_only_publishes_its_fixed_step_and_bounded_counts(self):
+        observation = {"ownedDialogs": 1, "titleMatches": 0, "okButtons": 999999,
+                       "window": 846931, "filenameFields": "private.csv", "value": "/private/path"}
+        with patch("row_navigation.time.monotonic", side_effect=[0, 0, 61]), \
+                patch("row_navigation.time.sleep"), self.assertRaises(PickerTimeout) as raised:
+            wait_for(lambda: observation, lambda _: False, PickerStep.WINDOWS_DIALOG)
+        navigation = io.StringIO()
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), redirect_stdout(navigation):
+            emit_navigation_failure({"stage": "native import"}, raised.exception)
+        for annotation in [navigation.getvalue(), self.capture("startup", raised.exception)]:
+            self.assertIn("find the owned Windows file dialog (ownedDialogs=1, titleMatches=0)", annotation)
+            for private in ("private", "999999", "846931", "filenameFields=", "okButtons=", "/path"):
+                self.assertNotIn(private, annotation)
 
     def test_view_driver_wait_reports_its_checkpoint_without_private_button_text(self):
         view = object.__new__(WorkspaceView)

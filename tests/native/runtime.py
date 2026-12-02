@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from enum import Enum
 import os
 import json
 import re
@@ -19,6 +20,28 @@ from startup_diagnostics import startup_diagnostics
 
 # The CDP server belongs to this test and listens on loopback.
 open_loopback = build_opener(ProxyHandler({})).open
+
+
+class PickerStep(Enum):
+    WINDOWS_DIALOG = "find the owned Windows file dialog"
+    FILENAME = "find the filename field"
+    REPLACE = "confirm replacement"
+    GTK_DIALOG = "find the owned GTK file dialog"
+    PASTE = "paste the fixture path"
+    RETURN = "receive the selected file"
+
+
+class PickerTimeout(AssertionError):
+    """Only fixed step names and bounded counts may reach the public CI summary."""
+    def __init__(self, step: PickerStep, observed):
+        counts = []
+        if isinstance(observed, dict):
+            for key in ("processDialogs", "ownedDialogs", "titleMatches", "okButtons", "filenameFields"):
+                value = observed.get(key)
+                if type(value) is int and 0 <= value <= 255:
+                    counts.append(f"{key}={value}")
+        self.detail = step.value + (" (" + ", ".join(counts) + ")" if counts else "")
+        super().__init__(f"Timed out waiting to {self.detail}")
 
 
 class NormalWindowClose:

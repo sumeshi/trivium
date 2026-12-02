@@ -7,10 +7,10 @@ from pathlib import Path
 import time
 
 from row_navigation import wait_for
+from runtime import PickerStep
 
 
 OPEN_TITLE = "Trivium native permission open"
-SAVE_TITLE = "Trivium native permission save"
 
 
 @contextmanager
@@ -253,7 +253,7 @@ class _OwnedDialog:
                 while gtk.gtk_events_pending():
                     gtk.gtk_main_iteration_do(False)
                 return supplied
-            wait_for(pasted, bool, "the owned file chooser reads the selected path", 10)
+            wait_for(pasted, bool, PickerStep.PASTE, 10)
             gdk.gdk_display_sync(gdk.gdk_display_get_default())
             self._key(0xFF0D)
         finally:
@@ -288,12 +288,11 @@ class _OwnedDialog:
 
 def _accept_windows_file(application, title: str, path: Path, save: bool, result) -> None:
     from ctypes import byref, create_unicode_buffer, cast, c_void_p, c_ssize_t
-    from ctypes.wintypes import BOOL, DWORD, HWND, INT, LPARAM, LPCWSTR, UINT, WPARAM
+    from ctypes.wintypes import BOOL, DWORD, HWND, INT, LPARAM, UINT, WPARAM
     from runtime import _windows_main_window, _windows_user32
     pid = application.process.pid
     main = _windows_main_window(pid)
     user, callback = _windows_user32()
-    user.FindWindowW.argtypes, user.FindWindowW.restype = [LPCWSTR, LPCWSTR], HWND
     user.GetDlgItem.argtypes, user.GetDlgItem.restype = [HWND, INT], HWND
     user.GetDlgCtrlID.argtypes, user.GetDlgCtrlID.restype = [HWND], INT
     user.GetParent.argtypes, user.GetParent.restype = [HWND], HWND
@@ -306,10 +305,32 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
         return proc.value == pid and user.GetWindow(window, 4) == parent and user.IsWindowVisible(window)
 
     def dialog_ready():
-        window = user.FindWindowW("#32770", title)
-        return window if window and owned(window, main) and user.GetDlgItem(window, 1) else None
+        state = {"processDialogs": 0, "ownedDialogs": 0, "titleMatches": 0, "okButtons": 0}
+        matches = []
+        @callback
+        def visit(window, _):
+            proc, name = DWORD(), create_unicode_buffer(64)
+            user.GetWindowThreadProcessId(window, byref(proc))
+            if proc.value != pid or not user.IsWindowVisible(window):
+                return True
+            user.GetClassNameW(window, name, len(name))
+            if name.value != "#32770":
+                return True
+            state["processDialogs"] += 1
+            if user.GetWindow(window, 4) != main:
+                return True
+            state["ownedDialogs"] += 1
+            user.GetWindowTextW(window, name, len(name))
+            if name.value == title:
+                state["titleMatches"] += 1
+                if user.GetDlgItem(window, 1):
+                    state["okButtons"] += 1
+                    matches.append(window)
+            return True
+        user.EnumWindows(visit, 0)
+        return {**state, "window": matches[0] if len(matches) == 1 else None}
 
-    dialog = wait_for(dialog_ready, bool, "the owned Windows file chooser is ready", 15)
+    dialog = wait_for(dialog_ready, lambda found: found["window"], PickerStep.WINDOWS_DIALOG, 15)["window"]
     def filename_edit():
         edits = []
         @callback
@@ -326,8 +347,8 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
                     ancestor = user.GetParent(ancestor)
             return True
         user.EnumChildWindows(dialog, visit, 0)
-        return edits[0] if len(edits) == 1 else None
-    edit = wait_for(filename_edit, bool, "the owned file chooser's filename field", 15)
+        return {"filenameFields": len(edits), "edit": edits[0] if len(edits) == 1 else None}
+    edit = wait_for(filename_edit, lambda found: found["edit"], PickerStep.FILENAME, 15)["edit"]
     text = create_unicode_buffer(str(path))
     assert user.SendMessageW(edit, 0x000C, 0, cast(text, c_void_p).value), "Set the fixture's full filename"
     entered = create_unicode_buffer(len(text))
@@ -350,7 +371,7 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
             if len(buttons) == 1:
                 return bool(user.PostMessageW(buttons[0], 0x00F5, 0, 0))
             return False
-        wait_for(confirm, bool, "the owned file chooser confirms replacement", 15)
+        wait_for(confirm, bool, PickerStep.REPLACE, 15)
 
 
 _SAVE_TITLES = {"theme": "Export theme", "pattern": "Export pattern", "iocs": "Export IOC rules",
@@ -396,7 +417,7 @@ def _choose(web, path: Path, kind=None, project_id=None) -> str:
             main, pid = _x11_window()
             chooser = _OwnedDialog(main, pid, title)
             try:
-                chooser.window = wait_for(chooser.find, bool, "the owned GTK file chooser appears", 15)
+                chooser.window = wait_for(chooser.find, bool, PickerStep.GTK_DIALOG, 15)
                 chooser.activate()
                 chooser.enter_path(str(path))
                 if save:
@@ -410,10 +431,10 @@ def _choose(web, path: Path, kind=None, project_id=None) -> str:
                             chooser._key(0xFF0D)
                     if path.is_file():
                         wait_for(lambda: result()["done"] or chooser.accept_replacement(), bool,
-                                 "GTK accepts the chosen existing file", 15)
+                                 PickerStep.REPLACE, 15)
             finally:
                 chooser.close()
-    state = wait_for(result, lambda state: state["done"], "the real file chooser returns its selection", 15)
+    state = wait_for(result, lambda state: state["done"], PickerStep.RETURN, 15)
     assert isinstance(state.get("value"), str) and Path(state["value"]).resolve() == path, \
         "The actual file chooser must select only the requested fixture"
     return state["value"]

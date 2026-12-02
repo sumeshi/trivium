@@ -32,7 +32,7 @@ from urllib.error import URLError
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -63,10 +63,14 @@ def emit_navigation_failure(progress: dict[str, Any], error: Exception) -> None:
     for frame, line in traceback.walk_tb(error.__traceback__):
         path = Path(frame.f_code.co_filename).resolve()
         if path.parent == native and re.fullmatch(r"[a-z_][a-z0-9_]{0,63}\.py", path.name):
+            if (isinstance(error, PickerTimeout) and location
+                    and path.name == "row_navigation.py" and frame.f_code.co_name == "wait_for"):
+                continue
             location = f" at {path.name}:{line}"
     rows = progress.get("rows")
     count = f"; rows={rows}" if type(rows) is int and 100 <= rows <= 2_000_000 else ""
-    message = f"Native navigation failed: {stage}{count} ({kind}{location})"
+    detail = f"; {error.detail}" if isinstance(error, PickerTimeout) else ""
+    message = f"Native navigation failed: {stage}{count} ({kind}{location}){detail}"
     message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::error title=Native navigation::{message}", flush=True)
 
@@ -77,7 +81,7 @@ def free_port() -> int:
         return int(listener.getsockname()[1])
 
 
-def wait_for(read: Callable[[], Any], ready: Callable[[Any], bool], label: str, timeout: float = 60) -> Any:
+def wait_for(read: Callable[[], Any], ready: Callable[[Any], bool], label: str | PickerStep, timeout: float = 60) -> Any:
     deadline = time.monotonic() + timeout
     last: Any = None
     while time.monotonic() < deadline:
@@ -85,6 +89,8 @@ def wait_for(read: Callable[[], Any], ready: Callable[[Any], bool], label: str, 
         if ready(last):
             return last
         time.sleep(.05)
+    if isinstance(label, PickerStep):
+        raise PickerTimeout(label, last)
     raise AssertionError(f"Timed out: {label}; last observation: {json.dumps(last, ensure_ascii=False)}")
 
 
