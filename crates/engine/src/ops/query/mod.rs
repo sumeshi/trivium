@@ -37,9 +37,7 @@ use crate::{
     store::ProjectsStore,
 };
 
-use self::page_read::{
-    apply_page_colors, is_unconditional_page, load_page_color_rules,
-};
+use self::page_read::{apply_page_colors, is_unconditional_page, load_page_color_rules};
 use super::util::DEFAULT_PAGE_SIZE;
 
 /// QuerySpec fields (shared contract) plus project selection and paging.

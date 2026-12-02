@@ -105,7 +105,7 @@ export function importThemeFile(path: string, confirmReplace: ConfirmThemeReplac
     const selectionRevision = explicitSelectionRevision, intent = ++writeIntent;
     const definition = await readThemeFile(path);
     const saved = await storeUserTheme(definition, selectionRevision, intent, confirmReplace);
-    return saved ? `user:${definition.id}` : null;
+    return saved ? `user:${definition.id}` as const : null;
   });
 }
 

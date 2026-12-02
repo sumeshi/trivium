@@ -23,6 +23,9 @@ def _window_discovery():
         _fields_ = [("type", c_int), ("display", c_void_p), ("resource", c_ulong), ("serial", c_ulong),
                     ("code", c_ubyte), ("request", c_ubyte), ("minor", c_ubyte)]
 
+    gtk = CDLL("libgtk-3.so.0")
+    gtk.gtk_init_check.argtypes, gtk.gtk_init_check.restype = [c_void_p, c_void_p], c_int
+    assert gtk.gtk_init_check(None, None), "GTK must use the owned Xvfb display"
     x11 = CDLL("libX11.so.6")
     x11.XSetErrorHandler.argtypes, x11.XSetErrorHandler.restype = [c_void_p], c_void_p
     errors = []
@@ -225,7 +228,6 @@ class _OwnedDialog:
         class Target(Structure):
             _fields_ = [("name", c_char_p), ("flags", c_uint), ("info", c_uint)]
         provide = CFUNCTYPE(None, c_void_p, c_void_p, c_uint, c_void_p)
-        gtk.gtk_init_check.argtypes, gtk.gtk_init_check.restype = [c_void_p, c_void_p], c_int
         gdk.gdk_atom_intern_static_string.argtypes, gdk.gdk_atom_intern_static_string.restype = [c_char_p], c_void_p
         gtk.gtk_clipboard_get.argtypes, gtk.gtk_clipboard_get.restype = [c_void_p], c_void_p
         gtk.gtk_clipboard_set_with_data.argtypes = [c_void_p, POINTER(Target), c_uint, provide, c_void_p, c_void_p]
@@ -233,7 +235,6 @@ class _OwnedDialog:
         gtk.gtk_clipboard_clear.argtypes = [c_void_p]
         gdk.gdk_display_get_default.restype = c_void_p
         gdk.gdk_display_sync.argtypes = [c_void_p]
-        assert gtk.gtk_init_check(None, None), "GTK must use the owned Xvfb display"
         clip = gtk.gtk_clipboard_get(gdk.gdk_atom_intern_static_string(b"CLIPBOARD"))
         text = path.encode("utf-8")
         supplied = False

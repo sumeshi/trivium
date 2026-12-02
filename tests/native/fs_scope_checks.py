@@ -37,6 +37,14 @@ def _save_profile(web, profile_id: str, text: str) -> dict:
     """, profile_id, text)
 
 
+def _record_refusal(web, before: int, command: str, error: str, report: dict) -> None:
+    entries = [entry for entry in web.trace(after=before) if entry["name"] == command and entry.get("error") == error]
+    assert len(entries) == 1, "The file boundary must report the expected refusal exactly once"
+    report.setdefault("boundary_expected_errors", []).append({
+        key: entries[0][key] for key in ("name", "request", "error")
+    })
+
+
 def _import(web, path: Path, kind: str, report: dict) -> dict:
     command = "import_wallpaper" if kind == "wallpaper" else "read_import_text"
     request = {"path": str(path)}
@@ -50,13 +58,23 @@ def _import(web, path: Path, kind: str, report: dict) -> dict:
           denied:String(error)==='Choose the import file in the file picker first.'}));
     """, command, request)
     if not result["ok"]:
-        entries = [entry for entry in web.trace(after=before) if entry["name"] == command
-                   and entry.get("error") == "Choose the import file in the file picker first."]
-        assert len(entries) == 1, "The expected import refusal must be observed exactly once"
-        report.setdefault("boundary_expected_errors", []).append({
-            key: entries[0][key] for key in ("name", "request", "error")
-        })
+        _record_refusal(web, before, command, "Choose the import file in the file picker first.", report)
     return result
+
+
+def _export_theme(web, path: Path, contents: str, *, denied=False, report: dict) -> None:
+    command = "export_definition_file"
+    before = web.checkpoint()
+    error = web.async_script("""
+      const done=arguments[arguments.length-1];
+      window.__TAURI_INTERNALS__.invoke(arguments[0],{kind:'theme',destination:arguments[1],contents:arguments[2]})
+        .then(()=>done(null),error=>done(String(error)));
+    """, command, str(path), contents)
+    if denied:
+        assert error == "Choose the output file in the Save dialog first."
+        _record_refusal(web, before, command, error, report)
+    else:
+        assert error is None, "A single native Save choice must permit one export to the approved path"
 
 
 def verify_fs_scope(web, root: Path, report: dict) -> None:
@@ -122,17 +140,15 @@ def verify_fs_scope(web, root: Path, report: dict) -> None:
         picked = Path(approve_test_input(web, external))
         assert _read(web, picked) == {"ok": False, "denied": True}
         assert _write(web, picked, "changed") == {"ok": False, "denied": True}
+        _export_theme(web, picked, profile_text, denied=True, report=report)
         for kind in ("theme", "pattern"):
             assert _import(web, picked, kind, report) == {"ok": True, "text": sentinel}
         assert _write(web, destination, profile_text) == {"ok": False, "denied": True}
         assert not destination.exists()
         approve_test_output(web, destination, "theme")
         assert _write(web, destination, profile_text) == {"ok": False, "denied": True}
-        assert web.async_script("""
-          const done=arguments[arguments.length-1];
-          window.__TAURI_INTERNALS__.invoke('export_definition_file',
-            {kind:'theme',destination:arguments[0],contents:arguments[1]}).then(()=>done(true));
-        """, str(destination), profile_text)
+        _export_theme(web, destination, profile_text, report=report)
+        _export_theme(web, destination, sentinel, denied=True, report=report)
         assert _read(web, destination) == {"ok": False, "denied": True}
         assert destination.read_text(encoding="utf-8") == profile_text
         assert external.read_text(encoding="utf-8") == sentinel
