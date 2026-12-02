@@ -50,22 +50,24 @@ export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Pro
 }
 
 /** A cancellable analysis shares the snapshot order without becoming a save. */
-export function queueAnnotationRead<T>(projectId: string, read: () => Promise<T>): Promise<T> {
-  return queueSnapshot(projectId, read, "Extraction");
+export function queueAnnotationRead<T>(projectId: string, read: () => Promise<T>, cancelled: () => boolean): Promise<T> {
+  return queueSnapshot(projectId, read, "Extraction", cancelled);
 }
 
-function queueSnapshot<T>(projectId: string, read: () => Promise<T>, label: "Export" | "Extraction"): Promise<T> {
-    const queue = queueFor(projectId);
-    const acknowledgedAtRequest = queue.acknowledgedFailures;
-    return enqueue(projectId, queue, async () => {
-      if (queue.failures > acknowledgedAtRequest) {
-        // Every export requested before this warning must stop. A fresh explicit
-        // retry may export the confirmed state after the user has checked it.
-        queue.acknowledgedFailures = queue.failures;
-        throw new Error(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
-      }
-      return read();
-    });
+function queueSnapshot<T>(projectId: string, read: () => Promise<T>, label: "Export" | "Extraction", cancelled?: () => boolean): Promise<T> {
+  const queue = queueFor(projectId);
+  const acknowledgedAtRequest = queue.acknowledgedFailures;
+  return enqueue(projectId, queue, async () => {
+    // A dismissed scan cannot show a warning or acknowledge a failed write.
+    if (cancelled?.()) throw new Error("Cancelled.");
+    if (queue.failures > acknowledgedAtRequest) {
+      // Every snapshot requested before this warning must stop. A fresh explicit
+      // retry may use the confirmed state after the user has checked it.
+      queue.acknowledgedFailures = queue.failures;
+      throw new Error(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
+    }
+    return read();
+  });
 }
 
 /** A successfully deleted case no longer needs its remembered save failures. */

@@ -17,6 +17,10 @@ test("existing saved row colours follow the selected theme without rewriting sto
   assert.equal(displayRowColor("#fbe4e4"), "var(--rule-red)");
   assert.equal(displayRowColor("#4a2b2f"), "var(--rule-red)");
   assert.equal(displayRowColor("#123456"), "#123456");
+  assert.equal(displayRowColor(" #AbC "), "#abc");
+  for (const value of [null, undefined, "not a color", "#123456; width: 0", "var(--custom)"]) {
+    assert.equal(displayRowColor(value), null);
+  }
 });
 
 // Measure the actual CSS tokens instead of a second palette kept only in tests.

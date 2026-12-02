@@ -221,6 +221,13 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.named('Search tag say "hi"', ".row-tags-menu")
         web.applied(search="@tag:say%20%22hi%22")
         assert [row["id"] for row in web.results(1)["rows"]] == [3]
+        web.tap(_badge(web, 2))
+        web.named("Add tag filter (empty tag)", ".row-tags-menu")
+        web.applied(search="@tag:say%20%22hi%22", condition={"tag": "", "negated": False})
+        assert [row["id"] for row in web.results(1)["rows"]] == [3]
+        web.named("Clear all filters")
+        web.applied(search="", condition=None)
+        web.results(100)
         web.write('input[aria-label="Search rows"]', "@tag:*")
         web.applied(search="@tag:*")
         web.results(3)

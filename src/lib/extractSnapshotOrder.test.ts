@@ -85,3 +85,28 @@ test('a failed annotation stops extraction before target resolution and remains 
     await flushAllSaves();
   });
 });
+
+test('canceling a queued extraction leaves an unseen save failure for the next export', async () => {
+  const saving = deferred();
+  const projectId = 'canceled-extraction-save-failure';
+  let exports = 0;
+  await usingBackend(async command => {
+    if (command === 'cancel_request_jobs') return 0;
+    if (command === 'update_flag') { await saving.promise; throw new Error('save failed'); }
+    assert.equal(command, 'export_project');
+    exports++;
+    return { rows: 0, columns: [], warnings: [] };
+  }, async backend => {
+    const writing = assert.rejects(backend.updateFlag({ projectId, rowIndex: 0, flag: 'safe' }), /save failed/);
+    const scanning = assert.rejects(backend.extractValues({ ...request(projectId), requestId: 'cancelled' }), /Cancelled/);
+    await backend.cancelRequest('cancelled');
+    saving.resolve();
+    await Promise.all([writing, scanning]);
+    const exportArgs = { projectId, destination: '/chosen/flags.csv', flagFilter: 'safe' } as const;
+    await assert.rejects(backend.exportProject(exportArgs), /Export stopped because an annotation could not be saved/);
+    assert.equal(exports, 0);
+    await backend.exportProject(exportArgs);
+    assert.equal(exports, 1);
+    await assert.rejects(flushAllSaves(), /save or export failed/);
+  });
+});

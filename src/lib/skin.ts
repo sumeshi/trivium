@@ -30,15 +30,16 @@ const CONDITION_COLORS: ReadonlyArray<ConditionColorEntry> = [
 // 保存済み hex（dark/light のどちらで保存されたか不明）を UI 表示用の
 // CSS 変数参照に変換する。パレット外の hex はそのまま返す。
 // SQLite の colors 設定には hex のまま保存し、var(...) は保存しない。
-export function displayRowColor(color: string): string {
-  const normalized = color.trim().toLowerCase();
+export function displayRowColor(color: string | null | undefined): string | null {
+  const normalized = color?.trim().toLowerCase();
+  if (!normalized || !/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/.test(normalized)) return null;
   const entry = CONDITION_COLORS.find(
     (item) =>
       item.dark.toLowerCase() === normalized ||
       item.light.toLowerCase() === normalized
   );
   if (!entry) {
-    return color;
+    return normalized;
   }
   return `var(--rule-${entry.name})`;
 }

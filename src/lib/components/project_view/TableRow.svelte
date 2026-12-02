@@ -16,7 +16,7 @@
   import { useWorkspace } from '../../workspaceContext';
 
   // Functions are stable. This row never subscribes to scroll or page stores.
-  const { setFlag, editMemo, openCell, handleCellKeydown, toggleRowSelection, columnFormats, search } = useWorkspace();
+  const { setFlag, editMemo, openCell, handleCellKeydown, toggleRowSelection, columnFormats, search, addTagFilter } = useWorkspace();
   export let row: CachedRow | null;
   export let position: number;
   export let projectId: string;
@@ -62,10 +62,16 @@
       else columnTab(detail.tab, -1, position);
     } else if (detail.restoreFocus && owner.trigger.isConnected) owner.trigger.focus({ preventScroll: true });
   };
-  const searchTag = (tag: string) => {
+  const chooseTag = (tag: string) => {
     const owner = tagMenu;
     tagMenu = null;
     if (!owner || !ownsTagMenu(owner) || !row?.tags.includes(tag)) return;
+    if (tag === '') {
+      // Text search requires an operand. A structured rule can match an empty label.
+      addTagFilter(tag);
+      owner.trigger.focus({ preventScroll: true });
+      return;
+    }
     search.set(tagSearch(tag));
     document.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')?.focus();
   };
@@ -94,11 +100,8 @@
   class:alt-row={position % 2 === 1}
   class:loading={!row && !largePage}
   class:bookmarked={row?.bookmarked === true}
-  style={`grid-template-columns: ${gridTemplate};${
-    row?.color
-      ? ` --row-color: ${displayRowColor(row.color)};`
-      : ''
-  }`}
+  style:grid-template-columns={gridTemplate}
+  style:--row-color={displayRowColor(row?.color)}
 >
   {#if largePage}
     <div class="cell select-cell sticky-select" class:sticky={pinControls} aria-hidden="true"></div>
@@ -262,6 +265,6 @@
   {#key `${tagMenu.projectId}:${tagMenu.rowIndex}`}
     <RowTagsMenu projectId={tagMenu.projectId} rowIndex={tagMenu.rowIndex} tags={tagMenu.tags}
       trigger={tagMenu.trigger} menuId={`row-tags-${tagMenu.projectId}-${tagMenu.rowIndex}`}
-      on:close={(event) => closeTags(event.detail)} on:search={(event) => searchTag(event.detail.tag)} />
+      on:close={(event) => closeTags(event.detail)} on:choose={(event) => chooseTag(event.detail.tag)} />
   {/key}
 {/if}

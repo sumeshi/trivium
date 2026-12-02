@@ -397,10 +397,10 @@ class NativeBackend implements Backend {
     const { requestId, ...payload } = structuredClone(args);
     const token = { cancelled: false };
     if (requestId) this.pendingExtractions.set(requestId, token);
-    return queueAnnotationRead(payload.projectId, () => {
-      if (token.cancelled) throw new Error("Cancelled.");
-      return invokeOwned<ProjectSummary>("extract_values", { payload }, { requestId });
-    }).finally(() => { if (requestId) this.pendingExtractions.delete(requestId); });
+    return queueAnnotationRead(payload.projectId,
+      () => invokeOwned<ProjectSummary>("extract_values", { payload }, { requestId }),
+      () => token.cancelled,
+    ).finally(() => { if (requestId) this.pendingExtractions.delete(requestId); });
   }
   listProjects(): Promise<ProjectSummary[]> {
     return invoke("list_projects");
