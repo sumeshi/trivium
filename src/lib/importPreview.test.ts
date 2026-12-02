@@ -106,7 +106,7 @@ globalThis.HTMLElement=class {};
 globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 let chosen='/output/report.jsonl',pickers=0;
-mockIPC((command)=>{assert.equal(command,'plugin:dialog|save');pickers++;return chosen;});
+mockIPC((command)=>{assert.equal(command,'choose_save_destination');pickers++;return chosen;});
 const Report=await compileHeadless('../app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:true,sourceRecords:3,importedRecords:2,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
 const saved=structuredClone(report),calls=[];let failure=false;
@@ -200,7 +200,7 @@ dialog.$destroy();
 test('a report picker returning after the report closes cannot export a different case', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
-let finish;mockIPC(command=>{assert.equal(command,'plugin:dialog|save');return new Promise(resolve=>{finish=resolve;});});
+let finish;mockIPC(command=>{assert.equal(command,'choose_save_destination');return new Promise(resolve=>{finish=resolve;});});
 const Report=await compileHeadless('../app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:0,importedRecords:0,skippedRecords:0,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:0,issues:[],fullDiagnostics:true};
 let writes=0;

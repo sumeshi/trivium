@@ -27,8 +27,9 @@ pub async fn create_project(
     request_id: Option<String>,
 ) -> Result<ProjectSummary, String> {
     let store = state.projects.clone();
-    run_job_with_request(app, JobKind::Import, None, request_id, move |job| {
-        ops::projects::create_project_with_job(&store, payload, &job)
+    run_job_with_request(app.clone(), JobKind::Import, None, request_id, move |job| {
+        let source = super::source_access::data_path(&app, &payload.path)?;
+        ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job)
     })
     .await
 }

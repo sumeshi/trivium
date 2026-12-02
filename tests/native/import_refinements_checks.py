@@ -91,7 +91,7 @@ def _save_picker(web) -> None:
       window.__refinementSave={path:null,restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if(name==='plugin:dialog|save'&&window.__refinementSave.path!==null){
+        if(name==='choose_save_destination'&&window.__refinementSave.path!==null){
           const path=window.__refinementSave.path;window.__refinementSave.path=null;
           return Promise.resolve(new Response(JSON.stringify(path),
             {headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
@@ -169,6 +169,8 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         fields = _open_report(web)
         assert fields["Mode"] == "Recovery", fields
         assert web.script("return document.querySelectorAll('.import-report-dialog tbody tr').length;") == 30
+        from native_file_picker import approve_test_output
+        approve_test_output(web, exported, "importReport", recovered["id"])
         web.script("window.__refinementSave.path=arguments[0];", str(exported))
         web.named("Export JSONL", ".import-report-dialog")
         wait_for(exported.is_file, bool, "real engine exports every import diagnostic")

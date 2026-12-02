@@ -1,0 +1,14 @@
+import { invoke } from "@tauri-apps/api/core";
+
+type CaseExport = "project" | "importReport" | "iocs" | "preset";
+type DefinitionExport = "theme" | "pattern";
+
+export function chooseSaveDestination(kind: CaseExport, suggestedName: string, projectId: string): Promise<string | null>;
+export function chooseSaveDestination(kind: DefinitionExport, suggestedName: string): Promise<string | null>;
+export function chooseSaveDestination(kind: CaseExport | DefinitionExport, suggestedName: string, projectId: string | null = null): Promise<string | null> {
+  return invoke("choose_save_destination", { kind, suggestedName, projectId });
+}
+
+export function exportDefinitionFile(kind: DefinitionExport, destination: string, contents: string): Promise<void> {
+  return invoke("export_definition_file", { kind, destination, contents });
+}

@@ -1,7 +1,7 @@
 <script lang="ts">
+  import { chooseSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { isTabKey } from '../../keyboard';
-  import { save } from '@tauri-apps/plugin-dialog';
   import { acceptSave } from '../../saveDrain';
   import { errorMessage } from '../../errors';
   import { createOwnedRequests } from '../../workspaceRequests';
@@ -108,10 +108,7 @@
     exporting = true; error = ''; notice = '';
     try {
       await acceptSave(async () => {
-        const destination = await save({
-          defaultPath: `trivium-import-report-${stem}.jsonl`,
-          filters: [{ name: 'Trivium import report', extensions: ['jsonl'] }],
-        });
+        const destination = await chooseSaveDestination('importReport', `trivium-import-report-${stem}.jsonl`, owner);
         if (!destination || !isCurrent()) return;
         // Native Save confirms replacing an existing destination.
         await service.exportImportReport({ projectId: owner, destination, allowOverwrite: true });

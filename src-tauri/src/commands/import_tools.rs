@@ -12,8 +12,9 @@ pub async fn preview_import(
     payload: import_preview::PreviewImportPayload,
     request_id: Option<String>,
 ) -> Result<import_preview::ImportPreview, String> {
-    run_job_with_request(app, JobKind::Load, None, request_id, move |job| {
-        import_preview::preview_import_with_job(payload, &job)
+    run_job_with_request(app.clone(), JobKind::Load, None, request_id, move |job| {
+        let source = super::source_access::data_path(&app, &payload.path)?;
+        import_preview::preview_import_from_path_with_job(&payload, &source, &job)
     })
     .await
 }
@@ -44,7 +45,12 @@ pub async fn export_import_report(
     payload: import_report::ExportImportReportPayload,
     request_id: Option<String>,
 ) -> Result<import_report::ExportImportReportResult, String> {
-    let store = state.projects.clone();
+    let selection = state.save_destinations.take(
+        super::save_destination::SaveKind::ImportReport,
+        Some(payload.project_id),
+        &payload.destination,
+    )?;
+    let store = state.projects.clone().with_selected_output(selection);
     let project_id = payload.project_id;
     run_job_with_request(
         app,

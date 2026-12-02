@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { chooseSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { open, save } from '@tauri-apps/plugin-dialog';
+  import { open } from '@tauri-apps/plugin-dialog';
   import { iocEntryError } from '../../iocRules';
   import { SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { errorMessage } from '../../errors';
@@ -66,13 +67,14 @@
   const pick = async (operation: 'import' | 'export') => {
     if (busy) return;
     const owner = get(currentProjectId);
+    if (!owner) return;
     const stem = ($projectDetail?.project.meta.source_file_name ?? $projectDetail?.project.meta.name ?? 'rules').replace(/\.[^.]+$/, '');
     picking = true; pickerError = '';
     try {
       await acceptSave(async () => {
         const filters = [{ name: 'IOC rules', extensions: ['csv'] }];
         const path = operation === 'import' ? await open({ multiple: false, filters })
-          : await save({ filters, defaultPath: `trivium-iocs-${stem}.csv` });
+          : await chooseSaveDestination('iocs', `trivium-iocs-${stem}.csv`, owner);
         if (!path || !alive || get(currentProjectId) !== owner) return;
         const selected = Array.isArray(path) ? path[0] : path;
         if (operation === 'import') await iocEditor.importFile(selected);

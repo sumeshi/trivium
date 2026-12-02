@@ -1,8 +1,8 @@
 <script lang="ts">
+  import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { open, save } from '@tauri-apps/plugin-dialog';
-  import { writeTextFile } from '@tauri-apps/plugin-fs';
+  import { open } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspaceContext';
   import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patternCatalog';
   import { formatFileName, parseFormatDefinition } from '../../formats';
@@ -87,10 +87,9 @@
     busy = true; error = '';
     try {
       await acceptSave(async () => {
-        const destination = await save({ defaultPath: formatFileName(snapshot),
-          filters: [{ name: 'Trivium pattern', extensions: ['json'] }] });
+        const destination = await chooseSaveDestination('pattern', formatFileName(snapshot));
         if (!destination || destroyed) return;
-        await writeTextFile(destination, JSON.stringify(snapshot, null, 2) + '\n');
+        await exportDefinitionFile('pattern', destination, JSON.stringify(snapshot, null, 2) + '\n');
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not export pattern.'); }
     finally { if (!destroyed) busy = false; }

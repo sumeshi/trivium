@@ -68,26 +68,35 @@ fn read_text(path: &Path, kind: ImportTextKind) -> Result<String, String> {
     Ok(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
 }
 
+pub(super) fn authorized_path(
+    path: &Path,
+    allowed: impl FnOnce(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    let denied = || "Choose the import file in the file picker first.".to_owned();
+    let path = path.canonicalize().map_err(|_| denied())?;
+    if allowed(&path) {
+        Ok(path)
+    } else {
+        Err(denied())
+    }
+}
+
 fn authorize_import(
     path: &Path,
     kind: ImportTextKind,
     app_data: &Path,
     selected: impl FnOnce(&Path) -> bool,
 ) -> Result<PathBuf, String> {
-    let denied = || "Choose the import file in the file picker first.".to_owned();
-    let path = path.canonicalize().map_err(|_| denied())?;
-    let managed_theme = kind == ImportTextKind::Theme
-        && path
-            .extension()
-            .is_some_and(|extension| extension == "json")
-        && app_data
-            .canonicalize()
-            .is_ok_and(|directory| path.parent() == Some(directory.join("themes").as_path()));
-    if managed_theme || selected(&path) {
-        Ok(path)
-    } else {
-        Err(denied())
-    }
+    authorized_path(path, |path| {
+        selected(path)
+            || (kind == ImportTextKind::Theme
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+                && app_data.canonicalize().is_ok_and(|directory| {
+                    path.parent() == Some(directory.join("themes").as_path())
+                }))
+    })
 }
 
 #[tauri::command]

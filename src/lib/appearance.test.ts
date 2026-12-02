@@ -79,23 +79,23 @@ async function environment(run: (f: { files: Map<string, string>; cache: Map<str
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (key: string) => cache.get(key) ?? null,
     setItem: (key: string, value: string) => { cache.set(key, value); } } });
   Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: {
-    invoke: async (command: string, args: unknown, options?: { headers?: { path?: string } }) => {
+    invoke: async (command: string, args: unknown) => {
       calls.push(command);
       if (command === "plugin:path|resolve_directory") return "/managed";
       if (command === "plugin:path|join") return (args as { paths: string[] }).paths.join("/");
       if (command === "plugin:fs|mkdir") return;
       if (command === "plugin:fs|read_dir") return [...files.keys()].filter(path => path.startsWith("/managed/themes/"))
         .map(path => ({ name: path.split("/").at(-1), isFile: true }));
-      if (command === "plugin:fs|read_text_file" || command === "read_import_text") {
-        const path = (args as { path: string }).path;
+      if (command === "read_preference" || command === "read_import_text") {
+        const path = command === "read_preference" ? `/managed/${(args as { key: string }).key}` : (args as { path: string }).path;
         const bytes = await handleRead(path, [...new TextEncoder().encode(files.get(path) ?? "")]);
-        return command === "read_import_text" ? new TextDecoder().decode(Uint8Array.from(bytes)) : bytes;
+        return new TextDecoder().decode(Uint8Array.from(bytes));
       }
-      if (command === "plugin:fs|write_text_file" || command === "save_theme_profile") {
-        const profile = args as { id: string; text: string };
+      if (command === "write_preference" || command === "save_theme_profile") {
+        const profile = args as { id: string; key: string; text: string };
         const path = command === "save_theme_profile" ? `/managed/themes/${profile.id}.json`
-          : decodeURIComponent(options?.headers?.path ?? "");
-        const text = command === "save_theme_profile" ? profile.text : new TextDecoder().decode(args as Uint8Array);
+          : `/managed/${profile.key}`;
+        const text = profile.text;
         writes.push({ path, text }); await hold;
         if (fail) throw new Error("Appearance disk failure");
         files.set(path, text); return;
@@ -306,6 +306,29 @@ test("a full theme catalog rejects a new ID without changing the palette but per
     assert.equal(await importThemeFile("/source/replacement.json", () => true), "user:catalog-slot-0");
     assert.equal(getUserTheme("user:catalog-slot-0")?.colors.accent, "#665544");
     assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, 128);
+  });
+});
+
+test("an on-disk duplicate waits for the native replacement decision before writing", async () => {
+  await environment(async f => {
+    const existing = custom("pending-confirmation");
+    const path = "/managed/themes/pending-confirmation.json";
+    f.files.set(path, JSON.stringify(existing));
+    f.files.set("/source/replacement.json", JSON.stringify({ ...existing, name: "Updated" }));
+    const gate = deferred();
+    let asked = false;
+    const importing = importThemeFile("/source/replacement.json", async () => {
+      asked = true;
+      await gate.promise;
+      return false;
+    });
+    await turn();
+    assert.equal(asked, true);
+    assert.equal(f.writes.length, 0);
+    gate.resolve();
+    assert.equal(await importing, null);
+    assert.equal(f.files.get(path), JSON.stringify(existing));
+    assert.equal(f.writes.length, 0);
   });
 });
 

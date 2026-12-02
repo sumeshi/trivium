@@ -1,0 +1,222 @@
+//! An Open/drop grant permits reading. Only a native Save selection authorizes
+//! publishing one output, for the selected operation and project.
+use std::{collections::VecDeque, path::Path};
+
+use parking_lot::Mutex;
+use serde::Deserialize;
+use tauri::{State, Window};
+use tauri_plugin_dialog::DialogExt;
+use trivium_engine::export::SelectedOutput;
+use uuid::Uuid;
+
+use crate::state::AppState;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveKind {
+    Project,
+    ImportReport,
+    Iocs,
+    Preset,
+    Theme,
+    Pattern,
+}
+
+impl SaveKind {
+    fn dialog(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Project => ("Export CSV", "CSV with flags", "csv"),
+            Self::ImportReport => ("Export import report", "Trivium import report", "jsonl"),
+            Self::Iocs => ("Export IOC rules", "IOC rules", "csv"),
+            Self::Preset => ("Save preset", "Trivium preset", "json"),
+            Self::Theme => ("Export theme", "Trivium theme JSON", "json"),
+            Self::Pattern => ("Export pattern", "Trivium pattern", "json"),
+        }
+    }
+    fn is_definition(self) -> bool {
+        matches!(self, Self::Theme | Self::Pattern)
+    }
+}
+
+struct Approval {
+    kind: SaveKind,
+    project: Option<Uuid>,
+    path: String,
+    selection: SelectedOutput,
+}
+
+#[derive(Default)]
+pub(crate) struct SaveDestinations {
+    picker: tauri::async_runtime::Mutex<()>,
+    approvals: Mutex<VecDeque<Approval>>,
+}
+
+impl SaveDestinations {
+    fn remember(&self, approval: Approval) {
+        let mut approvals = self.approvals.lock();
+        // Abandoned dialogs (for example, a case closed while picking) do not
+        // accumulate. A new choice for that same path supersedes its old grant.
+        approvals.retain(|old| {
+            !(old.kind == approval.kind
+                && old.project == approval.project
+                && old.path == approval.path)
+        });
+        if approvals.len() >= 64 {
+            approvals.pop_front();
+        }
+        approvals.push_back(approval);
+    }
+
+    pub(super) fn take(
+        &self,
+        kind: SaveKind,
+        project: Option<Uuid>,
+        path: &str,
+    ) -> Result<SelectedOutput, String> {
+        let mut approvals = self.approvals.lock();
+        let chosen = approvals
+            .iter()
+            .position(|grant| grant.kind == kind && grant.project == project && grant.path == path);
+        chosen
+            .and_then(|index| approvals.remove(index))
+            .map(|grant| grant.selection)
+            .ok_or_else(|| "Choose the output file in the Save dialog first.".to_owned())
+    }
+}
+
+fn default_name(name: &str, extension: &str) -> String {
+    if name.is_empty()
+        || name.len() > 255
+        || matches!(name, "." | "..")
+        || name.chars().any(|c| c.is_control() || "/\\:".contains(c))
+    {
+        format!("trivium-export.{extension}")
+    } else {
+        name.to_owned()
+    }
+}
+
+#[tauri::command]
+pub async fn choose_save_destination(
+    window: Window,
+    state: State<'_, AppState>,
+    kind: SaveKind,
+    suggested_name: String,
+    project_id: Option<Uuid>,
+) -> Result<Option<String>, String> {
+    if kind.is_definition() != project_id.is_none() {
+        return Err("Invalid project for this export.".into());
+    }
+    let _picker = state
+        .save_destinations
+        .picker
+        .try_lock()
+        .map_err(|_| "Another Save dialog is open.".to_owned())?;
+    let (title, filter, extension) = kind.dialog();
+    let (send, mut receive) = tauri::async_runtime::channel(1);
+    window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title(title)
+        .set_file_name(default_name(&suggested_name, extension))
+        .add_filter(filter, &[extension])
+        .save_file(move |path| {
+            let _ = send.try_send(path);
+        });
+    let Some(selected) = receive
+        .recv()
+        .await
+        .ok_or("The Save dialog closed unexpectedly.")?
+    else {
+        return Ok(None);
+    };
+    let path = selected
+        .simplified()
+        .into_path()
+        .map_err(|_| "Choose a local output file.")?;
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err("Choose an absolute output file path.".into());
+    }
+    let selection = SelectedOutput::capture(&path)
+        .map_err(|error| format!("Could not inspect the selected output file: {error}"))?;
+    let path = path
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "Choose a UTF-8 output path.")?;
+    state.save_destinations.remember(Approval {
+        kind,
+        project: project_id,
+        path: path.clone(),
+        selection,
+    });
+    Ok(Some(path))
+}
+
+#[tauri::command]
+pub async fn export_definition_file(
+    state: State<'_, AppState>,
+    kind: SaveKind,
+    destination: String,
+    contents: String,
+) -> Result<(), String> {
+    let limit = match kind {
+        SaveKind::Theme => 65_536,
+        SaveKind::Pattern => 1_048_576,
+        _ => return Err("Choose a theme or pattern to export.".into()),
+    };
+    let selection = state.save_destinations.take(kind, None, &destination)?;
+    if contents.len() > limit {
+        return Err("The definition exceeds the import size limit.".into());
+    }
+    let store = state.projects.clone().with_selected_output(selection);
+    super::storage_worker::run_storage(Uuid::nil(), move || {
+        trivium_engine::export::write_export_file(
+            &store,
+            Path::new(&destination),
+            true,
+            contents.as_bytes(),
+        )
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_authorization_is_exact_scoped_and_consumed_once() {
+        let grants = SaveDestinations::default();
+        let case = Some(Uuid::new_v4());
+        let file = std::env::temp_dir().join(format!("trivium-output-{}.csv", Uuid::new_v4()));
+        let path = file.to_str().unwrap();
+        grants.remember(Approval {
+            kind: SaveKind::Project,
+            project: case,
+            path: path.into(),
+            selection: SelectedOutput::capture(&file).unwrap(),
+        });
+        assert!(grants.take(SaveKind::Project, case, "other.csv").is_err());
+        assert!(grants
+            .take(SaveKind::Project, Some(Uuid::new_v4()), path)
+            .is_err());
+        assert!(grants.take(SaveKind::Iocs, case, path).is_err());
+        assert!(grants.take(SaveKind::Project, case, path).is_ok());
+        assert!(grants.take(SaveKind::Project, case, path).is_err());
+    }
+
+    #[test]
+    fn save_dialog_suggests_only_a_filename() {
+        for name in [
+            "../file.csv",
+            "c:\\files\\file.csv",
+            "/tmp/file.csv",
+            "bad\nname",
+            "..",
+        ] {
+            assert_eq!(default_name(name, "csv"), "trivium-export.csv");
+        }
+        assert_eq!(default_name("データ.csv", "csv"), "データ.csv");
+    }
+}

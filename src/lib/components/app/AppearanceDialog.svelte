@@ -1,7 +1,7 @@
 <script lang="ts">
+  import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { open, save } from '@tauri-apps/plugin-dialog';
-  import { writeTextFile } from '@tauri-apps/plugin-fs';
+  import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning } from '../../theme';
   import { exportTheme, parseTheme, themeBase } from '../../themeModel';
   import type { ThemeColor, UserTheme } from '../../themeModel';
@@ -78,14 +78,14 @@
   const importTheme = () => run(() => acceptSave(async () => {
     const selected = await open({ multiple: false, filters: [{ name: 'Trivium theme JSON', extensions: ['json', 'JSON'] }] });
     if (typeof selected !== 'string') return;
-    const imported = await importThemeFile(selected, name => window.confirm(`Replace the existing theme “${name}”?`));
+    const imported = await importThemeFile(selected, name => confirm(`Replace the existing theme “${name}”?`));
     if (imported) message = 'Theme imported.';
   }));
   const exportCurrent = () => run(() => acceptSave(async () => {
     const definition = exportTheme($theme, `${themeBase($theme)}-copy-${crypto.randomUUID().slice(0, 8)}`);
-    const selected = await save({ defaultPath: `trivium-theme-${definition.id}.json`, filters: [{ name: 'Trivium theme JSON', extensions: ['json'] }] });
+    const selected = await chooseSaveDestination('theme', `trivium-theme-${definition.id}.json`);
     if (!selected) return;
-    await writeTextFile(selected, JSON.stringify(definition, null, 2));
+    await exportDefinitionFile('theme', selected, JSON.stringify(definition, null, 2));
     message = 'Theme JSON exported.';
   }));
   const chooseWallpaper = () => run(() => acceptSave(async () => {

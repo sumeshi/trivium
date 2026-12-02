@@ -169,13 +169,15 @@ def _close_generated(web, case):
              "closing the temporary CSV removes its managed source copy")
 
 
-def _export(web, destination):
+def _export(web, destination, project_id):
+    from native_file_picker import approve_test_output
+    approve_test_output(web, destination, "project", project_id)
     web.script("""
       const previous=window.fetch;
       window.__extractPicker={path:arguments[0],count:0,restore:()=>{window.fetch=previous;}};
       window.fetch=(input,options,...rest)=>{
     """ + IPC_COMMAND_JS + """
-        if(name==='plugin:dialog|save'&&window.__extractPicker.path!==null){
+        if(name==='choose_save_destination'&&window.__extractPicker.path!==null){
           const path=window.__extractPicker.path;window.__extractPicker.path=null;window.__extractPicker.count++;
           return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
         }
@@ -347,7 +349,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.write('[aria-label="Search rows"]', "Value:8.8.8.8"); _key(web, "\ue007")
         web.applied(search="Value:8.8.8.8"); web.results(1)
         destination = root / "trivium-extract-ipv4-native.csv"
-        exported = _export(web, destination)
+        exported = _export(web, destination, second["id"])
         expected = {value: {"Value": value, "Count": str(counts["count"]), "Rows": str(counts["rows"])}
                     for value, counts in second["values"].items()}
         assert {row["Value"]: row for row in exported} == expected, exported

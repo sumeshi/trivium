@@ -5,7 +5,8 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "dialog:default",
+    "dialog:allow-open",
+    "dialog:allow-message",
     "fs:deny-default",
     {
       "identifier": "fs:allow-mkdir",
@@ -17,22 +18,6 @@
     {
       "identifier": "fs:allow-read-dir",
       "allow": [{ "path": "$APPLOCALDATA/themes" }]
-    },
-    {
-      "identifier": "fs:allow-read-text-file",
-      "allow": [
-        { "path": "$APPLOCALDATA/theme.json" },
-        { "path": "$APPLOCALDATA/appearance.json" },
-        { "path": "$APPLOCALDATA/table-text-size.json" }
-      ]
-    },
-    {
-      "identifier": "fs:allow-write-text-file",
-      "allow": [
-        { "path": "$APPLOCALDATA/theme.json" },
-        { "path": "$APPLOCALDATA/appearance.json" },
-        { "path": "$APPLOCALDATA/table-text-size.json" }
-      ]
     }
   ]
 }

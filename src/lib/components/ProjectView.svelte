@@ -1,7 +1,7 @@
 <script lang="ts">
+  import { chooseSaveDestination } from '../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { save } from '@tauri-apps/plugin-dialog';
   import DataTable from './project_view/DataTable.svelte';
   import MemoEditorDialog from './project_view/MemoEditorDialog.svelte';
   import ExpandedCellDialog from './project_view/ExpandedCellDialog.svelte';
@@ -720,10 +720,7 @@
     try {
       await acceptSave(async () => {
         const suggested = exportFileName(projectDetail.project.meta.name);
-        const selected = await save({
-          filters: [{ name: 'CSV with flags', extensions: ['csv'] }],
-          defaultPath: suggested
-        });
+        const selected = await chooseSaveDestination('project', suggested, projectId);
         if (!selected || !isCurrent()) {
           return;
         }

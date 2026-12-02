@@ -25,9 +25,13 @@ fn main() {
         native_test::prepare(context).expect("invalid Windows native automation configuration");
     tauri::Builder::new()
         .manage(CloseState::default())
+        .manage(DroppedSources::default())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                window.state::<DroppedSources>().grant(paths);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !window.state::<CloseState>().approved() {
                     api.prevent_close();
@@ -55,10 +59,14 @@ fn main() {
             load_wallpaper,
             clear_wallpaper,
             read_import_text,
+            read_preference,
+            write_preference,
             save_theme_profile,
             create_project,
             preview_import,
             preview_skipped_records,
+            choose_save_destination,
+            export_definition_file,
             export_import_report,
             delete_project,
             load_project,
@@ -83,12 +91,10 @@ fn main() {
             list_project_tags,
             duplicate_rows,
             search_projects,
-            diff_projects,
             histogram,
             group_tree,
             time_analysis,
             surrounding_rows,
-            build_report,
             bulk_preview,
             bulk_update,
             bulk_undo,

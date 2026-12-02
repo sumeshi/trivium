@@ -73,8 +73,8 @@ IPC_COMMANDS = frozenset({
     "list_projects", "create_project", "delete_project", "load_project", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "cancel_job", "cancel_request_jobs", "active_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "set_hidden_columns", "export_project",
-    "column_stats", "duplicate_rows", "search_projects", "diff_projects", "histogram", "group_tree",
-    "time_analysis", "surrounding_rows", "build_report", "bulk_preview", "bulk_update", "bulk_undo",
+    "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree",
+    "time_analysis", "surrounding_rows", "bulk_preview", "bulk_update", "bulk_undo",
     "save_color_rules", "color_rules", "save_preset", "load_preset", "validate_condition_values",
     "load_view_state", "save_view_state", "finish_app_close", "cancel_app_close", "app_close_requested",
 })
@@ -257,6 +257,7 @@ class WorkspaceView(WebView):
               return response;
             },error=>{entry.fetch_failed=performance.now();failed(entry,error);throw error;});
           };
+          window.__nativePickerFetch=wrapped;
           window.fetch=wrapped;return window.fetch===wrapped;
         """), "Real native IPC instrumentation must be active"
 
@@ -406,6 +407,7 @@ class NativeApp:
         wait_for(ready, bool, "native WebDriver ready", 20)
         self.web.set_port(self.port)
         self.application = ApplicationSession(self.args.binary.resolve(), self.environment, self.evidence)
+        self.web.application = self.application
         try:
             session = self.web.request("POST", "/session", {"capabilities": {"alwaysMatch": self.application.capabilities}})
         except BaseException:

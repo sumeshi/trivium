@@ -7,11 +7,13 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
+from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 
 
 def _pick(web, source: Path) -> None:
+    approve_test_input(web, source)
     web.script("window.__annotationRestorePicker.path=arguments[0];", str(source))
     web.click(web.node(".workspace-drawer .choose-file"))
     wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"),
@@ -47,6 +49,7 @@ def _source_display(web, columns: list[dict], first_record: list[str], total: in
 
 
 def _export_gui(web, destination: Path, scope: str = "filtered") -> None:
+    approve_test_output(web, destination, "project", web.query()["projectId"])
     web.named("Export rows")
     assert web.script("return document.querySelector('.export-annotations input').checked;")
     web.tap(web.node(f'.export-section input[type="radio"][value="{scope}"]'))
@@ -89,7 +92,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
       window.__annotationRestorePicker={path:null,restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if((name==='plugin:dialog|open'||name==='plugin:dialog|save')&&window.__annotationRestorePicker.path!==null){
+        if((name==='plugin:dialog|open'||name==='choose_save_destination')&&window.__annotationRestorePicker.path!==null){
           const path=window.__annotationRestorePicker.path;window.__annotationRestorePicker.path=null;
           return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
         }

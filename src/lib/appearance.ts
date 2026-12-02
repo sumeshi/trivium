@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { appLocalDataDir, join } from "@tauri-apps/api/path";
-import { mkdir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { readPreference, writePreference } from "./preferences.ts";
 import { get, writable } from "svelte/store";
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings } from "./appearanceModel.ts";
@@ -19,7 +18,7 @@ export async function initWallpaper() {
   let settings: WallpaperSettings | null = null;
   try { settings = parseWallpaperSettings(localStorage.getItem(KEY)); } catch {}
   if (!settings) {
-    try { settings = parseWallpaperSettings(await readTextFile(await join(await appLocalDataDir(), "appearance.json"))); } catch {}
+    try { settings = parseWallpaperSettings(await readPreference("appearance.json")); } catch {}
   }
   const operation = pendingImage.then(async () => {
     try {
@@ -36,9 +35,8 @@ export async function initWallpaper() {
   pendingImage = operation.catch(() => {});
   await operation;
 }
-async function writeSettings(settings: WallpaperSettings) {
-    const base = await appLocalDataDir(); await mkdir(base, { recursive: true });
-    await writeTextFile(await join(base, "appearance.json"), JSON.stringify(settings, null, 2));
+function writeSettings(settings: WallpaperSettings) {
+  return writePreference("appearance.json", JSON.stringify(settings, null, 2));
 }
 function persist(settings: WallpaperSettings, coalesce = false) {
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {}

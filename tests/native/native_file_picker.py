@@ -1,7 +1,7 @@
-"""Choose an owned GTK file dialog with real X11 keys, never a scope grant."""
+"""Select fixture files through the application's own native file dialog."""
 from __future__ import annotations
 
-import json
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import time
@@ -11,6 +11,33 @@ from row_navigation import wait_for
 
 OPEN_TITLE = "Trivium native permission open"
 SAVE_TITLE = "Trivium native permission save"
+
+
+@contextmanager
+def _window_discovery():
+    # The X server can retire a GTK child between XQueryTree and XGetProperty.
+    # Keep inspecting only live, verified windows. Preserve all other errors.
+    from ctypes import CDLL, CFUNCTYPE, POINTER, Structure, c_int, c_ubyte, c_ulong, c_void_p
+
+    class XError(Structure):
+        _fields_ = [("type", c_int), ("display", c_void_p), ("resource", c_ulong), ("serial", c_ulong),
+                    ("code", c_ubyte), ("request", c_ubyte), ("minor", c_ubyte)]
+
+    x11 = CDLL("libX11.so.6")
+    x11.XSetErrorHandler.argtypes, x11.XSetErrorHandler.restype = [c_void_p], c_void_p
+    errors = []
+    @CFUNCTYPE(c_int, c_void_p, POINTER(XError))
+    def record(_, event):
+        if event.contents.code != 3:  # BadWindow means discovery must try another live XID.
+            errors.append((event.contents.code, event.contents.request))
+        return 0
+
+    previous = x11.XSetErrorHandler(record)
+    try:
+        yield
+    finally:
+        x11.XSetErrorHandler(previous)
+    assert not errors, f"Unexpected X11 file chooser error: {errors}"
 
 
 class _OwnedDialog:
@@ -190,67 +217,217 @@ class _OwnedDialog:
             self.x11.XSync(self.display, 0)
 
     def enter_path(self, path: str) -> None:
-        self._control("l")
-        self._control("a")
-        for character in path:
-            self._key(ord(character))
-        self._key(0xFF0D)
+        # Let the chooser receive Unicode filenames through the isolated Xvfb
+        # clipboard. Wait for the GTK selection request before submitting.
+        from ctypes import (CDLL, CFUNCTYPE, POINTER, Structure, c_char_p,
+                            c_int, c_uint, c_void_p)
+        gtk, gdk = CDLL("libgtk-3.so.0"), CDLL("libgdk-3.so.0")
+        class Target(Structure):
+            _fields_ = [("name", c_char_p), ("flags", c_uint), ("info", c_uint)]
+        provide = CFUNCTYPE(None, c_void_p, c_void_p, c_uint, c_void_p)
+        gtk.gtk_init_check.argtypes, gtk.gtk_init_check.restype = [c_void_p, c_void_p], c_int
+        gdk.gdk_atom_intern_static_string.argtypes, gdk.gdk_atom_intern_static_string.restype = [c_char_p], c_void_p
+        gtk.gtk_clipboard_get.argtypes, gtk.gtk_clipboard_get.restype = [c_void_p], c_void_p
+        gtk.gtk_clipboard_set_with_data.argtypes = [c_void_p, POINTER(Target), c_uint, provide, c_void_p, c_void_p]
+        gtk.gtk_selection_data_set_text.argtypes = [c_void_p, c_char_p, c_int]
+        gtk.gtk_clipboard_clear.argtypes = [c_void_p]
+        gdk.gdk_display_get_default.restype = c_void_p
+        gdk.gdk_display_sync.argtypes = [c_void_p]
+        assert gtk.gtk_init_check(None, None), "GTK must use the owned Xvfb display"
+        clip = gtk.gtk_clipboard_get(gdk.gdk_atom_intern_static_string(b"CLIPBOARD"))
+        text = path.encode("utf-8")
+        supplied = False
+        @provide
+        def transfer(_, data, info, unused):
+            nonlocal supplied
+            supplied = bool(gtk.gtk_selection_data_set_text(data, text, len(text)))
 
-
-def choose_native_file(web, path: Path, *, save: bool = False) -> str:
-    """Open/save one ASCII fixture through the real GTK chooser and its grants."""
-    if os.name == "nt":
-        raise NotImplementedError("The actual chooser probe uses Linux GTK/X11")
-    from runtime import _x11_window
-
-    path = path.resolve()
-    text = str(path)
-    assert text.isascii() and all(32 <= ord(character) < 127 for character in text), \
-        "Native chooser fixtures require printable ASCII paths"
-    assert path.parent.is_dir() and (not path.exists() if save else path.is_file()), \
-        "Choose an existing input or a fresh save destination"
-    title = SAVE_TITLE if save else OPEN_TITLE
-    main, pid = _x11_window()
-    chooser = _OwnedDialog(main, pid, title)
-    try:
-        web.script("""
-          const state=window.__nativePermissionPicker={done:false};
-          const options={title:arguments[1],defaultPath:arguments[2]};
-          if(arguments[0]==='plugin:dialog|open')Object.assign(options,{multiple:false,directory:false});
-          window.__TAURI_INTERNALS__.invoke(arguments[0],{options})
-            .then(value=>Object.assign(state,{done:true,value}),()=>Object.assign(state,{done:true,error:true}));
-        """, "plugin:dialog|save" if save else "plugin:dialog|open", title, str(path.parent))
-        def discover():
-            state = web.script("return window.__nativePermissionPicker;")
-            assert not state.get("error"), "The native file chooser request was rejected"
-            return chooser.find()
-
+        targets = (Target * 2)(Target(b"UTF8_STRING", 0, 0), Target(b"text/plain;charset=utf-8", 0, 0))
+        assert gtk.gtk_clipboard_set_with_data(clip, targets, len(targets), transfer, None, None)
         try:
-            chooser.window = wait_for(discover, bool, "the owned native file chooser appears", 15)
-        except AssertionError:
-            safe = {"save": save, **chooser.discovery}
-            print("NATIVE CHOOSER OWNERSHIP: " + json.dumps(safe, sort_keys=True), flush=True)
-            raise
-        chooser.activate()
-        chooser.enter_path(text)
+            self._control("l")
+            self._control("a")
+            self._control("v")
+            def pasted():
+                while gtk.gtk_events_pending():
+                    gtk.gtk_main_iteration_do(False)
+                return supplied
+            wait_for(pasted, bool, "the owned file chooser reads the selected path", 10)
+            gdk.gdk_display_sync(gdk.gdk_display_get_default())
+            self._key(0xFF0D)
+        finally:
+            gtk.gtk_clipboard_clear(clip)
 
-        def result():
-            return web.script("return window.__nativePermissionPicker;")
+    def accept_replacement(self) -> bool:
+        from ctypes import byref, c_ulong
+        from runtime import _x11_children
+        for child in _x11_children(self.x11, self.display):
+            parent = c_ulong()
+            if (not self.x11.XGetTransientForHint(self.display, child, byref(parent))
+                    or parent.value != self.window or self._pid(child) != self.pid):
+                continue
+            attrs = self.Attributes()
+            if not self.x11.XGetWindowAttributes(self.display, child, byref(attrs)) or attrs.map_state != 2:
+                continue
+            self.x11.XSetInputFocus(self.display, child, 2, 0)
+            self.x11.XSync(self.display, 0)
+            assert self._inside(self._focus(), child), "Only the chooser's own replacement prompt may receive keys"
+            alt = self.x11.XKeysymToKeycode(self.display, 0xFFE9)
+            replace = self.x11.XKeysymToKeycode(self.display, ord("r"))
+            try:
+                self._emit(alt, True)
+                self._emit(replace, True)
+                self._emit(replace, False)
+            finally:
+                self._emit(alt, False)
+                self.x11.XSync(self.display, 0)
+            return True
+        return False
 
-        # GTK Save can first resolve the location entry, then await its Save
-        # action. Send at most one more Return, only to that same owned modal.
-        deadline = time.monotonic() + 2
-        state = result()
-        while not state.get("done") and time.monotonic() < deadline:
-            time.sleep(.05)
-            state = result()
-        if not state.get("done") and save and chooser.find() == chooser.window:
-            chooser.check_focus()
-            chooser._key(0xFF0D)
-        state = wait_for(result, lambda state: state.get("done"), "the real file chooser returns its selection", 15)
-        assert not state.get("error"), "The native file chooser returned an error"
-        assert isinstance(state.get("value"), str) and Path(state["value"]).resolve() == path, \
-            "The actual file chooser must select only the requested fixture"
-        return state["value"]
-    finally:
-        chooser.close()
+
+def _accept_windows_file(application, title: str, path: Path, save: bool, result) -> None:
+    from ctypes import byref, create_unicode_buffer, cast, c_void_p, c_ssize_t
+    from ctypes.wintypes import BOOL, DWORD, HWND, INT, LPARAM, LPCWSTR, UINT, WPARAM
+    from runtime import _windows_main_window, _windows_user32
+    pid = application.process.pid
+    main = _windows_main_window(pid)
+    user, callback = _windows_user32()
+    user.FindWindowW.argtypes, user.FindWindowW.restype = [LPCWSTR, LPCWSTR], HWND
+    user.GetDlgItem.argtypes, user.GetDlgItem.restype = [HWND, INT], HWND
+    user.GetDlgCtrlID.argtypes, user.GetDlgCtrlID.restype = [HWND], INT
+    user.GetParent.argtypes, user.GetParent.restype = [HWND], HWND
+    user.EnumChildWindows.argtypes, user.EnumChildWindows.restype = [HWND, callback, LPARAM], BOOL
+    user.SendMessageW.argtypes, user.SendMessageW.restype = [HWND, UINT, WPARAM, LPARAM], c_ssize_t
+
+    def owned(window, parent):
+        proc = DWORD()
+        user.GetWindowThreadProcessId(window, byref(proc))
+        return proc.value == pid and user.GetWindow(window, 4) == parent and user.IsWindowVisible(window)
+
+    def dialog_ready():
+        window = user.FindWindowW("#32770", title)
+        return window if window and owned(window, main) and user.GetDlgItem(window, 1) else None
+
+    dialog = wait_for(dialog_ready, bool, "the owned Windows file chooser is ready", 15)
+    if save:
+        def filename_edit():
+            edits = []
+            @callback
+            def visit(child, _):
+                name = create_unicode_buffer(64)
+                user.GetClassNameW(child, name, len(name))
+                if name.value == "Edit" and user.IsWindowVisible(child):
+                    ancestor = child
+                    while ancestor and ancestor != dialog:
+                        # The common file dialog's filename ComboBox or edt1.
+                        if user.GetDlgCtrlID(ancestor) in (1148, 1152):
+                            edits.append(child)
+                            break
+                        ancestor = user.GetParent(ancestor)
+                return True
+            user.EnumChildWindows(dialog, visit, 0)
+            return edits[0] if len(edits) == 1 else None
+        edit = wait_for(filename_edit, bool, "the owned Save dialog's filename field", 15)
+        text = create_unicode_buffer(str(path))
+        assert user.SendMessageW(edit, 0x000C, 0, cast(text, c_void_p).value), "Set the fixture's full filename"
+    assert user.PostMessageW(user.GetDlgItem(dialog, 1), 0x00F5, 0, 0), "Submit this owned file chooser"
+    if save and path.exists():
+        def confirm():
+            if result()["done"]:
+                return True
+            buttons = []
+            @callback
+            def visit(window, _):
+                if owned(window, dialog):
+                    yes = user.GetDlgItem(window, 6)  # IDYES
+                    if yes:
+                        buttons.append(yes)
+                return True
+            user.EnumWindows(visit, 0)
+            if len(buttons) == 1:
+                return bool(user.PostMessageW(buttons[0], 0x00F5, 0, 0))
+            return False
+        wait_for(confirm, bool, "the owned file chooser confirms replacement", 15)
+
+
+_SAVE_TITLES = {"theme": "Export theme", "pattern": "Export pattern", "iocs": "Export IOC rules",
+                "preset": "Save preset", "importReport": "Export import report", "project": "Export CSV"}
+
+
+def _choose(web, path: Path, kind=None, project_id=None) -> str:
+    from runtime import IPC_COMMAND_JS
+    path = Path(path).resolve()
+    save = kind is not None
+    assert path.parent.is_dir() and (save or path.is_file()), "Only select owned fixture files"
+    title = _SAVE_TITLES[kind] if save else OPEN_TITLE
+    if save:
+        command = "choose_save_destination"
+        args = {"kind": kind, "projectId": project_id, "suggestedName": path.name}
+    else:
+        command = "plugin:dialog|open"
+        args = {"options": {"title": title, "defaultPath": str(path if os.name == "nt" else path.parent),
+                            "multiple": False, "directory": False}}
+    web.script("""
+      const command=arguments[0],args=arguments[1],state=window.__nativePermissionPicker={done:false};
+      const previous=window.fetch,native=window.__nativePickerFetch??previous;
+      function dispatch(input,options,...rest){
+    """ + IPC_COMMAND_JS + """
+        return (name===command?native:previous).call(window,input,options,...rest);
+      }
+      window.fetch=dispatch;
+      window.__TAURI_INTERNALS__.invoke(command,args)
+        .then(value=>Object.assign(state,{done:true,value}),error=>Object.assign(state,{done:true,error:String(error)}))
+        .finally(()=>{if(window.fetch===dispatch)window.fetch=previous;});
+    """, command, args)
+
+    def result():
+        state = web.script("return window.__nativePermissionPicker;")
+        assert not state.get("error"), "The native file chooser request was rejected"
+        return state
+
+    if os.name == "nt":
+        _accept_windows_file(web.application, title, path, save, result)
+    else:
+        with _window_discovery():
+            from runtime import _x11_window
+            main, pid = _x11_window()
+            chooser = _OwnedDialog(main, pid, title)
+            try:
+                chooser.window = wait_for(chooser.find, bool, "the owned GTK file chooser appears", 15)
+                chooser.activate()
+                chooser.enter_path(str(path))
+                if save:
+                    deadline = time.monotonic() + 1
+                    while not result()["done"] and time.monotonic() < deadline:
+                        if path.is_file() and chooser.accept_replacement():
+                            break
+                        time.sleep(.05)
+                    else:
+                        if not result()["done"] and chooser.find() == chooser.window and chooser._inside(chooser._focus(), chooser.window):
+                            chooser._key(0xFF0D)
+                    if path.is_file():
+                        wait_for(lambda: result()["done"] or chooser.accept_replacement(), bool,
+                                 "GTK accepts the chosen existing file", 15)
+            finally:
+                chooser.close()
+    state = wait_for(result, lambda state: state["done"], "the real file chooser returns its selection", 15)
+    assert isinstance(state.get("value"), str) and Path(state["value"]).resolve() == path, \
+        "The actual file chooser must select only the requested fixture"
+    return state["value"]
+
+
+def approve_test_input(web, path: Path) -> str:
+    path = Path(path).resolve()
+    assert path.is_file(), "Only an existing fixture can be chosen for input"
+    key = (web.session, path)
+    cache = getattr(web, "_approved_input_files", set())
+    if key not in cache:
+        _choose(web, path)
+        cache.add(key)
+        web._approved_input_files = cache
+    return str(path)
+
+
+def approve_test_output(web, path: Path, kind: str, project_id=None) -> str:
+    # The export consumes the native grant even when multiple exports target the same file.
+    return _choose(web, path, kind, project_id)

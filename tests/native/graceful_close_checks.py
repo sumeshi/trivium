@@ -14,6 +14,7 @@ import sys
 import uuid
 
 from fixture_cleanup import delete_fixture_project
+from native_file_picker import approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose
 from storage_responsiveness_checks import _case_database
@@ -54,7 +55,7 @@ def _install_transport(web, holds: list[tuple[str, str]]) -> None:
         events:[],path:null,pickers:0,failNext:false,restore:()=>{window.fetch=previous;}};
       window.fetch=(input,options,...rest)=>{
     """ + IPC_COMMAND_JS + """
-        if(name==='plugin:dialog|save'&&state.path!==null){
+        if(name==='choose_save_destination'&&state.path!==null){
           const path=state.path;state.path=null;state.pickers++;
           const response=()=>new Response(JSON.stringify(path),
             {headers:{'Content-Type':'application/json','Tauri-Response':'ok'}});
@@ -83,7 +84,7 @@ def _install_transport(web, holds: list[tuple[str, str]]) -> None:
 
 def _held(web, owner: str, name="update_flag", *, checkpoint: str) -> None:
     assert checkpoint in {"inactive flag", "active flag", "export", "picker"}
-    assert name in {"update_flag", "export_project", "plugin:dialog|save"}
+    assert name in {"update_flag", "export_project", "choose_save_destination"}
     print(f"CLOSE CHECK: {checkpoint} ({name})", flush=True)
     observation = {}
 
@@ -222,6 +223,7 @@ def _pending_export(app, root: Path, report: dict) -> tuple[dict, Path]:
     owner = case["meta"]["id"]
     _open_case(web, case)
     destination = root / "normal-close-export.csv"
+    approve_test_output(web, destination, "project", owner)
     _install_transport(web, [("export_project", owner)])
     web.script("window.__normalClose.path=arguments[0];", str(destination))
     _submit_export(web)
@@ -253,17 +255,18 @@ def _pending_picker(app, root: Path, report: dict) -> tuple[dict, Path]:
     owner = case["meta"]["id"]
     _open_case(web, case)
     destination = root / "normal-close-picker.csv"
-    _install_transport(web, [("plugin:dialog|save", owner)])
+    approve_test_output(web, destination, "project", owner)
+    _install_transport(web, [("choose_save_destination", owner)])
     web.script("window.__normalClose.path=arguments[0];", str(destination))
     _submit_export(web)
-    _held(web, owner, "plugin:dialog|save", checkpoint="picker")
+    _held(web, owner, "choose_save_destination", checkpoint="picker")
     assert web.script("return window.__normalClose.events;") == []
     target = NormalWindowClose(app.application)
     target.request(); _closing(web)
     assert target.open() and not destination.exists()
     assert web.script("return window.__normalClose.events;") == [], "The accepted export is still awaiting the picker, before backend enqueue"
     diagnostic = web.diagnostics()
-    _release(web, owner, "plugin:dialog|save")
+    _release(web, owner, "choose_save_destination")
     web = _restart(app, target, diagnostic)
     with destination.open(encoding="utf-8", newline="") as handle:
         exported = list(csv.DictReader(handle))

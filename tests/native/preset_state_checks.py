@@ -56,7 +56,7 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
     expected_query = web.query()
     path = root / "all-filter-state-preset.json"
     web.drawer("Presets")
-    _picker(web, path)
+    _picker(web, path, output_kind="preset", project_id=project_id)
     web.named("Save preset file", "#analysis-drawer")
     wait_for(lambda: web.script("return document.querySelector('#analysis-drawer')?.textContent??'';"),
              lambda text: "Preset saved." in text and path.is_file(), "GUI filter snapshot is durably written")
@@ -140,7 +140,7 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         web.applied(condition=literal)
         web.results(2)
         exported = root / "literal-values-saved.json"
-        _picker(web, exported)
+        _picker(web, exported, output_kind="preset", project_id=project_id)
         before_save = web.checkpoint()
         web.named("Save preset file", "#analysis-drawer")
         wait_for(exported.exists, bool, "literal condition preset is saved")

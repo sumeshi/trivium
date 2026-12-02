@@ -10,6 +10,7 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
+from native_file_picker import approve_test_input
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 
@@ -33,6 +34,7 @@ def _install_picker(web) -> None:
 def _pick(web, path: Path, *, csv: bool) -> None:
     if not web.script("return !!document.querySelector('.workspace-drawer');"):
         web.named("Open project menu")
+    approve_test_input(web, path)
     web.script("window.__recoveryPicker.path=arguments[0];", str(path))
     web.click(web.node(".workspace-drawer .choose-file"))
     wait_for(lambda: web.script("return document.querySelector('.pending-file')?.textContent.trim();"),

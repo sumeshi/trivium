@@ -1,6 +1,5 @@
 import { derived, get, writable } from "svelte/store";
-import { appLocalDataDir, join } from "@tauri-apps/api/path";
-import { mkdir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { readPreference, writePreference } from "./preferences.ts";
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { ROW_HEIGHT } from "./virtualScroll.ts";
 
@@ -37,8 +36,7 @@ export async function initTableTextSize(): Promise<void> {
   try {
     await pendingWrite;
     // The browser cache can lag after a forced WebView shutdown; disk wins.
-    const path = await join(await appLocalDataDir(), STORAGE_FILE);
-    saved = parseTableTextSize(JSON.parse(await readTextFile(path)));
+    saved = parseTableTextSize(JSON.parse(await readPreference(STORAGE_FILE) ?? "null"));
     if (saved !== null && ticket === revision) {
       current.set(saved);
       cache(saved);
@@ -56,11 +54,7 @@ export function setTableTextSize(value: unknown): Promise<void> {
     current.set(next);
     cache(next);
     // Serialize native writes so a slower old choice cannot replace the latest.
-    const write = pendingWrite.then(async () => {
-      const base = await appLocalDataDir();
-      await mkdir(base, { recursive: true });
-      await writeTextFile(await join(base, STORAGE_FILE), JSON.stringify(next));
-    });
+    const write = pendingWrite.then(() => writePreference(STORAGE_FILE, JSON.stringify(next)));
     trackAcceptedSave(write);
     // Native storage is optional for the live UI; close still checks failure.
     pendingWrite = write.catch(() => {});

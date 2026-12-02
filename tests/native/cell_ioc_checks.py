@@ -140,7 +140,7 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     _notice(web, "2 rows restored.")
     assert rows() == original
     export_path = root / "mixed-query-cell-iocs.csv"
-    picker(web, export_path)
+    picker(web, export_path, output_kind="iocs", project_id=owner)
     web.named("Export IOC rules", ".ioc-panel")
     _notice(web, "Rules exported.")
     exported = export_path.read_bytes()
@@ -392,7 +392,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         web.named("Discard", ".ioc-panel")
         web.screenshot(evidence / "ioc-cell-inline-panel.png")
         exported = root / "exact-cell-iocs.csv"
-        picker(web, exported)
+        picker(web, exported, output_kind="iocs", project_id=owner)
         web.named("Export IOC rules", ".ioc-panel")
         _notice(web, "Rules exported.")
         with exported.open(encoding="utf-8", newline="") as handle:

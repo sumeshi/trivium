@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use tauri::Manager;
 
 pub struct AppState {
+    pub(crate) save_destinations: crate::commands::SaveDestinations,
     pub projects: trivium_engine::store::ProjectsStore,
 }
 
@@ -18,6 +19,9 @@ impl AppState {
             .with_context(|| format!("failed to create app data dir {:?}", base_dir))?;
         let projects = trivium_engine::store::ProjectsStore::new(base_dir)?
             .with_preferences_root(preferences_root);
-        Ok(Self { projects })
+        Ok(Self {
+            projects,
+            save_destinations: Default::default(),
+        })
     }
 }

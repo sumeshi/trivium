@@ -11,11 +11,15 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
+from native_file_picker import approve_test_input
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 
 
 def _pick(web, result: str | list[str] | None) -> None:
+    paths = [result] if isinstance(result, str) else (result or [])
+    for path in paths:
+        approve_test_input(web, Path(path))
     web.script("window.__refinementDialog.path=arguments[0];window.__refinementDialog.ready=true;", result)
     web.click(web.node(".workspace-drawer .choose-file"))
 
@@ -191,4 +195,4 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
     report["import_identity"] = {"header_full_source_path": True, "recent_short_hash_without_prefix": label,
         "file_picker_label": "Choose files", "preview_before_import_options": True, "cases": checks,
         "cancel_preserves_selection_and_options": cancelled_selection, "mixed_batch": batch_check,
-        "unverified": "Native OS file-picker interaction; its selected-path response alone is substituted"}
+        "fixture_selection": "Each fixture is approved by the native chooser before substituting the application picker response."}

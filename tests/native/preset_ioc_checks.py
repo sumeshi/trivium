@@ -11,6 +11,7 @@ from column_pin_checks import _key
 from column_presentation_checks import _focus_resize, _order, _reorder, _width
 from feedback_checks import _settle
 from fixture_cleanup import delete_fixture_project
+from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 from preset_state_checks import verify_preset_state, verify_preset_filter_snapshot
@@ -18,8 +19,15 @@ from cell_ioc_checks import _assert_rule_saved, _assert_rule_switch, _notice, _r
 from storage_responsiveness_checks import _case_database
 
 
-def _picker(web, destination: Path) -> None:
-    web.script("window.__presetIocPicker.path=arguments[0];", str(destination))
+def _picker(web, path: Path, *, output_kind: str | None = None, project_id: str | None = None) -> None:
+    if output_kind:
+        chosen = approve_test_output(web, path, output_kind, project_id)
+        command = "choose_save_destination"
+    else:
+        chosen = approve_test_input(web, path)
+        command = "plugin:dialog|open"
+    web.script("Object.assign(window.__presetIocPicker,{path:arguments[0],command:arguments[1]});",
+               str(chosen), command)
 
 
 def _open_iocs(web) -> None:
@@ -95,7 +103,7 @@ def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original
             "explicit_correction_preserves_valid_rules": True, "annotations_unchanged": True}
 
 
-def _layout_presets(web, ids: dict[str, str], preset: dict, plain_path: Path, root: Path) -> dict:
+def _layout_presets(web, project_id: str, ids: dict[str, str], plain_path: Path, root: Path) -> dict:
     web.close_drawer()
     original_query = web.query()
     defaults = {column: _width(web, column)["header"] for column in ids.values()}
@@ -111,7 +119,7 @@ def _layout_presets(web, ids: dict[str, str], preset: dict, plain_path: Path, ro
     assert _order(web) == custom_order, _order(web)
     web.drawer("Presets")
     changed_path = root / "changed-layout-preset.json"
-    _picker(web, changed_path)
+    _picker(web, changed_path, output_kind="preset", project_id=project_id)
     web.named("Save preset file", "#analysis-drawer")
     wait_for(changed_path.exists, bool, "the custom-layout preset is written")
     saved = json.loads(changed_path.read_text(encoding="utf-8"))
@@ -164,9 +172,9 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
       window.__presetIocPicker={path:null,calls:[],restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if((name==='plugin:dialog|open'||name==='plugin:dialog|save')&&window.__presetIocPicker.path!==null){
+        if(name===window.__presetIocPicker.command&&window.__presetIocPicker.path!==null){
           let args={};try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
-          window.__presetIocPicker.calls.push({name,options:args.options});
+          window.__presetIocPicker.calls.push({name,args});
           const path=window.__presetIocPicker.path;window.__presetIocPicker.path=null;
           return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
         }
@@ -176,17 +184,18 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
     try:
         web.drawer("Presets")
         preset_path = root / "portable-preset.json"
-        _picker(web, preset_path)
+        _picker(web, preset_path, output_kind="preset", project_id=project_id)
         web.named("Save preset file", "#analysis-drawer")
         wait_for(lambda: preset_path.exists(), bool, "preset is written by the native engine")
         wait_for(lambda: web.script("return document.querySelector('#analysis-drawer').textContent;"), lambda text: "Preset saved." in text, "preset save completes in the editor")
         saved = json.loads(preset_path.read_text(encoding="utf-8"))
         picker = web.script("return window.__presetIocPicker.calls[0];")
-        assert picker["options"]["defaultPath"] == f"trivium-preset-{source.stem}.json", picker
+        assert picker["name"] == "choose_save_destination" and picker["args"] == {
+            "kind": "preset", "suggestedName": f"trivium-preset-{source.stem}.json", "projectId": project_id}, picker
         assert saved["version"] == 2 and [item["source"] for item in saved["columns"]] == ["host", "message", "score"], saved
         assert saved["columnOrder"] == [] and saved["columnWidths"] == {}, "New default-layout presets explicitly restore source defaults"
         assert saved["filters"] == {"search": "", "searchColumns": [], "flagFilter": "all", "bookmarkedOnly": False}
-        layout = _layout_presets(web, ids, saved, preset_path, root)
+        layout = _layout_presets(web, project_id, ids, preset_path, root)
         preset_state = verify_preset_state(web, data, case, source, ids, saved, preset_path, root)
         filter_snapshot = verify_preset_filter_snapshot(web, data, case, source, ids, saved, preset_path, root, report)
         # A reference the file cannot identify must not partially replace the view.
@@ -265,7 +274,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         _assert_rule_saved(web, 0)
         assert _rows(web, project_id) == original
         export_path = root / "ioc-draft.csv"
-        _picker(web, export_path)
+        _picker(web, export_path, output_kind="iocs", project_id=project_id)
         web.named("Export IOC rules", ".ioc-panel")
         wait_for(lambda: export_path.exists(), bool, "native IOC export writes a guarded CSV")
         wait_for(lambda: web.script("return document.querySelector('.ioc-panel').textContent;"), lambda text: "Rules exported." in text, "IOC export completes before closing")
@@ -287,7 +296,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         invalid_flags = _invalid_ioc_flags(web, data, case, source, root, original)
         verify_compact_ioc_list(web, project_id, root, evidence, report, _picker)
         verify_cell_iocs(web, data, root, evidence, report, _picker)
-        report["presets_iocs"] = {"preset_default_name": picker["options"]["defaultPath"], "portable_column_metadata": True,
+        report["presets_iocs"] = {"preset_default_name": picker["args"]["suggestedName"], "portable_column_metadata": True,
             "layout": layout,
             "state": preset_state,
             "filter_snapshot": filter_snapshot,

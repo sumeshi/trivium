@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { chooseSaveDestination } from '../../saveDestination';
   import { errorMessage } from "../../errors";
   import { get } from 'svelte/store';
-  import { open, save } from '@tauri-apps/plugin-dialog';
+  import { open } from '@tauri-apps/plugin-dialog';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { applyPresetAndSaveColumns, changedPresetLayout } from '../../presetView';
   import { presetFileName } from '../../presetFileName';
@@ -53,10 +54,7 @@
     busy = true;
     try {
       await acceptSave(async () => {
-        const destination = await save({
-          filters: [{ name: 'Trivium preset', extensions: ['json'] }],
-          defaultPath: presetFileName(sourceName),
-        });
+        const destination = await chooseSaveDestination('preset', presetFileName(sourceName), projectId);
         if (!destination || !isCurrent()) {
           return;
         }

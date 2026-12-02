@@ -13,6 +13,7 @@ import uuid
 import zlib
 
 from feedback_checks import _horizontal_to, _settle
+from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose
 from storage_responsiveness_checks import _windows_local_app_data
@@ -60,7 +61,7 @@ def _install_pickers(web) -> None:
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
         const state=window.__appearancePicker;
-        if((name==='plugin:dialog|open'||name==='plugin:dialog|save')&&state.queue.length){
+        if((name==='plugin:dialog|open'||name==='choose_save_destination')&&state.queue.length){
           const next=state.queue.shift();
           if(next.name!==name)throw new Error('Unexpected appearance picker kind');
           state.count++;
@@ -75,7 +76,7 @@ def _install_pickers(web) -> None:
 def _pick(web, action: str, path: Path, *, save: bool = False) -> None:
     before = web.script("return window.__appearancePicker.count;")
     web.script("window.__appearancePicker.queue.push({name:arguments[0],path:arguments[1]});",
-               "plugin:dialog|save" if save else "plugin:dialog|open", str(path))
+               "choose_save_destination" if save else "plugin:dialog|open", str(path))
     web.named(action, ".appearance-dialog")
     wait_for(lambda: web.script("return window.__appearancePicker.count;"), lambda count: count == before + 1,
              "appearance picker response is consumed")
@@ -138,17 +139,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
     # Real native picker grants are checked separately from this paint test.
     theme_source = directory / "themes" / f"{theme_id}-input.json"
     image_source = root / f"{theme_id}.png"
-    # The substituted Save reply grants no filesystem permission. Use an
-    # already authorized, isolated preference path and restore its exact bytes
-    # immediately; real picker grants are checked by fs_scope_checks.
-    exported = directory / "table-text-size.json"
-    previous_export_target = exported.read_bytes() if exported.exists() else None
-
-    def restore_export_target() -> None:
-        if previous_export_target is None:
-            exported.unlink(missing_ok=True)
-        else:
-            exported.write_bytes(previous_export_target)
+    exported = root / f"{theme_id}-export.json"
     definition = {"type": "trivium-theme", "version": 1, "id": theme_id, "name": "Appearance test", "base": "dark",
                   "colors": {"accent": "#aabbdd", "bg": "#15191f", "surface": "#202632"}}
     theme_source.write_text(json.dumps(definition), encoding="utf-8")
@@ -181,10 +172,11 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
         """), lambda value: value == {"value": user_theme, "base": "dark", "accent": "#aabbdd"}, "imported theme applies actual root color overrides")
         wait_for(lambda: _saved(managed_theme), lambda value: value == definition, "custom theme reaches the owned native catalog")
         saved_theme = verify_theme_editor(web, definition, managed_theme, directory, extra_themes, report)
+        approve_test_output(web, exported, "theme")
         _pick(web, "Export theme…", exported, save=True)
         wait_for(lambda: _saved(exported), lambda value: value == saved_theme, "exported theme preserves its stable ID and edited palette")
-        restore_export_target()
-        _pick(web, "Choose image…", image_source)
+        image_path = approve_test_input(web, image_source)
+        _pick(web, "Choose image…", Path(image_path))
         wait_for(lambda: web.script("return !!document.querySelector('.wallpaper-layer');"), bool, "managed native wallpaper becomes visible")
         wait_for(lambda: web.script("return document.querySelector('.appearance-dialog .actions button').disabled;"), lambda disabled: disabled is False, "native image operation finishes")
         decoded = web.async_script("""
@@ -242,7 +234,8 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
             "normal_close_and_restart": True, "native_settings_restored": True,
             "shared_table_background_layers": paint["layers"], "slider_image_style_reassignments": 0,
             "source_files_unchanged": True,
-            "unverified": "Native OS picker interaction; only selected-path responses are substituted"}
+            "wallpaper_selected_with_native_picker": True,
+            "theme_export_selected_with_native_picker": True}
     finally:
         # Only the isolated profile's uniquely named custom theme is removed.
         try:
@@ -270,6 +263,5 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
             if restored:
                 raise
         finally:
-            restore_export_target()
-            for source in (theme_source, image_source):
+            for source in (theme_source, image_source, exported):
                 source.unlink(missing_ok=True)

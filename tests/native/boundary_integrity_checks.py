@@ -11,6 +11,7 @@ import uuid
 
 from preset_ioc_checks import _open_iocs
 from fixture_cleanup import delete_fixture_project
+from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
 
@@ -56,6 +57,7 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
             writer = csv.writer(handle)
             writer.writerow(["flag", "tag", "query", "column", "value"])
             writer.writerow(["critical", "broken", query, "", ""])
+        approve_test_input(web, source)
         _rejected(web, "import_iocs", {"projectId": owner, "path": str(source)}, expected_errors)
         args = {**preview_args, "search": query}
         _rejected(web, "bulk_preview", args, expected_errors)
@@ -92,7 +94,7 @@ def _install_export_transport(web) -> None:
       window.fetch=(input,options,...rest)=>{
     """ + IPC_COMMAND_JS + """
         const state=window.__boundaryTransport;
-        if(name==='plugin:dialog|save'&&state.path!==null){
+        if(name==='choose_save_destination'&&state.path!==null){
           const path=state.path;state.path=null;state.pickers++;
           return Promise.resolve(new Response(JSON.stringify(path),
             {headers:{'Content-Type':'application/json','Tauri-Response':'ok'}}));
@@ -129,6 +131,9 @@ def _read_critical(destination: Path) -> list[dict]:
 
 
 def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
+    destination = root / "ordered-export.csv"
+    blocked = root / "blocked-export.csv"
+    approve_test_output(web, destination, "project", owner)
     _install_export_transport(web)
     held = False
     try:
@@ -140,7 +145,6 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         web.flags(["critical"])
         web.results(0)
         start = web.checkpoint()
-        destination = root / "ordered-export.csv"
         _export(web, destination)
         web.async_script("const done=arguments[arguments.length-1];setTimeout(()=>done(true),150);")
         assert not _export_calls(web, owner, start) and not destination.exists(), "Export must wait before resolving flag-filtered membership"
@@ -154,9 +158,9 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         web.results(1)
 
         # A rejected save must not replace an existing output with old data.
-        blocked = root / "blocked-export.csv"
         sentinel = b"existing output must survive\n"
         blocked.write_bytes(sentinel)
+        approve_test_output(web, blocked, "project", owner)
         web.script("window.__boundaryTransport.failNext=true;")
         web.named("Safe", '.data-row[data-row-index="0"]')
         wait_for(lambda: web.script("return !window.__boundaryTransport.failNext&&document.querySelector('.toast.error')?.textContent.includes('Failed to save flag.');"),
@@ -169,6 +173,7 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         assert not _export_calls(web, owner, start) and blocked.read_bytes() == sentinel
         # The user explicitly checks the state and retries a new export.
         assert _rows(web, owner)[0]["flag"] == "critical"
+        approve_test_output(web, blocked, "project", owner)
         _export(web, blocked)
         wait_for(lambda: blocked.read_bytes(), lambda value: value != sentinel, "a fresh explicit export retry succeeds")
         _read_critical(blocked)

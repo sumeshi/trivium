@@ -10,6 +10,7 @@ use image::codecs::{jpeg::JpegDecoder, png::PngDecoder, webp::WebPDecoder};
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, Limits};
 use serde::Serialize;
 use tauri::Manager;
+use tauri_plugin_fs::FsExt;
 use uuid::Uuid;
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -79,7 +80,13 @@ pub async fn import_wallpaper(
     path: String,
 ) -> Result<WallpaperImage, String> {
     let destination = managed_path(&app)?;
-    image_task(move || import_file(&destination, Path::new(&path))).await
+    let scope = app.fs_scope();
+    image_task(move || {
+        let source =
+            super::bounded_file::authorized_path(Path::new(&path), |path| scope.is_allowed(path))?;
+        import_file(&destination, &source)
+    })
+    .await
 }
 
 #[tauri::command]

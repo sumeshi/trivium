@@ -31,18 +31,12 @@ function memoryStorage(initial?: string) {
 }
 
 function nativeStorage(read: () => Promise<string>, write: (size: number) => Promise<void>): NativeInvoke {
-  return async (command, args, options) => {
-    if (command === "plugin:path|resolve_directory") return "/native";
-    if (command === "plugin:path|join") return (args as { paths: string[] }).paths.join("/");
-    if (command === "plugin:fs|mkdir") return;
-    if (command === "plugin:fs|read_text_file") {
-      assert.equal((args as { path: string }).path, "/native/table-text-size.json");
-      return new TextEncoder().encode(await read());
-    }
-    assert.equal(command, "plugin:fs|write_text_file");
-    assert.equal(decodeURIComponent(options?.headers?.path ?? ""), "/native/table-text-size.json");
-    assert.ok(args instanceof Uint8Array);
-    await write(JSON.parse(new TextDecoder().decode(args)));
+  return async (command, args) => {
+    const payload = args as { key: string; text: string };
+    assert.equal(payload.key, "table-text-size.json");
+    if (command === "read_preference") return read();
+    assert.equal(command, "write_preference");
+    await write(JSON.parse(payload.text));
   };
 }
 

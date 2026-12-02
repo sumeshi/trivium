@@ -9,7 +9,7 @@ const {createBackend}=await import('./src/lib/backend.ts');
 const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
 let finishPicker, saved;
 mockIPC((command,args)=>{
- if(command==='plugin:dialog|save') return new Promise(resolve=>{finishPicker=resolve;});
+ if(command==='choose_save_destination') return new Promise(resolve=>{finishPicker=resolve;});
  assert.equal(command,'save_preset'); saved=args.payload;
 });
 const workspace=createWorkspaceController();
@@ -68,7 +68,7 @@ const state=project.$capture_state(),workspace=state.workspace;
 assert.equal(project.$capture_state().initialized,false);
 const original={...state.view.buildViewState(),search:'saved-original'};
 globalThis.__workspace=workspace;
-mockIPC(command=>{assert.ok(['plugin:dialog|save','plugin:dialog|open'].includes(command));pickers++;return '/chosen/preset.json';});
+mockIPC(command=>{assert.ok(['choose_save_destination','plugin:dialog|open'].includes(command));pickers++;return '/chosen/preset.json';});
 const Presets=await compileHeadless('PresetControls');
 const panel=await mountHeadless(Presets,{ready:project.$capture_state().initialized});
 await panel.$capture_state().savePreset();

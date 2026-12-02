@@ -27,12 +27,8 @@ async function withPreferences(write: (value: unknown) => Promise<void>, run: (c
   } } });
   Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: {
     invoke: async (command: string, args: unknown) => {
-      if (command === "plugin:path|resolve_directory") return "/synthetic";
-      if (command === "plugin:path|join") return (args as { paths: string[] }).paths.join("/");
-      if (command === "plugin:fs|mkdir") return;
-      assert.equal(command, "plugin:fs|write_text_file");
-      assert.ok(args instanceof Uint8Array);
-      await write(JSON.parse(new TextDecoder().decode(args)));
+      assert.equal(command, "write_preference");
+      await write(JSON.parse((args as { text: string }).text));
     },
   } } });
   try { await run(values); }

@@ -7,6 +7,7 @@ from pathlib import Path
 import uuid
 
 from appearance_checks import _profile_directory
+from native_file_picker import approve_test_input, approve_test_output
 
 
 def _read(web, path: Path) -> dict:
@@ -37,15 +38,19 @@ def _save_profile(web, profile_id: str, text: str) -> dict:
 
 
 def _import(web, path: Path, kind: str, report: dict) -> dict:
+    command = "import_wallpaper" if kind == "wallpaper" else "read_import_text"
+    request = {"path": str(path)}
+    if kind != "wallpaper":
+        request["kind"] = kind
     before = web.checkpoint()
     result = web.async_script("""
       const done=arguments[arguments.length-1];
-      window.__TAURI_INTERNALS__.invoke('read_import_text',{path:arguments[0],kind:arguments[1]})
+      window.__TAURI_INTERNALS__.invoke(arguments[0],arguments[1])
         .then(text=>done({ok:true,text}),error=>done({ok:false,
           denied:String(error)==='Choose the import file in the file picker first.'}));
-    """, str(path), kind)
+    """, command, request)
     if not result["ok"]:
-        entries = [entry for entry in web.trace(after=before) if entry["name"] == "read_import_text"
+        entries = [entry for entry in web.trace(after=before) if entry["name"] == command
                    and entry.get("error") == "Choose the import file in the file picker first."]
         assert len(entries) == 1, "The expected import refusal must be observed exactly once"
         report.setdefault("boundary_expected_errors", []).append({
@@ -86,14 +91,18 @@ def verify_fs_scope(web, root: Path, report: dict) -> None:
             assert _read(web, path) == {"ok": False, "denied": True}
             assert _write(web, path, "changed") == {"ok": False, "denied": True}
             assert path.read_text(encoding="utf-8") == sentinel
-            for kind in ("theme", "pattern"):
+            for kind in ("theme", "pattern", "wallpaper"):
                 assert _import(web, path, kind, report) == {"ok": False, "denied": True}
 
-        # Only the actual preference files are general renderer-readable data.
         preference.write_text("100", encoding="utf-8")
-        assert _read(web, preference) == {"ok": True, "text": "100"}
-        assert _write(web, preference, "100") == {"ok": True}
-        assert preference.read_text(encoding="utf-8") == "100"
+        assert _read(web, preference) == {"ok": False, "denied": True}
+        assert _write(web, preference, "85") == {"ok": False, "denied": True}
+        assert web.async_script("""
+          const done=arguments[arguments.length-1],key='table-text-size.json';
+          const invoke=window.__TAURI_INTERNALS__.invoke;
+          invoke('write_preference',{key,text:'85'}).then(()=>invoke('read_preference',{key})).then(done);
+        """) == "85"
+        assert preference.read_text(encoding="utf-8") == "85"
 
         assert _write(web, profile, profile_text) == {"ok": False, "denied": True}
         assert not profile.exists()
@@ -110,36 +119,37 @@ def verify_fs_scope(web, root: Path, report: dict) -> None:
             assert _import(web, linked, "theme", report) == {"ok": False, "denied": True}
             assert external.read_text(encoding="utf-8") == sentinel
             symlink_checked = True
-        native_pickers = False
-        if os.name != "nt":
-            from native_file_picker import choose_native_file
-
-            picked = Path(choose_native_file(web, external))
-            assert _read(web, picked) == {"ok": True, "text": sentinel}
-            for kind in ("theme", "pattern"):
-                assert _import(web, picked, kind, report) == {"ok": True, "text": sentinel}
-            assert _write(web, destination, profile_text) == {"ok": False, "denied": True}
-            assert not destination.exists()
-            picked_destination = Path(choose_native_file(web, destination, save=True))
-            assert _write(web, picked_destination, profile_text) == {"ok": True}
-            assert _read(web, picked_destination) == {"ok": True, "text": profile_text}
-            assert destination.read_text(encoding="utf-8") == profile_text
-            # Picking a file must not grant the directory or neighboring files.
-            assert _read(web, sibling) == {"ok": False, "denied": True}
-            assert _write(web, sibling, "changed") == {"ok": False, "denied": True}
-            assert _import(web, sibling, "theme", report) == {"ok": False, "denied": True}
-            assert sibling.read_text(encoding="utf-8") == sentinel
-            native_pickers = True
+        picked = Path(approve_test_input(web, external))
+        assert _read(web, picked) == {"ok": False, "denied": True}
+        assert _write(web, picked, "changed") == {"ok": False, "denied": True}
+        for kind in ("theme", "pattern"):
+            assert _import(web, picked, kind, report) == {"ok": True, "text": sentinel}
+        assert _write(web, destination, profile_text) == {"ok": False, "denied": True}
+        assert not destination.exists()
+        approve_test_output(web, destination, "theme")
+        assert _write(web, destination, profile_text) == {"ok": False, "denied": True}
+        assert web.async_script("""
+          const done=arguments[arguments.length-1];
+          window.__TAURI_INTERNALS__.invoke('export_definition_file',
+            {kind:'theme',destination:arguments[0],contents:arguments[1]}).then(()=>done(true));
+        """, str(destination), profile_text)
+        assert _read(web, destination) == {"ok": False, "denied": True}
+        assert destination.read_text(encoding="utf-8") == profile_text
+        assert external.read_text(encoding="utf-8") == sentinel
+        assert _read(web, sibling) == {"ok": False, "denied": True}
+        assert _write(web, sibling, "changed") == {"ok": False, "denied": True}
+        assert _import(web, sibling, "theme", report) == {"ok": False, "denied": True}
+        assert sibling.read_text(encoding="utf-8") == sentinel
         report["fs_scope"] = {"unselected_reads_and_writes_denied": True,
             "unrelated_app_data_denied": True, "unselected_bounded_import_denied": True,
+            "unselected_wallpaper_denied_before_decode": True,
             "preference_read_write": True, "managed_theme_atomic_write_and_bounded_read": True,
             "managed_theme_generic_write_denied": True,
             "managed_theme_is_not_pattern_import_permission": True,
             "nested_and_non_json_theme_paths_denied": True,
             "symlink_escape_denied": symlink_checked,
-            "native_open_and_save_grants": native_pickers,
-            "picked_file_does_not_grant_siblings": native_pickers,
-            "unverified": "Windows native picker interaction" if not native_pickers else None}
+            "native_open_and_save_grants": True, "selected_input_generic_write_denied": True,
+            "picked_file_does_not_grant_siblings": True}
     finally:
         for path in (linked, profile, external, internal, sibling, destination, nested_profile, non_json):
             path.unlink(missing_ok=True)

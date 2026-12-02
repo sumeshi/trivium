@@ -1,4 +1,5 @@
-import { mkdir, readDir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
+import { mkdir, readDir } from "@tauri-apps/plugin-fs";
+import { readPreference, writePreference } from "./preferences.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { appLocalDataDir, join } from "@tauri-apps/api/path";
 import { get, writable } from "svelte/store";
@@ -75,7 +76,7 @@ export async function initTheme() {
   let loaded: Theme | null = null;
   try { loaded = parseSavedTheme(localStorage.getItem(THEME_KEY)); } catch {}
   if (!loaded) {
-    try { loaded = parseSavedTheme(await readTextFile(await join(await appLocalDataDir(), "theme.json"))); } catch {}
+    try { loaded = parseSavedTheme(await readPreference("theme.json")); } catch {}
   }
   if (revision !== themeRevision) return;
   const next = loaded ?? DEFAULT_THEME;
@@ -84,11 +85,7 @@ export async function initTheme() {
 function persistTheme(next: Theme) {
   const preference = JSON.stringify(createThemePreference(next), null, 2);
   try { localStorage.setItem(THEME_KEY, preference); } catch {}
-  const write = queueWrite(async () => {
-    const base = await appLocalDataDir();
-    await mkdir(base, { recursive: true });
-    await writeTextFile(await join(base, "theme.json"), preference);
-  });
+  const write = queueWrite(() => writePreference("theme.json", preference));
   // Browser fallback remains usable; the raw failure stays in the close drain.
   return write.catch(() => {});
 }
@@ -101,20 +98,22 @@ export function setTheme(next: Theme): Promise<void> {
     return persistTheme(selected);
   });
 }
-export function importThemeFile(path: string, confirmReplace: (name: string) => boolean = () => false): Promise<Theme | null> {
+type ConfirmThemeReplacement = (name: string) => boolean | Promise<boolean>;
+
+export function importThemeFile(path: string, confirmReplace: ConfirmThemeReplacement = () => false): Promise<Theme | null> {
   return acceptSave(async () => {
     const selectionRevision = explicitSelectionRevision, intent = ++writeIntent;
     const definition = await readThemeFile(path);
-    const selected = `user:${definition.id}` as Theme;
-    if (parseTheme(selected) && !confirmReplace(definition.name)) return null;
-    return storeUserTheme(definition, selectionRevision, intent);
+    const saved = await storeUserTheme(definition, selectionRevision, intent, confirmReplace);
+    return saved ? `user:${definition.id}` : null;
   });
 }
 
 /** Serialize file admission and selection with the existing preference writer. */
-async function storeUserTheme(definition: UserTheme, selectionRevision: number, intent: number): Promise<Theme> {
+async function storeUserTheme(definition: UserTheme, selectionRevision: number, intent: number, confirmReplace?: ConfirmThemeReplacement): Promise<boolean> {
   const value = `user:${definition.id}` as Theme;
   const preference = JSON.stringify(createThemePreference(value), null, 2);
+  let saved = false;
   let selected = false;
   const maySelect = () => selectionRevision === explicitSelectionRevision && intent >= lastSelectedWrite;
   await queueWrite(async () => {
@@ -122,17 +121,20 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
     await mkdir(directory, { recursive: true });
     const filename = `${definition.id}.json`;
     const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json"));
-    if (!files.some(entry => entry.name === filename) && files.length >= MAX_USER_THEMES) {
+    const exists = files.some(entry => entry.name === filename);
+    if (confirmReplace && (exists || parseTheme(value)) && !await confirmReplace(definition.name)) return;
+    if (!exists && files.length >= MAX_USER_THEMES) {
       throw new Error(`The theme folder already contains ${MAX_USER_THEMES} theme files. Replace an existing theme to import another.`);
     }
     await invoke("save_theme_profile", { id: definition.id, text: JSON.stringify(definition, null, 2) });
+    saved = true;
     // The profile is committed even if storing its selection later fails.
     addCatalogTheme(definition);
     // A different theme chosen during the write owns the selection, even if
     // this accepted save/import still completes its catalog entry.
     if (maySelect()) {
       try {
-        await writeTextFile(await join(await appLocalDataDir(), "theme.json"), preference);
+        await writePreference("theme.json", preference);
       } catch {
         if (maySelect() && get(theme) === value) applyThemeAttr(value);
         throw new Error("Theme saved, but its selection preference could not be stored.");
@@ -146,7 +148,7 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
     applyThemeAttr(value); theme.set(value);
     try { localStorage.setItem(THEME_KEY, preference); } catch {}
   }
-  return value;
+  return saved;
 }
 
 /** A preview changes paint only. Its owner can neither cancel nor save over a
@@ -175,7 +177,7 @@ export function beginThemePreview() {
       const definition = parseUserTheme(input);
       saving = true;
       return acceptSave(() => storeUserTheme(definition, selectionRevision, ++writeIntent))
-        .then(value => { ended = true; return value; }).finally(() => { saving = false; });
+        .then(() => { ended = true; return `user:${definition.id}` as Theme; }).finally(() => { saving = false; });
     },
   };
 }

@@ -19,11 +19,13 @@ pub async fn save_iocs(state: State<'_, AppState>, payload: SaveIocsPayload) -> 
 /// Imports IOC rules from a CSV, replacing the current set.
 #[tauri::command]
 pub async fn import_iocs(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
-    payload: ImportIocsPayload,
+    mut payload: ImportIocsPayload,
 ) -> Result<Vec<IocEntry>, String> {
     let store = state.projects.clone();
     run_storage(payload.project_id, move || {
+        payload.path = super::source_access::picker_path(&app, &payload.path)?;
         ops::iocs::import_iocs(&store, payload)
     })
     .await
@@ -35,7 +37,12 @@ pub async fn export_iocs(
     state: State<'_, AppState>,
     payload: ExportIocsPayload,
 ) -> Result<(), String> {
-    let store = state.projects.clone();
+    let selection = state.save_destinations.take(
+        super::save_destination::SaveKind::Iocs,
+        Some(payload.project_id),
+        &payload.destination,
+    )?;
+    let store = state.projects.clone().with_selected_output(selection);
     run_storage(payload.project_id, move || {
         ops::iocs::export_iocs(&store, payload)
     })

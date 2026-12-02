@@ -33,25 +33,25 @@ async function environment(run: (f: {
     getItem: (key: string) => cache.get(key) ?? null, setItem: (key: string, value: string) => cache.set(key, value),
   } });
   Object.defineProperty(globalThis, "window", { configurable: true, value: { __TAURI_INTERNALS__: {
-    invoke: async (command: string, args: unknown, options?: { headers?: { path?: string } }) => {
+    invoke: async (command: string, args: unknown) => {
       if (command === "plugin:path|resolve_directory") return "/managed";
       if (command === "plugin:path|join") return (args as { paths: string[] }).paths.join("/");
       if (command === "plugin:fs|mkdir") return;
       if (command === "plugin:fs|read_dir") return [...files.keys()].filter(path => path.startsWith("/managed/themes/"))
         .map(path => ({ name: path.split("/").at(-1), isFile: true }));
-      const path = (args as { path: string })?.path;
-      if (command === "plugin:fs|read_text_file" || command === "read_import_text") {
+      const path = command === "read_preference" ? `/managed/${(args as { key: string }).key}` : (args as { path: string })?.path;
+      if (command === "read_preference" || command === "read_import_text") {
         await reads.get(path);
         const text = files.get(path) ?? "";
-        return command === "read_import_text" ? text : [...new TextEncoder().encode(text)];
+        return text;
       }
-      if (command === "plugin:fs|write_text_file" || command === "save_theme_profile") {
-        const profile = args as { id: string; text: string };
+      if (command === "write_preference" || command === "save_theme_profile") {
+        const profile = args as { id: string; key: string; text: string };
         const destination = command === "save_theme_profile" ? `/managed/themes/${profile.id}.json`
-          : decodeURIComponent(options?.headers?.path ?? "");
+          : `/managed/${profile.key}`;
         writes.push(destination); await gate;
         if (typeof fail === "function" ? fail(destination) : fail) throw new Error("Theme disk failure");
-        files.set(destination, command === "save_theme_profile" ? profile.text : new TextDecoder().decode(args as Uint8Array)); return;
+        files.set(destination, profile.text); return;
       }
       throw new Error(`Unexpected theme operation: ${command}`);
     },

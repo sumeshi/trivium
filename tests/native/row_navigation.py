@@ -104,6 +104,7 @@ class WebView:
         self.connection: HTTPConnection | None = None
         self.set_port(port)
         self.session: str | None = None
+        self.application: ApplicationSession | None = None
         self.transport_retries: list[str] = []
 
     def set_port(self, port: int) -> None:
@@ -151,6 +152,13 @@ class WebView:
         return self.request("POST", self.route("execute/async"), {"script": source, "args": list(args)})
 
     def command(self, name: str, payload: dict[str, Any] | None = None, *, request: bool = False) -> Any:
+        # Fixture setup uses the same user-approved files as the application.
+        # Permission boundary checks invoke IPC directly to verify refusals.
+        from native_file_picker import approve_test_input, approve_test_output
+        if name == "create_project":
+            approve_test_input(self, Path(payload["path"]))
+        elif name == "export_project":
+            approve_test_output(self, Path(payload["destination"]), "project", payload["projectId"])
         args = {} if payload is None else {"request" if request else "payload": payload}
         value = self.async_script(
             "const done=arguments[arguments.length-1];"
@@ -349,6 +357,7 @@ class WebView:
               return response;
             },error=>{entry.fetch_failed=performance.now();entry.error=String(error);throw error;});
           };
+          window.__nativePickerFetch=wrapped;
           window.fetch=wrapped;
           return window.fetch===wrapped;
         """), "Native IPC fetch interception must be writable"
@@ -558,6 +567,7 @@ def main() -> None:
                         return False
                 wait_for(ready, bool, "tauri-driver starts", 20)
                 application = ApplicationSession(binary, environment, evidence)
+                web.application = application
                 report["startup"] = application.details
                 session = web.request("POST", "/session", {"capabilities": {"alwaysMatch": application.capabilities}})
                 web.session = session["sessionId"]

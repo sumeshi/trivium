@@ -17,7 +17,12 @@ pub async fn export_project(
     payload: ExportProjectPayload,
     request_id: Option<String>,
 ) -> Result<ExportResult, String> {
-    let store = state.projects.clone();
+    let selection = state.save_destinations.take(
+        super::save_destination::SaveKind::Project,
+        Some(payload.project_id),
+        &payload.destination,
+    )?;
+    let store = state.projects.clone().with_selected_output(selection);
     let project_id = Some(payload.project_id);
     run_job_with_request(app, JobKind::Export, project_id, request_id, move |job| {
         ops::export::export_project_with_job(&store, payload, &job)
