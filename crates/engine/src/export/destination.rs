@@ -185,13 +185,43 @@ fn regular_file_identity(path: &Path) -> io::Result<same_file::Handle> {
     }
 }
 
-/// The objects behind a native Save selection. Keeping identity handles alive
-/// also prevents deletion followed by inode reuse from passing the final check.
+#[cfg(not(windows))]
+type SelectionIdentity = same_file::Handle;
+
+// MoveFileExW can refuse to replace a destination held open even with
+// FILE_SHARE_DELETE. Snapshot the same volume/file ID used by same-file,
+// plus the creation FILETIME to distinguish a reused ID on the same volume.
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+struct SelectionIdentity {
+    volume: u64,
+    file_index: u64,
+    created: Option<u64>,
+}
+
+#[cfg(windows)]
+impl SelectionIdentity {
+    fn from_handle(handle: same_file::Handle) -> io::Result<Self> {
+        let info = winapi_util::file::information(handle.as_file())?;
+        if info.file_index() == 0 {
+            return Err(io::Error::other(
+                "Cannot verify the identity of the selected output.",
+            ));
+        }
+        Ok(Self {
+            volume: info.volume_serial_number(),
+            file_index: info.file_index(),
+            created: info.creation_time(),
+        })
+    }
+}
+
+/// The directory and file approved by the native Save dialog.
 #[derive(Debug)]
 pub struct SelectedOutput {
     path: PathBuf,
-    directory: same_file::Handle,
-    file: Option<same_file::Handle>,
+    directory: SelectionIdentity,
+    file: Option<SelectionIdentity>,
 }
 
 impl SelectedOutput {
@@ -216,6 +246,11 @@ impl SelectedOutput {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
+        #[cfg(windows)]
+        let (directory, file) = (
+            SelectionIdentity::from_handle(directory)?,
+            file.map(SelectionIdentity::from_handle).transpose()?,
+        );
         Ok(Self {
             path: path.to_owned(),
             directory,

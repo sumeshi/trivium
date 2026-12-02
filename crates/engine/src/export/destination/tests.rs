@@ -213,7 +213,18 @@ fn queued_saves_recheck_the_selected_file_and_its_parent_before_publication() {
     fs::write(&path, "unrelated replacement").unwrap();
     assert!(write_export_file(&replacement, &path, true, b"new output").is_err());
     assert_eq!(fs::read(&path).unwrap(), b"unrelated replacement");
-    write_export_file(&grant(), &path, true, b"confirmed replacement").unwrap();
+    let confirmed = grant();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("a queued Save must leave the Windows destination closed");
+    }
+    write_export_file(&confirmed, &path, true, b"confirmed replacement").unwrap();
+    drop(confirmed);
     assert_eq!(fs::read(&path).unwrap(), b"confirmed replacement");
 
     drop(replacement);
