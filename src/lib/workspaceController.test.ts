@@ -100,7 +100,7 @@ test("a late annotation remains persisted by its backend but cannot repopulate a
   assert.equal(get(a.workspace.rowsCache).get(2)?.flag, "critical");
   a.workspace.dispose();
   assert.deepEqual(a.cancelled, []); // Mutations are never owned by a read scope.
-  mutation.resolve({ entry: null, revision: 1, flaggedRecords: 100 });
+  mutation.resolve({ entry: null, revision: 1, changed: true, flaggedRecords: 100 });
   await updating;
   assert.equal(get(a.workspace.rowsCache).size, 0);
   assert.equal(get(b.workspace.rowsCache).get(2)?.cells.c1.text, "B");
@@ -538,7 +538,7 @@ test("a late page cannot erase a successful annotation after its old cache page 
   workspace.scrollTop.set(0);
   const loading = queries.requestPage(0);
   await settle();
-  mutation.resolve({ entry: { flag: "critical", memo: null, tags: [], bookmarked: false }, revision: 1, flaggedRecords: 1 });
+  mutation.resolve({ entry: { flag: "critical", memo: null, tags: [], bookmarked: false }, revision: 1, changed: true, flaggedRecords: 1 });
   await saving;
   pages[0].resolve(response(0, [row(2)]));
   await settle();
@@ -579,12 +579,12 @@ for (const scenario of ["failed", "queued-small", "later-small"] as const) {
     const saveSmaller = () => workspace.saveAnnotation(get(workspace.currentProjectId)!, baseline, { memo: smallEntry.memo });
     if (scenario === "queued-small") smaller = saveSmaller();
     if (scenario === "failed") mutations[0].reject(new Error("disk full"));
-    else mutations[0].resolve({ entry: largeEntry, revision: 1, flaggedRecords: 0 });
+    else mutations[0].resolve({ entry: largeEntry, revision: 1, changed: true, flaggedRecords: 0 });
     await first;
     await settle();
     if (scenario === "queued-small") {
       assert.equal(reads.length, 0, "the recovery read waits for every pending save");
-      mutations[1].resolve({ entry: smallEntry, revision: 2, flaggedRecords: 0 });
+      mutations[1].resolve({ entry: smallEntry, revision: 2, changed: true, flaggedRecords: 0 });
       await smaller;
       await settle();
     }
@@ -601,7 +601,7 @@ for (const scenario of ["failed", "queued-small", "later-small"] as const) {
       smaller = saveSmaller();
       await settle();
       assert.equal(reads.length, 1, "the smaller retry must finish saving before recovery");
-      mutations[1].resolve({ entry: smallEntry, revision: 2, flaggedRecords: 0 });
+      mutations[1].resolve({ entry: smallEntry, revision: 2, changed: true, flaggedRecords: 0 });
       await smaller;
       await settle();
       assert.equal(reads.length, 2);
@@ -661,7 +661,7 @@ for (const succeeds of [false, true]) {
     assert.equal(workspace.currentVisiblePage(), 0);
     await settle();
     assert.deepEqual(offsets, [], "an oversized pending value remains blocked during resize");
-    if (succeeds) mutation.resolve({ entry: largeEntry, revision: 1, flaggedRecords: 0 });
+    if (succeeds) mutation.resolve({ entry: largeEntry, revision: 1, changed: true, flaggedRecords: 0 });
     else mutation.reject(new Error("disk full"));
     assert.equal(await saving, succeeds);
     await settle();
@@ -764,7 +764,7 @@ for (const included of [true, false]) {
     assert.equal(get(workspace.rowsCache).has(2), false);
     assert.equal(get(workspace.flaggedCount), 1);
     assert.equal(get(workspace.filteredFlaggedCount), 0, "membership is unknown until committed recount");
-    mutation.resolve({ entry: { flag: "critical", memo: null, tags: [], bookmarked: false }, revision: 1, flaggedRecords: 1 });
+    mutation.resolve({ entry: { flag: "critical", memo: null, tags: [], bookmarked: false }, revision: 1, changed: true, flaggedRecords: 1 });
     await saving; await settle();
     assert.equal(requests, 2);
     assert.equal(get(workspace.flaggedCount), 1);
@@ -777,7 +777,7 @@ for (const included of [true, false]) {
 test("an older durable annotation page retries even when no frontend annotation event was observed", async () => {
   const pages: Array<ReturnType<typeof deferred<QueryProjectRowsResponse>>> = [];
   const { workspace, queries } = setup({
-    updateFlag: async () => ({ entry: { flag: "critical", memo: null, tags: [], bookmarked: false }, revision: 2, flaggedRecords: 1 }),
+    updateFlag: async () => ({ entry: { flag: "critical", memo: null, tags: [], bookmarked: false }, revision: 2, changed: true, flaggedRecords: 1 }),
     queryProjectRows: () => { const reply = deferred<QueryProjectRowsResponse>(); pages.push(reply); return reply.promise; },
   }, "annotation-durable-revision");
   workspace.registerLoadedPage(0, 0, [normalizeRow(row(2))]);

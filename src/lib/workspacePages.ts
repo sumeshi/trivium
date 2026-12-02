@@ -184,8 +184,11 @@ export function createWorkspacePages(currentVisiblePage: () => number) {
     evictPages();
   }
 
-  /** Clears page-cache bookkeeping when the result set or project changes. */
+  /** Discard delivered rows and their positions together. In-flight reads retain their owners. */
   function resetPageCache(): void {
+    rowsCache.set(new Map());
+    positionToRowIndex.set(new Map());
+    loadedPages.set(new Set());
     pageCacheMeta = new Map();
     pageAccessClock = 0;
     largePages.set(new Set());

@@ -51,7 +51,7 @@ test("a note-only save from a stale open editor preserves earlier queued tags an
     } else {
       order.push("bookmark"); stored = { ...stored, bookmarked: true };
     }
-    return { entry: structuredClone(stored), revision: ++revision, flaggedRecords: 1 };
+    return { entry: structuredClone(stored), revision: ++revision, changed: true, flaggedRecords: 1 };
   });
   const api = createBackend();
   const apply = api.bulkApply({ projectId: "note-after-bulk", target: "all", flag: "critical", add_tags: ["review"] }, () => true);

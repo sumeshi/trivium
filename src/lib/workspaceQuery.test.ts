@@ -206,7 +206,7 @@ test("a stale annotation prefetch yields its slot to the current visible page in
 });
 
 function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
-  const calls: Array<{ args: QueryProjectRowsArgs; resolve: (count?: number) => void; reject: (message: string) => void }> = [];
+  const calls: Array<{ args: QueryProjectRowsArgs; resolve: (count?: number, revision?: number, rowShift?: number) => void; reject: (message: string) => void }> = [];
   const notices: string[] = [], cancelled: string[] = [];
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("query-state");
@@ -214,12 +214,12 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
     columns, columns_meta: [], hidden_columns: hiddenColumns,  } as unknown as LoadProjectResponse);
   workspace.hiddenColumns.set(new Set(hiddenColumns));
   const backend = { queryProjectRows: (args: QueryProjectRowsArgs) => new Promise<QueryProjectRowsResponse>((resolve, reject) => {
-    calls.push({ args, reject: message => reject(new Error(message)), resolve: (count = TOTAL) => {
+    calls.push({ args, reject: message => reject(new Error(message)), resolve: (count = TOTAL, revision = 0, rowShift = 0) => {
       const offset = args.offset ?? 0;
-      resolve({ offset, rows: count > offset ? [{ color: null,  row_index: offset, cells: Object.fromEntries((args.pageColumns ?? columns)
+      resolve({ offset, rows: count > offset ? [{ color: null,  row_index: offset + rowShift, cells: Object.fromEntries((args.pageColumns ?? columns)
         .map(column => [column, { truncated: false, length: Array.from(column === "c1" ? args.search || "source" : column + " source").length,  kind: "string", text: column === "c1" ? args.search || "source" : column + " source" }])),
-        flag: "", memo: "", tags: [], bookmarked: false }] : [], total_rows: TOTAL,
-        total_filtered_rows: count, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0 });
+        flag: "", memo: "", tags: [], bookmarked: Boolean(args.bookmarkedOnly) }] : [], total_rows: TOTAL,
+        total_filtered_rows: count, annotated_total: 0, annotated_filtered: 0, annotation_revision: revision });
     } });
   }), cancelRequest: async (requestId: string) => { cancelled.push(requestId); return 1; } } as unknown as Backend;
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
@@ -233,6 +233,41 @@ function queryPayload(args: QueryProjectRowsArgs) {
   const { requestId: _, ...payload } = args;
   return payload;
 }
+
+test("paging past a bookmark changed by another writer retires the earlier result positions", async () => {
+  const { workspace, queries, calls, filters } = queryStateSetup();
+  queries.initialize({ ...filters(), bookmarkedOnly: true });
+  async function page(index: number, count: number, revision: number, shift: number) {
+    const fetching = queries.requestPage(index);
+    await settle();
+    calls.at(-1)!.resolve(count, revision, shift);
+    await fetching;
+  }
+  await page(0, 502, 8, 0);
+  await page(1, 502, 8, 0);
+  assert.deepEqual([...get(workspace.loadedPages)], [0, 1], "pages from the same snapshot stay cached");
+
+  const olderRead = queries.requestPage(1, true);
+  await settle();
+  const oldResponse = calls.at(-1)!;
+  // An external client removes the first bookmark. Every remaining row shifts.
+  await page(2, 501, 9, 1);
+  assert.deepEqual([...get(workspace.loadedPages)], [2]);
+  assert.deepEqual([...get(workspace.positionToRowIndex)], [[500, 501]]);
+  assert.deepEqual([...get(workspace.rowsCache).keys()], [501]);
+
+  oldResponse.resolve(502, 8);
+  await settle();
+  assert.deepEqual([...get(workspace.loadedPages)], [2], "in-flight older pages cannot reintroduce stale data");
+  const retry = calls.at(-1)!;
+  assert.notEqual(retry, oldResponse);
+  assert.equal(retry.args.offset, PAGE_SIZE);
+  retry.resolve(501, 9, 1);
+  await olderRead;
+  await page(0, 501, 9, 1);
+  assert.deepEqual([...get(workspace.positionToRowIndex)], [[500, 501], [250, 251], [0, 1]]);
+  workspace.dispose();
+});
 
 test("an initial query failure has an unknown result count and a persistent reason until explicit Retry", async () => {
   const { workspace, queries, calls, notices } = queryStateSetup();

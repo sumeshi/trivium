@@ -120,7 +120,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   function registerLoadedPage(page: number, offset: number, rows: CachedRow[], annotationRevision?: number): void {
     if (!isAnnotationRevisionCurrent(annotationRevision)) return;
-    if (annotationRevision !== undefined) lastAnnotationRevision = annotationRevision;
+    if (annotationRevision !== undefined) {
+      // A revision we have not reconciled locally can change any cached row or
+      // its position in an annotation-filtered result, including other pages.
+      if (lastAnnotationRevision >= 0 && annotationRevision > lastAnnotationRevision) resetPageCache();
+      lastAnnotationRevision = annotationRevision;
+    }
     registerPage(page, offset, rows.map((row) => {
       const pending = pendingAnnotations.get(row.row_index);
       if (!pending) return row;
@@ -307,6 +312,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       state.patches.delete(sequence);
       publishAnnotation(rowIndex, state);
       if (updated.revision >= lastAnnotationRevision) {
+        const ownAdvance = updated.changed ? 1 : 0;
+        if (lastAnnotationRevision >= 0 && updated.revision > lastAnnotationRevision + ownAdvance) {
+          resetPageCache();
+          needsAnnotationRefresh = true;
+        }
         lastAnnotationRevision = updated.revision;
         flaggedCount.set(Math.max(0, updated.flaggedRecords + pendingFlagDelta()));
       }
@@ -418,10 +428,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     if (disposed) return;
     disposed = true;
     invalidateViewRequests();
-    rowsCache.set(new Map());
-    positionToRowIndex.set(new Map());
     pendingPages.set(new Set());
-    loadedPages.set(new Set());
     resetPageCache();
     selectedRowIds.set(new Set());
     selectionScope = null;

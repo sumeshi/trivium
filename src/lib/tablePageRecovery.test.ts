@@ -13,13 +13,13 @@ globalThis.HTMLElement=class {};globalThis.Element=class {};
 const Table=await compileHeadless('DataTable');
 const settle=async()=>{for(let step=0;step<24;step++){await Promise.resolve();await tick();}};
 {
- const offsets=[];let release;const held=new Promise(resolve=>{release=resolve;});
- const row=id=>({row_index:id,cells:{c1:{kind:'string',text:String(id)}},flag:'',memo:'',tags:[],bookmarked:false});
+ const offsets=[];let revision=0;let release;const held=new Promise(resolve=>{release=resolve;});
+ const row=id=>({row_index:id,cells:{c1:{kind:'string',text:String(id)}},flag:'',memo:revision?'reviewed externally':'',tags:[],bookmarked:false});
  const records=offset=>Array.from({length:Math.min(250,276-offset)},(_,i)=>row(offset+i));
  const filters=search=>({search,searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null});
  const api={cancelRequest:async()=>0,queryProjectRows:async args=>{
   offsets.push(args.offset);if(args.offset===0)await held;
-  return {offset:args.offset,rows:records(args.offset),total_rows:276,total_filtered_rows:276,annotated_total:0,annotated_filtered:0,annotation_revision:0};
+  return {offset:args.offset,rows:records(args.offset),total_rows:276,total_filtered_rows:276,annotated_total:0,annotated_filtered:0,annotation_revision:revision};
  }};
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
  workspace.projectDetail.set({project:{meta:{id:'bootstrap',total_records:276}},columns:['c1'],columns_meta:[],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],hidden_columns:[],});
@@ -33,6 +33,13 @@ const settle=async()=>{for(let step=0;step<24;step++){await Promise.resolve();aw
  assert.equal(get(workspace.queryCountKnown),false);assert.equal(table.$capture_state().rowSlots.length,0,'a held first response must not publish placeholder rows');
  release();await applying;await settle();
  assert.equal(get(workspace.queryCountKnown),true);assert.deepEqual(offsets,[0,250],'normal visible-range prefetch resumes after the first result');
+ // A prefetched page observes a change on disk while page zero stays on screen.
+ revision=1;
+ await queries.requestPage(1,true);await settle();
+ assert.deepEqual(offsets,[0,250,250,0],'the visible page reloads without scrolling');
+ const first=table.$capture_state().virtualRows.find(item=>item.position===0);
+ assert.equal(first.row.memo,'reviewed externally');
+ assert.equal(get(workspace.scrollTop),0);
  table.$destroy();workspace.dispose();
 }
 for(const succeeds of [false,true]){

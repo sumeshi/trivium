@@ -33,7 +33,6 @@ import type {
   SurroundingRows,
   ProjectRow,
   ProjectSummary,
-  FlagEntry,
   ViewState,
   ImportOptions,
   ImportPreview,
@@ -92,9 +91,7 @@ export interface UpdateFlagArgs extends AnnotationPatch {
   rowIndex: number;
 }
 
-export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "entry" | "change"> & {
-  entry: FlagEntry | null;
-};
+export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "change"> & { changed: boolean };
 
 export interface HiddenColumnsArgs {
   projectId: string;
@@ -756,7 +753,7 @@ class NativeBackend implements Backend {
   async updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult> {
     const snapshot = structuredClone(args);
     return queueAnnotationWrite(snapshot.projectId, async () => {
-      const { change, ...result } = await invoke<UpdateFlagResult & Pick<Wire.UpdateFlagResponse, "change">>("update_flag", {
+      const { change, ...result } = await invoke<Wire.UpdateFlagResponse>("update_flag", {
         payload: {
           projectId: snapshot.projectId,
           row_index: snapshot.rowIndex,
@@ -764,7 +761,7 @@ class NativeBackend implements Backend {
         },
       });
       if (change) markAnnotationsChanged(snapshot.projectId, change);
-      return result;
+      return { ...result, changed: Boolean(change) };
     });
   }
 

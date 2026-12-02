@@ -94,10 +94,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     JSON.stringify([normalizeSearchText(filters.search), filters.flag, filters.bookmarkedOnly, effectiveSearchColumns(filters.search, filters.searchColumns),
       get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
   const clearPages = () => {
-    workspace.rowsCache.set(new Map());
-    workspace.positionToRowIndex.set(new Map());
     workspace.pendingPages.set(new Set());
-    workspace.loadedPages.set(new Set());
     workspace.resetPageCache();
     failedPages.clear();
     publishError();

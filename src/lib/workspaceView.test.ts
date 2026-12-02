@@ -195,7 +195,7 @@ test("protecting unsupported view settings still allows annotations to be saved"
     loadViewState: async () => ({ state: { ...saved(), flagFilter: "future-value" as never }, status: "ok" }),
     updateFlag: async args => {
       annotations.push(String(args.memo));
-      return { entry: { flag: "", memo: args.memo ?? null, tags: [], bookmarked: false }, revision: 1, flaggedRecords: 0 };
+      return { entry: { flag: "", memo: args.memo ?? null, tags: [], bookmarked: false }, revision: 1, changed: true, flaggedRecords: 0 };
     },
   }, id);
   state.workspace.backend.set(state.backend);
