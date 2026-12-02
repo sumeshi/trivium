@@ -123,6 +123,24 @@ def emit_unexpected_ipc_errors(entries: list[dict[str, Any]]) -> None:
         print("::error title=Unexpected native IPC::" + json.dumps(safe, sort_keys=True, separators=(",", ":")), flush=True)
 
 
+def emit_workspace_js_errors(errors: list[dict[str, Any]], stages: list[str]) -> None:
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    known = {"resize-observer", "TypeError", "ReferenceError", "RangeError", "SyntaxError", "AbortError", "NetworkError"}
+    summaries = set()
+    for error in errors:
+        stage = error.get("stage")
+        message = str(error.get("message"))
+        category = "resize-observer" if message.startswith("ResizeObserver loop ") else error.get("name")
+        if not isinstance(category, str) or category not in known:
+            category = "rejection" if error.get("rejection") is True else "script-error"
+        column = error.get("column")
+        summaries.add((stage if stage in stages else "setup/restart", category,
+                       column if type(column) is int and 0 < column <= 2_000_000 else 0))
+    for stage, category, column in sorted(summaries):
+        print(f"::error title=Native WebView JavaScript::{stage} · {category} · script column {column}", flush=True)
+
+
 def emit_workspace_failure(stage: str, error: Exception) -> None:
     """Publish only fixed stages and code locations, never assertion values."""
     if os.environ.get("GITHUB_ACTIONS") != "true":
@@ -203,8 +221,10 @@ class WorkspaceView(WebView):
         assert self.script("""
           window.__workspaceErrors=[];window.__workspaceIpc=[];window.__workspaceIpcSequence=0;
           window.__workspaceIpcErrors=new Map();window.__workspaceIpcLostErrors=0;
-          addEventListener('error',e=>window.__workspaceErrors.push(e.message));
-          addEventListener('unhandledrejection',e=>window.__workspaceErrors.push(String(e.reason)));
+          addEventListener('error',e=>window.__workspaceErrors.push({stage:window.__workspaceTestStage,
+            message:e.message,name:e.error?.name,column:e.colno}));
+          addEventListener('unhandledrejection',e=>window.__workspaceErrors.push({stage:window.__workspaceTestStage,
+            message:String(e.reason),name:e.reason?.name,rejection:true}));
           const original=window.fetch;
           const failed=(entry,error)=>{
             entry.error=String(error);
@@ -1195,6 +1215,7 @@ def main() -> None:
                         "table text size without layout changes"}:
                     continue
                 print(f"CHECK: {stage}", flush=True)
+                web.script("window.__workspaceTestStage=arguments[0];", stage)
                 run()
                 web = app.web
                 report["stages"].append(stage)
@@ -1203,7 +1224,9 @@ def main() -> None:
             assert report["stages"], "No native checks were selected."
             sessions = app.sessions + [app.web.diagnostics()]
             assert not any(session.get("ipc_errors_lost", 0) for session in sessions), "Native IPC error history overflowed"
-            assert not any(session["js_errors"] for session in sessions)
+            js_errors = [error for session in sessions for error in session["js_errors"]]
+            emit_workspace_js_errors(js_errors, report["stages"])
+            assert not js_errors
             errors = [entry for session in sessions for entry in session["ipc"] if "error" in entry]
             cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"query_project_rows", "load_project", "locate_project_row", "get_cell", "get_row_cells", "surrounding_rows", "group_tree", "bulk_preview"}]
             # The feedback scenario deliberately types one invalid timestamp;
