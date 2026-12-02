@@ -38,7 +38,7 @@ use crate::{
 };
 
 use self::page_read::{
-    apply_page_colors, collect_node_columns, is_unconditional_page, load_page_color_rules,
+    apply_page_colors, is_unconditional_page, load_page_color_rules,
 };
 use super::util::DEFAULT_PAGE_SIZE;
 
@@ -172,7 +172,7 @@ pub fn query_project_rows_with_projection(
         .collect();
 
     let database_path = store.database_path(&meta.id);
-    let color_rules = load_page_color_rules(&project_dir);
+    let color_rules = load_page_color_rules(&project_dir, &columns);
     let mut page_projection: Vec<String> = visible_columns
         .iter()
         .map(|column| column.id.clone())
@@ -183,14 +183,13 @@ pub fn query_project_rows_with_projection(
     // Color rules may read a hidden column. Add only rule columns that are not
     // already part of the visible projection; they are evaluated separately
     // and never become row data or cells.
-    for rule in &color_rules {
-        collect_node_columns(&rule.condition, &mut |column| {
-            if columns.iter().any(|name| name.as_str() == column)
-                && !page_projection.iter().any(|known| known.as_str() == column)
-            {
-                page_projection.push(column.to_string());
+    if !color_rules.is_empty() {
+        let mut projected: std::collections::HashSet<_> = page_projection.iter().cloned().collect();
+        for column in color_rules.iter().flat_map(|rule| &rule.columns) {
+            if projected.insert(column.clone()) {
+                page_projection.push(column.clone());
             }
-        });
+        }
     }
     page_projection.push(INTERNAL_ROW_ID.to_string());
 
@@ -215,7 +214,7 @@ pub fn query_project_rows_with_projection(
         job.report_progress(2, Some(3), Some("Building page".into()));
         let mut rows =
             page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags)?;
-        apply_page_colors(&mut rows, &page_df, &color_rules)?;
+        apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
 
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
@@ -268,7 +267,7 @@ pub fn query_project_rows_with_projection(
             job.report_progress(2, Some(3), Some("Building page".into()));
             let mut rows =
                 page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags)?;
-            apply_page_colors(&mut rows, &page_df, &color_rules)?;
+            apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
 
             let annotated_filtered = if cached.ids.len() == total_rows {
                 annotated_total
@@ -313,7 +312,7 @@ pub fn query_project_rows_with_projection(
         .map_err(AppError::from)?;
     let mut rows =
         page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &target.flags)?;
-    apply_page_colors(&mut rows, &page_df, &color_rules)?;
+    apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
 
     job.report_progress(3, Some(3), Some("Rows ready".into()));
 

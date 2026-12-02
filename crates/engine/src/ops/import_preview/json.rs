@@ -163,16 +163,17 @@ pub(super) fn preview(
     let mut wide = false;
     for value in &values {
         job.check_cancelled()?;
-        visit_leaves(value, "", &mut |pointer, _| {
-            if pointers.contains(&pointer) {
-                return;
+        visit_leaves(value, |pointer, _| {
+            if pointers.iter().any(|existing| existing == pointer) {
+                return Ok(());
             }
             if pointers.len() == MAX_COLUMNS {
                 wide = true;
             } else {
-                pointers.push(pointer);
+                pointers.push(pointer.to_owned());
             }
-        });
+            Ok(())
+        })?;
     }
     if wide {
         preview.truncated = true;
@@ -190,11 +191,12 @@ pub(super) fn preview(
     for value in values {
         let mut row = vec![None; columns.len()];
         // Use the importer's object-field traversal. Arrays occupy a single cell.
-        visit_fields(&value, "", &mut |pointer, field| {
+        visit_fields(&value, |pointer, field| {
             if let Some(&index) = columns.get(pointer) {
                 row[index] = value_to_cell(field);
             }
-        });
+            Ok(())
+        })?;
         if !preview.add_row(row) {
             break;
         }

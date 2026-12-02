@@ -11,7 +11,7 @@ use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically, PublishMode};
 use crate::jobs::JobContext;
 use crate::models::ProjectMeta;
-use crate::project_io::{read_project_schema_columns, ProjectBatchReader};
+use crate::project_io::{is_internal_column, read_project_schema_columns, ProjectBatchReader};
 use crate::store::ProjectsStore;
 use crate::value_utils::analysis_key;
 
@@ -164,6 +164,7 @@ fn load_keys(
     let schema = read_project_schema_columns(&path).map_err(AppError::from)?;
     let lookup = schema
         .iter()
+        .filter(|name| !is_internal_column(name))
         .map(|name| (name.to_lowercase(), name))
         .collect::<HashMap<_, _>>();
     let names = requested

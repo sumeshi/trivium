@@ -27,7 +27,7 @@ pub struct ColorRulesResponse {
 /// Trims names, validates colors, and lowercases the hex digits. Rules with a
 /// blank name are dropped rather than persisted as unlabelled entries.
 fn normalize_rules(rules: Vec<ColorRule>) -> Result<Vec<ColorRule>, AppError> {
-    let mut normalized = Vec::with_capacity(rules.len());
+    let mut normalized = Vec::with_capacity(rules.len().min(MAX_COLOR_RULES));
     for rule in rules {
         if rule.condition.reads_tags() {
             return Err(AppError::Message(
@@ -38,16 +38,15 @@ fn normalize_rules(rules: Vec<ColorRule>) -> Result<Vec<ColorRule>, AppError> {
         if name.is_empty() {
             continue;
         }
+        if normalized.len() == MAX_COLOR_RULES {
+            return Err(AppError::Message("Too many color rules (max 50).".into()));
+        }
+        crate::condition::PreparedNode::prepare(&rule.condition)?;
         normalized.push(ColorRule {
             name: name.to_string(),
             condition: rule.condition,
             color: normalize_color(&rule.color)?,
         });
-    }
-    if normalized.len() > MAX_COLOR_RULES {
-        return Err(AppError::Message(
-            "Too many color rules (max 50).".to_string(),
-        ));
     }
     Ok(normalized)
 }

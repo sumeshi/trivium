@@ -412,3 +412,82 @@ fn clearing_rules_removes_colors_from_query_results() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn hidden_color_inputs_keep_the_same_meaning_as_search() {
+    let (root, store, id, ids) = setup();
+    let user = common::id(&ids, "user");
+    let visible = vec![common::id(&ids, "host")];
+    let conditions = [
+        condition("", Op::Contains, &["powershell"]),
+        condition("", Op::Regex, &["alice powershell$"]),
+        condition(&user.to_uppercase(), Op::Eq, &["alice"]),
+    ];
+    for predicate in conditions {
+        save(
+            &store,
+            id,
+            vec![rule("highlight", predicate.clone(), "#abc")],
+        );
+        let page = |condition| {
+            ops::rows::query_project_rows_with_projection(
+                &store,
+                QueryRowsPayload {
+                    project_id: id,
+                    spec: QuerySpec {
+                        condition,
+                        ..Default::default()
+                    },
+                    offset: None,
+                    limit: None,
+                },
+                Some(&visible),
+                &trivium_engine::jobs::JobContext::none(),
+            )
+            .unwrap()
+            .rows
+        };
+        let expected: Vec<_> = page(Some(predicate))
+            .into_iter()
+            .map(|row| row.row_index)
+            .collect();
+        assert!(!expected.is_empty());
+        let colored: Vec<_> = page(None)
+            .into_iter()
+            .filter_map(|row| {
+                assert_eq!(row.cells.len(), 1);
+                row.color.map(|_| row.row_index)
+            })
+            .collect();
+        assert_eq!(colored, expected);
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn invalid_color_predicates_cannot_break_pages_or_overwrite_valid_rules() {
+    let (root, store, id, ids) = setup();
+    let user = common::id(&ids, "user");
+    let valid = rule("alice", condition(&user, Op::Eq, &["alice"]), "#abc");
+    let invalid = rule("bad regex", condition(&user, Op::Regex, &["["]), "#def");
+    save(&store, id, vec![valid.clone()]);
+    let rules = vec![invalid, valid.clone()];
+    assert!(save_color_rules(
+        &store,
+        SaveColorRulesPayload {
+            project_id: id,
+            rules: rules.clone()
+        }
+    )
+    .is_err());
+    assert_eq!(load(&store, id), vec![valid]);
+    let bytes = serde_json::to_vec(&rules).unwrap();
+    let dir = store.project_dir(&id);
+    save_setting_bytes(&dir, "colors", &bytes).unwrap();
+    let page = query(&store, id);
+    assert_eq!(page.rows.len(), 12);
+    assert_eq!(page.rows[0].color.as_deref(), Some("#abc"));
+    assert!(page.rows[6].color.is_none());
+    assert_eq!(load_setting_bytes(&dir, "colors").unwrap(), Some(bytes));
+    let _ = fs::remove_dir_all(root);
+}

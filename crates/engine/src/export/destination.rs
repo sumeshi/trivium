@@ -69,6 +69,12 @@ pub(crate) fn validate_destination(
     store: &ProjectsStore,
     allow_overwrite: bool,
 ) -> Result<PublishMode, AppError> {
+    let allow_overwrite = match &store.selected_output {
+        Some(selection) => {
+            selection.check(destination).map_err(anyhow::Error::from)? && allow_overwrite
+        }
+        None => allow_overwrite,
+    };
     ensure_destination_is_not_managed(destination, store)?;
     let mode = if allow_overwrite {
         PublishMode::Replace
@@ -108,11 +114,20 @@ pub(crate) fn ensure_destination_is_not_managed(
             return Err(managed_error());
         }
     }
-    if !destination.exists() {
-        return Ok(());
-    }
-    let destination =
-        same_file::Handle::from_path(destination).context("failed to inspect output identity")?;
+    let destination = match regular_file_identity(destination) {
+        Ok(identity) => identity,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+            return Err(AppError::Message(
+                "Choose a regular file as the output destination.".into(),
+            ));
+        }
+        Err(error) => {
+            return Err(anyhow::Error::new(error)
+                .context("failed to inspect output identity")
+                .into())
+        }
+    };
     let mut pending = directories;
     pending.extend(files);
     let mut visited = HashSet::new();
@@ -136,7 +151,7 @@ pub(crate) fn ensure_destination_is_not_managed(
                 pending.push(entry.context("failed to inspect managed entry")?.path());
             }
         } else if metadata.is_file() {
-            match same_file::Handle::from_path(&path) {
+            match regular_file_identity(&path) {
                 Ok(handle) if handle == destination => return Err(managed_error()),
                 Ok(_) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -150,6 +165,78 @@ pub(crate) fn ensure_destination_is_not_managed(
     }
     Ok(())
 }
+
+// Use the nonblocking regular-file open on Unix before testing hard-link identity.
+// A selected pipe (or a managed entry replaced by one) must not stall an export.
+fn regular_file_identity(path: &Path) -> io::Result<same_file::Handle> {
+    #[cfg(unix)]
+    {
+        same_file::Handle::from_file(crate::source_file::open_regular(path)?)
+    }
+    #[cfg(not(unix))]
+    {
+        if !fs::metadata(path)?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Not a regular file",
+            ));
+        }
+        same_file::Handle::from_path(path)
+    }
+}
+
+/// The objects behind a native Save selection. Keeping identity handles alive
+/// also prevents deletion followed by inode reuse from passing the final check.
+#[derive(Debug)]
+pub struct SelectedOutput {
+    path: PathBuf,
+    directory: same_file::Handle,
+    file: Option<same_file::Handle>,
+}
+
+impl SelectedOutput {
+    pub fn capture(path: &Path) -> io::Result<Self> {
+        let parent = path
+            .parent()
+            .filter(|_| path.is_absolute() && path.file_name().is_some())
+            .ok_or_else(|| io::Error::other("Choose an absolute output file path."))?;
+        #[cfg(unix)]
+        let directory = {
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK)
+                .open(parent)?;
+            same_file::Handle::from_file(file)?
+        };
+        #[cfg(not(unix))]
+        let directory = same_file::Handle::from_path(parent)?;
+        let file = match regular_file_identity(path) {
+            Ok(file) => Some(file),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            directory,
+            file,
+        })
+    }
+
+    fn check(&self, path: &Path) -> io::Result<bool> {
+        let current = Self::capture(path)?;
+        if self.path != current.path
+            || self.directory != current.directory
+            || self.file != current.file
+        {
+            return Err(io::Error::other(
+                "The selected output changed. Choose its destination again.",
+            ));
+        }
+        Ok(self.file.is_some())
+    }
+}
+
 fn matches_managed_path(destination: &Path, managed: &Path, directory: bool) -> bool {
     #[cfg(windows)]
     {

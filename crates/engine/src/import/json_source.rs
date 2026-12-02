@@ -31,44 +31,62 @@ pub enum RecordFormat {
     JsonLines,
 }
 
-/// Escapes one JSON Pointer token (`~` -> `~0`, `/` -> `~1`).
-fn escape_pointer_token(token: &str) -> String {
-    token.replace('~', "~0").replace('/', "~1")
+/// Reuse the path buffer while visiting a child. Escaping is per JSON Pointer.
+pub(super) fn with_pointer_token<T>(
+    path: &mut String,
+    token: &str,
+    visit: impl FnOnce(&mut String) -> T,
+) -> T {
+    let start = path.len();
+    path.push('/');
+    for ch in token.chars() {
+        match ch {
+            '~' => path.push_str("~0"),
+            '/' => path.push_str("~1"),
+            _ => path.push(ch),
+        }
+    }
+    let result = visit(path);
+    path.truncate(start);
+    result
 }
 
-/// Visits every leaf of an object tree with its absolute JSON Pointer path.
-/// Arrays, scalars, and nested empty objects are leaves. An empty root object
-/// is still a record, but contributes no data columns.
-pub(crate) fn visit_leaves<'a, F>(value: &'a Value, prefix: &str, visit: &mut F)
-where
-    F: FnMut(String, &'a Value),
-{
-    match value {
-        Value::Object(map) if !map.is_empty() || prefix.is_empty() => {
+/// Arrays, scalars and nested empty objects are leaves. An empty root
+/// object is still a record but contributes no data columns.
+pub(crate) fn visit_leaves(
+    value: &Value,
+    mut visit: impl FnMut(&str, &Value) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    visit_fields(value, |pointer, field| {
+        if field.as_object().is_some_and(|map| !map.is_empty()) {
+            Ok(())
+        } else {
+            visit(pointer, field)
+        }
+    })
+}
+
+/// Visits object fields, including nonempty parent objects, without expanding arrays.
+pub(crate) fn visit_fields(
+    value: &Value,
+    mut visit: impl FnMut(&str, &Value) -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    fn walk(
+        value: &Value,
+        path: &mut String,
+        visit: &mut impl FnMut(&str, &Value) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        if let Value::Object(map) = value {
             for (key, child) in map {
-                let path = format!("{}/{}", prefix, escape_pointer_token(key));
-                visit_leaves(child, &path, visit);
+                with_pointer_token(path, key, |path| {
+                    visit(path, child)?;
+                    walk(child, path, visit)
+                })?;
             }
         }
-        other => visit(prefix.to_string(), other),
+        Ok(())
     }
-}
-
-/// Visits object fields, including nonempty parent objects, without expanding
-/// arrays. Pass 2 uses this to fill an existing parent column when the same
-/// path has scalar/container values in different records. Schema discovery
-/// continues to use `visit_leaves`, so ordinary nested objects add no columns.
-pub(crate) fn visit_fields<'a, F>(value: &'a Value, prefix: &str, visit: &mut F)
-where
-    F: FnMut(&str, &'a Value),
-{
-    if let Value::Object(map) = value {
-        for (key, child) in map {
-            let path = format!("{}/{}", prefix, escape_pointer_token(key));
-            visit(&path, child);
-            visit_fields(child, &path, visit);
-        }
-    }
+    walk(value, &mut String::new(), &mut visit)
 }
 
 /// Converts a present JSON value into its display cell text. Null is kept as
@@ -112,7 +130,7 @@ where
             self.budget.reset();
             let record_no = self.element + 1;
             let value = seq
-                .next_element_seed(ValueSeed::new(format!("/{}", self.element)))
+                .next_element_seed(ValueSeed::new(&mut format!("/{}", self.element)))
                 .map_err(|err| {
                     *self.error = Some(AppError::Message(format!(
                         "Failed to parse JSON: record {} in the JSON array: {}",

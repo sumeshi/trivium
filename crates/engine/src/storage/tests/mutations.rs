@@ -5,7 +5,7 @@ fn count_metadata_and_revision_fail_or_commit_with_the_annotation() {
     let fixture = Fixture::new();
     insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap();
     load_flags(&fixture.flags()).unwrap();
-    let connection = sqlite::connect(fixture.path()).unwrap();
+    let connection = sqlite::connect_existing(fixture.path()).unwrap();
     connection.execute_batch("CREATE TRIGGER fail_count BEFORE UPDATE OF revision ON project_state BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;").unwrap();
     assert!(patch_flag_atomic(&fixture.flags(), 0, &patch("critical")).is_err());
     assert_eq!(
@@ -33,7 +33,7 @@ fn count_metadata_and_revision_fail_or_commit_with_the_annotation() {
 
 #[test]
 fn concurrent_partial_patches_preserve_unmentioned_fields() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     load_flags(&fixture.flags()).unwrap();
     let barrier = Arc::new(Barrier::new(3));
     let mut handles = vec![];
@@ -74,7 +74,7 @@ fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
         );
         return;
     }
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
@@ -106,7 +106,7 @@ fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
 
 #[test]
 fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
@@ -146,7 +146,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
 
 #[test]
 fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
@@ -184,7 +184,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
 
 #[test]
 fn guarded_setting_saves_preserve_unreadable_sqlite_bytes() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     let unreadable = b"not json";
     save_setting_bytes(fixture.path(), "view_state", unreadable).unwrap();
     assert_eq!(
@@ -218,7 +218,7 @@ fn guarded_setting_saves_preserve_unreadable_sqlite_bytes() {
             .unwrap()["width"],
         12
     );
-    let db = sqlite::connect(fixture.path()).unwrap();
+    let db = sqlite::connect_existing(fixture.path()).unwrap();
     assert_eq!(
         db.pragma_query_value(None, "cache_size", |row| row.get::<_, i64>(0))
             .unwrap(),
@@ -231,6 +231,7 @@ fn inactive_cases_retain_no_database_handles() {
     let fixture = Fixture::new();
     for index in 0..32 {
         let case = fixture.path().join(index.to_string());
+        insert_project_meta(&case, &meta(Uuid::new_v4())).unwrap();
         save_setting(&case, "profile", &serde_json::json!({"index": index})).unwrap();
         patch_flag_atomic(&project_database_path(&case), 1, &patch("safe")).unwrap();
         let moved = fixture.path().join(format!("moved-{index}"));
@@ -283,7 +284,8 @@ fn unknown_flags_are_unflagged_without_losing_raw_annotations() {
     assert_eq!(changed.flagged_records, 0);
     let reopened = ProjectsStore::new(fixture.path().into()).unwrap();
     assert_eq!(reopened.try_find(&id).unwrap().unwrap().flagged_records, 0);
-    let (flags, count, version) = load_page_flag_snapshot(&reopened.database_path(&id), &[0]).unwrap();
+    let (flags, count, version) =
+        load_page_flag_snapshot(&reopened.database_path(&id), &[0]).unwrap();
     assert_eq!(count, 0);
     assert_eq!(version, changed.revision);
     let annotation = flags.get(&0).unwrap();
@@ -293,7 +295,7 @@ fn unknown_flags_are_unflagged_without_losing_raw_annotations() {
 
 #[test]
 fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     let applied = AnnotationPatch {
         flag: Some("critical".into()),
@@ -313,7 +315,7 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
         2
     );
     let before = load_flag_snapshot(&fixture.flags()).unwrap();
-    let db = sqlite::connect(fixture.path()).unwrap();
+    let db = sqlite::connect_existing(fixture.path()).unwrap();
     db.execute_batch("CREATE TRIGGER reject_noop_insert BEFORE INSERT ON annotations BEGIN SELECT RAISE(ABORT, 'unexpected annotation write'); END;
         CREATE TRIGGER reject_noop_delete BEFORE DELETE ON annotations BEGIN SELECT RAISE(ABORT, 'unexpected annotation delete'); END;
         CREATE TRIGGER reject_noop_undo BEFORE DELETE ON bulk_undo BEGIN SELECT RAISE(ABORT, 'unexpected undo replacement'); END;
@@ -356,7 +358,7 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
 
 #[test]
 fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     let mut unchanged = entry("safe");
     unchanged.memo = Some("large unchanged note".repeat(200));
     upsert_flag(&fixture.flags(), 1, &unchanged).unwrap();
@@ -375,7 +377,7 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
     );
     assert_eq!(project_revision(fixture.path()).unwrap(), version + 1);
     assert_eq!(load_flag(&fixture.flags(), 1).unwrap().unwrap(), unchanged);
-    let db = sqlite::connect(fixture.path()).unwrap();
+    let db = sqlite::connect_existing(fixture.path()).unwrap();
     assert_eq!(
         db.query_row("SELECT row_id FROM bulk_undo", [], |row| row
             .get::<_, i64>(0))
@@ -411,7 +413,7 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
 
 #[test]
 fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::registered();
     let rows = (0..800).collect::<Vec<_>>();
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(

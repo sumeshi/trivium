@@ -20,6 +20,8 @@ use std::{io::Write, path::PathBuf};
 use uuid::Uuid;
 mod render;
 
+const REPORT_STATS_BYTES: usize = 64 * 1024 * 1024;
+
 #[derive(Debug, Deserialize)]
 pub struct BuildReportPayload {
     #[serde(rename = "projectId")]
@@ -67,6 +69,15 @@ pub fn build_report_with_job(
     payload: BuildReportPayload,
     job: &JobContext,
 ) -> Result<ReportMeta, AppError> {
+    build_with_stats_budget(store, payload, job, REPORT_STATS_BYTES)
+}
+
+fn build_with_stats_budget(
+    store: &ProjectsStore,
+    payload: BuildReportPayload,
+    job: &JobContext,
+    stats_budget: usize,
+) -> Result<ReportMeta, AppError> {
     let spec = QuerySpec {
         search: payload.search.clone(),
         search_columns: payload.search_columns.clone(),
@@ -108,6 +119,13 @@ pub fn build_report_with_job(
             )
         })
         .collect::<Vec<_>>();
+    let mut remaining = stats_budget
+        .checked_sub(stats.iter().map(StatsAccumulator::accounted_bytes).sum())
+        .ok_or_else(|| {
+            AppError::Message(
+                "Report statistics exceed the memory limit. Select fewer columns.".into(),
+            )
+        })?;
     let annotated = source
         .target
         .ids
@@ -155,6 +173,10 @@ pub fn build_report_with_job(
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch.map_err(AppError::from)?;
             for (column, acc) in display.iter().zip(&mut stats) {
+                // All other columns keep their allocations while this one grows.
+                // Reuse the column's bounds on formatting, rehashing and output.
+                let available = remaining + acc.accounted_bytes();
+                acc.limit_bytes_to(available);
                 acc.observe(
                     batch
                         .frame
@@ -164,6 +186,7 @@ pub fn build_report_with_job(
                     (0..batch.frame.height()).filter(|&row| selected.contains(batch.offset + row)),
                     job,
                 )?;
+                remaining = available - acc.accounted_bytes();
             }
             for row in 0..batch.frame.height() {
                 if row.is_multiple_of(1024) {
@@ -224,4 +247,43 @@ pub fn build_report_with_job(
         hit_rows: source.target.ids.len(),
         flagged_in_matches: source.target.annotated_filtered,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::projects::create_project;
+    use serde_json::json;
+    use std::fs;
+
+    #[test]
+    fn report_shares_one_statistics_budget_across_columns_before_replacing_output() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+        let source = root.path().join("two.csv");
+        fs::write(
+            &source,
+            format!("first,second\n{},{}\n", "a".repeat(1500), "b".repeat(1500)),
+        )
+        .unwrap();
+        let case = create_project(
+            &store,
+            serde_json::from_value(json!({"path": source})).unwrap(),
+        )
+        .unwrap();
+        let output = root.path().join("report.html");
+        let report = |columns: &[&str]| {
+            let payload = serde_json::from_value(json!({
+                "projectId": case.meta.id, "destination": output, "allowOverwrite": true, "columns": columns
+            })).unwrap();
+            build_with_stats_budget(&store, payload, &JobContext::none(), 7_000)
+        };
+        for column in ["c000001", "c000002"] {
+            assert_eq!(report(&[column]).unwrap().hit_rows, 1);
+        }
+        let complete = fs::read(&output).unwrap();
+        let error = report(&["c000001", "c000002"]).unwrap_err();
+        assert!(error.to_string().contains("aggregation memory"), "{error}");
+        assert_eq!(fs::read(output).unwrap(), complete);
+    }
 }

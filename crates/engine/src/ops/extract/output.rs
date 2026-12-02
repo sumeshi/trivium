@@ -34,7 +34,8 @@ pub(super) fn open_csv(
     let directory = store
         .staging_root()
         .join(format!("extract-csv-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&directory).context("failed to create extraction workspace")?;
+    crate::storage::create_private_dir(&directory)
+        .context("failed to create extraction workspace")?;
     let workspace = CsvWorkspace(directory);
     let path = workspace.0.join(&table.filename);
     let file = File::create(&path).context("failed to create extracted CSV")?;

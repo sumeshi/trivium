@@ -15,9 +15,9 @@ pub fn project_database_path(project_dir: &Path) -> PathBuf {
 
 /// Connections belong to one operation, never to an inactive project. SQLite's
 /// page cache is bounded to 2 MiB and the WAL provides transactional recovery.
-pub(crate) fn connect(project_dir: &Path) -> Result<Connection> {
+pub(super) fn open_for_registration(project_dir: &Path) -> Result<Connection> {
     let path = project_database_path(project_dir);
-    if !path.exists() {
+    if !path.try_exists()? {
         for name in [
             "flags.json",
             "flags.db",
@@ -36,20 +36,20 @@ pub(crate) fn connect(project_dir: &Path) -> Result<Connection> {
         .with_context(|| format!("failed to create project directory {project_dir:?}"))?;
     let db = Connection::open(&path)
         .with_context(|| format!("failed to open project database {path:?}"))?;
-    configure(db)
+    configure(db, true)
 }
 
-/// Read paths must not recreate a case if deletion wins after an existence
-/// check. Keep the normal open flags and schema checks, without CREATE/mkdir.
+/// Case operations can race deletion after a metadata lookup. Only explicit
+/// registration may create the directory, database or schema.
 pub(crate) fn connect_existing(project_dir: &Path) -> Result<Connection> {
     let path = project_database_path(project_dir);
     let flags = OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE;
     let db = Connection::open_with_flags(&path, flags)
         .with_context(|| format!("failed to open existing project database {path:?}"))?;
-    configure(db)
+    configure(db, false)
 }
 
-fn configure(mut db: Connection) -> Result<Connection> {
+fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "cache_size", -2048)?;
     db.pragma_update(None, "foreign_keys", true)?;
@@ -58,12 +58,13 @@ fn configure(mut db: Connection) -> Result<Connection> {
         bail!("Project database uses a newer schema ({version}); not modifying it.");
     }
     if version == 0 {
-        let tables: i64 = db.query_row(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-            [],
-            |row| row.get(0),
-        )?;
-        if tables != 0 {
+        let can_initialize = allow_initialization
+            && db.query_row(
+                "SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
+        if !can_initialize {
             bail!(
                 "Project database has an unrecognized schema; preserving it without modification."
             );

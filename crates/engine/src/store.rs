@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::Arc};
 
 use anyhow::{bail, Context, Result};
 use uuid::Uuid;
@@ -15,6 +15,7 @@ use crate::{
 pub struct ProjectsStore {
     root_dir: PathBuf,
     preferences_root: Option<PathBuf>,
+    pub(crate) selected_output: Option<Arc<crate::export::SelectedOutput>>,
 }
 
 impl ProjectsStore {
@@ -23,6 +24,7 @@ impl ProjectsStore {
         let store = Self {
             root_dir,
             preferences_root: None,
+            selected_output: None,
         };
         // Checked listing validates saved cases when requested. The desktop
         // runs that scan off its window thread; do not repeat it during setup.
@@ -34,6 +36,12 @@ impl ProjectsStore {
     /// from their parent, which can also be an ordinary user output directory.
     pub fn with_preferences_root(mut self, root: PathBuf) -> Self {
         self.preferences_root = Some(root);
+        self
+    }
+
+    /// Restrict this operation's outputs to the selection made before queuing it.
+    pub fn with_selected_output(mut self, selection: crate::export::SelectedOutput) -> Self {
+        self.selected_output = Some(Arc::new(selection));
         self
     }
 

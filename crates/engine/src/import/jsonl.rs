@@ -27,6 +27,8 @@ pub const DEFAULT_BATCH_ROWS: usize = 50_000;
 pub const DEFAULT_BATCH_BYTES: usize = 8 * 1024 * 1024;
 /// Bound dense schema overhead before any row-by-column buffers are allocated.
 pub const MAX_JSON_COLUMNS: usize = 4_096;
+/// Total UTF-8 bytes of distinct escaped column paths, including shared prefixes.
+const MAX_JSON_PATH_BYTES: usize = 8 * 1024 * 1024;
 /// How many scanned records pass between progress reports during pass 1.
 const PROGRESS_RECORD_INTERVAL: usize = 1_024;
 
@@ -59,6 +61,37 @@ impl BatchLimits {
 /// dropped, but escapes are kept so `/a.b` and `/a/b` stay distinguishable.
 fn pointer_label(pointer: &str) -> String {
     pointer.strip_prefix('/').unwrap_or(pointer).to_string()
+}
+
+fn collect_columns(
+    value: &serde_json::Value,
+    record: usize,
+    columns: &mut Vec<ColumnMeta>,
+    index: &mut HashMap<String, usize>,
+    remaining_path_bytes: &mut usize,
+) -> Result<(), AppError> {
+    visit_leaves(value, |pointer, _| {
+        if index.contains_key(pointer) {
+            return Ok(());
+        }
+        let order = columns.len();
+        if order == MAX_JSON_COLUMNS {
+            return Err(AppError::Message(format!(
+                "JSON record {record} exceeds the limit of {MAX_JSON_COLUMNS} flattened columns. No columns were discarded."
+            )));
+        }
+        *remaining_path_bytes = remaining_path_bytes.checked_sub(pointer.len()).ok_or_else(|| {
+            AppError::Message(format!("JSON record {record} exceeds the {MAX_JSON_PATH_BYTES}-byte limit for total flattened column paths. No columns were discarded."))
+        })?;
+        index.insert(pointer.to_owned(), order);
+        columns.push(ColumnMeta {
+            id: column_id(order),
+            label: pointer_label(pointer),
+            source: pointer.to_owned(),
+            order,
+        });
+        Ok(())
+    })
 }
 
 /// Summary of a completed streaming JSON import.
@@ -124,8 +157,9 @@ impl JsonImporter {
         job.check_cancelled()?;
         let metadata = fs::metadata(path)
             .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-        let mut order: Vec<String> = Vec::new();
-        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut columns = Vec::new();
+        let mut column_index = HashMap::new();
+        let mut remaining_path_bytes = MAX_JSON_PATH_BYTES;
         let mut rows = 0usize;
 
         let report = for_each_record(
@@ -137,23 +171,13 @@ impl JsonImporter {
             diagnostics.as_ref(),
             |record_no, value| {
                 rows += 1;
-                let mut too_wide = false;
-                visit_leaves(&value, "", &mut |pointer, _| {
-                    if !too_wide && !seen.contains_key(&pointer) {
-                        if order.len() == MAX_JSON_COLUMNS {
-                            too_wide = true;
-                            return;
-                        }
-                        seen.insert(pointer.clone(), order.len());
-                        order.push(pointer);
-                    }
-                });
-                if too_wide {
-                    return Err(AppError::Message(format!(
-                    "JSON record {} exceeds the limit of {} flattened columns. No columns were discarded.",
-                    record_no, MAX_JSON_COLUMNS
-                )));
-                }
+                collect_columns(
+                    &value,
+                    record_no,
+                    &mut columns,
+                    &mut column_index,
+                    &mut remaining_path_bytes,
+                )?;
                 if rows.is_multiple_of(PROGRESS_RECORD_INTERVAL) {
                     job.report_progress(rows as u64, None, Some("Scanning JSON".into()));
                 }
@@ -163,21 +187,6 @@ impl JsonImporter {
         )?;
         job.check_cancelled()?;
 
-        let columns: Vec<ColumnMeta> = order
-            .iter()
-            .enumerate()
-            .map(|(position, pointer)| ColumnMeta {
-                id: column_id(position),
-                label: pointer_label(pointer),
-                source: pointer.clone(),
-                order: position,
-            })
-            .collect();
-        let column_index = order
-            .iter()
-            .enumerate()
-            .map(|(position, pointer)| (pointer.clone(), position))
-            .collect();
         let column_max_chars = columns
             .iter()
             .map(|column| (column.id.clone(), column.id.chars().count()))
@@ -257,33 +266,18 @@ impl JsonImporter {
                 job.check_cancelled()?;
                 let mut cells = Vec::new();
                 let mut parents = ParentCells::new(DEFAULT_BATCH_BYTES);
-                let mut cell_error = None;
-                visit_fields(&value, "", &mut |pointer, field| {
-                    if cell_error.is_some() {
-                        return;
-                    }
+                visit_fields(&value, |pointer, field| {
                     if let Some(index) = column_index.get(pointer) {
-                        // These object values were formerly absent from the leaf
-                        // batch. Bound only this additional duplicated text; the
-                        // existing oversized scalar/array record contract stays.
-                        let cell = if matches!(field, serde_json::Value::Object(map) if !map.is_empty())
-                        {
-                            match parents.serialize(field, record_no) {
-                                Ok(text) => Some(text),
-                                Err(error) => {
-                                    cell_error = Some(error);
-                                    return;
-                                }
-                            }
+                        // Mixed schemas also materialize parent objects as cells.
+                        let cell = if field.as_object().is_some_and(|map| !map.is_empty()) {
+                            Some(parents.serialize(field, record_no)?)
                         } else {
                             value_to_cell(field)
                         };
                         cells.push((*index, cell));
                     }
-                });
-                if let Some(error) = cell_error {
-                    return Err(error);
-                }
+                    Ok(())
+                })?;
                 let record = Record {
                     cells,
                     original: value.to_string(),
@@ -386,4 +380,36 @@ pub(crate) fn load_with_format(
         columns: summary.columns,
         flags: summary.flags,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn path_budget_counts_distinct_escaped_paths_across_records() {
+        let mut columns = Vec::new();
+        let mut index = HashMap::new();
+        let mut remaining = "/p~1/猫".len() + "/p~1/~0".len();
+        for (i, value) in [json!({"p/":{"猫":1}}), json!({"p/":{"猫":2,"~":false}})]
+            .into_iter()
+            .enumerate()
+        {
+            collect_columns(&value, i + 1, &mut columns, &mut index, &mut remaining).unwrap();
+        }
+        assert_eq!(remaining, 0);
+        let error = collect_columns(
+            &json!({"p/":{"x":null}}),
+            3,
+            &mut columns,
+            &mut index,
+            &mut remaining,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("JSON record 3"));
+        assert!(error.to_string().contains("total flattened column paths"));
+        assert_eq!(columns.len(), 2);
+        assert_eq!(index.len(), 2);
+    }
 }

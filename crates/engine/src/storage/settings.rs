@@ -4,10 +4,10 @@ use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 
-use super::sqlite::connect;
+use super::sqlite::connect_existing;
 
 pub fn load_setting_bytes(project_dir: &Path, key: &str) -> Result<Option<Vec<u8>>> {
-    let db = connect(project_dir)?;
+    let db = connect_existing(project_dir)?;
     Ok(db
         .query_row("SELECT value FROM settings WHERE key=?1", [key], |row| {
             row.get(0)
@@ -16,7 +16,7 @@ pub fn load_setting_bytes(project_dir: &Path, key: &str) -> Result<Option<Vec<u8
 }
 
 pub fn save_setting_bytes(project_dir: &Path, key: &str, bytes: &[u8]) -> Result<()> {
-    let mut db = connect(project_dir)?;
+    let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![key, bytes])?;
@@ -37,7 +37,7 @@ pub fn save_setting(project_dir: &Path, key: &str, value: &Value) -> Result<()> 
 }
 
 pub fn remove_setting(project_dir: &Path, key: &str) -> Result<()> {
-    let mut db = connect(project_dir)?;
+    let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute("DELETE FROM settings WHERE key=?1", [key])?;
     tx.commit()?;
@@ -52,7 +52,7 @@ pub fn save_setting_bytes_checked(
     bytes: &[u8],
     validate: impl FnOnce(Option<&[u8]>) -> Result<()>,
 ) -> Result<()> {
-    let mut db = connect(project_dir)?;
+    let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let previous: Option<Vec<u8>> = tx
         .query_row("SELECT value FROM settings WHERE key=?1", [key], |row| {

@@ -30,7 +30,7 @@ Let's spend as little time as possible on the trivial stuff.
 
 View CSV, JSON, JSONL, and NDJSON logs in a table, including nested JSON records. Click a cell to inspect the full record without scrolling through all its columns.
 
-CSV and JSON imports support up to 4,096 data columns. CSV can also include one leading Trivium annotation block. Wider files are rejected without dropping columns.
+CSV and JSON imports support up to 4,096 data columns. CSV can also include one leading Trivium annotation block. For JSON, flattened column paths can total up to 8 MiB. Imports exceeding these limits report an error.
 
 Imports are strict by default. **Import options** lets you open CSV without a header row, select an encoding, or choose **Recover readable records**. Unicode BOMs are recognized automatically; BOM-less Windows-1252 and Shift JIS require a selection. Recovery retains extra CSV fields, fills missing trailing fields with null, and skips invalid CSV/JSONL records where boundaries are known. A broken JSON array stops at its unreadable remainder. The saved import report shows repair/skip counts and up to 30 issue locations and reasons; the original file and its SHA-256 remain unchanged.
 

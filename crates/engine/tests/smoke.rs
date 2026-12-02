@@ -1654,14 +1654,14 @@ ts,EventID,host,user,proc,path,msg
         &store,
         CrossSearchPayload {
             project_ids: vec![first, second],
-            search: Some("alice".into()),
-            search_columns: Some(vec![user_column.clone()]),
-            flag_filter: None,
+            spec: QuerySpec {
+                search: Some("alice".into()),
+                search_columns: Some(vec![user_column.clone()]),
+                condition: Some(condition.clone()),
+                ..Default::default()
+            },
             offset: None,
             limit: Some(1),
-            sort_key: None,
-            sort_direction: None,
-            condition: Some(condition.clone()),
         },
     )
     .expect("cross search failed");
@@ -1702,6 +1702,25 @@ ts,EventID,host,user,proc,path,msg
     )
     .unwrap();
     assert!(excluded.iter().all(|hit| hit.total_filtered_rows == 0));
+    ops::flags::update_flag(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectId": second, "row_index": 2, "bookmarked": true
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let bookmarked = ops::cross::search_projects(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectIds": [first, second], "search": "alice", "bookmarkedOnly": true
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(bookmarked[0].total_filtered_rows, 0);
+    assert_eq!(bookmarked[1].total_filtered_rows, 1);
+    assert_eq!(bookmarked[1].rows[0].row_index, 2);
     let _ = fs::remove_dir_all(root);
 }
 

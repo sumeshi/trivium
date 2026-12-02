@@ -332,7 +332,7 @@ impl PreparedQuery {
     }
 }
 
-fn borrow_text(value: AnyValue<'_>) -> Option<Cow<'_, str>> {
+pub(super) fn borrow_text(value: AnyValue<'_>) -> Option<Cow<'_, str>> {
     match value {
         AnyValue::Null => None,
         AnyValue::String(text) => Some(Cow::Borrowed(text)),
@@ -340,7 +340,7 @@ fn borrow_text(value: AnyValue<'_>) -> Option<Cow<'_, str>> {
     }
 }
 
-fn append_searchable(joined: &mut String, text: &str) {
+pub(super) fn append_searchable(joined: &mut String, text: &str) {
     if text.is_empty() {
         return;
     }

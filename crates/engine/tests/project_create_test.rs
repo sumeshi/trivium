@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
 use trivium_engine::project_io::read_project_dataframe;
-use trivium_engine::storage::{load_setting_bytes, project_database_path};
+use trivium_engine::storage::project_database_path;
 use trivium_engine::store::ProjectsStore;
 
 fn temp_root() -> PathBuf {
@@ -158,7 +158,6 @@ fn successful_import_records_source_metadata_and_zero_based_row_ids() {
     let _ = fs::remove_dir_all(root);
 }
 
-
 #[test]
 fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_files() {
     let root = temp_root();
@@ -251,11 +250,17 @@ fn failed_registration_keeps_existing_project_metadata_intact() {
     extra.name = "unregistered".to_string();
     let extra_id = extra.id;
     let directory = store.project_dir(&extra_id);
-    load_setting_bytes(&directory, "fixture").expect("initialize a settings-only database");
+    fs::create_dir(&directory).unwrap();
+    fs::copy(
+        store.database_path(&summary.meta.id),
+        project_database_path(&directory),
+    )
+    .unwrap();
     let connection = rusqlite::Connection::open(project_database_path(&directory)).unwrap();
     connection
         .execute_batch(
-            "CREATE TRIGGER reject_registration BEFORE UPDATE OF metadata ON project_state
+            "UPDATE project_state SET metadata=NULL;
+             CREATE TRIGGER reject_registration BEFORE UPDATE OF metadata ON project_state
          BEGIN SELECT RAISE(ABORT, 'injected registration failure'); END;",
         )
         .expect("inject registration failure");

@@ -230,13 +230,15 @@ fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
 #[test]
 fn diff_reports_missing_key_column() {
     let (root, store, id_a, id_b, ids) = setup();
-    let mut request = payload(id_a, id_b, &ids, None);
-    request.key_columns.push("not_exists".to_string());
-    let error = diff_projects(&store, request).expect_err("missing column must fail");
-    assert!(
-        error.to_string().contains("not_exists"),
-        "unexpected error: {error}"
-    );
+    for invalid in ["not_exists", "__original", "__ROWID", "__trivium_source_record"] {
+        let mut request = payload(id_a, id_b, &ids, None);
+        request.key_columns.push(invalid.to_owned());
+        let error = diff_projects(&store, request).expect_err("expected a data column");
+        assert!(
+            error.to_string().contains(invalid),
+            "unexpected error: {error}"
+        );
+    }
 
     let _ = fs::remove_dir_all(root);
 }

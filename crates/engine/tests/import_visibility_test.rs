@@ -39,6 +39,14 @@ fn inspect_publication(cancel: bool) {
                     .map(|entry| entry.unwrap().path())
                     .collect::<Vec<_>>();
                 assert_eq!(stages.len(), 1);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    assert_eq!(
+                        stages[0].metadata().unwrap().permissions().mode() & 0o077,
+                        0
+                    );
+                }
                 let metadata = storage::read_project_meta(&stages[0])
                     .unwrap()
                     .expect("metadata must commit before publication");

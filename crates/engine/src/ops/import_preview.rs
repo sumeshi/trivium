@@ -94,10 +94,19 @@ pub fn preview_import_with_job(
     payload: PreviewImportPayload,
     job: &JobContext,
 ) -> Result<ImportPreview, AppError> {
+    preview_import_from_path_with_job(&payload, Path::new(&payload.path), job)
+}
+
+/// Read the approved source using the format of the selected filename.
+pub fn preview_import_from_path_with_job(
+    payload: &PreviewImportPayload,
+    source: &Path,
+    job: &JobContext,
+) -> Result<ImportPreview, AppError> {
     job.check_cancelled()?;
-    let options = payload.import_options.unwrap_or_default();
+    let options = payload.import_options.clone().unwrap_or_default();
     let path = Path::new(&payload.path);
-    let mut input = crate::source_file::open_regular(path)
+    let mut input = crate::source_file::open_regular(source)
         .map_err(|error| AppError::Message(format!("Failed to open preview source: {error}")))?;
     let (encoding, skip, bom) =
         crate::import::text_encoding::resolve_encoding(&mut input, options.encoding)?;

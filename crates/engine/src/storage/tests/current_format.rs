@@ -11,10 +11,14 @@ fn existing_database_opens_do_not_recreate_missing_cases_or_database_files() {
         metadata.id
     );
     assert!(project_was_registered(&directory).unwrap());
-    // Match metadata lookup's existence-check/open window exactly.
+    // A request can obtain project metadata just before deletion moves the directory.
     assert!(project_database_path(&directory).exists());
     fs::remove_dir_all(&directory).unwrap();
-    assert!(sqlite::connect_existing(&directory).is_err());
+    assert!(load_setting_bytes(&directory, "view_state").is_err());
+    assert!(save_setting_bytes_checked(&directory, "view_state", b"{}", |_| Ok(())).is_err());
+    assert!(patch_flag_atomic(&project_database_path(&directory), 0, &patch("critical")).is_err());
+    assert!(project_revision(&directory).is_err());
+    assert!(update_project_meta(&directory, |_| {}).is_err());
     assert!(read_project_meta(&directory).unwrap().is_none());
     assert!(!project_was_registered(&directory).unwrap());
     assert!(!directory.exists());
@@ -25,6 +29,15 @@ fn existing_database_opens_do_not_recreate_missing_cases_or_database_files() {
     assert!(sqlite::connect_existing(&directory).is_err());
     assert!(!project_database_path(&directory).exists());
     assert_eq!(fs::read(&evidence).unwrap(), b"preserved case data");
+    fs::write(project_database_path(&directory), b"").unwrap();
+    assert!(load_flag_snapshot(&project_database_path(&directory)).is_err());
+    assert!(read_project_meta(&directory).is_err());
+    assert_eq!(
+        fs::metadata(project_database_path(&directory))
+            .unwrap()
+            .len(),
+        0
+    );
     let corrupt = b"invalid SQLite data";
     fs::write(project_database_path(&directory), corrupt).unwrap();
     assert!(read_project_meta(&directory).is_err());
@@ -77,7 +90,8 @@ fn sidecar_only_storage_is_rejected_without_creating_an_empty_database() {
         } else {
             fs::write(&path, b"unsupported project storage").unwrap();
         }
-        let error = load_flags(&fixture.flags()).unwrap_err();
+        assert!(load_flags(&fixture.flags()).is_err());
+        let error = insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap_err();
         assert!(
             error.to_string().contains("Unsupported project storage"),
             "{error:#}"
@@ -136,7 +150,7 @@ fn unsupported_project_versions_are_rejected_before_writes_or_metadata_use() {
     assert!(!project_database_path(fixture.path()).exists());
     metadata.storage_version = 2;
     insert_project_meta(fixture.path(), &metadata).unwrap();
-    let db = sqlite::connect(fixture.path()).unwrap();
+    let db = sqlite::connect_existing(fixture.path()).unwrap();
     db.execute(
         "UPDATE project_state SET metadata=json_set(metadata,'$.storage_version',0)",
         [],
@@ -155,6 +169,7 @@ fn unsupported_project_versions_are_rejected_before_writes_or_metadata_use() {
 #[test]
 fn registration_uses_the_transactional_annotation_count() {
     let fixture = Fixture::new();
+    sqlite::open_for_registration(fixture.path()).unwrap();
     save_flags(&fixture.flags(), &HashMap::from([(5, entry("critical"))])).unwrap();
     let metadata = meta(Uuid::new_v4());
     insert_project_meta(fixture.path(), &metadata).unwrap();
@@ -181,16 +196,20 @@ fn corrupt_sqlite_is_reported_without_replacing_it() {
 
 #[test]
 fn an_unrecognized_sqlite_schema_is_never_initialized_as_an_empty_case() {
-    let fixture = Fixture::new();
-    let path = project_database_path(fixture.path());
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
+    for existing_schema in [
         "CREATE TABLE preserved(payload TEXT); INSERT INTO preserved VALUES('evidence');",
-    )
-    .unwrap();
-    drop(db);
-    let before = fs::read(&path).unwrap();
-    let error = load_flags(&fixture.flags()).unwrap_err();
-    assert!(error.to_string().contains("unrecognized schema"));
-    assert_eq!(fs::read(path).unwrap(), before);
+        "CREATE VIEW preserved AS SELECT 1;",
+    ] {
+        let fixture = Fixture::new();
+        let path = project_database_path(fixture.path());
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(existing_schema).unwrap();
+        drop(db);
+        let before = fs::read(&path).unwrap();
+        let error = load_flags(&fixture.flags()).unwrap_err();
+        assert!(error.to_string().contains("unrecognized schema"));
+        let error = insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap_err();
+        assert!(error.to_string().contains("unrecognized schema"));
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
 }

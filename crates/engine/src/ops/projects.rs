@@ -45,9 +45,8 @@ struct StagingDir {
 
 impl StagingDir {
     fn create(path: PathBuf) -> Result<Self, AppError> {
-        fs::create_dir_all(&path)
-            .with_context(|| format!("failed to create staging dir {:?}", path))
-            .map_err(AppError::from)?;
+        crate::storage::create_private_dir(&path)
+            .with_context(|| format!("failed to create staging dir {:?}", path))?;
         Ok(Self { path, keep: true })
     }
 
@@ -181,7 +180,17 @@ pub fn create_project_with_job(
     payload: CreateProjectPayload,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    create_project_impl(store, payload, job, false)
+    create_project_from_path_with_job(store, &payload, Path::new(&payload.path), job)
+}
+
+/// Read the approved source while retaining the selected filename for parser selection and display.
+pub fn create_project_from_path_with_job(
+    store: &ProjectsStore,
+    payload: &CreateProjectPayload,
+    source: &Path,
+    job: &JobContext,
+) -> Result<ProjectSummary, AppError> {
+    create_project_impl(store, payload, source, job, false)
 }
 
 /// Extraction results use the ordinary import/storage/query path. Their owned
@@ -191,18 +200,19 @@ pub(crate) fn create_temporary_project_with_job(
     payload: CreateProjectPayload,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    create_project_impl(store, payload, job, true)
+    create_project_impl(store, &payload, Path::new(&payload.path), job, true)
 }
 
 fn create_project_impl(
     store: &ProjectsStore,
-    payload: CreateProjectPayload,
+    payload: &CreateProjectPayload,
+    source: &Path,
     job: &JobContext,
     temporary: bool,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
     let source_path = PathBuf::from(&payload.path);
-    if !source_path.exists() {
+    if !source.exists() {
         return Err(AppError::Message("Selected file no longer exists.".into()));
     }
 
@@ -221,9 +231,10 @@ fn create_project_impl(
     };
 
     let project_id = Uuid::new_v4();
+    fs::create_dir_all(store.staging_root()).context("failed to create import workspace")?;
     let mut staging = StagingDir::create(store.staging_dir(&project_id))?;
     job.report_progress(0, Some(4), Some("Copying source".into()));
-    let copied = copy_source_and_hash(&source_path, &staging.path().join(STAGED_SOURCE_FILE), job)?;
+    let copied = copy_source_and_hash(source, &staging.path().join(STAGED_SOURCE_FILE), job)?;
     job.check_cancelled()?;
 
     // Parse the copied snapshot, not the source path, so the hash recorded in
@@ -313,7 +324,7 @@ fn create_project_impl(
             if temporary {
                 temporary::source_path(store, &project_id)?
             } else {
-                fs::canonicalize(&source_path).unwrap_or_else(|_| source_path.clone())
+                fs::canonicalize(source).unwrap_or_else(|_| source.to_owned())
             }
             .to_string_lossy()
             .to_string(),
@@ -323,6 +334,10 @@ fn create_project_impl(
         storage_version: crate::project_io::PROJECT_STORAGE_VERSION,
         columns: imported.columns,
     };
+
+    // Registration creates the staged database. Subsequent settings and
+    // annotation operations require it to exist, including before publication.
+    crate::storage::insert_project_meta(staging.path(), &metadata).map_err(AppError::from)?;
 
     if let Some(column_max_chars) = &imported.column_max_chars {
         save_column_metrics(staging.path(), column_max_chars).map_err(AppError::from)?;
@@ -351,11 +366,6 @@ fn create_project_impl(
             AppError::Message(format!("Failed to remove temporary import file: {}", e))
         })?;
     }
-
-    // Metadata belongs to the same staged case database as its settings and
-    // annotations. Publishing the directory then exposes one complete case;
-    // no post-rename registry write or crash window remains.
-    crate::storage::insert_project_meta(staging.path(), &metadata).map_err(AppError::from)?;
 
     // Last cancellation point before the project becomes visible. A cancel
     // after this line is not observed; the import completes and is registered.

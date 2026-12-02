@@ -36,11 +36,13 @@ pub(crate) fn write_atomically<T>(
             "Output destination has no file name.".into(),
         ));
     }
-    let workspace = Workspace(parent.join(format!(".trivium-export-{}", uuid::Uuid::new_v4())));
-    fs::create_dir(&workspace.0).context("failed to create output workspace")?;
-    let pending = workspace.0.join("output.pending");
-    let mut writer =
-        BufWriter::new(File::create(&pending).context("failed to create output file")?);
+    let directory = parent.join(format!(".trivium-export-{}", uuid::Uuid::new_v4()));
+    crate::storage::create_private_dir(&directory).context("failed to create output workspace")?;
+    let workspace = Workspace(directory);
+    let (file, pending) = tempfile::NamedTempFile::new_in(&workspace.0)
+        .context("failed to create output file")?
+        .into_parts();
+    let mut writer = BufWriter::new(file);
     let result = write(&workspace.0, &mut writer)?;
     writer.flush().context("failed to flush output")?;
     writer
@@ -55,25 +57,22 @@ pub(crate) fn write_atomically<T>(
     let mode = validate()?;
     job.check_cancelled()?;
     match mode {
-        PublishMode::Replace => {
-            fs::rename(&pending, destination).context("failed to finalize output")?
-        }
+        PublishMode::Replace => pending
+            .persist(destination)
+            .context("failed to finalize output")?,
         PublishMode::CreateNew => {
-            tempfile::TempPath::try_from_path(&pending)
-                .context("failed to prepare output publication")?
-                .persist_noclobber(destination)
-                .map_err(|failure| {
-                    if failure.error.kind() == std::io::ErrorKind::AlreadyExists {
-                        AppError::Message(format!(
-                            "Overwrite confirmation required: {}",
-                            destination.display()
-                        ))
-                    } else {
-                        AppError::from(
-                            anyhow::Error::new(failure.error).context("failed to finalize output"),
-                        )
-                    }
-                })?;
+            pending.persist_noclobber(destination).map_err(|failure| {
+                if failure.error.kind() == std::io::ErrorKind::AlreadyExists {
+                    AppError::Message(format!(
+                        "Overwrite confirmation required: {}",
+                        destination.display()
+                    ))
+                } else {
+                    AppError::from(
+                        anyhow::Error::new(failure.error).context("failed to finalize output"),
+                    )
+                }
+            })?;
         }
     }
     Ok(result)
@@ -82,6 +81,36 @@ pub(crate) fn write_atomically<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn export_workspace_and_published_evidence_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::ProjectsStore::new(directory.path().into()).unwrap();
+        let destination = directory.path().join("evidence.csv");
+        for overwrite in [false, true] {
+            write_atomically(
+                &destination,
+                &JobContext::none(),
+                || validate_destination(&destination, &store, overwrite),
+                |workspace, writer| {
+                    assert_eq!(
+                        fs::metadata(workspace).unwrap().permissions().mode() & 0o077,
+                        0
+                    );
+                    writer.write_all(b"evidence").context("write CSV")?;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                fs::metadata(&destination).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+    }
     #[test]
     fn competing_unapproved_writers_publish_once_and_never_replace_each_other() {
         use std::{

@@ -337,3 +337,50 @@ fn preview_honors_cancel_and_rejects_directories_without_creating_files() {
     assert_eq!(error.to_string(), "Cancelled.");
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn preview_and_import_keep_the_selected_filename_and_read_the_approved_source() {
+    use trivium_engine::ops::import_preview::preview_import_from_path_with_job;
+    use trivium_engine::{
+        ops::projects::{create_project_from_path_with_job, CreateProjectPayload},
+        store::ProjectsStore,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let selected = root.path().join("events.json");
+    let source = root.path().join("source-data");
+    fs::write(&source, br#"[{"id":"kept"}]"#).unwrap();
+    let job = JobContext::none();
+    let preview = preview_import_from_path_with_job(
+        &payload(&selected, ImportOptions::default()),
+        &source,
+        &job,
+    )
+    .unwrap();
+    assert_eq!(preview.rows, [vec![Some("kept".to_owned())]]);
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let project = create_project_from_path_with_job(
+        &store,
+        &CreateProjectPayload {
+            path: selected.to_str().unwrap().into(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+        &source,
+        &job,
+    )
+    .unwrap();
+    assert_eq!(
+        project.meta.source_file_name.as_deref(),
+        Some("events.json")
+    );
+    assert_eq!(project.meta.source_format.as_deref(), Some("json"));
+    assert_eq!(project.meta.total_records, 1);
+    assert_eq!(project.meta.columns[0].label, "id");
+    assert_eq!(
+        Path::new(project.meta.source_path.as_ref().unwrap()),
+        source.canonicalize().unwrap()
+    );
+}

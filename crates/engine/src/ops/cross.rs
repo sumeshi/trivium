@@ -12,22 +12,12 @@ use super::rows::{query_project_rows_with_job, QueryRowsPayload, QuerySpec};
 pub struct CrossSearchPayload {
     #[serde(rename = "projectIds")]
     pub project_ids: Vec<Uuid>,
-    #[serde(default)]
-    pub search: Option<String>,
-    #[serde(default, rename = "searchColumns")]
-    pub search_columns: Option<Vec<String>>,
-    #[serde(default, rename = "flagFilter")]
-    pub flag_filter: Option<String>,
+    #[serde(flatten)]
+    pub spec: QuerySpec,
     #[serde(default)]
     pub offset: Option<usize>,
     #[serde(default)]
     pub limit: Option<usize>,
-    #[serde(rename = "sortKey", default)]
-    pub sort_key: Option<String>,
-    #[serde(rename = "sortDirection", default)]
-    pub sort_direction: Option<String>,
-    #[serde(default)]
-    pub condition: Option<crate::condition::Node>,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,15 +48,7 @@ pub fn search_projects_with_job(
             store,
             QueryRowsPayload {
                 project_id,
-                spec: QuerySpec {
-                    search: payload.search.clone(),
-                    search_columns: payload.search_columns.clone(),
-                    flag_filter: payload.flag_filter.clone(),
-                    bookmarked_only: None,
-                    sort_key: payload.sort_key.clone(),
-                    sort_direction: payload.sort_direction.clone(),
-                    condition: payload.condition.clone(),
-                },
+                spec: payload.spec.clone(),
                 offset: payload.offset,
                 limit: payload.limit,
             },

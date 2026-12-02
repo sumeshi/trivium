@@ -9,15 +9,10 @@ use crate::{
 };
 
 use super::sqlite::{
-    advance_revision, connect, connect_existing, revision, revision_and_flagged_count,
-    PROJECT_DATABASE,
+    advance_revision, connect_existing, revision, revision_and_flagged_count, PROJECT_DATABASE,
 };
 
 pub(crate) fn connection(path: &Path) -> Result<Connection> {
-    connect(project_dir(path)?)
-}
-
-pub(crate) fn existing_connection(path: &Path) -> Result<Connection> {
     connect_existing(project_dir(path)?)
 }
 

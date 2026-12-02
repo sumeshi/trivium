@@ -24,6 +24,11 @@ impl Fixture {
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
+    fn registered() -> Self {
+        let fixture = Self::new();
+        insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap();
+        fixture
+    }
     fn path(&self) -> &Path {
         &self.0
     }

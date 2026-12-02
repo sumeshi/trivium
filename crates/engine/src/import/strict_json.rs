@@ -8,38 +8,31 @@
 use std::fmt;
 use std::io::Read;
 
+use super::json_source::with_pointer_token;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Number, Value};
 
 pub(crate) fn from_reader<R: Read>(reader: R) -> serde_json::Result<Value> {
     let mut deserializer = serde_json::Deserializer::from_reader(reader);
-    let value = ValueSeed::new(String::new()).deserialize(&mut deserializer)?;
+    let value = ValueSeed::new(&mut String::new()).deserialize(&mut deserializer)?;
     deserializer.end()?;
     Ok(value)
 }
 
 /// Recursively reads one value at its JSON Pointer path. Only use with
 /// serde_json::Deserializer::from_reader; see the module-level invariant.
-pub(super) struct ValueSeed {
-    path: String,
+pub(super) struct ValueSeed<'a> {
+    path: &'a mut String,
 }
 
-impl ValueSeed {
-    pub(super) fn new(path: String) -> Self {
+impl<'a> ValueSeed<'a> {
+    pub(super) fn new(path: &'a mut String) -> Self {
         Self { path }
     }
-
-    fn child(&self, key: &str) -> Self {
-        Self::new(format!(
-            "{}/{}",
-            self.path,
-            key.replace('~', "~0").replace('/', "~1")
-        ))
-    }
 }
 
-impl<'de> DeserializeSeed<'de> for ValueSeed {
+impl<'de> DeserializeSeed<'de> for ValueSeed<'_> {
     type Value = Value;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Value, D::Error>
@@ -50,7 +43,7 @@ impl<'de> DeserializeSeed<'de> for ValueSeed {
     }
 }
 
-impl<'de> Visitor<'de> for ValueSeed {
+impl<'de> Visitor<'de> for ValueSeed<'_> {
     type Value = Value;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -86,7 +79,9 @@ impl<'de> Visitor<'de> for ValueSeed {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) = seq.next_element_seed(self.child(&values.len().to_string()))? {
+        while let Some(value) = with_pointer_token(self.path, &values.len().to_string(), |path| {
+            seq.next_element_seed(ValueSeed::new(path))
+        })? {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -109,14 +104,14 @@ impl<'de> Visitor<'de> for ValueSeed {
                         .map_err(de::Error::custom);
                 }
                 ObjectKey::Input(key) => {
-                    let child = self.child(&key);
-                    if values.contains_key(&key) {
-                        return Err(de::Error::custom(format!(
-                            "Duplicate JSON key {key:?} at {}",
-                            child.path
-                        )));
-                    }
-                    let value = map.next_value_seed(child)?;
+                    let value = with_pointer_token(self.path, &key, |path| {
+                        if values.contains_key(&key) {
+                            return Err(de::Error::custom(format!(
+                                "Duplicate JSON key {key:?} at {path}"
+                            )));
+                        }
+                        map.next_value_seed(ValueSeed::new(path))
+                    })?;
                     values.insert(key, value);
                 }
             }

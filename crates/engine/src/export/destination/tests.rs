@@ -46,6 +46,18 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn a_directory_is_never_an_output_file_even_with_overwrite_consent() {
+    let fixture = Fixture::new(false);
+    let directory = fixture.root.join("exported-files");
+    fs::create_dir(&directory).unwrap();
+    for consent in [false, true] {
+        let error = validate_destination(&directory, &fixture.store, consent).unwrap_err();
+        assert!(error.to_string().contains("regular file"), "{error}");
+    }
+    assert!(directory.is_dir());
+}
+
+#[test]
 fn explicit_overwrite_never_replaces_managed_formats_or_desktop_appearance_files() {
     let fixture = Fixture::new(true);
     for path in fixture.managed() {
@@ -175,4 +187,41 @@ fn windows_managed_names_are_protected_before_creation_regardless_of_casing() {
             path.display()
         );
     }
+}
+
+#[test]
+fn queued_saves_recheck_the_selected_file_and_its_parent_before_publication() {
+    use crate::export::write_export_file;
+    let fixture = Fixture::new(false);
+    let folder = fixture.root.join("chosen-folder");
+    fs::create_dir(&folder).unwrap();
+    let path = folder.join("result.json");
+
+    let grant = || {
+        fixture
+            .store
+            .clone()
+            .with_selected_output(SelectedOutput::capture(&path).unwrap())
+    };
+    let new = grant();
+    fs::write(&path, "later file").unwrap();
+    assert!(write_export_file(&new, &path, true, b"new output").is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"later file");
+
+    let replacement = grant();
+    fs::rename(&path, folder.join("original.json")).unwrap();
+    fs::write(&path, "unrelated replacement").unwrap();
+    assert!(write_export_file(&replacement, &path, true, b"new output").is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"unrelated replacement");
+    write_export_file(&grant(), &path, true, b"confirmed replacement").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"confirmed replacement");
+
+    drop(replacement);
+    drop(new);
+    fs::remove_file(&path).unwrap();
+    let moved = grant();
+    fs::rename(&folder, fixture.root.join("moved-folder")).unwrap();
+    fs::create_dir(&folder).unwrap();
+    assert!(write_export_file(&moved, &path, false, b"new output").is_err());
+    assert!(!path.exists());
 }

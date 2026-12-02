@@ -4,7 +4,7 @@ mod settings;
 mod sqlite;
 mod undo;
 
-pub(crate) use annotations::existing_connection as existing_annotation_connection;
+pub(crate) use annotations::connection as existing_annotation_connection;
 pub use annotations::{
     apply_flag_batch, count_flagged, load_flag, load_flag_snapshot, load_flags,
     load_page_flag_snapshot, patch_flag_atomic, save_flags, upsert_flag,
@@ -30,6 +30,18 @@ use crate::{
     project_io::is_internal_column,
     value_utils::{anyvalue_to_json, value_display_length},
 };
+
+/// Evidence may be staged beside a user-selected output in a shared directory.
+/// Set the permissions at creation so its contents are private from the start.
+pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let builder = &mut fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
 
 /// Unknown flag text remains stored, but behaves as Unflagged in every
 /// query and counter. Memo/tag/bookmark-only entries are independent.

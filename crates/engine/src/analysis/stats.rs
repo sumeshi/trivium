@@ -235,23 +235,25 @@ impl StatsAccumulator {
             + 2 * ALLOCATION_OVERHEAD
     }
 
-    #[cfg(test)]
-    fn accounted_bytes(&self) -> usize {
-        self.fixed_bytes()
-            .saturating_add(self.key_bytes.saturating_mul(2))
-            .saturating_add(table_bytes(self.counts.capacity()))
+    pub(crate) fn accounted_bytes(&self) -> usize {
+        self.aggregation_bytes(self.key_bytes, table_bytes(self.counts.capacity()))
     }
 
-    fn check_budget(&self, key_bytes: usize, table_bytes: usize) -> Result<(), AppError> {
+    pub(crate) fn limit_bytes_to(&mut self, available: usize) {
+        self.limits.bytes = self.limits.bytes.min(available);
+    }
+
+    fn aggregation_bytes(&self, key_bytes: usize, table_bytes: usize) -> usize {
         // Reserve a second copy of every key for temporary formatting and the
         // bounded rare/top output. This is an aggregation-allocation budget,
         // not a claim about the input batch or whole-process RSS.
-        if self
-            .fixed_bytes()
+        self.fixed_bytes()
             .saturating_add(key_bytes.saturating_mul(2))
             .saturating_add(table_bytes)
-            > self.limits.bytes
-        {
+    }
+
+    fn check_budget(&self, key_bytes: usize, table_bytes: usize) -> Result<(), AppError> {
+        if self.aggregation_bytes(key_bytes, table_bytes) > self.limits.bytes {
             return Err(self.limit_error());
         }
         Ok(())

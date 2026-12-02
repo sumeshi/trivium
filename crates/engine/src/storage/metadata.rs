@@ -5,10 +5,10 @@ use rusqlite::OptionalExtension;
 
 use crate::models::ProjectMeta;
 
-use super::sqlite::{connect, connect_existing, project_database_path, revision};
+use super::sqlite::{connect_existing, open_for_registration, project_database_path, revision};
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
-    if !project_database_path(project_dir).exists() {
+    if !project_database_path(project_dir).try_exists()? {
         return Ok(None);
     }
     let db = connect_existing(project_dir)?;
@@ -29,7 +29,7 @@ pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
 }
 
 pub fn project_was_registered(project_dir: &Path) -> Result<bool> {
-    if !project_database_path(project_dir).exists() {
+    if !project_database_path(project_dir).try_exists()? {
         return Ok(false);
     }
     let db = connect_existing(project_dir)?;
@@ -42,7 +42,7 @@ pub fn project_was_registered(project_dir: &Path) -> Result<bool> {
 
 pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()> {
     crate::project_io::validate_project_storage(meta)?;
-    let mut db = connect(project_dir)?;
+    let mut db = open_for_registration(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let registered: bool = tx.query_row(
         "SELECT metadata IS NOT NULL OR deleted=1 FROM project_state WHERE singleton=1",
@@ -74,7 +74,7 @@ pub fn update_project_meta(
     project_dir: &Path,
     update: impl FnOnce(&mut ProjectMeta),
 ) -> Result<()> {
-    let mut db = connect(project_dir)?;
+    let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let text: Option<String> = tx
         .query_row(
@@ -103,11 +103,11 @@ pub fn update_project_meta(
 }
 
 pub fn remove_project_meta(project_dir: &Path) -> Result<()> {
-    let db = connect(project_dir)?;
+    let db = connect_existing(project_dir)?;
     db.execute("UPDATE project_state SET deleted=1 WHERE singleton=1", [])?;
     Ok(())
 }
 
 pub fn project_revision(project_dir: &Path) -> Result<u64> {
-    revision(&connect(project_dir)?)
+    revision(&connect_existing(project_dir)?)
 }
