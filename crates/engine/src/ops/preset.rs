@@ -113,9 +113,13 @@ pub struct PresetData {
     pub unknown_columns: Vec<String>,
 }
 
-/// Collects every column referenced by a condition tree, in traversal order.
+/// Collects explicit column references. An unscoped rule uses Search in at runtime.
 pub fn extract_columns(node: &Node) -> Vec<String> {
-    node.columns().into_iter().map(str::to_string).collect()
+    node.columns()
+        .into_iter()
+        .filter(|column| !column.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 /// Writes the current view as a portable preset file.

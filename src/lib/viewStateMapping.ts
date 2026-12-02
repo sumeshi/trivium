@@ -23,6 +23,7 @@ function isNode(value: unknown): boolean {
       typeof value.value === "string" &&
       typeof value.negated === "boolean" &&
       (value.exact === undefined || typeof value.exact === "boolean") &&
+      (value.searchScope === undefined || value.searchScope === true) &&
       (value.sourceValues === undefined || (Array.isArray(value.sourceValues) &&
         value.sourceValues.every((item) => typeof item === "string")))
     );

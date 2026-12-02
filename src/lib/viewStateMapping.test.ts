@@ -88,8 +88,8 @@ test('note width restores separately from source column widths', () => {
 });
 
 test("preset literal arrays survive engine view JSON and saved-view restoration", () => {
-  for (const values of [[], [""], ["alice,bob", " carol ", ""]]) {
-    const literal = { column: columns[0], op: "in" as const, values, negated: true };
+  for (const column of [columns[0], ""]) for (const values of [[], [""], ["alice,bob", " carol ", ""]]) {
+    const literal = { column, op: "in" as const, values, negated: true };
     const tree = presetCondition(literal)!;
     const wire = JSON.parse(JSON.stringify(stored({ condition: tree as unknown as Record<string, unknown> })));
     const restored = savedViewFromUnknown(wire, columns);

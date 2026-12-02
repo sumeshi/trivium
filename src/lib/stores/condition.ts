@@ -34,6 +34,8 @@ export interface EditorCondition {
   exact?: boolean;
   /** Structured preset values remain literal until the value field is edited. */
   sourceValues?: string[];
+  /** Preserve a preset rule whose empty column refers to Search in. */
+  searchScope?: true;
   negated: boolean;
 }
 
@@ -474,7 +476,8 @@ export function createConditionState(scope: {
 
   function toNode(node: EditorNode): ConditionNode | null {
     if (node.type === "condition") {
-      if (node.column.trim().length === 0 || isIncompleteTextCondition(node)) {
+      const usesSearchScope = node.column === "" && node.searchScope === true;
+      if ((!usesSearchScope && node.column.trim().length === 0) || isIncompleteTextCondition(node)) {
         return null;
       }
       return {
@@ -553,6 +556,7 @@ function conditionFromNode(value: unknown): EditorCondition | null {
     value: values.length > 1 ? values.join(",") : values[0] ?? "",
     exact,
     sourceValues: values,
+    ...(value.column === "" ? { searchScope: true as const } : {}),
     negated: value.negated === true,
   };
 }

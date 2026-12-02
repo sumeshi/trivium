@@ -148,6 +148,56 @@ fn preset_round_trips_between_projects() {
 }
 
 #[test]
+fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
+    let (root, store, source, _, ids) = setup();
+    let target_csv = root.join("reordered.csv");
+    fs::write(&target_csv, "proc,host\ncmd,powershell\npowershell,other\n").unwrap();
+    let target = create_project(&store, &target_csv);
+    let destination = root.join("search-scope.json");
+    let mut payload = save_payload(source, &ids, &destination);
+    let condition = Node::Condition(Condition {
+        column: String::new(),
+        op: Op::Contains,
+        values: vec!["powershell".into()],
+        negated: false,
+    });
+    payload.condition = Some(condition.clone());
+    payload.hidden_columns.clear();
+    payload.sort_key = None;
+    payload.filters = Some(PresetFilters {
+        search: String::new(),
+        search_columns: vec![common::id(&ids, "proc")],
+        flag_filter: "all".into(),
+        bookmarked_only: false,
+    });
+    save_preset(&store, payload).unwrap();
+    let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
+    assert!(
+        loaded.unknown_columns.is_empty(),
+        "{:?}",
+        loaded.unknown_columns
+    );
+    assert_eq!(loaded.condition, Some(condition));
+    let page = ops::rows::query_project_rows(
+        &store,
+        ops::rows::QueryRowsPayload {
+            project_id: target,
+            spec: ops::rows::QuerySpec {
+                condition: loaded.condition,
+                search_columns: Some(loaded.filters.unwrap().search_columns),
+                ..Default::default()
+            },
+            offset: None,
+            limit: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(page.total_filtered_rows, 1);
+    assert_eq!(page.rows[0].row_index, 1);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn preset_reports_unknown_columns_case_insensitively() {
     let (root, store, id_a, id_b, ids) = setup();
     let destination = root.join("preset.json");

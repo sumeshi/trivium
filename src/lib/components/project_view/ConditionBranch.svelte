@@ -135,6 +135,7 @@
         on:change={(event) => patchCondition(node.id, { column: event.currentTarget.value })}
         aria-label="Column"
       >
+        {#if node.searchScope}<option value="">Search in</option>{/if}
         {#each columns as column}
           <option value={column}>{$columnLabels.get(column) ?? column}</option>
         {/each}

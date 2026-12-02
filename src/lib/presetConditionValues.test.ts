@@ -61,3 +61,18 @@ test("an explicitly saved blank condition is distinct from a new unfinished text
   state.addCondition("root", "c2");
   assert.equal(get(state.conditionPayload), null);
 });
+
+test("a restored unscoped rule uses Search in and stays active when its value is edited", () => {
+  const state = createConditionState();
+  const rule = { column: "", op: "contains" as const, values: ["powershell"], negated: false };
+  state.conditionTree.set(presetCondition(rule)!);
+  assert.deepEqual(get(state.conditionPayload), rule);
+  state.patchCondition(leaf(state).id, { value: "notepad" });
+  assert.deepEqual(get(state.conditionPayload), { ...rule, values: ["notepad"] });
+  state.addCondition("root", "");
+  const draft = get(state.conditionTree).children[1] as EditorCondition;
+  state.patchCondition(draft.id, { value: "unfinished" });
+  assert.deepEqual(get(state.conditionPayload), { ...rule, values: ["notepad"] });
+  state.patchCondition(leaf(state).id, { column: "c1" });
+  assert.deepEqual(get(state.conditionPayload), { ...rule, column: "c1", values: ["notepad"] });
+});
