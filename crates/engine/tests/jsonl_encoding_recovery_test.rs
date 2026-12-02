@@ -89,7 +89,10 @@ fn unicode_jsonl_recovers_an_invalid_middle_line_without_shifting_source_positio
             encoding,
         ));
         fs::write(&source, &bytes).unwrap();
-        assert!(create_project(&store, payload(&source, TextEncoding::Auto, false)).is_err());
+        let error = create_project(&store, payload(&source, TextEncoding::Auto, false))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("JSONL line 3"), "{error}");
         assert!(store.try_all().unwrap().is_empty());
         let project = create_project(&store, payload(&source, TextEncoding::Auto, true)).unwrap();
         assert_eq!(project.meta.total_records, 2);
@@ -173,7 +176,10 @@ fn bomless_selected_shift_jis_uses_independent_strict_line_decoders() {
     bytes.extend_from_slice(&[0x81, b'\n']); // Invalid lead byte cannot consume the next line.
     bytes.extend_from_slice(b"{\"message\":\"last\"}\n");
     fs::write(&source, &bytes).unwrap();
-    assert!(create_project(&store, payload(&source, TextEncoding::ShiftJis, false)).is_err());
+    let error = create_project(&store, payload(&source, TextEncoding::ShiftJis, false))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("JSONL line 2"), "{error}");
     let project = create_project(&store, payload(&source, TextEncoding::ShiftJis, true)).unwrap();
     let report = project.meta.import_report.unwrap();
     assert_eq!(report.encoding, "shift-jis");
@@ -259,7 +265,12 @@ fn recovery_does_not_hide_a_literal_second_bom_or_override_an_explicit_conflict(
         TextEncoding::Utf16Le,
     ));
     fs::write(&source, &bytes).unwrap();
-    assert!(create_project(&store, payload(&source, TextEncoding::Utf16Be, true)).is_err());
+    for recover in [false, true] {
+        let error = create_project(&store, payload(&source, TextEncoding::Utf16Be, recover))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("conflicts with"), "{error}");
+    }
     let project = create_project(&store, payload(&source, TextEncoding::Auto, true)).unwrap();
     assert_eq!(project.meta.total_records, 1);
     assert_eq!(project.meta.import_report.unwrap().skipped_records, 1);

@@ -77,8 +77,7 @@ pub fn prepare_source(
     })
 }
 
-/// Inspect a staged JSONL source without decoding the entire file. Selected
-/// recovery decodes its independently bounded physical lines in both passes.
+/// Read the encoding metadata for JSONL. Its parser decodes individual lines.
 pub fn inspect_source(
     source: &Path,
     requested: TextEncoding,

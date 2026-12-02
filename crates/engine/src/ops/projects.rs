@@ -236,7 +236,9 @@ fn create_project_impl(
             "Restoring Trivium annotations requires a header row.".into(),
         ));
     }
-    let prepared = if options.recover && matches!(source_format, "jsonl" | "ndjson") {
+    // The JSONL reader decodes original physical lines in both modes so
+    // record limits apply before and after decoding.
+    let prepared = if matches!(source_format, "jsonl" | "ndjson") {
         crate::import::text_encoding::inspect_source(&copied.path, options.encoding, job)?
     } else {
         crate::import::text_encoding::prepare_source(
@@ -246,12 +248,6 @@ fn create_project_impl(
             job,
         )?
     };
-    // A transcoded copy is UTF-8 regardless of the source selection. Raw
-    // recoverable JSONL is instead decoded independently at each safe line.
-    let mut parser_options = options.clone();
-    if prepared.decoded {
-        parser_options.encoding = crate::import::options::TextEncoding::Utf8;
-    }
     let diagnostics = crate::import::diagnostics::IssueSink::create(
         &staging.path().join(crate::import::diagnostics::ISSUES_FILE),
     )?;
@@ -262,7 +258,7 @@ fn create_project_impl(
             format: source_format,
             delimiter: payload.delimiter.as_deref(),
             restore_annotations,
-            options: &parser_options,
+            options: &options,
             diagnostics: Some(diagnostics.clone()),
         },
         job,
