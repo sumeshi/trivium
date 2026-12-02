@@ -8,7 +8,7 @@ const {createWorkspaceController}=await import('./src/lib/workspaceController.ts
 const {normalizeRow}=await import('./src/lib/components/project_view/state.ts');
 const workspace=createWorkspaceController();
 globalThis.__workspace=workspace;
-workspace.projectDetail.set({project:{meta:{id:'restored-csv',total_records:5}},columns:['message'],columns_meta:[],
+workspace.projectDetail.set({project:{meta:{id:'restored-csv',total_records:5}},columns:['message','pending','blank'],columns_meta:[],
  hidden_columns:[],column_max_chars:{},column_kinds:{message:'string'},iocs:[],});
 workspace.currentProjectId.set('restored-csv');
 workspace.totalRows.set(5);workspace.totalFilteredRows.set(5);workspace.viewportHeight.set(160);
@@ -20,7 +20,8 @@ assert.equal(state.totalHeight,160,'restoring scroll geometry does not require m
 assert.deepEqual(state.virtualRows,[],'unknown first results are not evidence rows');
 assert.deepEqual(state.rowSlots,[],'loading and failed initial queries have no recycled controls');
 const memo='Sender: <alice@example.org>\n"quoted"';
-workspace.registerLoadedPage(0,0,[normalizeRow({row_index:0,cells:{message:{kind:'string',text:'source',truncated:false}},
+workspace.registerLoadedPage(0,0,[normalizeRow({row_index:0,cells:{
+ message:{kind:'string',text:'source',truncated:false},blank:{kind:'string',text:'',truncated:false}},
  flag:'critical',memo,tags:['restored'],bookmarked:true})],0);
 await tick();
 assert.deepEqual(table.$capture_state().virtualRows,[],'a received cache stays hidden until the result is ready');
@@ -30,6 +31,12 @@ assert.equal(state.virtualRows.length,5);
 assert.equal(state.virtualRows[0].row.memo,memo);assert.equal(state.virtualRows[0].row.flag,'critical');
 assert.equal(state.virtualRows[0].row.bookmarked,true);
 assert.ok(state.virtualRows.slice(1).every(item=>item.row===null),'known results keep normal uncached-page slots');
+const rightClick={preventDefault(){},clientX:12,clientY:20};
+state.openCellMenu(rightClick,state.virtualRows[0].row,'pending');
+assert.equal(table.$capture_state().cellMenu,null,'an unfetched value cannot create an empty-string filter or IOC rule');
+state.openCellMenu(rightClick,state.virtualRows[0].row,'blank');
+assert.equal(table.$capture_state().cellMenu?.kind,'string');
+assert.equal(table.$capture_state().cellMenu?.preview,'','a fetched empty value still supports exact matching');
 workspace.queryCountKnown.set(false);workspace.rowsCache.set(new Map());workspace.positionToRowIndex.set(new Map());
 workspace.queryError.set({page:0,message:'Invalid query'});await tick();
 state=table.$capture_state();

@@ -230,7 +230,7 @@
     const cell = row.cells[column];
     focusedColumnId = column;
     columnMenu = null;
-    if (cell?.kind === 'missing') {
+    if (!cell || cell.kind === 'missing') {
       cellMenu = null;
       return;
     }
@@ -239,8 +239,8 @@
       rowIndex: row.row_index,
       columnId: column,
       preview: copyText(cell),
-      truncated: cell?.truncated === true,
-      kind: cell?.kind ?? 'string',
+      truncated: cell.truncated,
+      kind: cell.kind,
       x: event.clientX,
       y: event.clientY
     };
