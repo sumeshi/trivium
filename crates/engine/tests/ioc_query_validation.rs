@@ -154,6 +154,8 @@ fn invalid_ioc_queries_cannot_replace_saved_rules_or_mutate_annotations() {
         "|",
         "||",
         "\"\"",
+        r#"command:"" "powershell""#,
+        r#"-command:"" "notepad""#,
         "command:",
         "-command:",
         "powershell|",

@@ -26,10 +26,7 @@ pub fn tokenize_search_query(input: &str) -> Vec<SearchToken> {
         match ch {
             '"' => {
                 if in_quotes {
-                    if !buf.is_empty() || quoted_negated {
-                        raw_parts.push((std::mem::take(&mut buf), true, quoted_negated));
-                    }
-                    buf.clear();
+                    raw_parts.push((std::mem::take(&mut buf), true, quoted_negated));
                     in_quotes = false;
                     quoted_negated = false;
                 } else {
@@ -73,143 +70,57 @@ pub fn tokenize_search_query(input: &str) -> Vec<SearchToken> {
         raw_parts.push((buf, in_quotes, quoted_negated));
     }
 
-    // `col:"phrase with space"` arrives as two parts; merge them before scoping.
-    let mut merged: Vec<(String, bool, bool)> = Vec::new();
-    let mut i = 0usize;
-    while i < raw_parts.len() {
-        let (ref part, quoted, negated) = raw_parts[i];
-        if !quoted
-            && part.ends_with(':')
-            && i + 1 < raw_parts.len()
-            && raw_parts[i + 1].1
-            && !raw_parts[i + 1].2
-        {
-            let col = part[..part.len() - 1].to_string();
-            let phrase = raw_parts[i + 1].0.clone();
-            merged.push((format!("{}:\"{}\"", col, phrase), true, negated));
-            i += 2;
-            continue;
-        }
-        merged.push((part.clone(), quoted, negated));
-        i += 1;
-    }
-
-    // Words AND/OR/NOT are not operators. Only space, '|', and a leading '-' are.
-    let mut tokens: Vec<SearchToken> = Vec::new();
-    for (mut part, quoted, negated) in merged {
-        if negated {
-            tokens.push(SearchToken::Not);
-        }
-        // The merged `-column:"phrase"` retains its quotes, but its leading
-        // minus is still the same NOT operator as in `-column:value`.
-        // A quoted literal such as `"-column:value"` remains literal.
-        if quoted && part.starts_with('-') && part.contains(":\"") {
-            tokens.push(SearchToken::Not);
-            part.remove(0);
-        }
-        if part == "|" && !quoted {
+    let mut parts = raw_parts.into_iter().peekable();
+    let mut tokens = Vec::new();
+    let mut inherited_column = None;
+    while let Some((part, quoted, quoted_negated)) = parts.next() {
+        if !quoted && part == "|" {
+            // The scope immediately before OR carries to its next operand.
+            if let Some(SearchToken::Term { col, .. } | SearchToken::QuotedTerm { col, .. }) =
+                tokens.last()
+            {
+                inherited_column = col.clone();
+            }
             tokens.push(SearchToken::Or);
             continue;
         }
-        if !quoted && part.starts_with('-') && part.len() > 1 {
+        if quoted && part.is_empty() && !quoted_negated {
+            // An unscoped empty phrase contributes no search term.
+            continue;
+        }
+        if tokens.last().is_some_and(is_operand_token) {
+            tokens.push(SearchToken::And);
+        }
+        let after_minus = part
+            .strip_prefix('-')
+            .filter(|rest| !quoted && !rest.is_empty());
+        if quoted_negated || after_minus.is_some() {
             tokens.push(SearchToken::Not);
-            let rest = &part[1..];
-            if let Some(pos) = (!quoted).then(|| rest.find(':')).flatten() {
-                let (c, t) = rest.split_at(pos);
-                let text = t[1..].to_lowercase();
-                let col = c.to_lowercase();
-                tokens.push(SearchToken::Term {
-                    col: Some(col),
-                    text,
-                });
-            } else {
-                tokens.push(SearchToken::Term {
-                    col: None,
-                    text: rest.to_lowercase(),
-                });
-            }
-            continue;
         }
-        if let Some(pos) = (!quoted).then(|| part.find(':')).flatten() {
-            let (c, t) = part.split_at(pos);
-            let text = t[1..].to_lowercase();
-            let col = c.to_lowercase();
-            tokens.push(SearchToken::Term {
-                col: Some(col),
-                text,
-            });
-            continue;
-        }
-        if quoted {
-            if let Some(pos) = part.find(":\"") {
-                let (c, t) = part.split_at(pos);
-                let text_raw = t[1..].trim();
-                let text = text_raw.trim_matches('"').to_lowercase();
-                let col = c.to_lowercase();
-                tokens.push(SearchToken::QuotedTerm {
-                    col: Some(col),
-                    text,
-                });
-            } else {
-                tokens.push(SearchToken::QuotedTerm {
-                    col: None,
-                    text: part.to_lowercase(),
-                });
-            }
+        let text = after_minus.unwrap_or(&part);
+        let (scope, value) = if quoted {
+            (None, text)
         } else {
-            tokens.push(SearchToken::Term {
-                col: None,
-                text: part.to_lowercase(),
-            });
-        }
+            text.split_once(':').map_or((None, text), |(name, value)| {
+                (Some(name.to_lowercase()), value)
+            })
+        };
+        // Only a bare scope can consume a following phrase. A value such as
+        // `C:` or `2001:db8::` already belongs to its own operand.
+        let pending_scope = scope.is_some() && value.is_empty();
+        let col = scope.or(inherited_column.take());
+        let phrase =
+            parts.next_if(|(_, is_phrase, negated)| pending_scope && *is_phrase && !*negated);
+        let text = phrase
+            .as_ref()
+            .map_or(value, |(text, _, _)| text.as_str())
+            .to_lowercase();
+        let token = if quoted || phrase.is_some() {
+            SearchToken::QuotedTerm { col, text }
+        } else {
+            SearchToken::Term { col, text }
+        };
+        tokens.push(token);
     }
-
-    // `com:WS01|WS02` carries the column across OR (and across a following NOT).
-    // Only the next operand can inherit it; an explicit scope consumes it too.
-    let mut adjusted: Vec<SearchToken> = Vec::with_capacity(tokens.len());
-    let mut last_operand_col: Option<String> = None;
-    let mut carry_col_for_next: Option<String> = None;
-    for tok in tokens.into_iter() {
-        match tok {
-            SearchToken::Term { col, text } => {
-                let new_col = col.or(carry_col_for_next.take());
-                last_operand_col = new_col.clone();
-                adjusted.push(SearchToken::Term { col: new_col, text });
-            }
-            SearchToken::QuotedTerm { col, text } => {
-                let new_col = col.or(carry_col_for_next.take());
-                last_operand_col = new_col.clone();
-                adjusted.push(SearchToken::QuotedTerm { col: new_col, text });
-            }
-            SearchToken::Or => {
-                carry_col_for_next = last_operand_col.clone();
-                adjusted.push(SearchToken::Or);
-            }
-            SearchToken::And => {
-                carry_col_for_next = None;
-                adjusted.push(SearchToken::And);
-            }
-            SearchToken::Not => {
-                adjusted.push(SearchToken::Not);
-            }
-        }
-    }
-
-    let mut with_and: Vec<SearchToken> = Vec::new();
-    let mut i = 0usize;
-    while i < adjusted.len() {
-        let cur = adjusted[i].clone();
-        with_and.push(cur.clone());
-        if i + 1 < adjusted.len() {
-            let a = &adjusted[i];
-            let b = &adjusted[i + 1];
-            let a_is_operand = is_operand_token(a);
-            let b_starts_operand = is_operand_token(b) || matches!(b, SearchToken::Not);
-            if a_is_operand && b_starts_operand {
-                with_and.push(SearchToken::And);
-            }
-        }
-        i += 1;
-    }
-    with_and
+    tokens
 }

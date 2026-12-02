@@ -144,6 +144,17 @@ fn csv_scopes_preserve_quoted_literals_negation_case_and_or_carry() {
 }
 
 #[test]
+fn a_colon_in_an_operand_is_independent_of_the_next_quoted_phrase() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let fixture = Fixture::new(
+        "drives.csv",
+        "drive,event\nC:,open file\nD:,open file\nC:,close file\n",
+    );
+    assert_eq!(fixture.search(r#"drive:C: "open file""#), [0]);
+    assert_eq!(fixture.search(r#"-drive:C: "open file""#), [1]);
+}
+
+#[test]
 fn negated_phrases_filter_imported_rows_and_preserve_literal_minus_and_scopes() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new(
