@@ -81,6 +81,7 @@
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
   let observedScrollEl: HTMLDivElement | null = null;
+  let resizeFrame: number | null = null;
   let horizontalScrollEl: HTMLDivElement | null = null;
   let selectAllEl: HTMLInputElement | null = null;
   let focusedScrollingWidth: number | undefined;
@@ -665,6 +666,11 @@
     }
   };
 
+  const measureBody = (body: HTMLDivElement) => {
+    tableWidth.set(body.clientWidth);
+    viewportHeight.set(body.clientHeight);
+  };
+
   const observeBody = (body: HTMLDivElement | null, observer: ResizeObserver | null) => {
     if (!observer || body === observedScrollEl) return;
     if (observedScrollEl) observer.unobserve(observedScrollEl);
@@ -675,7 +681,7 @@
       pendingScrollEl = null;
     }
     if (!body) return;
-    tableWidth.set(body.clientWidth);
+    measureBody(body);
     observer.observe(body);
     const left = get(scrollLeft), initialLeft = body.scrollLeft, generation = get(viewGeneration);
     void tick().then(() => {
@@ -699,12 +705,15 @@
       // without discarding a horizontal gesture awaiting the same frame.
       target.scrollTop = top;
     });
-    resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (entry.target === observedScrollEl && entry.target === get(bodyScrollEl)) {
-          tableWidth.set(entry.contentRect.width);
-        }
-      }
+    resizeObserver = new ResizeObserver(() => {
+      if (resizeFrame !== null) return;
+      // Measuring the width can change the horizontal scrollbar and thus the
+      // observed height. Apply both measurements outside observer delivery.
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = null;
+        const body = observedScrollEl;
+        if (body?.isConnected && body === get(bodyScrollEl)) measureBody(body);
+      });
     });
 
     return () => {
@@ -714,6 +723,8 @@
       if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
       scrollFrame = null;
       pendingScrollEl = null;
+      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+      resizeFrame = null;
       if (resizeObserver && observedScrollEl) {
         resizeObserver.unobserve(observedScrollEl);
       }
@@ -874,8 +885,6 @@
         class="virtual-viewport"
         id="project-table-viewport"
         bind:this={$bodyScrollEl}
-        bind:clientHeight={$viewportHeight}
-        bind:clientWidth={$tableWidth}
         on:scroll={handleScroll}
         on:wheel={forwardWheel}
       >
