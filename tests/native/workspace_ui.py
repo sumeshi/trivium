@@ -160,9 +160,11 @@ class WorkspaceView(WebView):
 
     def named(self, name: str, container: str = "body") -> None:
         element = wait_for(lambda: self.script(
-            "return [...document.querySelectorAll(arguments[0]+' button,'+arguments[0]+' summary')]"
+            "const target=[...document.querySelectorAll(arguments[0]+' button,'+arguments[0]+' summary')]"
             ".find(e=>(e.getAttribute('aria-label')===arguments[1]||e.textContent.trim()===arguments[1])"
-            "&&!e.disabled&&e.getClientRects().length)??null;", container, name,
+            "&&!e.disabled&&e.getClientRects().length);"
+            "const drawer=target?.closest('.workspace-drawer');"
+            "return drawer?.getAnimations().some(a=>a.pending||a.playState==='running')?null:target??null;", container, name,
         ), bool, f"enabled {name}")
         self.click(element)
 
