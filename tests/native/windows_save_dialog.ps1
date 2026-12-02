@@ -1,8 +1,9 @@
-# The Common Item Dialog may expose the Save filename only through UI Automation.
+# Operate the Common Item Dialog's accessible filename or replacement prompt.
 param(
     [long]$DialogHandle,
     [int]$ApplicationId,
-    [string]$FixturePath
+    [string]$FixturePath,
+    [ValidateSet('Filename','Replace')][string]$Action
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,11 +17,79 @@ public static class PickerWindow {
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr window);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr window);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint relation);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint relation);
 }
 '@
 $dialog = [IntPtr]$DialogHandle
+if ($Action -eq 'Replace' -and ![PickerWindow]::IsWindow($dialog)) { exit 0 }
 $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$DialogHandle)
 if ($root.Current.ProcessId -ne $ApplicationId) { exit 2 }
+
+$descendants = [System.Windows.Automation.TreeScope]::Descendants
+if ($Action -eq 'Replace') {
+    $deadline = [DateTime]::UtcNow.AddSeconds(12)
+    $title = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, 'Confirm Save As')
+    $buttons = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $text = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
+    $basename = [IO.Path]::GetFileName($FixturePath)
+    $appRoot = [PickerWindow]::GetAncestor($dialog, 3) # GA_ROOTOWNER
+    do {
+        Start-Sleep -Milliseconds 100
+        # The Shell can finish without an additional prompt. The caller still verifies its result.
+        if (![PickerWindow]::IsWindow($dialog)) { exit 0 }
+        $state = @{ sameOwner = 0; ownedDialogs = 0; titleMatches = 0; expectedFile = 0; yesButtons = 0; noButtons = 0 }
+        $active = [PickerWindow]::GetForegroundWindow()
+        if ($active -eq $dialog -or [PickerWindow]::GetAncestor($active, 3) -ne $appRoot) {
+            $active = [PickerWindow]::GetLastActivePopup($appRoot)
+        }
+        if ($active -eq [IntPtr]::Zero -or [PickerWindow]::GetAncestor($active, 3) -ne $appRoot) { continue }
+        $candidate = [System.Windows.Automation.AutomationElement]::FromHandle($active)
+        if ($candidate.Current.ProcessId -ne $ApplicationId) { continue }
+        $state.sameOwner = 1
+        $owned = ($active -eq $dialog -or [PickerWindow]::IsChild($dialog, $active))
+        for ($owner = [PickerWindow]::GetWindow($active, 4); $owner -ne [IntPtr]::Zero; $owner = [PickerWindow]::GetWindow($owner, 4)) {
+            if ($owner -eq $dialog) { $owned = $true; break }
+        }
+        $state.ownedDialogs = [int]$owned
+        if ($candidate.Current.Name -eq 'Confirm Save As') {
+            $state.titleMatches = 1
+        } else {
+            $nested = $candidate.FindFirst($descendants, $title)
+            if ($null -ne $nested) {
+                $state.titleMatches = 1
+                if ($nested.Current.ControlType -eq [System.Windows.Automation.ControlType]::Window) { $candidate = $nested }
+            }
+        }
+        # A sibling modal additionally needs the known title and disabled Save.
+        # A differently titled, directly owned task dialog needs the exact replacement text.
+        if (!$owned -and (!$state.titleMatches -or [PickerWindow]::IsWindowEnabled($dialog))) { continue }
+        if (!$owned -or !$state.titleMatches) {
+            $message = @($candidate.FindAll($descendants, $text) | ForEach-Object { $_.Current.Name }) -join ' '
+            if ($message.IndexOf($basename, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or $message -notmatch '\breplace\b') { continue }
+            $state.expectedFile = 1
+        }
+        $yes = @()
+        foreach ($button in $candidate.FindAll($descendants, $buttons)) {
+            if (!$button.Current.IsEnabled -or $button.Current.IsOffscreen) { continue }
+            $label = $button.Current.Name.Replace('&','').Trim()
+            if ($label -in 'Yes','Replace') { $yes += $button }
+            if ($label -in 'No','Cancel') { $state.noButtons++ }
+        }
+        $state.yesButtons = $yes.Count
+        if ($yes.Count -eq 1 -and $state.noButtons -gt 0) {
+            $yes[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            exit 0
+        }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    Write-Output ($state | ConvertTo-Json -Compress)
+    exit 4
+}
 
 function Test-FilenameFocus {
     if ([PickerWindow]::GetForegroundWindow() -ne $dialog -or ![PickerWindow]::IsWindowEnabled($dialog)) { return $false }
@@ -41,7 +110,6 @@ $byHost = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::AutomationIdProperty, "FileNameControlHost")
 $byEdit = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-$descendants = [System.Windows.Automation.TreeScope]::Descendants
 $deadline = [DateTime]::UtcNow.AddSeconds(10)
 $sentMnemonic = $false
 do {

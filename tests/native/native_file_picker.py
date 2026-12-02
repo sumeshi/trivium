@@ -288,21 +288,22 @@ class _OwnedDialog:
         return False
 
 
-def _set_windows_save_filename(dialog: int, pid: int, path: Path) -> None:
+def _windows_save_action(dialog: int, pid: int, path: Path, step: PickerStep) -> None:
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    action = {PickerStep.FILENAME: "Filename", PickerStep.REPLACE: "Replace"}[step]
     command = [str(shell), "-NoProfile", "-NonInteractive", "-STA", "-File",
-               str(Path(__file__).with_name("set_save_filename.ps1")), str(dialog), str(pid), str(path)]
+               str(Path(__file__).with_name("windows_save_dialog.ps1")), str(dialog), str(pid), str(path), action]
     try:
         completed = subprocess.run(command, capture_output=True, timeout=20,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
-        raise PickerTimeout(PickerStep.FILENAME, {}) from None
+        raise PickerTimeout(step, {}) from None
     if completed.returncode == 4:
-        raise PickerTimeout(PickerStep.FILENAME, json.loads(completed.stdout))
-    assert completed.returncode == 0, "The owned Save dialog must accept and report the exact fixture filename"
+        raise PickerTimeout(step, json.loads(completed.stdout))
+    assert completed.returncode == 0, f"Windows Save dialog failed to {step.value}"
 
 
-def _accept_windows_file(application, title: str, path: Path, save: bool, result) -> None:
+def _accept_windows_file(application, title: str, path: Path, save: bool) -> None:
     from ctypes import byref, create_unicode_buffer, cast, c_void_p, c_ssize_t
     from ctypes.wintypes import BOOL, DWORD, HWND, INT, LPARAM, UINT, WPARAM
     from runtime import _windows_main_window, _windows_user32
@@ -314,11 +315,6 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
     user.GetParent.argtypes, user.GetParent.restype = [HWND], HWND
     user.EnumChildWindows.argtypes, user.EnumChildWindows.restype = [HWND, callback, LPARAM], BOOL
     user.SendMessageW.argtypes, user.SendMessageW.restype = [HWND, UINT, WPARAM, LPARAM], c_ssize_t
-
-    def owned(window, parent):
-        proc = DWORD()
-        user.GetWindowThreadProcessId(window, byref(proc))
-        return proc.value == pid and user.GetWindow(window, 4) == parent and user.IsWindowVisible(window)
 
     def dialog_ready():
         state = {"processDialogs": 0, "ownedDialogs": 0, "titleMatches": 0, "okButtons": 0}
@@ -365,7 +361,7 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
         user.EnumChildWindows(dialog, visit, 0)
         return {"filenameFields": len(edits), "edit": edits[0] if len(edits) == 1 else None}
     if save:
-        _set_windows_save_filename(dialog, pid, path)
+        _windows_save_action(dialog, pid, path, PickerStep.FILENAME)
     else:
         edit = wait_for(filename_edit, lambda found: found["edit"], PickerStep.FILENAME, 15)["edit"]
         text = create_unicode_buffer(str(path))
@@ -373,24 +369,10 @@ def _accept_windows_file(application, title: str, path: Path, save: bool, result
         entered = create_unicode_buffer(len(text))
         user.SendMessageW(edit, 0x000D, len(entered), cast(entered, c_void_p).value)
         assert entered.value == str(path), "The owned filename field must contain the exact fixture path"
+    existing = save and path.is_file()
     assert user.PostMessageW(user.GetDlgItem(dialog, 1), 0x00F5, 0, 0), "Submit this owned file chooser"
-    if save and path.exists():
-        def confirm():
-            if result()["done"]:
-                return True
-            buttons = []
-            @callback
-            def visit(window, _):
-                if owned(window, dialog):
-                    yes = user.GetDlgItem(window, 6)  # IDYES
-                    if yes:
-                        buttons.append(yes)
-                return True
-            user.EnumWindows(visit, 0)
-            if len(buttons) == 1:
-                return bool(user.PostMessageW(buttons[0], 0x00F5, 0, 0))
-            return False
-        wait_for(confirm, bool, PickerStep.REPLACE, 15)
+    if existing:
+        _windows_save_action(dialog, pid, path, PickerStep.REPLACE)
 
 
 _SAVE_TITLES = {"theme": "Export theme", "pattern": "Export pattern", "iocs": "Export IOC rules",
@@ -429,7 +411,7 @@ def _choose(web, path: Path, kind=None, project_id=None) -> str:
         return state
 
     if os.name == "nt":
-        _accept_windows_file(web.application, title, path, save, result)
+        _accept_windows_file(web.application, title, path, save)
     else:
         with _window_discovery():
             from runtime import _x11_window

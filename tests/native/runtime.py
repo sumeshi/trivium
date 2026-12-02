@@ -38,7 +38,7 @@ class PickerTimeout(AssertionError):
         if isinstance(observed, dict):
             for key in ("processDialogs", "ownedDialogs", "titleMatches", "okButtons", "filenameFields",
                         "disabledFields", "readOnlyFields", "missingValue", "dialogEnabled", "foreground",
-                        "secondaryModal", "filenameFocus"):
+                        "secondaryModal", "filenameFocus", "sameOwner", "expectedFile", "yesButtons", "noButtons"):
                 value = observed.get(key)
                 if type(value) is int and 0 <= value <= 255:
                     counts.append(f"{key}={value}")

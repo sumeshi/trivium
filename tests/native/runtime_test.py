@@ -13,8 +13,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from row_navigation import WebView
-from native_file_picker import _set_windows_save_filename
-from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerTimeout
+from native_file_picker import _windows_save_action
+from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout
 
 
 class Process:
@@ -104,22 +104,28 @@ class WorkspaceCleanupTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
-    def test_native_save_uses_literal_fixture_path_and_fails_closed_on_ambiguous_fields(self):
+    def test_native_save_scopes_filename_and_overwrite_to_the_same_owned_fixture(self):
         fixture = Path("private fixture [01] $events.csv")
         with patch.dict(os.environ, {"SystemRoot": "Windows"}), \
                 patch("native_file_picker.subprocess.run") as run:
             run.return_value = subprocess.CompletedProcess([], 0, stdout=b"")
-            _set_windows_save_filename(123, 456, fixture)
-            arguments = run.call_args.args[0]
-            self.assertEqual(Path(arguments[arguments.index("-File") + 1]).name, "set_save_filename.ps1")
-            self.assertIn("-STA", arguments)
-            self.assertEqual(arguments[-3:], ["123", "456", str(fixture)])
+            for step, action in [(PickerStep.FILENAME, "Filename"), (PickerStep.REPLACE, "Replace")]:
+                _windows_save_action(123, 456, fixture, step)
+                arguments = run.call_args.args[0]
+                self.assertEqual(Path(arguments[arguments.index("-File") + 1]).name, "windows_save_dialog.ps1")
+                self.assertIn("-STA", arguments)
+                self.assertEqual(arguments[-4:], ["123", "456", str(fixture), action])
             run.return_value = subprocess.CompletedProcess([], 4, stdout=b'{"filenameFields":2,"foreground":1,"value":"private"}',
                                                           stderr=b"private fixture")
             with self.assertRaises(PickerTimeout) as result:
-                _set_windows_save_filename(123, 456, fixture)
+                _windows_save_action(123, 456, fixture, PickerStep.FILENAME)
             self.assertIn("filenameFields=2", str(result.exception))
             self.assertIn("foreground=1", str(result.exception))
+            self.assertNotIn("private", str(result.exception))
+            run.return_value = subprocess.CompletedProcess([], 4, stdout=b'{"yesButtons":2,"value":"private"}')
+            with self.assertRaises(PickerTimeout) as result:
+                _windows_save_action(123, 456, fixture, PickerStep.REPLACE)
+            self.assertIn("confirm replacement (yesButtons=2)", str(result.exception))
             self.assertNotIn("private", str(result.exception))
 
     @staticmethod
