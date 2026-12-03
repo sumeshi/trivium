@@ -298,7 +298,7 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
             "trivium-bookmarked",
             "msg",
             "msg",
-            "column 3",
+            "",
             "__rowid",
             "trivium-memo",
             "trivium-critical",
@@ -309,7 +309,7 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
             "spaced",
             "bigint"
         ],
-        "headers are labels, both duplicate msg columns survive, and derived columns aliased"
+        "the unnamed and duplicate source headers survive, and colliding annotation headers are aliased"
     );
     assert!(
         !rows[0].iter().any(|header| header == "__original"),
