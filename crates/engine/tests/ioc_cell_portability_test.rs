@@ -559,3 +559,81 @@ fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
     );
     assert_eq!(fixture.snapshot(unnamed.id), original);
 }
+
+#[test]
+fn query_ioc_csv_exports_json_display_names_as_source_pointers() {
+    let fixture = Fixture::new();
+    let first = fixture.case(
+        "source.jsonl",
+        "{\"actor\":{\"name\":\"alpha\"},\"actor name\":{\"id\":\"alpha\"}}\n{\"actor\":{\"name\":\"clear\"},\"actor name\":{\"id\":\"clear\"}}\n",
+    );
+    let next = fixture.case(
+        "target.csv",
+        "actor/name,/actor/name,actor name/id,/actor name/id\nalpha,clear,alpha,clear\nclear,alpha,clear,alpha\n",
+    );
+    let original = ["actor/name:alpha|beta", r#""actor name/id":alpha|beta"#];
+    let expected = ["/actor/name:alpha|beta", r#""/actor name/id":alpha|beta"#];
+    let output = fixture.root.join("rules.csv");
+    fixture
+        .export(
+            first.id,
+            &output,
+            original.iter().map(|query| query_rule(query)).collect(),
+        )
+        .unwrap();
+    let exported = read_ioc_csv(&output).unwrap();
+    assert_eq!(
+        exported
+            .iter()
+            .map(|rule| rule.query.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let imported = fixture.import(next.id, &output).unwrap();
+    assert_eq!(
+        imported
+            .iter()
+            .map(|rule| rule.query.as_str())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let matches = |project_id, search: &str| {
+        query_project_rows(
+            &fixture.store,
+            QueryRowsPayload {
+                project_id,
+                spec: QuerySpec {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap()
+        .rows
+        .into_iter()
+        .map(|row| row.row_index)
+        .collect::<Vec<_>>()
+    };
+    for (old, canonical) in original.into_iter().zip(expected) {
+        assert_eq!(matches(first.id, old), [0]);
+        assert_eq!(matches(next.id, old), [0]);
+        assert_eq!(matches(next.id, canonical), [1]);
+    }
+    let alias_only = fixture.case(
+        "alias-only.jsonl",
+        "{\"\":{\"actor\":{\"name\":\"alpha\"}}}\n",
+    );
+    assert_eq!(matches(alias_only.id, expected[0]), [0]);
+    let before = fixture.snapshot(alias_only.id);
+    let error = fixture
+        .import(alias_only.id, &output)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(r#"source column "/actor/name" was not found"#),
+        "{error}"
+    );
+    assert_eq!(fixture.snapshot(alias_only.id), before);
+}

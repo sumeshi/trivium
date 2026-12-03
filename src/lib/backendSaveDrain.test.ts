@@ -433,3 +433,31 @@ test("native deletion waits for queued teardown views, annotations and hidden co
     await flushAllSaves();
   });
 });
+
+test("ambiguous delete replies are reconciled against the same case before recording a save failure", async () => {
+  const projectId = "delete-ack-case";
+  for (const outcome of ["removed", "present", "check-failed", "native-rejection"]) {
+    const commands: string[] = [];
+    await withBackend((command, args) => {
+      assert.deepEqual(args, { request: { projectId } });
+      commands.push(command);
+      if (command === "delete_project") {
+        if (outcome === "native-rejection") throw { deleteError: "Deletion workspace is inaccessible." };
+        throw "Deletion acknowledgement was lost.";
+      }
+      assert.equal(command, "project_exists");
+      if (outcome === "check-failed") throw "Could not inspect case.";
+      return outcome === "present";
+    }, async backend => {
+      if (outcome === "removed") {
+        await backend.deleteProject(projectId);
+        await flushAllSaves();
+      } else {
+        await assert.rejects(backend.deleteProject(projectId),
+          outcome === "native-rejection" ? /Deletion workspace is inaccessible/ : /acknowledgement was lost/);
+        await assert.rejects(flushAllSaves(), /A save or export failed/);
+      }
+      assert.deepEqual(commands, outcome === "native-rejection" ? ["delete_project"] : ["delete_project", "project_exists"]);
+    });
+  }
+});

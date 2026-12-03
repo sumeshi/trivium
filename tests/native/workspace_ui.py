@@ -72,7 +72,7 @@ HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group
 IPC_COMMANDS = frozenset({
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
-    "list_projects", "create_project", "delete_project", "load_project", "query_project_rows",
+    "list_projects", "create_project", "delete_project", "project_exists", "load_project", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "cancel_job", "cancel_request_jobs", "active_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "set_hidden_columns", "export_project",
     "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree", "open_group_csv", "open_nearby_csv",
@@ -228,7 +228,8 @@ class WorkspaceView(WebView):
             message:String(e.reason),name:e.reason?.name,rejection:true}));
           const original=window.fetch;
           const failed=(entry,error)=>{
-            entry.error=typeof error?.sourceError==='string'?error.sourceError:String(error);
+            const detail=error?.sourceError??error?.deleteError;
+            entry.error=typeof detail==='string'?detail:String(error);
             const errors=window.__workspaceIpcErrors;
             if(errors.has(entry.sequence)||errors.size<2000)errors.set(entry.sequence,entry);
             else window.__workspaceIpcLostErrors++;

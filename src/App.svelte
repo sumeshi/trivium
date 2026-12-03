@@ -41,7 +41,7 @@
   const projectController = createProjectController(backend);
   const projectState = projectController.state;
   const canCreateProject = projectController.canCreateProject;
-  const extractions = createExtractScan(backend, message => showToast(message, 'error'));
+  const extractions = createExtractScan(backend, projectController.discardTemporaryProject, message => showToast(message, 'error'));
   const extractState = extractions.state;
   const projectExports = createProjectExports(backend, queueToast, showToast);
   const pendingExports = projectExports.pending;
@@ -98,6 +98,7 @@
       const headerDraft = header?.unsavedDraftMessage();
       if (headerDraft) throw new Error(headerDraft);
       await activeView?.flushForClose();
+      await retryUnmountedTabViews();
       await projectController.cleanupTemporaryProjects(tick);
     },
     seal: sealSaveAdmission,
@@ -117,6 +118,11 @@
       if (sidebarRevision === closed && !sidebarOpen && !workspaceBlocked) header?.focusProjectMenu();
     });
   };
+  let importSelectionRevision = 0;
+  const selectImportFiles = (paths: string[]) => {
+    importSelectionRevision++;
+    projectController.setPendingFiles(paths);
+  };
   const fileDrop = createFileDrop({
     blocked: () => !closeReady ? 'Wait for the app to be ready.'
       : close.isBlocked() ? 'Finish the close request before adding files.'
@@ -124,7 +130,7 @@
       : $projectState.creating ? 'An import is already running.'
       : document.querySelector('dialog:modal, [aria-modal="true"]:not(.workspace-drawer)') ? 'Close the dialog before adding files.' : null,
     select: (paths) => {
-      projectController.setPendingFiles(paths);
+      selectImportFiles(paths);
       sidebarOpen = true;
       const owner = sidebarRevision;
       void tick().then(() => {
@@ -191,6 +197,7 @@
 
   const pickCsv = async () => {
     if (editsBlocked()) return;
+    const revision = importSelectionRevision;
     try {
       const selected = await open({
         multiple: true,
@@ -201,12 +208,13 @@
           }
         ]
       });
-      if (!selected || editsBlocked()) {
+      if (!selected || revision !== importSelectionRevision || appDestroyed || editsBlocked() || $projectState.creating) {
         return;
       }
       const paths = Array.isArray(selected) ? selected : [selected];
-      if (paths.length) projectController.setPendingFiles(paths);
+      if (paths.length) selectImportFiles(paths);
     } catch (error) {
+      if (revision !== importSelectionRevision || appDestroyed) return;
       console.error(error);
       showToast('Failed to open file picker.', 'error');
     }
@@ -287,7 +295,8 @@
       });
     } catch (error) {
       console.error(error);
-      showToast('Failed to delete project.', 'error');
+      const detail = errorMessage(error, '');
+      showToast(detail ? `Failed to delete project. ${detail}` : 'Failed to delete project.', 'error');
     }
   };
 
@@ -349,18 +358,34 @@
     }
   };
 
+  const saveInactiveTabView = async (session: WorkspaceSession) => {
+    if (!session.writable) return;
+    const previous = tabViewSaves.get(session);
+    if (previous && await previous.then(() => true, () => false)) return;
+    const saving = saveWorkspaceView(backend, session.projectId, session.view);
+    tabViewSaves.set(session, saving);
+    await saving;
+  };
+
+  const retryUnmountedTabViews = async () => {
+    const { openProjectIds, selectedProjectId, temporaryProjectIds } = $projectState;
+    const activeProjectId = activeView ? selectedProjectId : null;
+    const saves: Promise<void>[] = [];
+    for (const id of openProjectIds) {
+      if (id === activeProjectId || temporaryProjectIds.includes(id)) continue;
+      const session = sessions.get(id);
+      if (session && tabViewSaves.has(session)) saves.push(saveInactiveTabView(session));
+    }
+    await Promise.all(saves);
+  };
+
   const saveTabView = async (projectId: string) => {
     if ($projectState.temporaryProjectIds.includes(projectId)) return;
     try {
       if ($projectState.selectedProjectId === projectId && activeView) await activeView.saveBeforeTabClose();
       else {
         const session = sessions.get(projectId);
-        if (!session?.writable) return;
-        const previous = tabViewSaves.get(session);
-        if (previous && await previous.then(() => true, () => false)) return;
-        const saving = saveWorkspaceView(backend, projectId, session.view);
-        tabViewSaves.set(session, saving);
-        await saving;
+        if (session) await saveInactiveTabView(session);
       }
     } catch (error) {
       const detail = errorMessage(error, 'Could not write view settings.');
@@ -464,7 +489,7 @@
       await acceptSave(async () => {
         const result = await extractions.start(intent);
         if (!result) return;
-        if (!closeReady || close.isBlocked()) { await backend.deleteProject(result.meta.id); return; }
+        if (!closeReady || close.isBlocked()) { await projectController.discardTemporaryProject(result.meta.id); return; }
         await projectController.adoptTemporaryProject(result, false);
         const resultId = result.meta.id;
         if (!close.isBlocked() && !tabCloseBusy && !$projectState.selectedProjectId &&
@@ -497,7 +522,7 @@
         });
         if (!result) return;
         if (!current() || appDestroyed || !closeReady || close.isBlocked() || !$projectState.openProjectIds.includes(projectId)) {
-          await backend.deleteProject(result.meta.id);
+          await projectController.discardTemporaryProject(result.meta.id);
           return;
         }
         // From publication onward, the result tab owns its own detail read.

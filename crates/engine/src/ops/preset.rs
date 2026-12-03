@@ -5,14 +5,14 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::query::{resolve_search_column, rewrite_search_scopes, QuerySpec};
+use super::query::{resolve_search_column, QuerySpec};
 use crate::condition::{Node, Op, PreparedNode};
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically};
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::project_io::ProjectColumns;
-use crate::search::is_tag_scope;
+use crate::search::{fold_case, is_tag_scope, search_scopes};
 use crate::store::ProjectsStore;
 
 mod file;
@@ -432,26 +432,29 @@ fn validate_qualified_search(
     original: Option<&[ColumnMeta]>,
 ) -> Result<(), AppError> {
     let mut checked = HashSet::new();
-    rewrite_search_scopes(search, |column| {
+    for scope in search_scopes(search) {
+        let column = scope.name;
         if column.is_empty() || is_tag_scope(column) || !checked.insert(column.to_owned()) {
-            return Ok(None);
+            continue;
         }
         let actual = resolve_search_column(column, columns)?
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
         let Some(original) = original else {
-            return Ok(None);
+            continue;
         };
         let saved = resolve_search_column(column, original)?
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
-        // A name can become a positional ID when the destination has more columns,
-        // or vice versa. Named searches on both sides retain normal label matching.
-        if !actual.id.eq_ignore_ascii_case(column) && !saved.id.eq_ignore_ascii_case(column) {
-            return Ok(None);
-        }
-        if actual.source != saved.source {
+        let positional =
+            actual.id.eq_ignore_ascii_case(column) || saved.id.eq_ignore_ascii_case(column);
+        if actual.source != saved.source
+            && (positional || fold_case(&actual.source) != fold_case(&saved.source))
+        {
             return Err(AppError::Message(format!(
                 "Preset search column {column} refers to a different source. Use source column names."
             )));
+        }
+        if !positional && !saved.source.is_empty() {
+            continue;
         }
         if [original, columns].iter().any(|schema| {
             schema
@@ -464,8 +467,7 @@ fn validate_qualified_search(
                 "Preset search column {column} is ambiguous after the source columns changed."
             )));
         }
-        Ok(None)
-    })?;
+    }
     Ok(())
 }
 

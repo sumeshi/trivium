@@ -56,6 +56,8 @@
   $: targetEmpty = selectedTargetEmpty || (target === "filtered" && $totalFilteredRows === 0) || (target === "all" && allRowCount === 0);
   $: patch = buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation });
   $: hasPatch = Object.keys(patch).length > 0;
+  $: targetUnavailable = filteredResultUnavailable || selectionUnavailable;
+  $: cannotApply = !hasPatch || targetEmpty || targetUnavailable;
 
   const captureArgs = () => buildBulkAnnotateArgs({
     projectId: get(workspace.currentProjectId) ?? "", target,
@@ -75,7 +77,7 @@
   const run = async (operation: "apply" | "undo") => {
     const api = get(backend), owner = get(workspace.currentProjectId);
     if (!api || !owner || busy) return;
-    if (operation === "apply" && (filteredResultUnavailable || selectionUnavailable || !hasPatch || targetEmpty)) return;
+    if (operation === "apply" && cannotApply) return;
     const meta = get(projectDetail)?.project.meta;
     const sourceName = meta?.source_file_name || meta?.name;
     const ticket = generation;
@@ -154,8 +156,8 @@
   </div>
   <div class="bulk-actions bulk-wide">
     <button type="button" class="primary compact-action" on:click={() => void run("apply")}
-      disabled={busy || !hasPatch || targetEmpty || filteredResultUnavailable || selectionUnavailable}>Apply</button>
-    <button type="button" class="ghost compact-action" on:click={() => void run("undo")} disabled={busy} title="Undo the last bulk annotation">Undo</button>
+      aria-disabled={busy || cannotApply}>Apply</button>
+    <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>
     {#if count !== null}<span class="condition-count" role="status">{count.toLocaleString()} rows {resultKind}</span>{/if}
     {#if selectedTargetEmpty}<span class="condition-count">No rows selected</span>{/if}
   </div>
@@ -187,5 +189,6 @@
   .bulk-tag select { flex: 0 0 92px; }
   .bulk-tag input { flex: 1; }
   .bulk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+  .bulk-actions button[aria-disabled='true'] { opacity: .5; cursor: default; }
   .bulk-form > p { margin: 0; }
 </style>

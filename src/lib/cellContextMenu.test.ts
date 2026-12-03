@@ -19,7 +19,8 @@ test('nearby event options submit the chosen window and cancel without opening a
 globalThis.__workspace={projectDetail:writable({columns:['c000003','c000002']}),columnLabels:writable(new Map())};
 const Dialog=await compileHeadless('NearbyEventsDialog');
 for (const confirm of [false, true]) {
- const dialog=await mountHeadless(Dialog,{projectId:'case',rowIndex:42,timeColumns:['c000003','c000002']});
+ const timeColumns=['c000003','c000002'];
+ const dialog=await mountHeadless(Dialog,{projectId:'case',rowIndex:42,timeColumns,validTimeColumns:timeColumns});
  const element={open:true,close(){this.open=false;}};
  dialog.$inject_state({dialog:element,columnId:'c000002',minutes:30});
  const events=[];
@@ -216,14 +217,14 @@ globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
  createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('CellContextMenu');
 const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview',truncated:true,kind:'string',x:0,y:0};
-const raw='evidence:alpha | "keep value"\r\n-exclude';
+const raw='evidence:alpha | "keep\r\nvalue"\n-exclude';
 read=async args=>{
  assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});
  return {kind:'string',text:raw,truncated:false,length:raw.length};
 };
 const menu=await mountHeadless(Menu,props);
 await menu.$capture_state().searchValue();
-assert.equal(get(search),'evidence:alpha | "keep value" -exclude');
+assert.equal(get(search),raw);
 assert.equal(focuses,1);
 menu.$destroy();
 const whitespace=' '.repeat(600);
@@ -233,7 +234,7 @@ const notices=[];
 blank.$on('notify',event=>notices.push(event.detail));
 await blank.$capture_state().searchValue();
 assert.deepEqual(notices,[{message:'This cell has no text to search.',tone:'error'}]);
-assert.equal(get(search),'evidence:alpha | "keep value" -exclude');
+assert.equal(get(search),raw);
 blank.$destroy();
 const paddedValue=' '.repeat(65536)+'needle';
 read=async ()=>({kind:'string',text:paddedValue,truncated:false,length:paddedValue.length});

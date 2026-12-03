@@ -28,7 +28,7 @@ function backend(overrides: Partial<ExtractBackend> = {}): ExtractBackend {
 test('a scan freezes its applied query and returns a normal CSV project without retaining results', async () => {
   const pending = deferred<ProjectSummary>();
   let wire: Parameters<ExtractBackend['extractValues']>[0] | null = null;
-  const scan = createExtractScan(backend({ extractValues: args => { wire = args; return pending.promise; } }));
+  const scan = createExtractScan(backend({ extractValues: args => { wire = args; return pending.promise; } }), async () => {});
   const input = intent();
   const operation = scan.start(input);
   input.request.search = 'changed'; input.request.columns.push('c2'); input.request.format.pattern = 'changed';
@@ -45,9 +45,11 @@ test('a cancelled late CSV is removed before completion and cannot overwrite a n
   const old = deferred<ProjectSummary>(), fresh = deferred<ProjectSummary>(), cleanup = deferred<void>();
   const removed: string[] = [], cancelled: string[] = [];
   let calls = 0;
-  const scan = createExtractScan(backend({ extractValues: () => ++calls === 1 ? old.promise : fresh.promise,
-    cancelRequest: async id => { cancelled.push(id); return 1; },
-    deleteProject: async id => { removed.push(id); await cleanup.promise; } }));
+  const scan = createExtractScan(
+    backend({ extractValues: () => ++calls === 1 ? old.promise : fresh.promise,
+      cancelRequest: async id => { cancelled.push(id); return 1; } }),
+    async id => { removed.push(id); await cleanup.promise; },
+  );
   const first = scan.start(intent('a'));
   const oldRequest = get(scan.state).pending!.requestId;
   scan.cancel();
@@ -69,7 +71,7 @@ test('a cancelled late CSV is removed before completion and cannot overwrite a n
 test('progress is request-owned and failed scans are errors rather than empty CSVs', async () => {
   const pending = deferred<ProjectSummary>();
   const notices: string[] = [];
-  const scan = createExtractScan(backend({ extractValues: () => pending.promise }), message => notices.push(message));
+  const scan = createExtractScan(backend({ extractValues: () => pending.promise }), async () => {}, message => notices.push(message));
   const operation = scan.start(intent());
   const requestId = get(scan.state).pending!.requestId;
   scan.started({ id: 1, kind: 'analysis', projectId: 'case-a', requestId: 'other-request' });
@@ -88,8 +90,8 @@ test('progress is request-owned and failed scans are errors rather than empty CS
 
 test('a cleanup failure after cancellation reaches the accepted close-drain caller', async () => {
   const pending = deferred<ProjectSummary>();
-  const scan = createExtractScan(backend({ extractValues: () => pending.promise,
-    deleteProject: async () => { throw new Error('Could not remove the temporary CSV.'); } }));
+  const scan = createExtractScan(backend({ extractValues: () => pending.promise }),
+    async () => { throw new Error('Could not remove the temporary CSV.'); });
   const operation = scan.start(intent());
   scan.dispose();
   pending.resolve(summary('late'));

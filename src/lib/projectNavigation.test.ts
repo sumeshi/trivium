@@ -26,7 +26,7 @@ mockIPC((command,args)=>{
   }
   if(command==='delete_project') {
     deleted.push(args.request.projectId);
-    if(failDelete) throw new Error('Delete failed.');
+    if(failDelete) throw {deleteError:'Delete failed.'};
     if(holdDeletes) return new Promise(resolve=>deleteJobs.push({id:args.request.projectId,resolve}));
     return;
   }
@@ -52,6 +52,48 @@ const groups=()=>state.startGroupResults({projectId:'a',groupColumns:['c1'],time
 const tabSession=(id,view,writable=true)=>({projectId:id,view,selectedRowIds:[],selectionSignature:'scope',
  history:{entries:[],index:0},scrollLeft:0,writable});
 `;
+
+test('a later file drop owns the import draft after the native picker replies', () => runSvelteTest(appFixture + String.raw`
+const {toast}=await import('./src/lib/utils/toast.ts');
+const choices=[];
+mockIPC(command=>{
+ assert.equal(command,'plugin:dialog|open');
+ return new Promise((resolve,reject)=>choices.push({resolve,reject}));
+});
+const drop=path=>state.fileDrop.handle({type:'drop',paths:[path],ignored:0});
+const setDelimiter=path=>state.projectController.setPendingDelimiter(path,';');
+const assertDraft=(path,delimiters)=>{
+ const draft=get(state.projectState);
+ assert.deepEqual(draft.pendingFilePaths,[path]);
+ assert.deepEqual([...draft.pendingDelimiters],delimiters);
+};
+
+const selected=state.pickCsv();
+drop('/input/newer.csv');
+setDelimiter('/input/newer.csv');
+choices.shift().resolve(['/input/older.csv']);
+await selected;
+assertDraft('/input/newer.csv',[['/input/newer.csv',';']]);
+
+const failed=state.pickCsv();
+drop('/input/another.csv');
+setDelimiter('/input/another.csv');
+choices.shift().reject(Error('Obsolete picker failure'));
+await failed;
+assertDraft('/input/another.csv',[['/input/another.csv',';']]);
+assert.equal(get(toast),null);
+
+const cancelled=state.pickCsv();
+choices.shift().resolve(null);
+await cancelled;
+assertDraft('/input/another.csv',[['/input/another.csv',';']]);
+
+const current=state.pickCsv();
+choices.shift().resolve(['/input/chosen.csv']);
+await current;
+assertDraft('/input/chosen.csv',[]);
+app.$destroy();clearMocks();
+`));
 
 test('Recent shows committed flag counts after tab changes without requerying a hidden project list', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -250,6 +292,83 @@ assert.deepEqual(writes.map(item=>[item.projectId,item.state.search]),[['a','hel
 app.$destroy();clearMocks();
 `,20_000));
 
+test('app close retry persists a failed inactive view without rewriting a successfully saved tab', () => runSvelteTest(appFixture + String.raw`
+const {saveWorkspaceView}=await import('./src/lib/workspaceSession.ts');
+const writes=[];
+let writeFails=true;
+mockIPC((command,args)=>{
+ if(command==='list_projects')return [summary('a'),summary('b'),summary('c')];
+ if(command==='load_project')return detail(args.request.projectId);
+ if(command==='save_view_state'){
+  writes.push([args.payload.projectId,args.payload.state.search]);
+  if(writeFails)throw Error('Storage offline');
+  return;
+ }
+ if(command==='cancel_app_close')return;
+ if(command==='finish_app_close'){finished++;return;}
+ throw Error('Unexpected command '+command);
+});
+await state.projectController.loadProjects(true);
+await state.handleSelectProject('a');
+await state.handleSelectProject('c');
+await state.handleSelectProject('b');
+const inactive=tabSession('a',{search:'held edits'});
+const saving=saveWorkspaceView(state.backend,inactive.projectId,inactive.view);
+state.retainUnmountedSession(inactive,saving);
+state.retainUnmountedSession(tabSession('c',{search:'already saved'}),Promise.resolve());
+await assert.rejects(saving,/Storage offline/);
+await state.close.request();
+assert.equal(get(state.closeState).phase,'failed');
+assert.equal(finished,0);
+assert.deepEqual(writes,[['a','held edits']]);
+
+await state.close.retry();
+assert.equal(get(state.closeState).phase,'failed');
+assert.equal(finished,0);
+assert.deepEqual(writes,[['a','held edits'],['a','held edits']]);
+
+writeFails=false;
+await state.close.retry();
+assert.equal(finished,1);
+assert.deepEqual(writes,[['a','held edits'],['a','held edits'],['a','held edits']]);
+app.$destroy();clearMocks();
+`,20_000));
+
+test('app close retries the retained view when the selected tab failed to reopen', () => runSvelteTest(appFixture + String.raw`
+const {saveWorkspaceView}=await import('./src/lib/workspaceSession.ts');
+const writes=[];
+mockIPC((command,args)=>{
+ if(command==='load_project'){
+  if(args.request.projectId==='a')throw Error('Case data temporarily unavailable');
+  return detail(args.request.projectId);
+ }
+ if(command==='save_view_state'){
+  writes.push(args.payload.state.search);
+  if(writes.length===1)throw Error('Storage offline');
+  return;
+ }
+ if(command==='cancel_app_close')return;
+ if(command==='finish_app_close'){finished++;return;}
+ throw Error('Unexpected command '+command);
+});
+await state.handleSelectProject('a');
+const snapshot=tabSession('a',{search:'held edits'});
+const saving=saveWorkspaceView(state.backend,snapshot.projectId,snapshot.view);
+state.retainUnmountedSession(snapshot,saving);
+await assert.rejects(saving,/Storage offline/);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.equal(get(state.projectState).projectDetail,null);
+assert.match(get(state.projectState).detailError,/Case data temporarily unavailable/);
+
+await state.close.request();
+assert.equal(get(state.closeState).phase,'failed');
+assert.equal(finished,0);
+await state.close.retry();
+assert.equal(finished,1);
+assert.deepEqual(writes,['held edits','held edits']);
+app.$destroy();clearMocks();
+`,20_000));
+
 test('a failed temporary-project delete still prevents ordinary close', () => runSvelteTest(appFixture + String.raw`
 await state.projectController.adoptTemporaryProject(summary('temporary'));
 failDelete=true;
@@ -430,7 +549,7 @@ assert.equal(finished,1);
 app.$destroy();clearMocks();
 `,20_000));
 
-test('a cancelled analysis still reports a failure to clean up its late result', () => runSvelteTest(appFixture + String.raw`
+test('close retry cleans up a cancelled analysis whose first deletion failed', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=groups();
 await new Promise(resolve=>setImmediate(resolve));
@@ -445,6 +564,11 @@ await state.close.request();
 assert.equal(finished,0);
 assert.equal(get(state.closeState).phase,'failed');
 assert.match(get(state.closeState).message,/save or export failed/);
+failDelete=false;
+await state.close.retry();
+assert.equal(finished,1);
+assert.deepEqual(deleted,['cancelled-result','cancelled-result']);
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 app.$destroy();
 clearMocks();
 `));
@@ -583,12 +707,47 @@ app.$inject_state({activeView:{
  unsavedDraftMessage:()=> 'Save or cancel your note.',
  canAutoNavigate:()=>false, snapshotSession:()=>{snapshots++;return null;},
 }});
-rejectDelete('could not remove A');
+rejectDelete({deleteError:'could not remove A'});
 await deleting;
 assert.deepEqual(get(state.projectState).openProjectIds,['b','a']);
 assert.equal(get(state.projectState).selectedProjectId,'b');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'b');
 assert.equal(snapshots,0,'the failed delete cannot retire the protected view');
+app.$destroy();clearMocks();
+`,20_000));
+
+test('a confirmed delete with a lost acknowledgement preserves the other selected tab', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('b');
+await state.handleSelectProject('a');
+let checkStarted,finishCheck;
+const checking=new Promise(resolve=>{checkStarted=resolve;});
+const existence=new Promise(resolve=>{finishCheck=resolve;});
+const commands=[];
+mockIPC((command,args)=>{
+ const projectId=args.request?.projectId;
+ commands.push([command,projectId]);
+ if(command==='load_project')return detail(projectId);
+ if(command==='delete_project')throw 'Delete acknowledgement was lost.';
+ if(command==='project_exists'){
+  checkStarted();
+  return existence;
+ }
+ if(command==='cancel_request_jobs')return 0;
+ if(command==='finish_app_close'){finished++;return;}
+ throw Error('Unexpected command '+command);
+});
+const deleting=state.deleteProject('a');
+await checking;
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.deepEqual(get(state.projectState).openProjectIds,['b']);
+finishCheck(false);
+await deleting;
+assert.deepEqual(commands,[['load_project','b'],['delete_project','a'],['project_exists','a']]);
+assert.deepEqual(get(state.projectState).openProjectIds,['b']);
+assert.deepEqual(get(state.projectState).projects.map(project=>project.meta.id),['b']);
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'b');
+await state.close.request();
+assert.equal(finished,1,'confirmed deletion does not leave a failed save');
 app.$destroy();clearMocks();
 `,20_000));
 

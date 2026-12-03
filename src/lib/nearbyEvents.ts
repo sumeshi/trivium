@@ -28,14 +28,3 @@ export function nearbyTimeColumns(
   return first && timestamps[0] !== first
     ? [first, ...timestamps.filter(column => column !== first)] : timestamps;
 }
-
-/** Source order identifies duplicate CSV headers and includes hidden columns. */
-export function nearbyColumnChoices(columns: readonly string[], labels: ReadonlyMap<string, string>) {
-  const names = columns.map(id => labels.get(id) ?? id);
-  const counts = new Map<string, number>();
-  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return columns.map((id, index) => ({
-    id,
-    label: (counts.get(names[index]) ?? 0) > 1 ? `${names[index]} (column ${index + 1})` : names[index],
-  }));
-}

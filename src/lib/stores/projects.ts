@@ -62,6 +62,7 @@ export function createProjectController(backend: Backend) {
   let importRequestId: string | null = null;
   const deletingProjects = new Set<string>();
   const temporaryProjects = new Map<string, ProjectSummary>();
+  const pendingTemporaryDiscards = new Set<string>();
   const state = writable<ProjectsState>({
     projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
     isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false, cancellingImport: false,
@@ -199,6 +200,13 @@ export function createProjectController(backend: Backend) {
       temporaryProjectIds: [...temporaryProjects.keys()], isLoadingProjects: false,
       openProjectIds: value.openProjectIds.includes(id) ? value.openProjectIds : [...value.openProjectIds, id] }));
     if (activate) await selectProject(id);
+  }
+
+  /** Keep a generated result without a tab hidden until its deletion succeeds. */
+  async function discardTemporaryProject(id: string) {
+    pendingTemporaryDiscards.add(id);
+    await backend.deleteProject(id);
+    pendingTemporaryDiscards.delete(id);
   }
 
   const forgetTemporaryProject = (projectId: string) => {
@@ -388,10 +396,12 @@ export function createProjectController(backend: Backend) {
    */
   async function cleanupTemporaryProjects(afterClose: () => Promise<void> = async () => {}) {
     const active = get(state).selectedProjectId;
-    const ids = [...temporaryProjects.keys()].sort((a, b) => Number(a === active) - Number(b === active));
+    const ids = [...pendingTemporaryDiscards, ...temporaryProjects.keys()]
+      .sort((a, b) => Number(a === active) - Number(b === active));
     await afterClose();
     for (const id of ids) {
       await backend.deleteProject(id);
+      pendingTemporaryDiscards.delete(id);
       temporaryProjects.delete(id);
       const wasSelected = get(state).selectedProjectId === id;
       if (wasSelected) { detailGeneration += 1; reads.cancelAll(); }
@@ -450,7 +460,7 @@ export function createProjectController(backend: Backend) {
     dispose,
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs,
     loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
-    deleteProject, adoptTemporaryProject, cleanupTemporaryProjects,
+    deleteProject, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,
     setPendingDescription, setPendingDelimiter, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,
   };

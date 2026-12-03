@@ -164,6 +164,20 @@ def _verify_focus_during_save(web) -> None:
     """, selector), bool, "theme save restores focus to the selection control")
 
 
+def _verify_tab_wrap(web) -> None:
+    first = web.node('.appearance-dialog [aria-label="Close appearance"]')
+    web.script("arguments[0].focus();", first)
+    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "appearance-reverse-tab", "actions": [
+        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
+        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
+    ]}]})
+    assert web.script("""
+      return document.activeElement.closest('.appearance-dialog') && document.activeElement.textContent.trim()==='Choose image…';
+    """), "Shift+Tab wraps from Close to the last available setting"
+    _key(web, "\ue004")
+    assert web.script("return document.activeElement===arguments[0];", first), "Tab wraps to Close"
+
+
 def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict) -> None:
     web = app.web
     token = uuid.uuid4().hex[:12]
@@ -195,6 +209,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
         _horizontal_to(web, 0)
         assert not web.script("return !!document.querySelector('.wallpaper-layer');"), "Wallpaper is off by default"
         _open(web)
+        _verify_tab_wrap(web)
         _verify_focus_during_save(web)
         wallpaper_heading = web.script("""
           const heading=document.querySelector('#appearance-background-title'),formats=heading.parentElement.querySelector('span');

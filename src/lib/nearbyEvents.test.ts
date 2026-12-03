@@ -1,18 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
-import { nearbyColumnChoices, nearbyTimeColumns } from "./nearbyEvents.ts";
-
-test("nearby timestamp choices distinguish repeated source headers", () => {
-  const columns = Array.from({ length: 4096 }, (_, index) => `c${index + 1}`);
-  const labels = new Map([["c1", "Host"], ["c2", "Time"], ["c4096", "Host"]]);
-  const choices = nearbyColumnChoices(columns, labels);
-  assert.equal(choices.length, 4096);
-  assert.deepEqual(choices[0], { id: "c1", label: "Host (column 1)" });
-  assert.deepEqual(choices[1], { id: "c2", label: "Time" });
-  assert.deepEqual(choices[2], { id: "c3", label: "c3" });
-  assert.deepEqual(choices[4095], { id: "c4096", label: "Host (column 4096)" });
-});
+import { nearbyTimeColumns } from "./nearbyEvents.ts";
 
 test("context menus prefer the clicked timestamp column and retain the other choices", () => {
   const columns = ["Time", "User", "Received"];
@@ -60,12 +49,21 @@ const row = {row_index: 0, cells: {
 }};
 table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}}, row, 'Created');
 table.$capture_state().openNearbyDialog();
-const {projectId, rowIndex, timeColumns, unloadedTimeColumns} = table.$capture_state().nearbyDialog;
+const {projectId, rowIndex, timeColumns, validTimeColumns, unloadedTimeColumns} = table.$capture_state().nearbyDialog;
 assert.deepEqual(unloadedTimeColumns, [], 'the loaded timestamp skips the lookup');
-const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), {projectId, rowIndex, timeColumns});
-dialog.$inject_state({dialog: {open: true, close(){this.open = false;}}});
+assert.deepEqual(validTimeColumns, ['Received']);
+const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), {projectId, rowIndex, timeColumns, validTimeColumns});
+const element = {open: true, close(){this.open = false;}};
+dialog.$inject_state({dialog: element});
 const requests = [];
 dialog.$on('submit', event => requests.push(event.detail));
+assert.deepEqual(dialog.$capture_state().choices, ['Received']);
+assert.equal(dialog.$capture_state().columnId, 'Received');
+dialog.$inject_state({columnId: 'Created'});
+dialog.$capture_state().submit();
+assert.deepEqual(requests, []);
+assert.equal(element.open, true, 'a blank timestamp cannot close the dialog');
+dialog.$inject_state({columnId: 'Received'});
 dialog.$capture_state().submit();
 assert.deepEqual(requests, [{projectId: 'case', rowIndex: 0, columnId: 'Received', minutes: 5}]);
 dialog.$destroy();
@@ -95,14 +93,15 @@ const Dialog = await compileHeadless('NearbyEventsDialog');
 const trigger = {getBoundingClientRect: () => ({left: 0, bottom: 0})};
 const blank = {kind: 'string', text: '', length: 0, truncated: false};
 const valid = {kind: 'string', text: '2026-01-01T00:00:01Z', datetime_nanos: '1767225601000000000', length: 20, truncated: false};
-const row = {row_index: 1, cells: {Created: blank}};
-for (const cancel of [false, true]) {
+for (const [cancel, loadedValid] of [[false, false], [true, false], [false, true]]) {
+  const row = {row_index: 1, cells: {Created: loadedValid ? valid : blank}};
   table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}}, row, 'Created');
   table.$capture_state().openNearbyDialog();
-  const {projectId, rowIndex, timeColumns, unloadedTimeColumns} = table.$capture_state().nearbyDialog;
+  const {projectId, rowIndex, timeColumns, validTimeColumns, unloadedTimeColumns} = table.$capture_state().nearbyDialog;
   assert.deepEqual(timeColumns, ['Created', 'Sent', 'Received']);
+  assert.deepEqual(validTimeColumns, loadedValid ? ['Created'] : []);
   assert.deepEqual(unloadedTimeColumns, ['Sent', 'Received']);
-  const dialog = await mountHeadless(Dialog, {projectId, rowIndex, timeColumns, unloadedTimeColumns});
+  const dialog = await mountHeadless(Dialog, {projectId, rowIndex, timeColumns, validTimeColumns, unloadedTimeColumns});
   dialog.$inject_state({dialog: {open: true, close(){this.open = false;}}});
   const intents = [];
   dialog.$on('submit', event => intents.push(event.detail));
@@ -111,14 +110,20 @@ for (const cancel of [false, true]) {
   assert.ok(requestId);
   assert.deepEqual(request, {projectId: 'case', rowIndex: 1, columnIds: ['Sent', 'Received']});
   dialog.$capture_state().submit();
-  assert.deepEqual(intents, [], 'the invalid fallback cannot submit while loading');
+  assert.deepEqual(intents, [], 'a lookup in progress cannot dispatch an intent');
   if (cancel) dialog.$capture_state().cancel();
   resolve({Sent: blank, Received: valid});
   await pending;
   if (cancel) {
-    assert.equal(dialog.$capture_state().columnId, 'Created');
+    assert.equal(dialog.$capture_state().columnId, '');
     assert.deepEqual(cancelled, [requestId]);
   } else {
+    await tick();
+    assert.deepEqual(dialog.$capture_state().choices, loadedValid ? ['Created', 'Received'] : ['Received']);
+    if (loadedValid) {
+      assert.equal(dialog.$capture_state().columnId, 'Created');
+      dialog.$inject_state({columnId: 'Received'});
+    }
     dialog.$capture_state().submit();
     assert.deepEqual(intents, [{projectId: 'case', rowIndex: 1, columnId: 'Received', minutes: 5}]);
   }
@@ -127,6 +132,35 @@ for (const cancel of [false, true]) {
 }
 table.$destroy();
 workspace.dispose();
+`));
+
+test("Nearby with no valid timestamp stays open without submitting", () => runSvelteTest(String.raw`
+const projectDetail = writable({project: {meta: {id: 'case'}}, columns: ['Created', 'Received']});
+const blank = {kind: 'string', text: '', length: 0, truncated: false};
+const api = {getRowCells: async () => ({Received: blank})};
+globalThis.__workspace = {projectDetail, backend: writable(api), columnLabels: writable(new Map()),
+  createReadScope: () => ({run: (_key, _api, work) => work('request'), dispose(){}})};
+const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), {
+  projectId: 'case', rowIndex: 0, timeColumns: ['Created', 'Received'],
+  validTimeColumns: [], unloadedTimeColumns: ['Received'],
+});
+const element = {open: true, close(){this.open = false;}};
+dialog.$inject_state({dialog: element});
+const events = [];
+dialog.$on('submit', event => events.push(event.detail));
+dialog.$on('cancel', () => events.push('cancel'));
+await dialog.$capture_state().resolveTimeColumn();
+await tick();
+assert.equal(dialog.$capture_state().checking, false);
+assert.deepEqual(dialog.$capture_state().choices, []);
+assert.equal(dialog.$capture_state().columnId, '');
+dialog.$capture_state().submit();
+assert.equal(element.open, true);
+assert.deepEqual(events, []);
+dialog.$capture_state().cancel();
+assert.equal(element.open, false);
+assert.deepEqual(events, ['cancel']);
+dialog.$destroy();
 `));
 
 test("row number actions follow available timestamp metadata in mixed and inferred columns", () => runSvelteTest(String.raw`

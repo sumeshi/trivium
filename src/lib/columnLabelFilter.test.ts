@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { filterColumnLabels } from "./columnLabelFilter.ts";
+import { columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
 
 const columns = ["c1", "c2", "c3", "RawName"];
 const labels = new Map([
@@ -20,4 +20,24 @@ test("column selection uses literal text, keeps order and falls back to IDs", ()
   assert.deepEqual(filterColumnLabels(columns, labels, ".*"), []);
   assert.deepEqual(filterColumnLabels(columns, labels, "raw"), ["RawName"]);
   assert.deepEqual(filterColumnLabels(columns, labels, "  "), columns);
+});
+
+test("column pickers distinguish repeated source headers by their original positions", () => {
+  const columns = Array.from({ length: 4096 }, (_, index) => `c${index + 1}`);
+  const labels = new Map([["c1", "Host"], ["c2", "Time"], ["c4096", "Host"]]);
+  const pickerLabels = columnPickerLabels(columns, labels);
+  assert.equal(pickerLabels.size, 4096);
+  assert.equal(pickerLabels.get("c1"), "Host (column 1)");
+  assert.equal(pickerLabels.get("c2"), "Time");
+  assert.equal(pickerLabels.get("c3"), "c3");
+  assert.equal(pickerLabels.get("c4096"), "Host (column 4096)");
+  assert.deepEqual(filterColumnLabels(columns, pickerLabels, "(column 4096)"), ["c4096"]);
+  assert.equal(labels.get("c1"), "Host");
+});
+
+test("generated picker labels do not hide a literal positional source header", () => {
+  const labels = new Map([["c1", "Host"], ["c2", "Host (column 1)"], ["c3", "Host"]]);
+  const pickerLabels = columnPickerLabels(["c1", "c2", "c3"], labels);
+  assert.equal(new Set(pickerLabels.values()).size, 3);
+  assert.equal(pickerLabels.get("c2"), "Host (column 1)");
 });

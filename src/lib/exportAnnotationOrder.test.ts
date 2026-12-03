@@ -167,7 +167,7 @@ test("native case deletion clears remembered failures only after a successful de
   await withBackend((command) => {
     if (command === "update_flag") throw new Error("save failed");
     if (command === "delete_project") {
-      if (!deleteSucceeds) throw new Error("delete failed");
+      if (!deleteSucceeds) throw { deleteError: "delete failed" };
       return;
     }
     assert.equal(command, "export_project"); exports++;

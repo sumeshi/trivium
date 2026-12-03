@@ -13,7 +13,7 @@ from row_navigation import open_project, wait_for
 from runtime import context_click
 
 
-CELL_SEARCH_QUERY = "evidence-alpha | evidence-keep"
+CELL_SEARCH_QUERY = 'evidence-alpha | "evidence\nkeep"'
 
 
 def _field(web, column_id: str):
@@ -472,8 +472,9 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
     records[2]["id"] = None
     records[1]["missing_in_first"] = "present"
     records[2]["message"] = CELL_SEARCH_QUERY
-    records[3]["nullable"] = "prefix evidence-keep suffix"
+    records[3]["nullable"] = "prefix evidence\nkeep suffix"
     records[4]["message"] = "prefix evidence-alpha suffix"
+    records[4]["nullable"] = "prefix evidence keep suffix"
     source.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]

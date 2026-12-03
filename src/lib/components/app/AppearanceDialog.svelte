@@ -12,7 +12,7 @@
   import { errorMessage } from '../../errors';
   import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
   import type { WallpaperSettings } from '../../appearanceModel';
-  import { createCompositionGuard } from '../../keyboard';
+  import { createCompositionGuard, isTabKey } from '../../keyboard';
 
   const dispatch = createEventDispatcher<{ close: void }>();
   let dialog: HTMLElement;
@@ -128,7 +128,7 @@
     event.stopPropagation();
     if (composition.blocksShortcut(event)) return;
     if (event.key === 'Escape') { event.preventDefault(); if (!busy) dispatch('close'); }
-    if (event.key !== 'Tab') return;
+    if (!isTabKey(event)) return;
     if (busy) { event.preventDefault(); return; }
     const controls = focusableControls();
     if (!controls.length) { event.preventDefault(); dialog.focus(); return; }

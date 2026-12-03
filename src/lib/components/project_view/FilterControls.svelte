@@ -2,7 +2,7 @@
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { FLAG_FILTER_OPTIONS } from './state';
   import { appendEmptyColumnRule } from '../../appliedFilterSummary';
-  import { filterColumnLabels } from '../../columnLabelFilter';
+  import { columnPickerLabels, filterColumnLabels } from '../../columnLabelFilter';
   import { MAX_GROUP_LEVELS } from '../../grouping';
   import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../grouping';
   import type { FlagFilterSelection } from '../../types';
@@ -252,7 +252,9 @@
   $: selectedFlags = parseFlagFilter($flagFilter) ?? [];
   $: selectedFlagNames = FLAG_FILTER_OPTIONS
     .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label);
-  $: matchingColumns = filterColumnLabels($projectDetail?.columns ?? [], $columnLabels, columnSearch);
+  $: pickerColumns = $projectDetail?.columns ?? [];
+  $: pickerLabels = columnPickerLabels(pickerColumns, $columnLabels);
+  $: matchingColumns = filterColumnLabels(pickerColumns, pickerLabels, columnSearch);
 
   const toggleFlagMenu = () => {
     flagMenuOpen = !flagMenuOpen;
@@ -514,7 +516,7 @@
                   checked={!$hiddenColumns.has(column)}
                   on:change={() => toggleColumn(column)}
                 />
-                <label for="column-{column}" title={$columnLabels.get(column) ?? column}>{$columnLabels.get(column) ?? column}</label>
+                <label for="column-{column}" title={pickerLabels.get(column)}>{pickerLabels.get(column)}</label>
               </li>
             {/each}
           </ul>

@@ -72,7 +72,7 @@ pub(crate) fn resolve_search_column<'a>(
 }
 
 fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppError> {
-    rewrite_search_scopes(input, |scope| {
+    rewrite_search_scopes(input, |scope, _quoted| {
         resolve_search_column(scope, columns).map(|column| column.map(|column| column.id.as_str()))
     })
 }
@@ -81,12 +81,12 @@ fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppErro
 /// syntax remain byte-for-byte as entered.
 pub(in crate::ops) fn rewrite_search_scopes<'a>(
     input: &str,
-    mut rewrite: impl FnMut(&str) -> Result<Option<&'a str>, AppError>,
+    mut rewrite: impl FnMut(&str, bool) -> Result<Option<&'a str>, AppError>,
 ) -> Result<String, AppError> {
     let mut output = String::with_capacity(input.len());
     let mut copied = 0;
     for scope in search_scopes(input) {
-        if let Some(replacement) = rewrite(scope.name)? {
+        if let Some(replacement) = rewrite(scope.name, scope.quoted)? {
             output.push_str(&input[copied..scope.prefix.start]);
             output.push_str(replacement);
             copied = scope.prefix.end;

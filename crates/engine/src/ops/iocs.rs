@@ -13,7 +13,7 @@ use crate::{
     },
     jobs::JobContext,
     models::{ColumnMeta, IocEntry, ProjectMeta},
-    search::{is_tag_scope, search_scopes, validate_search_query, MAX_QUERY_BYTES},
+    search::{fold_case, is_tag_scope, search_scopes, validate_search_query, MAX_QUERY_BYTES},
     store::ProjectsStore,
 };
 
@@ -226,30 +226,51 @@ fn prepare_csv_query(
 ) -> Result<String, AppError> {
     let query = ioc_query_text(query);
     let mut query_size = query.len();
-    let rewritten = rewrite_search_scopes(query, |scope| {
-        if !is_positional_query_scope(scope) {
-            let column = resolve_query_scope(scope, columns, rule)?;
-            if column.is_some_and(|column| column.source.trim().is_empty()) {
+    let rewritten = rewrite_search_scopes(query, |scope, quoted| {
+        let positional = is_positional_query_scope(scope);
+        let unshareable = || {
+            let reason = if positional {
+                "is a project-specific ID and "
+            } else {
+                ""
+            };
+            AppError::Message(format!(
+                "IOC rule {rule}: query column {scope:?} {reason}cannot be shared through CSV. Use a unique source column name."
+            ))
+        };
+        let column = if positional {
+            if matches!(direction, CsvColumns::Import) {
+                return Err(unshareable());
+            }
+            columns
+                .iter()
+                .find(|column| column.id.eq_ignore_ascii_case(scope))
+                .ok_or_else(unshareable)?
+        } else {
+            let Some(column) = resolve_query_scope(scope, columns, rule)? else {
+                return Ok(None);
+            };
+            if column.source.trim().is_empty() {
                 return Err(AppError::Message(format!(
                     "IOC rule {rule}: query column {scope:?} refers to an unnamed source column and cannot be shared through CSV."
                 )));
             }
-            return Ok(None);
-        }
-        let unshareable = || {
-            AppError::Message(format!(
-                "IOC rule {rule}: query column {scope:?} is a project-specific ID and cannot be shared through CSV. Use a unique source column name."
-            ))
+            let is_source = fold_case(scope) == fold_case(&column.source);
+            if matches!(direction, CsvColumns::Import) {
+                if scope.starts_with('/') && !is_source {
+                    return Err(AppError::Message(format!(
+                        "IOC rule {rule}: query source column {scope:?} was not found in this project."
+                    )));
+                }
+                return Ok(None);
+            }
+            if is_source {
+                return Ok(None);
+            }
+            column
         };
-        if matches!(direction, CsvColumns::Import) {
-            return Err(unshareable());
-        }
-        let column = columns
-            .iter()
-            .find(|column| column.id.eq_ignore_ascii_case(scope))
-            .ok_or_else(unshareable)?;
         let source = &column.source;
-        if !is_portable_query_scope(source)
+        if !is_portable_query_scope(source, quoted && !positional)
             || !resolve_search_column(source, columns)
                 .ok()
                 .flatten()
@@ -305,12 +326,14 @@ fn is_positional_query_scope(scope: &str) -> bool {
         && digits.iter().any(|&digit| digit != b'0')
 }
 
-fn is_portable_query_scope(scope: &str) -> bool {
+fn is_portable_query_scope(scope: &str, quoted: bool) -> bool {
     !scope.is_empty()
-        && !scope.starts_with('-')
         && !is_tag_scope(scope)
         && !is_positional_query_scope(scope)
-        && !scope
-            .chars()
-            .any(|ch| ch.is_whitespace() || matches!(ch, ':' | '"' | '|' | '\u{feff}'))
+        && !scope.contains('"')
+        && (quoted
+            || (!scope.starts_with('-')
+                && !scope
+                    .chars()
+                    .any(|ch| ch.is_whitespace() || matches!(ch, ':' | '|' | '\u{feff}'))))
 }

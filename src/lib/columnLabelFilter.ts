@@ -1,3 +1,18 @@
+/** Label column choices by source position when the displayed names repeat. */
+export function columnPickerLabels(columns: readonly string[], labels: ReadonlyMap<string, string>): Map<string, string> {
+  const names = columns.map(id => labels.get(id) ?? id);
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return new Map(columns.map((id, index) => {
+    const name = names[index];
+    if (counts.get(name) === 1) return [id, name];
+    const suffix = ` (column ${index + 1})`;
+    let label = name + suffix;
+    while (counts.has(label)) label += suffix;
+    return [id, label];
+  }));
+}
+
 export function filterColumnLabels(
   columns: readonly string[],
   labels: ReadonlyMap<string, string>,

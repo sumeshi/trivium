@@ -493,7 +493,19 @@ class NativeBackend implements Backend {
       // Delete only after all three project queues have settled.
       await Promise.all([waitForWorkspaceSave(projectId),
         waitForAnnotationWrites(projectId), waitForHiddenColumnWrites(projectId)]);
-      await invoke("delete_project", { request: { projectId: projectId } });
+      const request = { projectId };
+      try {
+        await invoke("delete_project", { request });
+      } catch (error) {
+        if (typeof error === "object" && error !== null && "deleteError" in error
+          && typeof error.deleteError === "string") {
+          throw new Error(error.deleteError);
+        }
+        // A lost reply can follow the native directory move. Verify only that
+        // case before treating the accepted deletion as a failed mutation.
+        const exists = await invoke<boolean>("project_exists", { request }).catch(() => undefined);
+        if (exists !== false) throw error;
+      }
       forgetAnnotationWrites(projectId);
       forgetAnnotationVersion(projectId);
     });

@@ -1,3 +1,6 @@
+use std::{fs, io::ErrorKind};
+
+use serde::Serialize;
 use tauri::State;
 
 use crate::commands::job::run_job_with_request;
@@ -44,15 +47,39 @@ pub async fn create_project(
     .map_err(ImportFailure::Other)?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteProjectFailure {
+    delete_error: String,
+}
+
 /// Removes a project directory and clears related caches.
 #[tauri::command]
 pub async fn delete_project(
     state: State<'_, AppState>,
     request: ProjectRequest,
-) -> Result<(), String> {
+) -> Result<(), DeleteProjectFailure> {
     let store = state.projects.clone();
     run_storage(request.project_id, move || {
         ops::projects::delete_project(&store, request)
+    })
+    .await
+    .map_err(|delete_error| DeleteProjectFailure { delete_error })
+}
+
+/// Checks the directory that the deletion transaction moves out of the case store.
+#[tauri::command]
+pub async fn project_exists(
+    state: State<'_, AppState>,
+    request: ProjectRequest,
+) -> Result<bool, String> {
+    let path = state.projects.project_dir(&request.project_id);
+    run_storage_read(request.project_id, move || {
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(anyhow::Error::from(error).into()),
+        }
     })
     .await
 }

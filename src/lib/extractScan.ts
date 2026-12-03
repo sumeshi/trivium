@@ -9,7 +9,11 @@ export interface ExtractScanState {
 }
 
 /** Keep only the in-flight request. Completed CSVs use normal project tabs. */
-export function createExtractScan(backend: ExtractBackend, notify: (message: string) => void = () => {}) {
+export function createExtractScan(
+  backend: ExtractBackend,
+  discardTemporaryProject: (id: string) => Promise<void>,
+  notify: (message: string) => void = () => {},
+) {
   const state = writable<ExtractScanState>({ pending: null, error: null });
   let revision = 0;
   let disposed = false;
@@ -45,7 +49,7 @@ export function createExtractScan(backend: ExtractBackend, notify: (message: str
     if (disposed || ticket !== revision) {
       // Cancellation can arrive after native atomic publication. The accepted
       // caller awaits cleanup, including when normal close is draining saves.
-      await backend.deleteProject(result.meta.id);
+      await discardTemporaryProject(result.meta.id);
       return null;
     }
     state.set({ pending: null, error: null });

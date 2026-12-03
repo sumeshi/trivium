@@ -1225,3 +1225,81 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
     }
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
+    let (root, store, _, _, ids) = setup();
+    for (filename, source_text, target_text, search, source_scope) in [
+        (
+            "unnamed.csv",
+            ",message\nalpha,clear\nclear,alpha\n",
+            "column 1,,message\nalpha,clear,clear\nclear,alpha,clear\n",
+            r#""column 1":alpha"#,
+            "c000002:alpha",
+        ),
+        (
+            "nested.jsonl",
+            "{\"actor\":{\"name\":\"alpha\"}}\n{\"actor\":{\"name\":\"clear\"}}\n",
+            "actor/name,/actor/name\nalpha,clear\nclear,alpha\n",
+            r#""actor/name":alpha"#,
+            "/actor/name:alpha",
+        ),
+    ] {
+        let source = root.join(filename);
+        let target = root.join(format!("{filename}-target.csv"));
+        fs::write(&source, source_text).unwrap();
+        fs::write(&target, target_text).unwrap();
+        let source = create_project(&store, &source);
+        let target = create_project(&store, &target);
+        let matched = |project_id, search: &str| {
+            let page = ops::rows::query_project_rows(
+                &store,
+                ops::rows::QueryRowsPayload {
+                    project_id,
+                    spec: ops::rows::QuerySpec {
+                        search: Some(search.into()),
+                        ..Default::default()
+                    },
+                    offset: None,
+                    limit: None,
+                },
+            )
+            .unwrap();
+            assert_eq!(page.total_filtered_rows, 1);
+            page.rows[0].row_index
+        };
+        assert_eq!(
+            (
+                matched(source, search),
+                matched(target, search),
+                matched(target, source_scope)
+            ),
+            (0, 0, 1)
+        );
+        let path = root.join(format!("{filename}-preset.json"));
+        let mut payload = save_payload(source, &ids, &path);
+        payload.condition = None;
+        payload.hidden_columns.clear();
+        payload.sort_key = None;
+        payload.filters = Some(PresetFilters {
+            search: search.into(),
+            search_columns: Vec::new(),
+            flag_filter: "all".into(),
+            bookmarked_only: false,
+        });
+        save_preset(&store, payload).unwrap();
+        assert_eq!(
+            load_preset(&store, load_payload(Some(source), &path))
+                .unwrap()
+                .filters
+                .unwrap()
+                .search,
+            search
+        );
+        let error = load_preset(&store, load_payload(Some(target), &path))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("refers to a different source"), "{error}");
+    }
+    let _ = fs::remove_dir_all(root);
+}

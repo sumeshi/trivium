@@ -26,6 +26,55 @@ def _extract_panel(web):
     wait_for(lambda: web.script("return !!document.querySelector('.extract-panel');"), bool, "Extract tool opens")
 
 
+def _verify_duplicate_column_choices(web, root: Path) -> None:
+    source = root / f"extract-duplicate-{uuid.uuid4().hex[:8]}.csv"
+    source.write_text("evidence,evidence\nalpha,other\nother,alpha\n", encoding="utf-8")
+    project = web.command("create_project", {"path": str(source)})["meta"]
+    project_id = project["id"]
+    columns = web.command("load_project", {"projectId": project_id}, request=True)["columns"]
+    expected = ["evidence (column 1)", "evidence (column 2)"]
+
+    def labels(selector):
+        return web.script("return [...document.querySelectorAll(arguments[0])].map(label=>label.textContent.trim());", selector)
+
+    try:
+        open_project(web, project["name"])
+        web.results(2)
+        web.write('[aria-label="Search rows"]', "alpha")
+        web.applied(search="alpha")
+        web.results(2)
+        web.named("Choose search columns")
+        scope_choices = '#search-column-menu .search-column-list label'
+        assert labels(scope_choices) == expected
+        first = web.node(f'{scope_choices}:first-child input')
+        second = web.node(f'{scope_choices}:last-child input')
+        for index, checkbox in enumerate((first, second)):
+            if index:
+                web.tap(first)
+            web.tap(checkbox)
+            web.applied(search="alpha", searchColumns=[columns[index]])
+            assert [row["id"] for row in web.results(1)["rows"]] == [index + 1]
+            assert web.script("return document.querySelector('.scope-current').textContent.trim();") == expected[index]
+            assert expected[index] in web.script("return document.querySelector('.scope-trigger').title;")
+        web.named("Done", "#search-column-menu")
+
+        web.named("Choose visible columns")
+        assert labels('#visible-column-menu li label') == expected
+        web.named("Done", "#visible-column-menu")
+        _extract_panel(web)
+        web.named("Choose extraction columns", ".extract-panel")
+        extract_choices = '#extraction-column-list .column-list label'
+        assert labels(extract_choices) == expected
+        web.write('[aria-label="Find an extraction column"]', "(column 2)")
+        assert labels(extract_choices) == [expected[1]]
+    finally:
+        web.close_drawer()
+        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
+            web.named(f"Close {source.name}")
+            wait_for_tab_closed(web, project_id)
+        delete_fixture_project(web, project_id)
+
+
 def _pattern(web, name):
     if not web.script("return !!document.querySelector('#search-pattern-menu');"):
         web.named("Choose search patterns")
@@ -246,6 +295,7 @@ def _export(web, destination, project_id):
 
 def verify_extract(app, data, root: Path, evidence: Path, report: dict):
     web = app.web
+    _verify_duplicate_column_choices(web, root)
     source = root / f"extract-{uuid.uuid4().hex[:8]}.csv"
     with source.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)

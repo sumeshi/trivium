@@ -3,6 +3,7 @@ use std::ops::Range;
 pub(crate) struct SearchScope<'a> {
     pub name: &'a str,
     pub prefix: Range<usize>,
+    pub quoted: bool,
 }
 
 pub(super) struct SearchOperand<'a> {
@@ -107,6 +108,7 @@ impl<'a> Iterator for Parts<'a> {
                     SearchScope {
                         name: value,
                         prefix: quote + 1..end - 1,
+                        quoted: true,
                     },
                     operand,
                     negated,
@@ -133,6 +135,7 @@ impl<'a> Iterator for Parts<'a> {
                 SearchScope {
                     name,
                     prefix: prefix..prefix + name.len(),
+                    quoted: false,
                 },
                 value,
                 negated,

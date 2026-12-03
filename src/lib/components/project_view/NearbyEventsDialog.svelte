@@ -1,30 +1,35 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { NEARBY_DURATIONS, nearbyColumnChoices } from '../../nearbyEvents';
+  import { NEARBY_DURATIONS } from '../../nearbyEvents';
   import type { NearbyIntent, NearbyMinutes } from '../../nearbyEvents';
+  import { columnPickerLabels } from '../../columnLabelFilter';
   import { useWorkspace } from '../../workspaceContext';
 
   export let projectId: string;
   export let rowIndex: number;
   export let timeColumns: readonly string[];
+  export let validTimeColumns: readonly string[];
   export let unloadedTimeColumns: readonly string[] = [];
 
   const { backend, projectDetail, columnLabels, createReadScope } = useWorkspace();
   const dispatch = createEventDispatcher<{ cancel: void; submit: NearbyIntent }>();
   let dialog: HTMLDialogElement;
-  let columnId = timeColumns[0];
+  let availableColumns = new Set(validTimeColumns);
+  let columnId = timeColumns.find(column => availableColumns.has(column)) ?? '';
   let minutes: NearbyMinutes = NEARBY_DURATIONS[0].minutes;
   let checking = unloadedTimeColumns.length > 0;
+  let lookupUnavailable = false;
   let active = true;
   let reads: ReturnType<typeof createReadScope> | undefined;
 
-  $: labels = new Map(nearbyColumnChoices($projectDetail?.columns ?? timeColumns, $columnLabels)
-    .map(({ id, label }) => [id, label]));
+  $: labels = columnPickerLabels($projectDetail?.columns ?? timeColumns, $columnLabels);
+  $: choices = timeColumns.filter(column => availableColumns.has(column));
 
   const resolveTimeColumn = async () => {
     const api = get(backend);
     if (!api) {
+      lookupUnavailable = true;
       checking = false;
       return;
     }
@@ -34,9 +39,13 @@
         projectId, rowIndex, columnIds: unloadedTimeColumns, requestId,
       }));
       if (!active || get(projectDetail)?.project.meta.id !== projectId) return;
-      columnId = unloadedTimeColumns.find(column => cells[column]?.datetime_nanos != null) ?? columnId;
+      availableColumns = new Set([
+        ...availableColumns,
+        ...unloadedTimeColumns.filter(column => cells[column]?.datetime_nanos != null),
+      ]);
+      columnId ||= timeColumns.find(column => availableColumns.has(column)) ?? '';
     } catch {
-      // Preserve the existing choices for manual selection if the lookup fails.
+      if (active) lookupUnavailable = true;
     } finally {
       if (active) checking = false;
     }
@@ -64,7 +73,7 @@
   };
 
   const submit = () => {
-    if (checking || !dialog.open || !timeColumns.includes(columnId)) return;
+    if (checking || !dialog.open || !availableColumns.has(columnId)) return;
     dialog.close();
     dispatch('submit', { projectId, rowIndex, columnId, minutes });
   };
@@ -78,8 +87,8 @@
     <h2 id="nearby-events-title">Show nearby events</h2>
     <label>
       Time column
-      <select aria-label="Time column" bind:value={columnId} disabled={checking}>
-        {#each timeColumns as column}
+      <select aria-label="Time column" bind:value={columnId} disabled={checking || !choices.length}>
+        {#each choices as column}
           <option value={column}>{labels.get(column) ?? column}</option>
         {/each}
       </select>
@@ -92,9 +101,14 @@
         {/each}
       </select>
     </label>
+    {#if lookupUnavailable}
+      <p class="dialog-status" role="status">Could not check all timestamps on this row.</p>
+    {:else if !checking && !choices.length}
+      <p class="dialog-status" role="status">This row has no valid timestamp.</p>
+    {/if}
     <div class="dialog-actions">
       <button type="button" on:click={cancel}>Cancel</button>
-      <button type="submit" class="primary" disabled={checking}>{checking ? 'Checking timestamps…' : 'Open new tab'}</button>
+      <button type="submit" class="primary" disabled={checking || !availableColumns.has(columnId)}>{checking ? 'Checking timestamps…' : 'Open new tab'}</button>
     </div>
   </form>
 </dialog>
@@ -118,5 +132,6 @@
   h2 { margin: 0; font-size: 14px; font-weight: 600; }
   label { font-size: 12px; }
   select { width: 100%; }
+  .dialog-status { margin: 0; font-size: 12px; color: var(--muted); }
   .dialog-actions { display: flex; justify-content: flex-end; gap: 6px; }
 </style>

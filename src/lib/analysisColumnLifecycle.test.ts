@@ -157,3 +157,31 @@ for(const settled of [true,false]){
  panel.$destroy();
 }
 `));
+
+test('column stats keeps the histogram when the filtered numeric column contains only missing values', () => runSvelteTest(String.raw`
+const filters = {search:'', searchColumns:[], flag:'all', bookmarkedOnly:false, condition:null};
+const appliedFilters = writable(filters);
+const histogramRequests = [];
+const result = (search) => ({column:'score', kind:'int', missing:1, invalid:0, outside:0,
+  buckets:[search ? {start:'',end:'',count:0} : {start:'10',end:'20',count:2}]});
+const api = {
+  columnStats: async ({column, search}) => ({column, kind: search ? 'null' : 'int', missing:1, top:[], rare:[]}),
+  histogram: async ({search}) => { histogramRequests.push(search); return result(search); },
+};
+globalThis.__annotations = writable({});
+globalThis.__workspace = {backend:writable(api), appliedFilters, columnLabels:writable(new Map()),
+  projectDetail:writable({project:{meta:{id:'case'}}, columns:['score'], column_kinds:{score:'int'}}),
+  createReadScope: () => ({run: (_key, _api, work) => work('request'),cancel(){},cancelAll(){},dispose(){}})};
+const panel = await mountHeadless(await compileHeadless('StatsPanel'), {open:true,column:'score'});
+await tick();
+assert.deepEqual(panel.$capture_state().histogram, result(''));
+appliedFilters.set({...filters, search:'keep'});
+for (let i=0; i<4; i++) await tick();
+const state = panel.$capture_state();
+assert.equal(state.stats.kind, 'null');
+assert.equal(state.numeric, true);
+assert.deepEqual(state.histogram, result('keep'));
+assert.equal(state.histogramTotal, 0);
+assert.deepEqual(histogramRequests, [undefined, 'keep']);
+panel.$destroy();
+`));

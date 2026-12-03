@@ -205,8 +205,7 @@
   const searchValue = () => {
     if (!searchable) return;
     return withFullValue(value => {
-      // Match what the single-line search input displays and submits.
-      const query = normalizeSearchText(value.replace(/\r\n?|\n/g, ' '));
+      const query = normalizeSearchText(value);
       if (!query) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
         return;

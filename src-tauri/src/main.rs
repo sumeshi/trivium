@@ -69,6 +69,7 @@ fn main() {
             export_definition_file,
             export_import_report,
             delete_project,
+            project_exists,
             load_project,
             query_project_rows,
             locate_project_row,

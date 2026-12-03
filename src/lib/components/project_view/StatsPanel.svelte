@@ -43,7 +43,9 @@
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: annotationRevision = $annotationVersions[projectId] ?? 0;
   $: scope = { projectId, annotationRevision };
-  $: kind = stats?.column === column ? stats.kind : $projectDetail?.column_kinds?.[column] ?? "";
+  $: kind = stats?.column === column && stats.kind !== "null"
+    ? stats.kind
+    : $projectDetail?.column_kinds?.[column] ?? "";
   $: numeric = histogramMode === "datetime" || kind === "int" || kind === "float" || kind === "datetime";
   $: {
     const nextModeColumn = `${projectId}:${column}`;

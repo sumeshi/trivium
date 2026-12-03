@@ -93,3 +93,25 @@ test('failed close cleanup retains its generated case and tab for a later retry'
   assert.ok(get(f.controller.state).openProjectIds.includes('extract'));
   f.controller.dispose();
 });
+
+test('normal close retries an unpublished generated result without opening a tab', async () => {
+  let storageAvailable = false;
+  const attempts: string[] = [];
+  const f = fixture({ deleteProject: async id => {
+    attempts.push(id);
+    if (!storageAvailable) throw new Error('Storage is unavailable.');
+  } });
+  await f.controller.loadProjects();
+  await f.controller.selectProject('source');
+  await assert.rejects(f.controller.discardTemporaryProject('late'), /Storage is unavailable/);
+  assert.deepEqual(get(f.controller.state).openProjectIds, ['source']);
+  assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ['source']);
+  await assert.rejects(f.controller.cleanupTemporaryProjects(), /Storage is unavailable/);
+  storageAvailable = true;
+  await f.controller.cleanupTemporaryProjects();
+  await f.controller.cleanupTemporaryProjects();
+  assert.deepEqual(attempts, ['late', 'late', 'late']);
+  assert.deepEqual(get(f.controller.state).openProjectIds, ['source']);
+  assert.equal(get(f.controller.state).selectedProjectId, 'source');
+  f.controller.dispose();
+});

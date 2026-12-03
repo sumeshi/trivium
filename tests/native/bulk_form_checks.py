@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
+from column_pin_checks import _key
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 
@@ -26,6 +27,33 @@ def _bulk_action(web, action: str, count: int) -> int:
 
 def _calls(web, start: int, project_id: str, name: str) -> list[dict]:
     return [entry for entry in web.trace(after=start) if entry["name"] == name and entry["request"].get("projectId") == project_id]
+
+
+def _bulk_keyboard_action(web, owner: str, action: str, count: int, *, enabled_after: bool = True) -> None:
+    button = web.node('.bulk-actions .primary' if action == 'Apply' else '.bulk-actions .ghost')
+    command = 'bulk_update' if action == 'Apply' else 'bulk_undo'
+    expected = f"{count} rows {'applied' if action == 'Apply' else 'restored'}"
+    assert web.script("return document.activeElement===arguments[0];", button)
+    start = web.checkpoint()
+    web.script("window.__workspaceHold={name:arguments[0],projectId:arguments[1],ready:false};", command, owner)
+    try:
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real bulk response is held")
+        assert web.script("""
+          return document.activeElement===arguments[0]&&arguments[0].getAttribute('aria-disabled')==='true';
+        """, button), "the pending operation keeps its focused button"
+        _key(web, "\ue007")
+        assert len(_calls(web, start, owner, command)) == 1, "Enter while busy must not request another write"
+        if action == 'Apply':
+            assert len(_calls(web, start, owner, 'bulk_preview')) == 1, "Enter while busy must not start another preview"
+    finally:
+        web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
+    wait_for(lambda: web.script("""
+      return document.querySelector('.bulk-form [role=status]')?.textContent===arguments[0]
+        &&document.activeElement===arguments[1]&&arguments[1].getAttribute('aria-disabled')===arguments[2];
+    """, expected, button, "false" if enabled_after else "true"), bool, "bulk result retains the focused action")
+    if count:
+        web.refreshed(start)
 
 
 def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -60,12 +88,12 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
             "Set bulk flag Critical", "Set bulk flag Suspicious", "Set bulk flag Safe", "Clear bulk flags"]
         note_heading = web.script("const heading=document.querySelector('.bulk-field-heading'),note=heading.querySelector('label[for=bulk-note]').getBoundingClientRect(),clear=heading.querySelector('.bulk-clear').getBoundingClientRect();return {note:(note.top+note.bottom)/2,clear:(clear.top+clear.bottom)/2};")
         assert abs(note_heading["note"] - note_heading["clear"]) <= 1, "Clear note belongs beside the Note label"
-        assert web.script("return [...document.querySelectorAll('.bulk-actions button')].find(e=>e.textContent.trim()==='Apply').disabled;")
+        assert web.script("return document.querySelector('.bulk-actions .primary').getAttribute('aria-disabled')==='true';")
         web.named("Set bulk flag Safe", ".bulk-form")
         assert web.script("return document.querySelector('[aria-label=\"Set bulk flag Safe\"]').getAttribute('aria-pressed');") == "true"
         web.named("Set bulk flag Safe", ".bulk-form")
         assert not web.script("return !!document.querySelector('[aria-label=\"Bulk flag\"] [aria-pressed=true]');"), "Clicking an active optional flag removes the requested flag change"
-        assert web.script("return [...document.querySelectorAll('.bulk-actions button')].find(e=>e.textContent.trim()==='Apply').disabled;")
+        assert web.script("return document.querySelector('.bulk-actions .primary').getAttribute('aria-disabled')==='true';")
         web.write('input[aria-label="Bulk tag"]', "review, exact")
         start = _bulk_action(web, "Apply", 2)
         assert len(_calls(web, start, project_id, "bulk_preview")) == len(_calls(web, start, project_id, "bulk_update")) == 1
@@ -119,7 +147,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.choose('select[aria-label="Bulk target"]', "selection")
         web.click(web.element('input[aria-label="Select visible rows"]'))
         wait_for(web.state, lambda state: state["selectionTotal"] == 0, "selection becomes empty")
-        assert not web.script("return [...document.querySelectorAll('.bulk-actions button')].find(e=>e.textContent.trim()==='Undo').disabled;")
+        assert web.script("return document.querySelector('.bulk-actions .ghost').getAttribute('aria-disabled')==='false';")
         _bulk_action(web, "Undo", 2)
         assert _rows(web, project_id) == original
 
@@ -173,6 +201,19 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         wait_for(lambda: web.script("return document.querySelector('.bulk-form [role=alert]')?.textContent;"),
             lambda value: value == "Target changed. Apply again.", "an in-panel target change cancels the pending pre-commit Apply")
         assert not _calls(web, start, project_id, "bulk_update")
+        assert _rows(web, project_id) == original
+
+        web.flags(["critical"])
+        web.results(1)
+        web.drawer("Bulk annotation")
+        web.named("Set bulk flag Safe", ".bulk-form")
+        web.script("document.querySelector('.bulk-actions .primary').focus();")
+        _bulk_keyboard_action(web, project_id, "Apply", 1, enabled_after=False)
+        web.results(0)
+        assert web.script("return document.activeElement===document.querySelector('.bulk-actions .primary');")
+        _key(web, "\ue004")
+        _bulk_keyboard_action(web, project_id, "Undo", 1)
+        web.results(1)
         assert _rows(web, project_id) == original
         web.screenshot(evidence / "bulk-direct-apply.png")
         report["bulk_form"] = {"direct_apply": True, "default_flag_kept": True, "single_exact_tag": "review, exact",
