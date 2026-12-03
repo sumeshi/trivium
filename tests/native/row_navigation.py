@@ -248,7 +248,7 @@ class WebView:
           return {ready:true,navigation,total:Number(count.textContent.replaceAll(',','')),top,bottom,
             viewportHeight:viewport.clientHeight,scrollTop:viewport.scrollTop,
             scrollHeight:viewport.scrollHeight,rows,selected,
-            search:document.querySelector('input[type=search]')?.value??'',
+            search:document.querySelector('[aria-label="Search rows"]')?.value??'',
             goInput:document.querySelector('.row-jump input')?.value??'',
             toast:document.querySelector('.toast[role=status],.toast[role=alert]')?.textContent.trim()??''};
         """)
