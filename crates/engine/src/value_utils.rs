@@ -2,7 +2,8 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use polars::prelude::{AnyValue, DataFrame, Series};
+use chrono::{DateTime, SecondsFormat, Utc};
+use polars::prelude::{AnyValue, DataFrame, Series, TimeUnit};
 use serde_json::Value;
 
 use crate::analysis::{datetime::parse_datetime_with_precision, temporal::datetime_value_nanos};
@@ -353,7 +354,10 @@ pub fn anyvalue_to_search_string(value: &AnyValue) -> Option<String> {
         AnyValue::Float64(v) => Some(v.to_string()),
         AnyValue::String(v) => Some(v.to_string()),
         AnyValue::StringOwned(v) => Some(v.to_string()),
-        AnyValue::Datetime(_, _, _) | AnyValue::DatetimeOwned(_, _, _) => Some(value.to_string()),
+        AnyValue::Datetime(raw, unit, zone) => Some(datetime_text(*raw, *unit, zone.is_some())),
+        AnyValue::DatetimeOwned(raw, unit, zone) => {
+            Some(datetime_text(*raw, *unit, zone.is_some()))
+        }
         AnyValue::Date(_) => Some(value.to_string()),
         AnyValue::Time(_) => Some(value.to_string()),
         AnyValue::List(series) => {
@@ -370,5 +374,20 @@ pub fn anyvalue_to_search_string(value: &AnyValue) -> Option<String> {
             }
         }
         other => Some(other.to_string()),
+    }
+}
+
+fn datetime_text(raw: i64, unit: TimeUnit, zoned: bool) -> String {
+    // Arrow stores an absolute instant. UTC text retains it even when the
+    // Polars build cannot format a named timezone.
+    let timestamp = match unit {
+        TimeUnit::Nanoseconds => Some(DateTime::<Utc>::from_timestamp_nanos(raw)),
+        TimeUnit::Microseconds => DateTime::<Utc>::from_timestamp_micros(raw),
+        TimeUnit::Milliseconds => DateTime::<Utc>::from_timestamp_millis(raw),
+    };
+    match timestamp {
+        Some(timestamp) if zoned => timestamp.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        Some(timestamp) => timestamp.naive_utc().to_string(),
+        None => raw.to_string(),
     }
 }

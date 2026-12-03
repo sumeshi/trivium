@@ -1,5 +1,5 @@
 use std::{
-    fs,
+    fs::{self, TryLockError},
     io::Read,
     path::{Path, PathBuf},
 };
@@ -8,6 +8,8 @@ use anyhow::Context;
 use uuid::Uuid;
 
 use crate::{error::AppError, store::ProjectsStore};
+
+use super::{delete_project, ProjectRequest};
 
 const MARKER: &str = ".trivium-extract-result";
 const CONTENT: &[u8; 26] = b"trivium-extract-result-v1\n";
@@ -43,5 +45,94 @@ pub(super) fn source_path(store: &ProjectsStore, id: &Uuid) -> Result<PathBuf, A
 pub(super) fn retain_source(staging: &Path, copied: &Path) -> Result<(), AppError> {
     fs::rename(copied, staging.join(SOURCE)).context("failed to retain extracted CSV")?;
     fs::write(staging.join(MARKER), CONTENT).context("failed to mark temporary extraction")?;
+    Ok(())
+}
+
+fn lease_path(store: &ProjectsStore, id: &Uuid) -> PathBuf {
+    store.temporary_leases_dir().join(id.to_string())
+}
+
+/// Lock a sidecar before publishing the case. It lives outside the case so
+/// Windows can rename or delete the case directory while the lock is held.
+pub(super) fn publish(
+    store: &ProjectsStore,
+    id: Uuid,
+    staging: &Path,
+    project_dir: &Path,
+) -> anyhow::Result<()> {
+    let directory = store.temporary_leases_dir();
+    fs::create_dir_all(&directory).context("failed to create temporary result leases")?;
+    anyhow::ensure!(
+        fs::symlink_metadata(&directory)?.file_type().is_dir(),
+        "temporary result lease directory is not a regular directory"
+    );
+    let lease_path = lease_path(store, &id);
+    let lease = tempfile::NamedTempFile::new_in(&directory)?;
+    lease
+        .as_file()
+        .try_lock()
+        .context("failed to lock temporary result lease")?;
+    let lease = lease.persist_noclobber(&lease_path)?;
+    if let Err(error) = fs::rename(staging, project_dir) {
+        drop(lease);
+        remove_lease(&lease_path);
+        return Err(error.into());
+    }
+    store.temporary_leases.lock().insert(id, lease);
+    Ok(())
+}
+
+fn remove_lease(path: &Path) {
+    if let Err(error) = fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            eprintln!("[projects] failed to remove temporary result lease {path:?}: {error}");
+        }
+    }
+}
+
+pub(super) fn release(store: &ProjectsStore, id: &Uuid) {
+    if let Some(lease) = store.temporary_leases.lock().remove(id) {
+        drop(lease);
+        remove_lease(&lease_path(store, id));
+    }
+}
+
+/// Called only for verified temporary results. Older versions did not
+/// record a lease, so their cases cannot be distinguished from live tabs.
+pub(super) fn reap_abandoned(store: &ProjectsStore, id: Uuid) -> anyhow::Result<()> {
+    let path = lease_path(store, &id);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    if !fs::symlink_metadata(store.temporary_leases_dir())?
+        .file_type()
+        .is_dir()
+    {
+        return Ok(());
+    }
+    // Exclusive flock on NFS requires a writable handle. Never create a
+    // lease here: only the publisher can establish ownership.
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let lease = options.open(&path)?;
+    if !lease.metadata()?.is_file() {
+        return Ok(());
+    }
+    match lease.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(()),
+        Err(TryLockError::Error(error)) => return Err(error.into()),
+    }
+    delete_project(store, ProjectRequest { project_id: id })?;
+    drop(lease);
+    remove_lease(&path);
     Ok(())
 }

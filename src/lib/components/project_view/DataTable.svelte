@@ -80,6 +80,7 @@
 
   let cellMenu: CellMenuState | null = null;
   let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'trigger'> | null = null;
+  let restoringNearbyFocus = false;
   let columnMenu: { columnId: string; x: number; y: number; trigger: HTMLElement } | null = null;
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
@@ -248,7 +249,13 @@
     nearbyDialog = null;
     if (owner?.projectId === projectId && owner.trigger.isConnected
       && owner.trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(owner.rowIndex)) {
-      owner.trigger.focus({ preventScroll: true });
+      // The cell's focus handler also pans the table to reveal keyboard focus.
+      restoringNearbyFocus = true;
+      try {
+        owner.trigger.focus({ preventScroll: true });
+      } finally {
+        restoringNearbyFocus = false;
+      }
     }
   };
 
@@ -615,6 +622,7 @@
   const focusColumn = (index: number) => {
     if (!$bodyScrollEl) return;
     focusedColumnId = $visibleColumns[index] ?? null;
+    if (restoringNearbyFocus) return;
     $bodyScrollEl.scrollLeft = horizontalScrollForColumn(index, $visibleColumns, dataWidths,
       frozenLayout, stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth);
     syncHeader($bodyScrollEl.scrollLeft);
@@ -626,7 +634,7 @@
     const cell = target.closest<HTMLElement>('[data-column-id]');
     if (cell && ($headerScrollEl?.contains(cell) || $bodyScrollEl?.contains(cell))) {
       focusedColumnId = cell.dataset.columnId ?? null;
-    } else if (!cellMenu && !columnMenu && !target.closest('.cell-dialog')) {
+    } else if (!cellMenu && !nearbyDialog && !columnMenu && !target.closest('.cell-dialog')) {
       focusedColumnId = null;
     }
   };

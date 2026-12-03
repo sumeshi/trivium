@@ -1,0 +1,103 @@
+use std::{fs, path::Path};
+
+use trivium_engine::{
+    jobs::JobContext,
+    ops::{
+        group::open_group_csv,
+        projects::{
+            create_project, delete_project, list_projects, CreateProjectPayload, ProjectRequest,
+        },
+    },
+    store::ProjectsStore,
+};
+use uuid::Uuid;
+
+fn import_source(store: &ProjectsStore, source: &Path) -> Uuid {
+    fs::write(source, "message\noriginal evidence\n").unwrap();
+    create_project(
+        store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+    )
+    .unwrap()
+    .meta
+    .id
+}
+
+fn open_result(store: &ProjectsStore, source: Uuid) -> Uuid {
+    let meta = store.try_find(&source).unwrap().unwrap();
+    let payload = serde_json::from_value(serde_json::json!({
+        "projectId": source,
+        "groupColumns": [meta.columns[0].id],
+    }))
+    .unwrap();
+    open_group_csv(store, payload, &JobContext::none())
+        .unwrap()
+        .meta
+        .id
+}
+
+#[test]
+fn reap_abandoned_results_without_removing_live_results_or_ordinary_cases() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let source = root.path().join("source.csv");
+    let owner = ProjectsStore::new(workspace.clone()).unwrap();
+    let observer = ProjectsStore::new(workspace.clone()).unwrap();
+    let saved = import_source(&owner, &source);
+    let temporary = open_result(&owner, saved);
+    assert_eq!(list_projects(&observer).unwrap()[0].meta.id, saved);
+    assert!(observer
+        .project_dir(&temporary)
+        .join("source.csv")
+        .is_file());
+
+    // All handles owned by the first app disappear at process exit.
+    let worker = owner.clone();
+    drop(owner);
+    list_projects(&observer).unwrap();
+    assert!(observer.project_dir(&temporary).is_dir());
+    drop(worker);
+    let second = observer.clone();
+    let listing = std::thread::spawn(move || list_projects(&second).unwrap());
+    let remaining = list_projects(&observer).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].meta.id, saved);
+    let also_remaining = listing.join().unwrap();
+    assert_eq!(also_remaining.len(), 1);
+    assert_eq!(also_remaining[0].meta.id, saved);
+    assert!(!observer.project_dir(&temporary).exists());
+    assert!(!workspace
+        .join(".temporary-leases")
+        .join(temporary.to_string())
+        .exists());
+    assert_eq!(
+        fs::read_to_string(source).unwrap(),
+        "message\noriginal evidence\n"
+    );
+    assert_eq!(list_projects(&observer).unwrap().len(), 1);
+}
+
+#[test]
+fn preserve_legacy_temporary_cases_and_release_leases_on_normal_delete() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let store = ProjectsStore::new(workspace.clone()).unwrap();
+    let source = import_source(&store, &root.path().join("source.csv"));
+    let active = open_result(&store, source);
+    let legacy = open_result(&store, source);
+    let leases = workspace.join(".temporary-leases");
+    delete_project(&store, ProjectRequest { project_id: active }).unwrap();
+    assert!(!leases.join(active.to_string()).exists());
+    drop(store);
+    fs::remove_file(leases.join(legacy.to_string())).unwrap();
+
+    let restarted = ProjectsStore::new(workspace).unwrap();
+    assert_eq!(list_projects(&restarted).unwrap().len(), 1);
+    assert!(restarted.project_dir(&legacy).is_dir());
+}

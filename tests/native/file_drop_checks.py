@@ -15,7 +15,7 @@ import uuid
 from feedback_checks import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import wait_for
-from runtime import IPC_COMMAND_JS
+from runtime import IPC_COMMAND_JS, context_click
 
 
 class GtkFileSource:
@@ -153,6 +153,58 @@ def _drop(web, source: GtkFileSource, pointer: NativePointer, title: str = "Drop
     wait_for(lambda: _overlay(web), lambda value: value is None, "dropping files clears the overlay", timeout=8)
 
 
+def _nearby_modal(web, path: Path, pointer: NativePointer, evidence: Path, token: str) -> None:
+    viewport = ".virtual-viewport"
+    modal = ".nearby-events-dialog[open]"
+    initial_left = web.script("return document.querySelector(arguments[0]).scrollLeft;", viewport)
+    column = web.script("""
+      const view=document.querySelector(arguments[0]), right=view.getBoundingClientRect().left+view.clientWidth;
+      const cells=view.querySelectorAll('.data-row[data-row-index="0"] button[data-column-id][data-frozen=false]');
+      for (const cell of cells) {
+        const rect=cell.getBoundingClientRect(), center=rect.left+rect.width/2;
+        if (center<=right+12) continue;
+        view.scrollLeft += center-right;
+        return cell.dataset.columnId;
+      }
+      return null;
+    """, viewport)
+    assert column, "The wide fixture must provide a cell at the viewport edge"
+    selector = f'.data-row[data-row-index="0"] button[data-column-id="{column}"]'
+    try:
+        _settle(web)
+        point = web.script("""
+          const cell=document.querySelector(arguments[0]), rect=cell.getBoundingClientRect();
+          const view=document.querySelector(arguments[1]), right=view.getBoundingClientRect().left+view.clientWidth;
+          const x=Math.round((rect.left+right)/2), y=Math.round(rect.top+rect.height/2);
+          return {x,y,clipped:rect.left<right&&right<rect.right,reachable:cell.contains(document.elementFromPoint(x,y))};
+        """, selector, viewport)
+        assert point.pop("clipped") and point.pop("reachable"), point
+        before = web.script("return document.querySelector(arguments[0]).scrollLeft;", viewport)
+        context_click(web, point)
+        web.named("Show nearby events…", ".cell-context-menu")
+        wait_for(lambda: web.script("return !!document.querySelector(arguments[0])?.matches(':modal');", modal),
+                 bool, "Nearby options open as a native modal")
+        source = GtkFileSource([path], evidence, f"{token}-nearby-open")
+        try:
+            blocked = "Close the dialog before adding files."
+            _drop(web, source, pointer, blocked)
+            wait_for(lambda: web.view().get("toast", ""), lambda value: value == blocked,
+                     "dropping while Nearby is open is declined")
+            assert web.script("return !!document.querySelector(arguments[0]) && !document.querySelector('.workspace-drawer');", modal)
+        finally:
+            pointer.release()
+            source.close()
+        web.named("Cancel", modal)
+        _settle(web)
+        assert web.script("return document.activeElement===document.querySelector(arguments[0]);", selector)
+        assert web.script("return document.querySelector(arguments[0]).scrollLeft;", viewport) == before
+    finally:
+        if web.script("return !!document.querySelector(arguments[0]);", modal):
+            web.named("Cancel", modal)
+        web.script("document.querySelector(arguments[0]).scrollLeft=arguments[1];", viewport, initial_left)
+        _settle(web)
+
+
 def _import_preserves_note(web, path: Path, pointer: NativePointer, evidence: Path, created: list[dict], *, saving: bool = False) -> dict:
     active = web.state()["active"]
     source = GtkFileSource([path], evidence, f"{path.stem}-note")
@@ -239,6 +291,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.request("POST", web.route("window/rect"), {"x": 0, "y": 0, "width": 930, "height": 700})
         _settle(web)
         pointer = NativePointer()
+        _nearby_modal(web, csv, pointer, evidence, token)
         source = GtkFileSource([csv, jsonl], evidence, token)
         start = web.checkpoint()
         _cancel(web, source, pointer, evidence / "native-file-drop-overlay.png")
@@ -313,7 +366,8 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
             "overlay_before_release": True, "leave_clears_overlay": True, "cancel_preserves_tab_delimiter": True,
             "space_and_unicode_paths": True, "manual_import_only": True, "actual_imported_tabs": 2,
             "csv_tab_and_jsonl_rows_verified": True, "source_bytes_unchanged": True,
-            "unsupported_file_rejected": True, "native_picker_calls": 0}
+            "unsupported_file_rejected": True, "native_picker_calls": 0,
+            "nearby_modal_rejects_drop": True, "nearby_cancel_preserves_horizontal_scroll": True}
         report["file_drop"]["overlay_screenshot"] = "native-file-drop-overlay.png"
         report["file_drop"]["import_preserves_note"] = note_guard
         report["file_drop"]["import_preserves_pending_note"] = saving_guard

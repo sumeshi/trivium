@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get, writable } from "svelte/store";
+import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 import { createConditionState, presetCondition } from "./stores/condition.ts";
 import type { EditorFormatCondition, EditorGroup } from "./stores/condition.ts";
 import { emptyHistory, pushApplied, goBack } from "./viewState.ts";
@@ -164,3 +165,25 @@ test("pattern definitions reject unsupported properties instead of discarding me
   assert.throws(() => parseFormatDefinition({ ...ipv4,
     examples: [{ text: "test", values: ["test"], classification: "Public" }] }), /Invalid pattern/);
 });
+
+test("a malformed pattern file never becomes a draft or a failed save", () => runSvelteTest(String.raw`
+globalThis.window={};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {flushAllSaves}=await import('./src/lib/saveDrain.ts');
+const commands=[];
+mockIPC(command=>{
+ commands.push(command);
+ if(command==='plugin:dialog|open') return '/chosen/pattern.json';
+ if(command==='read_import_text') return '{';
+ throw new Error('Unexpected IPC '+command);
+});
+globalThis.__workspace={backend:writable({})};
+const Picker=await compileHeadless('PatternPicker');
+const panel=await mountHeadless(Picker);
+await panel.$capture_state().importPattern();
+assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
+assert.equal(panel.$capture_state().editing,null);
+assert.match(panel.$capture_state().error,/JSON/);
+await flushAllSaves();
+panel.$destroy();clearMocks();
+`));

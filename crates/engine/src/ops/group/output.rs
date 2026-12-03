@@ -80,12 +80,22 @@ pub fn open_group_csv(
         "Grouped filtered results from {source_name} ({} rows)",
         result.total
     );
+    // Quoting an initial U+FEFF keeps the CSV decoder from treating it as a BOM.
+    let quote_style = if headers[0].starts_with('\u{feff}') {
+        csv::QuoteStyle::Always
+    } else {
+        csv::QuoteStyle::Necessary
+    };
     derived_csv::open_csv(
         store,
         &filename,
         description,
         job,
-        Some(GROUP_CSV_LIMIT),
+        derived_csv::CsvOptions {
+            byte_limit: Some(GROUP_CSV_LIMIT),
+            quote_style,
+            ..Default::default()
+        },
         move |csv| {
             csv.write_record(&headers)
                 .map_err(|error| AppError::Other(error.into()))?;

@@ -465,3 +465,21 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn grouped_csv_preserves_a_leading_bom_character_in_the_first_header() {
+    let (root, store, id, ids) = setup(&[json!({"\u{feff}Channel": "System"})]);
+    let source_column = common::id(&ids, "/\u{feff}Channel");
+    let request = serde_json::from_value(json!({
+        "projectId": id,
+        "groupColumns": [source_column]
+    }))
+    .unwrap();
+
+    let project = open_group_csv(&store, request, &JobContext::none()).unwrap();
+    let column = &project.meta.columns[0];
+    assert_eq!(column.label, "\u{feff}Channel");
+    let rows = common::rows(&store, project.meta.id);
+    assert_eq!(common::cell_text(&rows[0], &column.id), Some("System"));
+    fs::remove_dir_all(root).unwrap();
+}

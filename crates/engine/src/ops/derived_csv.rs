@@ -6,7 +6,10 @@ use std::{
 
 use anyhow::Context;
 
-use crate::{error::AppError, jobs::JobContext, models::ProjectSummary, store::ProjectsStore};
+use crate::{
+    error::AppError, import::csv::MAX_CSV_COLUMNS, jobs::JobContext, models::ProjectSummary,
+    store::ProjectsStore,
+};
 
 use super::projects::{create_temporary_project_with_job, CreateProjectPayload};
 
@@ -23,6 +26,22 @@ impl Drop for CsvWorkspace {
 pub(super) struct CsvLimit {
     pub bytes: usize,
     pub message: &'static str,
+}
+
+pub(super) struct CsvOptions {
+    pub byte_limit: Option<CsvLimit>,
+    pub max_columns: usize,
+    pub quote_style: csv::QuoteStyle,
+}
+
+impl Default for CsvOptions {
+    fn default() -> Self {
+        Self {
+            byte_limit: None,
+            max_columns: MAX_CSV_COLUMNS,
+            quote_style: csv::QuoteStyle::Necessary,
+        }
+    }
 }
 
 pub(super) struct CsvOutput {
@@ -57,7 +76,7 @@ pub(super) fn open_csv(
     filename: &str,
     description: String,
     job: &JobContext,
-    limit: Option<CsvLimit>,
+    options: CsvOptions,
     write: impl FnOnce(&mut csv::Writer<CsvOutput>) -> Result<(), AppError>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
@@ -69,16 +88,18 @@ pub(super) fn open_csv(
     let workspace = CsvWorkspace(directory);
     let path = workspace.0.join(filename);
     let file = File::create(&path).context("failed to create result CSV")?;
-    let mut csv = csv::Writer::from_writer(CsvOutput {
-        file,
-        remaining: limit.map(|limit| limit.bytes),
-        limit_exceeded: false,
-    });
+    let mut csv = csv::WriterBuilder::new()
+        .quote_style(options.quote_style)
+        .from_writer(CsvOutput {
+            file,
+            remaining: options.byte_limit.map(|limit| limit.bytes),
+            limit_exceeded: false,
+        });
     let written = write(&mut csv).and_then(|()| {
         csv.flush().context("failed to flush result CSV")?;
         Ok(())
     });
-    if let Some(limit) = limit.filter(|_| csv.get_ref().limit_exceeded) {
+    if let Some(limit) = options.byte_limit.filter(|_| csv.get_ref().limit_exceeded) {
         return Err(AppError::Message(limit.message.into()));
     }
     written?;
@@ -94,6 +115,7 @@ pub(super) fn open_csv(
             restore_annotations: Some(false),
         },
         job,
+        options.max_columns,
     )
 }
 
@@ -144,10 +166,13 @@ mod tests {
                 "grouped.csv",
                 "Group fixture".into(),
                 &job,
-                Some(CsvLimit {
-                    bytes,
-                    message: "Narrow the results or remove grouping levels.",
-                }),
+                CsvOptions {
+                    byte_limit: Some(CsvLimit {
+                        bytes,
+                        message: "Narrow the results or remove grouping levels.",
+                    }),
+                    ..Default::default()
+                },
                 |csv| {
                     csv.write_record(["Value", "Count"])
                         .context("write header")?;

@@ -153,9 +153,21 @@ pub fn list_projects(store: &ProjectsStore) -> Result<Vec<ProjectSummary>, AppEr
     let mut result = Vec::with_capacity(metas.len());
     for meta in metas {
         if is_temporary_project(store, &meta.id) {
+            if let Err(error) = temporary::reap_abandoned(store, meta.id) {
+                eprintln!(
+                    "[projects] could not clean up temporary result {}: {error:#}",
+                    meta.id
+                );
+            }
             continue;
         }
-        result.push(ProjectSummary { meta: meta.clone() });
+        if store
+            .project_dir(&meta.id)
+            .try_exists()
+            .context("failed to verify saved case directory")?
+        {
+            result.push(ProjectSummary { meta });
+        }
     }
     result.sort_by_key(|summary| std::cmp::Reverse(summary.meta.created_at));
     Ok(result)
@@ -190,7 +202,14 @@ pub fn create_project_from_path_with_job(
     source: &Path,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    create_project_impl(store, payload, source, job, false)
+    create_project_impl(
+        store,
+        payload,
+        source,
+        job,
+        false,
+        crate::import::csv::MAX_CSV_COLUMNS,
+    )
 }
 
 /// Generated results use the ordinary import/storage/query path. Their owned
@@ -199,8 +218,16 @@ pub(crate) fn create_temporary_project_with_job(
     store: &ProjectsStore,
     payload: CreateProjectPayload,
     job: &JobContext,
+    max_csv_columns: usize,
 ) -> Result<ProjectSummary, AppError> {
-    create_project_impl(store, &payload, Path::new(&payload.path), job, true)
+    create_project_impl(
+        store,
+        &payload,
+        Path::new(&payload.path),
+        job,
+        true,
+        max_csv_columns,
+    )
 }
 
 fn create_project_impl(
@@ -209,6 +236,7 @@ fn create_project_impl(
     source: &Path,
     job: &JobContext,
     temporary: bool,
+    max_csv_columns: usize,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
     let source_path = PathBuf::from(&payload.path);
@@ -260,6 +288,7 @@ fn create_project_impl(
             restore_annotations,
             options: &options,
             diagnostics: Some(diagnostics.clone()),
+            max_csv_columns,
         },
         job,
     );
@@ -367,7 +396,12 @@ fn create_project_impl(
             project_dir
         )));
     }
-    fs::rename(staging.path(), &project_dir)
+    let published = if temporary {
+        temporary::publish(store, project_id, staging.path(), &project_dir)
+    } else {
+        fs::rename(staging.path(), &project_dir).map_err(anyhow::Error::from)
+    };
+    published
         .with_context(|| format!("failed to move staged project to {:?}", project_dir))
         .map_err(AppError::from)?;
     staging.disarm();
@@ -404,6 +438,7 @@ pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<
         .with_context(|| format!("failed to move case to deletion workspace {trash_path:?}; saved case was preserved"))
         .map_err(AppError::from)?;
     cache_remove_project(&meta.id);
+    temporary::release(store, &meta.id);
 
     // Logical deletion committed at the rename. Cleanup errors must not
     // report that a still-visible case exists or restore a partially removed

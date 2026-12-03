@@ -2,7 +2,7 @@
 use std::{collections::HashMap, fs};
 
 use chrono::Utc;
-use polars::prelude::{DataFrame, DataType, NamedFrom, Series, TimeUnit};
+use polars::prelude::{DataFrame, DataType, IntoSeries, NamedFrom, Series, TimeUnit, TimeZone};
 use serde_json::json;
 use trivium_engine::{
     analysis::{
@@ -301,6 +301,53 @@ fn typed_parquet_analysis_survives_reopen_without_changing_stored_units() {
             &dtype
         );
         assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn nearby_csv_formats_saved_zoned_datetimes_as_exact_utc_instants() {
+    use trivium_engine::{
+        jobs::JobContext,
+        ops::nearby::{open_nearby_csv, OpenNearbyCsvPayload},
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let zones = [
+        Some(TimeZone::UTC),
+        TimeZone::opt_try_new(Some("America/New_York")).unwrap(),
+    ];
+    for zone in zones {
+        let values = Series::new("Timestamp".into(), [-1_i64, 1]);
+        let series = values
+            .i64()
+            .unwrap()
+            .clone()
+            .into_datetime(TimeUnit::Nanoseconds, zone)
+            .into_series();
+        let id = saved_case(&store, series);
+        let derived = open_nearby_csv(
+            &store,
+            OpenNearbyCsvPayload {
+                project_id: id,
+                row_index: 0,
+                column_id: "c000001".into(),
+                minutes: 5,
+            },
+            &JobContext::none(),
+        )
+        .unwrap();
+        let path = derived.meta.source_path.unwrap();
+        let mut csv = csv::Reader::from_path(path).unwrap();
+        let rows = csv.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(
+            rows[0].iter().collect::<Vec<_>>(),
+            ["1", "1969-12-31T23:59:59.999999999Z"]
+        );
+        assert_eq!(
+            rows[1].iter().collect::<Vec<_>>(),
+            ["2", "1970-01-01T00:00:00.000000001Z"]
+        );
     }
 }
 

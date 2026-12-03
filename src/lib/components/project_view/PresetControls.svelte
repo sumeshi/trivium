@@ -111,7 +111,7 @@
           saveHiddenColumns: hiddenColumns => service.setHiddenColumns({ projectId, hiddenColumns }),
         });
         if (isCurrent()) notice = 'Preset applied.';
-      });
+      }, () => !applied); // Picker and preset read failures precede any changes.
     } catch (err) {
       console.error(err);
       if (isCurrent()) error = applied

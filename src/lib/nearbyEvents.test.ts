@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 import { nearbyColumnChoices, nearbyTimeColumns } from "./nearbyEvents.ts";
 
 test("nearby timestamp choices distinguish repeated source headers", () => {
@@ -24,3 +25,59 @@ test("context menus prefer the clicked timestamp column and retain the other cho
       length: 20, truncated: false },
   }), ["User", "Time", "Received"]);
 });
+
+test("returning focus from Nearby preserves the scroll of a partially visible source cell", () => runSvelteTest(String.raw`
+import { get } from 'svelte/store';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.document = {dispatchEvent(){}, activeElement: null, documentElement: {style: {setProperty(){}}}};
+globalThis.Element = class { closest(){ return null; } };
+globalThis.HTMLElement = class extends Element {};
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+const columns = Array.from({length: 20}, (_, index) => 'c' + index);
+workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 8}}, columns, columns_meta: [],
+  hidden_columns: [], column_max_chars: {}, column_kinds: {c0: 'datetime'}, iocs: []});
+workspace.currentProjectId.set('wide');
+workspace.totalRows.set(8);
+workspace.totalFilteredRows.set(8);
+workspace.queryCountKnown.set(true);
+workspace.tableWidth.set(640);
+workspace.scrollLeft.set(40);
+const body = {isConnected: true, clientWidth: 640, clientHeight: 320, scrollTop: 0, scrollLeft: 40};
+workspace.bodyScrollEl.set(body);
+workspace.headerScrollEl.set({scrollLeft: 40});
+
+const table = await mountHeadless(await compileHeadless('DataTable'));
+const intents = [];
+table.$on('nearby', event => intents.push(event.detail));
+const intent = { projectId: 'wide', rowIndex: 4, columnId: 'c0', minutes: 5 };
+let focused = 0;
+const trigger = {
+  isConnected: true,
+  closest: () => ({dataset: {rowIndex: '4'}}),
+  focus(options) {
+    assert.equal(options.preventScroll, true);
+    focused += 1;
+    table.$capture_state().focusColumn(1);
+  },
+};
+for (const submit of [false, true]) {
+  table.$inject_state({focusedColumnId: 'c1',
+    cellMenu: {projectId: 'wide', rowIndex: 4, timeColumns: ['c0'], trigger}});
+  table.$capture_state().openNearbyDialog();
+  await tick();
+  table.$capture_state().trackFocus({target: new Element()});
+  assert.equal(table.$capture_state().focusedColumnId, 'c1', 'the modal keeps its source column in the virtual window');
+  if (submit) table.$capture_state().submitNearbyDialog(intent);
+  else table.$capture_state().closeNearbyDialog();
+  assert.equal(body.scrollLeft, 40);
+  assert.equal(get(workspace.scrollLeft), 40);
+}
+assert.equal(focused, 2);
+assert.deepEqual(intents, [intent]);
+table.$capture_state().focusColumn(1);
+assert.equal(body.scrollLeft, 0, 'ordinary column focus still reveals the full cell');
+assert.equal(get(workspace.scrollLeft), 0);
+table.$destroy();
+workspace.dispose();
+`));

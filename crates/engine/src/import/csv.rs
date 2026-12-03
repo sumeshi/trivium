@@ -63,9 +63,7 @@ impl BatchLimits {
 }
 
 /// Maps a delimiter option string to a single-byte CSV separator.
-///
-/// The plan fixes an empty or omitted option to a comma; automatic detection
-/// is not offered because it is not implemented as a user-visible choice.
+/// An omitted or empty option uses a comma.
 pub fn build_delimiter(delimiter: Option<&str>) -> Result<Option<u8>, AppError> {
     let Some(text) = delimiter else {
         return Ok(Some(b','));
@@ -152,9 +150,36 @@ impl CsvImporter {
         job: &JobContext,
         diagnostics: Option<IssueSink>,
     ) -> Result<Self, AppError> {
+        Self::open_with_column_limit(
+            path,
+            delimiter,
+            limits,
+            options,
+            job,
+            diagnostics,
+            MAX_CSV_COLUMNS,
+        )
+    }
+
+    pub(crate) fn open_with_column_limit(
+        path: &Path,
+        delimiter: Option<u8>,
+        limits: BatchLimits,
+        options: &ImportOptions,
+        job: &JobContext,
+        diagnostics: Option<IssueSink>,
+        max_columns: usize,
+    ) -> Result<Self, AppError> {
         let limits = limits.normalized();
-        let prepared =
-            reader::prepare(path, delimiter, limits, options, job, diagnostics.as_ref())?;
+        let prepared = reader::prepare(
+            path,
+            delimiter,
+            limits,
+            options,
+            job,
+            diagnostics.as_ref(),
+            max_columns,
+        )?;
         let column_max_chars = prepared
             .columns
             .iter()

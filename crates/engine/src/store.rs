@@ -1,6 +1,12 @@
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use anyhow::{bail, Context, Result};
+use parking_lot::Mutex;
 use uuid::Uuid;
 
 use crate::{
@@ -16,6 +22,7 @@ pub struct ProjectsStore {
     root_dir: PathBuf,
     preferences_root: Option<PathBuf>,
     pub(crate) selected_output: Option<Arc<crate::export::SelectedOutput>>,
+    pub(crate) temporary_leases: Arc<Mutex<HashMap<Uuid, File>>>,
 }
 
 impl ProjectsStore {
@@ -25,6 +32,7 @@ impl ProjectsStore {
             root_dir,
             preferences_root: None,
             selected_output: None,
+            temporary_leases: Default::default(),
         };
         // Checked listing validates saved cases when requested. The desktop
         // runs that scan off its window thread; do not repeat it during setup.
@@ -51,6 +59,7 @@ impl ProjectsStore {
             self.root_dir.join("projects"),
             self.staging_root(),
             self.trash_root(),
+            self.temporary_leases_dir(),
             self.formats_dir(),
         ];
         let mut files = Vec::new();
@@ -72,25 +81,32 @@ impl ProjectsStore {
             if !entry.file_type()?.is_dir() {
                 continue;
             }
-            if !entry.path().join(PROJECT_DATABASE).exists() {
+            let directory = entry.path();
+            if !directory.join(PROJECT_DATABASE).try_exists()? {
+                // Case removal is published by moving the whole directory.
+                // A concurrent removal may invalidate a read_dir entry.
+                if !directory.try_exists()? {
+                    continue;
+                }
                 bail!(
                     "Unsupported saved case {:?}: project.sqlite is required; files were preserved",
-                    entry.path()
+                    directory
                 );
             }
-            if let Some(meta) = storage::read_project_meta(&entry.path()).with_context(|| {
-                format!(
-                    "cannot read saved case {:?}; its files were preserved",
-                    entry.path()
-                )
-            })? {
+            let metadata = match storage::read_project_meta(&directory) {
+                Err(_) if !directory.try_exists()? => continue,
+                result => result.with_context(|| {
+                    format!("cannot read saved case {directory:?}; its files were preserved")
+                })?,
+            };
+            if let Some(meta) = metadata {
                 let folder = entry.file_name();
                 if folder.to_str() != Some(meta.id.to_string().as_str()) {
                     bail!("Saved case metadata ID does not match its directory {:?}; files were preserved", entry.path());
                 }
                 projects.push(meta);
-            } else if !storage::project_was_registered(&entry.path())? {
-                eprintln!("[store] case {:?} has a settings database without registered metadata; preserving its files and skipping it", entry.path());
+            } else if directory.try_exists()? && !storage::project_was_registered(&directory)? {
+                eprintln!("[store] case {directory:?} has a settings database without registered metadata; preserving its files and skipping it");
             }
         }
         Ok(projects)
@@ -146,5 +162,9 @@ impl ProjectsStore {
     }
     pub fn staging_dir(&self, id: &Uuid) -> PathBuf {
         self.staging_root().join(id.to_string())
+    }
+
+    pub(crate) fn temporary_leases_dir(&self) -> PathBuf {
+        self.root_dir.join(".temporary-leases")
     }
 }

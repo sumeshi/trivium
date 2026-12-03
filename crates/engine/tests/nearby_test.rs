@@ -231,6 +231,96 @@ fn nearby_csv_keeps_exact_time_order_source_values_annotations_and_normal_export
 }
 
 #[test]
+fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
+    use trivium_engine::import::csv::MAX_CSV_COLUMNS;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("wide.csv");
+    let mut writer = csv::Writer::from_path(&path).unwrap();
+    let mut headers = [
+        "trivium-safe",
+        "trivium-suspicious",
+        "trivium-critical",
+        "trivium-memo",
+        "trivium-tags-json",
+        "trivium-bookmarked",
+        "Timestamp",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    headers.extend((2..=MAX_CSV_COLUMNS).map(|position| format!("Column {position}")));
+    let timestamp = "2015-03-22T14:33:53.237Z";
+    let mut row = vec!["safe", "", "", "original data", "", "", timestamp];
+    row.resize(headers.len(), "wide value");
+    writer.write_record(&headers).unwrap();
+    writer.write_record(&row).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let source = create_project(
+        &store,
+        CreateProjectPayload {
+            path: path.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: Some(false),
+            import_options: None,
+        },
+    )
+    .unwrap();
+    let column_id = common::id(&common::column_ids(&store, source.meta.id), "Timestamp");
+    let result = open_nearby_csv(
+        &store,
+        OpenNearbyCsvPayload {
+            project_id: source.meta.id,
+            row_index: 0,
+            column_id,
+            minutes: 5,
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(result.meta.columns.len(), headers.len() + 1);
+    assert_eq!(result.meta.total_records, 1);
+    let cells = common::rows(&store, result.meta.id).remove(0);
+    assert_eq!(result.meta.columns[0].label, "Source row");
+    assert_eq!(
+        common::cell_text(&cells, &result.meta.columns[0].id),
+        Some("1")
+    );
+    for (column, (header, value)) in result.meta.columns[1..]
+        .iter()
+        .zip(headers.iter().zip(&row))
+    {
+        assert_eq!(&column.label, header);
+        assert_eq!(common::cell_text(&cells, &column.id), Some(*value));
+    }
+
+    let result_column_id = common::id(&common::column_ids(&store, result.meta.id), "Timestamp");
+    let nested = open_nearby_csv(
+        &store,
+        OpenNearbyCsvPayload {
+            project_id: result.meta.id,
+            row_index: 0,
+            column_id: result_column_id,
+            minutes: 5,
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(nested.meta.columns.len(), result.meta.columns.len() + 1);
+    assert_eq!(nested.meta.columns[0].label, "Source row (2)");
+    assert_eq!(nested.meta.columns[1].label, "Source row");
+    let nested_cells = common::rows(&store, nested.meta.id).remove(0);
+    let expected = ["1", "1"].into_iter().chain(row);
+    for (column, value) in nested.meta.columns.iter().zip(expected) {
+        assert_eq!(common::cell_text(&nested_cells, &column.id), Some(value));
+    }
+    assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
+}
+
+#[test]
 fn chosen_timestamp_column_controls_the_entire_source_and_pre_epoch_values() {
     let case = Case::new();
     let mut payload = case.payload();

@@ -2,6 +2,7 @@
 //! that unknown tail instead of fabricating a final merged record.
 use super::positions::PhysicalPositions;
 use crate::{
+    annotation_columns::ANNOTATION_COLUMNS,
     import::{
         diagnostics::MAX_SKIPPED_PREVIEW_BYTES,
         record_limit::{
@@ -97,6 +98,7 @@ pub(crate) struct QuoteCheckedReader<R> {
     record_bytes: usize,
     record_line: usize,
     record_fields: usize,
+    max_columns: usize,
     limit: usize,
     job: Option<JobId>,
     pending: Option<io::Error>,
@@ -118,6 +120,11 @@ impl<R: Read> QuoteCheckedReader<R> {
 
     pub(super) fn with_previews(mut self, capture: bool) -> Self {
         self.preview = capture.then(|| Box::new([0; MAX_SKIPPED_PREVIEW_BYTES]));
+        self
+    }
+
+    pub(super) fn with_column_limit(mut self, max_columns: usize) -> Self {
+        self.max_columns = max_columns;
         self
     }
 
@@ -144,6 +151,7 @@ impl<R: Read> QuoteCheckedReader<R> {
             record_bytes: 0,
             record_line: 1,
             record_fields: 1,
+            max_columns: super::super::MAX_CSV_COLUMNS,
             limit,
             job,
             pending: None,
@@ -168,12 +176,10 @@ impl<R: Read> QuoteCheckedReader<R> {
         }
         let record_end = newline && !matches!(self.state, State::Quoted);
         if byte == self.separator && !matches!(self.state, State::Quoted) {
-            let maximum =
-                super::super::MAX_CSV_COLUMNS + crate::annotation_columns::ANNOTATION_COLUMNS.len();
-            if self.record_fields >= maximum {
+            if self.record_fields >= self.max_columns + ANNOTATION_COLUMNS.len() {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!(
                     "CSV record starting on line {} exceeds the limit of {} data columns: at least {} data columns remain even after allowing a complete leading Trivium annotation block. No columns were discarded.",
-                    self.record_line, super::super::MAX_CSV_COLUMNS, super::super::MAX_CSV_COLUMNS + 1
+                    self.record_line, self.max_columns, self.max_columns + 1
                 )));
             }
             self.record_fields += 1;

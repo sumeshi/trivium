@@ -5,8 +5,9 @@
 //! distinction preserves exact number text without treating a real input key
 //! named `$serde_json::private::Number` as a number.
 
+use std::cell::RefCell;
 use std::fmt;
-use std::io::Read;
+use std::io::{self, Read};
 
 use super::json_source::with_pointer_token;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
@@ -14,21 +15,111 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Number, Value};
 
 pub(crate) fn from_reader<R: Read>(reader: R) -> serde_json::Result<Value> {
-    let mut deserializer = serde_json::Deserializer::from_reader(reader);
-    let value = ValueSeed::new(&mut String::new()).deserialize(&mut deserializer)?;
+    let numbers = NumberCapture::default();
+    let mut deserializer = serde_json::Deserializer::from_reader(numbers.reader(reader));
+    let value = ValueSeed::new(&mut String::new(), &numbers).deserialize(&mut deserializer)?;
     deserializer.end()?;
     Ok(value)
 }
 
-/// Recursively reads one value at its JSON Pointer path. Only use with
-/// serde_json::Deserializer::from_reader; see the module-level invariant.
+/// Keep the original numeric token while serde_json validates the grammar.
+/// Its arbitrary-precision representation can normalize exponent spelling.
+#[derive(Default)]
+pub(super) struct NumberCapture(RefCell<String>);
+
+impl NumberCapture {
+    pub(super) fn reader<R: Read>(&self, input: R) -> impl Read + use<'_, R> {
+        NumberReader {
+            input,
+            state: TokenState::Other,
+            number: &self.0,
+            lookahead: None,
+        }
+    }
+
+    fn take<E: de::Error>(&self) -> Result<Value, E> {
+        let text = std::mem::take(&mut *self.0.borrow_mut());
+        if text.is_empty() {
+            return Err(E::custom("Missing source JSON number token"));
+        }
+        // This is called only from serde_json's number visitor, after the
+        // entire token has passed serde_json's number syntax checks.
+        Ok(Value::Number(Number::from_string_unchecked(text)))
+    }
+}
+
+enum TokenState {
+    Other,
+    String,
+    Escape,
+    Number,
+}
+
+struct NumberReader<'a, R> {
+    input: R,
+    state: TokenState,
+    number: &'a RefCell<String>,
+    lookahead: Option<u8>,
+}
+
+impl<R> NumberReader<'_, R> {
+    fn capture(&mut self, byte: u8) {
+        self.state = match self.state {
+            TokenState::Escape => TokenState::String,
+            TokenState::String => match byte {
+                b'\\' => TokenState::Escape,
+                b'"' => TokenState::Other,
+                _ => TokenState::String,
+            },
+            TokenState::Number
+                if matches!(byte, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-') =>
+            {
+                self.number.borrow_mut().push(char::from(byte));
+                TokenState::Number
+            }
+            _ => match byte {
+                b'"' => TokenState::String,
+                b'-' | b'0'..=b'9' => {
+                    let mut number = self.number.borrow_mut();
+                    number.clear();
+                    number.push(char::from(byte));
+                    TokenState::Number
+                }
+                _ => TokenState::Other,
+            },
+        };
+    }
+}
+
+impl<R: Read> Read for NumberReader<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        // serde_json reads one byte ahead to find the end of a number.
+        // Capture the previous byte before reading its replacement, so a
+        // delimiter or invalid suffix stays outside the validated token.
+        if let Some(byte) = self.lookahead.take() {
+            self.capture(byte);
+        }
+        let count = self.input.read(&mut buffer[..1])?;
+        if count == 1 {
+            self.lookahead = Some(buffer[0]);
+        }
+        Ok(count)
+    }
+}
+
+/// Recursively reads one value at its JSON Pointer path. Use the reader-backed
+/// deserializer over this seed's NumberCapture reader.
 pub(super) struct ValueSeed<'a> {
     path: &'a mut String,
+    numbers: &'a NumberCapture,
 }
 
 impl<'a> ValueSeed<'a> {
-    pub(super) fn new(path: &'a mut String) -> Self {
-        Self { path }
+    pub(super) fn new(path: &'a mut String, numbers: &'a NumberCapture) -> Self {
+        Self { path, numbers }
     }
 }
 
@@ -54,12 +145,12 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
         Ok(Value::Bool(value))
     }
 
-    fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
-        Ok(Value::Number(value.into()))
+    fn visit_i64<E: de::Error>(self, _value: i64) -> Result<Value, E> {
+        self.numbers.take()
     }
 
-    fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
-        Ok(Value::Number(value.into()))
+    fn visit_u64<E: de::Error>(self, _value: u64) -> Result<Value, E> {
+        self.numbers.take()
     }
 
     fn visit_str<E>(self, value: &str) -> Result<Value, E> {
@@ -80,7 +171,7 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
     {
         let mut values = Vec::new();
         while let Some(value) = with_pointer_token(self.path, &values.len().to_string(), |path| {
-            seq.next_element_seed(ValueSeed::new(path))
+            seq.next_element_seed(ValueSeed::new(path, self.numbers))
         })? {
             values.push(value);
         }
@@ -95,13 +186,8 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
         while let Some(key) = map.next_key::<ObjectKey>()? {
             match key {
                 ObjectKey::Number => {
-                    // serde_json's arbitrary_precision representation supplies
-                    // the original decimal/exponent text as one string value.
-                    let text = map.next_value::<String>()?;
-                    return text
-                        .parse::<Number>()
-                        .map(Value::Number)
-                        .map_err(de::Error::custom);
+                    map.next_value::<String>()?;
+                    return self.numbers.take();
                 }
                 ObjectKey::Input(key) => {
                     let value = with_pointer_token(self.path, &key, |path| {
@@ -110,7 +196,7 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
                                 "Duplicate JSON key {key:?} at {path}"
                             )));
                         }
-                        map.next_value_seed(ValueSeed::new(path))
+                        map.next_value_seed(ValueSeed::new(path, self.numbers))
                     })?;
                     values.insert(key, value);
                 }
@@ -166,12 +252,15 @@ mod tests {
 
     #[test]
     fn exact_numbers_keep_their_text_even_inside_arrays() {
-        let source = br#"{"n":[170141183460469231731687303715884105728,1.2345678901234567890123456789,1e+400,-0]}"#;
+        let source = br#"{"n":[170141183460469231731687303715884105728,1.2345678901234567890123456789,1E+400,-0],"1E3":"quoted \"2e3\"","m":1e3}"#;
         let value = from_reader(&source[..]).expect("exact numbers");
         assert_eq!(
             value["n"].to_string(),
-            "[170141183460469231731687303715884105728,1.2345678901234567890123456789,1e+400,-0]"
+            "[170141183460469231731687303715884105728,1.2345678901234567890123456789,1E+400,-0]"
         );
+        assert_eq!(value["1E3"], "quoted \"2e3\"");
+        assert_eq!(value["m"].to_string(), "1e3");
+        assert_eq!(from_reader(&b"1E-003"[..]).unwrap().to_string(), "1E-003");
     }
 
     #[test]

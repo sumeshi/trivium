@@ -130,10 +130,19 @@ pub fn open_nearby_csv(
         timestamp_label,
         payload.minutes,
     );
-    let result =
-        derived_csv::open_csv(store, &filename, description, job, Some(CSV_LIMIT), |csv| {
-            write_rows(csv, &source, &path, &rows, job)
-        })?;
+    let result = derived_csv::open_csv(
+        store,
+        &filename,
+        description,
+        job,
+        derived_csv::CsvOptions {
+            byte_limit: Some(CSV_LIMIT),
+            // The owned CSV preserves the source schema and adds one column.
+            max_columns: source.columns.len() + 1,
+            ..Default::default()
+        },
+        |csv| write_rows(csv, &source, &path, &rows, job),
+    )?;
     finish_result(store, result, remapped, job)
 }
 

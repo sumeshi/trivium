@@ -12,7 +12,7 @@ use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::{Deserializer, Value};
 
 use crate::error::AppError;
-use crate::import::strict_json::{self, ValueSeed};
+use crate::import::strict_json::{self, NumberCapture, ValueSeed};
 use crate::import::{
     diagnostics::IssueSink,
     options::{ImportReport, TextEncoding},
@@ -106,6 +106,7 @@ struct ArrayVisitor<'a, F> {
     element: usize,
     job: &'a JobContext,
     budget: &'a RecordBudget,
+    numbers: &'a NumberCapture,
 }
 
 impl<'de, 'a, F> Visitor<'de> for ArrayVisitor<'a, F>
@@ -130,7 +131,10 @@ where
             self.budget.reset();
             let record_no = self.element + 1;
             let value = seq
-                .next_element_seed(ValueSeed::new(&mut format!("/{}", self.element)))
+                .next_element_seed(ValueSeed::new(
+                    &mut format!("/{}", self.element),
+                    self.numbers,
+                ))
                 .map_err(|err| {
                     *self.error = Some(AppError::Message(format!(
                         "Failed to parse JSON: record {} in the JSON array: {}",
@@ -206,14 +210,16 @@ where
     if is_array {
         let mut error = None;
         let mut visit = visit;
+        let numbers = NumberCapture::default();
         let visitor = ArrayVisitor {
             visit: &mut visit,
             error: &mut error,
             element: 0,
             job,
             budget: &budget,
+            numbers: &numbers,
         };
-        let mut deserializer = Deserializer::from_reader(budget.reader(reader));
+        let mut deserializer = Deserializer::from_reader(numbers.reader(budget.reader(reader)));
         let result = deserializer.deserialize_seq(visitor);
         job.check_cancelled()?;
         if let Some(error) = error {

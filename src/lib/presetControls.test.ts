@@ -37,6 +37,69 @@ assert.equal(get(workspace.search),'later edit','saving never reapplies the capt
 panel.$destroy(); workspace.dispose(); clearMocks();
 `));
 
+test('closing waits for a pending preset, and only a failed save blocks it', () => runSvelteTest(String.raw`
+globalThis.window={};
+console.error=()=>{};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {get}=await import('svelte/store');
+const {createBackend}=await import('./src/lib/backend.ts');
+const {flushAllSaves}=await import('./src/lib/saveDrain.ts');
+const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
+const Presets=await compileHeadless('PresetControls');
+for (const failure of ['read','write']) {
+ const workspace=createWorkspaceController();
+ workspace.backend.set(createBackend());
+ workspace.currentProjectId.set('case');
+ workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a']});
+ workspace.search.set('original search');
+ globalThis.__workspace=workspace;
+ let completeLoad, rejectSave, enteredLoad, enteredSave;
+ const loadStarted=new Promise(resolve=>{enteredLoad=resolve;});
+ const saveStarted=new Promise(resolve=>{enteredSave=resolve;});
+ const commands=[];
+ mockIPC(command=>{
+  commands.push(command);
+  if(command==='plugin:dialog|open') return '/chosen/preset.json';
+  if(command==='load_preset') return new Promise((resolve,reject)=>{
+   completeLoad=()=>failure==='read'
+    ? reject(new Error('Invalid preset JSON'))
+    : resolve({condition:null,hiddenColumns:['a'],sortKey:null,sortDirection:'asc',unknown_columns:[],
+       filters:{search:'preset search',searchColumns:[],flagFilter:'all',bookmarkedOnly:false}});
+   enteredLoad();
+  });
+  if(command==='set_hidden_columns') return new Promise((_resolve,reject)=>{rejectSave=reject;enteredSave();});
+  throw new Error('Unexpected IPC '+command);
+ });
+ const panel=await mountHeadless(Presets);
+ const applying=panel.$capture_state().applyPreset();
+ await loadStarted;
+ let drained=false;
+ const closing=flushAllSaves().then(()=>{drained=true;return null;},error=>{drained=true;return error;});
+ await tick();
+ assert.equal(drained,false,'closing must wait for the accepted preset operation');
+ completeLoad();
+ if(failure==='write') {
+  await saveStarted;
+  assert.equal(drained,false,'closing must also wait for the follow-up write');
+  rejectSave(new Error('Could not save visible columns.'));
+ }
+ await applying;
+ const closeError=await closing;
+ if(failure==='read') {
+  assert.deepEqual(commands,['plugin:dialog|open','load_preset']);
+  assert.equal(panel.$capture_state().error,'Invalid preset JSON');
+  assert.equal(get(workspace.search),'original search');
+  assert.equal(closeError,null);
+ } else {
+  assert.deepEqual(commands,['plugin:dialog|open','load_preset','set_hidden_columns']);
+  assert.equal(panel.$capture_state().error,'Preset applied. Could not save visible columns.');
+  assert.equal(get(workspace.search),'preset search');
+  assert.match(closeError?.message??'',/A save or export failed/);
+ }
+ panel.$destroy();workspace.dispose();clearMocks();
+}
+`));
+
 test('preset operations wait for the actual project view to finish restoring its saved state', () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};

@@ -15,7 +15,8 @@ pub(super) fn open_csv(
         filename,
         description,
     } = table;
-    derived_csv::open_csv(store, &filename, description, job, None, move |csv| {
+    let options = derived_csv::CsvOptions::default();
+    derived_csv::open_csv(store, &filename, description, job, options, move |csv| {
         csv.write_record(["Value", "Count", "Rows"])
             .map_err(|error| AppError::Other(error.into()))?;
         for (index, value) in values.iter().enumerate() {

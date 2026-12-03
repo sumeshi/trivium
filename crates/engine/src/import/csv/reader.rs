@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use super::{invalid_delimiter, valid_delimiter, BatchLimits, MAX_CSV_COLUMNS};
+use super::{invalid_delimiter, valid_delimiter, BatchLimits};
 use crate::{
     annotation_columns::{leading_block, ANNOTATION_COLUMNS},
     error::AppError,
@@ -35,12 +35,13 @@ pub(super) struct Prepared {
 fn validate_width(
     width: usize,
     annotations: usize,
+    max_columns: usize,
     location: std::fmt::Arguments<'_>,
 ) -> Result<(), AppError> {
     let source_columns = width.saturating_sub(annotations);
-    if source_columns > MAX_CSV_COLUMNS {
+    if source_columns > max_columns {
         return Err(AppError::Message(format!(
-            "{location} has {source_columns} data columns; the limit is {MAX_CSV_COLUMNS} (plus a complete leading Trivium annotation block). No columns were discarded."
+            "{location} has {source_columns} data columns; the limit is {max_columns} (plus a complete leading Trivium annotation block). No columns were discarded."
         )));
     }
     Ok(())
@@ -53,6 +54,7 @@ fn open_reader(
     options: &ImportOptions,
     job: &JobContext,
     capture_previews: bool,
+    max_columns: usize,
 ) -> Result<(csv::Reader<Box<dyn Read>>, PhysicalPositions), AppError> {
     let mut file =
         File::open(path).map_err(|e| AppError::Message(format!("Failed to open file: {e}")))?;
@@ -92,7 +94,8 @@ fn open_reader(
     let positions = PhysicalPositions::default();
     let input: Box<dyn Read> = Box::new(
         quotes::QuoteCheckedReader::new(input, separator, job.id(), positions.clone())
-            .with_previews(capture_previews),
+            .with_previews(capture_previews)
+            .with_column_limit(max_columns),
     );
     let reader = csv::ReaderBuilder::new()
         .delimiter(separator)
@@ -110,13 +113,15 @@ pub(super) fn prepare(
     options: &ImportOptions,
     job: &JobContext,
     sink: Option<&crate::import::diagnostics::IssueSink>,
+    max_columns: usize,
 ) -> Result<Prepared, AppError> {
     job.check_cancelled()?;
     let separator = delimiter.unwrap_or(b',');
     if !valid_delimiter(separator) {
         return Err(invalid_delimiter());
     }
-    let (mut reader, mut positions) = open_reader(path, separator, limits, options, job, false)?;
+    let (mut reader, mut positions) =
+        open_reader(path, separator, limits, options, job, false, max_columns)?;
     let first_kind = if options.has_headers {
         "CSV header"
     } else {
@@ -155,6 +160,7 @@ pub(super) fn prepare(
         validate_width(
             original_width,
             annotations,
+            max_columns,
             format_args!("{first_kind} at line {line}"),
         )?;
     }
@@ -179,6 +185,7 @@ pub(super) fn prepare(
             validate_width(
                 record.len(),
                 annotations,
+                max_columns,
                 format_args!("CSV record at line {line}"),
             )?;
             if start.bad_quote
@@ -195,7 +202,15 @@ pub(super) fn prepare(
         while headers.len() < width {
             headers.push_field("");
         }
-        (reader, positions) = open_reader(path, separator, limits, options, job, sink.is_some())?;
+        (reader, positions) = open_reader(
+            path,
+            separator,
+            limits,
+            options,
+            job,
+            sink.is_some(),
+            max_columns,
+        )?;
         if options.has_headers {
             reader.headers().map_err(|e| {
                 AppError::Message(format!(

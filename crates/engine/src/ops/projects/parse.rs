@@ -29,6 +29,7 @@ pub(super) struct ParseOptions<'a> {
     pub restore_annotations: bool,
     pub options: &'a ImportOptions,
     pub diagnostics: Option<IssueSink>,
+    pub max_csv_columns: usize,
 }
 
 pub(super) fn import_batches(
@@ -37,25 +38,10 @@ pub(super) fn import_batches(
     config: ParseOptions<'_>,
     job: &JobContext,
 ) -> Result<ImportedSource, AppError> {
-    let ParseOptions {
-        format,
-        delimiter,
-        restore_annotations,
-        options,
-        diagnostics,
-    } = config;
-    if format == "csv" {
-        return import_csv(
-            source,
-            parquet_path,
-            delimiter,
-            restore_annotations,
-            options,
-            job,
-            diagnostics,
-        );
+    if config.format == "csv" {
+        return import_csv(source, parquet_path, config, job);
     }
-    let format = if format == "json" {
+    let format = if config.format == "json" {
         jsonl::RecordFormat::Json
     } else {
         jsonl::RecordFormat::JsonLines
@@ -64,9 +50,9 @@ pub(super) fn import_batches(
         source,
         format,
         jsonl::BatchLimits::default(),
-        options,
+        config.options,
         job,
-        diagnostics,
+        config.diagnostics,
     )?;
     let columns = importer.columns().to_vec();
     let mut writer = BatchDataWriter::create(parquet_path, &columns).map_err(AppError::from)?;
@@ -93,21 +79,19 @@ pub(super) fn import_batches(
 fn import_csv(
     source: &Path,
     parquet_path: &Path,
-    delimiter: Option<&str>,
-    restore_annotations: bool,
-    options: &ImportOptions,
+    config: ParseOptions<'_>,
     job: &JobContext,
-    diagnostics: Option<IssueSink>,
 ) -> Result<ImportedSource, AppError> {
-    let mut importer = csv::CsvImporter::open_with_diagnostics(
+    let mut importer = csv::CsvImporter::open_with_column_limit(
         source,
-        csv::build_delimiter(delimiter)?,
+        csv::build_delimiter(config.delimiter)?,
         csv::BatchLimits::default(),
-        options,
+        config.options,
         job,
-        diagnostics,
+        config.diagnostics,
+        config.max_csv_columns,
     )?
-    .with_annotations(restore_annotations);
+    .with_annotations(config.restore_annotations);
     let columns = importer.columns().to_vec();
     let mut writer = BatchDataWriter::create(parquet_path, &columns).map_err(AppError::from)?;
     let ids = columns

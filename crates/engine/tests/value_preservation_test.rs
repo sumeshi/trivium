@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
+use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
 use trivium_engine::ops::projects::{
     create_project, load_project, CreateProjectPayload, ProjectRequest,
 };
@@ -86,6 +87,93 @@ fn cell(
         .and_then(|cell| cell.text.clone())
         .map(serde_json::Value::String)
         .unwrap_or(serde_json::Value::Null)
+}
+
+#[test]
+fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let numbers = ["1E3", "1e3", "1e+3", "-1E-003", "1.2300", "-0"];
+    let records: Vec<_> = numbers
+        .iter()
+        .map(|number| format!(r#"{{"reading":{number},"array":[{number}]}}"#))
+        .collect();
+
+    for (name, source, expected) in [
+        ("single.json", records[0].clone(), &numbers[..1]),
+        ("array.json", format!("[{}]", records.join(",")), &numbers),
+        ("line.jsonl", records.join("\n"), &numbers),
+        ("line.ndjson", records.join("\n"), &numbers),
+    ] {
+        let path = root.path().join(name);
+        fs::write(&path, source).unwrap();
+        let preview = preview_import(PreviewImportPayload {
+            path: path.to_string_lossy().into_owned(),
+            delimiter: None,
+            import_options: None,
+        })
+        .unwrap();
+        assert_eq!(preview.columns, ["reading", "array"], "{name}");
+        assert_eq!(
+            preview.rows,
+            expected
+                .iter()
+                .map(|number| vec![Some((*number).to_owned()), Some(format!("[{number}]"))])
+                .collect::<Vec<_>>(),
+            "{name}"
+        );
+
+        let id = create(&store, &path);
+        let columns = column_ids(&store, id);
+        let reading = &columns["/reading"];
+        let array = &columns["/array"];
+        let rows = query(&store, id, QuerySpec::default());
+        let originals = read_original_records(&store.project_dir(&id)).unwrap();
+        for (index, number) in expected.iter().enumerate() {
+            assert_eq!(cell(&rows, index, reading), json!(number), "{name}");
+            assert_eq!(
+                cell(&rows, index, array),
+                json!(format!("[{number}]")),
+                "{name}"
+            );
+            assert_eq!(originals[index]["reading"].to_string(), *number, "{name}");
+            let matched = query(
+                &store,
+                id,
+                QuerySpec {
+                    condition: Some(condition(reading, Op::Eq, number)),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(matched.total_filtered_rows, 1, "{name}: {number}");
+            assert_eq!(matched.rows[0].row_index, index, "{name}: {number}");
+        }
+
+        let output = root.path().join(format!("{name}.csv"));
+        export_project(
+            &store,
+            ExportProjectPayload {
+                project_id: id,
+                destination: output.to_string_lossy().into_owned(),
+                allow_overwrite: false,
+                scope: None,
+                spec: QuerySpec::default(),
+                columns: Some(vec![reading.clone()]),
+                row_indices: None,
+                include_annotations: Some(false),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            csv::Reader::from_path(output)
+                .unwrap()
+                .records()
+                .map(|row| row.unwrap()[0].to_owned())
+                .collect::<Vec<_>>(),
+            expected,
+            "{name}"
+        );
+    }
 }
 
 #[test]

@@ -80,7 +80,7 @@
         }
         // Inspect imported IDs and examples before saving.
         original = null; json = JSON.stringify(definition, null, 2); editing = 'json';
-      });
+      }, () => true); // Importing only opens a draft. Saving it is a separate operation.
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not read pattern file.'); }
     finally { if (!destroyed) busy = false; }
   }
