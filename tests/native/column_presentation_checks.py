@@ -395,7 +395,13 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
             types.append(item)
             _key(web, "\ue00c")
         auto_fit = _fit_visible(web, columns["message"])
-        web.write('input[aria-label="Search rows"]', "alpha | beta")
+        # This scenario tests layout against an applied query. One input event
+        # avoids debounce requests for unfinished operators on slower runners.
+        web.script("""
+          const search = document.querySelector('input[aria-label="Search rows"]');
+          search.value = arguments[0];
+          search.dispatchEvent(new Event("input", { bubbles: true }));
+        """, "alpha | beta")
         query = web.applied(projectId=project_id, search="alpha | beta")
         web.results(2)
         query = web.query()
