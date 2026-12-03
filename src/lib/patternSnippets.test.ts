@@ -68,6 +68,67 @@ for (const [operation,chooser,transfer] of [
 }
 pattern.$destroy();search.$destroy();filters.$destroy();workspace.dispose();clearMocks();
 `,20_000));
+
+test("normal close waits for an accepted Pattern save and protects a rejected draft", () => runSvelteTest(String.raw`
+import { get } from 'svelte/store';
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { createAppClose } from './src/lib/appClose.ts';
+import { createBackend } from './src/lib/backend.ts';
+import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './src/lib/saveDrain.ts';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.window={};
+const Picker=await compileHeadless('PatternPicker');
+const Search=await compileHeadless('SearchControls');
+for(const valid of [true,false]){
+ reopenSaveAdmission();
+ let release,started,finished=0;
+ const nativeEntered=new Promise(resolve=>{started=resolve;});
+ const nativeReply=new Promise(resolve=>{release=resolve;});
+ mockIPC(async(command,args)=>{
+  if(command==='list_formats')return [];
+  assert.equal(command,'save_format');
+  started();
+  await nativeReply;
+  if(!valid)throw {formatError:'Invalid expression.'};
+  return {definition:args.payload.definition,builtin:false};
+ });
+ const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+ workspace.backend.set(createBackend());
+ const pattern=await mountHeadless(Picker),search=await mountHeadless(Search);
+ search.$inject_state({patternPicker:pattern});
+ pattern.$inject_state({editing:'new',name:'Pending close',pattern:valid?'alpha':'['});
+ await tick();
+ const unsavedDraft=()=>{
+  search.$inject_state({patternDirty:pattern.$capture_state().dirty});
+  return search.hasUnsavedPattern()?'Save or cancel your pattern.':null;
+ };
+ const close=createAppClose({
+  unsavedDraft,notifyDraft:()=>{},freeze:()=>{},drain:flushAllSaves,
+  flushActive:async()=>{await tick();const draft=unsavedDraft();if(draft)throw new Error(draft);},
+  seal:sealSaveAdmission,finish:async()=>{finished++;},
+  cancelNative:async()=>{},resume:reopenSaveAdmission,
+ });
+ assert.equal(unsavedDraft(),'Save or cancel your pattern.');
+ const saving=pattern.$capture_state().storePattern();
+ await nativeEntered;
+ const closing=close.request();
+ try{
+  assert.equal(get(close.state).phase,'waiting');
+  assert.equal(search.blocksPatternNavigation(),true);
+  assert.equal(finished,0);
+ }finally{
+  release();
+  await Promise.all([saving,closing]);
+ }
+ assert.equal(finished,Number(valid));
+ if(!valid){
+  assert.equal(get(close.state).message,'Save or cancel your pattern.');
+  assert.equal(pattern.$capture_state().error,'Invalid expression.');
+  assert.equal(pattern.$capture_state().pattern,'[');
+ }
+ close.dispose();pattern.$destroy();search.$destroy();workspace.dispose();clearMocks();
+}
+`,20_000));
 const email: FormatDefinition = { schemaVersion: 1, id: "email", name: "Email", pattern: "[a-z]+@[a-z]+" };
 const ordinary = { column: "host", op: "eq" as const, values: ["WS01"], negated: false };
 

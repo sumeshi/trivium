@@ -17,7 +17,7 @@ pub(crate) struct ColumnOptions {
     pub allow_short_rows: bool,
 }
 
-pub(super) struct RecoveryInput {
+pub(super) struct AnnotationInput {
     path: PathBuf,
     delimiter: Option<u8>,
     options: ImportOptions,
@@ -100,11 +100,13 @@ impl CsvImporter {
             flag_columns: Ok(prepared.flag_columns),
             recover: options.recover,
             strict_min_fields: prepared.strict_min_fields,
-            recovery_input: options.recover.then(|| RecoveryInput {
-                path: path.to_owned(),
-                delimiter,
-                options: options.clone(),
-                columns,
+            annotation_input: (options.recover || prepared.has_leading_annotations).then(|| {
+                AnnotationInput {
+                    path: path.to_owned(),
+                    delimiter,
+                    options: options.clone(),
+                    columns,
+                }
             }),
             header_line: prepared.header_line,
             limits,
@@ -119,9 +121,9 @@ impl CsvImporter {
     }
 
     pub fn with_annotations(mut self, restore_annotations: bool) -> Self {
-        // The production path chooses restoration before scanning. Keep the
-        // builder usable for callers that configure it after opening.
-        if let Some(input) = self.recovery_input.as_ref() {
+        // Before reading, a new annotation mode can change the recovered
+        // schema or allow the trailing missing fields in annotated exports.
+        if let Some(input) = self.annotation_input.as_ref() {
             if input.columns.restore_annotations == restore_annotations {
                 if !restore_annotations {
                     self.flag_columns = Ok(FlagColumns::default());

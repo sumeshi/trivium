@@ -36,7 +36,8 @@
     return true;
   }
   export function focusInput(): void { searchInput?.focus({ preventScroll: true }); }
-  export function hasUnsavedPattern(): boolean { return patternDirty; }
+  // Let close drain the accepted save before checking whether its draft remains.
+  export function hasUnsavedPattern(): boolean { return patternDirty && !blocksPatternNavigation(); }
   export function blocksPatternNavigation(): boolean { return patternPicker?.blocksProjectNavigation() === true; }
   export async function focusUnsavedPattern(): Promise<void> {
     // Let the navigation click reach the outside-click handler before reopening.

@@ -151,6 +151,26 @@ fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
 }
 
 #[test]
+fn a_url_inside_an_unmatched_scheme_keeps_its_original_closing_boundary() {
+    let definition =
+        serde_json::from_str(include_str!("../../../../definitions/formats/url.json")).unwrap();
+    let matcher = CompiledFormat::new(&definition).unwrap();
+    let text = "prefixhttps://example.org/a/(alpha(https://inner.example.org/page)) https://other.example.org/topic_(a_(b))";
+    let found = matcher
+        .occurrences(text)
+        .map(|hit| hit.value)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            "https://inner.example.org/page",
+            "https://other.example.org/topic_(a_(b))"
+        ]
+    );
+    assert!(!matcher.has_match(text, Some("https://inner.example.org/page)")));
+}
+
+#[test]
 fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes() {
     let current: FormatDefinition =
         serde_json::from_str(include_str!("../../../../definitions/formats/ipv6.json")).unwrap();

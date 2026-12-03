@@ -116,7 +116,7 @@ pub struct CsvImporter {
     flag_columns: Result<FlagColumns, String>,
     recover: bool,
     strict_min_fields: usize,
-    recovery_input: Option<open::RecoveryInput>,
+    annotation_input: Option<open::AnnotationInput>,
     header_line: Option<usize>,
     report: ImportReport,
     diagnostics: Option<IssueSink>,
@@ -143,7 +143,7 @@ impl CsvImporter {
         if self.finished {
             return Ok(None);
         }
-        self.recovery_input = None;
+        self.annotation_input = None;
         self.record_generated_columns();
 
         let Self {

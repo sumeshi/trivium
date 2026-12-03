@@ -210,6 +210,7 @@ def _groups(web, project_id, columns, evidence):
 
 def _verify_utc_grid_keyboard(web, heading):
     web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", f"{heading} .column-sort")
+    _settle(web)
     _key(web, "\ue015")
     trigger = wait_for(lambda: web.script("return document.querySelector('.column-context-menu .show-utc-offsets');"),
                        bool, "keyboard opens datetime column actions")

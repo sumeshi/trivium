@@ -35,6 +35,7 @@ pub(super) struct Prepared {
     pub positions: PhysicalPositions,
     pub header_line: Option<usize>,
     pub strict_min_fields: usize,
+    pub has_leading_annotations: bool,
 }
 
 pub(crate) fn validate_width(
@@ -305,5 +306,6 @@ pub(super) fn prepare(
         positions,
         header_line: header_line.filter(|_| options.has_headers),
         strict_min_fields,
+        has_leading_annotations: annotations > 0,
     })
 }

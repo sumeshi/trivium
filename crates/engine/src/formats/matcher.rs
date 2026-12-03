@@ -206,11 +206,28 @@ impl<'a> FormatOccurrences<'a> {
             } else {
                 (self.text.len(), self.text)
             };
-            let Some(captures) = self
+            let captures = self
                 .matcher
                 .regex
-                .captures_at(&matching_text[..end], self.offset)
-            else {
+                .captures_at(&matching_text[..end], self.offset);
+            let partial_url_mask = !std::ptr::eq(matching_text, self.text)
+                && captures
+                    .as_ref()
+                    .and_then(|captures| captures.get(self.matcher.capture))
+                    .is_some_and(|value| {
+                        !url::complete_parenthesis_mask(
+                            &self.text[value.start()..value.end()],
+                            value.as_str(),
+                        )
+                    });
+            let captures = if partial_url_mask {
+                self.matcher
+                    .regex
+                    .captures_at(&self.text[..end], self.offset)
+            } else {
+                captures
+            };
+            let Some(captures) = captures else {
                 if end < self.text.len() {
                     self.offset = end;
                     continue;

@@ -588,6 +588,20 @@ fn csv_export_and_reimport_keep_trailing_nulls_distinct_from_empty_text() {
         ];
         if annotated {
             expected.reverse();
+            let job = JobContext::none();
+            let mut streaming = CsvImporter::open(&destination, None, BatchLimits::default())
+                .unwrap()
+                .with_annotations(true);
+            let frame = streaming.next_batch(&job).unwrap().unwrap();
+            let values: Vec<_> = frame
+                .column(&value)
+                .unwrap()
+                .str()
+                .unwrap()
+                .iter()
+                .collect();
+            assert_eq!(values, [Some("x"), Some(""), None]);
+            assert!(streaming.next_batch(&job).unwrap().is_none());
         }
         for (row, (name, kind, text)) in rows.iter().zip(expected) {
             assert_eq!(common::cell_text(row, &label), Some(name));

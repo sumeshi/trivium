@@ -65,23 +65,40 @@
     if (meta?.source_sha256) await copyText(meta.source_sha256, 'SHA-256');
   };
 
-  const closeOutside = (event: MouseEvent) => {
-    if (menuOpen && !menuEl?.contains(event.target as Node)) menuOpen = false;
-  };
-  const closeOnFocusExit = (event: FocusEvent) => {
-    if (menuOpen && event.relatedTarget instanceof Node && !menuEl.contains(event.relatedTarget)) menuOpen = false;
+  const closeOutside = (event: Event) => {
+    if (menuOpen && event.target instanceof Node && !menuEl.contains(event.target)) menuOpen = false;
   };
   const closeOnEscape = (event: KeyboardEvent) => {
     if (menuOpen && event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
       event.stopPropagation();
-      menuOpen = false;
-      void restoreHeaderFocus();
+      dismissOptions();
     }
+  };
+  const closeOnUnfocusedEscape = (event: KeyboardEvent) => {
+    if (event.target === document.body) closeOnEscape(event);
   };
   const restoreHeaderFocus = async (trigger: HTMLElement | null = workspaceOptionsSummary) => {
     await tick();
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  };
+  const dismissOptions = () => {
+    menuOpen = false;
+    void restoreHeaderFocus();
+  };
+  const changeTableSize = async (event: MouseEvent & { currentTarget: HTMLButtonElement }, action: -1 | 1 | 'reset') => {
+    const button = event.currentTarget;
+    const hadFocus = document.activeElement === button;
+    if (action === 'reset') void setTableTextSize(DEFAULT_TABLE_TEXT_SIZE);
+    else void adjustTableTextSize(action);
+    if (!hadFocus) return;
+    await tick();
+    const active = document.activeElement;
+    if (menuOpen && button.disabled && (active === button || active === document.body)) {
+      const next = button.nextElementSibling as HTMLButtonElement | null;
+      const previous = button.previousElementSibling as HTMLButtonElement | null;
+      (next && !next.disabled ? next : previous)?.focus({ preventScroll: true });
+    }
   };
   const openImportReport = (trigger: HTMLElement) => {
     menuOpen = false;
@@ -100,7 +117,8 @@
 
 </script>
 
-<svelte:document on:click={closeOutside} />
+<svelte:window on:keydown|capture={closeOnUnfocusedEscape} />
+<svelte:document on:click={closeOutside} on:focusin={closeOutside} />
 
 <header class="app-header">
   <div class="header-left">
@@ -154,8 +172,7 @@
     {/if}
     <!-- Details handles Escape only for its focused summary or descendants. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <details class="workspace-menu" bind:this={menuEl} bind:open={menuOpen}
-      on:focusout={closeOnFocusExit} on:keydown={closeOnEscape}>
+    <details class="workspace-menu" bind:this={menuEl} bind:open={menuOpen} on:keydown={closeOnEscape}>
       <summary bind:this={workspaceOptionsSummary} class="icon-button" aria-label="Workspace options" title="Workspace options" aria-expanded={menuOpen}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" />
@@ -174,15 +191,15 @@
           <span title="Change text size inside the table">Table text</span>
           <div class="table-text-controls">
             <button type="button" aria-label="Decrease table text size" title="Smaller table text"
-              disabled={$tableTextSize === TABLE_TEXT_SIZES[0]} on:click={() => adjustTableTextSize(-1)}>
+              disabled={$tableTextSize === TABLE_TEXT_SIZES[0]} on:click={(event) => changeTableSize(event, -1)}>
               <span aria-hidden="true">A−</span>
             </button>
             <button type="button" class="table-text-reset" aria-label="Reset table text size" title="Reset table text to 100%"
-              disabled={$tableTextSize === DEFAULT_TABLE_TEXT_SIZE} on:click={() => setTableTextSize(DEFAULT_TABLE_TEXT_SIZE)}>
+              disabled={$tableTextSize === DEFAULT_TABLE_TEXT_SIZE} on:click={(event) => changeTableSize(event, 'reset')}>
               <span aria-live="polite">{$tableTextSize}%</span>
             </button>
             <button type="button" aria-label="Increase table text size" title="Larger table text"
-              disabled={$tableTextSize === TABLE_TEXT_SIZES[TABLE_TEXT_SIZES.length - 1]} on:click={() => adjustTableTextSize(1)}>
+              disabled={$tableTextSize === TABLE_TEXT_SIZES[TABLE_TEXT_SIZES.length - 1]} on:click={(event) => changeTableSize(event, 1)}>
               <span aria-hidden="true">A+</span>
             </button>
           </div>
@@ -205,7 +222,7 @@
         </button>
         {#if sourcePath}
           <button type="button" class="menu-action" title={sourcePath}
-            on:click={() => { menuOpen = false; void copyText(sourcePath, 'Source path'); }}>
+            on:click={() => { dismissOptions(); void copyText(sourcePath, 'Source path'); }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" />
             </svg>

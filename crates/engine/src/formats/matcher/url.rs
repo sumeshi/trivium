@@ -130,6 +130,23 @@ impl<'a> Segments<'a> {
     }
 }
 
+/// A URL found inside another candidate must not inherit only part of that
+/// candidate's parenthesis mask.
+pub(super) fn complete_parenthesis_mask(raw: &str, matching: &str) -> bool {
+    let mut open = 0usize;
+    for (raw, matching) in raw.bytes().zip(matching.bytes()) {
+        if raw == matching {
+            continue;
+        }
+        match raw {
+            b'(' => open += 1,
+            b')' if open > 0 => open -= 1,
+            _ => return false,
+        }
+    }
+    open == 0
+}
+
 struct NestedParentheses {
     end: usize,
     pairs: HashMap<usize, usize>,

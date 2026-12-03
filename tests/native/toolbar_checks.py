@@ -200,15 +200,18 @@ def _verify_workspace_options_keyboard(web) -> None:
         wait_for(lambda: web.script("return !!document.querySelector('.workspace-menu[open]');"), bool,
                  "Workspace options opens from the keyboard")
 
+    def escape_keeps_groups(description):
+        _key(web, "\ue00c")
+        wait_for(lambda: web.script("""
+          return !document.querySelector('.workspace-menu[open]')&&document.activeElement===arguments[0]
+            &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
+        """, summary), bool, description)
+
     web.drawer("Groups")
     open_menu()
     _key(web, "\ue004")
     assert web.script("return document.activeElement.getAttribute('aria-label');") == "Theme"
-    _key(web, "\ue00c")
-    wait_for(lambda: web.script("""
-      return !document.querySelector('.workspace-menu[open]')&&document.activeElement===arguments[0]
-        &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
-    """, summary), bool, "Escape closes Workspace options and keeps Groups open")
+    escape_keeps_groups("Escape closes Workspace options and keeps Groups open")
     web.close_drawer()
 
     open_menu()
@@ -224,6 +227,51 @@ def _verify_workspace_options_keyboard(web) -> None:
     """), bool, "Tab closes Workspace options and leaves focus on the following control")
     _key(web, "\ue00c")
     assert web.script("return document.activeElement===arguments[0];", destination)
+
+    open_menu()
+    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "workspace-options", "actions": [
+        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
+        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
+    ]}]})
+    wait_for(lambda: web.script("""
+      const focus=document.activeElement;
+      return !document.querySelector('.workspace-menu[open]')&&focus!==document.body&&!focus.closest('.workspace-menu');
+    """), bool, "Shift+Tab closes Workspace options and reaches the preceding control")
+
+    web.drawer("Groups")
+    try:
+        open_menu()
+        reset = web.node('.table-text-reset')
+        if not web.script("return arguments[0].disabled;", reset):
+            web.tap(reset)
+        web.script("document.querySelector('[aria-label=\"Increase table text size\"]').focus();")
+        _key(web, "\ue007", 3)
+        wait_for(lambda: web.script("""
+          return document.activeElement===arguments[0]&&arguments[0].textContent.trim()==='145%';
+        """, reset), bool, "reaching the maximum moves focus to Reset table text size")
+        escape_keeps_groups("Escape after changing table text keeps Groups open")
+
+        open_menu()
+        web.tap(web.node('.build-identity'))
+        assert web.script("return !!document.querySelector('.workspace-menu[open]');")
+        escape_keeps_groups("Escape after clicking the version closes only Workspace options")
+    finally:
+        if not web.script("return !!document.querySelector('.workspace-menu[open]');"):
+            open_menu()
+        if not web.script("return document.querySelector('.table-text-reset').disabled;"):
+            web.tap(web.node('.table-text-reset'))
+        _key(web, "\ue00c")
+        web.close_drawer()
+
+    open_menu()
+    web.script("""
+      [...document.querySelectorAll('.workspace-options .menu-action')]
+        .find(button=>button.textContent.trim()==='Copy source path').focus();
+    """)
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("""
+      return !document.querySelector('.workspace-menu[open]')&&document.activeElement===arguments[0];
+    """, summary), bool, "Copy source path closes Workspace options and restores focus")
 
 
 def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
