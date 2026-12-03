@@ -312,6 +312,33 @@ fn endpoints(node: &GroupTreeNode) -> Option<(Endpoint<'_>, Endpoint<'_>)> {
 }
 
 #[test]
+fn observed_first_and_last_break_timestamp_ties_by_source_row() {
+    let (root, store, id, ids) = setup(&[
+        json!({"host":"alpha","ts":"2026-11-15T03:12:29.000000002Z","scope":"keep"}),
+        json!({"host":"alpha","ts":"2026-11-15T03:12:04.000000001Z","scope":"keep"}),
+        json!({"host":"alpha","ts":"2026-11-15T12:12:04.000000001+09:00","scope":"keep"}),
+        json!({"host":"alpha","ts":"2026-11-15T12:12:29.000000002+09:00","scope":"keep"}),
+        json!({"host":"alpha","ts":"2026-11-15T03:12:29.000000002Z","scope":"exclude"}),
+    ]);
+    let mut request = payload(id, vec![common::id(&ids, "/host")], vec![]);
+    request.time_column = Some(common::id(&ids, "/ts"));
+    request.search = Some("keep".into());
+    request.search_columns = Some(vec![common::id(&ids, "/scope")]);
+
+    let response = ops::group::group_tree(&store, request).unwrap();
+    assert_eq!(response.total, 4);
+    assert_eq!(response.nodes.len(), 1);
+    assert_eq!(
+        endpoints(&response.nodes[0]),
+        Some((
+            ("2026-11-15T03:12:04.000000001Z", 1),
+            ("2026-11-15T03:12:29.000000002Z", 3)
+        ))
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn observed_endpoints_use_filtered_rows_and_exact_instants_at_every_level() {
     let (root, store, id, ids) = setup(&[
         json!({"provider":"A","channel":"System","ts":"2026-11-15T03:12:29.000000002Z","scope":"keep"}),

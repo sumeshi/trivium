@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "email",
   "name": "Email address",
-  "pattern": "(?:\\A|[^\\p{L}\\p{N}_.@+\\-])(?P<value>[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+(?:[A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{2,59}))(?:\\z|[^\\p{L}\\p{N}_.@+\\-])",
+  "pattern": "(?:\\A|[^\\p{L}\\p{N}_.@+\\-])(?P<value>[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+(?:[A-Za-z]{2,63}|[Xx][Nn]--[A-Za-z0-9-]{2,59}))(?:\\z|[^\\p{L}\\p{N}_.@+\\-]|\\.(?:\\z|[\\s\"')\\]}>;,!?]))",
   "valueGroup": "value",
   "validation": "email",
   "examples": [
@@ -28,6 +28,13 @@
     {
       "text": "alice..bob@example.org test@example.1 missing@host",
       "values": []
+    },
+    {
+      "text": "Notified alice@example.org. Later sent to (bob@example.net.)",
+      "values": [
+        "alice@example.org",
+        "bob@example.net"
+      ]
     }
   ]
 }

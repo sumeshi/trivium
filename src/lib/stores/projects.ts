@@ -17,6 +17,8 @@ export interface ProjectsState {
   projectsError: string;
   isLoadingDetail: boolean;
   detailError: string;
+  /** The current load should retry reading settings instead of using its cached tab view. */
+  retrySavedView: boolean;
   creating: boolean;
   cancellingImport: boolean;
   projectsLoaded: boolean;
@@ -63,7 +65,7 @@ export function createProjectController(backend: Backend) {
   const state = writable<ProjectsState>({
     projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
     isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false, cancellingImport: false,
-    projectsLoaded: false, detailError: "", pendingDescription: "", pendingFilePaths: [],
+    projectsLoaded: false, detailError: "", retrySavedView: false, pendingDescription: "", pendingFilePaths: [],
     pendingDelimiters: new Map(), pendingRestoreAnnotations: false,
     pendingImportOptions: defaultImportOptions(),
     importProgress: null, importFailures: [],
@@ -152,15 +154,16 @@ export function createProjectController(backend: Backend) {
       projectDetail: selectedExists ? value.projectDetail : null,
       isLoadingDetail: selectedExists ? value.isLoadingDetail : !!nextId,
       detailError: selectedExists ? value.detailError : "",
+      retrySavedView: selectedExists && value.retrySavedView,
     }));
     if (!selectedExists && nextId) await loadProjectDetail(nextId);
   }
 
-  async function loadProjectDetail(projectId: string) {
+  async function loadProjectDetail(projectId: string, retrySavedView = false) {
     if (disposed) return;
     const generation = ++detailGeneration;
     state.update((value) => ({
-      ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "",
+      ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "", retrySavedView,
       openProjectIds: value.openProjectIds.includes(projectId)
         ? value.openProjectIds : [...value.openProjectIds, projectId],
     }));
@@ -219,14 +222,14 @@ export function createProjectController(backend: Backend) {
     const nextId = selectAdjacent ? openProjectIds[Math.min(index, openProjectIds.length - 1)] ?? null : null;
     state.update((value) => ({
       ...value, openProjectIds, selectedProjectId: nextId,
-      projectDetail: null, isLoadingDetail: !!nextId, detailError: "",
+      projectDetail: null, isLoadingDetail: !!nextId, detailError: "", retrySavedView: false,
     }));
     if (nextId) await loadProjectDetail(nextId);
   }
 
-  async function refreshSelected() {
+  async function refreshSelected(retrySavedView = false) {
     const projectId = get(state).selectedProjectId;
-    if (projectId) await loadProjectDetail(projectId);
+    if (projectId) await loadProjectDetail(projectId, retrySavedView);
     await loadProjects(true);
   }
 
@@ -321,7 +324,14 @@ export function createProjectController(backend: Backend) {
     }
   }
 
-  async function deleteProject(projectId: string, afterClose: () => Promise<void> = async () => {}, selectAdjacent = true) {
+  async function deleteProject(
+    projectId: string,
+    afterClose: () => Promise<void> = async () => {},
+    { selectAdjacent = true, beforeRestoreSelection = () => true }: {
+      selectAdjacent?: boolean;
+      beforeRestoreSelection?: () => boolean;
+    } = {},
+  ) {
     if (disposed) return;
     if (deletingProjects.has(projectId)) throw new Error("This project is already being deleted.");
     const before = get(state);
@@ -359,7 +369,7 @@ export function createProjectController(backend: Backend) {
         });
         // A failed delete preserves its saved case. Restore focus only if this
         // operation still owns navigation; another selected tab stays selected.
-        if (wasSelected && detailGeneration === closedGeneration) {
+        if (wasSelected && detailGeneration === closedGeneration && beforeRestoreSelection()) {
           try { await loadProjectDetail(projectId); }
           catch { /* Keep the original deletion error and the reopenable tab. */ }
         }
@@ -388,7 +398,9 @@ export function createProjectController(backend: Backend) {
       state.update(value => ({ ...value, temporaryProjectIds: [...temporaryProjects.keys()],
         projects: value.projects.filter(project => project.meta.id !== id),
         openProjectIds: value.openProjectIds.filter(projectId => projectId !== id),
-        ...(value.selectedProjectId === id ? { selectedProjectId: null, projectDetail: null, isLoadingDetail: false, detailError: "" } : {}) }));
+        ...(value.selectedProjectId === id ? {
+          selectedProjectId: null, projectDetail: null, isLoadingDetail: false, detailError: "", retrySavedView: false,
+        } : {}) }));
       await afterClose();
     }
   }
@@ -422,7 +434,7 @@ export function createProjectController(backend: Backend) {
     temporaryProjects.clear();
     state.update((value) => ({
       ...value, projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null,
-      projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "",
+      projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "", retrySavedView: false,
       pendingFilePaths: [], pendingDelimiters: new Map(), pendingRestoreAnnotations: false,
       pendingImportOptions: defaultImportOptions(),
       creating: false, cancellingImport: false, importProgress: null, importFailures: [],

@@ -141,7 +141,6 @@
   $: if (closing) deleteCandidate = null;
   const sessions = new Map<string, WorkspaceSession>();
   const tabViewSaves = new WeakMap<WorkspaceSession, Promise<void>>();
-  const retryingViewLoads = new Set<string>();
   const pendingDeletions = new Set<string>();
   $: openProjects = $projectState.openProjectIds.flatMap((id) => {
     const project = $projectState.projects.find((item) => item.meta.id === id);
@@ -152,7 +151,6 @@
   }
 
   const retainSession = (session: WorkspaceSession) => {
-    if (session.retryViewLoad && retryingViewLoads.has(session.projectId)) return;
     if ($projectState.openProjectIds.includes(session.projectId) || pendingDeletions.has(session.projectId)) {
       const snapshot = copyWorkspaceSession(session);
       sessions.set(session.projectId, snapshot);
@@ -161,7 +159,6 @@
   };
 
   const retainUnmountedSession = (session: WorkspaceSession, saving?: Promise<void>) => {
-    if (session.retryViewLoad && retryingViewLoads.delete(session.projectId)) return;
     const snapshot = retainSession(session);
     if (snapshot && saving) tabViewSaves.set(snapshot, saving);
   };
@@ -264,7 +261,13 @@
         captureActive();
         pendingDeletions.add(projectId);
         try {
-          const result = await projectController.deleteProject(projectId, tick);
+          const result = await projectController.deleteProject(projectId, tick, {
+            beforeRestoreSelection: () => {
+              if (close.isBlocked() || deleteCandidate || activeView?.unsavedDraftMessage() || !canAutoNavigate()) return false;
+              captureActive();
+              return true;
+            },
+          });
           sessions.delete(projectId);
           showToast(result?.adjacentLoadFailed ? 'Project deleted. Could not open the next tab.' : 'Project deleted.',
             result?.adjacentLoadFailed ? 'error' : 'success');
@@ -308,19 +311,11 @@
       await acceptSave(async () => {
         captureActive();
         const projectId = $projectState.selectedProjectId;
-        const fallback = projectId ? sessions.get(projectId) : undefined;
-        if (projectId && fallback?.retryViewLoad) {
-          retryingViewLoads.add(projectId);
-          sessions.delete(projectId);
-        }
-        try {
-          const reloaded = await readProject(() => projectController.refreshSelected(), 'Failed to refresh project data.');
-          await tick();
-          if (!reloaded && projectId && fallback?.retryViewLoad && $projectState.openProjectIds.includes(projectId)
-            && !sessions.has(projectId)) sessions.set(projectId, fallback);
-        } finally {
-          if (projectId && fallback?.retryViewLoad) retryingViewLoads.delete(projectId);
-        }
+        // Retry from disk in this load only. Keep the tab snapshot available
+        // if the user switches away before the replacement view initializes.
+        const retrySavedView = Boolean(projectId && sessions.get(projectId)?.retryViewLoad);
+        await readProject(() => projectController.refreshSelected(retrySavedView), 'Failed to refresh project data.');
+        await tick();
       });
     } catch (error) {
       console.error(error);
@@ -367,7 +362,7 @@
     if (pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     if ($projectState.temporaryProjectIds.includes(projectId)) {
       pendingDeletions.add(projectId);
-      try { await projectController.deleteProject(projectId, tick, selectAdjacent); }
+      try { await projectController.deleteProject(projectId, tick, { selectAdjacent }); }
       finally { pendingDeletions.delete(projectId); }
     } else {
       const outgoing = $projectState.selectedProjectId === projectId ? activeView : null;
@@ -622,7 +617,7 @@
               closing={closing || !closeReady}
               temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}
               projectDetail={$projectState.projectDetail}
-              session={sessions.get($projectState.selectedProjectId) ?? null}
+              session={$projectState.retrySavedView ? null : sessions.get($projectState.selectedProjectId) ?? null}
               extractPending={$extractState.pending}
               openingGroupResults={pendingAnalysisTab !== null}
               exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}

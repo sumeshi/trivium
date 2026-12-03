@@ -142,7 +142,7 @@ fn prepare_project_entries(
 ) -> Result<Vec<IocEntry>, AppError> {
     let entries = prepare_ioc_entries_checked(entries, |rule, entry| {
         for scope in search_scopes(ioc_query_text(&entry.query)) {
-            validate_query_scope(scope.name, &meta.columns, rule)?;
+            resolve_query_scope(scope.name, &meta.columns, rule)?;
         }
         Ok(())
     })
@@ -228,7 +228,12 @@ fn prepare_csv_query(
     let mut query_size = query.len();
     let rewritten = rewrite_search_scopes(query, |scope| {
         if !is_positional_query_scope(scope) {
-            validate_query_scope(scope, columns, rule)?;
+            let column = resolve_query_scope(scope, columns, rule)?;
+            if column.is_some_and(|column| column.source.trim().is_empty()) {
+                return Err(AppError::Message(format!(
+                    "IOC rule {rule}: query column {scope:?} refers to an unnamed source column and cannot be shared through CSV."
+                )));
+            }
             return Ok(None);
         }
         let unshareable = || {
@@ -270,17 +275,22 @@ fn ioc_query_text(query: &str) -> &str {
     query.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
 }
 
-fn validate_query_scope(scope: &str, columns: &[ColumnMeta], rule: usize) -> Result<(), AppError> {
-    if !scope.is_empty() && !is_tag_scope(scope) {
-        resolve_search_column(scope, columns)
-            .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?
-            .ok_or_else(|| {
-                AppError::Message(format!(
-                    "IOC rule {rule}: unknown query column {scope:?} in this project."
-                ))
-            })?;
+fn resolve_query_scope<'a>(
+    scope: &str,
+    columns: &'a [ColumnMeta],
+    rule: usize,
+) -> Result<Option<&'a ColumnMeta>, AppError> {
+    if scope.is_empty() || is_tag_scope(scope) {
+        return Ok(None);
     }
-    Ok(())
+    resolve_search_column(scope, columns)
+        .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?
+        .map(Some)
+        .ok_or_else(|| {
+            AppError::Message(format!(
+                "IOC rule {rule}: unknown query column {scope:?} in this project."
+            ))
+        })
 }
 
 fn is_positional_query_scope(scope: &str) -> bool {

@@ -127,8 +127,16 @@ fn diff_csv_reserves_columns_for_its_result_metadata() {
     let max_keys = MAX_CSV_COLUMNS - 3;
     params["destination"] = json!(path);
     params["allowOverwrite"] = json!(true);
-    params["keyColumns"] = json!(&keys[..max_keys]);
-    assert_eq!(cli.call("diff", params.clone())["status_counts"]["same"], 1);
+    let mut aliased_keys = keys[..max_keys].to_vec();
+    let alias = format!(" {} ", keys[0].to_ascii_uppercase());
+    aliased_keys.push(&alias);
+    params["keyColumns"] = json!(aliased_keys);
+    let diff = cli.call("diff", params.clone());
+    assert_eq!(diff["status_counts"]["same"], 1);
+    assert_eq!(
+        diff["entries"][0]["key"].as_object().unwrap().len(),
+        max_keys
+    );
     let exported = cli.call("import", json!({"path":path}));
     assert_eq!(
         exported["meta"]["columns"].as_array().unwrap().len(),

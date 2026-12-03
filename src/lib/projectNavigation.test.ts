@@ -125,9 +125,9 @@ app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>
 let fail=true;
 mockIPC((command,args)=>{
  if(command==='load_project') {
-  assert.equal(state.sessions.has('a'),false,'the reload must not remount with the fallback');
+  assert.equal(get(state.projectState).retrySavedView,true,'the explicit reload uses the saved view');
   state.retainUnmountedSession(fallback);
-  assert.equal(state.sessions.has('a'),false,'the retiring view cannot reinsert its fallback during reload');
+  assert.deepEqual(state.sessions.get('a'),fallback,'the retiring view keeps its fallback during reload');
   if(fail) throw Error('Project metadata offline');
   return detail(args.request.projectId);
  }
@@ -140,8 +140,50 @@ assert.deepEqual(state.sessions.get('a'),fallback);
 assert.match(get(state.projectState).detailError,/metadata offline/);
 fail=false;
 await state.handleRefreshRequest();
-assert.equal(state.sessions.has('a'),false);
+assert.equal(get(state.projectState).retrySavedView,true);
+assert.deepEqual(state.sessions.get('a'),fallback,'the cached view remains available until the replacement initializes');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
+app.$destroy();clearMocks();
+`,20_000));
+
+test('switching back before a superseded reload uses the retained view', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('b');
+await state.handleSelectProject('a');
+const fallback={...tabSession('a',{search:'session-only'},false),retryViewLoad:true};
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>fallback}});
+let reloadStarted,finishReload;
+const started=new Promise(resolve=>{reloadStarted=resolve;});
+const pending=new Promise(resolve=>{finishReload=resolve;});
+mockIPC((command,args)=>{
+ if(command==='load_project'){
+  const id=args.request.projectId;
+  if(id==='a'&&get(state.projectState).retrySavedView){
+   state.retainUnmountedSession(fallback);
+   reloadStarted();
+   return pending;
+  }
+  return {...detail(id),loadedBy:'tab selection'};
+ }
+ if(command==='list_projects')return [summary('a'),summary('b')];
+ if(command==='cancel_request_jobs')return 0;
+ throw Error('Unexpected command '+command);
+});
+const reloading=state.handleRefreshRequest();
+await started;
+app.$inject_state({activeView:null});
+try{
+ assert.deepEqual(state.sessions.get('a'),fallback);
+ await state.handleSelectProject('b');
+ await state.handleSelectProject('a');
+ assert.equal(get(state.projectState).retrySavedView,false);
+ assert.deepEqual(state.sessions.get('a'),fallback);
+}finally{
+ finishReload({...detail('a'),loadedBy:'superseded reload'});
+ await reloading;
+}
+assert.equal(get(state.projectState).projectDetail.loadedBy,'tab selection');
+assert.equal(get(state.projectState).retrySavedView,false);
+assert.deepEqual(state.sessions.get('a'),fallback);
 app.$destroy();clearMocks();
 `,20_000));
 
@@ -482,6 +524,39 @@ state.confirmDeleteProject();
 await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(deleted,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'b');
+app.$destroy();clearMocks();
+`,20_000));
+
+test('failed Recent deletion restores its tab without leaving a protected neighboring view', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('b');
+await state.handleSelectProject('a');
+let enteredDelete,rejectDelete;
+const started=new Promise(resolve=>{enteredDelete=resolve;});
+const pending=new Promise((_resolve,reject)=>{rejectDelete=reject;});
+mockIPC((command,args)=>{
+ if(command==='load_project')return detail(args.request.projectId);
+ if(command==='delete_project'){
+  assert.equal(args.request.projectId,'a');
+  enteredDelete();
+  return pending;
+ }
+ if(command==='cancel_request_jobs')return 0;
+ throw Error('Unexpected command '+command);
+});
+const deleting=state.deleteProject('a');
+await started;
+assert.equal(get(state.projectState).selectedProjectId,'b');
+let snapshots=0;
+app.$inject_state({activeView:{
+ unsavedDraftMessage:()=> 'Save or cancel your note.',
+ canAutoNavigate:()=>false, snapshotSession:()=>{snapshots++;return null;},
+}});
+rejectDelete('could not remove A');
+await deleting;
+assert.deepEqual(get(state.projectState).openProjectIds,['b','a']);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'b');
+assert.equal(snapshots,0,'the failed delete cannot retire the protected view');
 app.$destroy();clearMocks();
 `,20_000));
 

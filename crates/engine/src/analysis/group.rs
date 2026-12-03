@@ -32,12 +32,12 @@ pub struct ObservedBounds {
 
 impl ObservedBounds {
     fn include(&mut self, event: Observation) {
-        if (event.nanos, event.row_index) < (self.first.nanos, self.first.row_index) {
+        // Equal instants are ordered by their original source row.
+        let key = (event.nanos, event.row_index);
+        if key < (self.first.nanos, self.first.row_index) {
             self.first = event;
         }
-        if event.nanos > self.last.nanos
-            || (event.nanos == self.last.nanos && event.row_index < self.last.row_index)
-        {
+        if key > (self.last.nanos, self.last.row_index) {
             self.last = event;
         }
     }

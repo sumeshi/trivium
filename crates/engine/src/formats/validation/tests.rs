@@ -282,3 +282,47 @@ fn pem_ssh_and_bitlocker_candidates_require_their_internal_structure() {
         &valid.replace("000011", "720896")
     ));
 }
+
+#[test]
+fn builtin_email_periods_keep_sentence_boundaries_without_truncating_domains() {
+    let current: FormatDefinition = serde_json::from_str(include_str!(
+        "../../../../../definitions/formats/email.json"
+    ))
+    .unwrap();
+    let mut previous = current.clone();
+    previous.pattern = previous.pattern.replace(r#"|\.(?:\z|[\s"')\]}>;,!?])"#, "");
+    previous.examples = None;
+    let mut copied = previous.clone();
+    copied.id = "copied-email".into();
+    let text =
+        "通知 Alice+review@example.org. Later (bob@example.net.) Sent to jane@example.org.more";
+    for definition in [current, previous.clone(), copied] {
+        let matcher = CompiledFormat::new(&definition).unwrap();
+        let found = matcher.occurrences(text).collect::<Vec<_>>();
+        assert_eq!(
+            found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+            [
+                "Alice+review@example.org",
+                "bob@example.net",
+                "jane@example.org.more"
+            ],
+        );
+        for hit in found {
+            assert_eq!(&text[hit.start..hit.end], hit.value);
+        }
+        assert!(matcher.has_match("Delivery to alice@example.org.", Some("alice@example.org")));
+        for malformed in [
+            "alice@example.org.9",
+            "alice@example.org..",
+            "alice@example.org.-bad",
+        ] {
+            assert!(!matcher.has_match(malformed, None), "{malformed}");
+        }
+        assert!(!matcher.has_match(text, Some("jane@example.org")));
+    }
+
+    previous.pattern = format!("(?:{})", previous.pattern);
+    let custom = CompiledFormat::new(&previous).unwrap();
+    assert!(!custom.has_match("alice@example.org.", None));
+    assert!(custom.has_match("alice@example.org", Some("alice@example.org")));
+}

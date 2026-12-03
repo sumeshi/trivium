@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use super::{catalog::validate_format_id, FormatDefinition, FormatExample};
 use crate::error::AppError;
 
+mod email;
 mod ipv4;
 mod ipv6;
 mod mac;
@@ -73,6 +74,7 @@ impl CompiledFormat {
             .or(builtin_ipv4)
             .or(builtin_ipv6)
             .or(builtin_mac)
+            .or_else(|| email::builtin_pattern(definition))
             .unwrap_or(&definition.pattern);
         let quoted_pattern =
             paths::quoted_pattern(definition).map(|quoted| format!("(?:{quoted}|{pattern})"));

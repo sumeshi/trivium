@@ -30,8 +30,10 @@ pub async fn create_project(
 ) -> Result<ProjectSummary, ImportFailure> {
     let store = state.projects.clone();
     run_job_with_request(app.clone(), JobKind::Import, None, request_id, move |job| {
-        let source = super::source_access::data_path(&app, &payload.path)?;
-        match ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job) {
+        let imported = super::source_access::data_path(&app, &payload.path).and_then(|source| {
+            ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job)
+        });
+        match imported {
             Err(AppError::InvalidImportSource(message)) => {
                 Ok(Err(ImportFailure::Source { message }))
             }

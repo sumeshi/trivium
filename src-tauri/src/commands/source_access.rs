@@ -86,11 +86,10 @@ pub(crate) fn dispatch_file_drop(window: &Window, event: &DragDropEvent) {
     }
 }
 
-fn selected_input(path: &str, allowed: impl FnOnce(&Path) -> bool) -> Result<PathBuf, AppError> {
-    let path = super::bounded_file::authorized_path(Path::new(path), allowed)
-        .map_err(AppError::Message)?;
+fn selected_input(path: &str, allowed: impl FnOnce(&Path) -> bool) -> Result<PathBuf, String> {
+    let path = super::bounded_file::authorized_path(Path::new(path), allowed)?;
     if !path.is_file() {
-        return Err(AppError::Message("Choose a regular file.".into()));
+        return Err("Choose a regular file.".into());
     }
     Ok(path)
 }
@@ -99,10 +98,12 @@ pub(super) fn data_path(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, A
     selected_input(path, |file| {
         app.fs_scope().is_allowed(file) || app.state::<DroppedSources>().0.lock().contains(file)
     })
+    .map_err(AppError::InvalidImportSource)
 }
 
 pub(super) fn picker_path(app: &tauri::AppHandle, path: &str) -> Result<String, AppError> {
-    selected_input(path, |file| app.fs_scope().is_allowed(file))?
+    selected_input(path, |file| app.fs_scope().is_allowed(file))
+        .map_err(AppError::Message)?
         .into_os_string()
         .into_string()
         .map_err(|_| AppError::Message("The selected path cannot be represented as text.".into()))

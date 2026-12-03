@@ -130,11 +130,22 @@ fn diff_preserves_duplicate_counts() {
 }
 
 #[test]
-fn diff_writes_csv_in_status_order() {
+fn diff_writes_unique_requested_columns_in_status_order() {
     let (root, store, id_a, id_b, ids) = setup();
     let destination = root.join("diff.csv");
-    diff_projects(&store, payload(id_a, id_b, &ids, Some(destination.clone())))
-        .expect("diff failed");
+    let user_id = common::id(&ids, "user");
+    let proc_id = common::id(&ids, "proc");
+    let mut request = payload(id_a, id_b, &ids, Some(destination.clone()));
+    request.key_columns = vec![
+        format!(" {} ", proc_id.to_ascii_uppercase()),
+        user_id.clone(),
+        proc_id.clone(),
+        user_id.to_ascii_uppercase(),
+    ];
+    let result = diff_projects(&store, request).expect("diff failed");
+    let entry = find_entry(&result, &ids, "alice", "powershell");
+    assert_eq!(entry.key.len(), 2);
+    assert_eq!((entry.count_a, entry.count_b), (3, 1));
     assert!(destination.exists(), "diff CSV was not written");
 
     let mut reader = ReaderBuilder::new()
@@ -146,16 +157,14 @@ fn diff_writes_csv_in_status_order() {
         .expect("failed to read headers")
         .iter()
         .collect();
-    let user_id = common::id(&ids, "user");
-    let proc_id = common::id(&ids, "proc");
     assert_eq!(
         headers,
         vec![
             "status",
             "count_a",
             "count_b",
-            user_id.as_str(),
-            proc_id.as_str()
+            proc_id.as_str(),
+            user_id.as_str()
         ]
     );
 
@@ -176,8 +185,8 @@ fn diff_writes_csv_in_status_order() {
                 "changed".to_string(),
                 "3".to_string(),
                 "1".to_string(),
-                "alice".to_string(),
                 "powershell".to_string(),
+                "alice".to_string(),
             ]
         }),
         "changed row with preserved counts is missing: {rows:?}"

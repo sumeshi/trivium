@@ -49,6 +49,29 @@ assert.equal(get(memoEditor),null,'a clean editor can still be dismissed by the 
 dialog.$destroy();
 `));
 
+test('closing a note restores only the original row control in its current case', () => runSvelteTest(String.raw`
+const Dialog=await compileHeadless('MemoEditorDialog');
+const body={};
+globalThis.document={body,activeElement:body};
+const row={row_index:4,flag:'',memo:'',tags:[],bookmarked:false};
+const memoEditor=writable(null),currentProjectId=writable('case');
+globalThis.__workspace={memoEditor,backend:writable({}),currentProjectId};
+const dialog=await mountHeadless(Dialog);
+let focused=0;
+const trigger={isConnected:true,disabled:false,focus:()=>{focused++;}};
+const target={projectId:'case',rowIndex:row.row_index,row,trigger};
+for(const [index,owner,expected] of [['4','case',1],['5','case',1],['4','other-case',1]]){
+ trigger.closest=()=>({dataset:{rowIndex:index}});
+ currentProjectId.set(owner);
+ memoEditor.set(target);
+ await tick();
+ dialog.$capture_state().closeMemoEditor();
+ await tick();
+ assert.equal(focused,expected);
+}
+dialog.$destroy();
+`));
+
 test('pending note saves block automatic navigation while normal close can drain them', () => runSvelteTest(String.raw`
 console.error=()=>{};
 const Dialog=await compileHeadless('MemoEditorDialog');

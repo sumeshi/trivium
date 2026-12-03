@@ -14,6 +14,7 @@
   let memoSaving = false;
   let memoError: string | null = null;
   let textareaEl: HTMLTextAreaElement | null = null;
+  let tagInputEl: HTMLInputElement | null = null;
   let backdropEl: HTMLDivElement | null = null;
   let tagDraft = '';
   let tagList: string[] = [];
@@ -40,6 +41,7 @@
   }
 
   const closeMemoEditor = () => {
+    const editor = get(memoEditor);
     memoEditor.set(null);
     memoDraft = '';
     memoError = null;
@@ -49,6 +51,15 @@
     bookmarkDraft = false;
     memoComposition.reset();
     tagComposition.reset();
+    if (!editor?.trigger) return;
+    void tick().then(() => {
+      const { projectId, rowIndex, trigger } = editor;
+      if (!get(memoEditor) && get(currentProjectId) === projectId && trigger.isConnected && !trigger.disabled
+        && document.activeElement === document.body
+        && trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(rowIndex)) {
+        trigger.focus({ preventScroll: true });
+      }
+    });
   };
 
   const addTags = () => {
@@ -70,8 +81,16 @@
     tagDraft = '';
   };
 
-  const removeTag = (tag: string) => {
+  const removeTag = async (tag: string, event?: MouseEvent) => {
+    const trigger = event?.currentTarget;
+    const hadFocus = trigger && trigger === document.activeElement;
+    const editor = get(memoEditor);
     tagList = tagList.filter((existing) => existing !== tag);
+    if (!hadFocus) return;
+    await tick();
+    if (get(memoEditor) === editor && document.activeElement === document.body) {
+      tagInputEl?.focus({ preventScroll: true });
+    }
   };
 
   const saveMemo = async () => {
@@ -137,7 +156,10 @@
       (controls[next] ?? backdropEl)?.focus();
       return;
     }
-    if (event.key !== 'Escape') return;
+    if (event.key === 'Escape') dismissWithEscape(event);
+  };
+
+  export function dismissWithEscape(event: KeyboardEvent) {
     // Escape may cancel the IME candidate window without closing the editor.
     event.stopPropagation();
     if (memoComposition.blocksShortcut(event) || tagComposition.blocksShortcut(event)) return;
@@ -147,7 +169,7 @@
     if (!memoSaving) {
       closeMemoEditor();
     }
-  };
+  }
 
   const stopMemoEditorSubscription = memoEditor.subscribe(async (editor) => {
     if (!editor) return;
@@ -226,7 +248,7 @@
                 type="button"
                 class="tag-chip-remove"
                 aria-label={`Remove tag ${tag}`}
-                on:click={() => removeTag(tag)}
+                on:click={(event) => removeTag(tag, event)}
                 disabled={memoSaving}
               >
                 ×
@@ -236,6 +258,7 @@
         </div>
         <input
           class="tag-input"
+          bind:this={tagInputEl}
           bind:value={tagDraft}
           placeholder="Add tags (Enter to add)"
           aria-label="Add tags"

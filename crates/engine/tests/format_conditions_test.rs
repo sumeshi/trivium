@@ -138,6 +138,17 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
             "2",
         ),
         (
+            "email",
+            vec![
+                "alice@example.org.9",
+                "Notified alice@example.org. Repeated (alice@example.org.)",
+                "Sent to bob@example.net",
+            ],
+            "alice@example.org",
+            "2",
+            "1",
+        ),
+        (
             "url",
             vec![
                 "https://example.org:99999/open?next=/owners'/reports",

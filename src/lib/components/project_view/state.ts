@@ -102,6 +102,7 @@ export type MemoEditorTarget = {
   projectId: string;
   /** Original row id, independent of page-cache lifetime. */
   rowIndex: number;
+  trigger: HTMLButtonElement;
   /**
    * Row snapshot supplying the editor's initial values and patch baseline.
    * It is not part of the page cache and survives page eviction. The explicit

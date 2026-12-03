@@ -1,5 +1,5 @@
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -65,11 +65,12 @@ pub fn diff_projects_with_job(
     job: &JobContext,
 ) -> Result<DiffResult, AppError> {
     job.check_cancelled()?;
-    let requested: Vec<String> = payload
+    let mut seen = HashSet::new();
+    let requested: Vec<&str> = payload
         .key_columns
         .iter()
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty() && seen.insert(name.to_lowercase()))
         .collect();
     if requested.is_empty() {
         return Err(AppError::Message("Key columns must not be empty.".into()));
@@ -158,7 +159,7 @@ struct KeyAccum {
 fn load_keys(
     store: &ProjectsStore,
     id: &Uuid,
-    requested: &[String],
+    requested: &[&str],
     label: &str,
     job: &JobContext,
 ) -> Result<(ProjectMeta, ProjectBatchReader, Vec<String>), AppError> {
@@ -188,10 +189,7 @@ fn load_keys(
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut projection = names.clone();
-    projection.sort();
-    projection.dedup();
-    let reader = ProjectBatchReader::open(&path, &projection).map_err(AppError::from)?;
+    let reader = ProjectBatchReader::open(&path, &names).map_err(AppError::from)?;
     Ok((meta, reader, names))
 }
 

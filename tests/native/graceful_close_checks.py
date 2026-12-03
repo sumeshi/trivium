@@ -14,6 +14,7 @@ import sys
 import uuid
 
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
+from import_recovery_checks import _install_picker, _pick
 from native_file_picker import approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose
@@ -182,6 +183,40 @@ def _restart(app, target: NormalWindowClose, diagnostic: dict):
     # Driver cleanup follows the observed exit; it cannot substitute for it.
     app.end_session(captured_diagnostics=diagnostic)
     return app.start()
+
+
+def _disappeared_import_source(app, root: Path, report: dict) -> None:
+    web = app.web
+    source = root / f"close-missing-import-{uuid.uuid4().hex[:8]}.csv"
+    source.write_text("id,message\n1,synthetic input\n", encoding="utf-8")
+    projects_before = {item["meta"]["id"] for item in web.command("list_projects")}
+    _install_picker(web)
+    try:
+        _pick(web, source, csv=True)
+    finally:
+        web.script("window.__recoveryPicker.restore();delete window.__recoveryPicker;")
+    source.rename(source.with_suffix(".moved"))
+
+    start = web.checkpoint()
+    web.named("Import and open", ".workspace-drawer")
+    error = "Choose the import file in the file picker first."
+    wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent.trim();"),
+             lambda message: message == f"{source.name}: {error}",
+             "the selected source has disappeared and the import failure is shown")
+    rejected = [entry for entry in web.trace(after=start)
+                if entry["name"] == "create_project" and entry["request"].get("path") == str(source)]
+    assert len(rejected) == 1 and rejected[0].get("error") == error, rejected
+    report.setdefault("boundary_expected_errors", []).append(
+        {key: rejected[0][key] for key in ("name", "request", "error")})
+
+    diagnostic = web.diagnostics()
+    target = NormalWindowClose(app.application)
+    target.request()
+    web = _restart(app, target, diagnostic)
+    assert {item["meta"]["id"] for item in web.command("list_projects")} == projects_before
+    report["normal_close_disappeared_import_source"] = {
+        "native_picker_granted_source": True, "missing_file_rejected": True,
+        "process_exited_on_first_close": True, "no_project_written": True}
 
 
 def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[tuple[dict, Path]]:
@@ -397,6 +432,7 @@ def verify_graceful_close(app, data: dict, root: Path, evidence: Path, report: d
     outer_query, outer_total = app.web.query(), app.web.state()["total"]
     created = []
     try:
+        _disappeared_import_source(app, root, report)
         created.extend(_pending_tabs(app, data, root, report))
         created.append(_pending_picker(app, root, report))
         created.append(_cancelled_export(app, data, root, report))

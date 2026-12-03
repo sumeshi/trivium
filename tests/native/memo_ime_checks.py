@@ -37,6 +37,52 @@ def _saved(web) -> None:
     wait_for(lambda: web.script("return !document.querySelector('.memo-dialog');"), bool, "note save completes")
 
 
+def _verify_note_keyboard_owner(web, message_column: str) -> None:
+    web.drawer("Conditions")
+    web.named("Add condition", "#analysis-drawer")
+    web.choose('select[aria-label="Column"]', message_column)
+    web.choose('.condition-row select[aria-label="Operator"]', "eq")
+    web.write('.condition-value[aria-label="Value"]', "second")
+    condition = {"column": message_column, "op": "eq", "values": ["second"], "negated": False}
+    web.applied(condition=condition)
+    web.results(1)
+    web.close_drawer()
+
+    opener = web.node('.data-row[data-row-index="1"] .memo-button')
+    web.script("arguments[0].focus({preventScroll:true});", opener)
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("return document.activeElement===document.querySelector('.memo-dialog textarea');"),
+             bool, "keyboard opens Note and focuses the draft")
+    web.script("document.querySelector('.memo-dialog .tag-chip-remove').focus();")
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("""
+      return !document.querySelector('.memo-dialog .tag-chip-remove')
+        &&document.activeElement===document.querySelector('.memo-dialog [aria-label="Add tags"]');
+    """), bool, "removing the last tag focuses the Add tags field")
+
+    _key(web, "\ue004", 3)
+    assert web.script("return document.activeElement===document.querySelector('.memo-dialog .primary');")
+    back = web.node('.history-buttons [aria-label="Back"]')
+    assert not web.script("return arguments[0].disabled;", back)
+    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "note-history-key", "actions": [
+        {"type": "keyDown", "value": "\ue00a"}, {"type": "keyDown", "value": "\ue012"},
+        {"type": "keyUp", "value": "\ue012"}, {"type": "keyUp", "value": "\ue00a"},
+    ]}]})
+    _settle(web)
+    assert not web.script("return arguments[0].disabled;", back), "Note owns the background history shortcut"
+    assert web.query()["condition"] == condition
+
+    _key(web, "\ue00c")
+    wait_for(lambda: web.script("""
+      return !document.querySelector('.memo-dialog')&&document.activeElement===arguments[0];
+    """, opener), bool, "Escape closes Note and restores the original row button")
+    _key(web, "\ue004")
+    assert web.script("return document.activeElement===arguments[0].parentElement.querySelector('.row-tags-button');", opener)
+    web.named("Clear all filters")
+    web.applied(condition=None)
+    web.results(3)
+
+
 def _verify_note_focus(web, owner: str) -> dict:
     _editor(web)
     _draft(web, '.memo-dialog textarea', "Retain this note if saving fails")
@@ -97,6 +143,7 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
     original = source.read_bytes()
     case = web.command("create_project", {"path": str(source)})
     owner = case["meta"]["id"]
+    web.command("update_flag", {"projectId": owner, "row_index": 1, "tags": ["review"]})
     samples = [
         "Sender: <alice@example.org>",
         "<alice@example.org>",
@@ -108,6 +155,9 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
     try:
         open_project(web, case["meta"]["name"])
         web.results(3)
+        detail = web.command("load_project", {"projectId": owner}, request=True)
+        message_column = next(column["id"] for column in detail["columns_meta"] if column["label"] == "message")
+        _verify_note_keyboard_owner(web, message_column)
         focus = _verify_note_focus(web, owner)
         for note in samples:
             _editor(web)

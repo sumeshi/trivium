@@ -446,8 +446,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     }
   };
 
-  const editMemo = (row: CachedRow, projectId: string) => {
-    memoEditor.set({ projectId, rowIndex: row.row_index, row });
+  const editMemo = (row: CachedRow, projectId: string, trigger: HTMLButtonElement) => {
+    memoEditor.set({ projectId, rowIndex: row.row_index, row, trigger });
   };
 
   const openCell = (

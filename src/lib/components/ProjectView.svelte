@@ -826,21 +826,19 @@
         target.tagName === 'SELECT' ||
         target.isContentEditable
       );
-      if (!typing && event.altKey && event.key === 'ArrowLeft') {
+      if (!typing && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         event.preventDefault();
-        goBack();
-        return;
-      }
-      if (!typing && event.altKey && event.key === 'ArrowRight') {
-        event.preventDefault();
-        goForward();
+        if (!$memoEditor) {
+          if (event.key === 'ArrowLeft') goBack();
+          else goForward();
+        }
         return;
       }
       if (event.key === 'Escape') {
         if (exportSnapshot) {
           exportSnapshot = null;
         } else if ($memoEditor) {
-          memoEditor.set(null);
+          memoDialog?.dismissWithEscape(event);
         } else {
           closeCell();
         }

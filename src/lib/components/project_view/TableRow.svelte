@@ -179,10 +179,10 @@
       bind:this={memoButton}
       class:has-memo={Boolean(row?.memo.length)}
       aria-label={row?.memo.length ? `Edit note for row ${row.row_index + 1}: ${row.memo}` : row ? `Add note for row ${row.row_index + 1}` : 'Loading note'}
-      on:click={() =>
+      on:click={(event) =>
         row &&
         projectId &&
-        editMemo(row, projectId)}
+        editMemo(row, projectId, event.currentTarget)}
       title={
         row
           ? row.memo.length > 0

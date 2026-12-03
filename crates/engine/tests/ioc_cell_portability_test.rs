@@ -495,3 +495,67 @@ fn query_ioc_csv_rejects_unshareable_sources_before_overwriting() {
         assert_eq!(fs::read_to_string(output).unwrap(), "existing output\n");
     }
 }
+
+#[test]
+fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
+    let fixture = Fixture::new();
+    let unnamed = fixture.case("unnamed.csv", ",message\nalpha,clear\nclear,alpha\n");
+    let named = fixture.case("named.csv", "message,column 1\nalpha,clear\nclear,alpha\n");
+    let query = r#""column 1":alpha"#;
+    save_iocs(
+        &fixture.store,
+        SaveIocsPayload {
+            project_id: unnamed.id,
+            entries: vec![query_rule(query)],
+        },
+    )
+    .unwrap();
+    let matching_rows = |project_id, search: &str| {
+        query_project_rows(
+            &fixture.store,
+            QueryRowsPayload {
+                project_id,
+                spec: QuerySpec {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap()
+        .rows
+        .into_iter()
+        .map(|row| row.row_index)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(matching_rows(unnamed.id, query), [0]);
+    assert_eq!(matching_rows(unnamed.id, "c000001:alpha"), [0]);
+    let original = fixture.snapshot(unnamed.id);
+    let output = fixture.root.join("portable-query.csv");
+    fs::write(&output, "existing output\n").unwrap();
+    let error = fixture
+        .export(unnamed.id, &output, vec![query_rule(query)])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("column 1") && error.contains("unnamed source column"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&output).unwrap(), "existing output\n");
+
+    // A real heading remains portable, but the unnamed source's generated
+    // label cannot be mistaken for it when that CSV is later imported.
+    fixture
+        .export(named.id, &output, vec![query_rule(query)])
+        .unwrap();
+    let named_rule = fixture.import(named.id, &output).unwrap();
+    assert_eq!(named_rule[0].query, query);
+    assert_eq!(matching_rows(named.id, &named_rule[0].query), [1]);
+    let error = fixture.import(unnamed.id, &output).unwrap_err().to_string();
+    assert!(
+        error.contains("column 1") && error.contains("unnamed source column"),
+        "{error}"
+    );
+    assert_eq!(fixture.snapshot(unnamed.id), original);
+}
