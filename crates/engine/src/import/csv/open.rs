@@ -13,6 +13,8 @@ use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
 pub(crate) struct ColumnOptions {
     pub max_columns: usize,
     pub restore_annotations: bool,
+    /// Generated CSV can encode trailing nulls as absent fields.
+    pub allow_short_rows: bool,
 }
 
 pub(super) struct RecoveryInput {
@@ -61,6 +63,7 @@ impl CsvImporter {
             ColumnOptions {
                 max_columns: MAX_CSV_COLUMNS,
                 restore_annotations: false,
+                allow_short_rows: false,
             },
         )
     }
@@ -96,6 +99,7 @@ impl CsvImporter {
             columns: prepared.columns,
             flag_columns: Ok(prepared.flag_columns),
             recover: options.recover,
+            allow_short_rows: columns.allow_short_rows,
             recovery_input: options.recover.then(|| RecoveryInput {
                 path: path.to_owned(),
                 delimiter,

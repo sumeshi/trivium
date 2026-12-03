@@ -9,8 +9,8 @@ use crate::{
 use super::QuerySpec;
 
 impl QuerySpec {
-    /// Normalize search labels and validate any requested sort column before
-    /// the operation can use a cached result.
+    /// Validate the original query and any requested sort column before
+    /// rewriting search labels or consulting the result cache.
     pub fn resolve_search_labels(&mut self, columns: &[ColumnMeta]) -> Result<(), AppError> {
         self.validate_filter()?;
         if let Some(key) = self

@@ -3,11 +3,12 @@
   import { useWorkspace } from '../../workspaceContext';
   import { formats } from '../../patternCatalog';
   import { formatDefinitionKey } from '../../formats';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   export let node: EditorFormatCondition;
   export let columns: string[] = [];
   const { patchFormatCondition, columnLabels } = useWorkspace();
   let find = '';
-  $: options = columns.filter(column => ($columnLabels.get(column) ?? column).toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
+  $: options = filterColumnLabels(columns, $columnLabels, find);
   $: snapshot = formatDefinitionKey(node.format);
   $: selected = $formats.find(entry => formatDefinitionKey(entry.definition) === snapshot)?.definition.id ?? '__saved';
   const choose = (id: string) => {

@@ -132,9 +132,14 @@
     clearGroupFilter();
   }
 
-  function changeGranularity(name: string, event: Event) {
-    const value = (event.currentTarget as HTMLSelectElement).value as GroupGranularity;
+  async function changeGranularity(name: string, index: number, value: GroupGranularity, control: HTMLElement) {
+    const hadFocus = document.activeElement === control;
     granularities = { ...granularities, [name]: value };
+    if (!hadFocus) return;
+    await tick();
+    if (!control.isConnected && panel?.isConnected && groupColumns[index] === name) {
+      panel.querySelector<HTMLElement>(`#group-calendar-${index}`)?.focus({ preventScroll: true });
+    }
   }
 
   function changeSort(event: Event) {
@@ -249,10 +254,20 @@
             {/each}
           </select>
           {#if $projectDetail?.column_kinds[name] === "datetime" || selectedGranularities[index] !== "exact"}
-            <select class="group-granularity" aria-label={`Group ${$columnLabels.get(name) ?? name} by`} title="Datetime groups use UTC"
-              value={selectedGranularities[index]} on:change={(event) => changeGranularity(name, event)}>
+            <select class="group-granularity" id={`group-calendar-${index}`}
+              aria-label={`Group ${$columnLabels.get(name) ?? name} by`} title="Datetime groups use UTC"
+              value={selectedGranularities[index]}
+              on:change={(event) => changeGranularity(name, index, event.currentTarget.value as GroupGranularity, event.currentTarget)}>
               {#each GROUP_GRANULARITIES as [value, label]}<option {value}>{label}</option>{/each}
             </select>
+          {:else}
+            <button type="button" class="icon-button" id={`group-calendar-${index}`}
+              aria-label={`Group ${$columnLabels.get(name) ?? name} by day (UTC)`} title="Interpret this column as datetime and group by UTC day"
+              on:click={(event) => changeGranularity(name, index, "day", event.currentTarget)}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" aria-hidden="true">
+                <rect x="2" y="3.5" width="12" height="10.5" rx="1.5" /><path d="M5 2v3m6-3v3M2 7h12m-9 3h2m2 0h2" />
+              </svg>
+            </button>
           {/if}
           <button type="button" class="icon-button" on:click={() => moveColumn(index, -1)} disabled={index === 0}
             aria-label={`Move group ${$columnLabels.get(name) ?? name} up`} title="Move level up">↑</button>
@@ -304,7 +319,7 @@
           title={`${$columnLabels.get($groupSelection.columns[index]) ?? $groupSelection.columns[index]}: ${groupDisplayValue(part)}`}>
           <span class="path-column">{$columnLabels.get($groupSelection.columns[index]) ?? $groupSelection.columns[index]}</span>
           <span aria-hidden="true">›</span>
-          <span>{groupDisplayValue(part)}</span>
+          <span class="group-value-label">{groupDisplayValue(part)}</span>
         </button>
       {/each}
     </nav>
@@ -428,11 +443,11 @@
   .expand-group svg.expanded { transform: rotate(90deg); }
   .group-value { display: flex; align-items: baseline; gap: 5px; min-width: 0; min-height: 25px; padding: 3px 6px; background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--fg); font-size: 11px; text-align: left; }
   .group-value:hover { border-color: var(--accent-border); background: var(--accent-soft); }
-  .group-value-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-value-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .group-value-column { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; }
   .group-path { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; color: var(--muted); font-size: 10px; }
   .path-part { display: inline-flex; gap: 4px; align-items: baseline; min-width: 0; max-width: 100%; padding: 2px 4px; border: 1px solid var(--border); border-radius: 3px; color: var(--fg); background: var(--surface); font: inherit; }
-  .path-part > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .path-part > span:not(.group-value-label) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .path-part[aria-current="step"] { border-color: var(--accent-border); }
   .path-column { color: var(--muted); }
   .group-count { padding-right: 5px; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }

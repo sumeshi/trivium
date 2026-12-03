@@ -10,6 +10,12 @@ pub(crate) fn parse_search_query(input: &str) -> Result<Vec<SearchToken>, String
     if input.len() > MAX_QUERY_BYTES {
         return Err("Invalid search query: text exceeds the 64 KiB limit.".into());
     }
+    parse_search_query_syntax(input)
+}
+
+/// Parse a query whose original input size was already checked. Resolving a
+/// short column label to its internal ID can increase the text length.
+pub(crate) fn parse_search_query_syntax(input: &str) -> Result<Vec<SearchToken>, String> {
     let input = input.trim();
     if input.is_empty() {
         return Ok(Vec::new());
@@ -108,7 +114,7 @@ mod tests {
             "ordinary\0value",
         ] {
             validate_search_query(query).unwrap();
-            assert!(crate::condition::parse_search_node(query)
+            assert!(crate::condition::parse_resolved_search_node(query)
                 .unwrap()
                 .is_some());
         }

@@ -56,22 +56,28 @@ fn saved_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
     let mut previous = current.clone();
     previous.pattern = previous
         .pattern
+        .replace(r"|'[\p{L}\p{N}/]", r"|'[\p{L}\p{N}]");
+    previous.examples = None;
+    let mut earlier = previous.clone();
+    earlier.pattern = earlier
+        .pattern
         .replace(r"|'[\p{L}\p{N}]", "")
         .replace(r#"[^\s<>"()]*"#, r#"[^\s<>"'()]*"#)
         .replace(r#"[^\s<>"\[\]]*"#, r#"[^\s<>"'\[\]]*"#);
-    previous.examples = None;
-    let mut older = previous.clone();
+    let mut older = earlier.clone();
     older.pattern = older
         .pattern
         .replacen(r#"[^\s<>"'()\[\]{}?#]"#, r#"[^\s<>"'()\[\]{},;?#]"#, 1);
 
-    let text = "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv https://例え.テスト/(O'Reilly,https://inside.example/a)";
+    let text = "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv https://例え.テスト/(O'Reilly,https://inside.example/a) https://example.org/owners'/reports 'https://example.org/owners' /reports";
     let expected = [
         "https://example.org/records;view=full",
         "hxxps[:]//other[.]example/red,blue.csv",
         "https://例え.テスト/(O'Reilly,https://inside.example/a)",
+        "https://example.org/owners'/reports",
+        "https://example.org/owners",
     ];
-    for format in [current, previous, older] {
+    for format in [current, previous, earlier, older] {
         let matcher = CompiledFormat::new(&format).unwrap();
         let found: Vec<_> = matcher.occurrences(text).collect();
         assert_eq!(
@@ -82,6 +88,35 @@ fn saved_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
             assert_eq!(&text[value.start..value.end], value.value);
         }
     }
+}
+
+#[test]
+fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes() {
+    let current: FormatDefinition =
+        serde_json::from_str(include_str!("../../../../definitions/formats/ipv6.json")).unwrap();
+    let mut previous = current.clone();
+    previous.pattern =
+        previous
+            .pattern
+            .replacen(r"[^\p{L}\p{N}_.%/\[\]]", r"[^\p{L}\p{N}_:.%/\[\]]", 1);
+    previous.examples = None;
+    for definition in [current, previous] {
+        let matcher = CompiledFormat::new(&definition).unwrap();
+        let text = "destination:[2001:db8::1]:443, src:[::1] plain=::1 invalid=12345::1";
+        assert_eq!(
+            matcher
+                .occurrences(text)
+                .map(|found| found.value)
+                .collect::<Vec<_>>(),
+            ["[2001:db8::1]:443", "[::1]", "::1"],
+        );
+        assert!(!matcher.has_match("dst:2001:db8::1 invalid=12345::1", None));
+    }
+    let mut custom = definition(r":(?P<value>2001:db8::1)", Some("value"));
+    custom.id = "ipv6".into();
+    custom.validation = Some(FormatValidation::Ipv6Like);
+    let matcher = CompiledFormat::new(&custom).unwrap();
+    assert!(matcher.has_match("dst:2001:db8::1", Some("2001:db8::1")));
 }
 
 #[test]

@@ -49,7 +49,17 @@ pub fn resolve_project_target(
         .ok_or_else(|| AppError::Message("Project not found.".into()))?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
-    let path = store.project_dir(&project_id).join("data.parquet");
+    resolve_project_target_with_resolved_labels(store, &meta, &spec, job)
+}
+
+/// Resolve a search whose original input was checked before replacing its labels.
+pub(super) fn resolve_project_target_with_resolved_labels(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    spec: &QuerySpec,
+    job: &JobContext,
+) -> Result<ResolvedProjectTarget, AppError> {
+    let path = store.project_dir(&meta.id).join("data.parquet");
     if !path.exists() {
         return Err(AppError::Message("Project data file missing.".into()));
     }
@@ -59,7 +69,7 @@ pub fn resolve_project_target(
         .filter(|name| !is_internal_column(name))
         .cloned()
         .collect();
-    resolve_project_target_with_metadata(store, &meta, &spec, columns, total_rows, job)
+    resolve_project_target_with_metadata(store, meta, spec, columns, total_rows, job)
 }
 
 /// Reuse the caller's validated columns, row count and resolved search labels

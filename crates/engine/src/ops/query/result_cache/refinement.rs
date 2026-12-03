@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::condition::{parse_search_node, GroupKind, Node};
+use crate::condition::{parse_resolved_search_node, GroupKind, Node};
 
 use super::{QueryCacheKey, QuerySpec, ResultCache};
 
@@ -22,7 +22,7 @@ struct Clauses {
 
 impl Clauses {
     fn parse(spec: &QuerySpec) -> Option<Self> {
-        let search = parse_search_node(spec.search.as_deref().unwrap_or_default()).ok()?;
+        let search = parse_resolved_search_node(spec.search.as_deref().unwrap_or_default()).ok()?;
         Some(Self {
             search: conjunction(search),
             condition: conjunction(spec.condition.clone()),

@@ -24,6 +24,7 @@ interface ViewOptions {
 /** View persistence and lightweight tab snapshots share a single projection. */
 export function createWorkspaceView(workspace: WorkspaceController, options: ViewOptions) {
   let writable = true;
+  let retryViewLoad = false;
   let disposed = false;
   let watching = false;
   let suspended = false;
@@ -89,6 +90,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       projectId, view: buildViewState(), selectedRowIds: [...get(workspace.selectedRowIds)],
       selectionSignature: options.signature(), history: workspace.snapshotHistory(),
       scrollLeft: viewport.scrollLeft, writable,
+      ...(retryViewLoad ? { retryViewLoad: true } : {}),
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
@@ -135,6 +137,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   ): Promise<SavedView | null | undefined> => {
     cancelScheduled();
     writable = session?.writable ?? true;
+    retryViewLoad = session?.retryViewLoad ?? false;
     const projectId = detail.project.meta.id;
     let state: ViewState | null = session?.view ?? null;
     let status: "ok" | "missing" | "unreadable" | "newer" = session ? "ok" : "missing";
@@ -152,6 +155,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     let saved: SavedView | null = null;
     if (loadFailed || status === "unreadable" || status === "newer") {
       writable = false;
+      retryViewLoad = loadFailed;
       notify(status === "newer"
         ? "Saved view settings were written by a newer version. The file is kept; changes in this session will not overwrite it."
         : "Saved view settings could not be read. The file is kept; changes in this session will not overwrite it.");

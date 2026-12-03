@@ -7,6 +7,7 @@
   import { applyPresetAndSaveColumns, changedPresetLayout } from '../../presetView';
   import { presetFileName } from '../../presetFileName';
   import { acceptSave, acceptSavePreparation } from '../../saveDrain';
+  import { showToast } from '../../utils/toast';
   import { useWorkspace } from "../../workspaceContext";
   const workspace = useWorkspace();
   const {
@@ -23,8 +24,13 @@
   let notice = '';
   let warning = '';
   let busy = false;
+  let choosingDestination = false;
   let destroyed = false;
   onDestroy(() => { destroyed = true; });
+
+  export function isChoosingSaveDestination(): boolean {
+    return choosingDestination;
+  }
 
   const clearMessages = () => {
     error = '';
@@ -52,12 +58,14 @@
     const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;
     clearMessages();
     busy = true;
+    choosingDestination = true;
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('preset', presetFileName(sourceName), projectId);
         if (!destination || !isCurrent()) {
           return;
         }
+        choosingDestination = false;
         const fileName = destination.split(/[\\/]/).pop() ?? '';
         // The native Save dialog confirms replacing an existing destination.
         await service.savePreset({
@@ -68,11 +76,15 @@
           allowOverwrite: true,
         });
         if (isCurrent()) notice = 'Preset saved.';
+        else showToast(`Preset saved for ${sourceName}.`);
       });
     } catch (err) {
       console.error(err);
-      if (isCurrent()) error = errorMessage(err, 'Failed to save preset.');
+      const message = errorMessage(err, 'Failed to save preset.');
+      if (isCurrent()) error = message;
+      else if (!isChoosingSaveDestination()) showToast(message, 'error');
     } finally {
+      choosingDestination = false;
       busy = false;
     }
   };

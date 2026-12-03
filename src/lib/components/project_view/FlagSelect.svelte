@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import { isTabKey } from '../../keyboard';
   import { FLAG_OPTIONS } from './state';
   import type { FlagSymbol } from '../../types';
 
@@ -11,46 +12,45 @@
   let expanded = false;
   let rootEl: HTMLDivElement | null = null;
   let triggerEl: HTMLButtonElement | null = null;
+  let menuEl: HTMLUListElement | null = null;
   let menuPosition: { top: number; left: number; width: number } | null = null;
 
-  const toggleExpanded = async (event?: Event) => {
-    event?.stopPropagation();
-    if (disabled) {
-      return;
-    }
-    expanded = !expanded;
-    if (expanded) {
-      await updateMenuPosition();
-      attachGlobalPositionListeners();
-    } else {
-      detachGlobalPositionListeners();
-    }
+  const options = () => [...(menuEl?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])];
+  const openMenu = async (fromEnd = false) => {
+    if (disabled || expanded) return;
+    expanded = true;
+    updateMenuPosition();
+    attachGlobalPositionListeners();
+    await tick();
+    if (!expanded || !menuEl?.isConnected) return;
+    const available = options();
+    (available.find(option => option.getAttribute('aria-selected') === 'true')
+      ?? (fromEnd ? available.at(-1) : available[0]))?.focus({ preventScroll: true });
+  };
+
+  const closeMenu = (restoreFocus = false) => {
+    if (!expanded) return;
+    expanded = false;
+    detachGlobalPositionListeners();
+    if (restoreFocus) triggerEl?.focus({ preventScroll: true });
+  };
+
+  const toggleExpanded = () => {
+    if (expanded) closeMenu(true);
+    else void openMenu();
   };
 
   const selectValue = (next: FlagSymbol) => {
-    if (next !== value) {
-      dispatch('change', next);
-    }
-    expanded = false;
-    detachGlobalPositionListeners();
+    closeMenu(true);
+    if (next !== value) dispatch('change', next);
   };
 
-  const handleDocumentClick = (event: MouseEvent) => {
-    if (!expanded || !rootEl) {
-      return;
-    }
-    const target = event.target as Node;
-    if (!rootEl.contains(target)) {
-      expanded = false;
-      detachGlobalPositionListeners();
-    }
+  const closeOutside = (event: Event) => {
+    if (event.target instanceof Node && !rootEl?.contains(event.target)) closeMenu();
   };
 
-  const updateMenuPosition = async () => {
-    await tick();
-    if (!triggerEl) {
-      return;
-    }
+  const updateMenuPosition = () => {
+    if (!triggerEl) return;
     const rect = triggerEl.getBoundingClientRect();
     menuPosition = {
       top: rect.bottom + 6,
@@ -76,37 +76,43 @@
     window.removeEventListener('resize', handleWindowScroll);
   };
 
-  const handleKeydown = (event: KeyboardEvent) => {
-    if (disabled) {
-      return;
-    }
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const direction = event.key === 'ArrowDown' ? 1 : -1;
-      const currentIndex = FLAG_OPTIONS.findIndex((option) => option.value === value);
-      const nextIndex =
-        (currentIndex + direction + FLAG_OPTIONS.length) % FLAG_OPTIONS.length;
-      selectValue(FLAG_OPTIONS[nextIndex].value);
-      return;
-    }
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      toggleExpanded();
-      return;
-    }
-    if (event.key === 'Escape' && expanded) {
-      event.preventDefault();
-      expanded = false;
-      detachGlobalPositionListeners();
-    }
+  const dismissOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !expanded) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    closeMenu(true);
+    return true;
+  };
+
+  const handleTriggerKey = (event: KeyboardEvent) => {
+    if (dismissOnEscape(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    void openMenu(event.key === 'ArrowUp');
+  };
+
+  const handleListKey = (event: KeyboardEvent) => {
+    if (dismissOnEscape(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (isTabKey(event)) { closeMenu(true); return; }
+    const available = options();
+    if (!available.length) return;
+    const current = available.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === 'ArrowDown' ? (current + 1) % available.length
+      : event.key === 'ArrowUp' ? (current > 0 ? current - 1 : available.length - 1)
+      : event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    available[next]?.focus();
   };
 
   onMount(() => {
-    document.addEventListener('click', handleDocumentClick);
+    document.addEventListener('click', closeOutside);
+    document.addEventListener('focusin', closeOutside);
   });
 
   onDestroy(() => {
-    document.removeEventListener('click', handleDocumentClick);
+    document.removeEventListener('click', closeOutside);
+    document.removeEventListener('focusin', closeOutside);
     detachGlobalPositionListeners();
   });
 
@@ -126,7 +132,7 @@
     aria-label={activeOption ? 'Select flag severity' : `Invalid flag: ${value || '(empty)'}. Choose a severity.`}
     title={activeOption ? undefined : `Invalid flag: ${value || '(empty)'}. Choose a severity.`}
     on:click|stopPropagation={toggleExpanded}
-    on:keydown={handleKeydown}
+    on:keydown={handleTriggerKey}
     disabled={disabled}
     bind:this={triggerEl}
   >
@@ -141,6 +147,8 @@
       class="flag-select-menu"
       role="listbox"
       aria-label="Flag options"
+      bind:this={menuEl}
+      on:keydown={handleListKey}
       style={`top:${menuPosition.top}px; left:${menuPosition.left}px; width:${menuPosition.width}px;`}
     >
       {#each FLAG_OPTIONS as option}
@@ -149,6 +157,7 @@
             type="button"
             role="option"
             aria-selected={option.value === value}
+            tabindex="-1"
             class={`flag-option flag-${option.value} ${option.value === value ? 'selected' : ''}`}
             on:click|stopPropagation={() => selectValue(option.value)}
             disabled={disabled}

@@ -88,6 +88,20 @@ test("missing and empty group labels differ from identically named source values
     ...groups.slice(2).map(({ label }) => JSON.stringify(label))]);
 });
 
+test("significant whitespace is visible without changing exact group predicates", () => {
+  const values = ["alice", "alice ", " alice", "a b", "a  b", "a   b", "a\tb", "a\nb", '"alice "'];
+  const groups = values.map(value => node(value));
+  const conditions = createConditionState();
+  assert.deepEqual(groups.map(groupDisplayValue), ["alice", '"alice "', '" alice"', "a b", '"a  b"',
+    '"a   b"', '"a\\tb"', '"a\\nb"', JSON.stringify(values[8])]);
+  for (const [index, group] of groups.entries()) {
+    conditions.filterByGroupPath(["user"], [group]);
+    assert.deepEqual(get(conditions.conditionPayload), {
+      column: "user", op: "eq", values: [values[index]], negated: false,
+    });
+  }
+});
+
 test("group pages include expanded ancestors only and clamp after collapse", () => {
   const children = Array.from({ length: 205 }, (_, index) => node(`child-${index}`));
   const root = node("parent", children);
@@ -590,4 +604,41 @@ try{
  assert.deepEqual(get(conditions.conditionPayload),original,'Changed group levels retire the former path');
  assert.deepEqual(state().groupColumns,['time']);
 }finally{panel.$destroy();}
+`));
+
+test("changing a mixed level's calendar grouping retains its order, scope and keyboard focus", () => runSvelteTest(String.raw`
+const requests = [];
+const focus = [];
+const columns = ['event', 'timestamp'];
+globalThis.__annotations = writable({});
+globalThis.__workspace = {
+  backend: writable({groupTree: async request => {
+    requests.push(request);
+    return {columns: request.groupColumns, nodes: [], total: 0};
+  }}),
+  projectDetail: writable({project: {meta: {id: 'case'}}, columns, column_kinds: {event: 'string', timestamp: 'string'}}),
+  columnFormats: writable({}), columnLabels: writable(new Map()), groupSelection: writable(null),
+  appliedFilters: writable({search: 'keep', searchColumns: ['event'], flag: 'all', bookmarkedOnly: false, condition: null}),
+  createReadScope: () => ({run: (_key, _api, request) => request('read'), cancel(){}, cancelAll(){}, dispose(){}}),
+};
+const panel = await mountHeadless(await compileHeadless('GroupingPanel'), {groupColumns: columns});
+panel.$inject_state({panel: {isConnected: true, querySelector(selector) {
+  return {focus: options => focus.push([selector, options])};
+}}});
+try {
+  await tick();
+  assert.deepEqual(requests.at(-1).groupGranularities, ['exact', 'exact']);
+  for (const value of ['day', 'hour', 'exact']) {
+    const control = {isConnected: true};
+    document.activeElement = control;
+    const next = panel.$capture_state().changeGranularity('timestamp', 1, value, control);
+    control.isConnected = value === 'hour';
+    await next;
+    assert.deepEqual(requests.at(-1).groupColumns, columns);
+    assert.deepEqual(requests.at(-1).groupGranularities, ['exact', value]);
+    assert.equal(requests.at(-1).search, 'keep');
+    assert.deepEqual(requests.at(-1).searchColumns, ['event']);
+  }
+  assert.deepEqual(focus, Array.from({length: 2}, () => ['#group-calendar-1', {preventScroll: true}]));
+} finally { panel.$destroy(); }
 `));

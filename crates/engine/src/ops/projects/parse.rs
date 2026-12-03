@@ -47,7 +47,7 @@ pub(super) fn import_batches(
         jsonl::RecordFormat::JsonLines
     };
     let json_columns = match config.columns {
-        super::ImportColumns::Discover(_) => None,
+        super::ImportColumns::Discover { .. } => None,
         super::ImportColumns::Json(columns) => Some(columns),
     };
     let importer = jsonl::JsonImporter::open_with_columns(
@@ -87,7 +87,11 @@ fn import_csv(
     config: ParseOptions<'_>,
     job: &JobContext,
 ) -> Result<ImportedSource, AppError> {
-    let super::ImportColumns::Discover(max_columns) = config.columns else {
+    let super::ImportColumns::Discover {
+        max_columns,
+        allow_short_rows,
+    } = config.columns
+    else {
         return Err(AppError::Message(
             "An explicit JSON schema requires JSON input.".into(),
         ));
@@ -102,6 +106,7 @@ fn import_csv(
         csv::ColumnOptions {
             max_columns,
             restore_annotations: config.restore_annotations,
+            allow_short_rows,
         },
     )?;
     let columns = importer.columns().to_vec();

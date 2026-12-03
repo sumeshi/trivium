@@ -174,6 +174,7 @@ pub fn open_nearby_csv(
             derived_csv::CsvOptions {
                 byte_limit: Some(CSV_LIMIT),
                 max_columns: source.columns.len() + 1,
+                allow_short_rows: true,
                 ..Default::default()
             },
             |csv| write_csv_rows(csv, &source, &trace, &path, &rows, job),
@@ -299,7 +300,7 @@ fn write_csv_rows(
     job: &JobContext,
 ) -> Result<(), AppError> {
     let headers =
-        std::iter::once(trace).chain(source.columns.iter().map(|column| column.label.as_str()));
+        std::iter::once(trace).chain(source.columns.iter().map(|column| column.source.as_str()));
     csv.write_record(headers)
         .context("failed to write nearby CSV headers")?;
     let columns = source
@@ -387,14 +388,22 @@ fn write_csv_record(
 ) -> Result<(), AppError> {
     record.clear();
     record.push_field(&(original + 1).to_string());
+    let mut present_fields = record.len();
     for column in columns {
         let value = frame
             .column(column)
             .context("failed to read nearby output column")?
             .get(index)
             .context("failed to read nearby output value")?;
-        record.push_field(anyvalue_text(&value).as_deref().unwrap_or_default());
+        let text = anyvalue_text(&value);
+        record.push_field(text.as_deref().unwrap_or_default());
+        if text.is_some() {
+            present_fields = record.len();
+        }
     }
+    // A recovered CSV row represents missing cells by ending early. An
+    // explicit empty value still occupies a field and extends the record.
+    record.truncate(present_fields);
     csv.write_record(&*record)
         .context("failed to write nearby CSV row")?;
     Ok(())

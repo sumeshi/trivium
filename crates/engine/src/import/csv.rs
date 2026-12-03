@@ -112,6 +112,7 @@ pub struct CsvImporter {
     columns: Vec<ColumnMeta>,
     flag_columns: Result<FlagColumns, String>,
     recover: bool,
+    allow_short_rows: bool,
     recovery_input: Option<open::RecoveryInput>,
     header_line: Option<usize>,
     report: ImportReport,
@@ -149,6 +150,7 @@ impl CsvImporter {
             columns: column_meta,
             flag_columns,
             recover,
+            allow_short_rows,
             report,
             diagnostics,
             limits,
@@ -261,7 +263,7 @@ impl CsvImporter {
                     None
                 };
                 if record.len() > column_meta.len()
-                    || (!*recover && record.len() != column_meta.len())
+                    || (!*recover && !*allow_short_rows && record.len() != column_meta.len())
                 {
                     return Err(AppError::Message(
                         "Failed to parse the CSV data: unequal record length.".into(),
@@ -323,7 +325,7 @@ impl CsvImporter {
 
                 report.source_records += 1;
                 report.imported_records += 1;
-                if record.len() < column_meta.len() {
+                if *recover && record.len() < column_meta.len() {
                     report.repaired_records += 1;
                     diagnostics::issue(report, diagnostics.as_ref(), Some(source_line), ImportIssueAction::Repaired,
                         format!("Record has {} fields; {} missing trailing fields were retained as null.", record.len(), column_meta.len() - record.len()));

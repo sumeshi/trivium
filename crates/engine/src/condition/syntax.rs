@@ -1,5 +1,6 @@
 use crate::search::{
-    checked_tokens, parse_search_query, to_rpn, SearchToken, TAG_ANY_COLUMN, TAG_EXACT_COLUMN,
+    checked_tokens, parse_search_query, parse_search_query_syntax, to_rpn, SearchToken,
+    TAG_ANY_COLUMN, TAG_EXACT_COLUMN,
 };
 
 use super::model::{Condition, Group, GroupKind, Node, Op};
@@ -30,9 +31,10 @@ fn source_condition(tokens: &[SearchToken]) -> Result<Option<Node>, String> {
     Ok(rpn_to_node(&to_rpn(tokens)))
 }
 
-/// Build the search tree used for query evaluation and cache refinement, including tags.
-pub(crate) fn parse_search_node(input: &str) -> Result<Option<Node>, String> {
-    Ok(rpn_to_node(&to_rpn(&parse_search_query(input)?)))
+/// Build the search tree for evaluation and cache refinement after the original
+/// input passed its size check and any column labels were resolved.
+pub(crate) fn parse_resolved_search_node(input: &str) -> Result<Option<Node>, String> {
+    Ok(rpn_to_node(&to_rpn(&parse_search_query_syntax(input)?)))
 }
 
 pub fn and_nodes(left: Node, right: Node) -> Node {

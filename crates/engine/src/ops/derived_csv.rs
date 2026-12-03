@@ -35,6 +35,7 @@ pub(super) struct CsvOptions {
     pub byte_limit: Option<CsvLimit>,
     pub max_columns: usize,
     pub quote_style: csv::QuoteStyle,
+    pub allow_short_rows: bool,
 }
 
 impl Default for CsvOptions {
@@ -43,6 +44,7 @@ impl Default for CsvOptions {
             byte_limit: None,
             max_columns: MAX_CSV_COLUMNS,
             quote_style: csv::QuoteStyle::Necessary,
+            allow_short_rows: false,
         }
     }
 }
@@ -88,11 +90,15 @@ pub(super) fn open_csv(
         description,
         job,
         options.byte_limit,
-        ImportColumns::Discover(options.max_columns),
+        ImportColumns::Discover {
+            max_columns: options.max_columns,
+            allow_short_rows: options.allow_short_rows,
+        },
         Some(","),
         |output| {
             let mut csv = csv::WriterBuilder::new()
                 .quote_style(options.quote_style)
+                .flexible(options.allow_short_rows)
                 .from_writer(output);
             write(&mut csv)?;
             csv.flush().context("failed to flush result CSV")?;

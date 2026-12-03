@@ -2,6 +2,7 @@
   import { createEventDispatcher, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { useWorkspace } from '../../workspaceContext';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patternCatalog';
   import type { FormatDefinition } from '../../formats';
   import type { ExtractIntent, ExtractPending } from '../../extractTypes';
@@ -22,7 +23,7 @@
   let columnMenuHeight = 320;
   $: columns = $projectDetail?.columns ?? [];
   $: selected = selectedColumns === null ? columns : columns.filter(column => selectedColumns?.includes(column));
-  $: matchingColumns = columns.filter(column => ($columnLabels.get(column) ?? column).toLocaleLowerCase().includes(columnSearch.trim().toLocaleLowerCase()));
+  $: matchingColumns = filterColumnLabels(columns, $columnLabels, columnSearch);
   $: patterns = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(patternSearch.trim().toLocaleLowerCase()));
   $: if (open && $backend) void ensureFormatsLoaded($backend).catch(() => {});
   $: cannotRun = !selected.length || Boolean(pending) || (scope === 'filtered' && !$queryCountKnown);

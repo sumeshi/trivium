@@ -123,6 +123,35 @@ test("session restores bypass disk while preserving read-only view protection", 
   workspace.dispose();
 });
 
+test("a transient view read can be retried without making the fallback writable", async () => {
+  let loads = 0;
+  const id = "retry-view-read";
+  const loadViewState = async (): Promise<LoadViewStateResult> => {
+    if (++loads === 1) throw new Error("Temporary read error");
+    return { status: "ok", state: saved() };
+  };
+  const original = setup({ loadViewState }, id);
+  assert.equal(await original.view.loadSavedView(detail(id), null, () => true), null);
+  const fallback = original.view.snapshotSession()!;
+  assert.equal(fallback.writable, false);
+  assert.equal(fallback.retryViewLoad, true);
+  original.workspace.dispose();
+
+  const reopened = setup({ loadViewState }, id);
+  await reopened.view.loadSavedView(detail(id), fallback, () => true);
+  assert.equal(loads, 1, "switching tabs retains the existing fallback");
+  assert.equal(reopened.view.snapshotSession()?.retryViewLoad, true);
+  await reopened.view.flushPersist(id);
+  assert.deepEqual(reopened.writes, []);
+
+  const restored = await reopened.view.loadSavedView(detail(id), null, () => true);
+  assert.equal(restored?.search, "restored");
+  assert.equal(loads, 2);
+  assert.equal(reopened.view.snapshotSession()?.retryViewLoad, undefined);
+  assert.equal(reopened.view.snapshotSession()?.writable, true);
+  reopened.workspace.dispose();
+});
+
 test("unreadable, invalid or newer saved views are never replaced by default settings", async () => {
   for (const result of [
     { status: "unreadable", state: null },
@@ -136,6 +165,7 @@ test("unreadable, invalid or newer saved views are never replaced by default set
     await view.flushPersist("view-test");
     assert.deepEqual(writes, []);
     assert.equal(view.snapshotSession()?.writable, false);
+    assert.equal(view.snapshotSession()?.retryViewLoad, undefined);
     assert.match(notices.join(" "), /kept/);
     workspace.dispose();
   }

@@ -93,6 +93,61 @@ fn column(loaded: &Value, source: &str) -> String {
 }
 
 #[test]
+fn diff_csv_reserves_columns_for_its_result_metadata() {
+    use trivium_engine::import::csv::MAX_CSV_COLUMNS;
+
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("wide.csv");
+    let path = root.path().join("diff.csv");
+    let mut source_writer = csv::Writer::from_path(&source).unwrap();
+    source_writer
+        .write_record((0..MAX_CSV_COLUMNS).map(|index| format!("key_{index}")))
+        .unwrap();
+    source_writer
+        .write_record(std::iter::repeat_n("value", MAX_CSV_COLUMNS))
+        .unwrap();
+    source_writer.flush().unwrap();
+    drop(source_writer);
+
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let imported = cli.call("import", json!({"path":source}));
+    let id = &imported["meta"]["id"];
+    let loaded = cli.call("load", json!({"projectId":id}));
+    let keys: Vec<_> = loaded["columns_meta"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| column["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys.len(), MAX_CSV_COLUMNS);
+
+    let mut params = json!({"projectIdA":id,"projectIdB":id,"keyColumns":keys});
+    assert_eq!(cli.call("diff", params.clone())["status_counts"]["same"], 1);
+
+    let max_keys = MAX_CSV_COLUMNS - 3;
+    params["destination"] = json!(path);
+    params["allowOverwrite"] = json!(true);
+    params["keyColumns"] = json!(&keys[..max_keys]);
+    assert_eq!(cli.call("diff", params.clone())["status_counts"]["same"], 1);
+    let exported = cli.call("import", json!({"path":path}));
+    assert_eq!(
+        exported["meta"]["columns"].as_array().unwrap().len(),
+        MAX_CSV_COLUMNS
+    );
+    let published = fs::read(&path).unwrap();
+
+    params["keyColumns"] = json!(&keys[..max_keys + 1]);
+    let rejected = cli.raw(format!("{}\n", json!({"method":"diff","params":params})).as_bytes());
+    assert_eq!(rejected["error"]["code"], "operation_failed");
+    assert!(rejected["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("at most {max_keys} key columns")));
+    assert_eq!(fs::read(&path).unwrap(), published);
+    cli.finish();
+}
+
+#[test]
 fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     let root = std::env::temp_dir().join(format!("trivium-cli-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
@@ -106,7 +161,10 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
         .as_array()
         .unwrap()
         .contains(&json!("bulk_apply")));
-    assert!(!hello["methods"].as_array().unwrap().contains(&json!("report")));
+    assert!(!hello["methods"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("report")));
     assert_eq!(cli.call("list", json!({})), json!([]));
     let imported = cli.call("import", json!({"path":source}));
     let id = imported["meta"]["id"].as_str().unwrap().to_string();

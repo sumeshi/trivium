@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from column_pin_checks import _key
 from feedback_checks import _settle
 from row_navigation import wait_for
 
@@ -98,6 +99,22 @@ def _tap_blank(web, selector: str) -> dict:
     return point
 
 
+def _verify_toolbar_popup_escape(web) -> None:
+    web.drawer("Groups")
+    for button, popup in ((".flag-trigger", "#flag-filter-menu"), (".column-picker>button", "#visible-column-menu")):
+        trigger = web.node(button)
+        web.script("arguments[0].focus({preventScroll:true});", trigger)
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);", popup), bool, f"{popup} opens")
+        _key(web, "\ue00c")
+        wait_for(lambda: web.script("""
+          return !document.querySelector(arguments[0])&&document.activeElement===arguments[1]
+            &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
+        """, popup, trigger), bool, f"Escape dismisses {popup} without closing Groups")
+    _key(web, "\ue00c")
+    wait_for(lambda: web.script("return !document.querySelector('#analysis-drawer');"), bool, "a second Escape closes Groups")
+
+
 def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     """Panel choices remain reachable, while only unused outside areas dismiss."""
     web.close_drawer()
@@ -111,6 +128,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     web.named("Open Analyze")
     assert web.script("return document.querySelector('#tool-tab-stats').getAttribute('aria-selected');") == "true", "Reopening a category keeps its last chosen tool"
     web.close_drawer()
+    _verify_toolbar_popup_escape(web)
     switches = []
     try:
         for width in [1280, 800, 320]:

@@ -21,6 +21,7 @@ export interface WorkspaceSession {
   scrollLeft: number;
   viewport?: WorkspaceViewport;
   writable: boolean;
+  retryViewLoad?: boolean;
   extractPanel?: ExtractPanelState;
 }
 
@@ -34,6 +35,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
     history: structuredClone(session.history),
     scrollLeft: session.scrollLeft,
     writable: session.writable,
+    ...(session.retryViewLoad ? { retryViewLoad: true } : {}),
     ...(session.viewport ? { viewport: { ...session.viewport } } : {}),
     ...(session.extractPanel ? { extractPanel: structuredClone(session.extractPanel) } : {}),
   };

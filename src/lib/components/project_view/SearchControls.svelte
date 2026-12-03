@@ -3,6 +3,7 @@
   import { useWorkspace } from '../../workspaceContext';
   import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { createCompositionGuard } from '../../keyboard';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   import PatternPicker from './PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();
@@ -17,8 +18,7 @@
   let helpTrigger: HTMLButtonElement | null = null;
   let patternsTrigger: HTMLButtonElement | null = null;
   let searchInput: HTMLInputElement | null = null;
-  $: scopeColumns = ($projectDetail?.columns ?? []).filter((column) =>
-    ($columnLabels.get(column) ?? column).toLocaleLowerCase().includes(scopeSearch.trim().toLocaleLowerCase()));
+  $: scopeColumns = filterColumnLabels($projectDetail?.columns ?? [], $columnLabels, scopeSearch);
   $: selectedNames = $searchColumns.map((column) => $columnLabels.get(column) ?? column);
   $: scopeLabel = selectedNames.length === 0 ? 'All columns' : selectedNames.length === 1
     ? selectedNames[0] : `${selectedNames.length} columns`;

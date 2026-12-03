@@ -1,10 +1,12 @@
 use std::sync::LazyLock;
 
 use regex::{Regex, RegexBuilder};
+use sha2::{Digest, Sha256};
 
 use super::{catalog::validate_format_id, FormatDefinition, FormatExample};
 use crate::error::AppError;
 
+mod ipv6;
 mod url;
 
 #[derive(Debug)]
@@ -13,6 +15,7 @@ pub struct CompiledFormat {
     regex: Regex,
     capture: usize,
     separate_adjacent_urls: bool,
+    bracketed_ipv6_after_colon: bool,
     legacy_capture_overlap: bool,
 }
 
@@ -58,7 +61,9 @@ impl CompiledFormat {
             return Err(AppError::Message("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
         }
         let builtin_url = url::builtin_pattern(definition);
-        let regex = RegexBuilder::new(builtin_url.unwrap_or(&definition.pattern))
+        let builtin_ipv6 = ipv6::builtin_pattern(definition);
+        let pattern = builtin_url.or(builtin_ipv6).unwrap_or(&definition.pattern);
+        let regex = RegexBuilder::new(pattern)
             .size_limit(2 * 1024 * 1024)
             .dfa_size_limit(2 * 1024 * 1024)
             .build()
@@ -78,6 +83,7 @@ impl CompiledFormat {
             regex,
             capture,
             separate_adjacent_urls: builtin_url.is_some(),
+            bracketed_ipv6_after_colon: builtin_ipv6.is_some(),
             legacy_capture_overlap: false,
         };
         let examples = definition.examples.as_deref().unwrap_or(&[]);
@@ -208,11 +214,16 @@ impl<'a> FormatOccurrences<'a> {
                     } else {
                         whole.end()
                     };
-                    if self
-                        .matcher
-                        .definition
-                        .validation
-                        .is_some_and(|kind| !super::validation::accepts(kind, value.as_str()))
+                    // A colon can introduce a bracketed endpoint but must
+                    // not allow a suffix of a malformed bare IPv6 address.
+                    if (self.matcher.bracketed_ipv6_after_colon
+                        && self.text[..value.start()].ends_with(':')
+                        && !value.as_str().starts_with('['))
+                        || self
+                            .matcher
+                            .definition
+                            .validation
+                            .is_some_and(|kind| !super::validation::accepts(kind, value.as_str()))
                     {
                         continue;
                     }
@@ -239,6 +250,24 @@ impl<'a> FormatOccurrences<'a> {
         }
         Ok(None)
     }
+}
+
+/// Match exact shipped definitions, including snapshots embedded in older presets.
+fn builtin_pattern(
+    definition: &FormatDefinition,
+    current: &'static FormatDefinition,
+    previous_patterns: &[&str],
+) -> Option<&'static str> {
+    if definition.id != current.id
+        || definition.validation != current.validation
+        || definition.value_group != current.value_group
+    {
+        return None;
+    }
+    let matches = definition.pattern == current.pattern
+        || previous_patterns
+            .contains(&format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str());
+    matches.then_some(current.pattern.as_str())
 }
 
 fn shared_separator(suffix: &str) -> bool {

@@ -208,7 +208,10 @@ pub fn create_project_from_path_with_job(
         source,
         job,
         false,
-        ImportColumns::Discover(crate::import::csv::MAX_CSV_COLUMNS),
+        ImportColumns::Discover {
+            max_columns: crate::import::csv::MAX_CSV_COLUMNS,
+            allow_short_rows: false,
+        },
     )
 }
 
@@ -231,7 +234,10 @@ pub(super) fn create_temporary_project_with_job(
 }
 
 pub(super) enum ImportColumns<'a> {
-    Discover(usize),
+    Discover {
+        max_columns: usize,
+        allow_short_rows: bool,
+    },
     Json(&'a [ColumnMeta]),
 }
 

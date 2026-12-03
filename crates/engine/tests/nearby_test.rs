@@ -3,10 +3,12 @@ use std::{collections::HashMap, fs, sync::Arc};
 
 use tempfile::TempDir;
 use trivium_engine::{
+    import::options::ImportOptions,
     jobs::{self, JobContext, JobKind},
-    models::FlagEntry,
+    models::{FlagEntry, IocCellMatch, IocEntry},
     ops::{
         export::{export_project, ExportProjectPayload},
+        iocs::{export_iocs, import_iocs, ExportIocsPayload, ImportIocsPayload},
         nearby::{open_nearby_csv, OpenNearbyCsvPayload},
         projects::{create_project, is_temporary_project, list_projects, CreateProjectPayload},
         rows::QuerySpec,
@@ -17,6 +19,143 @@ use trivium_engine::{
 use uuid::Uuid;
 
 mod common;
+
+#[test]
+fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.csv");
+    fs::write(
+        &source,
+        concat!(
+            "time,,column 2,tail\n",
+            "2026-12-03T12:01:00Z,middle,right\n",
+            "2026-12-03T12:00:00Z\n",
+            "2026-12-03T12:02:00Z,other,\n",
+        ),
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let mut project = create_project(
+        &store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: Some(ImportOptions {
+                recover: true,
+                ..Default::default()
+            }),
+        },
+    )
+    .unwrap()
+    .meta;
+    let rules = root.path().join("rules.csv").to_string_lossy().into_owned();
+    export_iocs(
+        &store,
+        ExportIocsPayload {
+            project_id: project.id,
+            destination: rules.clone(),
+            allow_overwrite: false,
+            entries: Some(vec![IocEntry {
+                flag: "safe".into(),
+                tag: "review".into(),
+                query: String::new(),
+                pending_apply: false,
+                cell: Some(IocCellMatch {
+                    column: project.columns[2].id.clone(),
+                    value: "right".into(),
+                }),
+            }]),
+        },
+    )
+    .unwrap();
+
+    for depth in 0..2 {
+        let timestamp = project
+            .columns
+            .iter()
+            .find(|column| column.source == "time")
+            .unwrap();
+        project = open_nearby_csv(
+            &store,
+            OpenNearbyCsvPayload {
+                project_id: project.id,
+                row_index: 0,
+                column_id: timestamp.id.clone(),
+                minutes: 5,
+            },
+            &JobContext::none(),
+        )
+        .unwrap()
+        .meta;
+        let expected_headers = if depth == 0 {
+            vec!["Source row", "time", "", "column 2", "tail"]
+        } else {
+            vec![
+                "Source row (2)",
+                "Source row",
+                "time",
+                "",
+                "column 2",
+                "tail",
+            ]
+        };
+        assert_eq!(
+            project
+                .columns
+                .iter()
+                .map(|column| column.source.as_str())
+                .collect::<Vec<_>>(),
+            expected_headers
+        );
+        let report = project.import_report.as_ref().unwrap();
+        assert_eq!(report.repaired_records, 0);
+        assert_eq!(report.skipped_records, 0);
+        assert_eq!(report.recover, Some(false));
+
+        let rows = common::rows(&store, project.id);
+        let old_trace = &project.columns[depth].id;
+        let named = &project.columns[3 + depth].id;
+        let tail = &project.columns[4 + depth].id;
+        assert_eq!(
+            rows.iter()
+                .map(|row| common::cell_text(row, old_trace))
+                .collect::<Vec<_>>(),
+            [Some("2"), Some("1"), Some("3")]
+        );
+        assert_eq!(rows[0].cells[named].kind, "null");
+        assert_eq!(common::cell_text(&rows[0], named), None);
+        assert_eq!(common::cell_text(&rows[1], named), Some("right"));
+        assert_eq!(rows[2].cells[named].kind, "string");
+        assert_eq!(common::cell_text(&rows[2], named), Some(""));
+        assert!(rows.iter().all(|row| row.cells[tail].kind == "null"));
+
+        let mut retained = csv::ReaderBuilder::new()
+            .flexible(true)
+            .from_path(project.source_path.as_ref().unwrap())
+            .unwrap();
+        assert!(retained.headers().unwrap().iter().eq(expected_headers));
+        let records = retained.records().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(
+            records
+                .iter()
+                .map(csv::StringRecord::len)
+                .collect::<Vec<_>>(),
+            [2 + depth, 4 + depth, 4 + depth]
+        );
+
+        let imported = import_iocs(
+            &store,
+            ImportIocsPayload {
+                project_id: project.id,
+                path: rules.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(imported[0].cell.as_ref().unwrap().column, *named);
+    }
+}
 
 struct Case {
     root: TempDir,

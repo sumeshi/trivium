@@ -45,7 +45,7 @@
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
   export let session: WorkspaceSession | null = null;
-  export let onSessionSnapshot: (session: WorkspaceSession) => void = () => {};
+  export let onSessionSnapshot: (session: WorkspaceSession, saving?: Promise<void>) => void = () => {};
   export let closing = false;
   export let temporary = false;
   export let extractPending: ExtractPending | null = null;
@@ -278,6 +278,7 @@
   export function canAutoNavigate(): boolean {
     return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
+      && !filterControls?.isChoosingPresetSaveDestination()
       && !exportSnapshot && exportStage !== 'destination';
   }
 
@@ -307,6 +308,16 @@
     closePrepared = true;
     view.suspendPersistence(true);
     await flushPersist(projectDetail.project.meta.id, false, true);
+  }
+
+  export async function saveBeforeTabClose(): Promise<void> {
+    window.dispatchEvent(new Event('trivium-pause-gestures'));
+    view.cancelScheduled();
+    await flushPersist(projectDetail.project.meta.id, false, true);
+  }
+
+  export function markTabViewSaved(): void {
+    closePrepared = true;
   }
 
   export function resumeAfterClose(): void {
@@ -842,9 +853,10 @@
   onDestroy(() => {
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
     const snapshot = snapshotSession();
-    if (snapshot) onSessionSnapshot(snapshot);
     // Snapshot the owned stores before disposal releases the row cache.
-    if (!closePrepared) void flushPersist(projectDetail.project.meta.id, false);
+    const saving = closePrepared ? undefined : flushPersist(projectDetail.project.meta.id, false, true);
+    void saving?.catch(() => {});
+    if (snapshot) onSessionSnapshot(snapshot, saving);
     destroyed = true;
     workspace.dispose();
     view.cancelScheduled();

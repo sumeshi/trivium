@@ -5,6 +5,7 @@ import csv
 from pathlib import Path
 import uuid
 
+from column_pin_checks import _key
 from fixture_cleanup import delete_fixture_project
 from feedback_checks import _settle
 from row_navigation import open_project, wait_for
@@ -105,6 +106,50 @@ def _assert_editor_layout(baseline: dict, observed: dict) -> None:
         message = "IOC editor geometry changed: " + ", ".join(differences)
         print(f"::error title=IOC editor layout::{message}", flush=True)
         raise AssertionError(message)
+
+
+def _verify_severity_keyboard(web) -> None:
+    selector = ".ioc-editor .flag-select-trigger"
+    web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", selector)
+
+    def check(value: str, focus: str, expanded: bool) -> None:
+        wait_for(lambda: web.script("""
+          const active=document.activeElement, trigger=document.querySelector(arguments[0]);
+          return {value:trigger?.closest('.flag-select').dataset.flag, expanded:!!document.querySelector('.flag-select-menu'),
+            focus:active===trigger?'trigger':active.querySelector('.flag-label')?.textContent??active.getAttribute('aria-label')};
+        """, selector), lambda state: state == {"value": value, "focus": focus, "expanded": expanded},
+            f"severity value is {value} and focus is on {focus}")
+
+    _key(web, "\ue007")  # Enter opens the selected severity.
+    check("critical", "Critical", True)
+    _key(web, "\ue015")  # ArrowDown previews the next option without editing the rule.
+    check("critical", "Suspicious", True)
+    _key(web, "\ue00c")
+    check("critical", "trigger", False)
+    _key(web, "\ue015")
+    check("critical", "Critical", True)
+    _key(web, "\ue010")
+    check("critical", "Safe", True)
+    _key(web, "\ue00d")  # Space commits the focused option.
+    check("safe", "trigger", False)
+    _key(web, "\ue007")
+    check("safe", "Safe", True)
+    _key(web, "\ue004")
+    check("safe", "Rule tag 1", False)
+    web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", selector)
+    _key(web, "\ue007")
+    check("safe", "Safe", True)
+    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "ioc-severity-back-tab", "actions": [
+        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
+        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"}]}]})
+    check("safe", "Export IOC rules", False)
+    web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", selector)
+    _key(web, "\ue007")
+    check("safe", "Safe", True)
+    _key(web, "\ue011")
+    check("safe", "Critical", True)
+    _key(web, "\ue007")
+    check("critical", "trigger", False)
 
 
 def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original: list[dict],
@@ -334,6 +379,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         web.named("Create IOC rule…", '[aria-label="Cell actions"]')
         wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Rule value 1\"]')?.value;"),
                  lambda value: value == raw, "cell action resolves the complete original spelling")
+        _verify_severity_keyboard(web)
         assert web.script("return document.querySelector('.ioc-editor .flag-select').dataset.flag;") == "critical"
         assert web.script("return document.querySelector('[aria-label=\"Rule column 1\"]').value;") == ids["message"]
         assert any(e["name"] == "get_cell" and e["request"].get("columnId") == ids["message"] for e in web.trace(after=checkpoint))

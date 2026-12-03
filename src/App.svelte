@@ -31,7 +31,7 @@
   import { initTableTextSize } from './lib/tableTextSize';
   import { createProjectController } from './lib/stores/projects';
   import { errorMessage } from './lib/errors';
-  import { copyWorkspaceSession } from './lib/workspaceSession';
+  import { copyWorkspaceSession, saveWorkspaceView } from './lib/workspaceSession';
   import type { WorkspaceSession } from './lib/workspaceSession';
 
   // The window's native close guard is installed before any editable UI opens.
@@ -118,9 +118,18 @@
     notify: message => showToast(message, 'error'),
   });
   const fileDropState = fileDrop.state;
+  const handleWindowKeydown = (event: KeyboardEvent) => {
+    if (tabCloseBusy && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      // Global history shortcuts can bypass the inert workspace while it saves.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    } else if (event.key === 'Escape') fileDrop.clear();
+  };
   $: if (closing) fileDrop.clear();
   $: if (closing) deleteCandidate = null;
   const sessions = new Map<string, WorkspaceSession>();
+  const tabViewSaves = new WeakMap<WorkspaceSession, Promise<void>>();
+  const retryingViewLoads = new Set<string>();
   const pendingDeletions = new Set<string>();
   $: openProjects = $projectState.openProjectIds.flatMap((id) => {
     const project = $projectState.projects.find((item) => item.meta.id === id);
@@ -131,9 +140,18 @@
   }
 
   const retainSession = (session: WorkspaceSession) => {
+    if (session.retryViewLoad && retryingViewLoads.has(session.projectId)) return;
     if ($projectState.openProjectIds.includes(session.projectId) || pendingDeletions.has(session.projectId)) {
-      sessions.set(session.projectId, copyWorkspaceSession(session));
+      const snapshot = copyWorkspaceSession(session);
+      sessions.set(session.projectId, snapshot);
+      return snapshot;
     }
+  };
+
+  const retainUnmountedSession = (session: WorkspaceSession, saving?: Promise<void>) => {
+    if (session.retryViewLoad && retryingViewLoads.delete(session.projectId)) return;
+    const snapshot = retainSession(session);
+    if (snapshot && saving) tabViewSaves.set(snapshot, saving);
   };
 
   const captureActive = () => {
@@ -145,7 +163,7 @@
     showToast(event.detail.message, event.detail.tone);
   };
 
-  const canAutoNavigate = () => header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
+  const canAutoNavigate = () => !tabCloseBusy && header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
     if (!message && canAutoNavigate()) return true;
@@ -277,8 +295,20 @@
     try {
       await acceptSave(async () => {
         captureActive();
-        await readProject(() => projectController.refreshSelected(), 'Failed to refresh project data.');
-        await tick();
+        const projectId = $projectState.selectedProjectId;
+        const fallback = projectId ? sessions.get(projectId) : undefined;
+        if (projectId && fallback?.retryViewLoad) {
+          retryingViewLoads.add(projectId);
+          sessions.delete(projectId);
+        }
+        try {
+          const reloaded = await readProject(() => projectController.refreshSelected(), 'Failed to refresh project data.');
+          await tick();
+          if (!reloaded && projectId && fallback?.retryViewLoad && $projectState.openProjectIds.includes(projectId)
+            && !sessions.has(projectId)) sessions.set(projectId, fallback);
+        } finally {
+          if (projectId && fallback?.retryViewLoad) retryingViewLoads.delete(projectId);
+        }
       });
     } catch (error) {
       console.error(error);
@@ -302,24 +332,55 @@
     }
   };
 
+  const saveTabView = async (projectId: string) => {
+    if ($projectState.temporaryProjectIds.includes(projectId)) return;
+    try {
+      if ($projectState.selectedProjectId === projectId && activeView) await activeView.saveBeforeTabClose();
+      else {
+        const session = sessions.get(projectId);
+        if (!session?.writable) return;
+        const previous = tabViewSaves.get(session);
+        if (previous && await previous.then(() => true, () => false)) return;
+        const saving = saveWorkspaceView(backend, projectId, session.view);
+        tabViewSaves.set(session, saving);
+        await saving;
+      }
+    } catch (error) {
+      const detail = errorMessage(error, 'Could not write view settings.');
+      throw new Error(`Could not save the tab's view. ${detail} Close the tab again to retry.`);
+    }
+  };
+
   const closeTab = async (projectId: string, selectAdjacent = true) => {
     if (pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     if ($projectState.temporaryProjectIds.includes(projectId)) {
       pendingDeletions.add(projectId);
       try { await projectController.deleteProject(projectId, tick, selectAdjacent); }
       finally { pendingDeletions.delete(projectId); }
-    } else await readProject(() => projectController.closeProject(projectId, selectAdjacent), 'Failed to load the next project.');
+    } else {
+      const outgoing = $projectState.selectedProjectId === projectId ? activeView : null;
+      await readProject(() => {
+        const closing = projectController.closeProject(projectId, selectAdjacent);
+        if (!$projectState.openProjectIds.includes(projectId)) outgoing?.markTabViewSaved();
+        return closing;
+      }, 'Failed to load the next project.');
+    }
     sessions.delete(projectId);
     await tick();
   };
 
   const handleCloseTab = async (projectId: string) => {
     if (editsBlocked() || (projectId === $projectState.selectedProjectId && !canLeaveProject())) return;
+    tabCloseBusy = true;
     try {
-      await acceptSave(async () => { captureActive(); await closeTab(projectId); });
+      await acceptSave(async () => {
+        captureActive();
+        await saveTabView(projectId);
+        await closeTab(projectId);
+      });
     } catch (error) {
       showToast(errorMessage(error, 'Failed to load the next project.'), 'error');
-    }
+    } finally { tabCloseBusy = false; }
   };
 
   const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false) => {
@@ -336,16 +397,30 @@
     try {
       await acceptSave(async () => {
         captureActive();
-        if (keepProjectId && targets.includes($projectState.selectedProjectId ?? '')
-          && !await readProject(() => projectController.selectProject(keepProjectId), 'Failed to open the kept tab.')) return;
+        const outgoing = $projectState.selectedProjectId;
+        const switching = keepProjectId && outgoing && targets.includes(outgoing);
+        if (switching) {
+          const outgoingView = activeView;
+          await saveTabView(outgoing);
+          if (!await readProject(() => {
+            const selection = projectController.selectProject(keepProjectId);
+            if ($projectState.selectedProjectId !== outgoing && !$projectState.temporaryProjectIds.includes(outgoing)) {
+              outgoingView?.markTabViewSaved();
+            }
+            return selection;
+          }, 'Failed to open the kept tab.')) return;
+        }
         // Retire the active view first; never load a neighbor that is also closing.
         const active = $projectState.selectedProjectId;
         targets.sort((a, b) => Number(b === active) - Number(a === active));
         for (const projectId of targets) {
           if (!$projectState.openProjectIds.includes(projectId)) continue;
-          try { await closeTab(projectId, false); }
+          try {
+            if (!switching || projectId !== outgoing) await saveTabView(projectId);
+            await closeTab(projectId, false);
+          }
           catch (error) {
-            // A failed temporary-CSV deletion restores its tab. Keep it reachable.
+            // Keep a failed save or temporary deletion reachable.
             if (!$projectState.selectedProjectId && $projectState.openProjectIds.includes(projectId)) {
               await readProject(() => projectController.selectProject(projectId), 'Could not reopen the tab.');
             }
@@ -405,7 +480,7 @@
         }
         await projectController.adoptTemporaryProject(result, false);
         if (!current() || appDestroyed || close.isBlocked()) return;
-        const activate = $projectState.selectedProjectId === projectId && !tabCloseBusy
+        const activate = $projectState.selectedProjectId === projectId
           && !activeView?.unsavedDraftMessage() && canAutoNavigate();
         if (activate) {
           captureActive();
@@ -466,9 +541,9 @@
   });
 </script>
 
-<svelte:window on:blur={() => fileDrop.clear()} on:keydown={(event) => { if (event.key === 'Escape') fileDrop.clear(); }} />
+<svelte:window on:blur={() => fileDrop.clear()} on:keydown|capture={handleWindowKeydown} />
 
-<div class="app-shell" inert={!closeReady || $closeState.phase !== 'idle' || Boolean(deleteCandidate)}>
+<div class="app-shell" inert={!closeReady || $closeState.phase !== 'idle' || tabCloseBusy || Boolean(deleteCandidate)}>
   <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = !sidebarOpen; }} on:refreshClick={handleRefreshRequest} />
   <ProjectTabs projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
     temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
@@ -538,7 +613,7 @@
             exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
             runProjectExport={projectExports.start}
             extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
-            onSessionSnapshot={retainSession}
+            onSessionSnapshot={retainUnmountedSession}
             on:refresh={handleRefreshRequest}
             on:summary={handleSummaryUpdate}
             on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}

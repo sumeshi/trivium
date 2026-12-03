@@ -65,7 +65,8 @@ export function groupDisplayValue(node: GroupTreeNode): string {
   if (isMissingGroup(node)) return missing;
   if (node.label === "") return empty;
   const trimmed = node.label.trim();
-  if (trimmed === missing || trimmed === empty || trimmed.startsWith('"') || trimmed === "") {
+  if (trimmed === missing || trimmed === empty || trimmed.startsWith('"')
+    || trimmed !== node.label || / {2,}|[\x00-\x1f]/.test(node.label)) {
     return JSON.stringify(node.label);
   }
   return node.label;

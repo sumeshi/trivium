@@ -9,11 +9,14 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically, PublishMode};
+use crate::import::csv::MAX_CSV_COLUMNS;
 use crate::jobs::JobContext;
 use crate::models::ProjectMeta;
 use crate::project_io::{is_internal_column, read_project_schema_columns, ProjectBatchReader};
 use crate::store::ProjectsStore;
 use crate::value_utils::analysis_key;
+
+const DIFF_CSV_RESULT_COLUMNS: [&str; 3] = ["status", "count_a", "count_b"];
 
 #[derive(Debug, Deserialize)]
 pub struct DiffProjectsPayload {
@@ -69,6 +72,12 @@ pub fn diff_projects_with_job(
         .collect();
     if requested.is_empty() {
         return Err(AppError::Message("Key columns must not be empty.".into()));
+    }
+    let max_csv_keys = MAX_CSV_COLUMNS - DIFF_CSV_RESULT_COLUMNS.len();
+    if payload.destination.is_some() && requested.len() > max_csv_keys {
+        return Err(AppError::Message(format!(
+            "Diff CSV supports at most {max_csv_keys} key columns plus its three result columns. Choose fewer keys or omit the CSV destination."
+        )));
     }
 
     let (_meta_a, mut reader_a, names_a) =
@@ -263,14 +272,12 @@ fn write_diff_csv(
         let mut writer = csv::WriterBuilder::new()
             .has_headers(true)
             .from_writer(output);
-        let mut header = vec![
-            "status".to_string(),
-            "count_a".to_string(),
-            "count_b".to_string(),
-        ];
-        header.extend(key_names.iter().cloned());
         writer
-            .write_record(&header)
+            .write_record(
+                DIFF_CSV_RESULT_COLUMNS
+                    .into_iter()
+                    .chain(key_names.iter().map(String::as_str)),
+            )
             .context("failed to write diff CSV header")?;
         for (index, (_, entry)) in entries.iter().enumerate() {
             if index % 1024 == 0 {

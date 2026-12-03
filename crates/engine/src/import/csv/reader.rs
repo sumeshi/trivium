@@ -58,7 +58,7 @@ fn open_reader(
     options: &ImportOptions,
     job: &JobContext,
     capture_previews: bool,
-    max_columns: usize,
+    columns: ColumnOptions,
 ) -> Result<(csv::Reader<Box<dyn Read>>, PhysicalPositions), AppError> {
     let mut file =
         File::open(path).map_err(|e| AppError::Message(format!("Failed to open file: {e}")))?;
@@ -99,12 +99,12 @@ fn open_reader(
     let input: Box<dyn Read> = Box::new(
         quotes::QuoteCheckedReader::new(input, separator, job.id(), positions.clone())
             .with_previews(capture_previews)
-            .with_column_limit(max_columns),
+            .with_column_limit(columns.max_columns),
     );
     let reader = csv::ReaderBuilder::new()
         .delimiter(separator)
         .has_headers(options.has_headers)
-        .flexible(options.recover)
+        .flexible(options.recover || columns.allow_short_rows)
         .buffer_capacity(limits.read_buffer.max(4))
         .from_reader(input);
     Ok((reader, positions))
@@ -126,7 +126,7 @@ pub(super) fn prepare(
     }
     let max_columns = columns.max_columns;
     let (mut reader, mut positions) =
-        open_reader(path, separator, limits, options, job, false, max_columns)?;
+        open_reader(path, separator, limits, options, job, false, columns)?;
     let first_kind = if options.has_headers {
         "CSV header"
     } else {
@@ -222,7 +222,7 @@ pub(super) fn prepare(
             options,
             job,
             sink.is_some(),
-            max_columns,
+            columns,
         )?;
         if options.has_headers {
             reader.headers().map_err(|e| {

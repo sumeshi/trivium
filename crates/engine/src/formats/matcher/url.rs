@@ -2,7 +2,6 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use sha2::{Digest, Sha256};
 
 use crate::formats::FormatDefinition;
 
@@ -14,20 +13,12 @@ pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static 
         serde_json::from_str(include_str!("../../../../../definitions/formats/url.json"))
             .expect("valid built-in URL definition")
     });
-    if definition.validation != BUILTIN.validation || definition.value_group != BUILTIN.value_group
-    {
-        return None;
-    }
-    // Recognize the shipped pattern embedded in saved views and presets.
-    // Definitions with a custom expression keep that expression.
-    const PREVIOUS_PATTERNS: [&str; 2] = [
+    const PREVIOUS_PATTERNS: [&str; 3] = [
         "503a5128379827604a31b39a80a90d2e5025cb6cd0ab37d44bb23b7b627e7d6b",
         "e31c684a6b1a2d0543880e82493b5b9e94851f1dbf4166658634af1715744471",
+        "47378d6275edbc7f84f08d6b95d7023b463a2175c3eacd9685ab98b152854f74",
     ];
-    let builtin = definition.pattern == BUILTIN.pattern
-        || PREVIOUS_PATTERNS
-            .contains(&format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str());
-    builtin.then_some(BUILTIN.pattern.as_str())
+    super::builtin_pattern(definition, &BUILTIN, &PREVIOUS_PATTERNS)
 }
 
 pub(super) struct Segments<'a> {

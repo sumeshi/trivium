@@ -48,6 +48,8 @@ await state.projectController.loadProjects();
 const extract=()=>state.startExtraction({sourceName:'a.csv',request:{projectId:'a',columns:['c1'],scope:'filtered',
   search:'host:ws01',format:{schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'}}});
 const groups=()=>state.startGroupResults({projectId:'a',groupColumns:['c1'],timeColumn:'time',groupSortBy:'count',groupSortDirection:'desc'});
+const tabSession=(id,view,writable=true)=>({projectId:id,view,selectedRowIds:[],selectionSignature:'scope',
+ history:{entries:[],index:0},scrollLeft:0,writable});
 `;
 
 test('Recent shows committed flag counts after tab changes without requerying a hidden project list', () => runSvelteTest(appFixture + String.raw`
@@ -115,6 +117,95 @@ assert.notEqual(get(state.closeState).phase,'failed');
 app.$destroy();
 clearMocks();
 `));
+
+test('explicit reload retries a failed view read and keeps the fallback if project metadata reload fails', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const fallback={...tabSession('a',{search:'session-only'},false),retryViewLoad:true};
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>fallback}});
+let fail=true;
+mockIPC((command,args)=>{
+ if(command==='load_project') {
+  assert.equal(state.sessions.has('a'),false,'the reload must not remount with the fallback');
+  state.retainUnmountedSession(fallback);
+  assert.equal(state.sessions.has('a'),false,'the retiring view cannot reinsert its fallback during reload');
+  if(fail) throw Error('Project metadata offline');
+  return detail(args.request.projectId);
+ }
+ if(command==='list_projects') return [summary('a'),summary('b')];
+ if(command==='cancel_request_jobs') return 0;
+ throw Error('Unexpected command '+command);
+});
+await state.handleRefreshRequest();
+assert.deepEqual(state.sessions.get('a'),fallback);
+assert.match(get(state.projectState).detailError,/metadata offline/);
+fail=false;
+await state.handleRefreshRequest();
+assert.equal(state.sessions.has('a'),false);
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
+app.$destroy();clearMocks();
+`,20_000));
+
+test('tab close holds the live view and its filters until the final save succeeds', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const {toast}=await import('./src/lib/utils/toast.ts');
+let rejectSave,marks=0;
+const live=tabSession('a',{search:'latest filters'});
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>live,
+ saveBeforeTabClose:()=>new Promise((_resolve,reject)=>{rejectSave=reject;}),markTabViewSaved(){marks++;}}});
+const initial=state.handleCloseTab('a');
+assert.equal(app.$capture_state().tabCloseBusy,true);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+let prevented=false,stopped=false;
+state.handleWindowKeydown({key:'ArrowLeft',altKey:true,preventDefault(){prevented=true;},stopImmediatePropagation(){stopped=true;}});
+assert.ok(prevented&&stopped,'the global history shortcut cannot edit the view during its final save');
+await state.handleSelectProject('b');
+assert.equal(get(state.projectState).selectedProjectId,'a');
+rejectSave(Error('Temporary storage error'));await initial;
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.equal(state.sessions.get('a').view.search,'latest filters');
+assert.equal(marks,0);
+assert.match(get(toast)?.message,/Temporary storage error.*retry/);
+app.$inject_state({activeView:{unsavedDraftMessage:()=>null,canAutoNavigate:()=>true,snapshotSession:()=>live,
+ saveBeforeTabClose:async()=>{},markTabViewSaved(){marks++;}}});
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
+assert.equal(marks,1);
+app.$destroy();clearMocks();
+`,20_000));
+
+test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');await state.handleSelectProject('b');
+const snapshot=tabSession('a',{search:'held edits'});
+const writes=[];
+let writeFails=true;
+mockIPC((command,args)=>{
+ if(command==='list_projects') return [summary('a'),summary('b')];
+ if(command==='load_project') return detail(args.request.projectId);
+ if(command==='save_view_state') {
+  writes.push(args.payload);
+  if(writeFails) throw Error('Storage offline');
+  return;
+ }
+ if(command==='cancel_request_jobs') return 0;
+ throw Error('Unexpected command '+command);
+});
+state.retainUnmountedSession(snapshot,Promise.resolve());
+await state.handleCloseTab('a');
+assert.deepEqual(writes,[],'a successful save of this snapshot does not get repeated');
+await state.handleSelectProject('a');await state.handleSelectProject('b');
+const failed=Promise.reject(Error('Failed while switching tabs'));
+void failed.catch(()=>{});
+state.retainUnmountedSession(snapshot,failed);
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,['b','a']);
+assert.equal(state.sessions.get('a').view.search,'held edits');
+writeFails=false;
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,['b']);
+assert.deepEqual(writes.map(item=>[item.projectId,item.state.search]),[['a','held edits'],['a','held edits']]);
+app.$destroy();clearMocks();
+`,20_000));
 
 test('a failed temporary-project delete still prevents ordinary close', () => runSvelteTest(appFixture + String.raw`
 await state.projectController.adoptTemporaryProject(summary('temporary'));

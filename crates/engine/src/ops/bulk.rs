@@ -80,7 +80,7 @@ fn resolve_bulk_target(
     }
     let (ids, revision) = match payload.target.as_str() {
         "filtered" => {
-            let resolved = resolve_project_target(store, payload.project_id, &spec, job)?;
+            let resolved = resolve_project_target(store, payload.project_id, &payload.spec, job)?;
             (resolved.ids, resolved.annotation_revision)
         }
         "all" | "selection" => {

@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { FLAG_FILTER_OPTIONS } from './state';
   import { appendEmptyColumnRule } from '../../appliedFilterSummary';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   import { MAX_GROUP_LEVELS } from '../../grouping';
   import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../grouping';
   import type { FlagFilterSelection } from '../../types';
@@ -75,6 +76,7 @@
   let searchControls: SearchControls | undefined;
   let groupingPanel: GroupingPanel | undefined;
   let iocPanel: IocRulesPanel | undefined;
+  let presetControls: PresetControls | undefined;
   let groupColumns: string[] = [];
   let groupGranularities: Record<string, GroupGranularity> = {};
   let groupTimeColumn = "";
@@ -123,6 +125,9 @@
     timeColumn: groupTimeColumn || undefined, sortBy: groupSortBy, sortDirection: groupSortDirection } satisfies GroupPanelSettings);
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
+  }
+  export function isChoosingPresetSaveDestination(): boolean {
+    return presetControls?.isChoosingSaveDestination() === true;
   }
   export function snapshotGrouping(): GroupPanelState {
     return { open: activeTool === 'groups', columns: [...groupColumns], granularities: { ...groupGranularities },
@@ -232,9 +237,7 @@
   $: selectedFlags = parseFlagFilter($flagFilter) ?? [];
   $: selectedFlagNames = FLAG_FILTER_OPTIONS
     .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label);
-  $: matchingColumns = ($projectDetail?.columns ?? []).filter((column) =>
-    ($columnLabels.get(column) ?? column).toLocaleLowerCase().includes(columnSearch.trim().toLocaleLowerCase())
-  );
+  $: matchingColumns = filterColumnLabels($projectDetail?.columns ?? [], $columnLabels, columnSearch);
 
   const toggleFlagMenu = () => {
     flagMenuOpen = !flagMenuOpen;
@@ -299,15 +302,19 @@
   };
 
   const handleEscape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (bookmarkMenuOpen) {
       closeBookmarks();
       return;
     }
-    if (flagMenuOpen) flagPickerEl?.querySelector('button')?.focus();
-    if (columnsOpen) columnPickerEl?.querySelector('button')?.focus();
-    flagMenuOpen = false;
-    columnsOpen = false;
+    if (flagMenuOpen || columnsOpen) {
+      const picker = flagMenuOpen ? flagPickerEl : columnPickerEl;
+      flagMenuOpen = columnsOpen = false;
+      picker?.querySelector('button')?.focus({ preventScroll: true });
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     searchControls?.close();
     if (activeTool) closeTool();
   };
@@ -535,7 +542,7 @@
         {:else if activeTool === 'timeline'}
           <TimelinePanel open={true} bind:column={timelineColumn} bind:view={timelineView} />
         {:else if activeTool === 'presets'}
-          <PresetControls ready={groupReady} {columnWidths} {defaultColumnWidths} on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
+          <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths} on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}
           <BulkControls on:refresh />
         {:else if activeTool === 'tags'}

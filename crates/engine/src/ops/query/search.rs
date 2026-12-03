@@ -6,7 +6,7 @@ mod text;
 
 use polars::prelude::*;
 
-use crate::condition::{parse_search_node, Node, PreparedNode};
+use crate::condition::{parse_resolved_search_node, Node, PreparedNode};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
@@ -38,7 +38,7 @@ impl PreparedQuery {
         search: Option<&str>,
         condition: Option<&Node>,
     ) -> Result<Self, AppError> {
-        let search_node = parse_search_node(search.unwrap_or_default())
+        let search_node = parse_resolved_search_node(search.unwrap_or_default())
             .map_err(AppError::Message)?
             .as_ref()
             .map(PreparedNode::prepare_search)

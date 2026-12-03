@@ -8,7 +8,8 @@ use crate::{
 };
 
 use super::{
-    page_read::is_unconditional_page, resolve_project_target, result_cache, target::QuerySpec,
+    page_read::is_unconditional_page, project_target::resolve_project_target_with_resolved_labels,
+    result_cache, target::QuerySpec,
 };
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -85,7 +86,8 @@ pub fn locate_project_row_with_job(
     {
         Some(cached) => cached.ids,
         None => {
-            let target = resolve_project_target(store, meta.id, &payload.spec, job)?;
+            let target =
+                resolve_project_target_with_resolved_labels(store, &meta, &payload.spec, job)?;
             job.check_cancelled()?;
             target.ids
         }

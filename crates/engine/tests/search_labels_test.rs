@@ -175,6 +175,69 @@ fn quoted_columns_bind_values_without_matching_unrelated_cells() {
 }
 
 #[test]
+fn qualified_search_budgets_the_original_bytes_across_query_endpoints() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    const LIMIT: usize = 64 * 1024;
+    let value = "a".repeat(LIMIT - "x:".len());
+    let fixture = Fixture::new(
+        "scope-byte-limit.csv",
+        &format!("x,ranking_label\n{value},1\nnone,3\n{value},2\n"),
+    );
+    let search = format!("x:{value}");
+    let sort_key = common::id(&fixture.columns, "ranking_label");
+
+    // Locate first, before any cached results for the sorted query exist.
+    let location = locate_project_row(
+        &fixture.store,
+        fixture.payload(json!({
+            "rowIndex": 0, "search": search, "sortKey": sort_key, "sortDirection": "desc",
+        })),
+    )
+    .unwrap();
+    assert_eq!(location.position, Some(1));
+    assert_eq!(location.total_filtered_rows, 2);
+    assert_eq!(
+        fixture.query(QuerySpec {
+            search: Some(search.clone()),
+            sort_key: Some(sort_key),
+            sort_direction: Some("desc".into()),
+            ..Default::default()
+        }),
+        [2, 0]
+    );
+
+    let preview = bulk_preview(
+        &fixture.store,
+        fixture.payload(json!({"target": "filtered", "search": search, "flag": "safe"})),
+    )
+    .unwrap();
+    assert_eq!(preview.count, 2);
+    assert_eq!(fixture.search(&search), [0, 2]);
+    let quoted_prefix = "\"x\":";
+    let quoted = format!("{quoted_prefix}{}", "a".repeat(LIMIT - quoted_prefix.len()));
+    assert_eq!(fixture.search(&quoted), [0, 2]);
+
+    let destination = fixture.root.join("matching.csv");
+    let exported = export_project(
+        &fixture.store,
+        fixture.payload(json!({"destination": destination, "scope": "filtered", "search": search})),
+    )
+    .unwrap();
+    assert_eq!(exported.rows, 2);
+
+    // A long alias could shrink below the budget when resolved, but the
+    // original request is still too large.
+    let long_prefix = "ranking_label:";
+    let oversized = format!("{long_prefix}{}", "a".repeat(LIMIT + 1 - long_prefix.len()));
+    let error = query_project_rows(
+        &fixture.store,
+        fixture.payload(json!({"search": oversized})),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("exceeds the 64 KiB limit"));
+}
+
+#[test]
 fn a_colon_in_an_operand_is_independent_of_the_next_quoted_phrase() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new(
