@@ -14,7 +14,8 @@ use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Number, Value};
 
-pub(crate) fn from_reader<R: Read>(reader: R) -> serde_json::Result<Value> {
+/// Parses exactly one JSON value, preserving number text and rejecting duplicate keys.
+pub fn from_reader<R: Read>(reader: R) -> serde_json::Result<Value> {
     let numbers = NumberCapture::default();
     let mut deserializer = serde_json::Deserializer::from_reader(numbers.reader(reader));
     let value = ValueSeed::new(&mut String::new(), &numbers).deserialize(&mut deserializer)?;

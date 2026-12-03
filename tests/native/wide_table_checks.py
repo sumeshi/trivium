@@ -9,6 +9,7 @@ from feedback_checks import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 from recycled_input_checks import verify_recycled_inputs
+from runtime import context_click
 
 
 def _keys(web, key: str, count: int) -> None:
@@ -53,6 +54,65 @@ def _geometry(web) -> dict:
         cellCounts:rows.map(e=>e.querySelectorAll(':scope>[data-column-id]').length),
         sourceColumns:rows.map(e=>[...e.querySelectorAll(':scope>[data-column-id]')].map(c=>c.dataset.columnId))};
     """)
+
+
+def _clipped_header_context_menu(web) -> None:
+    initial = web.state()["scrollLeft"]
+    column = web.script("""
+      const body=document.querySelector('.virtual-viewport'), header=document.querySelector('.table-header-scroll');
+      const right=header.getBoundingClientRect().left+header.clientWidth;
+      for(const sort of header.querySelectorAll('.column-heading[data-frozen=false] .column-sort')){
+        const rect=sort.getBoundingClientRect(), center=rect.left+rect.width/2;
+        if(center<=right+12)continue;
+        body.scrollLeft+=center-right;
+        return sort.closest('[data-column-id]').dataset.columnId;
+      }
+      return null;
+    """)
+    assert column, "A wide table must have a partly visible header after panning"
+    selector = f'.column-heading[data-column-id="{column}"] .column-sort'
+    try:
+        _settle(web)
+        point = web.script("""
+          const sort=document.querySelector(arguments[0]), rect=sort.getBoundingClientRect();
+          const header=document.querySelector('.table-header-scroll');
+          const right=header.getBoundingClientRect().left+header.clientWidth;
+          const x=Math.round((rect.left+right)/2), y=Math.round(rect.top+rect.height/2);
+          return {x,y,clipped:rect.left<right&&right<rect.right,hit:sort.contains(document.elementFromPoint(x,y))};
+        """, selector)
+        assert point.pop("clipped") and point.pop("hit"), point
+        left = web.state()["scrollLeft"]
+        context_click(web, point)
+        _settle(web)
+        assert web.script("return !!document.querySelector('.column-context-menu');")
+        assert web.state()["scrollLeft"] == left
+        _keys(web, "\ue00c", 1)
+        _settle(web)
+        assert web.script("return !document.querySelector('.column-context-menu') && document.activeElement===document.querySelector(arguments[0]);", selector)
+        assert web.state()["scrollLeft"] == left
+    finally:
+        if web.script("return !!document.querySelector('.column-context-menu');"):
+            _keys(web, "\ue00c", 1)
+        web.script("document.querySelector('.virtual-viewport').scrollLeft=arguments[0];", initial)
+        _settle(web)
+
+
+def _reverse_tab_reveals_previous_row(web, last_column: str) -> None:
+    web.script("""
+      const view=document.querySelector('.virtual-viewport');
+      view.scrollTop=view.querySelector('.data-row').getBoundingClientRect().height*20;
+    """)
+    _settle(web)
+    web.script("arguments[0].focus({preventScroll:true});", web.node('.data-row[data-position="20"] .select-cell input'))
+    _shift_tabs(web, 1)
+    wait_for(lambda: web.script("""
+      const el=document.activeElement, row=el.closest('.data-row');
+      const view=document.querySelector('.virtual-viewport'), rect=el.getBoundingClientRect();
+      const top=view.getBoundingClientRect().top+view.clientTop;
+      return {position:row?.dataset.position, column:el.dataset.columnId,
+              visible:rect.top>=top-1&&rect.bottom<=top+view.clientHeight+1};
+    """), lambda result: result == {"position": "19", "column": last_column, "visible": True},
+        "Shift+Tab reveals the previous row after focusing its last data column")
 
 
 def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
@@ -116,6 +176,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         web.named("Unfreeze data columns", ".column-context-menu")
         wait_for(lambda: web.script("return document.querySelectorAll('.data-header .stickyData').length;"),
             lambda count: count == 0, "wide keyboard checks use no frozen data prefix")
+        _clipped_header_context_menu(web)
 
         web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus();")
         _keys(web, "\ue004", 1)
@@ -154,6 +215,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         _shift_tabs(web, 119)
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[0]], "Shift+Tab restores the first column without skipping unmounted headers")
+        _reverse_tab_reveals_previous_row(web, columns[names[-1]])
         web.button("First")
         _wheel(web, 256)
         web.script("""

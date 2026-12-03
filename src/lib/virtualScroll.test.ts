@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   MAX_PHYSICAL_HEIGHT, ROW_HEIGHT, clampRow, logicalOffsetAt, logicalRowAt,
-  maxScrollTop, physicalHeight, scrollTopForLogicalOffset, scrollTopForRow, virtualWindow,
+  maxScrollTop, physicalHeight, scrollTopForLogicalOffset, scrollTopForRow, scrollTopToRevealRow, virtualWindow,
 } from "./virtualScroll.ts";
 
 const BUFFER = 8;
@@ -72,6 +72,22 @@ test("viewport resizing preserves partial rows and clamps at the new bottom", ()
     close(logicalOffsetAt(resizedTop, total, newHeight), logicalTop);
     const oldBottom = total * ROW_HEIGHT - 517;
     assert.equal(scrollTopForLogicalOffset(oldBottom, total, newHeight), maxScrollTop(total, newHeight));
+  }
+});
+
+test("keyboard focus reveals neighboring rows at both viewport edges", () => {
+  const viewport = 517;
+  for (const total of [5_199, 2_000_000]) {
+    const top = Math.round(scrollTopForRow(2_000, total, viewport));
+    const window = virtualWindow(top, total, viewport, BUFFER);
+    assert.equal(scrollTopToRevealRow(window.visibleStart + 1, top, total, viewport), top);
+    for (const [row, movesUp] of [[window.visibleStart - 1, true], [window.visibleEnd, false]] as const) {
+      const revealedTop = scrollTopToRevealRow(row, top, total, viewport);
+      const logicalTop = logicalOffsetAt(revealedTop, total, viewport);
+      assert.ok(movesUp ? revealedTop < top : revealedTop > top);
+      assert.ok(logicalTop <= row * ROW_HEIGHT + 0.00001);
+      assert.ok(logicalTop + viewport >= (row + 1) * ROW_HEIGHT - 0.00001);
+    }
   }
 });
 

@@ -2,7 +2,7 @@
 //! that unknown tail instead of fabricating a final merged record.
 use super::positions::PhysicalPositions;
 use crate::{
-    annotation_columns::ANNOTATION_COLUMNS,
+    annotation_columns::MAX_LEADING_ANNOTATION_COLUMNS,
     import::{
         diagnostics::MAX_SKIPPED_PREVIEW_BYTES,
         record_limit::{
@@ -176,9 +176,9 @@ impl<R: Read> QuoteCheckedReader<R> {
         }
         let record_end = newline && !matches!(self.state, State::Quoted);
         if byte == self.separator && !matches!(self.state, State::Quoted) {
-            if self.record_fields >= self.max_columns + ANNOTATION_COLUMNS.len() {
+            if self.record_fields >= self.max_columns + MAX_LEADING_ANNOTATION_COLUMNS {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, format!(
-                    "CSV record starting on line {} exceeds the limit of {} data columns: at least {} data columns remain even after allowing a complete leading Trivium annotation block. No columns were discarded.",
+                    "CSV record starting on line {} exceeds the limit of {} data columns: at least {} data columns remain even after allowing the maximum leading Trivium annotation columns. No columns were discarded.",
                     self.record_line, self.max_columns, self.max_columns + 1
                 )));
             }
@@ -347,8 +347,7 @@ mod tests {
 
     #[test]
     fn excessive_empty_fields_fail_before_the_parser_allocates_their_slots() {
-        let maximum = super::super::super::MAX_CSV_COLUMNS
-            + crate::annotation_columns::ANNOTATION_COLUMNS.len();
+        let maximum = super::super::super::MAX_CSV_COLUMNS + MAX_LEADING_ANNOTATION_COLUMNS;
         let source = vec![b','; maximum];
         let input = QuoteCheckedReader::new(
             Cursor::new(source),

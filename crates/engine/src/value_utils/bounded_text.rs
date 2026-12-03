@@ -64,6 +64,12 @@ fn append(value: &AnyValue, output: &mut Text) -> Result<bool, fmt::Error> {
         AnyValue::UInt16(value) => write!(output, "{value}")?,
         AnyValue::UInt32(value) => write!(output, "{value}")?,
         AnyValue::UInt64(value) => write!(output, "{value}")?,
+        AnyValue::Datetime(raw, unit, zone) => {
+            super::write_datetime_text(output, *raw, *unit, zone.is_some())?;
+        }
+        AnyValue::DatetimeOwned(raw, unit, zone) => {
+            super::write_datetime_text(output, *raw, *unit, zone.is_some())?;
+        }
         AnyValue::List(series) => {
             let mut present = false;
             for inner in series.iter() {

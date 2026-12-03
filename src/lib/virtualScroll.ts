@@ -119,6 +119,27 @@ export function scrollTopForLogicalOffset(
   return logicalMax === physicalMax ? logicalTop : (logicalTop / logicalMax) * physicalMax;
 }
 
+/** Reveal a focused row with the smallest vertical move in the virtual viewport. */
+export function scrollTopToRevealRow(
+  rowIndex: number,
+  scrollTop: number,
+  totalRows: number,
+  viewportHeight: number,
+  rowHeight = ROW_HEIGHT,
+): number {
+  const rowTop = clampRow(rowIndex, totalRows) * rowHeight;
+  const logicalTop = logicalOffsetAt(scrollTop, totalRows, viewportHeight, rowHeight);
+  if (rowTop < logicalTop || viewportHeight < rowHeight) {
+    return Math.floor(scrollTopForLogicalOffset(rowTop, totalRows, viewportHeight, rowHeight));
+  }
+  const rowBottom = rowTop + rowHeight;
+  if (rowBottom > logicalTop + viewportHeight) {
+    const bottomAligned = scrollTopForLogicalOffset(rowBottom - viewportHeight, totalRows, viewportHeight, rowHeight);
+    return Math.min(Math.ceil(bottomAligned), maxScrollTop(totalRows, viewportHeight, rowHeight));
+  }
+  return scrollTop;
+}
+
 /**
  * One geometry contract for DOM placement and backend page selection.
  *

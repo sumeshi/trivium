@@ -10,7 +10,9 @@ use trivium_engine::{
         projects::{create_project, CreateProjectPayload},
         rows::QuerySpec,
     },
-    project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
+    project_io::{
+        read_original_records, INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD,
+    },
     storage::load_flags,
     store::ProjectsStore,
 };
@@ -169,7 +171,7 @@ fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
 }
 
 #[test]
-fn maximum_width_annotated_exports_open_normally_and_restore_annotations() {
+fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotations() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("source.csv");
     let mut headers = (0..MAX_CSV_COLUMNS)
@@ -198,20 +200,23 @@ fn maximum_width_annotated_exports_open_normally_and_restore_annotations() {
     )
     .unwrap();
     let output = root.path().join("export.csv");
-    export_project(
-        &store,
-        ExportProjectPayload {
-            project_id: id,
-            destination: output.to_string_lossy().into(),
-            allow_overwrite: false,
-            scope: Some("all".into()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
-            include_annotations: Some(true),
-        },
-    )
-    .unwrap();
+    let export = |project_id, destination: &Path| {
+        export_project(
+            &store,
+            ExportProjectPayload {
+                project_id,
+                destination: destination.to_string_lossy().into(),
+                allow_overwrite: false,
+                scope: Some("all".into()),
+                spec: QuerySpec::default(),
+                columns: None,
+                row_indices: None,
+                include_annotations: Some(true),
+            },
+        )
+        .unwrap()
+    };
+    export(id, &output);
     let mut reader = CsvImporter::open(&output, None, BatchLimits::default()).unwrap();
     assert_eq!(reader.columns().len(), MAX_CSV_COLUMNS + 6);
     assert_eq!(reader.columns()[0].source, "trivium-safe_2");
@@ -226,11 +231,13 @@ fn maximum_width_annotated_exports_open_normally_and_restore_annotations() {
         frame.column(&first_source).unwrap().str().unwrap().get(0),
         Some("00123")
     );
+    let mut restored_id = id;
     for restore in [false, true] {
         let restored = create_project(&store, payload(&output, restore)).unwrap();
         assert_eq!(restored.meta.total_records, 1);
         let flags = load_flags(&store.database_path(&restored.meta.id)).unwrap();
         if restore {
+            restored_id = restored.meta.id;
             assert_eq!(flags[&0].flag, "critical");
             assert_eq!(
                 flags[&0].memo.as_deref(),
@@ -242,18 +249,57 @@ fn maximum_width_annotated_exports_open_normally_and_restore_annotations() {
             assert!(flags.is_empty());
         }
     }
+    let latest_note = "new note\r\n\"literal\"";
+    update_flag(
+        &store,
+        UpdateFlagPayload {
+            project_id: restored_id,
+            row_index: 0,
+            flag: Some("safe".into()),
+            memo: Some(Some(latest_note.into())),
+            tags: Some(vec!["latest".into()]),
+            bookmarked: Some(false),
+        },
+    )
+    .unwrap();
+    let repeated = root.path().join("repeated.csv");
+    let mut headers = export(restored_id, &repeated).columns;
+    assert_eq!(headers.len(), MAX_CSV_COLUMNS + 12);
+    assert_eq!(
+        [&headers[0], &headers[6], &headers[12]],
+        ["trivium-safe_3", "trivium-safe_2", "trivium-safe"]
+    );
+    let first_export_row = csv::Reader::from_path(&output)
+        .unwrap()
+        .records()
+        .next()
+        .unwrap()
+        .unwrap();
+    for restore in [false, true] {
+        let imported = create_project(&store, payload(&repeated, restore)).unwrap();
+        let source = imported.meta.columns.iter().map(|column| &column.source);
+        assert!(source.eq(&headers));
+        let records = read_original_records(&store.project_dir(&imported.meta.id)).unwrap();
+        let data = records[0].as_array().unwrap();
+        assert!(data[6..]
+            .iter()
+            .map(|cell| cell.as_str().unwrap())
+            .eq(first_export_row.iter()));
+        let flags = load_flags(&store.database_path(&imported.meta.id)).unwrap();
+        if restore {
+            assert_eq!(flags[&0].flag, "safe");
+            assert_eq!(flags[&0].memo.as_deref(), Some(latest_note));
+            assert_eq!(flags[&0].tags, ["latest"]);
+            assert!(!flags[&0].bookmarked);
+        } else {
+            assert!(flags.is_empty());
+        }
+    }
     // Merely resembling part of the side channel cannot bypass the limit.
-    let mut headers = csv::Reader::from_path(&output)
-        .unwrap()
-        .headers()
-        .unwrap()
-        .iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    headers[0] = "ordinary data".into();
+    headers[6] = "ordinary data".into();
     fs::write(&path, csv_bytes(&headers, &[])).unwrap();
     assert!(CsvImporter::open(&path, None, BatchLimits::default()).is_err());
-    headers[0] = "trivium-safe_2".into();
+    headers[6] = "trivium-safe_2".into();
     headers.push("overflow".into());
     fs::write(&path, csv_bytes(&headers, &[])).unwrap();
     let error = CsvImporter::open(&path, None, BatchLimits::default())

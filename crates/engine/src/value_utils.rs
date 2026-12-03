@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{Mutex, OnceLock};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use polars::prelude::{AnyValue, DataFrame, Series, TimeUnit};
 use serde_json::Value;
 
@@ -378,6 +379,17 @@ pub fn anyvalue_to_search_string(value: &AnyValue) -> Option<String> {
 }
 
 fn datetime_text(raw: i64, unit: TimeUnit, zoned: bool) -> String {
+    let mut text = String::new();
+    write_datetime_text(&mut text, raw, unit, zoned).expect("writing to a String");
+    text
+}
+
+fn write_datetime_text(
+    output: &mut impl fmt::Write,
+    raw: i64,
+    unit: TimeUnit,
+    zoned: bool,
+) -> fmt::Result {
     // Arrow stores an absolute instant. UTC text retains it even when the
     // Polars build cannot format a named timezone.
     let timestamp = match unit {
@@ -386,8 +398,8 @@ fn datetime_text(raw: i64, unit: TimeUnit, zoned: bool) -> String {
         TimeUnit::Milliseconds => DateTime::<Utc>::from_timestamp_millis(raw),
     };
     match timestamp {
-        Some(timestamp) if zoned => timestamp.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        Some(timestamp) => timestamp.naive_utc().to_string(),
-        None => raw.to_string(),
+        Some(timestamp) if zoned => timestamp.format("%Y-%m-%dT%H:%M:%S%.fZ").write_to(output),
+        Some(timestamp) => write!(output, "{}", timestamp.naive_utc()),
+        None => write!(output, "{raw}"),
     }
 }

@@ -51,7 +51,13 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
     original_annotation = annotation()
     cases = []
     try:
-        web.write('input[aria-label="Search rows"]', "source_id:r-0000001")
+        # The tab state needs an applied query. Dispatch the complete value so
+        # a slower runner never submits the unfinished scope prefix.
+        web.script("""
+          const search=document.querySelector('input[aria-label="Search rows"]');
+          search.value=arguments[0];
+          search.dispatchEvent(new Event('input', {bubbles: true}));
+        """, "source_id:r-0000001")
         web.applied(projectId=base, search="source_id:r-0000001")
         outer_query = web.query()
         outer_total = web.command("query_project_rows", {**outer_query, "offset": 0, "limit": 1})["total_filtered_rows"]

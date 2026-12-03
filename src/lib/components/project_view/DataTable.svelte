@@ -33,6 +33,7 @@
     logicalRowAt,
     maxScrollTop,
     scrollTopForRow,
+    scrollTopToRevealRow,
     virtualWindow
   } from '../../virtualScroll';
   import { useWorkspace } from "../../workspaceContext";
@@ -80,7 +81,7 @@
 
   let cellMenu: CellMenuState | null = null;
   let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'trigger'> | null = null;
-  let restoringRowControlFocus = false;
+  let restoringTableFocus = false;
   let columnMenu: { columnId: string; x: number; y: number; trigger: HTMLElement } | null = null;
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
@@ -244,16 +245,20 @@
     cellMenu = null;
   };
 
+  const restoreTableFocus = (trigger: HTMLElement) => {
+    // Both cells and headers reveal their column on ordinary keyboard focus.
+    restoringTableFocus = true;
+    try {
+      trigger.focus({ preventScroll: true });
+    } finally {
+      restoringTableFocus = false;
+    }
+  };
+
   const restoreRowControlFocus = (owner: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'trigger'> | null) => {
     if (owner?.projectId === projectId && owner.trigger.isConnected
       && owner.trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(owner.rowIndex)) {
-      // The cell's focus handler also pans the table to reveal keyboard focus.
-      restoringRowControlFocus = true;
-      try {
-        owner.trigger.focus({ preventScroll: true });
-      } finally {
-        restoringRowControlFocus = false;
-      }
+      restoreTableFocus(owner.trigger);
     }
   };
 
@@ -314,6 +319,15 @@
       x: event instanceof MouseEvent && event.clientX ? event.clientX : rect.left,
       y: event instanceof MouseEvent && event.clientY ? event.clientY : rect.bottom,
     };
+  };
+
+  const closeColumnMenu = (restoreFocus: boolean) => {
+    const owner = columnMenu;
+    columnMenu = null;
+    if (restoreFocus && owner?.trigger.isConnected
+      && owner.trigger.closest<HTMLElement>('[data-column-id]')?.dataset.columnId === owner.columnId) {
+      restoreTableFocus(owner.trigger);
+    }
   };
 
   const columnHeaderKey = (event: KeyboardEvent, columnId: string) => {
@@ -632,7 +646,7 @@
   const focusColumn = (index: number) => {
     if (!$bodyScrollEl) return;
     focusedColumnId = $visibleColumns[index] ?? null;
-    if (restoringRowControlFocus) return;
+    if (restoringTableFocus) return;
     $bodyScrollEl.scrollLeft = horizontalScrollForColumn(index, $visibleColumns, dataWidths,
       frozenLayout, stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth);
     syncHeader($bodyScrollEl.scrollLeft);
@@ -683,7 +697,16 @@
       const selector = destination === undefined ? '.column-heading' : `.data-row[data-position="${destination}"] > [data-column-id]`;
       const target = [...(root?.querySelectorAll<HTMLElement>(selector) ?? [])]
         .find((element) => element.dataset.columnId === column);
-      (destination === undefined ? target?.querySelector<HTMLButtonElement>('.column-sort') : target)?.focus({ preventScroll: true });
+      if (destination === undefined) {
+        target?.querySelector<HTMLButtonElement>('.column-sort')?.focus({ preventScroll: true });
+      } else if (root && target) {
+        const top = scrollTopToRevealRow(destination, root.scrollTop, effectiveTotalRows, root.clientHeight, $rowHeight);
+        if (top !== root.scrollTop) {
+          root.scrollTop = top;
+          queueScroll(root);
+        }
+        target.focus({ preventScroll: true });
+      }
     });
   };
 
@@ -876,6 +899,7 @@
               <button type="button" class="column-sort"
                 on:click={(event) => sortColumn(event, column.id)}
                 on:focus={() => focusColumn(column.index)}
+                on:mousedown={(event) => { if (event.button === 2) event.preventDefault(); }}
                 on:contextmenu={(event) => openColumnMenu(event, column.id)}
                 on:keydown={(event) => { columnTab(event, column.index); if (!event.defaultPrevented) columnHeaderKey(event, column.id); }}
                 aria-pressed={$sortKey === column.id}
@@ -1009,16 +1033,12 @@
       on:freeze={(event) => freezeColumn(event.detail.columnId)}
       on:unfreeze={unfreezeColumns}
       on:format={(event) => {
-        columnMenu?.trigger.focus({ preventScroll: true });
-        columnMenu = null;
+        closeColumnMenu(true);
         dispatch('columnFormat', event.detail);
       }}
       on:rule={(event) => { columnMenu = null; dispatch('columnRule', event.detail); }}
       on:group={(event) => { columnMenu = null; dispatch('columnGroup', event.detail); }}
-      on:close={(event) => {
-        if (event.detail.restoreFocus) columnMenu?.trigger.focus({ preventScroll: true });
-        columnMenu = null;
-      }} />
+      on:close={(event) => closeColumnMenu(event.detail.restoreFocus)} />
   {/key}
 {/if}
 

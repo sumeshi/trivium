@@ -2,6 +2,8 @@
 //! Restore uses the block's actual positions even when source-name collisions
 //! cause export to suffix its headers.
 
+use std::collections::HashSet;
+
 pub(crate) const ANNOTATION_COLUMNS: [&str; 6] = [
     "trivium-safe",
     "trivium-suspicious",
@@ -10,6 +12,10 @@ pub(crate) const ANNOTATION_COLUMNS: [&str; 6] = [
     "trivium-tags-json",
     "trivium-bookmarked",
 ];
+
+/// Allow bounded annotation history without changing the data column limit.
+/// Each annotated re-export can prepend one more complete block.
+pub(crate) const MAX_LEADING_ANNOTATION_COLUMNS: usize = 16 * ANNOTATION_COLUMNS.len();
 
 fn matches_header(actual: &str, canonical: &str) -> bool {
     actual == canonical
@@ -35,4 +41,58 @@ pub(crate) fn leading_block(headers: &[&str]) -> Option<()> {
         return None;
     }
     Some(())
+}
+
+pub(crate) fn leading_annotation_width<'a>(
+    headers: impl Iterator<Item = &'a str> + Clone,
+) -> usize {
+    let width = ANNOTATION_COLUMNS.len();
+    let prefix: Vec<_> = headers
+        .clone()
+        .take(MAX_LEADING_ANNOTATION_COLUMNS)
+        .collect();
+    let complete = prefix
+        .chunks_exact(width)
+        .take_while(|block| leading_block(block).is_some())
+        .count()
+        * width;
+    if complete <= width {
+        return complete;
+    }
+
+    // The exporter never uses an annotation header that appears again in
+    // the output. An ambiguous name stops the history exemption, while the
+    // original single-block recognition still applies.
+    let mut names = HashSet::new();
+    let duplicates: HashSet<_> = headers.filter(|name| !names.insert(*name)).collect();
+    prefix[..complete]
+        .chunks_exact(width)
+        .take_while(|block| block.iter().all(|name| !duplicates.contains(name)))
+        .count()
+        .max(1)
+        * width
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn history_exemption_is_bounded_and_excludes_ambiguous_block_names() {
+        let mut headers = Vec::from(ANNOTATION_COLUMNS.map(str::to_owned));
+        headers.extend(
+            (2..=17)
+                .flat_map(|round| ANNOTATION_COLUMNS.map(move |name| format!("{name}_{round}"))),
+        );
+        assert_eq!(
+            leading_annotation_width(headers.iter().map(String::as_str)),
+            MAX_LEADING_ANNOTATION_COLUMNS,
+        );
+
+        headers.push("trivium-memo_2".into());
+        assert_eq!(
+            leading_annotation_width(headers.iter().map(String::as_str)),
+            ANNOTATION_COLUMNS.len(),
+        );
+    }
 }

@@ -250,15 +250,17 @@ struct FloatBins {
 impl FloatBins {
     fn new(min: f64, max: f64, buckets: usize) -> Result<Self, String> {
         let span = max - min;
-        if !span.is_finite() {
-            return Err("Invalid range: span is too wide.".into());
-        }
         let edges: Vec<_> = (0..=buckets)
             .map(|index| {
+                let fraction = index as f64 / buckets as f64;
                 if index == buckets {
                     max
+                } else if span.is_finite() {
+                    min + span * fraction
                 } else {
-                    min + span * (index as f64 / buckets as f64)
+                    // Finite bounds of opposite signs can overflow when
+                    // subtracted. Each weighted endpoint still fits.
+                    min * (1.0 - fraction) + max * fraction
                 }
             })
             .collect();

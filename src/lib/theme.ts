@@ -52,6 +52,10 @@ async function themeDirectory() {
 async function readThemeFile(path: string) {
   return parseUserTheme(await readImportText(path, "theme"));
 }
+function cacheThemePreference(preference: string) {
+  try { localStorage.setItem(THEME_KEY, preference); } catch {}
+}
+
 export async function initTheme() {
   const revision = ++themeRevision;
   explicitSelectionRevision += 1;
@@ -73,18 +77,23 @@ export async function initTheme() {
   } catch (error) {
     if (load === catalogLoad) themeCatalogWarning.set(error instanceof Error ? error.message : "Could not load custom themes.");
   }
-  let loaded: Theme | null = null;
-  try { loaded = parseSavedTheme(localStorage.getItem(THEME_KEY)); } catch {}
-  if (!loaded) {
-    try { loaded = parseSavedTheme(await readPreference("theme.json")); } catch {}
-  }
+  let saved: Theme | null = null;
+  try {
+    await pendingWrite;
+    saved = parseSavedTheme(await readPreference("theme.json"));
+  } catch {}
   if (revision !== themeRevision) return;
-  const next = loaded ?? DEFAULT_THEME;
+  let cached: Theme | null = null;
+  if (saved) cacheThemePreference(JSON.stringify(createThemePreference(saved)));
+  else {
+    try { cached = parseSavedTheme(localStorage.getItem(THEME_KEY)); } catch {}
+  }
+  const next = saved ?? cached ?? DEFAULT_THEME;
   applyThemeAttr(next); theme.set(next);
 }
 function persistTheme(next: Theme) {
   const preference = JSON.stringify(createThemePreference(next), null, 2);
-  try { localStorage.setItem(THEME_KEY, preference); } catch {}
+  cacheThemePreference(preference);
   const write = queueWrite(() => writePreference("theme.json", preference));
   // Browser fallback remains usable; the raw failure stays in the close drain.
   return write.catch(() => {});
@@ -147,7 +156,7 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
     themeRevision += 1;
     lastSelectedWrite = intent;
     applyThemeAttr(value); theme.set(value);
-    try { localStorage.setItem(THEME_KEY, preference); } catch {}
+    cacheThemePreference(preference);
   }
   return saved;
 }

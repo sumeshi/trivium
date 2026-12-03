@@ -142,6 +142,39 @@ fn write_cell_csv(path: &Path, source: &str, value: &str) {
 }
 
 #[test]
+fn malformed_quotes_never_replace_saved_iocs_but_quoted_multiline_values_import() {
+    let fixture = Fixture::new();
+    let project = fixture.case("events.csv", "host\nalpha\nbeta\n");
+    let path = fixture.root.join("rules.csv");
+    let saved = fixture.snapshot(project.id);
+    for (bad, message) in [
+        ("\"sample", "Unterminated quoted CSV field"),
+        ("\"sample\"suffix", "Unexpected text after a closing quote"),
+    ] {
+        fs::write(
+            &path,
+            format!(
+                "flag,tag,query,column,value\r\nsafe,valid,alpha,,\r\ncritical,bad,,host,{bad}"
+            ),
+        )
+        .unwrap();
+        let error = fixture.import(project.id, &path).unwrap_err().to_string();
+        assert!(
+            error.contains(message) && error.contains("line 3"),
+            "{error}"
+        );
+        assert_eq!(fixture.snapshot(project.id), saved);
+    }
+
+    let exact = "alpha\r\n\"beta\",gamma";
+    write_cell_csv(&path, "host", exact);
+    let imported = fixture.import(project.id, &path).unwrap();
+    assert_eq!(imported.len(), 1);
+    assert_eq!(imported[0].cell.as_ref().unwrap().value, exact);
+    assert_eq!(fixture.snapshot(project.id).1, saved.1);
+}
+
+#[test]
 fn csv_source_names_and_json_pointers_follow_fields_across_reordered_cases() {
     for (first_name, first_body, next_name, next_body, source) in [
         (

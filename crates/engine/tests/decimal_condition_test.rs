@@ -53,7 +53,7 @@ fn unparseable_numeric_sources_do_not_match_but_invalid_bounds_remain_errors() {
 }
 
 #[test]
-fn single_value_float_histograms_use_one_inclusive_bin_and_reject_infinite_spans() {
+fn float_histograms_keep_single_values_inclusive_and_large_bounds_finite() {
     for series in [
         Series::new("n".into(), ["1.5"; 3]),
         Series::new("n".into(), [1.5_f64; 3]),
@@ -101,11 +101,6 @@ fn single_value_float_histograms_use_one_inclusive_bin_and_reject_infinite_spans
                 }
             }
         }
-    }
-    let series = Series::new("n".into(), ["-1e308", "1e308"]);
-    for range in [None, Some(("-1e308", "1e308"))] {
-        let error = histogram_series_ranged("n", &series, &[0, 1], 3, range).unwrap_err();
-        assert!(error.contains("span is too wide"), "{error}");
     }
     let series = Series::new("n".into(), ["1e307", "1e308"]);
     let histogram = histogram_series_ranged("n", &series, &[0, 1], 50, None).unwrap();

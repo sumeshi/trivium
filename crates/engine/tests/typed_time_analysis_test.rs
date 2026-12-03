@@ -305,7 +305,7 @@ fn typed_parquet_analysis_survives_reopen_without_changing_stored_units() {
 }
 
 #[test]
-fn nearby_csv_formats_saved_zoned_datetimes_as_exact_utc_instants() {
+fn nearby_and_stats_format_saved_zoned_datetimes_as_exact_utc_instants() {
     use trivium_engine::{
         jobs::JobContext,
         ops::nearby::{open_nearby_csv, OpenNearbyCsvPayload},
@@ -326,6 +326,24 @@ fn nearby_csv_formats_saved_zoned_datetimes_as_exact_utc_instants() {
             .into_datetime(TimeUnit::Nanoseconds, zone)
             .into_series();
         let id = saved_case(&store, series);
+        let stats = ops::stats::column_stats(
+            &store,
+            serde_json::from_value(json!({"projectId":id,"column":"c000001"})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stats.kind, "datetime");
+        assert_eq!((stats.missing, stats.unique), (0, 2));
+        assert_eq!(
+            stats
+                .top
+                .iter()
+                .map(|value| (value.value.as_str(), value.count))
+                .collect::<Vec<_>>(),
+            [
+                ("1969-12-31T23:59:59.999999999Z", 1),
+                ("1970-01-01T00:00:00.000000001Z", 1),
+            ]
+        );
         let derived = open_nearby_csv(
             &store,
             OpenNearbyCsvPayload {

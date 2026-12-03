@@ -27,7 +27,7 @@ pub const DEFAULT_BATCH_ROWS: usize = 50_000;
 /// Parsing, the incoming record and Polars conversion use extra memory. One
 /// oversized record still forms its own batch because it cannot be split.
 pub const DEFAULT_BATCH_BYTES: usize = 8 * 1024 * 1024;
-/// Source columns, excluding one complete leading Trivium annotation block.
+/// Source columns, excluding up to 16 recognized leading Trivium annotation blocks.
 pub const MAX_CSV_COLUMNS: usize = 4_096;
 /// Read buffer for the UTF-16 adapter and the CSV reader. The UTF-16 adapter
 /// reads through `BufReader`, so surrogate pairs and CRLF can cross `read`

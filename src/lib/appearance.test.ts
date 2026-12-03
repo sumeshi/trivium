@@ -5,7 +5,7 @@ import { EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseSavedTheme, pars
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
 import { initTheme, importThemeFile, setTheme, theme } from "./theme.ts";
-import { clearWallpaper, importWallpaper, initWallpaper, setWallpaperSettings, wallpaper } from "./appearance.ts";
+import { clearWallpaper, importWallpaper, initWallpaper, setWallpaperSettings, wallpaper, wallpaperWarning } from "./appearance.ts";
 import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings, wallpaperVisible } from "./appearanceModel.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./saveDrain.ts";
 
@@ -88,7 +88,9 @@ async function environment(run: (f: { files: Map<string, string>; cache: Map<str
         .map(path => ({ name: path.split("/").at(-1), isFile: true }));
       if (command === "read_preference" || command === "read_import_text") {
         const path = command === "read_preference" ? `/managed/${(args as { key: string }).key}` : (args as { path: string }).path;
-        const bytes = await handleRead(path, [...new TextEncoder().encode(files.get(path) ?? "")]);
+        const text = files.get(path);
+        const bytes = await handleRead(path, [...new TextEncoder().encode(text ?? "")]);
+        if (command === "read_preference" && text === undefined) return null;
         return new TextDecoder().decode(Uint8Array.from(bytes));
       }
       if (command === "write_preference" || command === "save_theme_profile") {
@@ -130,9 +132,90 @@ test("custom theme import saves an owned copy before registering and restores it
     assert.equal(getUserTheme("user:restored-from-disk"), null);
     f.files.set("/managed/themes/restored-from-disk.json", JSON.stringify(diskOnly));
     f.files.set("/managed/theme.json", JSON.stringify({ version: 2, theme: "user:restored-from-disk" }));
-    f.cache.delete("trivium:theme");
+    // The cache still contains Light, which was selected before the disk write.
+    const writes = f.writes.length;
     await initTheme();
     assert.equal(get(theme), "user:restored-from-disk");
+    assert.equal(parseSavedTheme(f.cache.get("trivium:theme")), "user:restored-from-disk");
+    assert.equal(f.writes.length, writes);
+  });
+});
+
+test("appearance startup falls back to valid browser settings when native preferences are unavailable", async () => {
+  await environment(async f => {
+    const settings = { ...DEFAULT_WALLPAPER, enabled: true, strength: 52 };
+    f.cache.set("trivium:theme", JSON.stringify({ version: 2, theme: "dark" }));
+    f.cache.set("trivium:wallpaper", JSON.stringify(settings));
+    // First restore with absent files, then with an unavailable native reader.
+    await Promise.all([initTheme(), initWallpaper()]);
+    assert.equal(get(theme), "dark");
+    assert.deepEqual(get(wallpaper).settings, settings);
+    f.readHandler(async () => { throw new Error("Native preferences are not available"); });
+    await Promise.all([initTheme(), initWallpaper()]);
+    assert.equal(get(theme), "dark");
+    assert.deepEqual(get(wallpaper).settings, settings);
+    assert.equal(f.writes.length, 0);
+  });
+});
+
+test("late native appearance reads preserve explicit preferences chosen during startup", async () => {
+  await environment(async f => {
+    const gate = deferred();
+    f.files.set("/managed/theme.json", JSON.stringify({ version: 2, theme: "light" }));
+    f.files.set("/managed/appearance.json", JSON.stringify(DEFAULT_WALLPAPER));
+    f.readHandler(async (_path, bytes) => { await gate.promise; return bytes; });
+    const startup = Promise.all([initTheme(), initWallpaper()]);
+    await turn();
+    assert.equal(f.calls.filter(command => command === "read_preference").length, 2);
+    const chosen = { ...DEFAULT_WALLPAPER, enabled: true, strength: 61 };
+    await Promise.all([setTheme("dark"), setWallpaperSettings(chosen)]);
+    gate.resolve();
+    await startup;
+    assert.equal(get(theme), "dark");
+    assert.deepEqual(get(wallpaper).settings, chosen);
+    assert.equal(parseSavedTheme(f.cache.get("trivium:theme")), "dark");
+    assert.deepEqual(parseWallpaperSettings(f.cache.get("trivium:wallpaper")), chosen);
+  });
+});
+
+test("a corrupt wallpaper keeps committed native preferences when choosing a replacement", async () => {
+  await environment(async f => {
+    const saved = { ...DEFAULT_WALLPAPER, enabled: true, strength: 77 };
+    f.files.set("/managed/appearance.json", JSON.stringify(saved));
+    f.cache.set("trivium:wallpaper", JSON.stringify({ ...saved, strength: 12 }));
+    f.imageHandler(async command => {
+      if (command === "load_wallpaper") throw new Error("Could not decode background image");
+      return image;
+    });
+    await initWallpaper();
+    assert.deepEqual(get(wallpaper), { settings: saved, image: null });
+    assert.match(get(wallpaperWarning), /Could not load the background image/);
+    assert.deepEqual(JSON.parse(f.cache.get("trivium:wallpaper")!), saved);
+    assert.equal(f.writes.length, 0);
+
+    await importWallpaper("/source/replacement.png");
+    assert.deepEqual(get(wallpaper), { settings: saved, image });
+    assert.equal(get(wallpaperWarning), "");
+    assert.deepEqual(JSON.parse(f.files.get("/managed/appearance.json")!), saved);
+  });
+});
+
+test("a replacement requested during startup waits for saved wallpaper strength", async () => {
+  await environment(async f => {
+    const saved = { ...DEFAULT_WALLPAPER, enabled: false, strength: 82 };
+    f.files.set("/managed/appearance.json", JSON.stringify(saved));
+    const preference = deferred();
+    f.readHandler(async (_path, bytes) => { await preference.promise; return bytes; });
+    const startup = initWallpaper();
+    const replacing = importWallpaper("/source/replacement.png");
+    await turn();
+    assert.ok(f.calls.includes("read_preference"));
+    assert.ok(!f.calls.includes("import_wallpaper"));
+    preference.resolve();
+    await Promise.all([startup, replacing]);
+    const expected = { ...saved, enabled: true };
+    assert.deepEqual(get(wallpaper).settings, expected);
+    assert.deepEqual(JSON.parse(f.files.get("/managed/appearance.json")!), expected);
   });
 });
 

@@ -359,6 +359,16 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             json!(8),
         ),
         (
+            "{\"id\":9,\"method\":\"hello\",\"params\":{\"search\":\"alpha\",\"search\":\"beta\"}}\n",
+            "invalid_params",
+            json!(9),
+        ),
+        (
+            "{\"id\":10,\"method\":\"hello\",\"params\":{\"nested\":[{\"key\":1,\"key\":2}]}}\n",
+            "invalid_params",
+            json!(10),
+        ),
+        (
             "{\"id\":\"missing\",\"method\":\"missing\"}\n",
             "unknown_method",
             json!("missing"),

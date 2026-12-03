@@ -1,4 +1,4 @@
-use std::io::{self, BufReader, Cursor, Read, Seek, SeekFrom, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -6,6 +6,7 @@ use csv::{ReaderBuilder, WriterBuilder};
 
 use crate::export::limited::write_limited;
 use crate::flags::normalize_flag_value;
+use crate::import::csv::{PhysicalPositions, QuoteCheckedReader};
 use crate::models::{ColumnMeta, IocCellMatch, IocEntry};
 
 pub const MAX_IOC_CELL_VALUE_BYTES: usize = 64 * 1024;
@@ -49,20 +50,31 @@ pub fn read_ioc_csv(path: &Path) -> Result<Vec<IocEntry>> {
     )?;
     // Bound actual reads too: a regular file can grow after the metadata check.
     // Parse only this bounded snapshot, including headers and quoted fields.
-    let source = Cursor::new(read_ioc_csv_bytes(source)?);
+    let positions = PhysicalPositions::default();
+    let source = QuoteCheckedReader::new(
+        Cursor::new(read_ioc_csv_bytes(source)?),
+        b',',
+        None,
+        positions.clone(),
+    );
     let mut reader = ReaderBuilder::new().has_headers(true).from_reader(source);
-    validate_ioc_csv_headers(reader.headers()?)?;
-    let mut records = reader.into_records();
+    let headers = reader
+        .headers()
+        .map_err(|error| anyhow::anyhow!("IOC CSV header: {}", positions.error(&error)))?;
+    validate_ioc_csv_headers(headers)?;
+    if let Some(error) = positions.record(headers.position())?.quote_error() {
+        bail!("IOC CSV header: {error}");
+    }
     let mut entries = Vec::new();
-    let mut index = 0;
-    while let Some(record) = records.next() {
-        let record = record.with_context(|| "failed to read IOC CSV record")?;
+    for record in reader.into_records() {
+        let record = record.map_err(|error| {
+            anyhow::anyhow!("Failed to read IOC CSV record: {}", positions.error(&error))
+        })?;
+        let start = positions.record(record.position())?;
+        if let Some(error) = start.quote_error() {
+            bail!("IOC CSV: {error}");
+        }
         let flag_value = record.get(0).unwrap_or("");
-        let line = record
-            .position()
-            .map(|position| position.line())
-            .unwrap_or(index + 2);
-        index += 1;
         let flag = flag_value.to_string();
         let tag = record.get(1).unwrap_or("").to_string();
         let query = record.get(2).unwrap_or("").to_string();
@@ -89,18 +101,10 @@ pub fn read_ioc_csv(path: &Path) -> Result<Vec<IocEntry>> {
             Ok(Some(entry)) => push_ioc_entry(&mut entries, entry)?,
             Ok(None) => {}
             Err(error) => {
-                // csv::Position can precede a leftover LF or skipped blank
-                // lines. Seek only after validation has failed: parsing ends
-                // here, so the reader's buffered source is never reused.
-                let line = record
-                    .position()
-                    .and_then(|position| {
-                        physical_record_line(records.reader_mut().get_mut(), position.byte()).ok()
-                    })
-                    .unwrap_or(line);
                 let detail = error.to_string();
                 bail!(
-                    "IOC CSV line {line}: {}",
+                    "IOC CSV line {}: {}",
+                    start.line,
                     detail.strip_prefix("IOC CSV: ").unwrap_or(&detail)
                 );
             }
@@ -137,36 +141,6 @@ fn push_ioc_entry(entries: &mut Vec<IocEntry>, entry: IocEntry) -> Result<()> {
     check_ioc_rule_count(entries.len() + 1)?;
     entries.push(entry);
     Ok(())
-}
-
-fn physical_record_line(source: &mut (impl Read + Seek), offset: u64) -> io::Result<u64> {
-    source.seek(SeekFrom::Start(0))?;
-    let mut line = 1;
-    let mut previous_cr = false;
-    let mut advance = |byte| {
-        if byte == b'\r' || (byte == b'\n' && !previous_cr) {
-            line += 1;
-        }
-        previous_cr = byte == b'\r';
-    };
-    let mut remaining = offset;
-    let mut buffer = [0u8; 8192];
-    while remaining > 0 {
-        let length = remaining.min(buffer.len() as u64) as usize;
-        source.read_exact(&mut buffer[..length])?;
-        for &byte in &buffer[..length] {
-            advance(byte);
-        }
-        remaining -= length as u64;
-    }
-    for byte in BufReader::new(source).bytes() {
-        let byte = byte?;
-        if !matches!(byte, b'\r' | b'\n') {
-            break;
-        }
-        advance(byte);
-    }
-    Ok(line)
 }
 
 pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Write) -> Result<()> {
@@ -281,6 +255,7 @@ pub(crate) fn validate_cell_columns(entries: &[IocEntry], columns: &[ColumnMeta]
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
 
     struct CountReads<'a, R> {
         source: R,

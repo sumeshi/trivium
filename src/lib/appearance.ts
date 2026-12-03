@@ -6,32 +6,45 @@ import { DEFAULT_WALLPAPER, parseWallpaperImage, parseWallpaperSettings } from "
 import type { WallpaperImage, WallpaperSettings } from "./appearanceModel";
 
 const KEY = "trivium:wallpaper";
-let revision = 0;
+let settingsRevision = 0;
 let enabledRevision = 0;
 let pendingWrite = Promise.resolve();
 let pendingImage = Promise.resolve();
 let scheduled: { settings: WallpaperSettings; timer: ReturnType<typeof setTimeout>; release: () => void; operation: Promise<void> } | null = null;
 export const wallpaper = writable<{ settings: WallpaperSettings; image: WallpaperImage | null }>({ settings: { ...DEFAULT_WALLPAPER }, image: null });
 export const wallpaperWarning = writable("");
+function cacheSettings(settings: WallpaperSettings) {
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {}
+}
+
 export async function initWallpaper() {
-  const atStart = ++revision;
-  let settings: WallpaperSettings | null = null;
-  try { settings = parseWallpaperSettings(localStorage.getItem(KEY)); } catch {}
-  if (!settings) {
-    try { settings = parseWallpaperSettings(await readPreference("appearance.json")); } catch {}
-  }
+  const atStart = ++settingsRevision;
+  // Load preferences and the image before any later image replacement, which
+  // inherits the current settings when it commits.
   const operation = pendingImage.then(async () => {
+    let saved: WallpaperSettings | null = null;
+    try {
+      await pendingWrite;
+      saved = parseWallpaperSettings(await readPreference("appearance.json"));
+    } catch {}
+    if (atStart === settingsRevision) {
+      let cached: WallpaperSettings | null = null;
+      if (saved) cacheSettings(saved);
+      else {
+        try { cached = parseWallpaperSettings(localStorage.getItem(KEY)); } catch {}
+      }
+      const settings = saved ?? cached ?? { ...DEFAULT_WALLPAPER };
+      wallpaper.update(current => ({ ...current, settings }));
+    }
+
+    let image: WallpaperImage | null = null;
     try {
       const loaded = await invoke<WallpaperImage | null>("load_wallpaper");
-      const image = loaded ? parseWallpaperImage(loaded) : null;
-      wallpaper.update(current => ({
-        settings: atStart === revision ? settings ?? { ...DEFAULT_WALLPAPER } : current.settings,
-        image,
-      }));
+      image = loaded ? parseWallpaperImage(loaded) : null;
+      wallpaperWarning.set("");
     } catch { wallpaperWarning.set("Could not load the background image. Choose it again."); }
+    wallpaper.update(current => ({ ...current, image }));
   });
-  // Startup reads share image ordering too: an old load response can never
-  // arrive after a newly imported managed copy has been committed to the UI.
   pendingImage = operation.catch(() => {});
   await operation;
 }
@@ -39,7 +52,7 @@ function writeSettings(settings: WallpaperSettings) {
   return writePreference("appearance.json", JSON.stringify(settings, null, 2));
 }
 function persist(settings: WallpaperSettings, coalesce = false) {
-  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {}
+  cacheSettings(settings);
   if (coalesce && scheduled) {
     scheduled.settings = settings;
     clearTimeout(scheduled.timer);
@@ -76,13 +89,12 @@ export function setWallpaperSettings(next: WallpaperSettings): Promise<void> {
   if (!checked) return Promise.reject(new Error("Invalid background settings."));
   return acceptSave(() => {
     if (checked.enabled !== get(wallpaper).settings.enabled) enabledRevision += 1;
-    revision += 1; wallpaper.update(value => ({ ...value, settings: checked }));
+    settingsRevision += 1; wallpaper.update(value => ({ ...value, settings: checked }));
     return persist(checked, true);
   });
 }
 export function importWallpaper(path: string): Promise<void> {
   return acceptSave(() => {
-    revision += 1;
     const enabledAtStart = enabledRevision;
     // Commit each managed-file response in request order, including an earlier
     // successful import followed by a failed one. Settings edits stay independent.
@@ -99,7 +111,6 @@ export function importWallpaper(path: string): Promise<void> {
 }
 export function clearWallpaper(): Promise<void> {
   return acceptSave(() => {
-    revision += 1;
     const operation = pendingImage.then(async () => {
       await invoke("clear_wallpaper");
       const settings = { ...get(wallpaper).settings, enabled: false };

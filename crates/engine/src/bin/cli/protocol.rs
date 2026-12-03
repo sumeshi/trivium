@@ -1,5 +1,6 @@
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, value::RawValue, Value};
+use trivium_engine::import::parse_json_value;
 use trivium_engine::store::ProjectsStore;
 
 use super::dispatch;
@@ -7,20 +8,20 @@ use super::dispatch;
 fn version_one() -> u32 {
     1
 }
-fn empty_params() -> Value {
-    json!({})
+fn empty_params() -> &'static RawValue {
+    serde_json::from_str("{}").expect("valid empty params")
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+struct Request<'a> {
     #[serde(default = "version_one")]
     version: u32,
     #[serde(default)]
     id: Option<Value>,
     method: String,
-    #[serde(default = "empty_params")]
-    params: Value,
+    #[serde(borrow, default = "empty_params")]
+    params: &'a RawValue,
 }
 
 pub(super) struct Failure {
@@ -44,7 +45,7 @@ pub(super) fn error(id: Option<Value>, code: &str, message: &str) -> Value {
 pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Value {
     // Deserialize the envelope directly so duplicate fields cannot be
     // collapsed into one key before serde validates the request structure.
-    let request: Request = match serde_json::from_slice(line) {
+    let request: Request<'_> = match serde_json::from_slice(line) {
         Ok(request) if line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{') => {
             request
         }
@@ -69,7 +70,7 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Value {
             "Only protocol version 1 is supported.",
         );
     }
-    if !request.params.is_object() {
+    if !request.params.get().trim_start().starts_with('{') {
         return error(
             request.id,
             "invalid_params",
@@ -87,7 +88,13 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Value {
             "id must be a string, number, or null.",
         );
     }
-    match dispatch::dispatch(store, &request.method, request.params) {
+    // Preserve the original parameter text through envelope validation so
+    // duplicate keys at any depth are rejected before an operation can run.
+    let params = match parse_json_value(request.params.get().as_bytes()) {
+        Ok(params) => params,
+        Err(failure) => return error(request.id, "invalid_params", &failure.to_string()),
+    };
+    match dispatch::dispatch(store, &request.method, params) {
         Ok(result) => {
             let mut response = json!({"version":1, "id":request.id, "ok":true});
             // json! would serialize and copy the entire result tree again.

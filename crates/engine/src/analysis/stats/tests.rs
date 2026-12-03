@@ -1,5 +1,6 @@
 use super::*;
-use polars::prelude::{AnyValue, NamedFrom};
+use polars::prelude::{AnyValue, NamedFrom, TimeUnit, TimeZone};
+use std::sync::Arc;
 
 fn accumulator(distinct: usize, bytes: usize) -> StatsAccumulator {
     StatsAccumulator::with_limits("value", &DataType::String, StatsLimits { distinct, bytes })
@@ -154,6 +155,27 @@ fn bounded_text_matches_scalar_and_list_search_text() {
         text::present_text(&trailing_null, 2).unwrap().unwrap(),
         "ab"
     );
+}
+
+#[test]
+fn bounded_datetime_text_uses_the_same_utc_spelling_at_the_byte_limit() {
+    let zone = TimeZone::UTC;
+    let borrowed = AnyValue::Datetime(-1, TimeUnit::Nanoseconds, Some(&zone));
+    let owned = AnyValue::DatetimeOwned(1, TimeUnit::Nanoseconds, Some(Arc::new(zone.clone())));
+    for (value, text) in [
+        (borrowed, "1969-12-31T23:59:59.999999999Z"),
+        (owned, "1970-01-01T00:00:00.000000001Z"),
+    ] {
+        assert_eq!(
+            text::present_text(&value, text.len()).unwrap().unwrap(),
+            text
+        );
+        assert!(text::present_text(&value, text.len() - 1).is_err());
+        assert_eq!(
+            crate::value_utils::anyvalue_to_search_string(&value).as_deref(),
+            Some(text)
+        );
+    }
 }
 
 #[test]

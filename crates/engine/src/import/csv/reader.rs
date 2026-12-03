@@ -8,7 +8,7 @@ use std::{
 
 use super::{invalid_delimiter, valid_delimiter, BatchLimits};
 use crate::{
-    annotation_columns::{leading_block, ANNOTATION_COLUMNS},
+    annotation_columns::leading_annotation_width,
     error::AppError,
     import::{
         column_id,
@@ -41,7 +41,7 @@ fn validate_width(
     let source_columns = width.saturating_sub(annotations);
     if source_columns > max_columns {
         return Err(AppError::Message(format!(
-            "{location} has {source_columns} data columns; the limit is {max_columns} (plus a complete leading Trivium annotation block). No columns were discarded."
+            "{location} has {source_columns} data columns; the limit is {max_columns} (plus recognized leading Trivium annotation columns). No columns were discarded."
         )));
     }
     Ok(())
@@ -141,8 +141,7 @@ pub(super) fn prepare(
         csv::StringRecord::new()
     };
     let annotations = if options.has_headers {
-        let leading: Vec<_> = headers.iter().take(ANNOTATION_COLUMNS.len()).collect();
-        leading_block(&leading).map_or(0, |_| ANNOTATION_COLUMNS.len())
+        leading_annotation_width(headers.iter())
     } else {
         0
     };
@@ -166,7 +165,7 @@ pub(super) fn prepare(
     }
     if options.recover {
         let mut width = original_width;
-        // A complete leading annotation block keeps the same allowance as the
+        // The leading annotation columns keep the same allowance as the
         // strict importer. Generated ordinary names never grant an allowance.
         for record in reader.byte_records() {
             job.check_cancelled()?;

@@ -132,7 +132,12 @@ impl Fixture {
                     u64::from(ids.contains(&1)),
                     "{bucket:?}"
                 );
-                assert_eq!(bucket.flags.unflagged, 0);
+                assert_eq!(
+                    bucket.flags.unflagged,
+                    ids.iter()
+                        .filter(|row| !self.flags.contains_key(row))
+                        .count() as u64
+                );
             } else {
                 assert_eq!(bucket.flags.safe + bucket.flags.critical, 0);
                 assert_eq!(bucket.flags.unflagged, bucket.count);
@@ -143,7 +148,7 @@ impl Fixture {
     }
 
     fn all_histograms(&self, range: Option<(&str, &str)>) -> Vec<(Histogram, bool)> {
-        let rows = [0, 1];
+        let rows = (0..self.series.len()).collect::<Vec<_>>();
         vec![
             (
                 histogram_series_ranged(&self.column, &self.series, &rows, 3, range).unwrap(),
@@ -218,6 +223,27 @@ fn automatic_decimal_bucket_labels_preserve_exact_source_extents_and_query_count
             assert_eq!(histogram.outside, 0);
             assert_eq!(histogram.buckets.first().unwrap().start, values[0]);
             assert_eq!(histogram.buckets.last().unwrap().end, values[1]);
+            fixture.assert_intervals(&histogram, annotated);
+        }
+    }
+}
+
+#[test]
+fn finite_extrema_that_overflow_the_float_span_keep_exact_bucket_membership() {
+    let fixture = Fixture::new(&["-1e308", "0", "1e308"]);
+    for range in [None, Some(("-1e308", "1e308"))] {
+        for (histogram, annotated) in fixture.all_histograms(range) {
+            assert_eq!(histogram.buckets.first().unwrap().start, "-1e308");
+            assert_eq!(histogram.buckets.last().unwrap().end, "1e308");
+            assert_eq!(
+                histogram
+                    .buckets
+                    .iter()
+                    .map(|bucket| bucket.count)
+                    .collect::<Vec<_>>(),
+                [1, 1, 1]
+            );
+            assert_eq!(histogram.outside, 0);
             fixture.assert_intervals(&histogram, annotated);
         }
     }
