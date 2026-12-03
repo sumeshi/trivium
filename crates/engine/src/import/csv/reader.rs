@@ -44,7 +44,7 @@ pub(crate) fn validate_width(
 ) -> Result<(), AppError> {
     let source_columns = width.saturating_sub(annotations);
     if source_columns > max_columns {
-        return Err(AppError::Message(format!(
+        return Err(AppError::InvalidImportSource(format!(
             "{location} has {source_columns} data columns; the limit is {max_columns} (plus recognized leading Trivium annotation columns). No columns were discarded."
         )));
     }
@@ -135,12 +135,7 @@ pub(super) fn prepare(
     let mut headers = if options.has_headers || !options.recover {
         reader
             .headers()
-            .map_err(|e| {
-                AppError::Message(format!(
-                    "Failed to parse the {first_kind}: {}",
-                    positions.error(&e)
-                ))
-            })?
+            .map_err(|error| positions.parse_error(first_kind, &error))?
             .clone()
     } else {
         csv::StringRecord::new()
@@ -169,7 +164,7 @@ pub(super) fn prepare(
         )?;
     }
     let flag_columns = if columns.restore_annotations {
-        FlagColumns::from_headers(headers.iter()).map_err(AppError::Message)?
+        FlagColumns::from_headers(headers.iter()).map_err(AppError::InvalidImportSource)?
     } else {
         FlagColumns::default()
     };
@@ -182,12 +177,7 @@ pub(super) fn prepare(
             let record = match record {
                 Ok(record) => record,
                 Err(error) if unreadable_tail(&error).is_some() => break,
-                Err(error) => {
-                    return Err(AppError::Message(format!(
-                        "Failed to parse the CSV data: {}",
-                        positions.error(&error)
-                    )))
-                }
+                Err(error) => return Err(positions.parse_error("CSV data", &error)),
             };
             let start = positions.record(record.position())?;
             let record_width = record.len();
@@ -225,19 +215,16 @@ pub(super) fn prepare(
             columns,
         )?;
         if options.has_headers {
-            reader.headers().map_err(|e| {
-                AppError::Message(format!(
-                    "Failed to parse the CSV header: {}",
-                    positions.error(&e)
-                ))
-            })?;
+            reader
+                .headers()
+                .map_err(|error| positions.parse_error("CSV header", &error))?;
             if !headers.is_empty() {
                 positions.line(headers.position())?;
             }
         }
     }
     if headers.is_empty() {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidImportSource(
             "The CSV data has no readable columns.".into(),
         ));
     }

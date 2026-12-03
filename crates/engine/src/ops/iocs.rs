@@ -8,12 +8,12 @@ use crate::{
     error::AppError,
     export::atomic::{validate_destination, write_atomically},
     ioc::{
-        load_ioc_entries, prepare_ioc_entries, read_ioc_csv, save_prepared_ioc_entries,
+        load_ioc_entries, prepare_ioc_entries_checked, read_ioc_csv, save_prepared_ioc_entries,
         validate_cell_columns, write_ioc_csv_to_writer,
     },
     jobs::JobContext,
     models::{ColumnMeta, IocEntry, ProjectMeta},
-    search::{is_tag_scope, validate_search_query, MAX_QUERY_BYTES},
+    search::{is_tag_scope, search_scopes, validate_search_query, MAX_QUERY_BYTES},
     store::ProjectsStore,
 };
 
@@ -55,7 +55,7 @@ pub fn save_iocs(store: &ProjectsStore, payload: SaveIocsPayload) -> Result<(), 
         return Err(AppError::Message("Project not found.".into()));
     };
     let project_dir = store.project_dir(&meta.id);
-    let entries = prepare_project_entries(&meta, payload.entries)?;
+    let entries = prepare_project_entries(&meta, payload.entries).map_err(invalid_rules)?;
     save_prepared_ioc_entries(&project_dir, &entries).map_err(AppError::from)?;
 
     Ok(())
@@ -121,7 +121,7 @@ pub fn export_iocs(store: &ProjectsStore, payload: ExportIocsPayload) -> Result<
         Some(entries) => entries,
         None => load_ioc_entries(&project_dir).map_err(AppError::from)?,
     };
-    let entries = prepare_csv_entries(&meta, entries, CsvColumns::Export)?;
+    let entries = prepare_csv_entries(&meta, entries, CsvColumns::Export).map_err(invalid_rules)?;
     let destination = PathBuf::from(payload.destination);
     write_atomically(
         &destination,
@@ -131,12 +131,22 @@ pub fn export_iocs(store: &ProjectsStore, payload: ExportIocsPayload) -> Result<
     )
 }
 
+fn invalid_rules(error: AppError) -> AppError {
+    AppError::InvalidIocRules(error.into())
+}
+
 /// Validate all criteria and source IDs before replacing settings or outputs.
 fn prepare_project_entries(
     meta: &ProjectMeta,
     entries: Vec<IocEntry>,
 ) -> Result<Vec<IocEntry>, AppError> {
-    let entries = prepare_ioc_entries(entries).map_err(AppError::from)?;
+    let entries = prepare_ioc_entries_checked(entries, |rule, entry| {
+        for scope in search_scopes(ioc_query_text(&entry.query)) {
+            validate_query_scope(scope.name, &meta.columns, rule)?;
+        }
+        Ok(())
+    })
+    .map_err(AppError::from)?;
     if entries.iter().any(|entry| entry.cell.is_some()) {
         validate_cell_columns(&entries, &meta.columns).map_err(AppError::from)?;
     }
@@ -154,53 +164,58 @@ fn prepare_csv_entries(
     entries: Vec<IocEntry>,
     direction: CsvColumns,
 ) -> Result<Vec<IocEntry>, AppError> {
-    let mut entries = prepare_ioc_entries(entries).map_err(AppError::from)?;
-    let columns = &meta.columns;
-    for (index, entry) in entries.iter_mut().enumerate() {
-        let Some(cell) = &mut entry.cell else {
-            entry.query = prepare_csv_query(&entry.query, columns, &direction, index + 1)?;
-            continue;
-        };
-        let source = match direction {
-            CsvColumns::Import => cell.column.as_str(),
-            CsvColumns::Export => columns
-                .iter()
-                .find(|column| column.id == cell.column)
-                .ok_or_else(|| {
-                    AppError::Message(format!(
-                        "IOC rule {}: column {:?} was not found in this project.",
-                        index + 1,
-                        cell.column
-                    ))
-                })?
-                .source
-                .as_str(),
-        };
-        if source.trim().is_empty() {
-            return Err(AppError::Message(format!(
-                "IOC rule {}: an unnamed source column cannot be shared through CSV.",
-                index + 1
-            )));
-        }
-        let mut matches = columns.iter().filter(|column| column.source == source);
-        let resolved = matches.next().ok_or_else(|| {
-            AppError::Message(format!(
-                "IOC rule {}: source column {source:?} was not found in this project.",
-                index + 1
-            ))
-        })?;
-        if matches.next().is_some() {
-            return Err(AppError::Message(format!(
-                "IOC rule {}: source column {source:?} is ambiguous in this project.",
-                index + 1
-            )));
-        }
-        cell.column = match direction {
-            CsvColumns::Import => resolved.id.clone(),
-            CsvColumns::Export => source.to_string(),
-        };
+    prepare_ioc_entries_checked(entries, |rule, entry| {
+        prepare_csv_entry(entry, &meta.columns, &direction, rule)?;
+        Ok(())
+    })
+    .map_err(AppError::from)
+}
+
+fn prepare_csv_entry(
+    entry: &mut IocEntry,
+    columns: &[ColumnMeta],
+    direction: &CsvColumns,
+    rule: usize,
+) -> Result<(), AppError> {
+    let Some(cell) = &mut entry.cell else {
+        entry.query = prepare_csv_query(&entry.query, columns, direction, rule)?;
+        return Ok(());
+    };
+    let source = match direction {
+        CsvColumns::Import => cell.column.as_str(),
+        CsvColumns::Export => columns
+            .iter()
+            .find(|column| column.id == cell.column)
+            .ok_or_else(|| {
+                AppError::Message(format!(
+                    "IOC rule {rule}: column {:?} was not found in this project.",
+                    cell.column
+                ))
+            })?
+            .source
+            .as_str(),
+    };
+    if source.trim().is_empty() {
+        return Err(AppError::Message(format!(
+            "IOC rule {rule}: an unnamed source column cannot be shared through CSV."
+        )));
     }
-    Ok(entries)
+    let mut matches = columns.iter().filter(|column| column.source == source);
+    let resolved = matches.next().ok_or_else(|| {
+        AppError::Message(format!(
+            "IOC rule {rule}: source column {source:?} was not found in this project."
+        ))
+    })?;
+    if matches.next().is_some() {
+        return Err(AppError::Message(format!(
+            "IOC rule {rule}: source column {source:?} is ambiguous in this project."
+        )));
+    }
+    cell.column = match direction {
+        CsvColumns::Import => resolved.id.clone(),
+        CsvColumns::Export => source.to_string(),
+    };
+    Ok(())
 }
 
 fn prepare_csv_query(
@@ -209,21 +224,11 @@ fn prepare_csv_query(
     direction: &CsvColumns,
     rule: usize,
 ) -> Result<String, AppError> {
-    // The IOC editor also accepts a BOM as padding around the query.
-    let query = query.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}');
+    let query = ioc_query_text(query);
     let mut query_size = query.len();
     let rewritten = rewrite_search_scopes(query, |scope| {
         if !is_positional_query_scope(scope) {
-            if matches!(direction, CsvColumns::Import) && !scope.is_empty() && !is_tag_scope(scope)
-            {
-                resolve_search_column(scope, columns)
-                    .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?
-                    .ok_or_else(|| {
-                        AppError::Message(format!(
-                            "IOC rule {rule}: unknown query column {scope:?} in this project."
-                        ))
-                    })?;
-            }
+            validate_query_scope(scope, columns, rule)?;
             return Ok(None);
         }
         let unshareable = || {
@@ -258,6 +263,24 @@ fn prepare_csv_query(
     validate_search_query(&rewritten)
         .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?;
     Ok(rewritten)
+}
+
+fn ioc_query_text(query: &str) -> &str {
+    // The IOC editor also accepts a BOM as padding around the query.
+    query.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+}
+
+fn validate_query_scope(scope: &str, columns: &[ColumnMeta], rule: usize) -> Result<(), AppError> {
+    if !scope.is_empty() && !is_tag_scope(scope) {
+        resolve_search_column(scope, columns)
+            .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?
+            .ok_or_else(|| {
+                AppError::Message(format!(
+                    "IOC rule {rule}: unknown query column {scope:?} in this project."
+                ))
+            })?;
+    }
+    Ok(())
 }
 
 fn is_positional_query_scope(scope: &str) -> bool {

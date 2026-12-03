@@ -3,7 +3,11 @@ import type { FlagSymbol, IocEntry } from "./types";
 import { errorMessage } from "./errors.ts";
 import { normalizeSearchText } from "./searchScope.ts";
 
-export class IocImportSourceError extends Error {}
+export class IocRuleSourceError extends Error {}
+
+export function isIocRuleSourceError(error: unknown): boolean {
+  return error instanceof IocRuleSourceError;
+}
 
 export function isIocFlag(value: string): value is FlagSymbol {
   return value === "safe" || value === "suspicious" || value === "critical";

@@ -13,7 +13,8 @@ pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static 
         serde_json::from_str(include_str!("../../../../../definitions/formats/url.json"))
             .expect("valid built-in URL definition")
     });
-    const PREVIOUS_PATTERNS: [&str; 3] = [
+    const PREVIOUS_PATTERNS: [&str; 4] = [
+        "732b3ee502fe9142de9caf7dfa05b89b196d4e48701f5def2171cdb532ea3634",
         "503a5128379827604a31b39a80a90d2e5025cb6cd0ab37d44bb23b7b627e7d6b",
         "e31c684a6b1a2d0543880e82493b5b9e94851f1dbf4166658634af1715744471",
         "47378d6275edbc7f84f08d6b95d7023b463a2175c3eacd9685ab98b152854f74",

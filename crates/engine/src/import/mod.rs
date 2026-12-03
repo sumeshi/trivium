@@ -12,7 +12,7 @@ mod utf16;
 pub(crate) use json_source::lines::{
     scan_lines as scan_json_lines, SampleLimits as JsonLineSample,
 };
-pub(crate) use json_source::{value_to_cell, visit_fields, visit_leaves};
+pub(crate) use json_source::{value_to_cell, visit_fields};
 pub use strict_json::from_reader as parse_json_value;
 
 use polars::prelude::{DataFrame, NamedFrom, Series};

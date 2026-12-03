@@ -27,7 +27,7 @@ pub fn load_ioc_entries(project_dir: &Path) -> Result<Vec<IocEntry>> {
 pub fn save_ioc_entries(project_dir: &Path, entries: &[IocEntry]) -> Result<()> {
     // Validate the entire replacement before writing any project setting.
     // Clone one definition at a time, never the entire unbounded input slice.
-    let entries = prepare_ioc_iter(entries.iter().cloned())?;
+    let entries = prepare_ioc_iter(entries.iter().cloned(), |_, _| Ok(()))?;
     save_prepared_ioc_entries(project_dir, &entries)
 }
 
@@ -184,13 +184,24 @@ fn validate_ioc_query(query: &str, location: &str) -> Result<()> {
 }
 
 pub fn prepare_ioc_entries(entries: Vec<IocEntry>) -> Result<Vec<IocEntry>> {
-    prepare_ioc_iter(entries)
+    prepare_ioc_entries_checked(entries, |_, _| Ok(()))
 }
 
-fn prepare_ioc_iter(entries: impl IntoIterator<Item = IocEntry>) -> Result<Vec<IocEntry>> {
+pub(crate) fn prepare_ioc_entries_checked(
+    entries: Vec<IocEntry>,
+    check: impl FnMut(usize, &mut IocEntry) -> Result<()>,
+) -> Result<Vec<IocEntry>> {
+    prepare_ioc_iter(entries, check)
+}
+
+fn prepare_ioc_iter(
+    entries: impl IntoIterator<Item = IocEntry>,
+    mut check: impl FnMut(usize, &mut IocEntry) -> Result<()>,
+) -> Result<Vec<IocEntry>> {
     let mut prepared = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
-        if let Some(entry) = prepare_ioc_entry(entry, &format!("IOC rule {}", index + 1))? {
+        if let Some(mut entry) = prepare_ioc_entry(entry, &format!("IOC rule {}", index + 1))? {
+            check(index + 1, &mut entry)?;
             push_ioc_entry(&mut prepared, entry)?;
         }
     }

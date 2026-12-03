@@ -11,7 +11,9 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
-    project_io::{read_page_rows_dataframe_with_job, ProjectBatchReader, INTERNAL_ORIGINAL},
+    project_io::{
+        read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
+    },
     storage::{load_flag_snapshot, save_flags},
     store::ProjectsStore,
     value_utils::anyvalue_text,
@@ -107,7 +109,7 @@ pub fn open_nearby_csv(
         load_flag_snapshot(&store.database_path(&source.id)).map_err(AppError::from)?;
     let rows = nearby_rows(&path, &payload.column_id, lower, upper, job)?;
     let mut remapped = HashMap::new();
-    for (position, original) in rows.iter().enumerate() {
+    for (position, original) in rows.ids.iter().enumerate() {
         if position.is_multiple_of(1024) {
             job.check_cancelled()?;
         }
@@ -183,17 +185,23 @@ pub fn open_nearby_csv(
     finish_result(store, result, remapped, job)
 }
 
+struct NearbyRows {
+    ids: Vec<usize>,
+    descending_source: bool,
+}
+
 fn nearby_rows(
     path: &Path,
     column: &str,
     lower: i64,
     upper: i64,
     job: &JobContext,
-) -> Result<Vec<usize>, AppError> {
+) -> Result<NearbyRows, AppError> {
     let mut reader =
         ProjectBatchReader::open(path, &[column.to_owned()]).map_err(AppError::from)?;
     let total = reader.total_rows();
     let mut matches = Vec::new();
+    let mut descending_source = true;
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = batch
@@ -210,6 +218,9 @@ fn nearby_rows(
             if let Some(nanos) =
                 datetime_value_nanos(&value).filter(|n| (lower..=upper).contains(n))
             {
+                descending_source &= matches
+                    .last()
+                    .is_none_or(|&(previous, _)| previous >= nanos);
                 matches.push((nanos, batch.offset + index));
             }
         }
@@ -224,7 +235,10 @@ fn nearby_rows(
         |a, b| matches[a].cmp(&matches[b]),
         || job.check_cancelled(),
     )?;
-    Ok(order.into_iter().map(|index| matches[index].1).collect())
+    Ok(NearbyRows {
+        ids: order.into_iter().map(|index| matches[index].1).collect(),
+        descending_source,
+    })
 }
 
 fn source_row_label(source: &ProjectMeta, json: bool) -> String {
@@ -296,7 +310,7 @@ fn write_csv_rows(
     source: &ProjectMeta,
     trace: &str,
     path: &Path,
-    rows: &[usize],
+    rows: &NearbyRows,
     job: &JobContext,
 ) -> Result<(), AppError> {
     let headers =
@@ -324,11 +338,12 @@ fn write_csv_rows(
 fn for_nearby_rows(
     path: &Path,
     columns: &[String],
-    rows: &[usize],
+    selection: &NearbyRows,
     job: &JobContext,
     progress: &str,
     mut write: impl FnMut(&DataFrame, usize, usize) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
+    let rows = &selection.ids;
     if rows.is_sorted() {
         // Time-ordered logs are normally already in source order. Keep one
         // projected reader rather than decoding their row groups per page.
@@ -358,6 +373,33 @@ fn for_nearby_rows(
             return Err(AppError::Message(
                 "Nearby source rows changed while reading.".into(),
             ));
+        }
+        return Ok(());
+    }
+    if selection.descending_source {
+        // Traverse projected batches near the requested rows on newest-first
+        // logs. Exact-time ties can still require ascending source row IDs.
+        let mut reader =
+            ProjectBatchReader::for_rows(path, columns, rows).map_err(AppError::from)?;
+        let mut cached: Option<ProjectBatch> = None;
+        for (position, &original) in rows.iter().enumerate() {
+            job.check_cancelled()?;
+            if cached.as_ref().is_none_or(|batch| {
+                !(batch.offset..batch.offset + batch.frame.height()).contains(&original)
+            }) {
+                drop(cached.take());
+                cached = Some(reader.batch_at_row(original, job).map_err(AppError::from)?);
+            }
+            let batch = cached.as_ref().expect("projected row batch");
+            write(&batch.frame, original - batch.offset, original)?;
+            let written = position + 1;
+            if written.is_multiple_of(OUTPUT_BATCH_ROWS) || written == rows.len() {
+                job.report_progress(
+                    written as u64,
+                    Some(rows.len() as u64),
+                    Some(progress.into()),
+                );
+            }
         }
         return Ok(());
     }

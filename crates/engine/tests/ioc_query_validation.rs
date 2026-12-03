@@ -3,13 +3,17 @@ use std::{fs, path::PathBuf};
 
 use trivium_engine::{
     annotation::AnnotationPatch,
+    error::AppError,
     ioc::{load_ioc_entries, save_ioc_entries},
     models::IocEntry,
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
         flags::{update_flag, UpdateFlagPayload},
-        iocs::{import_iocs, save_iocs, ImportIocsPayload, SaveIocsPayload},
+        iocs::{
+            export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
+            SaveIocsPayload,
+        },
         projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
@@ -29,11 +33,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_csv("command\npowershell -enc\nnotepad\ncmd\n")
+    }
+
+    fn with_csv(contents: &str) -> Self {
         let root =
             std::env::temp_dir().join(format!("trivium-invalid-ioc-query-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let source = root.join("source.csv");
-        fs::write(&source, "command\npowershell -enc\nnotepad\ncmd\n").unwrap();
+        fs::write(&source, contents).unwrap();
         let store = ProjectsStore::new(root.clone()).unwrap();
         let id = create_project(
             &store,
@@ -225,10 +233,104 @@ fn invalid_ioc_queries_cannot_replace_saved_rules_or_mutate_annotations() {
 }
 
 #[test]
+fn unknown_and_ambiguous_ioc_scopes_fail_before_saving_or_exporting() {
+    let f = Fixture::with_csv(
+        "command,Host Name,line,line\nnotepad,alpha,left,right\ncmd,beta,left,right\n",
+    );
+    let dir = f.store.project_dir(&f.id);
+    let saved = load_setting_bytes(&dir, "iocs").unwrap().unwrap();
+    let flags = serde_json::to_value(load_flags(&f.store.database_path(&f.id)).unwrap()).unwrap();
+    let revision = project_revision(&dir).unwrap();
+    let destination = f.root.join("existing-iocs.csv");
+    fs::write(&destination, "existing output").unwrap();
+    let mut valid = rule(r#""Host Name":alpha|beta @tag:review :notepad "hostname:literal""#);
+    valid.tag = "z-valid".into();
+    for (query, expected) in [
+        ("hostname:alpha", "unknown query column \"hostname\""),
+        (
+            "command:notepad|-line:left",
+            "Ambiguous search column: line",
+        ),
+    ] {
+        let mut invalid = rule(query);
+        invalid.tag = "a-invalid".into();
+        let entries = vec![valid.clone(), invalid];
+        for error in [
+            save_iocs(
+                &f.store,
+                SaveIocsPayload {
+                    project_id: f.id,
+                    entries: entries.clone(),
+                },
+            )
+            .unwrap_err(),
+            export_iocs(
+                &f.store,
+                ExportIocsPayload {
+                    project_id: f.id,
+                    entries: Some(entries),
+                    destination: destination.to_string_lossy().into(),
+                    allow_overwrite: true,
+                },
+            )
+            .unwrap_err(),
+        ] {
+            assert!(matches!(&error, AppError::InvalidIocRules(_)), "{error}");
+            let error = error.to_string();
+            assert!(
+                error.starts_with("IOC rule 2:") && error.contains(expected),
+                "{error}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "existing output");
+        assert_eq!(load_setting_bytes(&dir, "iocs").unwrap().unwrap(), saved);
+        assert_eq!(
+            serde_json::to_value(load_flags(&f.store.database_path(&f.id)).unwrap()).unwrap(),
+            flags
+        );
+        assert_eq!(project_revision(&dir).unwrap(), revision);
+    }
+
+    let entries = vec![rule("C000003:left"), valid.clone()];
+    save_iocs(
+        &f.store,
+        SaveIocsPayload {
+            project_id: f.id,
+            entries,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        load_ioc_entries(&dir).unwrap().last().unwrap().query,
+        valid.query
+    );
+    export_iocs(
+        &f.store,
+        ExportIocsPayload {
+            project_id: f.id,
+            entries: Some(vec![valid.clone()]),
+            destination: destination.to_string_lossy().into(),
+            allow_overwrite: true,
+        },
+    )
+    .unwrap();
+    let entries = import_iocs(
+        &f.store,
+        ImportIocsPayload {
+            project_id: f.id,
+            path: destination.to_string_lossy().into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(entries[0].query, valid.query);
+}
+
+#[test]
 fn corrupt_queries_remain_editable_without_applying_or_blocking_case_load() {
     let f = Fixture::new();
     let dir = f.store.project_dir(&f.id);
-    let rules: Vec<_> = ["|", "||", "\"\""].into_iter().map(rule).collect();
+    let invalid_queries = ["|", "||", "\"\"", "hostname:alpha"];
+    let rules: Vec<_> = invalid_queries.into_iter().map(rule).collect();
     let saved = serde_json::to_vec(&rules).unwrap();
     save_setting_bytes(&dir, "iocs", &saved).unwrap();
     let flags = serde_json::to_value(load_flags(&f.store.database_path(&f.id)).unwrap()).unwrap();
@@ -239,7 +341,7 @@ fn corrupt_queries_remain_editable_without_applying_or_blocking_case_load() {
             .iter()
             .map(|entry| entry.query.as_str())
             .collect::<Vec<_>>(),
-        ["|", "||", "\"\""]
+        invalid_queries
     );
     assert_eq!(loaded.project.meta.flagged_records, 1);
     assert_eq!(

@@ -187,6 +187,33 @@ impl ProjectBatchReader {
         Ok(DataFrame::new(0, columns)?)
     }
 
+    /// Decode the aligned batch covering a selected row. Keep the projected
+    /// compressed group when the caller moves between batches within it.
+    pub(crate) fn batch_at_row(&mut self, row: usize, job: &JobContext) -> Result<ProjectBatch> {
+        job.check_cancelled()?;
+        let index = self.groups.partition_point(|group| group.end <= row);
+        let group = self
+            .groups
+            .get(index)
+            .filter(|group| (group.start..group.start + group.decode_rows).contains(&row))
+            .context("Requested row is outside the projected Parquet groups")?;
+        let start = (row - group.start) / PROJECT_BATCH_ROWS * PROJECT_BATCH_ROWS;
+        let offset = group.start + start;
+        if self.active.is_none() || self.group_index != index + 1 {
+            self.active = None;
+            self.group_index = index;
+            self.load_next_group(Some(job))?;
+        }
+        let active = self
+            .active
+            .as_mut()
+            .context("Missing projected Parquet group")?;
+        active.next_row = start;
+        self.offset = offset;
+        self.read_next(Some(job))?
+            .context("Missing projected Parquet batch")
+    }
+
     /// Checks cancellation before every row-group I/O and decoded batch.
     pub fn next_with_job(&mut self, job: &JobContext) -> Option<Result<ProjectBatch>> {
         self.next_impl(Some(job))
@@ -282,48 +309,55 @@ impl ProjectBatchReader {
                 }
                 self.active = None;
             }
-            let Some(group) = self.groups.get(self.group_index) else {
+            if !self.load_next_group(job)? {
                 return Ok(None);
-            };
-            let mut bytes_read = 0;
-            let columns = self
-                .schema
-                .iter_values()
-                .map(|field| {
-                    group
-                        .metadata
-                        .columns_under_root_iter(field.name.as_str())
-                        .ok_or_else(|| anyhow!("Column not found in row group: {}", field.name))?
-                        .map(|column| {
-                            if let Some(job) = job {
-                                job.check_cancelled()?;
-                            }
-                            let range = column.byte_range();
-                            let length = usize::try_from(range.end - range.start)?;
-                            let mut bytes = vec![0; length];
-                            self.file.seek(SeekFrom::Start(range.start))?;
-                            self.file
-                                .read_exact(&mut bytes)
-                                .context("failed to read projected Parquet column")?;
-                            bytes_read += length as u64;
-                            Ok(CompressedColumn {
-                                metadata: column.into(),
-                                bytes: bytes.into(),
-                            })
-                        })
-                        .collect::<Result<Vec<_>>>()
-                })
-                .collect::<Result<Vec<_>>>()?;
-            self.group_index += 1;
-            record_group(bytes_read);
-            self.offset = group.start;
-            self.active = Some(ActiveGroup {
-                columns,
-                next_row: 0,
-                decode_rows: group.decode_rows,
-                total_rows: group.end - group.start,
-            });
+            }
         }
+    }
+
+    fn load_next_group(&mut self, job: Option<&JobContext>) -> Result<bool> {
+        let Some(group) = self.groups.get(self.group_index) else {
+            return Ok(false);
+        };
+        let mut bytes_read = 0;
+        let columns = self
+            .schema
+            .iter_values()
+            .map(|field| {
+                group
+                    .metadata
+                    .columns_under_root_iter(field.name.as_str())
+                    .ok_or_else(|| anyhow!("Column not found in row group: {}", field.name))?
+                    .map(|column| {
+                        if let Some(job) = job {
+                            job.check_cancelled()?;
+                        }
+                        let range = column.byte_range();
+                        let length = usize::try_from(range.end - range.start)?;
+                        let mut bytes = vec![0; length];
+                        self.file.seek(SeekFrom::Start(range.start))?;
+                        self.file
+                            .read_exact(&mut bytes)
+                            .context("failed to read projected Parquet column")?;
+                        bytes_read += length as u64;
+                        Ok(CompressedColumn {
+                            metadata: column.into(),
+                            bytes: bytes.into(),
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.group_index += 1;
+        record_group(bytes_read);
+        self.offset = group.start;
+        self.active = Some(ActiveGroup {
+            columns,
+            next_row: 0,
+            decode_rows: group.decode_rows,
+            total_rows: group.end - group.start,
+        });
+        Ok(true)
     }
 }
 

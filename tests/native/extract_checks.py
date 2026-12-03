@@ -14,7 +14,7 @@ import uuid
 from column_pin_checks import _key
 from column_presentation_checks import _action
 from feedback_checks import _settle
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose
 
@@ -175,8 +175,7 @@ def _close_generated(web, case):
     button = web.script("return document.getElementById(arguments[0])?.parentElement.querySelector('.tab-close')??null;", f"project-tab-{case['id']}")
     assert button, case["id"]
     web.tap(button)
-    wait_for(lambda: web.script("return !document.getElementById(arguments[0]);", f"project-tab-{case['id']}"),
-             bool, "generated CSV tab closes")
+    wait_for_tab_closed(web, case["id"])
     wait_for(lambda: Path(case["meta"]["source_path"]).exists(), lambda exists: not exists,
              "closing the temporary CSV removes its managed source copy")
 
@@ -420,11 +419,11 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
             "unverified": "Native Save dialog interaction; only its chosen path is supplied"}
         _settle(web)
     finally:
-        failed = sys.exc_info()[0] is not None
-        if web.session:
+        # A failed native close or restart can leave a session ID without a
+        # reachable WebView. The outer harness owns cleanup after a failure.
+        if web.session and sys.exc_info()[0] is None:
             web.script("window.__extractLayout?.observer?.disconnect();delete window.__extractLayout;")
             web.script("window.__extractPicker?.restore();delete window.__extractPicker;")
-        if web.session and not failed:
             web.close_drawer()
             for item in generated:
                 if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{item['id']}"):

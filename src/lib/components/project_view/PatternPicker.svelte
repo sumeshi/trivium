@@ -20,6 +20,8 @@
   let editing: 'new' | 'json' | null = null;
   let original: FormatDefinition | null = null;
   let busy = false, loading = true, destroyed = false;
+  let fileOperationPending = false;
+  export function blocksProjectNavigation(): boolean { return fileOperationPending; }
   $: visible = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
   $: originalJson = original === null ? null : JSON.stringify(original, null, 2);
   $: dirty = editing === 'new' ? Boolean(name || pattern || valueGroup)
@@ -70,7 +72,7 @@
   async function importPattern() {
     const service = get(backend);
     if (!service || busy) return;
-    busy = true; error = '';
+    busy = fileOperationPending = true; error = '';
     try {
       await acceptSavePreparation(async () => {
         const source = await open({ multiple: false, filters: [{ name: 'Trivium pattern', extensions: caseInsensitivePickerExtensions(['json']) }] });
@@ -87,12 +89,12 @@
         original = null; json = JSON.stringify(definition, null, 2); editing = 'json';
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not read pattern file.'); }
-    finally { if (!destroyed) busy = false; }
+    finally { fileOperationPending = false; if (!destroyed) busy = false; }
   }
   async function exportPattern(definition: FormatDefinition) {
     if (busy) return;
     const snapshot = structuredClone(definition);
-    busy = true; error = '';
+    busy = fileOperationPending = true; error = '';
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('pattern', formatFileName(snapshot));
@@ -100,7 +102,7 @@
         await exportDefinitionFile('pattern', destination, JSON.stringify(snapshot, null, 2) + '\n');
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not export pattern.'); }
-    finally { if (!destroyed) busy = false; }
+    finally { fileOperationPending = false; if (!destroyed) busy = false; }
   }
 </script>
 

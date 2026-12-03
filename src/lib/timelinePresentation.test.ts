@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HistogramBucket } from "./types";
-import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "./timelinePresentation.ts";
+import { initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "./timelinePresentation.ts";
 import { parseTimelineNanos } from "./timelineRange.ts";
 
 function bucket(flags: HistogramBucket["flags"]): HistogramBucket {
@@ -86,6 +86,34 @@ test("a one-nanosecond window never produces duplicate keyed tick values", () =>
   const ticks = timelineAxisTicks({ min: "2026-11-12T00:00:00.000000001", max: "2026-11-12T00:00:00.000000002" }, 1000);
   assert.equal(ticks.length, 2);
   assert.equal(new Set(ticks.map((tick) => tick.value)).size, ticks.length);
+});
+
+test("quantized ticks inspect their exact instants even when pointer coordinates round to pixels", () => {
+  const range = { min: "2026-11-12T00:00:00", max: "2026-11-12T00:00:00.000000003" };
+  const width = 538;
+  const ticks = timelineAxisTicks(range, width, 60);
+  assert.deepEqual(ticks.map(tick => tick.position), [0, 1 / 3, 1]);
+  const offsets = ticks.map(tick => parseTimelineNanos(tick.value)! - parseTimelineNanos(range.min)!);
+  assert.deepEqual(offsets, [0n, 1n, 3n]);
+  for (const [index, tick] of ticks.entries()) {
+    const closestPixel = Math.round(tick.x) / width;
+    assert.equal(timelineBucketAt(closestPixel, 60, 3n), [0, 20, 59][index]);
+  }
+  assert.equal(timelineBucketAt(.5, 60, 6_000_000_000n), 30);
+  assert.equal(timelineBucketAt(.5, 1, 0n), 0);
+  assert.equal(timelineBucketAt(.5, 0, undefined), null);
+});
+
+test("quantized endpoint labels stay at the instants reached by pointer inspection", () => {
+  const range = { min: "2026-11-12T00:00:00", max: "2026-11-12T00:00:00.000000059" };
+  const width = 300;
+  const ticks = timelineAxisTicks(range, width, 60);
+  const first = ticks[0], last = ticks.at(-1)!;
+  assert.deepEqual([first.x, last.x], [0, width]);
+  assert.equal(timelineBucketAt((first.x + 1) / width, 60, 59n), 0);
+  assert.equal(timelineBucketAt((last.x - 1) / width, 60, 59n), 59);
+  const ordinary = timelineAxisTicks(range, width, 3);
+  assert.deepEqual([ordinary[0].x, ordinary.at(-1)!.x], [4, width - 4]);
 });
 
 

@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 use trivium_engine::{
+    error::AppError,
     jobs::{self, JobContext, JobKind, PROGRESS_INTERVAL},
     ops::projects::{create_project_with_job, CreateProjectPayload},
     storage,
@@ -108,4 +109,55 @@ fn metadata_and_profile_are_complete_before_case_publication() {
 #[test]
 fn cancellation_before_publication_removes_staged_database_and_keeps_evidence() {
     inspect_publication(true);
+}
+
+#[test]
+fn malformed_input_is_distinct_from_a_failure_to_create_import_storage() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let import = |file: &str| {
+        create_project_with_job(
+            &store,
+            CreateProjectPayload {
+                path: root.path().join(file).to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                restore_annotations: None,
+                import_options: None,
+            },
+            &JobContext::none(),
+        )
+    };
+    for (file, input, location) in [
+        ("broken.csv", "name,value\nvalid,a\nshort\n", "line 3"),
+        ("broken.json", r#"[{"name":"valid"},{"name":}]"#, "record 2"),
+        ("broken.jsonl", "{\"name\":\"valid\"}\nnot-json\n", "line 2"),
+    ] {
+        fs::write(root.path().join(file), input).unwrap();
+        let error = import(file).unwrap_err();
+        assert!(
+            matches!(&error, AppError::InvalidImportSource(message) if message.contains(location)),
+            "{file}: {error:?}"
+        );
+        assert!(store.try_all().unwrap().is_empty());
+        assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
+    }
+
+    fs::remove_dir(store.staging_root()).unwrap();
+    fs::write(
+        store.staging_root(),
+        "prevent creating the staging directory",
+    )
+    .unwrap();
+    fs::write(root.path().join("valid.csv"), "name,value\nvalid,a\n").unwrap();
+    let error = import("valid.csv").unwrap_err();
+    assert!(
+        !matches!(&error, AppError::InvalidImportSource(_)),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("create import workspace"),
+        "{error}"
+    );
+    assert!(store.try_all().unwrap().is_empty());
 }

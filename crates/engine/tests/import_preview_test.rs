@@ -3,7 +3,10 @@ use std::{fs, path::Path};
 
 use tempfile::TempDir;
 use trivium_engine::{
-    import::options::{ImportOptions, TextEncoding},
+    import::{
+        jsonl::MAX_JSON_COLUMNS,
+        options::{ImportOptions, TextEncoding},
+    },
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     ops::{
         import_preview::{
@@ -527,6 +530,90 @@ fn json_preview_keeps_numeric_object_keys_separate_from_array_positions() {
             ]
         );
     }
+}
+
+fn assert_json_schema_limit(name: &str, source: &str, expected: &str) {
+    assert!(source.len() < MAX_PREVIEW_BYTES);
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(name);
+    fs::write(&path, source).unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    for recover in [false, true] {
+        let options = ImportOptions {
+            recover,
+            ..Default::default()
+        };
+        let preview_error = preview_import(payload(&path, options.clone()))
+            .unwrap_err()
+            .to_string();
+        let import_error = create_project(
+            &store,
+            CreateProjectPayload {
+                path: path.to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                import_options: Some(options),
+                restore_annotations: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(preview_error.contains(expected), "{name}: {preview_error}");
+        assert_eq!(preview_error, import_error, "{name}, recover = {recover}");
+    }
+}
+
+#[test]
+fn json_preview_enforces_the_distinct_column_limit_across_sampled_records() {
+    let first: serde_json::Map<String, serde_json::Value> = (0..MAX_JSON_COLUMNS - 1)
+        .map(|index| (format!("key{index}"), serde_json::json!(index)))
+        .collect();
+    let first = serde_json::to_string(&first).unwrap();
+    let second = r#"{"key0":5,"last_key":6}"#;
+    let third = r#"{"overflow_key":7}"#;
+    for (name, valid, invalid, record) in [
+        (
+            "wide.json",
+            format!("[{first},{second}]"),
+            format!("[{first},{second},{third}]"),
+            3,
+        ),
+        (
+            "wide.jsonl",
+            format!("{first}\n\n{second}\n"),
+            format!("{first}\n\n{second}\n{third}\n"),
+            4,
+        ),
+    ] {
+        let (_, preview) = sample(name, valid, ImportOptions::default());
+        assert_eq!(preview.rows.len(), 2);
+        assert_eq!(preview.columns.len(), 20);
+        assert_eq!(
+            preview.warnings,
+            ["Only the first 20 sampled columns are shown."]
+        );
+        assert_json_schema_limit(
+            name,
+            &invalid,
+            &format!(
+                "JSON record {record} exceeds the limit of {MAX_JSON_COLUMNS} flattened columns"
+            ),
+        );
+    }
+}
+
+#[test]
+fn json_preview_charges_escaped_paths_to_the_same_byte_limit_as_import() {
+    let parent = "a~/".repeat(2_000);
+    let child_fields: serde_json::Map<String, serde_json::Value> = (0..850)
+        .map(|index| (format!("field{index}"), serde_json::json!(0)))
+        .collect();
+    let source = serde_json::json!({ (parent): child_fields }).to_string();
+    assert_json_schema_limit(
+        "paths.json",
+        &source,
+        "JSON record 1 exceeds the 8388608-byte limit for total flattened column paths",
+    );
 }
 
 #[test]

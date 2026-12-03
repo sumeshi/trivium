@@ -93,12 +93,20 @@
     await tick();
   }
 
-  function moveColumn(index: number, delta: -1 | 1) {
+  async function moveColumn(index: number, delta: -1 | 1, event: MouseEvent) {
     const next = index + delta;
     if (next < 0 || next >= groupColumns.length) return;
+    const trigger = event.currentTarget as HTMLButtonElement;
+    const keepFocus = event.detail === 0 && document.activeElement === trigger;
     const copy = [...groupColumns];
     [copy[index], copy[next]] = [copy[next], copy[index]];
     groupColumns = copy;
+    if (!keepFocus) return;
+    await tick();
+    const active = document.activeElement;
+    if (!panel?.isConnected || (active && active !== trigger && active !== document.body)) return;
+    const target = trigger.isConnected && !trigger.disabled ? trigger : panel.querySelector<HTMLElement>(`#group-level-${next}`);
+    target?.focus();
   }
 
   async function replaceColumn(index: number, column: string) {
@@ -269,9 +277,9 @@
               </svg>
             </button>
           {/if}
-          <button type="button" class="icon-button" on:click={() => moveColumn(index, -1)} disabled={index === 0}
+          <button type="button" class="icon-button" on:click={(event) => moveColumn(index, -1, event)} disabled={index === 0}
             aria-label={`Move group ${$columnLabels.get(name) ?? name} up`} title="Move level up">↑</button>
-          <button type="button" class="icon-button" on:click={() => moveColumn(index, 1)} disabled={index === groupColumns.length - 1}
+          <button type="button" class="icon-button" on:click={(event) => moveColumn(index, 1, event)} disabled={index === groupColumns.length - 1}
             aria-label={`Move group ${$columnLabels.get(name) ?? name} down`} title="Move level down">↓</button>
           <button type="button" class="icon-button" on:click={() => removeLevel(name)}
             aria-label={`Remove group ${$columnLabels.get(name) ?? name}`} title="Remove group level">×</button>

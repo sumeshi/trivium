@@ -63,35 +63,47 @@ fn pointer_label(pointer: &str) -> String {
     pointer.strip_prefix('/').unwrap_or(pointer).to_string()
 }
 
-fn collect_columns(
-    value: &serde_json::Value,
-    record: usize,
-    columns: &mut Vec<ColumnMeta>,
-    index: &mut HashMap<String, usize>,
-    remaining_path_bytes: &mut usize,
-) -> Result<(), AppError> {
-    visit_leaves(value, |pointer, _| {
-        if index.contains_key(pointer) {
-            return Ok(());
+/// Tracks distinct escaped JSON Pointer paths in first-seen order for both
+/// schema discovery and bounded import previews.
+pub(crate) struct JsonColumnPaths {
+    index: HashMap<String, usize>,
+    remaining_path_bytes: usize,
+}
+
+impl Default for JsonColumnPaths {
+    fn default() -> Self {
+        Self {
+            index: HashMap::new(),
+            remaining_path_bytes: MAX_JSON_PATH_BYTES,
         }
-        let order = columns.len();
-        if order == MAX_JSON_COLUMNS {
-            return Err(AppError::Message(format!(
-                "JSON record {record} exceeds the limit of {MAX_JSON_COLUMNS} flattened columns. No columns were discarded."
-            )));
-        }
-        *remaining_path_bytes = remaining_path_bytes.checked_sub(pointer.len()).ok_or_else(|| {
-            AppError::Message(format!("JSON record {record} exceeds the {MAX_JSON_PATH_BYTES}-byte limit for total flattened column paths. No columns were discarded."))
-        })?;
-        index.insert(pointer.to_owned(), order);
-        columns.push(ColumnMeta {
-            id: column_id(order),
-            label: pointer_label(pointer),
-            source: pointer.to_owned(),
-            order,
-        });
-        Ok(())
-    })
+    }
+}
+
+impl JsonColumnPaths {
+    pub(crate) fn collect(
+        &mut self,
+        value: &serde_json::Value,
+        record: usize,
+        mut new_column: impl FnMut(&str, usize),
+    ) -> Result<(), AppError> {
+        visit_leaves(value, |pointer, _| {
+            if self.index.contains_key(pointer) {
+                return Ok(());
+            }
+            let order = self.index.len();
+            if order == MAX_JSON_COLUMNS {
+                return Err(AppError::InvalidImportSource(format!(
+                    "JSON record {record} exceeds the limit of {MAX_JSON_COLUMNS} flattened columns. No columns were discarded."
+                )));
+            }
+            self.remaining_path_bytes = self.remaining_path_bytes.checked_sub(pointer.len()).ok_or_else(|| {
+                AppError::InvalidImportSource(format!("JSON record {record} exceeds the {MAX_JSON_PATH_BYTES}-byte limit for total flattened column paths. No columns were discarded."))
+            })?;
+            self.index.insert(pointer.to_owned(), order);
+            new_column(pointer, order);
+            Ok(())
+        })
+    }
 }
 
 /// Summary of a completed streaming JSON import.
@@ -172,12 +184,14 @@ impl JsonImporter {
         let metadata = fs::metadata(path)
             .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
         let mut columns = source_columns.unwrap_or_default().to_vec();
-        let mut column_index = columns
-            .iter()
-            .enumerate()
-            .map(|(index, column)| (column.source.clone(), index))
-            .collect();
-        let mut remaining_path_bytes = MAX_JSON_PATH_BYTES;
+        let mut paths = JsonColumnPaths {
+            index: columns
+                .iter()
+                .enumerate()
+                .map(|(index, column)| (column.source.clone(), index))
+                .collect(),
+            ..JsonColumnPaths::default()
+        };
         let mut rows = 0usize;
 
         let report = for_each_record(
@@ -190,13 +204,14 @@ impl JsonImporter {
             |record_no, value| {
                 rows += 1;
                 if source_columns.is_none() {
-                    collect_columns(
-                        &value,
-                        record_no,
-                        &mut columns,
-                        &mut column_index,
-                        &mut remaining_path_bytes,
-                    )?;
+                    paths.collect(&value, record_no, |pointer, order| {
+                        columns.push(ColumnMeta {
+                            id: column_id(order),
+                            label: pointer_label(pointer),
+                            source: pointer.to_owned(),
+                            order,
+                        });
+                    })?;
                 }
                 if rows.is_multiple_of(PROGRESS_RECORD_INTERVAL) {
                     job.report_progress(rows as u64, None, Some("Scanning JSON".into()));
@@ -216,7 +231,7 @@ impl JsonImporter {
             path: path.to_path_buf(),
             format,
             columns,
-            column_index,
+            column_index: paths.index,
             limits: limits.normalized(),
             expected_size: metadata.len(),
             expected_rows: rows,
@@ -410,26 +425,27 @@ mod tests {
     #[test]
     fn path_budget_counts_distinct_escaped_paths_across_records() {
         let mut columns = Vec::new();
-        let mut index = HashMap::new();
-        let mut remaining = "/p~1/猫".len() + "/p~1/~0".len();
+        let mut paths = JsonColumnPaths {
+            remaining_path_bytes: "/p~1/猫".len() + "/p~1/~0".len(),
+            ..JsonColumnPaths::default()
+        };
         for (i, value) in [json!({"p/":{"猫":1}}), json!({"p/":{"猫":2,"~":false}})]
             .into_iter()
             .enumerate()
         {
-            collect_columns(&value, i + 1, &mut columns, &mut index, &mut remaining).unwrap();
+            paths
+                .collect(&value, i + 1, |pointer, _| columns.push(pointer.to_owned()))
+                .unwrap();
         }
-        assert_eq!(remaining, 0);
-        let error = collect_columns(
-            &json!({"p/":{"x":null}}),
-            3,
-            &mut columns,
-            &mut index,
-            &mut remaining,
-        )
-        .unwrap_err();
+        assert_eq!(paths.remaining_path_bytes, 0);
+        let error = paths
+            .collect(&json!({"p/":{"x":null}}), 3, |pointer, _| {
+                columns.push(pointer.to_owned());
+            })
+            .unwrap_err();
         assert!(error.to_string().contains("JSON record 3"));
         assert!(error.to_string().contains("total flattened column paths"));
-        assert_eq!(columns.len(), 2);
-        assert_eq!(index.len(), 2);
+        assert_eq!(columns, ["/p~1/猫", "/p~1/~0"]);
+        assert_eq!(paths.index.len(), 2);
     }
 }

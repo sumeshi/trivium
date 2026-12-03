@@ -116,13 +116,13 @@ fs.readFile=async(...args)=>{
   ? source.replace("import './project-view.css';",'') : source;
 };
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
-let choose, finish, start;
+let choose, rejectChoice, finish, start;
 const started=new Promise(resolve=>{start=resolve;});
 const exports=[];
 mockIPC((command,args)=>{
  assert.equal(command,'choose_save_destination');
  assert.equal(args.projectId,'source-case');
- return new Promise(resolve=>{choose=resolve;});
+ return new Promise((resolve,reject)=>{choose=resolve;rejectChoice=reject;});
 });
 const detail={project:{meta:{id:'source-case',name:'Original case',total_records:3,flagged_records:0}},
  columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},hidden_columns:[],iocs:[],color_rules:[]};
@@ -132,6 +132,8 @@ const api={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{}
 const runProjectExport=(args,name)=>{exports.push({args,name});start();return new Promise(resolve=>{finish=resolve;});};
 const View=await compileHeadless('../ProjectView');
 const view=await mountHeadless(View,{projectDetail:detail,backend:api,runProjectExport});
+const notifications=[];
+view.$on('notify',event=>notifications.push(event.detail));
 await new Promise(resolve=>setImmediate(resolve));await tick();
 const state=view.$capture_state();
 const options={scope:'filtered',useVisibleColumns:true,includeAnnotations:false};
@@ -143,6 +145,14 @@ assert.equal(view.canAutoNavigate(),false,'keep the source until the picker reso
 choose(null);await cancelled;
 assert.deepEqual(exports,[]);
 assert.equal(view.canAutoNavigate(),true,'cancelling returns navigation to normal');
+
+state.openExportDialog();await tick();
+const rejected=state.runExport(options);
+const message='Choose a filename with a .csv extension to export these rows.';
+rejectChoice(message);await rejected;
+assert.deepEqual(notifications,[{message,tone:'error'}]);
+assert.deepEqual(exports,[]);
+assert.equal(view.canAutoNavigate(),true,'a rejected filename leaves the export ready to retry');
 
 state.openExportDialog();await tick();
 const exporting=state.runExport(options);

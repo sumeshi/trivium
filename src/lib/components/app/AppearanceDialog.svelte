@@ -63,12 +63,26 @@
     paintedDraft = structuredClone(initialDraft);
     preview?.apply(paintedDraft);
   };
+  const focusableControls = () => [...dialog.querySelectorAll<HTMLElement>(
+    'button:not(:disabled),select:not(:disabled),input:not(:disabled),summary',
+  )].filter(control => control.getClientRects().length > 0);
   const run = async (operation: () => Promise<unknown>) => {
     if (busy) return;
+    const previousFocus = document.activeElement;
+    // The focused control may be disabled for this operation. Move focus
+    // before that update so the WebView cannot fall back to the workspace.
+    dialog?.focus({ preventScroll: true });
     busy = true; message = ''; failed = false;
     try { await operation(); }
     catch (error) { failed = true; message = errorMessage(error, 'Could not update appearance.'); }
-    finally { busy = false; }
+    finally {
+      busy = false;
+      await tick();
+      if (dialog?.isConnected && (document.activeElement === dialog || document.activeElement === document.body)) {
+        const controls = focusableControls();
+        (controls.find(control => control === previousFocus) ?? controls[0])?.focus({ preventScroll: true });
+      }
+    }
   };
   const saveColors = () => {
     const definition = validDraft, editor = preview;
@@ -115,11 +129,13 @@
     if (composition.blocksShortcut(event)) return;
     if (event.key === 'Escape') { event.preventDefault(); if (!busy) dispatch('close'); }
     if (event.key !== 'Tab') return;
-    const controls = [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled),select:not(:disabled),input:not(:disabled)')];
+    if (busy) { event.preventDefault(); return; }
+    const controls = focusableControls();
     if (!controls.length) { event.preventDefault(); dialog.focus(); return; }
     const first = controls[0], last = controls.at(-1);
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || active === dialog)) { event.preventDefault(); last?.focus(); }
+    else if (!event.shiftKey && (active === last || active === dialog)) { event.preventDefault(); first?.focus(); }
   };
   onMount(() => { dialog.querySelector<HTMLElement>('button')?.focus(); });
   onDestroy(cancelEditing);
@@ -127,7 +143,7 @@
 
 <div class="appearance-backdrop" role="presentation">
   <!-- This modal owns the keyboard focus loop and prevents table shortcuts. -->
-  <div bind:this={dialog} class="appearance-dialog" role="dialog" aria-modal="true" aria-labelledby="appearance-title" tabindex="-1" on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end}>
+  <div bind:this={dialog} class="appearance-dialog" role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="appearance-title" tabindex="-1" on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end}>
     <header><h2 id="appearance-title">Appearance</h2>
       <button class="close" aria-label="Close appearance" title="Close" disabled={busy} on:click={() => dispatch('close')}>×</button>
     </header>

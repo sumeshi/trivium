@@ -114,6 +114,52 @@ test("IOC import validation leaves close available but an actual write failure b
   }
 });
 
+test("an invalid IOC query can be corrected without poisoning export or close", async () => {
+  const projectId = "ioc-save-validation-case";
+  const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
+  const message = 'IOC rule 1: unknown query column "hostname" in this project.';
+  const order: string[] = [];
+  await withBackend((command, args) => {
+    order.push(command);
+    if (command === "save_iocs" || command === "export_iocs") {
+      const { payload } = args as { payload: { entries: IocEntry[] } };
+      if (payload.entries[0].query === "hostname:alpha") throw { sourceError: message };
+      return;
+    }
+    if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
+    if (command === "bulk_update") return { updated: 1 };
+    assert.equal(command, "export_project");
+    return { rows: 1 };
+  }, async backend => {
+    const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
+    editor.initialize(projectId, []);
+    const invalid: IocEntry = { flag: "critical", tag: "review", query: "hostname:alpha" };
+    await assert.rejects(backend.saveIocs({ projectId, entries: [invalid] }), /unknown query column/);
+    await assert.rejects(backend.exportIocs({ projectId, entries: [invalid], destination: "/synthetic/iocs.csv" }), /unknown query column/);
+    const id = editor.add();
+    editor.update(id, "query", invalid.query);
+    assert.equal(await editor.save(), false);
+    assert.deepEqual(order, ["save_iocs", "export_iocs", "save_iocs"]);
+    assert.equal(get(editor.state).error, message);
+    assert.equal(get(editor.state).draftId, id);
+    assert.equal(get(editor.state).applyId, id);
+    assert.equal(editor.hasUnsavedChanges(), true);
+
+    // This snapshot must be usable immediately after the rejected rule.
+    const output = await backend.exportProject({ projectId, destination: "/synthetic/rows.csv" });
+    assert.equal(output.rows, 1);
+
+    editor.update(id, "query", "host:alpha");
+    const corrected = editor.save();
+    sealSaveAdmission();
+    const [saved] = await Promise.all([corrected, flushAllSaves()]);
+    assert.equal(saved, true);
+    assert.equal(editor.hasUnsavedChanges(), false);
+    assert.deepEqual(order, ["save_iocs", "export_iocs", "save_iocs", "export_project", "save_iocs", "bulk_preview", "bulk_update", "save_iocs"]);
+    editor.dispose();
+  });
+});
+
 test("Save & apply reserves the case before the first IOC write and drains before later annotations or exports", async () => {
   const firstSave = deferred(), statusSave = deferred();
   const order: string[] = [];

@@ -10,7 +10,10 @@
   } from "../../timelineRange";
   import type { TimelineRange } from "../../timelineRange";
   import { requestTimelineHistogram } from "../../timelineRequests";
-  import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers, timelinePlotBuckets, timelineTagCounts, timelineTagLabel } from "../../timelinePresentation";
+  import {
+    initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineDomain,
+    timelineFlagMarkers, timelinePlotBuckets, timelineTagCounts, timelineTagLabel,
+  } from "../../timelinePresentation";
 
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import { shouldRequestPanel } from "../../panelRequest";
@@ -120,8 +123,7 @@
     point.x = event.clientX;
     point.y = event.clientY;
     const local = point.matrixTransform(matrix.inverse());
-    const ratio = local.x / viewWidth;
-    return Math.min(buckets.length - 1, Math.max(0, Math.floor(ratio * buckets.length)));
+    return timelineBucketAt(local.x / viewWidth, buckets.length, plottedSpan);
   };
 
   const startDrag = (event: MouseEvent) => {
@@ -360,13 +362,14 @@
           end: Math.max(dragStart, dragEnd),
         }
       : null;
-  $: axisTicks = timelineAxisTicks(visibleRange(histogram), viewWidth);
+  $: axisTicks = timelineAxisTicks(shownRange, viewWidth, buckets.length);
   $: inspectedBucket = selection ? timelineBucketSelection(buckets, selection.start, selection.end) : inspectedIndex === null ? null : buckets[inspectedIndex] ?? null;
   $: tagBreakdown = view === "tags" ? histogram?.tags : undefined;
   $: inspectedTags = tagBreakdown && inspectedIndex !== null
     ? timelineTagCounts(tagBreakdown, selection?.start ?? inspectedIndex, selection?.end ?? inspectedIndex)
     : null;
   $: shownRange = visibleRange(histogram);
+  $: plottedSpan = timelineDomain(shownRange)?.span;
 
 </script>
 
@@ -476,9 +479,8 @@
           {#each axisTicks as tick (tick.value)}
             <g class="timeline-axis-tick" data-timestamp={tick.value}>
               <title>{tick.value} UTC</title>
-              <text class="axis-label" x={Math.min(viewWidth - 4, Math.max(4, tick.position * viewWidth))}
-                y={VIEW_HEIGHT - 22} text-anchor={tick.anchor}>
-                <tspan>{tick.primary}</tspan><tspan x={Math.min(viewWidth - 4, Math.max(4, tick.position * viewWidth))} dy="13">{tick.secondary}</tspan>
+              <text class="axis-label" x={tick.x} y={VIEW_HEIGHT - 22} text-anchor={tick.anchor}>
+                <tspan>{tick.primary}</tspan><tspan x={tick.x} dy="13">{tick.secondary}</tspan>
               </text>
             </g>
           {/each}

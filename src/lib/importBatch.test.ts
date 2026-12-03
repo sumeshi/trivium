@@ -43,6 +43,45 @@ afterEach(async () => {
   await flushAllSaves().catch(() => {});
 });
 
+test("a rejected source keeps its diagnostic without blocking close, while a write failure still blocks it", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
+  const controller = createProjectController(createBackend());
+  try {
+    for (const rejection of [{ sourceError: "Failed to parse JSONL line 2" }, "Import storage write failed."]) {
+      const ready = deferred();
+      const release = deferred();
+      mockIPC(async (command, args) => {
+        assert.equal(command, "create_project");
+        assert.equal((args as { payload: { path: string } }).payload.path, "/input/example.jsonl");
+        ready.resolve();
+        await release.promise;
+        throw rejection;
+      });
+      controller.setPendingFiles(["/input/example.jsonl"]);
+      const importing = acceptSave(() => controller.createProjects());
+      await ready.promise;
+      let closed = false;
+      const closing = flushAllSaves().then(() => null, (error: Error) => error).finally(() => { closed = true; });
+      await turn();
+      assert.equal(closed, false, "an in-flight import still drains before close");
+      release.resolve();
+      const result = await importing;
+      const detail = typeof rejection === "string" ? rejection : rejection.sourceError;
+      assert.deepEqual(result.failures, [{ path: "/input/example.jsonl", fileName: "example.jsonl", message: detail }]);
+      assert.deepEqual(get(controller.state).projects, []);
+      assert.deepEqual(get(controller.state).pendingFilePaths, ["/input/example.jsonl"]);
+      const failure = await closing;
+      if (typeof rejection === "string") assert.match(failure?.message ?? "", /A save or export failed/);
+      else assert.equal(failure, null);
+    }
+  } finally {
+    controller.dispose(); clearMocks();
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
 test("batch imports run in selection order, isolate a middle failure, and retain only failed files for retry", async () => {
   const first = deferred(), last = deferred();
   let rejectMiddle = true;

@@ -31,18 +31,20 @@ function enqueue<T>(projectId: string, queue: AnnotationQueue, operation: () => 
 }
 
 /** Preserve mutation order within a case without blocking another case. */
-export function queueAnnotationWrite<T>(projectId: string, write: () => Promise<T>): Promise<T> {
+export function queueAnnotationWrite<T>(
+  projectId: string, write: () => Promise<T>, expectedFailure?: (error: unknown) => boolean,
+): Promise<T> {
   return acceptSave(() => {
     const queue = queueFor(projectId);
     return enqueue(projectId, queue, async () => {
       try {
         return await write();
       } catch (error) {
-        queue.failures += 1;
+        if (!expectedFailure?.(error)) queue.failures += 1;
         throw error;
       }
     });
-  });
+  }, expectedFailure);
 }
 
 /** A strict snapshot runs after earlier saves and before later ones. */

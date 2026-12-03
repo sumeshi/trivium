@@ -85,7 +85,7 @@ fn valid_delimiter(byte: u8) -> bool {
 }
 
 fn invalid_delimiter() -> AppError {
-    AppError::Message(
+    AppError::InvalidImportSource(
         "Invalid delimiter. Use one ASCII character other than CR, LF, or a double quote.".into(),
     )
 }
@@ -165,7 +165,7 @@ impl CsvImporter {
         // Report ambiguous restore headers even when there are no data rows.
         let flag_columns = flag_columns
             .as_ref()
-            .map_err(|message| AppError::Message(message.clone()))?;
+            .map_err(|message| AppError::InvalidImportSource(message.clone()))?;
         let flag_columns = flag_columns.any().then_some(*flag_columns);
         let mut cells: Vec<Vec<Option<String>>> = vec![Vec::new(); column_meta.len()];
         let mut originals: Vec<String> = Vec::new();
@@ -213,10 +213,7 @@ impl CsvImporter {
                                     continue;
                                 }
                             }
-                            return Err(AppError::Message(format!(
-                                "Failed to parse the CSV data: {}",
-                                positions.error(&err)
-                            )));
+                            return Err(positions.parse_error("CSV data", &err));
                         }
                         Some(Ok(record)) => record,
                     },
@@ -251,7 +248,7 @@ impl CsvImporter {
                             continue;
                         }
                         Err(error) => {
-                            return Err(AppError::Message(format!(
+                            return Err(AppError::InvalidImportSource(format!(
                                 "Invalid annotation at CSV record {} (line {}): {}",
                                 row_index + 1,
                                 source_line,
@@ -265,7 +262,7 @@ impl CsvImporter {
                 if record.len() > column_meta.len()
                     || (!*recover && !*allow_short_rows && record.len() != column_meta.len())
                 {
-                    return Err(AppError::Message(
+                    return Err(AppError::InvalidImportSource(
                         "Failed to parse the CSV data: unequal record length.".into(),
                     ));
                 }
@@ -341,7 +338,7 @@ impl CsvImporter {
         if exhausted {
             *finished = true;
             if *rows_read == 0 && (report.skipped_records > 0 || report.unreadable_tail) {
-                return Err(AppError::Message(
+                return Err(AppError::InvalidImportSource(
                     "No readable CSV records were found; no project was created.".into(),
                 ));
             }

@@ -12,6 +12,7 @@ import struct
 import uuid
 import zlib
 
+from column_pin_checks import _key
 from feedback_checks import _horizontal_to, _settle
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
@@ -128,6 +129,41 @@ def _set_enabled(web, enabled: bool) -> None:
              lambda visible: visible == enabled, "wallpaper toggle affects only the table body")
 
 
+def _verify_focus_during_save(web) -> None:
+    selector = '[aria-label="Appearance theme"]'
+    previous = web.script("const select=document.querySelector(arguments[0]); select.focus(); return select.value;", selector)
+    web.script("""
+      const previous=window.fetch, state=window.__appearanceWrite={previous};
+      window.fetch=function(input,options,...rest){
+    """ + IPC_COMMAND_JS + """
+        if(name==='write_preference'&&!state.release) {
+          return new Promise((resolve,reject)=>{
+            state.release=()=>previous.call(window,input,options,...rest).then(resolve,reject);
+          });
+        }
+        return previous.call(window,input,options,...rest);
+      };
+    """)
+    try:
+        web.choose(selector, "dark" if previous == "light" else "light")
+        wait_for(lambda: web.script("return !!window.__appearanceWrite.release;"), bool, "theme save reaches the held preference write")
+        _key(web, "\ue004", 2)
+        _key(web, "\ue007")
+        assert web.script("""
+          const dialog=document.querySelector('.appearance-dialog');
+          return dialog?.contains(document.activeElement)&&!document.querySelector('.workspace-drawer');
+        """), "Tab and Enter must stay in Appearance while its controls are disabled"
+    finally:
+        web.script("""
+          const state=window.__appearanceWrite;
+          window.fetch=state.previous; state.release?.(); delete window.__appearanceWrite;
+        """)
+    wait_for(lambda: web.script("""
+      const select=document.querySelector(arguments[0]);
+      return !select.disabled&&document.activeElement===select;
+    """, selector), bool, "theme save restores focus to the selection control")
+
+
 def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict) -> None:
     web = app.web
     token = uuid.uuid4().hex[:12]
@@ -159,6 +195,7 @@ def verify_appearance(app, data: dict, root: Path, evidence: Path, report: dict)
         _horizontal_to(web, 0)
         assert not web.script("return !!document.querySelector('.wallpaper-layer');"), "Wallpaper is off by default"
         _open(web)
+        _verify_focus_during_save(web)
         wallpaper_heading = web.script("""
           const heading=document.querySelector('#appearance-background-title'),formats=heading.parentElement.querySelector('span');
           return {title:heading.textContent.trim(),formats:formats?.textContent.trim(),inline:formats?.getBoundingClientRect().left>=heading.getBoundingClientRect().right,

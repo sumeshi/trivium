@@ -103,6 +103,7 @@ pub(crate) fn value_to_cell(value: &Value) -> Option<String> {
 struct ArrayVisitor<'a, F> {
     visit: &'a mut F,
     error: &'a mut Option<AppError>,
+    failed_record: &'a mut Option<usize>,
     element: usize,
     job: &'a JobContext,
     budget: &'a RecordBudget,
@@ -135,17 +136,13 @@ where
                     &mut format!("/{}", self.element),
                     self.numbers,
                 ))
-                .map_err(|err| {
-                    *self.error = Some(AppError::Message(format!(
-                        "Failed to parse JSON: record {} in the JSON array: {}",
-                        record_no, err
-                    )));
-                    err
+                .inspect_err(|_| {
+                    *self.failed_record = Some(record_no);
                 })?;
             let Some(value) = value else { break };
             self.element = record_no;
             if !value.is_object() {
-                *self.error = Some(AppError::Message(format!(
+                *self.error = Some(AppError::InvalidImportSource(format!(
                     "Record {} in the JSON array is not an object.",
                     record_no
                 )));
@@ -209,11 +206,13 @@ where
 
     if is_array {
         let mut error = None;
+        let mut failed_record = None;
         let mut visit = visit;
         let numbers = NumberCapture::default();
         let visitor = ArrayVisitor {
             visit: &mut visit,
             error: &mut error,
+            failed_record: &mut failed_record,
             element: 0,
             job,
             budget: &budget,
@@ -225,22 +224,34 @@ where
         if let Some(error) = error {
             return Err(error);
         }
-        result.map_err(|e| AppError::Message(format!("Failed to parse JSON: {}", e)))?;
+        result.map_err(|error| json_parse_error(error, failed_record))?;
         budget.reset();
         deserializer
             .end()
-            .map_err(|e| AppError::Message(format!("Failed to parse JSON: {}", e)))?;
+            .map_err(|error| json_parse_error(error, None))?;
         Ok(())
     } else {
         let value = strict_json::from_reader(budget.reader(reader));
         job.check_cancelled()?;
-        let value = value.map_err(|e| AppError::Message(format!("Failed to parse JSON: {}", e)))?;
+        let value = value.map_err(|error| json_parse_error(error, None))?;
         if !value.is_object() {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidImportSource(
                 "The JSON file must contain an object or an array of objects.".into(),
             ));
         }
         visit(1, value)
+    }
+}
+
+fn json_parse_error(error: serde_json::Error, record: Option<usize>) -> AppError {
+    let message = match record {
+        Some(record) => format!("Failed to parse JSON: record {record} in the JSON array: {error}"),
+        None => format!("Failed to parse JSON: {error}"),
+    };
+    if error.is_io() {
+        AppError::Message(message)
+    } else {
+        AppError::InvalidImportSource(message)
     }
 }
 

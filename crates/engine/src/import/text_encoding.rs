@@ -109,7 +109,7 @@ pub(crate) fn resolve_encoding(
     let encoding = match (requested, marked) {
         (TextEncoding::Auto, marked) => marked.unwrap_or(TextEncoding::Utf8),
         (selected, Some(marked)) if selected != marked => {
-            return Err(AppError::Message(format!(
+            return Err(AppError::InvalidImportSource(format!(
                 "Selected encoding {} conflicts with the {} byte-order mark. Use Auto or the matching encoding.",
                 label(selected), label(marked)
             )));
@@ -282,7 +282,7 @@ fn read_chunk(input: &mut File, buffer: &mut [u8]) -> Result<usize, AppError> {
 }
 
 fn invalid_encoding(encoding: TextEncoding, offset: u64) -> AppError {
-    AppError::Message(format!(
+    AppError::InvalidImportSource(format!(
         "Invalid {} data near source byte {}. No replacement characters were inserted.",
         label(encoding),
         offset,

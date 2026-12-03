@@ -137,6 +137,28 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
             "2",
             "2",
         ),
+        (
+            "url",
+            vec![
+                "https://example.org:99999/open?next=/owners'/reports",
+                "https://example.org/open?next=/owners'/reports,https://example.org/open?next=/owners'/reports",
+                "'https://example.org/open?next=/owners' /reports",
+            ],
+            "https://example.org/open?next=/owners'/reports",
+            "2",
+            "1",
+        ),
+        (
+            "url",
+            vec![
+                "https://example.org:99999/manual#sections'/links",
+                "https://example.org/manual#sections'/links",
+                "https://example.org/manual#sections'/links",
+            ],
+            "https://example.org/manual#sections'/links",
+            "2",
+            "2",
+        ),
     ] {
         let contents = values
             .iter()
@@ -155,6 +177,10 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
         assert_eq!(
             fixture.query(format(vec![column.clone()], &definition, None, false)),
             [1, 2]
+        );
+        assert_eq!(
+            fixture.query(format(vec![column.clone()], &definition, Some(expected), false)).len(),
+            source_rows.parse::<usize>().unwrap(),
         );
         let result = ops::extract::extract_values(
             &fixture.store,

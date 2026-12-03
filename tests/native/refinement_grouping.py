@@ -35,6 +35,22 @@ def _verify_column_group_keyboard(web, column: str) -> None:
         "Tab continues to the grouping level's next control")
 
 
+def _verify_keyboard_group_move(web, column_label: str, direction: str, destination: int, boundary: bool) -> None:
+    move = web.node(f'[aria-label="Move group {column_label} {direction}"]')
+    web.script("arguments[0].focus({preventScroll:true});", move)
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("""
+      const move=arguments[0],position=arguments[1],boundary=arguments[2];
+      const level=document.querySelector('#group-level-'+position);
+      return level?.closest('li').contains(move)&&move.disabled===boundary
+        &&document.activeElement===(boundary?level:move);
+    """, move, destination, boundary), bool, "keyboard reordering retains focus on the moved level")
+    if boundary:
+        _key(web, "\ue004")
+        wait_for(lambda: web.script("return document.activeElement.id;"),
+            lambda value: value == f"group-calendar-{destination}", "Tab continues from the moved group's column control")
+
+
 def _check_drawer_footer(web, label: str) -> None:
     layout = web.script("""
       const footer=document.querySelector(arguments[0]),body=document.querySelector('.analysis-body');
@@ -296,11 +312,11 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
             assert [row["row_index"] for row in selected["rows"]] == ids, (label, missing, selected)
             checks.append({"missing": missing, "exact_value": label, "source_rows": ids, "count": len(ids)})
         _reset(web, len(records))
-        web.named("Move group level2 up", ".grouping-panel")
+        _verify_keyboard_group_move(web, "level2", "up", 0, boundary=True)
         wait_for(lambda: web.script("return [...document.querySelectorAll('[aria-label=\"Group levels\"] li')].map(e=>e.dataset.groupColumn);"),
             lambda selected: selected == [columns["level2"], columns["level1"], columns["level3"]], "reordered group levels")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 2 and sum(row["count"] for row in rows) == 10, "reordered root counts")
-        web.named("Move group level2 down", ".grouping-panel")
+        _verify_keyboard_group_move(web, "level2", "down", 1, boundary=False)
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "restored root order")
         web.named("Remove group level3", ".grouping-panel")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "removed level aggregation completes")

@@ -127,7 +127,8 @@
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
   }
   export function blocksToolNavigation(): boolean {
-    return presetControls?.blocksProjectNavigation() === true || iocPanel?.blocksProjectNavigation() === true;
+    return presetControls?.blocksProjectNavigation() === true || iocPanel?.blocksProjectNavigation() === true
+      || searchControls?.blocksPatternNavigation() === true;
   }
   export function snapshotGrouping(): GroupPanelState {
     return { open: activeTool === 'groups', columns: [...groupColumns], granularities: { ...groupGranularities },
@@ -256,9 +257,13 @@
     if (restoreFocus) bookmarkPickerEl?.querySelector('button')?.focus({ preventScroll: true });
   };
 
-  const handleBookmarkFocusout = (event: FocusEvent) => {
+  const handlePickerFocusout = (event: FocusEvent) => {
+    const picker = event.currentTarget;
     const next = event.relatedTarget;
-    if (bookmarkMenuOpen && next instanceof Node && !bookmarkPickerEl?.contains(next)) closeBookmarks(false);
+    if (!(picker instanceof Element) || !(next instanceof Node) || picker.contains(next)) return;
+    if (picker === bookmarkPickerEl) closeBookmarks(false);
+    else if (picker === flagPickerEl) flagMenuOpen = false;
+    else if (picker === columnPickerEl) columnsOpen = false;
   };
 
   const toggleBookmarks = async () => {
@@ -396,7 +401,7 @@
   <div class="filter-row">
     <div class="filter-primary">
       <slot name="history" />
-    <div class="bookmark-picker" bind:this={bookmarkPickerEl} on:focusout={handleBookmarkFocusout}>
+    <div class="bookmark-picker" bind:this={bookmarkPickerEl} on:focusout={handlePickerFocusout}>
       <button type="button" class="tool-button bookmark-toggle" class:active={$bookmarkedOnly || bookmarkMenuOpen}
         aria-label="Bookmarks" title="Bookmarks" aria-expanded={bookmarkMenuOpen} aria-controls="bookmark-menu"
         on:click={toggleBookmarks}>
@@ -410,7 +415,7 @@
       {/if}
     </div>
 
-    <div class="flag-picker" bind:this={flagPickerEl}>
+    <div class="flag-picker" bind:this={flagPickerEl} on:focusout={handlePickerFocusout}>
       <button
         type="button"
         class="flag-trigger"
@@ -458,7 +463,7 @@
     <div class="filter-secondary">
     <SearchControls bind:this={searchControls} on:open={() => { flagMenuOpen = columnsOpen = bookmarkMenuOpen = false; }} on:submit />
 
-    <div class="column-picker" bind:this={columnPickerEl}>
+    <div class="column-picker" bind:this={columnPickerEl} on:focusout={handlePickerFocusout}>
       <button
         type="button"
         class="tool-button"

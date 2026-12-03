@@ -13,6 +13,7 @@
   let helpOpen = false;
   let patternsOpen = false;
   let patternDirty = false;
+  let patternPicker: PatternPicker | undefined;
   let scopeSearch = '';
   let scopeTrigger: HTMLButtonElement | null = null;
   let helpTrigger: HTMLButtonElement | null = null;
@@ -33,6 +34,7 @@
   }
   export function focusInput(): void { searchInput?.focus({ preventScroll: true }); }
   export function hasUnsavedPattern(): boolean { return patternDirty; }
+  export function blocksPatternNavigation(): boolean { return patternPicker?.blocksProjectNavigation() === true; }
   export async function focusUnsavedPattern(): Promise<void> {
     // Let the navigation click reach the outside-click handler before reopening.
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
@@ -138,7 +140,7 @@
     <div class="search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns" hidden={!patternsOpen}>
       <div class="search-popover-head"><strong>Patterns</strong><button type="button" aria-label="Close search patterns" title="Close" on:click={dismissPopover}>×</button></div>
       <p>Patterns narrow the current search. All selected patterns must match.</p>
-      <PatternPicker bind:dirty={patternDirty} on:choose={(event) => { addPatternSnippet(event.detail); patternsOpen = false; searchInput?.focus(); }} />
+      <PatternPicker bind:this={patternPicker} bind:dirty={patternDirty} on:choose={(event) => { addPatternSnippet(event.detail); patternsOpen = false; searchInput?.focus(); }} />
     </div>
   {/if}
 </div>

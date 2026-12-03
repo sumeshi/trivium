@@ -96,6 +96,24 @@ fn default_name(name: &str, extension: &str) -> String {
     }
 }
 
+fn validate_output_path(kind: SaveKind, path: &Path) -> Result<String, String> {
+    if !path.is_absolute() || path.file_name().is_none() {
+        return Err("Choose an absolute output file path.".into());
+    }
+    // Keep exported project files eligible for the native data drop grant.
+    if kind == SaveKind::Project
+        && !path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"))
+    {
+        return Err("Choose a filename with a .csv extension to export these rows.".into());
+    }
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "Choose a UTF-8 output path.".to_owned())
+}
+
 #[tauri::command]
 pub async fn choose_save_destination(
     window: Window,
@@ -135,22 +153,16 @@ pub async fn choose_save_destination(
         .simplified()
         .into_path()
         .map_err(|_| "Choose a local output file.")?;
-    if !path.is_absolute() || path.file_name().is_none() {
-        return Err("Choose an absolute output file path.".into());
-    }
+    let destination = validate_output_path(kind, &path)?;
     let selection = SelectedOutput::capture(&path)
         .map_err(|error| format!("Could not inspect the selected output file: {error}"))?;
-    let path = path
-        .into_os_string()
-        .into_string()
-        .map_err(|_| "Choose a UTF-8 output path.")?;
     state.save_destinations.remember(Approval {
         kind,
         project: project_id,
-        path: path.clone(),
+        path: destination.clone(),
         selection,
     });
-    Ok(Some(path))
+    Ok(Some(destination))
 }
 
 #[tauri::command]
@@ -218,5 +230,21 @@ mod tests {
             assert_eq!(default_name(name, "csv"), "trivium-export.csv");
         }
         assert_eq!(default_name("データ.csv", "csv"), "データ.csv");
+    }
+
+    #[test]
+    fn project_export_requires_an_importable_csv_name_without_rewriting_it() {
+        let root = std::env::temp_dir().join("trivium-output.csv");
+        for name in ["result.csv", "データ.CsV"] {
+            let path = root.join(name);
+            assert_eq!(
+                validate_output_path(SaveKind::Project, &path).unwrap(),
+                path.to_str().unwrap()
+            );
+        }
+        for name in ["result", "result.txt", "result.csv.json", ".csv"] {
+            assert!(validate_output_path(SaveKind::Project, &root.join(name)).is_err());
+        }
+        assert!(validate_output_path(SaveKind::Pattern, &root.join("custom-name")).is_ok());
     }
 }

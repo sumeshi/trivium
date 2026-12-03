@@ -59,24 +59,49 @@ export function timelineBucketSelection(buckets: readonly HistogramBucket[], low
   };
 }
 
-/** Axis positions use layout numbers; all timestamp interpolation stays bigint. */
-export function timelineAxisTicks(range: TimelineRange | null, width: number) {
-  if (!range) return [];
+export function timelineDomain(range: TimelineRange | null) {
+  if (!range) return null;
   const first = parseTimelineNanos(range.min), last = parseTimelineNanos(range.max);
-  if (first === null || last === null || last < first) return [];
+  return first === null || last === null || last < first ? null : { first, span: last - first };
+}
+
+function isQuantizedSpan(span: bigint | undefined, bucketCount: number): span is bigint {
+  return span !== undefined && span > 0n && span < BigInt(bucketCount);
+}
+
+/** A narrow plot picks the interval containing the nearest representable instant. */
+export function timelineBucketAt(ratio: number, bucketCount: number, span: bigint | undefined): number | null {
+  if (bucketCount === 0 || !Number.isFinite(ratio)) return null;
+  const position = Math.min(1, Math.max(0, ratio));
+  if (isQuantizedSpan(span, bucketCount)) {
+    const nanos = Number(span);
+    const offset = Math.round(position * nanos);
+    return Math.min(bucketCount - 1, Math.floor(offset * bucketCount / nanos));
+  }
+  return Math.min(bucketCount - 1, Math.floor(position * bucketCount));
+}
+
+/** Axis positions use layout numbers; all timestamp interpolation stays bigint. */
+export function timelineAxisTicks(range: TimelineRange | null, width: number, bucketCount = 0) {
+  const domain = timelineDomain(range);
+  if (!domain) return [];
+  const { first, span } = domain;
   const desired = width >= 720 ? 5 : 3;
   // A sub-nanosecond duplicate label is impossible; narrow spans use fewer
   // unique ticks rather than repeating keys or inventing fractional precision.
-  const span = last - first;
   const count = span < BigInt(desired) ? Number(span) + 1 : desired;
   const subsecond = span < 1_000_000_000n;
   const fractionalClock = !subsecond && span < BigInt(count - 1) * 1_000_000_000n;
+  const quantized = isQuantizedSpan(span, bucketCount);
   return Array.from({ length: count }, (_, index) => {
-    const position = count === 1 ? .5 : index / (count - 1);
-    const value = formatTimelineNanos(first + (count === 1 ? 0n : span * BigInt(index) / BigInt(count - 1)));
+    const offset = count === 1 ? 0n : span * BigInt(index) / BigInt(count - 1);
+    const position = count === 1 ? .5 : Number(offset) / Number(span);
+    const x = position * width;
+    const value = formatTimelineNanos(first + offset);
     const fraction = value.split(".")[1];
     return {
       value, position,
+      x: quantized ? x : Math.min(width - 4, Math.max(4, x)),
       primary: fractionalClock ? value.slice(11) : value.slice(11, 19),
       secondary: subsecond ? `.${fraction ?? "0"}` : value.slice(0, 10),
       anchor: index === 0 && count > 1 ? "start" : index === count - 1 && count > 1 ? "end" : "middle",

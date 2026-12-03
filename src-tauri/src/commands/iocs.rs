@@ -1,30 +1,25 @@
-use serde::Serialize;
 use tauri::State;
 
+use crate::commands::source_access::ImportFailure;
 use crate::commands::storage_worker::run_storage;
 use crate::state::AppState;
+use trivium_engine::error::AppError;
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::iocs::{ExportIocsPayload, ImportIocsPayload, SaveIocsPayload};
 
 /// Normalizes and persists IOC definitions, updating cached counts.
 #[tauri::command]
-pub async fn save_iocs(state: State<'_, AppState>, payload: SaveIocsPayload) -> Result<(), String> {
+pub async fn save_iocs(
+    state: State<'_, AppState>,
+    payload: SaveIocsPayload,
+) -> Result<(), ImportFailure> {
     let store = state.projects.clone();
     run_storage(payload.project_id, move || {
-        ops::iocs::save_iocs(&store, payload)
+        ioc_rule_outcome(ops::iocs::save_iocs(&store, payload))
     })
     .await
-}
-
-#[derive(Debug, Serialize)]
-#[serde(untagged)]
-pub enum IocImportError {
-    Source {
-        #[serde(rename = "sourceError")]
-        message: String,
-    },
-    Storage(String),
+    .map_err(ImportFailure::Other)?
 }
 
 /// Imports IOC rules from a CSV, replacing the current set.
@@ -33,7 +28,7 @@ pub async fn import_iocs(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     mut payload: ImportIocsPayload,
-) -> Result<Vec<IocEntry>, IocImportError> {
+) -> Result<Vec<IocEntry>, ImportFailure> {
     let store = state.projects.clone();
     run_storage(payload.project_id, move || {
         let prepared = super::source_access::picker_path(&app, &payload.path).and_then(|path| {
@@ -44,13 +39,13 @@ pub async fn import_iocs(
         // recorded as a failed save by the worker.
         match prepared {
             Ok(import) => import.save().map(Ok),
-            Err(error) => Ok(Err(IocImportError::Source {
+            Err(error) => Ok(Err(ImportFailure::Source {
                 message: error.into(),
             })),
         }
     })
     .await
-    .map_err(IocImportError::Storage)?
+    .map_err(ImportFailure::Other)?
 }
 
 /// Writes the current IOC set to a destination CSV file.
@@ -58,15 +53,26 @@ pub async fn import_iocs(
 pub async fn export_iocs(
     state: State<'_, AppState>,
     payload: ExportIocsPayload,
-) -> Result<(), String> {
-    let selection = state.save_destinations.take(
-        super::save_destination::SaveKind::Iocs,
-        Some(payload.project_id),
-        &payload.destination,
-    )?;
+) -> Result<(), ImportFailure> {
+    let selection = state
+        .save_destinations
+        .take(
+            super::save_destination::SaveKind::Iocs,
+            Some(payload.project_id),
+            &payload.destination,
+        )
+        .map_err(ImportFailure::Other)?;
     let store = state.projects.clone().with_selected_output(selection);
     run_storage(payload.project_id, move || {
-        ops::iocs::export_iocs(&store, payload)
+        ioc_rule_outcome(ops::iocs::export_iocs(&store, payload))
     })
     .await
+    .map_err(ImportFailure::Other)?
+}
+
+fn ioc_rule_outcome(result: Result<(), AppError>) -> Result<Result<(), ImportFailure>, AppError> {
+    match result {
+        Err(AppError::InvalidIocRules(message)) => Ok(Err(ImportFailure::Source { message })),
+        result => result.map(Ok),
+    }
 }

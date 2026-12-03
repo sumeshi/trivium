@@ -253,7 +253,9 @@ fn create_project_impl(
     job.check_cancelled()?;
     let source_path = PathBuf::from(&payload.path);
     if !source.exists() {
-        return Err(AppError::Message("Selected file no longer exists.".into()));
+        return Err(AppError::InvalidImportSource(
+            "Selected file no longer exists.".into(),
+        ));
     }
 
     let restore_annotations = payload.restore_annotations.unwrap_or(false);
@@ -272,7 +274,7 @@ fn create_project_impl(
     let parquet_path = staging.path().join("data.parquet");
     let options = payload.import_options.clone().unwrap_or_default();
     if source_format == "csv" && restore_annotations && !options.has_headers {
-        return Err(AppError::Message(
+        return Err(AppError::InvalidImportSource(
             "Restoring Trivium annotations requires a header row.".into(),
         ));
     }

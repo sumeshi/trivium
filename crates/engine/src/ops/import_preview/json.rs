@@ -7,8 +7,8 @@ use super::{ImportPreview, MAX_COLUMNS, MAX_PREVIEW_BYTES, MAX_ROWS, MAX_SAMPLE_
 use crate::{
     error::AppError,
     import::{
-        options::TextEncoding, parse_json_value, scan_json_lines, value_to_cell, visit_fields,
-        visit_leaves, JsonLineSample,
+        jsonl::JsonColumnPaths, options::TextEncoding, parse_json_value, scan_json_lines,
+        value_to_cell, visit_fields, JsonLineSample,
     },
     jobs::JobContext,
 };
@@ -44,8 +44,8 @@ pub(super) fn lines(
         job,
         None,
         Some(sample),
-        |_, value| {
-            values.push(value);
+        |line, value| {
+            values.push((line, value));
             Ok(())
         },
     ) {
@@ -67,7 +67,7 @@ pub(super) fn lines(
 }
 
 struct Array<'a> {
-    values: &'a mut Vec<Value>,
+    values: &'a mut Vec<(usize, Value)>,
     preview: &'a mut ImportPreview,
     job: &'a JobContext,
     recover: bool,
@@ -100,7 +100,7 @@ impl<'de> Visitor<'de> for Array<'_> {
                 return Err(serde::de::Error::custom("preview sample complete"));
             }
             match record(raw.get().as_bytes()) {
-                Ok(value) => self.values.push(value),
+                Ok(value) => self.values.push((index, value)),
                 Err(error) => {
                     self.preview
                         .warning(format!("JSON array element {index}: {error}"));
@@ -120,7 +120,7 @@ fn array(
     recover: bool,
     preview: &mut ImportPreview,
     job: &JobContext,
-) -> Result<Vec<Value>, AppError> {
+) -> Result<Vec<(usize, Value)>, AppError> {
     let mut values = Vec::new();
     let mut stopped = false;
     let mut fatal = None;
@@ -155,7 +155,7 @@ pub(super) fn preview(
         array(text, recover, preview, job)?
     } else {
         match record(text.as_bytes()) {
-            Ok(value) => vec![value],
+            Ok(value) => vec![(1, value)],
             Err(error) => {
                 preview.warning(format!("JSON sample: {error}"));
                 Vec::new()
@@ -166,24 +166,21 @@ pub(super) fn preview(
 }
 
 fn display(
-    values: Vec<Value>,
+    values: Vec<(usize, Value)>,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
     let mut pointers = Vec::new();
     let mut wide = false;
-    for value in &values {
+    let mut paths = JsonColumnPaths::default();
+    for (record, value) in &values {
         job.check_cancelled()?;
-        visit_leaves(value, |pointer, _| {
-            if pointers.iter().any(|existing| existing == pointer) {
-                return Ok(());
-            }
-            if pointers.len() == MAX_COLUMNS {
-                wide = true;
-            } else {
+        paths.collect(value, *record, |pointer, order| {
+            if order < MAX_COLUMNS {
                 pointers.push(pointer.to_owned());
+            } else {
+                wide = true;
             }
-            Ok(())
         })?;
     }
     if wide {
@@ -199,7 +196,7 @@ fn display(
         .enumerate()
         .map(|(index, pointer)| (pointer.as_str(), index))
         .collect();
-    for value in values {
+    for (_, value) in values {
         let mut row = vec![None; columns.len()];
         // Use the importer's object-field traversal. Arrays occupy a single cell.
         visit_fields(&value, |pointer, field| {

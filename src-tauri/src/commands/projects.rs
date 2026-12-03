@@ -1,8 +1,10 @@
 use tauri::State;
 
 use crate::commands::job::run_job_with_request;
+use crate::commands::source_access::ImportFailure;
 use crate::commands::storage_worker::{run_storage, run_storage_read};
 use crate::state::AppState;
+use trivium_engine::error::AppError;
 use trivium_engine::jobs::JobKind;
 use trivium_engine::models::{LoadProjectResponse, ProjectSummary};
 use trivium_engine::ops;
@@ -25,13 +27,19 @@ pub async fn create_project(
     state: State<'_, AppState>,
     payload: CreateProjectPayload,
     request_id: Option<String>,
-) -> Result<ProjectSummary, String> {
+) -> Result<ProjectSummary, ImportFailure> {
     let store = state.projects.clone();
     run_job_with_request(app.clone(), JobKind::Import, None, request_id, move |job| {
         let source = super::source_access::data_path(&app, &payload.path)?;
-        ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job)
+        match ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job) {
+            Err(AppError::InvalidImportSource(message)) => {
+                Ok(Err(ImportFailure::Source { message }))
+            }
+            result => result.map(Ok),
+        }
     })
     .await
+    .map_err(ImportFailure::Other)?
 }
 
 /// Removes a project directory and clears related caches.

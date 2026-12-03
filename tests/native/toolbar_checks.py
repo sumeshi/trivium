@@ -141,6 +141,27 @@ def _verify_column_chooser_done(web) -> None:
             bool, "Tab continues from the chooser button")
 
 
+def _verify_toolbar_popup_tab_exit(web) -> None:
+    for trigger, popup, last, following in (
+        (".flag-trigger", "#flag-filter-menu", ".clear-flag-filter", '.row-jump input[type="number"]'),
+        (".column-picker>button", "#visible-column-menu", 'input[type="checkbox"]', ".export-button"),
+    ):
+        web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", trigger)
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);", popup), bool, f"{popup} opens")
+        web.script("""
+          const controls=document.querySelector(arguments[0]).querySelectorAll(arguments[1]);
+          controls[controls.length-1].focus();
+        """, popup, last)
+        _key(web, "\ue004")
+        wait_for(lambda: web.script("""
+          return !document.querySelector(arguments[0])&&document.activeElement===document.querySelector(arguments[1]);
+        """, popup, following), bool, f"Tab closes {popup} and keeps focus on the following control")
+        _key(web, "\ue00c")
+        _settle(web)
+        assert web.script("return document.activeElement===document.querySelector(arguments[0]);", following)
+
+
 def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     """Panel choices remain reachable, while only unused outside areas dismiss."""
     web.close_drawer()
@@ -156,6 +177,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     web.close_drawer()
     _verify_toolbar_popup_escape(web)
     _verify_column_chooser_done(web)
+    _verify_toolbar_popup_tab_exit(web)
     switches = []
     try:
         for width in [1280, 800, 320]:

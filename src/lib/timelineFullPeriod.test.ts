@@ -7,7 +7,6 @@ const {createWorkspaceController}=await import('./src/lib/workspaceController.ts
 const {presetCondition}=await import('./src/lib/stores/condition.ts');
 const {parseTimelineNanos}=await import('./src/lib/timelineRange.ts');
 const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
-const settle=async()=>{await new Promise(done=>setTimeout(done,160));await flush();};
 const workspace=createWorkspaceController();
 const oldStart='1970-01-01T00:00:00.000000001Z';
 const oldEnd='1970-01-01T00:00:00.000000002Z';
@@ -20,7 +19,8 @@ const manual={kind:'or',children:[
  {column:'EventID',op:'eq',values:['4624'],negated:false}]};
 const scope={search:'review',searchColumns:['Host'],flag:'suspicious',bookmarkedOnly:true,condition:manual};
 const requests=[];
-let emptyNext=false,holdNext=false,release;
+let emptyNext=false,onHold;
+const holdRequest=()=>new Promise(started=>{onHold=started;});
 const hasRange=node=>!!node&&('column'in node?node.column==='Timestamp'&&node.op==='ge':node.children.some(hasRange));
 const resultFor=args=>({column:args.column,kind:'datetime',missing:0,invalid:0,
  buckets:hasRange(args.condition)?[bucket(start,end,2)]:args.focus?[bucket(start,end,2)]:[bucket(oldStart,oldEnd,1),bucket(start,end,2)],
@@ -28,7 +28,7 @@ const resultFor=args=>({column:args.column,kind:'datetime',missing:0,invalid:0,
  outside:!hasRange(args.condition)&&args.focus?1:0,auto_focused:!hasRange(args.condition)&&args.focus});
 workspace.backend.set({histogram:args=>{
  requests.push(structuredClone(args));
- if(holdNext){holdNext=false;return new Promise(resolve=>{release=()=>resolve(resultFor(args));});}
+ if(onHold){const started=onHold;onHold=undefined;return new Promise(resolve=>started(()=>resolve(resultFor(args))));}
  if(emptyNext){emptyNext=false;return Promise.resolve({...resultFor(args),buckets:[],full_range:null,outside:0,auto_focused:false});}
  return Promise.resolve(resultFor(args));
 }});
@@ -42,6 +42,14 @@ globalThis.__annotations=writable({});
 const Panel=await compileHeadless('TimelinePanel');
 const panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
+const settle=async()=>{
+ const deadline=Date.now()+5000;
+ await flush();
+ while(state().loading||state().inFlight){
+  assert.ok(Date.now()<deadline,'timeline request did not settle');
+  await new Promise(done=>setTimeout(done,10));await flush();
+ }
+};
 const publish=()=>workspace.appliedFilters.update(current=>({...current,condition:structuredClone(get(workspace.conditionPayload))}));
 try{
  await settle();
@@ -81,12 +89,13 @@ try{
  assert.equal(requests.at(-1).focus,false);
  assert.equal(state().histogram.buckets[0].start,oldStart);
  // Changing columns retires a pending older request and resets its view intent.
- holdNext=true;state().zoom(.8);await settle();
- assert.equal(typeof release,'function');
+ const heldZoom=holdRequest();state().zoom(.8);
+ const releaseZoom=await heldZoom;
+ assert.ok(requests.at(-1).range,'the zoom request is held');
  state().showAll();await flush();
- panel.$set({column:'OtherTime'});await flush();await settle();
+ panel.$set({column:'OtherTime'});await flush();
  assert.equal(state().histogram,null);
- release();await settle();
+ releaseZoom();await settle();
  assert.equal(requests.at(-1).column,'OtherTime');
  assert.equal(requests.at(-1).focus,true,'full-period preference belongs to its selected datetime column');
  assert.equal(requests.at(-1).range,null);
@@ -99,14 +108,15 @@ try{
  // A pending Show all can replace a 2026 interval with a 1970 interval at the
  // same screen position while the mouse is still down.
  const before=get(workspace.conditionPayload);
- holdNext=true;state().showAll();await settle();
+ const heldReset=holdRequest();state().showAll();
+ const releaseReset=await heldReset;
  assert.equal(state().histogram.buckets[0].start,start);
  panel.$inject_state({svgEl:{getScreenCTM:()=>({inverse:()=>({})}),
   createSVGPoint:()=>({x:0,y:0,matrixTransform(){return this;}})}});
  const pointer={button:0,clientX:1,clientY:20,preventDefault(){}};
  state().startDrag(pointer);await flush();
  assert.equal(state().dragStart,0);
- release();await flush();
+ releaseReset();await settle();
  assert.equal(state().histogram.buckets[0].start,oldStart);
  state().endDrag();await flush();
  assert.deepEqual(get(workspace.conditionPayload),before,'a stale drag must not filter the replacement interval');

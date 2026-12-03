@@ -12,8 +12,8 @@ import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVer
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
-import { isJobCancelled } from "./errors.ts";
-import { IocImportSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
+import { importSourceErrorMessage, isJobCancelled } from "./errors.ts";
+import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
 import type {
   CellKind,
   ColorRule,
@@ -40,6 +40,11 @@ import type {
   ImportOptions,
   ImportPreview,
 } from "./types";
+
+function rethrowIocRuleError(error: unknown): never {
+  const message = importSourceErrorMessage(error);
+  throw message === null ? error : new IocRuleSourceError(message);
+}
 
 /** Transport ownership never participates in query/result identity. */
 export type ValidateConditionValuesArgs = Wire.ValidateConditionValuesPayload;
@@ -440,7 +445,11 @@ class NativeBackend implements Backend {
         restore_annotations: args.restoreAnnotations === true,
         ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
       },
-    }, args), isJobCancelled);
+    }, args), error => importSourceErrorMessage(error) !== null || isJobCancelled(error)).catch((error: unknown) => {
+      const message = importSourceErrorMessage(error);
+      if (message !== null) throw new Error(message);
+      throw error;
+    });
   }
 
   previewImport(args: PreviewImportArgs): Promise<ImportPreview> {
@@ -690,7 +699,7 @@ class NativeBackend implements Backend {
   }
 
   saveIocs(args: SaveIocsArgs): Promise<void> {
-    return acceptSave(() => this.performSaveIocs(args));
+    return acceptSave(() => this.performSaveIocs(args), isIocRuleSourceError);
   }
 
   applyIocRule(args: ApplyIocRuleArgs, progress: IocApplyProgress): Promise<IocApplyResult> {
@@ -699,7 +708,7 @@ class NativeBackend implements Backend {
     return queueAnnotationWrite(snapshot.projectId, () => persistAndApplyIocRule({
       saveIocs: payload => this.performSaveIocs(payload),
       bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
-    }, snapshot, progress));
+    }, snapshot, progress), isIocRuleSourceError);
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {
@@ -708,17 +717,13 @@ class NativeBackend implements Backend {
         projectId: args.projectId,
         entries: args.entries,
       },
-    });
+    }).catch(rethrowIocRuleError);
   }
 
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]> {
     return acceptSave(() => invoke<IocEntry[]>("import_iocs", {
       payload: { projectId: args.projectId, path: args.path },
-    }).catch((error: unknown) => {
-      if (typeof error === "object" && error !== null && "sourceError" in error
-        && typeof error.sourceError === "string") throw new IocImportSourceError(error.sourceError);
-      throw error;
-    }), error => error instanceof IocImportSourceError);
+    }).catch(rethrowIocRuleError), isIocRuleSourceError);
   }
 
   exportIocs(args: ExportIocsArgs): Promise<void> {
@@ -729,7 +734,7 @@ class NativeBackend implements Backend {
         allowOverwrite: args.allowOverwrite ?? false,
         entries: args.entries ?? null,
       },
-    }));
+    }).catch(rethrowIocRuleError), isIocRuleSourceError);
   }
 
   savePreset(args: SavePresetArgs): Promise<void> {

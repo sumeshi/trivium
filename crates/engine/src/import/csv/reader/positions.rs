@@ -29,7 +29,7 @@ pub(crate) struct RecordStart {
 impl RecordStart {
     pub(crate) fn quote_error(self) -> Option<AppError> {
         self.bad_quote.then(|| {
-            AppError::Message(format!(
+            AppError::InvalidImportSource(format!(
                 "Unexpected text after a closing quote in the CSV record starting on line {}.",
                 self.line
             ))
@@ -121,6 +121,16 @@ impl PhysicalPositions {
 
     pub(crate) fn line(&self, position: Option<&csv::Position>) -> Result<usize, AppError> {
         self.record(position).map(|start| start.line)
+    }
+
+    pub(crate) fn parse_error(&self, location: &str, error: &csv::Error) -> AppError {
+        let message = format!("Failed to parse the {location}: {}", self.error(error));
+        match error.kind() {
+            csv::ErrorKind::Io(error) if error.kind() != std::io::ErrorKind::InvalidData => {
+                AppError::Message(message)
+            }
+            _ => AppError::InvalidImportSource(message),
+        }
     }
 
     /// Do not retain csv-core's LF-only line number in user-facing reasons.

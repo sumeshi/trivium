@@ -1,5 +1,6 @@
 //! Desktop import grants. A native drop grants access only to the data importer.
 use parking_lot::Mutex;
+use serde::Serialize;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -7,6 +8,16 @@ use std::{
 use tauri::Manager;
 use tauri_plugin_fs::FsExt;
 use trivium_engine::error::AppError;
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ImportFailure {
+    Source {
+        #[serde(rename = "sourceError")]
+        message: String,
+    },
+    Other(String),
+}
 
 #[derive(Default)]
 pub(crate) struct DroppedSources(Mutex<HashSet<PathBuf>>);

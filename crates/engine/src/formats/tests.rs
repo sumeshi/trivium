@@ -54,11 +54,17 @@ fn saved_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
     let current: FormatDefinition =
         serde_json::from_str(include_str!("../../../../definitions/formats/url.json")).unwrap();
     let mut previous = current.clone();
-    previous.pattern = previous
+    let (path, query_and_fragment) = current.pattern.split_once(r"(?:\?").unwrap();
+    previous.pattern = format!(
+        "{path}(?:\\?{}",
+        query_and_fragment.replace(r"|'[\p{L}\p{N}/]", r"|'[\p{L}\p{N}]"),
+    );
+    previous.examples = None;
+    let mut pre_path = previous.clone();
+    pre_path.pattern = pre_path
         .pattern
         .replace(r"|'[\p{L}\p{N}/]", r"|'[\p{L}\p{N}]");
-    previous.examples = None;
-    let mut earlier = previous.clone();
+    let mut earlier = pre_path.clone();
     earlier.pattern = earlier
         .pattern
         .replace(r"|'[\p{L}\p{N}]", "")
@@ -69,15 +75,24 @@ fn saved_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
         .pattern
         .replacen(r#"[^\s<>"'()\[\]{}?#]"#, r#"[^\s<>"'()\[\]{},;?#]"#, 1);
 
-    let text = "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv https://例え.テスト/(O'Reilly,https://inside.example/a) https://example.org/owners'/reports 'https://example.org/owners' /reports";
+    let text = concat!(
+        "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv ",
+        "https://例え.テスト/(O'Reilly,https://inside.example/a) ",
+        "https://example.org/owners'/reports 'https://example.org/owners' /reports ",
+        "https://example.org/open?next=/owners'/reports,https://example.org/manual#sections'/links ",
+        "'https://example.org/open?next=/owners' /reports",
+    );
     let expected = [
         "https://example.org/records;view=full",
         "hxxps[:]//other[.]example/red,blue.csv",
         "https://例え.テスト/(O'Reilly,https://inside.example/a)",
         "https://example.org/owners'/reports",
         "https://example.org/owners",
+        "https://example.org/open?next=/owners'/reports",
+        "https://example.org/manual#sections'/links",
+        "https://example.org/open?next=/owners",
     ];
-    for format in [current, previous, earlier, older] {
+    for format in [current, previous, pre_path, earlier, older] {
         let matcher = CompiledFormat::new(&format).unwrap();
         let found: Vec<_> = matcher.occurrences(text).collect();
         assert_eq!(

@@ -13,6 +13,52 @@ import { createWorkspaceController } from "./workspaceController.ts";
 import type { LoadProjectResponse } from "./types.ts";
 
 const ipv4: FormatDefinition = { schemaVersion: 1, id: "ipv4", name: "IPv4", pattern: "(?P<value>[0-9]+(?:\\.[0-9]+){3})", valueGroup: "value" };
+
+test("clean pattern file operations retain the owning tab through the picker and the file transfer", () => runSvelteTest(String.raw`
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { createBackend } from './src/lib/backend.ts';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.window={};
+globalThis.document={dispatchEvent(){},removeEventListener(){}};
+const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+workspace.backend.set(createBackend());
+const Picker=await compileHeadless('PatternPicker');
+const Search=await compileHeadless('SearchControls');
+const Filters=await compileHeadless('FilterControls');
+const pattern=await mountHeadless(Picker);
+const search=await mountHeadless(Search);
+const filters=await mountHeadless(Filters);
+search.$inject_state({patternPicker:pattern});
+filters.$inject_state({searchControls:search});
+const definition={schemaVersion:1,id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
+for (const [operation,chooser,transfer] of [
+ ['exportPattern','choose_save_destination','export_definition_file'],
+ ['importPattern','plugin:dialog|open','read_import_text'],
+]) {
+ let choose, enteredPicker, finishTransfer, enteredTransfer;
+ const pickerStarted=new Promise(resolve=>{enteredPicker=resolve;});
+ const transferStarted=new Promise(resolve=>{enteredTransfer=resolve;});
+ mockIPC((command,args)=>{
+  if(command===chooser)return new Promise(resolve=>{choose=resolve;enteredPicker();});
+  assert.equal(command,transfer);
+  assert.equal(operation==='exportPattern'?args.destination:args.path,'/selected/pattern.json');
+  if(operation==='exportPattern')assert.deepEqual(JSON.parse(args.contents),definition);
+  return new Promise(resolve=>{finishTransfer=resolve;enteredTransfer();});
+ });
+ assert.equal(filters.blocksToolNavigation(),false);
+ const running=pattern.$capture_state()[operation](definition);
+ await pickerStarted;
+ assert.equal(pattern.$capture_state().dirty,false,'a clean picker still owns this tab');
+ assert.equal(filters.blocksToolNavigation(),true);
+ choose('/selected/pattern.json');await transferStarted;
+ assert.equal(filters.blocksToolNavigation(),true);
+ finishTransfer(operation==='importPattern'?JSON.stringify(definition):undefined);
+ await running;
+ assert.equal(filters.blocksToolNavigation(),false);
+ if(operation==='importPattern')assert.deepEqual(JSON.parse(pattern.$capture_state().json),definition);
+}
+pattern.$destroy();search.$destroy();filters.$destroy();workspace.dispose();clearMocks();
+`,20_000));
 const email: FormatDefinition = { schemaVersion: 1, id: "email", name: "Email", pattern: "[a-z]+@[a-z]+" };
 const ordinary = { column: "host", op: "eq" as const, values: ["WS01"], negated: false };
 

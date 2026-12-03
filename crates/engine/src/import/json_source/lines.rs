@@ -49,7 +49,7 @@ where
             .source_record
             .map(|record| format!(" at source record {record}"))
             .unwrap_or_default();
-        return Err(AppError::Message(format!(
+        return Err(AppError::InvalidImportSource(format!(
             "No readable JSON records were found. No project was created. First issue{position}: {}", first.reason
         )));
     }
@@ -138,7 +138,7 @@ pub(crate) fn scan_lines(
             Ok(value) if value.is_object() => value,
             Ok(_) => {
                 if !recover {
-                    return Err(AppError::Message(format!(
+                    return Err(AppError::InvalidImportSource(format!(
                         "JSONL line {line} is not a JSON object."
                     )));
                 }
@@ -176,7 +176,7 @@ fn reject(
     preview: impl FnOnce() -> SkippedRecordPreview,
 ) -> Result<(), AppError> {
     if !recover {
-        return Err(AppError::Message(format!(
+        return Err(AppError::InvalidImportSource(format!(
             "Failed to parse JSONL line {line}: {reason}"
         )));
     }

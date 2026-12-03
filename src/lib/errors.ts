@@ -12,3 +12,8 @@ export function errorMessage(error: unknown, fallback = "Operation failed."): st
 export function isJobCancelled(error: unknown): boolean {
   return errorMessage(error) === "Cancelled.";
 }
+
+export function importSourceErrorMessage(error: unknown): string | null {
+  return typeof error === "object" && error !== null && "sourceError" in error
+    && typeof error.sourceError === "string" ? error.sourceError : null;
+}

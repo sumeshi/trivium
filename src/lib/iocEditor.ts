@@ -1,7 +1,7 @@
 import { get, writable } from 'svelte/store';
 import type { Backend } from './backend';
 import type { IocEntry, LoadProjectResponse } from './types';
-import { createCellIocEntry, IocImportSourceError, iocEntryError, prepareIocEntry } from './iocRules.ts';
+import { createCellIocEntry, iocEntryError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
 import { errorMessage } from './errors.ts';
 import { acceptSave } from './saveDrain.ts';
 
@@ -77,7 +77,7 @@ export function createIocEditor(options: EditorOptions) {
     state.update(value => ({ ...value, busy: true, error: '', notice: '' }));
     try {
       // The complete accepted flow survives hiding or disposing its panel.
-      await acceptSave(() => work(api, projectId, current), error => error instanceof IocImportSourceError);
+      await acceptSave(() => work(api, projectId, current), isIocRuleSourceError);
       return true;
     } catch (error) {
       if (current()) report(error);

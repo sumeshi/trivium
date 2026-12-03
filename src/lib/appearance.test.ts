@@ -284,7 +284,7 @@ const initial=createThemeDraft('dark','appearance-draft-test');
 let rejectSave,focussed=0;
 const preview={cancel(){},save:()=>new Promise((_resolve,reject)=>{rejectSave=reject;})};
 dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview,
- dialog:{querySelector:()=>({focus(){focussed++;}})}});
+ dialog:{focus(){},querySelector:()=>({focus(){focussed++;}})}});
 await tick();
 assert.equal(dialog.hasUnsavedTheme(),false,'an untouched editor can close');
 dialog.$inject_state({draft:{...initial,name:'Unsaved palette'}});await tick();
