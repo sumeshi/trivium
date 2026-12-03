@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 
-use super::{EvalError, GroupKind, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag};
+use super::{
+    EvalError, GroupKind, Op, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag,
+};
 use crate::error::AppError;
 
 /// Prepared predicates reference column slots, not per-row maps. `None` is
@@ -126,6 +128,11 @@ impl BoundNode<'_> {
             Self::Condition { condition, slot } => condition
                 .eval_text(match slot {
                     Some(slot) => cells.get(*slot).and_then(Option::as_deref),
+                    // An empty join is actual text only when at least one
+                    // selected cell contains text, even an empty string.
+                    None if condition.op == Op::Regex => joined.filter(|text| {
+                        !text.is_empty() || unscoped_cells.iter().any(Option::is_some)
+                    }),
                     None => joined,
                 })
                 .map_err(AppError::from),

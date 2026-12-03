@@ -222,6 +222,8 @@
     if (ruleId) await iocPanel?.focusRule(ruleId);
     else drawerEl?.querySelector<HTMLElement>('.ioc-editor input, .ioc-editor textarea, .ioc-panel button.primary')?.focus();
   }
+  export function hasUnsavedPattern(): boolean { return searchControls?.hasUnsavedPattern() ?? false; }
+  export function focusUnsavedPattern(): void { void searchControls?.focusUnsavedPattern(); }
   let flagMenuOpen = false;
   let flagPickerEl: HTMLDivElement | null = null;
 

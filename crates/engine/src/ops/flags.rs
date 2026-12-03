@@ -28,6 +28,16 @@ pub struct UpdateFlagPayload {
     pub bookmarked: Option<bool>,
 }
 
+/// Desktop edits can send tag additions and removals without replacing the saved list.
+#[derive(Debug, Deserialize)]
+pub struct UpdateAnnotationPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: Uuid,
+    pub row_index: usize,
+    #[serde(flatten)]
+    pub patch: AnnotationPatch,
+}
+
 impl UpdateFlagPayload {
     fn annotation(&self) -> AnnotationPatch {
         AnnotationPatch {
@@ -52,8 +62,22 @@ pub fn update_flag(
     store: &ProjectsStore,
     payload: UpdateFlagPayload,
 ) -> Result<UpdateFlagResponse, AppError> {
-    let patch = payload.annotation();
-    patch.validate()?;
+    update_annotation(
+        store,
+        UpdateAnnotationPayload {
+            project_id: payload.project_id,
+            row_index: payload.row_index,
+            patch: payload.annotation(),
+        },
+    )
+}
+
+/// Applies a partial annotation patch to the current stored row.
+pub fn update_annotation(
+    store: &ProjectsStore,
+    payload: UpdateAnnotationPayload,
+) -> Result<UpdateFlagResponse, AppError> {
+    payload.patch.validate()?;
     let Some(meta) = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
@@ -67,7 +91,7 @@ pub fn update_flag(
     patch_flag_atomic(
         &store.database_path(&payload.project_id),
         payload.row_index,
-        &patch,
+        &payload.patch,
     )
     .map_err(AppError::from)
 }

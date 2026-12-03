@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
   import { useWorkspace } from '../../workspaceContext';
   import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { createCompositionGuard } from '../../keyboard';
@@ -11,6 +11,7 @@
   let scopeOpen = false;
   let helpOpen = false;
   let patternsOpen = false;
+  let patternDirty = false;
   let scopeSearch = '';
   let scopeTrigger: HTMLButtonElement | null = null;
   let helpTrigger: HTMLButtonElement | null = null;
@@ -24,6 +25,17 @@
   $: scopeTitle = `Search columns: ${selectedNames.length ? selectedNames.join(', ') : 'all data columns'}. Applies to text and patterns.`;
   export function close(): void { scopeOpen = helpOpen = patternsOpen = false; }
   export function focusInput(): void { searchInput?.focus({ preventScroll: true }); }
+  export function hasUnsavedPattern(): boolean { return patternDirty; }
+  export async function focusUnsavedPattern(): Promise<void> {
+    // Let the navigation click reach the outside-click handler before reopening.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    if (!patternDirty || !searchToolsEl?.isConnected) return;
+    scopeOpen = helpOpen = false;
+    patternsOpen = true;
+    dispatch('open');
+    await tick();
+    searchToolsEl?.querySelector<HTMLElement>('.pattern-form input, .pattern-form textarea')?.focus({ preventScroll: true });
+  }
   const toggleSearchColumn = (column: string) => {
     searchColumns.update((current) => current.includes(column)
       ? current.filter((item) => item !== column) : [...current, column]);
@@ -107,12 +119,6 @@
       </div>
       <p class="scope-footnote">No selected columns means all data columns.</p>
     </div>
-  {:else if patternsOpen}
-    <div class="search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns">
-      <div class="search-popover-head"><strong>Patterns</strong><button type="button" aria-label="Close search patterns" title="Close" on:click={() => { patternsOpen = false; patternsTrigger?.focus(); }}>×</button></div>
-      <p>Patterns narrow the current search. All selected patterns must match.</p>
-      <PatternPicker on:choose={(event) => { addPatternSnippet(event.detail); patternsOpen = false; searchInput?.focus(); }} />
-    </div>
   {:else if helpOpen}
     <div class="search-popover search-help" id="search-syntax-help" role="note" aria-label="Search syntax">
       <div class="search-popover-head"><strong>Search syntax</strong><button type="button" on:click={() => (helpOpen = false)}>Done</button></div>
@@ -124,6 +130,13 @@
       </dl>
       <p>Quote literal colons: <code>"https://example.test"</code>.</p>
       <p>For grouped AND/OR, comparisons, dates or regular expressions, use <strong>Filter → Rules</strong>.</p>
+    </div>
+  {/if}
+  {#if patternsOpen || patternDirty}
+    <div class="search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns" hidden={!patternsOpen}>
+      <div class="search-popover-head"><strong>Patterns</strong><button type="button" aria-label="Close search patterns" title="Close" on:click={() => { patternsOpen = false; patternsTrigger?.focus(); }}>×</button></div>
+      <p>Patterns narrow the current search. All selected patterns must match.</p>
+      <PatternPicker bind:dirty={patternDirty} on:choose={(event) => { addPatternSnippet(event.detail); patternsOpen = false; searchInput?.focus(); }} />
     </div>
   {/if}
 </div>

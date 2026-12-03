@@ -323,6 +323,37 @@ assert.deepEqual(deleted,[]);assert.deepEqual(loaded,['a','b']);
 app.$destroy();clearMocks();
 `));
 
+test('Recent protects active drafts before starting a project deletion', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');await state.handleSelectProject('b');
+let dirty=true,focused=0;
+app.$inject_state({activeView:{
+ unsavedDraftMessage:()=>dirty ? 'Save or discard your IOC rules.' : null,
+ canAutoNavigate:()=>!dirty, focusUnsavedDraft(){focused++;}, snapshotSession:()=>null,
+}});
+state.requestDeleteProject('b');
+assert.equal(app.$capture_state().deleteCandidate,null);
+assert.deepEqual(deleted,[]);
+assert.equal(focused,1);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+
+dirty=false;
+state.requestDeleteProject('b');
+assert.equal(app.$capture_state().deleteCandidate.id,'b');
+dirty=true;
+await state.confirmDeleteProject();
+assert.deepEqual(deleted,[],'confirmation cannot bypass the current draft guard');
+assert.equal(focused,2);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+
+state.requestDeleteProject('a');
+assert.equal(app.$capture_state().deleteCandidate.id,'a','the dirty active tab does not own an inactive project');
+state.confirmDeleteProject();
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(deleted,['a']);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+app.$destroy();clearMocks();
+`,20_000));
+
 test('Close all retires the active tab first, drains temporary cleanup and never loads adjacent cases', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 await state.projectController.adoptTemporaryProject(summary('temporary'),false);

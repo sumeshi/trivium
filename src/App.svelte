@@ -23,7 +23,7 @@
   import type { ExtractIntent } from './lib/extractTypes';
   import type { NearbyIntent } from './lib/nearbyEvents';
   import type { ProjectSummary } from './lib/types';
-  import { createFileDrop } from './lib/fileDrop';
+  import { createFileDrop, DATA_FILE_TYPES, DATA_PICKER_EXTENSIONS } from './lib/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/saveDrain';
   import { showToast } from './lib/utils/toast';
@@ -152,12 +152,10 @@
     try {
       const selected = await open({
         multiple: true,
-        // Linux file-dialog filters are case-sensitive, so list the uppercase
-        // spellings as well. The backend lowercases the extension again.
         filters: [
           {
-            name: 'Data files (CSV / JSON / JSONL / NDJSON)',
-            extensions: ['csv', 'CSV', 'json', 'JSON', 'jsonl', 'JSONL', 'ndjson', 'NDJSON']
+            name: `Data files (${DATA_FILE_TYPES})`,
+            extensions: DATA_PICKER_EXTENSIONS
           }
         ]
       });
@@ -200,6 +198,7 @@
 
   const requestDeleteProject = (projectId: string) => {
     if (editsBlocked() || deleteCandidate || $projectState.deletingProjectIds.includes(projectId)) return;
+    if (projectId === $projectState.selectedProjectId && !canLeaveProject()) return;
     const project = $projectState.projects.find(project => project.meta.id === projectId);
     if (project) deleteCandidate = { id: projectId, name: project.meta.source_file_name || project.meta.name };
   };
@@ -211,7 +210,7 @@
   };
 
   const deleteProject = async (projectId: string) => {
-    if (editsBlocked()) return;
+    if (editsBlocked() || (projectId === $projectState.selectedProjectId && !canLeaveProject())) return;
     if ($extractState.pending?.request.projectId === projectId) extractions.cancel();
     if (pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     try {

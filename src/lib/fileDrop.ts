@@ -5,7 +5,17 @@ export type FileDropEvent =
   | { type: 'over' }
   | { type: 'leave' };
 export type FileDropState = { supported: number; ignored: number; blocked: string | null };
-export const DATA_FILE_TYPES = 'CSV / JSON / JSONL / NDJSON';
+const dataExtensions = ['csv', 'json', 'jsonl', 'ndjson'];
+const dataFilePattern = new RegExp(`\\.(${dataExtensions.join('|')})$`, 'i');
+export const DATA_FILE_TYPES = dataExtensions.map(extension => extension.toUpperCase()).join(' / ');
+// GTK matches each picker extension case-sensitively.
+export const DATA_PICKER_EXTENSIONS = dataExtensions.flatMap(extension => {
+  let variants = [''];
+  for (const letter of extension) {
+    variants = variants.flatMap(prefix => [prefix + letter, prefix + letter.toUpperCase()]);
+  }
+  return variants;
+});
 export const UNSUPPORTED_DROP = `Only ${DATA_FILE_TYPES} files are supported.`;
 
 /** Native file paths stay on disk. Dropping only stages the import form. */
@@ -20,7 +30,7 @@ export function createFileDrop(options: {
   const clear = () => { if (hover) { hover = null; state.set(null); } };
   const files = (paths: readonly string[]) => {
     const unique = [...new Set(paths)];
-    const accepted = unique.filter(path => /\.(csv|json|jsonl|ndjson)$/i.test(path));
+    const accepted = unique.filter(path => dataFilePattern.test(path));
     return { accepted, ignored: unique.length - accepted.length };
   };
   return {

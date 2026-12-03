@@ -137,7 +137,9 @@
       <select bind:value={tagOperation} aria-label="Bulk tag action" disabled={busy} on:change={invalidate}>
         <option value="add">Add</option><option value="remove">Remove</option><option value="clear">Clear tags</option>
       </select>
-      <input id="bulk-tag" bind:value={tagInput} placeholder="Tag name" aria-label="Bulk tag" title="One exact tag name; blank leaves tags unchanged" disabled={busy || tagOperation === 'clear'} on:input={invalidate} />
+      <input id="bulk-tag" bind:value={tagInput} placeholder="Tag name" aria-label="Bulk tag"
+        title={tagOperation === 'remove' ? 'Remove one exact tag name, including spaces.' : 'Add one tag name with surrounding spaces trimmed.'}
+        disabled={busy || tagOperation === 'clear'} on:input={invalidate} />
     </div>
   </div>
   <div class="bulk-actions bulk-wide">

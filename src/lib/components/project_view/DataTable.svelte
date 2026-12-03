@@ -652,6 +652,20 @@
     syncHeader($bodyScrollEl.scrollLeft);
   };
 
+  const focusNoteResize = (event: FocusEvent) => {
+    const body = get(bodyScrollEl), header = get(headerScrollEl);
+    if (annotationLayout.pinNote || !body || !header) return;
+    const viewportStart = body.getBoundingClientRect().left + body.clientLeft;
+    const left = viewportStart + stickyWidth;
+    const right = viewportStart + body.clientWidth;
+    const handle = (event.target as HTMLElement).getBoundingClientRect();
+    const delta = handle.left < left ? Math.floor(handle.left - left)
+      : handle.right > right ? Math.ceil(handle.right - right) : 0;
+    // The browser can scroll the header independently when focusing its handle.
+    body.scrollLeft = header.scrollLeft + delta;
+    syncHeader(body.scrollLeft);
+  };
+
   const trackFocus = (event: FocusEvent) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -874,7 +888,7 @@
             class:frozenDataEdge={frozenLayout.offsets.size === 0}>
             <span class="note-label">Note</span>
             <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
-              tabIndex={0} on:resize={(event) => dispatch('noteWidth', event.detail)}
+              tabIndex={0} on:focus={focusNoteResize} on:resize={(event) => dispatch('noteWidth', event.detail)}
               on:fit={() => fitColumn(null)}
               on:keydown={(event) => { if (isTabKey(event) && !event.shiftKey) columnTab(event, -1); }} />
           </div>

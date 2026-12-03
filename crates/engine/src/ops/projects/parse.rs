@@ -89,9 +89,11 @@ fn import_csv(
         config.options,
         job,
         config.diagnostics,
-        config.max_csv_columns,
-    )?
-    .with_annotations(config.restore_annotations);
+        csv::ColumnOptions {
+            max_columns: config.max_csv_columns,
+            restore_annotations: config.restore_annotations,
+        },
+    )?;
     let columns = importer.columns().to_vec();
     let mut writer = BatchDataWriter::create(parquet_path, &columns).map_err(AppError::from)?;
     let ids = columns

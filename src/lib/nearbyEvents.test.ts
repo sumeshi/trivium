@@ -26,6 +26,52 @@ test("context menus prefer the clicked timestamp column and retain the other cho
   }), ["User", "Time", "Received"]);
 });
 
+test("nearby defaults to a valid row timestamp while retaining other inferred columns", () => {
+  const columns = ["Created", "Received", "Hidden"];
+  const kinds = { Created: "datetime", Received: "datetime", Hidden: "datetime" } as const;
+  const valid = { kind: "string", text: "1970-01-01T00:00:00Z", datetime_nanos: "0", length: 20, truncated: false } as const;
+  const blank = { kind: "string", text: "", length: 0, truncated: false } as const;
+  const missing = { kind: "missing", text: null, length: null, truncated: false } as const;
+
+  assert.deepEqual(nearbyTimeColumns(columns, kinds, "Received", { Created: valid, Received: valid }),
+    ["Received", "Created", "Hidden"]);
+  for (const Created of [blank, missing]) {
+    assert.deepEqual(nearbyTimeColumns(columns, kinds, "Created", { Created, Received: valid }),
+      ["Received", "Created", "Hidden"]);
+  }
+  assert.deepEqual(nearbyTimeColumns(columns, kinds, "Hidden", { Created: blank }), ["Hidden", "Created", "Received"]);
+});
+
+test("opening Nearby from a blank timestamp submits the other timestamp on the row by default", () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.document.documentElement = {style: {setProperty(){}}};
+globalThis.MouseEvent = class {};
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
+  columns: ['Created', 'Received'], columns_meta: [], hidden_columns: [], column_max_chars: {},
+  column_kinds: {Created: 'datetime', Received: 'datetime'}, iocs: []});
+workspace.currentProjectId.set('case');
+const table = await mountHeadless(await compileHeadless('DataTable'));
+const trigger = {getBoundingClientRect: () => ({left: 0, bottom: 0})};
+const row = {row_index: 0, cells: {
+  Created: {kind: 'string', text: '', length: 0, truncated: false},
+  Received: {kind: 'string', text: '2026-01-01T00:00:01Z', datetime_nanos: '1767225601000000000', length: 20, truncated: false},
+}};
+table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}}, row, 'Created');
+table.$capture_state().openNearbyDialog();
+const {projectId, rowIndex, timeColumns} = table.$capture_state().nearbyDialog;
+const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), {projectId, rowIndex, timeColumns});
+dialog.$inject_state({dialog: {open: true, close(){this.open = false;}}});
+const requests = [];
+dialog.$on('submit', event => requests.push(event.detail));
+dialog.$capture_state().submit();
+assert.deepEqual(requests, [{projectId: 'case', rowIndex: 0, columnId: 'Received', minutes: 5}]);
+dialog.$destroy();
+table.$destroy();
+workspace.dispose();
+`));
+
 test("row number actions follow available timestamp metadata in mixed and inferred columns", () => runSvelteTest(String.raw`
 globalThis.HTMLElement = class {};
 globalThis.__workspace = {columnFormats: writable({})};

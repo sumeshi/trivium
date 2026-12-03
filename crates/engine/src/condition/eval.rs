@@ -8,7 +8,7 @@ use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 
 use crate::error::AppError;
-use crate::search::{TAG_ANY_COLUMN, TAG_EXACT_COLUMN};
+use crate::search::{fold_case, TAG_ANY_COLUMN, TAG_EXACT_COLUMN};
 
 use super::model::{GroupKind, Node, Op};
 
@@ -69,7 +69,7 @@ impl PreparedTag {
                 if tag.is_ascii() && value.is_ascii() {
                     tag.eq_ignore_ascii_case(value)
                 } else {
-                    tag.to_lowercase() == *value
+                    fold_case(tag) == value.as_str()
                 }
             }),
         };
@@ -82,7 +82,7 @@ pub struct PreparedCondition {
     column: String,
     op: Op,
     values: Vec<String>,
-    lower_values: Vec<String>,
+    folded_values: Vec<String>,
     regexes: Vec<Regex>,
     ordered_values: Vec<OrderedBound>,
     negated: bool,
@@ -206,15 +206,21 @@ impl PreparedNode {
                 } else {
                     Vec::new()
                 };
+                let folded_values =
+                    if matches!(condition.op, Op::Contains | Op::StartsWith | Op::EndsWith) {
+                        condition
+                            .values
+                            .iter()
+                            .map(|value| fold_case(value).into_owned())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                 Ok(Self::Condition(PreparedCondition {
                     column: condition.column.clone(),
                     op: condition.op,
                     values: condition.values.clone(),
-                    lower_values: condition
-                        .values
-                        .iter()
-                        .map(|value| value.to_lowercase())
-                        .collect(),
+                    folded_values,
                     regexes,
                     ordered_values,
                     negated: condition.negated,
@@ -375,7 +381,7 @@ impl PreparedCondition {
     }
 
     pub(crate) fn contains_text(&self, cell: Option<&str>) -> bool {
-        text_any(cell, &self.lower_values, Op::Contains)
+        text_any(cell, &self.folded_values, Op::Contains)
     }
 
     /// Evaluate the original textual cell without constructing a JSON row.
@@ -391,12 +397,11 @@ impl PreparedCondition {
                 Op::Ge => ordered_matches(cell, &self.ordered_values, Ordering::Greater, true),
                 Op::Le => ordered_matches(cell, &self.ordered_values, Ordering::Less, true),
                 Op::Contains | Op::StartsWith | Op::EndsWith => {
-                    text_any(cell, &self.lower_values, self.op)
+                    text_any(cell, &self.folded_values, self.op)
                 }
-                Op::Regex => self
-                    .regexes
-                    .iter()
-                    .any(|re| re.is_match(cell.unwrap_or_default())),
+                Op::Regex => {
+                    cell.is_some_and(|text| self.regexes.iter().any(|re| re.is_match(text)))
+                }
             }
         };
         Ok(if self.negated { !matched } else { matched })
@@ -406,8 +411,8 @@ impl PreparedCondition {
 fn text_any(cell: Option<&str>, values: &[String], op: Op) -> bool {
     let text = cell.unwrap_or_default();
     if text.is_ascii() {
-        // ASCII folds one byte to one byte. Borrow the original buffer even
-        // for uppercase logs; Unicode keeps Rust's contextual lowercase below.
+        // ASCII folds one byte to one byte. Folded needles with a non-ASCII
+        // equivalent (for example Kelvin sign) use their ASCII representative.
         return values
             .iter()
             .filter(|value| !value.is_empty() && value.is_ascii())
@@ -426,7 +431,7 @@ fn text_any(cell: Option<&str>, values: &[String], op: Op) -> bool {
                 }
             });
     }
-    let hay = text.to_lowercase();
+    let hay = fold_case(text);
     values
         .iter()
         .filter(|value| !value.is_empty())

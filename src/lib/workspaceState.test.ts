@@ -227,6 +227,25 @@ test("settled annotation baselines are released so a later external annotation b
   state.workspace.dispose();
 });
 
+test("pending tag edits replay over a fresh annotation baseline and roll back only their own changes", async () => {
+  const state = setup("tag-delta-pending");
+  const clicked = get(state.workspace.rowsCache).get(2)!;
+  const add = ["draft", "draft"];
+  const patch = { add_tags: add, remove_tags: ["review"] };
+  const save = state.workspace.saveAnnotation("tag-delta-pending", clicked, patch);
+  assert.deepEqual(get(state.workspace.rowsCache).get(2)?.tags, ["draft"]);
+  add.push("not accepted");
+
+  const background = { ...baseline, tags: ["review", "background"] };
+  state.workspace.registerLoadedPage(0, 0, [normalizeRow(row(2, background))]);
+  assert.deepEqual(get(state.workspace.rowsCache).get(2)?.tags, ["background", "draft"]);
+
+  state.gates[0].reject(new Error("save failed"));
+  await assert.rejects(save, /save failed/);
+  assert.deepEqual(get(state.workspace.rowsCache).get(2)?.tags, ["review", "background"]);
+  state.workspace.dispose();
+});
+
 test("recreating the same filter object preserves pending filtered counts without a refresh", async () => {
   const state = setup("flag-same-scope");
   const save = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");

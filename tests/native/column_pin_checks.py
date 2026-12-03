@@ -191,6 +191,20 @@ def _narrow_note(web, project_id: str) -> dict:
             assert any(item["visible"] and item["topmost"] for item in geometry["headers"]), geometry
             assert any(item["visible"] and item["topmost"] for item in geometry["cells"]), geometry
             assert len(geometry["annotationHeaders"]) == (4 if pinned else 3), geometry
+            if not pinned:
+                web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus({preventScroll:true});")
+                assert web.script("return document.activeElement.getAttribute('aria-label');") == "Select visible rows"
+                _key(web, "\ue004")
+                wait_for(lambda: web.script("""
+                  const handle=document.activeElement,view=document.querySelector('.virtual-viewport');
+                  const v=view.getBoundingClientRect(),r=handle.getBoundingClientRect();
+                  const fixed=[...document.querySelectorAll('.data-header>.sticky:not([data-column-id])')]
+                    .reduce((width,e)=>width+e.getBoundingClientRect().width,0);
+                  const topmost=handle.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));
+                  return {name:handle.getAttribute('aria-label'),visible:r.left>=v.left+fixed-1&&r.right<=v.left+view.clientWidth+1&&topmost,
+                    offsets:[view,document.querySelector('.table-header-scroll'),document.querySelector('.table-horizontal-scroll')].map(e=>e.scrollLeft)};
+                """), lambda item: item["name"] == "Resize column Note" and item["visible"] and len(set(item["offsets"])) == 1,
+                    "Tab reveals the unpinned Note resize handle and keeps the table aligned")
             measurements[width] = measurement
     finally:
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})

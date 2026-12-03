@@ -2,8 +2,15 @@
 use std::{fs, path::Path};
 
 use trivium_engine::{
-    import::csv::DEFAULT_BATCH_ROWS,
-    ops::projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
+    import::{
+        csv::{BatchLimits, CsvImporter, DEFAULT_BATCH_ROWS},
+        options::{ImportIssueAction, ImportOptions},
+    },
+    jobs::JobContext,
+    ops::{
+        export::{export_project, ExportProjectPayload},
+        projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
+    },
     store::ProjectsStore,
 };
 
@@ -112,6 +119,11 @@ fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_en
         assert_eq!(common::cell_text(&rows[0], &column.id), Some(expected));
     }
 
+    // A legacy partial annotation set may still have unrelated suffixed data.
+    fs::write(&path, "id,trivium-critical,trivium-critical_2\na,1,0\n").unwrap();
+    let legacy = create_project(&store, payload(&path, true)).unwrap();
+    assert_eq!(common::rows(&store, legacy.meta.id)[0].flag, "critical");
+
     // A complete leading export block can identify the real flag even when
     // two ordinary data columns both have its canonical name.
     fs::write(&path, concat!(
@@ -122,6 +134,19 @@ fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_en
     let rows = common::rows(&store, restored.meta.id);
     assert_eq!(rows[0].flag, "critical");
     assert_eq!(rows[0].memo.as_deref(), Some("recovered"));
+
+    fs::write(
+        &path,
+        concat!(
+            "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,trivium-critical\n",
+            "0,0,0,original,[],0,1\n",
+        ),
+    )
+    .unwrap();
+    let error = create_project(&store, payload(&path, true))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("columns 3 and 7"), "{error}");
 }
 
 #[test]
@@ -227,6 +252,147 @@ fn invalid_annotations_after_a_written_batch_leave_no_partial_case() {
     );
     assert_no_case(&store);
     assert_eq!(fs::read(&path).unwrap(), bytes);
+}
+
+#[test]
+fn recovery_keeps_a_missing_tags_field_as_null_and_rejects_invalid_present_tags() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("short-tags.csv");
+    fs::write(
+        &path,
+        b"id,trivium-critical,trivium-tags-json\ngood,0,[]\nmissing,1\nempty,0,\ninvalid,0,broken\n",
+    )
+    .unwrap();
+    let mut request = payload(&path, true);
+    request.import_options = Some(ImportOptions {
+        recover: true,
+        ..Default::default()
+    });
+    let project = create_project(&store, request).unwrap();
+    let report = project.meta.import_report.unwrap();
+    assert_eq!(report.source_records, 4);
+    assert_eq!(report.imported_records, 2);
+    assert_eq!(report.repaired_records, 1);
+    assert_eq!(report.skipped_records, 2);
+    assert_eq!(report.issues[0].source_record, Some(3));
+    assert_eq!(report.issues[0].action, ImportIssueAction::Repaired);
+    assert_eq!(report.issues[1].source_record, Some(4));
+    assert_eq!(report.issues[2].source_record, Some(5));
+    assert!(report.issues[1..].iter().all(|issue| {
+        issue.action == ImportIssueAction::Skipped && issue.reason.contains("trivium-tags-json")
+    }));
+    let rows = common::rows(&store, project.meta.id);
+    assert_eq!(common::cell_text(&rows[1], "c000001"), Some("missing"));
+    assert_eq!(common::cell_text(&rows[1], "c000003"), None);
+    assert_eq!(rows[1].flag, "critical");
+    assert!(rows[1].tags.is_empty());
+}
+
+#[test]
+fn recovery_schema_and_diagnostics_ignore_columns_only_on_skipped_annotation_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("bad-wide-annotation.csv");
+    fs::write(
+        &path,
+        b"id,trivium-critical\nfirst,0\nbad,2,phantom\nlast,0\n",
+    )
+    .unwrap();
+    let options = ImportOptions {
+        recover: true,
+        ..Default::default()
+    };
+    let mut request = payload(&path, true);
+    request.import_options = Some(options.clone());
+    let project = create_project(&store, request).unwrap();
+    assert_eq!(project.meta.columns.len(), 2);
+    let report = project.meta.import_report.unwrap();
+    assert_eq!(report.source_records, 3);
+    assert_eq!(report.imported_records, 2);
+    assert_eq!(report.repaired_records, 0);
+    assert_eq!(report.skipped_records, 1);
+    assert_eq!(report.generated_columns, 0);
+    assert_eq!(report.issue_count, 1);
+    assert_eq!(report.issues[0].source_record, Some(3));
+    assert_eq!(report.issues[0].action, ImportIssueAction::Skipped);
+    let rows = common::rows(&store, project.meta.id);
+    assert_eq!(common::cell_text(&rows[0], "c000001"), Some("first"));
+    assert_eq!(common::cell_text(&rows[1], "c000001"), Some("last"));
+
+    let job = JobContext::none();
+    let mut importer =
+        CsvImporter::open_with_options(&path, None, BatchLimits::default(), &options, &job)
+            .unwrap()
+            .with_annotations(true);
+    assert_eq!(importer.columns().len(), 2);
+    assert_eq!(importer.next_batch(&job).unwrap().unwrap().height(), 2);
+    assert!(importer.next_batch(&job).unwrap().is_none());
+    assert_eq!(importer.into_summary().report.issues, report.issues);
+
+    let mut ordinary = payload(&path, false);
+    ordinary.import_options = Some(options);
+    let ordinary = create_project(&store, ordinary).unwrap();
+    assert_eq!(ordinary.meta.columns.len(), 3);
+    let rows = common::rows(&store, ordinary.meta.id);
+    assert_eq!(common::cell_text(&rows[1], "c000003"), Some("phantom"));
+}
+
+#[test]
+fn reordering_a_colliding_trivium_export_cannot_turn_source_data_into_a_flag() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("source.csv");
+    fs::write(&path, b"id,trivium-critical\nalpha,1\n").unwrap();
+    let source = create_project(&store, payload(&path, false)).unwrap();
+    let exported = root.path().join("export.csv");
+    export_project(
+        &store,
+        ExportProjectPayload {
+            project_id: source.meta.id,
+            destination: exported.to_string_lossy().into_owned(),
+            allow_overwrite: false,
+            scope: None,
+            spec: Default::default(),
+            columns: None,
+            row_indices: None,
+            include_annotations: Some(true),
+        },
+    )
+    .unwrap();
+    let restored = create_project(&store, payload(&exported, true)).unwrap();
+    assert!(common::rows(&store, restored.meta.id)[0].flag.is_empty());
+
+    let reordered = root.path().join("reordered.csv");
+    let mut reader = csv::Reader::from_path(&exported).unwrap();
+    let headers = reader.headers().unwrap().clone();
+    let mut writer = csv::Writer::from_path(&reordered).unwrap();
+    for row in std::iter::once(Ok(headers)).chain(reader.records()) {
+        let row = row.unwrap();
+        writer
+            .write_record([6, 7, 0, 1, 2, 3, 4, 5].map(|index| row.get(index).unwrap()))
+            .unwrap();
+    }
+    writer.flush().unwrap();
+    let case_count = store.try_all().unwrap().len();
+    for recover in [false, true] {
+        let mut request = payload(&reordered, true);
+        request.import_options = Some(ImportOptions {
+            recover,
+            ..Default::default()
+        });
+        let error = create_project(&store, request).unwrap_err().to_string();
+        assert!(
+            error.contains("multiple possible") && error.contains("trivium-critical"),
+            "{error}"
+        );
+        assert_eq!(store.try_all().unwrap().len(), case_count);
+    }
+    let ordinary = create_project(&store, payload(&reordered, false)).unwrap();
+    let rows = common::rows(&store, ordinary.meta.id);
+    assert!(rows[0].flag.is_empty());
+    assert_eq!(common::cell_text(&rows[0], "c000002"), Some("1"));
+    assert_eq!(common::cell_text(&rows[0], "c000005"), Some("0"));
 }
 
 mod common;

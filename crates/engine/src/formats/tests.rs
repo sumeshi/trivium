@@ -40,6 +40,44 @@ fn captured_values_reuse_delimiters_and_retain_utf8_cell_offsets() {
 }
 
 #[test]
+fn capture_groups_do_not_reuse_words_consumed_by_the_match() {
+    let matcher =
+        CompiledFormat::new(&definition(r"(?P<value>[a-z]+) [a-z]+", Some("value"))).unwrap();
+    let text = "alpha beta gamma";
+    let found: Vec<_> = matcher.occurrences(text).map(|found| found.value).collect();
+    assert_eq!(found, ["alpha"]);
+    assert!(!matcher.has_match(text, Some("beta")));
+}
+
+#[test]
+fn both_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
+    let current: FormatDefinition =
+        serde_json::from_str(include_str!("../../../../definitions/formats/url.json")).unwrap();
+    let mut saved = current.clone();
+    saved.pattern = saved
+        .pattern
+        .replacen(r#"[^\s<>"'()\[\]{}?#]"#, r#"[^\s<>"'()\[\]{},;?#]"#, 1);
+    saved.examples = None;
+
+    let text = "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv";
+    let expected = [
+        "https://example.org/records;view=full",
+        "hxxps[:]//other[.]example/red,blue.csv",
+    ];
+    for format in [current, saved] {
+        let matcher = CompiledFormat::new(&format).unwrap();
+        let found: Vec<_> = matcher.occurrences(text).collect();
+        assert_eq!(
+            found.iter().map(|found| found.value).collect::<Vec<_>>(),
+            expected
+        );
+        for value in found {
+            assert_eq!(&text[value.start..value.end], value.value);
+        }
+    }
+}
+
+#[test]
 fn absent_and_zero_length_captures_do_not_count_or_skip_the_next_value() {
     let optional = CompiledFormat::new(&definition(r"a|(?P<value>b)", Some("value"))).unwrap();
     assert_eq!(

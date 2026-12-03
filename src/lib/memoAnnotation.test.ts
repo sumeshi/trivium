@@ -19,12 +19,14 @@ test("editing the note omits untouched tags and bookmark and keeps raw text exac
   assert.deepEqual(buildMemoPatch(baseline, { memo: " ", tags: ["manual"], bookmarked: true }), { memo: " " });
 });
 
-test("explicit tag and bookmark edits remain replacements, including clearing either", () => {
+test("tag edits send exact additions and removals while bookmarks still replace", () => {
   const tags = ["new"];
   const patch = buildMemoPatch(baseline, { memo: "original", tags, bookmarked: false });
   tags.push("later edit");
-  assert.deepEqual(patch, { tags: ["new"], bookmarked: false });
-  assert.deepEqual(buildMemoPatch(baseline, { memo: "original", tags: [], bookmarked: true }), { tags: [] });
+  assert.deepEqual(patch, { add_tags: ["new"], remove_tags: ["manual"], bookmarked: false });
+  assert.deepEqual(buildMemoPatch(baseline, { memo: "original", tags: [], bookmarked: true }), { remove_tags: ["manual"] });
+  assert.deepEqual(buildMemoPatch({ ...baseline, tags: ["manual", " manual "] },
+    { memo: "original", tags: ["manual"], bookmarked: true }), { remove_tags: [" manual "] });
 });
 
 test("a note-only save from a stale open editor preserves earlier queued tags and bookmark changes", async () => {
@@ -46,6 +48,8 @@ test("a note-only save from a stale open editor preserves earlier queued tags an
     if ("memo" in p) {
       order.push("note");
       assert.equal(Object.hasOwn(p, "tags"), false);
+      assert.equal(Object.hasOwn(p, "add_tags"), false);
+      assert.equal(Object.hasOwn(p, "remove_tags"), false);
       assert.equal(Object.hasOwn(p, "bookmarked"), false);
       stored = { ...stored, memo: String(p.memo) };
     } else {

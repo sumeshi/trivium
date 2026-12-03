@@ -17,6 +17,90 @@ use trivium_engine::{
 mod common;
 
 #[test]
+fn regex_empty_matches_only_present_empty_text_even_when_joining_columns() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("case.jsonl");
+    fs::write(
+        &source,
+        concat!(
+            "{\"value\":\"\",\"other\":null}\n",
+            "{\"value\":null}\n",
+            "{\"other\":\"\"}\n",
+            "{}\n",
+            "{\"value\":\"text\",\"other\":\"\"}\n",
+        ),
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().join("projects")).unwrap();
+    let project_id = create_project(
+        &store,
+        CreateProjectPayload {
+            import_options: None,
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+        },
+    )
+    .unwrap()
+    .meta
+    .id;
+    let columns = common::column_ids(&store, project_id);
+    let value = common::id(&columns, "/value");
+    let other = common::id(&columns, "/other");
+    for (column, negated, expected) in [
+        (value.clone(), false, vec![0]),
+        (value.clone(), true, vec![1, 2, 3, 4]),
+        (String::new(), false, vec![0, 2]),
+        (String::new(), true, vec![1, 3, 4]),
+    ] {
+        let spec = QuerySpec {
+            search_columns: Some(vec![value.clone(), other.clone()]),
+            condition: Some(Node::Condition(Condition {
+                column,
+                op: Op::Regex,
+                values: vec!["^$".into()],
+                negated,
+            })),
+            ..Default::default()
+        };
+        let page = query_project_rows(
+            &store,
+            QueryRowsPayload {
+                project_id,
+                spec: spec.clone(),
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            page.rows
+                .iter()
+                .map(|row| row.row_index)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        let preview = bulk_preview(
+            &store,
+            BulkAnnotatePayload {
+                project_id,
+                target: "filtered".into(),
+                row_indices: None,
+                spec,
+                patch: AnnotationPatch {
+                    flag: Some("critical".into()),
+                    ..Default::default()
+                },
+                preview_token: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(preview.count, expected.len());
+    }
+}
+
+#[test]
 fn unscoped_exact_and_regex_conditions_preserve_case_across_query_export_and_bulk() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("case.csv");

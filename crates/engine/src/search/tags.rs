@@ -1,4 +1,4 @@
-use super::{tokenize_search_query, SearchToken};
+use super::{fold_case, tokenize_search_query, SearchToken};
 
 pub(crate) const TAG_EXACT_COLUMN: &str = "\0trivium-tag";
 pub(crate) const TAG_ANY_COLUMN: &str = "\0trivium-any-tag";
@@ -48,7 +48,7 @@ pub(crate) fn prepare_tag_tokens(tokens: &[SearchToken]) -> Result<Vec<SearchTok
                 } else {
                     decode_tag(text)?
                 };
-                (TAG_EXACT_COLUMN, value.to_lowercase())
+                (TAG_EXACT_COLUMN, fold_case(&value).into_owned())
             };
             let col = Some(column.to_string());
             Ok(if quoted {
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(prepared("@tag:%252F"), vec![term(TAG_EXACT_COLUMN, "%2f")]);
         assert_eq!(
             prepared("@tag:%C4%B0%CE%A3"),
-            vec![term(TAG_EXACT_COLUMN, "i\u{307}ς")]
+            vec![term(TAG_EXACT_COLUMN, "İΣ")]
         );
         assert_eq!(
             prepared("@tag:猫+%20"),

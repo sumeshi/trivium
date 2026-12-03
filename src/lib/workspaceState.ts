@@ -246,7 +246,19 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   function pendingEntry(state: PendingAnnotation): FlagEntry {
     let entry = { ...state.confirmed };
-    for (const patch of state.patches.values()) entry = { ...entry, ...patch };
+    for (const { add_tags, remove_tags, ...patch } of state.patches.values()) {
+      entry = { ...entry, ...patch };
+      if (add_tags?.length) {
+        const tags = [...entry.tags];
+        for (const tag of add_tags) {
+          if (!tags.includes(tag)) tags.push(tag);
+        }
+        entry.tags = tags;
+      }
+      if (remove_tags?.length) {
+        entry.tags = entry.tags.filter(tag => !remove_tags.includes(tag));
+      }
+    }
     return entry;
   }
 
@@ -317,14 +329,15 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       pendingAnnotations.set(rowIndex, state);
     }
     const sequence = ++annotationSequence;
-    state.patches.set(sequence, { ...patch, ...(patch.tags ? { tags: [...patch.tags] } : {}) });
+    const snapshot = structuredClone(patch);
+    state.patches.set(sequence, snapshot);
     publishAnnotation(rowIndex, state);
     const isCurrent = () => !disposed && get(viewGeneration) === generation
       && get(projectDetail)?.project.meta.id === projectId && pendingAnnotations.get(rowIndex) === state;
     try {
       const api = get(backend);
       if (!api) throw new Error("Backend is not available.");
-      const updated = await api.updateFlag({ projectId, rowIndex, ...patch });
+      const updated = await api.updateFlag({ projectId, rowIndex, ...snapshot });
       if (!isCurrent()) return false;
       if (updated.revision >= state.revision) {
         state.confirmed = { flag: normalizeFlag(updated.entry?.flag), memo: updated.entry?.memo ?? "",

@@ -117,7 +117,7 @@ pub fn tokenize_search_query(input: &str) -> Vec<SearchToken> {
             // encoded character cannot separate letters during Unicode casing.
             value.to_owned()
         } else {
-            value.to_lowercase()
+            super::fold_case(value).into_owned()
         };
         let token = if quoted || phrase.is_some() {
             SearchToken::QuotedTerm { col, text }

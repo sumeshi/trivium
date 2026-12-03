@@ -269,16 +269,21 @@
 
   export function unsavedDraftMessage(): string | null {
     if (memoDialog?.hasUnsavedChanges()) return 'Save or cancel your note before closing.';
-    return workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy()
-      ? 'Save or discard your IOC rules before leaving this project.' : null;
+    if (workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy()) {
+      return 'Save or discard your IOC rules before leaving this project.';
+    }
+    return filterControls?.hasUnsavedPattern() ? 'Save or cancel your pattern before leaving this project.' : null;
   }
 
   export function canAutoNavigate(): boolean {
-    return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy();
+    return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
+      && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern();
   }
 
   export function focusUnsavedDraft(): void {
     if (memoDialog?.hasUncommittedChanges()) memoDialog.focusDraft();
+    else if (filterControls?.hasUnsavedPattern() &&
+      !(workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy())) filterControls.focusUnsavedPattern();
     else void filterControls?.openIocEditor();
   }
 

@@ -36,6 +36,9 @@ test("one bulk operation combines flag, note and one exact tag without replacing
 test("tag-only updates keep existing flags and notes, and remove is one-directional", () => {
   assert.deepEqual(buildBulkPatch({ ...blank, tag: "label" }), { add_tags: ["label"] });
   assert.deepEqual(buildBulkPatch({ ...blank, tag: "label", tagOperation: "remove" }), { remove_tags: ["label"] });
+  assert.deepEqual(buildBulkPatch({ ...blank, tag: " label ", tagOperation: "remove" }), { remove_tags: [" label "] });
+  assert.deepEqual(buildBulkPatch({ ...blank, tag: "  ", tagOperation: "remove" }), { remove_tags: ["  "] });
+  assert.deepEqual(buildBulkPatch({ ...blank, tagOperation: "remove" }), {});
 });
 
 test("clearing tags uses the explicit replacement patch without changing notes or flags", () => {

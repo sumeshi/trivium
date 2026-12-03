@@ -8,7 +8,12 @@ export function buildMemoPatch(
 ): AnnotationPatch {
   const patch: AnnotationPatch = {};
   if (draft.memo !== (baseline.memo ?? "")) patch.memo = draft.memo.length ? draft.memo : null;
-  if (JSON.stringify(draft.tags) !== JSON.stringify(baseline.tags ?? [])) patch.tags = [...draft.tags];
+  const originalTags = new Set(baseline.tags);
+  const draftTags = new Set(draft.tags);
+  const added = [...draftTags].filter(tag => !originalTags.has(tag));
+  const removed = [...originalTags].filter(tag => !draftTags.has(tag));
+  if (added.length) patch.add_tags = added;
+  if (removed.length) patch.remove_tags = removed;
   if (draft.bookmarked !== (baseline.bookmarked ?? false)) patch.bookmarked = draft.bookmarked;
   return patch;
 }

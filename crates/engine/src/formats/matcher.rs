@@ -1,13 +1,18 @@
+use std::sync::LazyLock;
+
 use regex::{Regex, RegexBuilder};
 
 use super::{catalog::validate_format_id, FormatDefinition};
 use crate::error::AppError;
+
+mod url;
 
 #[derive(Debug)]
 pub struct CompiledFormat {
     definition: FormatDefinition,
     regex: Regex,
     capture: usize,
+    separate_adjacent_urls: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +29,7 @@ pub struct FormatOccurrences<'a> {
     offset: usize,
     finished: bool,
     attempts: usize,
+    url_segments: Option<url::Segments<'a>>,
 }
 
 impl CompiledFormat {
@@ -50,7 +56,8 @@ impl CompiledFormat {
         {
             return Err(AppError::Message("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
         }
-        let regex = RegexBuilder::new(&definition.pattern)
+        let builtin_url = url::builtin_pattern(definition);
+        let regex = RegexBuilder::new(builtin_url.unwrap_or(&definition.pattern))
             .size_limit(2 * 1024 * 1024)
             .dfa_size_limit(2 * 1024 * 1024)
             .build()
@@ -69,6 +76,7 @@ impl CompiledFormat {
             definition: definition.clone(),
             regex,
             capture,
+            separate_adjacent_urls: builtin_url.is_some(),
         };
         let examples = definition.examples.as_deref().unwrap_or(&[]);
         if examples.len() > 128 {
@@ -107,6 +115,9 @@ impl CompiledFormat {
             offset: 0,
             finished: false,
             attempts: 0,
+            url_segments: self
+                .separate_adjacent_urls
+                .then(|| url::Segments::new(text)),
         }
     }
 
@@ -153,7 +164,19 @@ impl<'a> FormatOccurrences<'a> {
                 check()?;
             }
             self.attempts = self.attempts.wrapping_add(1);
-            let Some(captures) = self.matcher.regex.captures_at(self.text, self.offset) else {
+            let end = self
+                .url_segments
+                .as_mut()
+                .map_or(self.text.len(), |segments| segments.end_at(self.offset));
+            let Some(captures) = self
+                .matcher
+                .regex
+                .captures_at(&self.text[..end], self.offset)
+            else {
+                if end < self.text.len() {
+                    self.offset = end;
+                    continue;
+                }
                 self.finished = true;
                 return Ok(None);
             };
@@ -165,7 +188,11 @@ impl<'a> FormatOccurrences<'a> {
                 if value.end() > self.offset {
                     // Reuse delimiter context, e.g. `IP,IP`, without duplicating
                     // or overlapping captured values. Anchors keep full-cell meaning.
-                    self.offset = value.end();
+                    self.offset = if shared_separator(&self.text[value.end()..whole.end()]) {
+                        value.end()
+                    } else {
+                        whole.end()
+                    };
                     if self
                         .matcher
                         .definition
@@ -197,4 +224,15 @@ impl<'a> FormatOccurrences<'a> {
         }
         Ok(None)
     }
+}
+
+fn shared_separator(suffix: &str) -> bool {
+    if suffix.is_ascii() {
+        return suffix.bytes().all(|byte| {
+            byte.is_ascii_whitespace() || byte.is_ascii_punctuation() || byte.is_ascii_control()
+        });
+    }
+    static DELIMITERS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\A[\p{P}\p{S}\s]*\z").expect("valid delimiter pattern"));
+    DELIMITERS.is_match(suffix)
 }

@@ -1,6 +1,5 @@
 //! Explicit CSV annotation restoration; ordinary imports keep these as data.
-use crate::annotation_columns::{leading_block, ANNOTATION_COLUMNS};
-use crate::models::ColumnMeta;
+use crate::annotation_columns::{leading_block, matches_header, ANNOTATION_COLUMNS};
 use crate::{error::AppError, models::FlagEntry};
 
 fn boolean_cell(
@@ -58,10 +57,10 @@ pub(super) fn flag_entry(
         .and_then(|column| record.get(column))
         .filter(|text| !text.is_empty())
         .map(str::to_string);
-    let tags = if let Some(column) = columns.tags_json {
-        serde_json::from_str::<Vec<String>>(record.get(column).unwrap_or_default()).map_err(
-            |e| AppError::Message(format!("Invalid trivium-tags-json annotation: {}", e)),
-        )?
+    let tags = if let Some(value) = columns.tags_json.and_then(|column| record.get(column)) {
+        serde_json::from_str::<Vec<String>>(value).map_err(|e| {
+            AppError::Message(format!("Invalid trivium-tags-json annotation: {}", e))
+        })?
     } else {
         Vec::new()
     };
@@ -88,44 +87,67 @@ pub(super) struct FlagColumns {
 }
 
 impl FlagColumns {
-    fn find(columns: &[ColumnMeta], name: &str) -> Result<Option<usize>, String> {
-        let mut matches = columns.iter().filter(|column| column.source == name);
-        let Some(first) = matches.next() else {
+    fn find(headers: &[&str], name: &str) -> Result<Option<usize>, String> {
+        let mut matches = headers
+            .iter()
+            .enumerate()
+            .filter(|(_, header)| **header == name);
+        let Some((first, _)) = matches.next() else {
             return Ok(None);
         };
-        if let Some(second) = matches.next() {
+        if let Some((second, _)) = matches.next() {
             return Err(format!(
                 "Cannot restore annotations: {name:?} appears in CSV columns {} and {}. Choose which header to keep or import without restoring annotations.",
-                first.order + 1, second.order + 1
+                first + 1, second + 1
             ));
         }
-        Ok(Some(first.order))
+        Ok(Some(first))
     }
 
-    pub(super) fn from_columns(columns: &[ColumnMeta]) -> Result<Self, String> {
-        if let Some(block) = columns.get(..ANNOTATION_COLUMNS.len()) {
-            let headers = block
-                .iter()
-                .map(|column| column.source.as_str())
-                .collect::<Vec<_>>();
-            if leading_block(&headers).is_some() {
+    pub(super) fn from_headers<'a>(headers: impl Iterator<Item = &'a str>) -> Result<Self, String> {
+        let headers: Vec<_> = headers.collect();
+        if let Some(block) = headers.get(..ANNOTATION_COLUMNS.len()) {
+            if leading_block(block).is_some() {
+                for header in block {
+                    Self::find(&headers, header)?;
+                }
                 return Ok(Self {
-                    safe: Some(block[0].order),
-                    suspicious: Some(block[1].order),
-                    critical: Some(block[2].order),
-                    memo: Some(block[3].order),
-                    tags_json: Some(block[4].order),
-                    bookmarked: Some(block[5].order),
+                    safe: Some(0),
+                    suspicious: Some(1),
+                    critical: Some(2),
+                    memo: Some(3),
+                    tags_json: Some(4),
+                    bookmarked: Some(5),
                 });
             }
         }
+        // A reordered export can retain a complete set of annotation names
+        // while the original data has a competing name for one of them.
+        let candidates = ANNOTATION_COLUMNS.map(|canonical| {
+            let mut matches = headers
+                .iter()
+                .filter(|header| matches_header(header, canonical));
+            matches
+                .next()
+                .map(|first| matches.any(|other| other != first))
+        });
+        if let Some(index) = candidates
+            .iter()
+            .position(|candidate| *candidate == Some(true))
+            .filter(|_| candidates.iter().all(Option::is_some))
+        {
+            return Err(format!(
+                "Cannot restore annotations: multiple possible {:?} columns outside a leading Trivium annotation block. Keep the export's annotation columns at the front or import without restoring annotations.",
+                ANNOTATION_COLUMNS[index],
+            ));
+        }
         Ok(Self {
-            safe: Self::find(columns, "trivium-safe")?,
-            suspicious: Self::find(columns, "trivium-suspicious")?,
-            critical: Self::find(columns, "trivium-critical")?,
-            memo: Self::find(columns, "trivium-memo")?,
-            tags_json: Self::find(columns, "trivium-tags-json")?,
-            bookmarked: Self::find(columns, "trivium-bookmarked")?,
+            safe: Self::find(&headers, "trivium-safe")?,
+            suspicious: Self::find(&headers, "trivium-suspicious")?,
+            critical: Self::find(&headers, "trivium-critical")?,
+            memo: Self::find(&headers, "trivium-memo")?,
+            tags_json: Self::find(&headers, "trivium-tags-json")?,
+            bookmarked: Self::find(&headers, "trivium-bookmarked")?,
         })
     }
 

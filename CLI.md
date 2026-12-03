@@ -80,7 +80,7 @@ Conditions are untagged objects: no `type`, `id`, or `value` wrapper. All compar
 | `eq`, `in` | Exact, case-sensitive, untrimmed equality against any listed value. |
 | `ne` | Exclude every listed equality. |
 | `contains`, `startsWith`, `endsWith` | Case-insensitive text matching; empty needles are ignored. |
-| `regex` | Rust regex syntax; case-sensitive unless `(?i)` is supplied. No lookaround or backreferences. Anchor with `^` / `$` when needed. |
+| `regex` | Rust regex syntax. Use `(?i)` to ignore case. Null and missing fields do not match. No lookaround or backreferences. Anchor with `^` / `$` when needed. |
 | `gt`, `ge`, `lt`, `le` | Exact finite numbers or recognized datetimes; use RFC 3339 with a timezone, e.g. `2026-11-28T01:02:03.000000001Z`. Invalid bounds fail; missing/unparseable cell values do not match. |
 | `negated` | Inverts the leaf result. Multiple values are alternatives; an empty values list matches nothing before negation. |
 

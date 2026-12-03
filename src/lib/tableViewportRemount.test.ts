@@ -1,6 +1,44 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
+test('keyboard focus reveals the unpinned Note handle and synchronizes the table', () => runSvelteTest(String.raw`
+import { get } from 'svelte/store';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.document = {dispatchEvent(){}, documentElement: {style: {setProperty(){}}}};
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+const columns = ['c1', 'c2'];
+workspace.projectDetail.set({project: {meta: {id: 'narrow', total_records: 1}},
+  columns, columns_meta: [], hidden_columns: [], column_max_chars: {}, column_kinds: {}, iocs: []});
+workspace.tableWidth.set(302);
+workspace.scrollLeft.set(1200);
+const body = {isConnected: true, clientWidth: 302, clientLeft: 0, clientHeight: 320, scrollTop: 0,
+  scrollLeft: 1200, getBoundingClientRect: () => ({left: 9})};
+const header = {scrollLeft: 1200};
+const footer = {scrollLeft: 1200};
+workspace.bodyScrollEl.set(body);
+workspace.headerScrollEl.set(header);
+const table = await mountHeadless(await compileHeadless('DataTable'));
+table.$inject_state({horizontalScrollEl: footer});
+const event = {target: {getBoundingClientRect: () => ({left: -782, right: -775})}};
+table.$capture_state().focusNoteResize(event);
+assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [193, 193, 193, 193]);
+
+body.scrollLeft = header.scrollLeft = footer.scrollLeft = 0;
+workspace.scrollLeft.set(0);
+await tick();
+table.$capture_state().focusNoteResize({target: {getBoundingClientRect: () => ({left: 418, right: 425})}});
+assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [114, 114, 114, 114]);
+
+workspace.tableWidth.set(900);
+await tick();
+assert.equal(table.$capture_state().annotationLayout.pinNote, true);
+table.$capture_state().focusNoteResize(event);
+assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [114, 114, 114, 114]);
+table.$destroy();
+workspace.dispose();
+`));
+
 test('remounted table bodies replace observed nodes and clamp retained horizontal positions', () => runSvelteTest(String.raw`
 import { get } from 'svelte/store';
 import { flushSync } from 'svelte';

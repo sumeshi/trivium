@@ -2,7 +2,7 @@
   import { chooseSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { iocEntryError } from '../../iocRules';
   import { SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { errorMessage } from '../../errors';
@@ -68,6 +68,7 @@
     if (busy) return;
     const owner = get(currentProjectId);
     if (!owner) return;
+    const isCurrent = () => alive && get(currentProjectId) === owner;
     const stem = ($projectDetail?.project.meta.source_file_name ?? $projectDetail?.project.meta.name ?? 'rules').replace(/\.[^.]+$/, '');
     picking = true; pickerError = '';
     try {
@@ -75,12 +76,19 @@
         const filters = [{ name: 'IOC rules', extensions: ['csv'] }];
         const path = operation === 'import' ? await open({ multiple: false, filters })
           : await chooseSaveDestination('iocs', `trivium-iocs-${stem}.csv`, owner);
-        if (!path || !alive || get(currentProjectId) !== owner) return;
+        if (!path || !isCurrent()) return;
         const selected = Array.isArray(path) ? path[0] : path;
-        if (operation === 'import') await iocEditor.importFile(selected);
-        else await iocEditor.exportFile(selected);
+        if (operation === 'import') {
+          if (iocEditor.hasUnsavedChanges()) {
+            const replace = await confirm('Discard unsaved IOC rule changes and replace the saved rules with this CSV?', {
+              title: 'Replace IOC rules?', kind: 'warning', okLabel: 'Replace rules', cancelLabel: 'Keep changes',
+            });
+            if (!replace) return;
+          }
+          if (isCurrent()) await iocEditor.importFile(selected);
+        } else await iocEditor.exportFile(selected);
       });
-    } catch (error) { if (alive && get(currentProjectId) === owner) pickerError = errorMessage(error); }
+    } catch (error) { if (isCurrent()) pickerError = errorMessage(error); }
     finally { if (alive) picking = false; }
   };
 </script>

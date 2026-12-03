@@ -92,6 +92,73 @@ fn borrowed_rows(df: &DataFrame, spec: &QuerySpec) -> Result<Vec<usize>, String>
 }
 
 #[test]
+fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
+    let df = DataFrame::new_infer_height(vec![Series::new(
+        "text".into(),
+        [
+            "ΟΣ",
+            "ος",
+            "οσ",
+            "ΟΣtrail",
+            "before-οσ",
+            "K",
+            "k",
+            "K",
+            "ſ",
+            "S",
+            "i",
+            "İ",
+            "ΰ",
+            "ΰ",
+        ],
+    )
+    .into()])
+    .unwrap();
+    for needle in ["ΟΣ", "ος", "οσ", "k", "K", "ſ", "S", "İ", "i", "ΰ", "ΰ"] {
+        let literal = regex::escape(needle);
+        let result = |op, value: &str| {
+            borrowed_rows(
+                &df,
+                &QuerySpec {
+                    condition: Some(condition("text", op, &[value], false)),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let expected = result(Op::Regex, &format!("(?i){literal}"));
+        for search in [
+            needle.to_string(),
+            format!("text:{needle}"),
+            format!("text:\"{needle}\""),
+        ] {
+            let spec = QuerySpec {
+                search: Some(search.clone()),
+                ..Default::default()
+            };
+            assert_eq!(borrowed_rows(&df, &spec).unwrap(), expected, "{search}");
+            assert_eq!(scalar_rows(&df, &spec).unwrap(), expected, "{search}");
+        }
+        assert_eq!(result(Op::Contains, needle), expected, "{needle}");
+        assert_eq!(
+            result(Op::StartsWith, needle),
+            result(Op::Regex, &format!("(?i)\\A{literal}")),
+            "{needle}"
+        );
+        assert_eq!(
+            result(Op::EndsWith, needle),
+            result(Op::Regex, &format!("(?i){literal}\\z")),
+            "{needle}"
+        );
+    }
+    let spec = QuerySpec {
+        condition: Some(condition("text", Op::Eq, &["ΟΣ"], false)),
+        ..Default::default()
+    };
+    assert_eq!(borrowed_rows(&df, &spec).unwrap(), [0]);
+}
+
+#[test]
 fn strings_null_unicode_negation_groups_and_typed_values_match_scalar_evaluator() {
     let df = DataFrame::new_infer_height(vec![
         Series::new(

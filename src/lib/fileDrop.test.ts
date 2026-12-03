@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { get } from 'svelte/store';
-import { createFileDrop, UNSUPPORTED_DROP } from './fileDrop.ts';
+import { createFileDrop, DATA_PICKER_EXTENSIONS, UNSUPPORTED_DROP } from './fileDrop.ts';
 
 function fixture() {
   let blocked: string | null = null;
@@ -46,6 +46,18 @@ test('unsupported files are reported and mixed drops stage only supported paths'
   drop.handle({ type: 'drop', paths: ['notes.txt', 'one.csv', 'notes.txt'] });
   assert.deepEqual(selected, [['one.csv']]);
   assert.equal(notices[1], `1 unsupported item skipped. ${UNSUPPORTED_DROP}`);
+});
+
+test('the case-sensitive picker admits the same mixed-case file types as drop', () => {
+  const extensions = ['CsV', 'jSoN', 'JsOnL', 'NdJsOn'];
+  for (const extension of extensions) assert.ok(DATA_PICKER_EXTENSIONS.includes(extension));
+  assert.equal(new Set(DATA_PICKER_EXTENSIONS).size, 8 + 16 + 32 + 64);
+  assert.deepEqual(new Set(DATA_PICKER_EXTENSIONS.map(extension => extension.toLowerCase())),
+    new Set(['csv', 'json', 'jsonl', 'ndjson']));
+  const { drop, selected } = fixture();
+  const paths = extensions.map(extension => `events.${extension}`);
+  drop.handle({ type: 'drop', paths });
+  assert.deepEqual(selected, [paths]);
 });
 
 test('busy, closing or dialog state is checked again at drop time', () => {

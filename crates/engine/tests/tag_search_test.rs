@@ -384,12 +384,16 @@ fn quoted_and_encoded_tags_preserve_arbitrary_literals_without_syntax_injection(
 fn partially_encoded_unicode_tag_search_folds_the_decoded_word() {
     let _serial = SERIAL.lock().unwrap();
     let f = Fixture::new();
-    f.tags(3, vec!["ΑΣ", "ΓΣΑ"]);
+    f.tags(3, vec!["ΑΣ", "ΓΣΑ", "k", "ſ"]);
     for search in [
         "@tag:ΑΣ",
         "@tag:%CE%91%CE%A3",
         "@tag:%CE%91Σ",
         "@tag:ΓΣ%CE%91",
+        "@tag:ασ",
+        "@tag:\"ας\"",
+        "@tag:K",
+        "@tag:s",
     ] {
         assert_eq!(f.ids(search), [3], "{search}");
     }

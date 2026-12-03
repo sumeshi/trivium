@@ -19,7 +19,7 @@ export function buildBulkPatch(input: {
   if (input.flag !== "keep") patch.flag = input.flag;
   if (input.clearMemo) patch.memo = null;
   else if (input.memo.trim()) patch.memo = input.memo;
-  const tag = input.tag.trim();
+  const tag = input.tagOperation === "remove" ? input.tag : input.tag.trim();
   if (input.tagOperation === "clear") patch.tags = [];
   else if (tag) patch[input.tagOperation === "remove" ? "remove_tags" : "add_tags"] = [tag];
   return patch;

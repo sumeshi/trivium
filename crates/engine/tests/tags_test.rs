@@ -147,6 +147,44 @@ fn update_flag_preserves_tags_and_bookmark_when_omitted() {
 }
 
 #[test]
+fn desktop_tag_changes_apply_to_the_current_annotation_without_replacing_its_tags() {
+    let (root, store, id, _ids) = setup();
+    update(
+        &store,
+        id,
+        0,
+        "safe",
+        Some("original"),
+        Some(vec!["review", " review "]),
+        Some(true),
+    );
+    // The draft saw only the original two tags while a prior write added a third.
+    let prior = update(
+        &store,
+        id,
+        0,
+        "critical",
+        Some("background"),
+        Some(vec!["review", " review ", "background"]),
+        None,
+    );
+    let patch = serde_json::from_value(serde_json::json!({
+        "projectId": id, "row_index": 0, "memo": null,
+        "add_tags": ["draft", "draft"], "remove_tags": [" review "]
+    }))
+    .unwrap();
+    let saved = ops::flags::update_annotation(&store, patch).unwrap();
+    assert_eq!(saved.revision, prior.revision + 1);
+    let row = &query(&store, id, None).rows[0];
+    assert_eq!(row.tags, ["review", "background", "draft"]);
+    assert_eq!(row.memo, None);
+    assert_eq!(row.flag, "critical");
+    assert!(row.bookmarked);
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn bulk_update_keeps_tags_and_bookmarks_and_undo_restores_them() {
     let (root, store, id, _ids) = setup();
 

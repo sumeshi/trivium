@@ -11,12 +11,13 @@ use crate::import::options::{ImportIssueAction, ImportOptions, ImportReport};
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, FlagEntry, ImportedData};
 use crate::project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD};
-use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
 
 mod annotations;
 mod batch_budget;
+mod open;
 mod reader;
 use annotations::{flag_entry, FlagColumns};
+pub(crate) use open::ColumnOptions;
 pub(crate) use reader::{complete_prefix, PhysicalPositions, QuoteCheckedReader};
 
 /// Maximum number of records in one import batch. The byte limit can stop a
@@ -111,6 +112,8 @@ pub struct CsvImporter {
     columns: Vec<ColumnMeta>,
     flag_columns: Result<FlagColumns, String>,
     recover: bool,
+    recovery_input: Option<open::RecoveryInput>,
+    header_line: Option<usize>,
     report: ImportReport,
     diagnostics: Option<IssueSink>,
     limits: BatchLimits,
@@ -122,96 +125,6 @@ pub struct CsvImporter {
 }
 
 impl CsvImporter {
-    pub fn open(path: &Path, delimiter: Option<u8>, limits: BatchLimits) -> Result<Self, AppError> {
-        Self::open_with_options(
-            path,
-            delimiter,
-            limits,
-            &ImportOptions::default(),
-            &JobContext::none(),
-        )
-    }
-
-    pub fn open_with_options(
-        path: &Path,
-        delimiter: Option<u8>,
-        limits: BatchLimits,
-        options: &ImportOptions,
-        job: &JobContext,
-    ) -> Result<Self, AppError> {
-        Self::open_with_diagnostics(path, delimiter, limits, options, job, None)
-    }
-
-    pub fn open_with_diagnostics(
-        path: &Path,
-        delimiter: Option<u8>,
-        limits: BatchLimits,
-        options: &ImportOptions,
-        job: &JobContext,
-        diagnostics: Option<IssueSink>,
-    ) -> Result<Self, AppError> {
-        Self::open_with_column_limit(
-            path,
-            delimiter,
-            limits,
-            options,
-            job,
-            diagnostics,
-            MAX_CSV_COLUMNS,
-        )
-    }
-
-    pub(crate) fn open_with_column_limit(
-        path: &Path,
-        delimiter: Option<u8>,
-        limits: BatchLimits,
-        options: &ImportOptions,
-        job: &JobContext,
-        diagnostics: Option<IssueSink>,
-        max_columns: usize,
-    ) -> Result<Self, AppError> {
-        let limits = limits.normalized();
-        let prepared = reader::prepare(
-            path,
-            delimiter,
-            limits,
-            options,
-            job,
-            diagnostics.as_ref(),
-            max_columns,
-        )?;
-        let column_max_chars = prepared
-            .columns
-            .iter()
-            .map(|column| (column.id.clone(), column.id.chars().count()))
-            .collect();
-        Ok(Self {
-            reader: prepared.reader,
-            positions: prepared.positions,
-            pending: None,
-            columns: prepared.columns,
-            flag_columns: Ok(FlagColumns::default()),
-            recover: options.recover,
-            limits,
-            rows_read: 0,
-            flags: HashMap::new(),
-            column_max_chars,
-            sample_rows: COLUMN_WIDTH_SAMPLE_ROWS,
-            finished: false,
-            report: prepared.report,
-            diagnostics,
-        })
-    }
-
-    pub fn with_annotations(mut self, restore_annotations: bool) -> Self {
-        self.flag_columns = if restore_annotations {
-            FlagColumns::from_columns(&self.columns)
-        } else {
-            Ok(FlagColumns::default())
-        };
-        self
-    }
-
     pub fn columns(&self) -> &[ColumnMeta] {
         &self.columns
     }
@@ -226,6 +139,8 @@ impl CsvImporter {
         if self.finished {
             return Ok(None);
         }
+        self.recovery_input = None;
+        self.record_generated_columns();
 
         let Self {
             reader,
@@ -242,6 +157,7 @@ impl CsvImporter {
             column_max_chars,
             sample_rows,
             finished,
+            ..
         } = self;
 
         // Report ambiguous restore headers even when there are no data rows.
@@ -318,13 +234,6 @@ impl CsvImporter {
                     );
                     continue;
                 }
-                if record.len() > column_meta.len()
-                    || (!*recover && record.len() != column_meta.len())
-                {
-                    return Err(AppError::Message(
-                        "Failed to parse the CSV data: unequal record length.".into(),
-                    ));
-                }
                 let row_index = *rows_read;
                 let annotation = if let Some(columns) = flag_columns {
                     match flag_entry(columns, &record) {
@@ -351,6 +260,13 @@ impl CsvImporter {
                 } else {
                     None
                 };
+                if record.len() > column_meta.len()
+                    || (!*recover && record.len() != column_meta.len())
+                {
+                    return Err(AppError::Message(
+                        "Failed to parse the CSV data: unequal record length.".into(),
+                    ));
+                }
                 let values = record.iter().map(str::to_owned).collect::<Vec<_>>();
                 let original_cells: Vec<&str> = record.iter().collect();
                 let original = serde_json::to_string(&original_cells).map_err(|_| {
@@ -446,13 +362,27 @@ impl CsvImporter {
         Ok(Some(frame))
     }
 
-    pub fn into_summary(self) -> CsvImportSummary {
+    pub fn into_summary(mut self) -> CsvImportSummary {
+        self.record_generated_columns();
         CsvImportSummary {
             columns: self.columns,
             rows: self.rows_read,
             flags: self.flags,
             column_max_chars: self.column_max_chars,
             report: self.report,
+        }
+    }
+
+    fn record_generated_columns(&mut self) {
+        let generated = self.report.generated_columns;
+        if generated > 0 && self.report.issue_count == 0 {
+            diagnostics::issue(
+                &mut self.report,
+                self.diagnostics.as_ref(),
+                self.header_line,
+                ImportIssueAction::Repaired,
+                format!("Generated names for {generated} columns; source values were retained."),
+            );
         }
     }
 }

@@ -6,13 +6,15 @@ use std::{
     path::Path,
 };
 
-use super::{invalid_delimiter, valid_delimiter, BatchLimits};
+use super::{
+    flag_entry, invalid_delimiter, valid_delimiter, BatchLimits, ColumnOptions, FlagColumns,
+};
 use crate::{
     annotation_columns::leading_annotation_width,
     error::AppError,
     import::{
         column_id,
-        options::{ImportIssueAction, ImportOptions, ImportReport},
+        options::{ImportOptions, ImportReport},
         utf16::{detect_bom, Encoding, Utf16Reader},
     },
     jobs::JobContext,
@@ -28,8 +30,10 @@ pub(crate) use quotes::{complete_prefix, QuoteCheckedReader};
 pub(super) struct Prepared {
     pub reader: csv::Reader<Box<dyn Read>>,
     pub columns: Vec<ColumnMeta>,
+    pub flag_columns: FlagColumns,
     pub report: ImportReport,
     pub positions: PhysicalPositions,
+    pub header_line: Option<usize>,
 }
 
 fn validate_width(
@@ -113,13 +117,14 @@ pub(super) fn prepare(
     options: &ImportOptions,
     job: &JobContext,
     sink: Option<&crate::import::diagnostics::IssueSink>,
-    max_columns: usize,
+    columns: ColumnOptions,
 ) -> Result<Prepared, AppError> {
     job.check_cancelled()?;
     let separator = delimiter.unwrap_or(b',');
     if !valid_delimiter(separator) {
         return Err(invalid_delimiter());
     }
+    let max_columns = columns.max_columns;
     let (mut reader, mut positions) =
         open_reader(path, separator, limits, options, job, false, max_columns)?;
     let first_kind = if options.has_headers {
@@ -163,6 +168,11 @@ pub(super) fn prepare(
             format_args!("{first_kind} at line {line}"),
         )?;
     }
+    let flag_columns = if columns.restore_annotations {
+        FlagColumns::from_headers(headers.iter()).map_err(AppError::Message)?
+    } else {
+        FlagColumns::default()
+    };
     if options.recover {
         let mut width = original_width;
         // The leading annotation columns keep the same allowance as the
@@ -180,22 +190,26 @@ pub(super) fn prepare(
                 }
             };
             let start = positions.record(record.position())?;
-            let line = start.line;
-            validate_width(
-                record.len(),
-                annotations,
-                max_columns,
-                format_args!("CSV record at line {line}"),
-            )?;
-            if start.bad_quote
-                || record
-                    .iter()
-                    .any(|field| std::str::from_utf8(field).is_err())
-            {
+            let record_width = record.len();
+            if record_width <= width {
                 continue;
             }
-            if record.len() > width {
-                width = record.len();
+            let readable = (!start.bad_quote)
+                .then(|| csv::StringRecord::from_byte_record(record).ok())
+                .flatten();
+            if readable.as_ref().is_some_and(|record| {
+                flag_columns.any() && flag_entry(flag_columns, record).is_err()
+            }) {
+                continue;
+            }
+            validate_width(
+                record_width,
+                annotations,
+                max_columns,
+                format_args!("CSV record at line {}", start.line),
+            )?;
+            if readable.is_some() {
+                width = record_width;
             }
         }
         while headers.len() < width {
@@ -256,27 +270,12 @@ pub(super) fn prepare(
             }
         })
         .collect();
-    if report.generated_columns > 0 {
-        let generated_columns = report.generated_columns;
-        crate::import::diagnostics::issue(
-            &mut report,
-            sink,
-            if options.has_headers {
-                header_line
-            } else {
-                None
-            },
-            ImportIssueAction::Repaired,
-            format!(
-                "Generated names for {} columns; source values were retained.",
-                generated_columns
-            ),
-        );
-    }
     Ok(Prepared {
         reader,
         columns,
+        flag_columns,
         report,
         positions,
+        header_line: header_line.filter(|_| options.has_headers),
     })
 }

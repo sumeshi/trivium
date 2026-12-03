@@ -22,8 +22,9 @@ export function nearbyTimeColumns(
   cells?: Readonly<Record<string, Cell>>,
 ): string[] {
   const timestamps = columns.filter(column => kinds[column] === "datetime" || cells?.[column]?.datetime_nanos != null);
-  const first = preferred && timestamps.includes(preferred) ? preferred
-    : timestamps.find(column => cells?.[column]?.datetime_nanos != null);
+  const preferredColumn = preferred && timestamps.includes(preferred) ? preferred : undefined;
+  const first = preferredColumn && cells?.[preferredColumn]?.datetime_nanos != null ? preferredColumn
+    : timestamps.find(column => cells?.[column]?.datetime_nanos != null) ?? preferredColumn;
   return first && timestamps[0] !== first
     ? [first, ...timestamps.filter(column => column !== first)] : timestamps;
 }

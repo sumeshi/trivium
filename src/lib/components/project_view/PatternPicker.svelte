@@ -14,11 +14,15 @@
 
   const { backend } = useWorkspace();
   const dispatch = createEventDispatcher<{ choose: FormatDefinition }>();
+  export let dirty = false;
   let find = '', name = '', pattern = '', valueGroup = '', json = '', error = '';
   let editing: 'new' | 'json' | null = null;
   let original: FormatDefinition | null = null;
   let busy = false, loading = true, destroyed = false;
   $: visible = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
+  $: originalJson = original === null ? null : JSON.stringify(original, null, 2);
+  $: dirty = editing === 'new' ? Boolean(name || pattern || valueGroup)
+    : editing === 'json' && (originalJson === null || json !== originalJson);
   onDestroy(() => { destroyed = true; });
   onMount(() => { void reload(); });
 
