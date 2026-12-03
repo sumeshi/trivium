@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically, PublishMode};
+use crate::export::write_checked_csv;
 use crate::import::csv::MAX_CSV_COLUMNS;
 use crate::jobs::JobContext;
 use crate::models::ProjectMeta;
@@ -269,33 +270,35 @@ fn write_diff_csv(
     validate: impl Fn() -> Result<PublishMode, AppError>,
 ) -> Result<(), AppError> {
     write_atomically(destination, job, validate, |_, output| {
-        let mut writer = csv::WriterBuilder::new()
-            .has_headers(true)
-            .from_writer(output);
-        writer
-            .write_record(
-                DIFF_CSV_RESULT_COLUMNS
-                    .into_iter()
-                    .chain(key_names.iter().map(String::as_str)),
-            )
-            .context("failed to write diff CSV header")?;
-        for (index, (_, entry)) in entries.iter().enumerate() {
-            if index % 1024 == 0 {
-                job.check_cancelled()?;
-            }
-            let mut record = vec![
-                entry.status.clone(),
-                entry.count_a.to_string(),
-                entry.count_b.to_string(),
-            ];
-            for name in key_names {
-                record.push(json_to_csv(entry.key.get(name).unwrap_or(&Value::Null)));
-            }
+        write_checked_csv(output, |output| {
+            let mut writer = csv::WriterBuilder::new()
+                .has_headers(true)
+                .from_writer(output);
             writer
-                .write_record(&record)
-                .context("failed to write diff CSV row")?;
-        }
-        writer.flush().context("failed to flush diff CSV")?;
-        Ok(())
+                .write_record(
+                    DIFF_CSV_RESULT_COLUMNS
+                        .into_iter()
+                        .chain(key_names.iter().map(String::as_str)),
+                )
+                .context("failed to write diff CSV header")?;
+            for (index, (_, entry)) in entries.iter().enumerate() {
+                if index % 1024 == 0 {
+                    job.check_cancelled()?;
+                }
+                let mut record = vec![
+                    entry.status.clone(),
+                    entry.count_a.to_string(),
+                    entry.count_b.to_string(),
+                ];
+                for name in key_names {
+                    record.push(json_to_csv(entry.key.get(name).unwrap_or(&Value::Null)));
+                }
+                writer
+                    .write_record(&record)
+                    .context("failed to write diff CSV row")?;
+            }
+            writer.flush().context("failed to flush diff CSV")?;
+            Ok(())
+        })
     })
 }

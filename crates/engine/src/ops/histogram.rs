@@ -2,7 +2,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::analysis::histogram::{
-    histogram_series_annotated_with_job, validate_bucket_count, Histogram, DEFAULT_BUCKETS,
+    histogram_series_annotated_kind, validate_bucket_count, Histogram, DEFAULT_BUCKETS,
 };
 use crate::condition::Node;
 use crate::error::AppError;
@@ -77,23 +77,21 @@ pub fn histogram_with_job(
     };
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
     let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;
-    let frame = source.read_columns(&projection, job)?;
-    let series = frame
-        .column(&projection[0])
-        .map_err(|error| AppError::Other(error.into()))?;
+    let column = source.read_column(&projection[0], job)?;
+    let kind = source.column_kind(&column, payload.as_datetime, job)?;
     let range = payload
         .range
         .as_ref()
         .map(|range| (range.min.as_str(), range.max.as_str()));
-    histogram_series_annotated_with_job(
+    histogram_series_annotated_kind(
         &payload.column,
-        series.as_materialized_series(),
-        &source.target.ids,
+        &column.series,
+        &column.rows,
         bucket_count,
         range,
-        &source.target.flags,
+        |row| source.target.flags.get(&column.source_row(row)),
         payload.focus,
-        payload.as_datetime,
+        kind,
         payload.tag_breakdown,
         job,
     )

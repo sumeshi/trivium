@@ -11,10 +11,12 @@ use trivium_engine::ops::{
     flags::{update_flag, UpdateFlagPayload},
     histogram::{histogram, HistogramPayload, HistogramRange},
     projects::{create_project, CreateProjectPayload},
+    time::{time_analysis, TimeAnalysisPayload},
 };
 use trivium_engine::project_io::{
     project_data_reads, project_read_stats, reset_project_read_counters, reset_project_read_stats,
 };
+use trivium_engine::storage::remove_setting;
 use trivium_engine::store::ProjectsStore;
 
 mod common;
@@ -343,8 +345,8 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
     );
     assert_eq!(
         project_read_stats().decoded_rows,
-        8,
-        "one projected query scan and one timestamp scan; focus adds no scan"
+        7,
+        "one query scan plus the timestamp window through the last selected row"
     );
     assert_counts(&result, 1);
     assert!(serde_json::to_value(&result).unwrap().get("tags").is_none());
@@ -366,6 +368,130 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
     );
     drop(store);
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn sparse_analysis_skips_unselected_groups_and_keeps_original_annotations() {
+    use std::io::{BufWriter, Write};
+    let _io = PROJECT_IO.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("sparse.csv");
+    let mut csv = BufWriter::new(fs::File::create(&source).unwrap());
+    writeln!(csv, "ts").unwrap();
+    for row in 0..120_000 {
+        let text = match row {
+            0 => "2026-01-01T00:00:00Z",
+            90_000 => "2026-01-01T01:00:00Z",
+            _ => "N/A",
+        };
+        writeln!(csv, "{text}").unwrap();
+    }
+    csv.flush().unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let project = create_project(
+        &store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+    )
+    .unwrap();
+    let project_id = project.meta.id;
+    for (row_index, name, tag, bookmarked) in [
+        (0, "safe", "first", true),
+        (1, "suspicious", "not selected", false),
+        (90_000, "critical", "later", true),
+    ] {
+        update_flag(
+            &store,
+            UpdateFlagPayload {
+                project_id,
+                row_index,
+                flag: Some(name.into()),
+                memo: None,
+                tags: Some(vec![tag.into()]),
+                bookmarked: Some(bookmarked),
+            },
+        )
+        .unwrap();
+    }
+    let scope = serde_json::json!({"projectId": project_id, "column": project.meta.columns[0].id,
+        "bookmarkedOnly": true, "buckets": 2, "tagBreakdown": true});
+    reset_project_read_stats();
+    let result = histogram(&store, serde_json::from_value(scope.clone()).unwrap()).unwrap();
+    assert_counts(&result, 2);
+    assert_eq!(result.buckets[0].flags.safe, 1);
+    assert_eq!(result.buckets[1].flags.critical, 1);
+    let tags = result.tags.unwrap();
+    assert_eq!(
+        tags.series
+            .iter()
+            .map(|series| (series.tag.as_str(), series.counts.as_slice()))
+            .collect::<Vec<_>>(),
+        [("first", &[1, 0][..]), ("later", &[0, 1][..])]
+    );
+    let reads = project_read_stats();
+    assert_eq!(reads.decoded_row_groups, 2);
+    assert!(reads.decoded_rows < 120_000, "{reads:?}");
+    reset_project_read_stats();
+    let analysis = time_analysis(
+        &store,
+        serde_json::from_value::<TimeAnalysisPayload>(scope).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        analysis
+            .sessions
+            .iter()
+            .map(|session| session.count)
+            .collect::<Vec<_>>(),
+        [1, 1]
+    );
+    assert_eq!(project_read_stats(), reads);
+}
+
+#[test]
+fn empty_json_analysis_reuses_the_whole_column_kind_with_or_without_cached_metadata() {
+    let _io = PROJECT_IO.lock().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("sparse.jsonl");
+    fs::write(
+        &source,
+        "{\"time\":\"2026-01-01T00:00:00Z\"}\n{\"time\":null}\n",
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let project = create_project(
+        &store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+    )
+    .unwrap();
+    let params = serde_json::json!({"projectId": project.meta.id, "column": project.meta.columns[0].id,
+        "bookmarkedOnly": true});
+    for (cached, decoded_rows) in [(true, 0), (false, 2)] {
+        if !cached {
+            remove_setting(&store.project_dir(&project.meta.id), "column_profile").unwrap();
+        }
+        reset_project_read_stats();
+        let result = histogram(&store, serde_json::from_value(params.clone()).unwrap()).unwrap();
+        assert_eq!(result.kind, "datetime");
+        assert_counts(&result, 0);
+        assert_eq!(project_read_stats().decoded_rows, decoded_rows);
+        reset_project_read_stats();
+        let analysis =
+            time_analysis(&store, serde_json::from_value(params.clone()).unwrap()).unwrap();
+        assert!(analysis.sessions.is_empty());
+        assert_eq!(project_read_stats().decoded_rows, decoded_rows);
+    }
 }
 
 #[test]

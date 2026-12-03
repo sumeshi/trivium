@@ -126,8 +126,8 @@
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
   }
-  export function isChoosingPresetSaveDestination(): boolean {
-    return presetControls?.isChoosingSaveDestination() === true;
+  export function blocksPresetNavigation(): boolean {
+    return presetControls?.blocksProjectNavigation() === true;
   }
   export function snapshotGrouping(): GroupPanelState {
     return { open: activeTool === 'groups', columns: [...groupColumns], granularities: { ...groupGranularities },
@@ -301,22 +301,28 @@
     persistColumns();
   };
 
+  const finishChoosingColumns = () => {
+    columnsOpen = false;
+    columnPickerEl?.querySelector('button')?.focus({ preventScroll: true });
+  };
+
   const handleEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (bookmarkMenuOpen) {
       closeBookmarks();
       return;
     }
-    if (flagMenuOpen || columnsOpen) {
-      const picker = flagMenuOpen ? flagPickerEl : columnPickerEl;
-      flagMenuOpen = columnsOpen = false;
-      picker?.querySelector('button')?.focus({ preventScroll: true });
-      event.preventDefault();
-      event.stopPropagation();
+    if (flagMenuOpen) {
+      flagMenuOpen = false;
+      flagPickerEl?.querySelector('button')?.focus({ preventScroll: true });
+    } else if (columnsOpen) {
+      finishChoosingColumns();
+    } else if (!searchControls?.dismissPopover()) {
+      if (activeTool) closeTool();
       return;
     }
-    searchControls?.close();
-    if (activeTool) closeTool();
+    event.preventDefault();
+    event.stopPropagation();
   };
 
   let pointerStart: { x: number; y: number } | null = null;
@@ -468,7 +474,7 @@
         <div class="column-panel" id="visible-column-menu">
           <div class="column-panel-head">
             <span>Visible columns</span>
-            <button type="button" class="column-close" title="Close visible columns" on:click={() => (columnsOpen = false)}>Done</button>
+            <button type="button" class="column-close" title="Close visible columns" on:click={finishChoosingColumns}>Done</button>
           </div>
           <div class="column-actions">
             <button type="button" title="Show every data column" on:click={() => setAllColumns(true)}>Select all</button>

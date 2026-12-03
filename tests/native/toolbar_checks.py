@@ -101,18 +101,44 @@ def _tap_blank(web, selector: str) -> dict:
 
 def _verify_toolbar_popup_escape(web) -> None:
     web.drawer("Groups")
-    for button, popup in ((".flag-trigger", "#flag-filter-menu"), (".column-picker>button", "#visible-column-menu")):
+    for button, popup in ((".flag-trigger", "#flag-filter-menu"), (".column-picker>button", "#visible-column-menu"),
+                          (".scope-trigger", "#search-column-menu"), (".search-help-trigger", "#search-syntax-help"),
+                          (".patterns-trigger", "#search-pattern-menu")):
         trigger = web.node(button)
         web.script("arguments[0].focus({preventScroll:true});", trigger)
         _key(web, "\ue007")
         wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);", popup), bool, f"{popup} opens")
+        if popup == "#search-pattern-menu":
+            web.named("New pattern", popup)
+            web.write('[aria-label="Pattern name"]', "Keep this draft")
         _key(web, "\ue00c")
         wait_for(lambda: web.script("""
-          return !document.querySelector(arguments[0])&&document.activeElement===arguments[1]
+          return !document.querySelector(arguments[0])?.getClientRects().length&&document.activeElement===arguments[1]
             &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
         """, popup, trigger), bool, f"Escape dismisses {popup} without closing Groups")
+        if popup == "#search-pattern-menu":
+            _key(web, "\ue007")
+            assert web.script("return document.querySelector('[aria-label=\"Pattern name\"]').value;") == "Keep this draft"
+            web.named("Cancel", popup)
+            _key(web, "\ue00c")
     _key(web, "\ue00c")
     wait_for(lambda: web.script("return !document.querySelector('#analysis-drawer');"), bool, "a second Escape closes Groups")
+
+
+def _verify_column_chooser_done(web) -> None:
+    for button, popup, following in ((".scope-trigger", "#search-column-menu", ".search-help-trigger"),
+                                     (".column-picker>button", "#visible-column-menu", ".export-button")):
+        trigger = web.node(button)
+        web.script("arguments[0].focus({preventScroll:true});", trigger)
+        _key(web, "\ue007")
+        done = web.node(f'{popup} .search-popover-head button' if popup == '#search-column-menu' else f'{popup} .column-close')
+        web.script("arguments[0].focus({preventScroll:true});", done)
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return !document.querySelector(arguments[0])&&document.activeElement===arguments[1];", popup, trigger),
+            bool, f"Done closes {popup} and restores the chooser button")
+        _key(web, "\ue004")
+        wait_for(lambda: web.script("return document.activeElement===document.querySelector(arguments[0]);", following),
+            bool, "Tab continues from the chooser button")
 
 
 def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
@@ -129,6 +155,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     assert web.script("return document.querySelector('#tool-tab-stats').getAttribute('aria-selected');") == "true", "Reopening a category keeps its last chosen tool"
     web.close_drawer()
     _verify_toolbar_popup_escape(web)
+    _verify_column_chooser_done(web)
     switches = []
     try:
         for width in [1280, 800, 320]:

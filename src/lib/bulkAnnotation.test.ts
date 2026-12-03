@@ -204,14 +204,18 @@ test("a race during Apply asks the user to apply again, with no visible preview 
   }, args(), { isCurrent: () => true }), error => error === failure);
 });
 
-test("bulk operations report same-case failures after query changes without reviving stale owners", () => runSvelteTest(String.raw`
+test("bulk failures stay visible after the drawer or source tab closes", () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
+import { get } from 'svelte/store';
+import { toast } from './src/lib/utils/toast.ts';
 const Panel=await compileHeadless('BulkControls');
 for(const operation of ['undo','apply']){
- for(const mode of ['same','query-changed','query-loading','other-case','disposed']){
+ for(const mode of ['same','query-changed','query-loading','other-case','drawer-closed','disposed']){
+  toast.set(null);
   let reject;const pending=new Promise((resolve,no)=>{reject=no;});
   const workspace=createWorkspaceController();globalThis.__workspace=workspace;
-  workspace.currentProjectId.set('case');workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
+  workspace.currentProjectId.set('case');
+  workspace.projectDetail.set({project:{meta:{id:'case',source_file_name:'origin.csv',total_records:1}},columns:[]});
   workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(1);
   workspace.backend.set({bulkUndo:()=>pending,bulkApply:()=>pending});
   const panel=await mountHeadless(Panel);let refreshes=0;panel.$on('refresh',()=>refreshes++);
@@ -221,18 +225,80 @@ for(const operation of ['undo','apply']){
   if(mode==='query-changed')workspace.search.set('different query');
   if(mode==='query-loading'){workspace.queryCountKnown.set(false);workspace.appliedResultLoading.set(true);}
   if(mode==='other-case')workspace.currentProjectId.set('other');
+  if(mode==='drawer-closed')panel.$destroy();
   if(mode==='disposed')workspace.dispose();
   const message='Annotation changed since the bulk operation; undo would overwrite it.';
   reject(Error(message));await running;await tick();
   const state=panel.$capture_state();
   const visible=['same','query-changed','query-loading'].includes(mode);
   assert.equal(state.error,visible?message:'',operation+'/'+mode);
+  const action=operation==='undo'?'undo bulk annotation':'apply bulk annotation';
+  assert.deepEqual(get(toast),visible?null:{message:'Could not '+action+' for origin.csv. '+message,tone:'error'});
   assert.equal(refreshes,0,'a failed mutation must never publish successful annotation changes');
-  if(mode!=='disposed')assert.equal(state.busy,false);
-  panel.$destroy();workspace.dispose();
+  if(!['disposed','drawer-closed'].includes(mode))assert.equal(state.busy,false);
+  if(mode!=='drawer-closed')panel.$destroy();
+  workspace.dispose();
  }
 }
-`));
+`,20_000));
+
+test("All rows ignores view changes while filtered and selected operations still check their scope", () => runSvelteTest(String.raw`
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { createBackend } from './src/lib/backend.ts';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.window={};
+const Panel=await compileHeadless('BulkControls');
+for(const [target,changeProject] of [['all',false],['all',true],['filtered',false],['selection',false]]){
+ const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+ const owner='origin-'+target;
+ workspace.currentProjectId.set(owner);
+ workspace.projectDetail.set({project:{meta:{id:owner,total_records:2}},columns:['c1']});
+ workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(2);
+ workspace.selectedRowIds.set(new Set([0]));
+ workspace.appliedFilters.update(filters=>({...filters,search:'old search',searchColumns:['c1']}));
+ workspace.backend.set(createBackend());
+ const panel=await mountHeadless(Panel);
+ panel.$inject_state({target});
+ panel.$capture_state().chooseFlag('critical');await tick();
+ let enter,release;
+ const started=new Promise(resolve=>{enter=resolve;});
+ const waiting=new Promise(resolve=>{release=resolve;});
+ const calls=[];const requests=[];
+ mockIPC((name,{payload})=>{
+  calls.push(name);requests.push(payload);
+  if(name==='bulk_preview'){enter();return waiting;}
+  if(name==='bulk_update')return {updated:2};
+  throw Error('Unexpected IPC '+name);
+ });
+ const running=panel.$capture_state().run('apply');
+ await started;
+ if(changeProject) workspace.currentProjectId.set('other');
+ else {
+  workspace.search.set('new search');workspace.searchColumns.set([]);
+  workspace.flagFilter.set('critical');workspace.bookmarkedOnly.set(true);
+  workspace.appliedFilters.update(filters=>({...filters,search:'new search',searchColumns:[],flag:'critical',bookmarkedOnly:true}));
+  workspace.sortKey.set('c1');workspace.sortDirection.set('desc');
+  workspace.selectedRowIds.set(new Set([1]));workspace.totalFilteredRows.set(1);
+ }
+ release({count:2,previewToken:'token-for-captured-scope'});await running;await tick();
+ if(target==='all'){
+  for(const field of ['search','searchColumns','rowIndices','flagFilter','bookmarkedOnly','sortKey','sortDirection','condition'])
+   assert.equal(requests[0][field],null,field+' does not enter the All rows token');
+ }else{
+  assert.equal(requests[0].search,'old search');
+  assert.deepEqual(requests[0].rowIndices,target==='selection'?[0]:null);
+ }
+ if(target==='all'&&!changeProject){
+  assert.deepEqual(calls,['bulk_preview','bulk_update']);
+  assert.deepEqual(requests[1],{...requests[0],previewToken:'token-for-captured-scope'});
+  assert.equal(panel.$capture_state().count,2);
+ }else{
+  assert.deepEqual(calls,['bulk_preview']);
+  if(!changeProject)assert.equal(panel.$capture_state().error,'Target changed. Apply again.');
+ }
+ panel.$destroy();workspace.dispose();clearMocks();
+}
+`,20_000));
 
 test("an accepted bulk write failure remains visible after its target's search changes", () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspaceController.ts';

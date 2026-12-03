@@ -248,7 +248,14 @@ def _blocked_restore_actions(web, project_id: str, first: str) -> dict:
         web.script("for(const name of ['contextmenu','pointerup','click'])document.removeEventListener(name,window.__columnRestoreAudit,true);delete window.__columnRestoreAudit;delete window.__columnRestoreEvents;")
 
 
-def _hide_and_close(web, project_id: str, second: str) -> dict:
+def _wait_for_visibility_tab_closed(web, project_id: str) -> None:
+    wait_for(lambda: web.script("""
+      const shell = document.querySelector('.app-shell');
+      return !!shell && !shell.inert && !document.getElementById('project-tab-'+arguments[0]);
+    """, project_id), bool, "the tab is closed and the workspace is interactive")
+
+
+def _hide_and_request_close(web, project_id: str, second: str) -> dict:
     points = web.script("""
       const checkbox=document.getElementById('column-'+arguments[1]),
         close=document.getElementById('project-tab-'+arguments[0]).parentElement.querySelector('.tab-close');
@@ -267,14 +274,12 @@ def _hide_and_close(web, project_id: str, second: str) -> dict:
         # One native action stream has no polling, pause or driver round trip
         # between the final checkbox change and tab close.
         _click_points(web, points)
-        wait_for(lambda: web.script("return !document.getElementById('project-tab-'+arguments[0]);", project_id),
-                 bool, "the visibility fixture closes immediately after its final checkbox change")
         events = web.script("return window.__columnCloseEvents;")
         assert [event["kind"] for event in events] == ["hide", "close"] and all(event["trusted"] for event in events), events
         assert not [entry for entry in web.trace(after=events[0]["sequence"])
                     if entry["sequence"] <= events[1]["sequence"] and entry["name"] == "save_view_state"
                     and entry["request"].get("projectId") == project_id], "Close must arrive before the final edit's view debounce fires"
-        return {"trusted_events": events, "same_zero_pause_action_stream": True, "closed_before_view_debounce": True}
+        return {"trusted_events": events, "same_zero_pause_action_stream": True, "close_requested_before_view_debounce": True}
     finally:
         web.script("for(const name of ['change','click'])document.removeEventListener(name,window.__columnCloseAudit,true);delete window.__columnCloseAudit;delete window.__columnCloseEvents;")
 
@@ -294,6 +299,7 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
         _saved(web, project_id, lambda state: not state["hiddenColumns"] and state.get("frozenThrough") is None,
                "the existing visibility fixture starts with the default frozen first column")
         web.named(f"Close {source.name}")
+        _wait_for_visibility_tab_closed(web, project_id)
         web.script("window.__workspaceHold={name:'load_view_state',projectId:arguments[0],ready:false};", project_id)
         open_project(web, case["meta"]["name"])
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the existing project's real saved view is held during restoration")
@@ -316,11 +322,19 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
                 web.script("window.__workspaceHold={name:arguments[0],projectId:arguments[1],ready:false};", held_name, project_id)
             else:
                 wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the first header hide's real metadata response is held")
-            closed = _hide_and_close(web, project_id, second)
-            wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the closed visibility fixture has a real save response pending")
+            closed = _hide_and_request_close(web, project_id, second)
+            wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the visibility fixture has a real save response pending")
             held = web.script("return window.__workspaceHold.request;")
             assert set(held["hidden_columns"] if held_name == "set_hidden_columns" else held["state"]["hiddenColumns"]) == ({first} if held_name == "set_hidden_columns" else expected), held
+            if held_name == "save_view_state":
+                assert web.script("""
+                  return document.querySelector('.app-shell').inert
+                    && !!document.getElementById('project-tab-'+arguments[0]);
+                """, project_id), "The tab stays open until its final view save completes"
+            else:
+                _wait_for_visibility_tab_closed(web, project_id)
             web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
+            _wait_for_visibility_tab_closed(web, project_id)
 
             open_project(web, case["meta"]["name"])
             web.applied(projectId=project_id)

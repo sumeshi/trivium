@@ -1,5 +1,16 @@
 import type { Cell } from "./types";
 
+/** Render exact-value labels without hiding whitespace or colliding with placeholders. */
+export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string): string {
+  if (value === "") return emptyLabel;
+  const trimmed = value.trim();
+  if (trimmed !== value || trimmed === emptyLabel || trimmed === reservedLabel || trimmed.startsWith('"')
+    || / {2,}|[\x00-\x1f]/.test(value)) {
+    return JSON.stringify(value);
+  }
+  return value;
+}
+
 /**
  * Text shown in the table and detail view.
  *

@@ -25,39 +25,36 @@ pub fn histogram_series_annotated(
     flags: &HashMap<usize, FlagEntry>,
     focus: bool,
 ) -> Result<Histogram, String> {
-    histogram_series_annotated_with_job(
+    super::validate_bucket_count(buckets)?;
+    let job = crate::jobs::JobContext::none();
+    let kind = series_kind_for_rows_with_job(series, rows, &job).map_err(|e| e.to_string())?;
+    histogram_series_annotated_kind(
         column,
         series,
         rows,
         buckets,
         range,
-        flags,
+        |row| flags.get(&row),
         focus,
+        kind,
         false,
-        false,
-        &crate::jobs::JobContext::none(),
+        &job,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn histogram_series_annotated_with_job(
+pub(crate) fn histogram_series_annotated_kind<'a>(
     column: &str,
     series: &Series,
     rows: &[usize],
     buckets: usize,
     range: Option<(&str, &str)>,
-    flags: &HashMap<usize, FlagEntry>,
+    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
     focus: bool,
-    as_datetime: bool,
+    kind: ColumnKind,
     tag_breakdown: bool,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
-    super::validate_bucket_count(buckets)?;
-    let kind = if as_datetime {
-        ColumnKind::Datetime
-    } else {
-        series_kind_for_rows_with_job(series, rows, job).map_err(|e| e.to_string())?
-    };
     if kind == ColumnKind::Datetime {
         return datetime_histogram(
             column,
@@ -75,15 +72,7 @@ pub(crate) fn histogram_series_annotated_with_job(
         return Err("Tag breakdown requires a datetime column.".into());
     }
     if kind == ColumnKind::Float {
-        return super::float::histogram(
-            column,
-            series,
-            rows,
-            buckets.max(1),
-            range,
-            Some(flags),
-            job,
-        );
+        return super::float::histogram(column, series, rows, buckets.max(1), range, flags, job);
     }
     let mut result =
         super::histogram_series_ranged_kind(column, series, rows, buckets, range, kind, job)?;
@@ -107,7 +96,7 @@ pub(crate) fn histogram_series_annotated_with_job(
                 }
                 let index = int_point(series, *row).and_then(|point| bins.index(point));
                 if let Some(index) = index {
-                    add_flag(&mut result.buckets[index].flags, flags.get(row));
+                    add_flag(&mut result.buckets[index].flags, flags(*row));
                 }
             }
         }
@@ -128,13 +117,13 @@ pub(super) fn add_flag(counts: &mut HistogramFlags, entry: Option<&FlagEntry>) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn datetime_histogram(
+pub(super) fn datetime_histogram<'a>(
     column: &str,
     series: &Series,
     rows: &[usize],
     buckets: usize,
     range: Option<(&str, &str)>,
-    flags: &HashMap<usize, FlagEntry>,
+    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
     focus: bool,
     tag_breakdown: bool,
     job: &crate::jobs::JobContext,
@@ -224,7 +213,7 @@ pub(super) fn datetime_histogram(
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
         if let Some(index) = bins.as_ref().and_then(|bins| bins.index(i128::from(point))) {
-            let entry = flags.get(&row);
+            let entry = flags(row);
             output[index].count += 1;
             add_flag(&mut output[index].flags, entry);
             if let Some(tags) = &mut tags {
@@ -248,7 +237,7 @@ pub(super) fn datetime_histogram(
         full_range,
         auto_focused: suggested.is_some(),
         tags: tags
-            .map(|tags| tags.finish(&points, bins.as_ref(), flags, job))
+            .map(|tags| tags.finish(&points, bins.as_ref(), &flags, job))
             .transpose()?,
     })
 }

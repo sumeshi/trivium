@@ -148,6 +148,53 @@ fn diff_csv_reserves_columns_for_its_result_metadata() {
 }
 
 #[test]
+fn oversized_diff_csv_record_preserves_existing_destination() {
+    let root = tempfile::tempdir().unwrap();
+    let source_a = root.path().join("a.csv");
+    let source_b = root.path().join("b.csv");
+    let destination = root.path().join("diff.csv");
+    let existing = b"existing diff output";
+    fs::write(&destination, existing).unwrap();
+    fs::write(&source_b, b"key\nshort\n").unwrap();
+
+    // The key alone meets the decoded CSV import limit. The three Diff result
+    // fields and delimiters make the generated record exceed it.
+    let mut file = fs::File::create(&source_a).unwrap();
+    file.write_all(b"key\n").unwrap();
+    let block = vec![b'x'; 1024 * 1024];
+    for _ in 0..64 {
+        file.write_all(&block).unwrap();
+    }
+    file.write_all(b"\n").unwrap();
+    drop(file);
+
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let a = cli.call("import", json!({"path":source_a}));
+    assert_eq!(a["meta"]["total_records"], 1);
+    let b = cli.call("import", json!({"path":source_b}));
+    let request = json!({"method":"diff","params":{
+        "projectIdA": a["meta"]["id"],
+        "projectIdB": b["meta"]["id"],
+        "keyColumns": [a["meta"]["columns"][0]["id"]],
+        "destination": destination,
+        "allowOverwrite": true,
+    }});
+    let rejected = cli.raw(format!("{request}\n").as_bytes());
+    assert_eq!(rejected["error"]["code"], "operation_failed");
+    assert!(rejected["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("67108864-byte import limit"));
+    assert_eq!(fs::read(&destination).unwrap(), existing);
+    assert!(fs::read_dir(root.path()).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".trivium-export-")));
+    cli.finish();
+}
+
+#[test]
 fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     let root = std::env::temp_dir().join(format!("trivium-cli-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();

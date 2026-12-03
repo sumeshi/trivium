@@ -102,15 +102,24 @@ fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes
     previous.examples = None;
     for definition in [current, previous] {
         let matcher = CompiledFormat::new(&definition).unwrap();
-        let text = "destination:[2001:db8::1]:443, src:[::1] plain=::1 invalid=12345::1";
+        let text = "destination:[2001:db8::1]:443, dest:[::] plain=::1 invalid=12345::1";
         assert_eq!(
             matcher
                 .occurrences(text)
                 .map(|found| found.value)
                 .collect::<Vec<_>>(),
-            ["[2001:db8::1]:443", "[::1]", "::1"],
+            ["[2001:db8::1]:443", "[::]", "::1"],
         );
-        assert!(!matcher.has_match("dst:2001:db8::1 invalid=12345::1", None));
+        for malformed in [
+            "dst:2001:db8::1 invalid=12345::1",
+            "outside=:::[::1]",
+            "outside=2001:db8::[::1]",
+            "outside=2001:db8:[::1]",
+            "outside=fe80::1%eth0:[::1]",
+            "outside=[2001:db8::1]:[::1]",
+        ] {
+            assert!(!matcher.has_match(malformed, None), "{malformed}");
+        }
     }
     let mut custom = definition(r":(?P<value>2001:db8::1)", Some("value"));
     custom.id = "ipv6".into();

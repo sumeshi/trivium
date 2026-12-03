@@ -7,7 +7,7 @@ use crate::{
     analysis::{infer::series_kind_with_job, ColumnKind},
     error::AppError,
     jobs::JobContext,
-    project_io::{ProjectBatchReader, ProjectColumns},
+    project_io::{read_project_schema_and_row_count, ProjectBatchReader, ProjectColumns},
     storage::{
         compute_column_max_chars, load_setting_bytes, save_setting, COLUMN_WIDTH_SAMPLE_ROWS,
     },
@@ -66,7 +66,7 @@ fn merge(left: ColumnKind, right: ColumnKind) -> ColumnKind {
 }
 
 #[derive(Default)]
-pub(super) struct KindAccumulator(HashMap<String, ColumnKind>);
+pub(in crate::ops) struct KindAccumulator(HashMap<String, ColumnKind>);
 
 impl KindAccumulator {
     pub fn observe(
@@ -90,6 +90,10 @@ impl KindAccumulator {
         Ok(())
     }
 
+    pub fn kind(&self, column: &str) -> ColumnKind {
+        self.0.get(column).copied().unwrap_or(ColumnKind::Null)
+    }
+
     pub fn finish(mut self, columns: &[String]) -> HashMap<String, String> {
         for name in columns {
             self.0.entry(name.clone()).or_insert(ColumnKind::Null);
@@ -99,6 +103,30 @@ impl KindAccumulator {
             .map(|(name, kind)| (name, kind.as_str().to_string()))
             .collect()
     }
+}
+
+fn read_matching_profile(
+    project_dir: &Path,
+    signature: &Signature,
+) -> Result<Option<ColumnProfile>, AppError> {
+    let cached = load_setting_bytes(project_dir, PROFILE_KEY).map_err(AppError::from)?;
+    Ok(cached
+        .and_then(|bytes| serde_json::from_slice::<ColumnProfile>(&bytes).ok())
+        .filter(|profile| &profile.signature == signature))
+}
+
+/// An analysis only needs the whole-column hint when its own selection has no
+/// present values. Reuse the profile without triggering a full profile rebuild.
+pub(in crate::ops) fn cached_column_kind(
+    path: &Path,
+    column: &str,
+) -> Result<Option<ColumnKind>, AppError> {
+    let directory = path.parent().expect("project data has a case directory");
+    let (schema, rows) = read_project_schema_and_row_count(path).map_err(AppError::from)?;
+    let signature = Signature::read(path, rows, &schema)?;
+    Ok(read_matching_profile(directory, &signature)?
+        .filter(|profile| profile.inference_version == INFERENCE_VERSION)
+        .and_then(|mut profile| serde_json::from_value(profile.kinds.remove(column)?.into()).ok()))
 }
 
 pub(super) fn save_import_profile(
@@ -135,23 +163,17 @@ pub(super) fn load_profile(
     let path = project_dir.join("data.parquet");
     let signature = Signature::read(&path, rows, schema)?;
     let ids = columns.ids();
-    let cached = load_setting_bytes(project_dir, PROFILE_KEY).map_err(AppError::from)?;
     let mut matching_widths = None;
-    if let Some(bytes) = cached {
-        if let Ok(profile) = serde_json::from_slice::<ColumnProfile>(&bytes) {
-            if profile.signature == signature
-                && ids
-                    .iter()
-                    .all(|id| profile.kinds.contains_key(id) && profile.widths.contains_key(id))
-            {
-                if profile.inference_version == INFERENCE_VERSION {
-                    return Ok(profile);
-                }
-                // The data did not change. Only inferred types are stale;
-                // retain the import-time width sample exactly.
-                matching_widths = Some(profile.widths);
-            }
+    if let Some(profile) = read_matching_profile(project_dir, &signature)?.filter(|profile| {
+        ids.iter()
+            .all(|id| profile.kinds.contains_key(id) && profile.widths.contains_key(id))
+    }) {
+        if profile.inference_version == INFERENCE_VERSION {
+            return Ok(profile);
         }
+        // The data did not change. Only inferred types are stale;
+        // retain the import-time width sample exactly.
+        matching_widths = Some(profile.widths);
     }
     let mut remaining_width_rows = if matching_widths.is_some() {
         0

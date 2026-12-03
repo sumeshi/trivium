@@ -194,7 +194,10 @@ def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[tuple[dict,
     web.named("Safe", ".data-row"); _held(web, a, checkpoint="inactive flag")
     web.named("Critical", ".data-row")
     web.named(f"Close {first_source.name}")
-    assert not web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{a}")
+    wait_for(lambda: web.script("""
+      const shell=document.querySelector('.app-shell');
+      return !!shell && !shell.inert && !document.querySelector(arguments[0]);
+    """, f"#project-tab-{a}"), bool, "the tab closes and the workspace is interactive again")
     _open_case(web, second)
     web.named("Suspicious", ".data-row"); _held(web, b, checkpoint="active flag")
     _save_note(web)

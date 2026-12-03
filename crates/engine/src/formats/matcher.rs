@@ -214,11 +214,8 @@ impl<'a> FormatOccurrences<'a> {
                     } else {
                         whole.end()
                     };
-                    // A colon can introduce a bracketed endpoint but must
-                    // not allow a suffix of a malformed bare IPv6 address.
                     if (self.matcher.bracketed_ipv6_after_colon
-                        && self.text[..value.start()].ends_with(':')
-                        && !value.as_str().starts_with('['))
+                        && !ipv6::accepts_boundary(&self.text[..value.start()], value.as_str()))
                         || self
                             .matcher
                             .definition

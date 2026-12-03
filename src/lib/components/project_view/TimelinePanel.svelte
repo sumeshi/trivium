@@ -552,7 +552,7 @@
   .timeline-svg { width: 100%; height: 202px; background: var(--surface-weak); border: 1px solid var(--border); cursor: crosshair; touch-action: none; user-select: none; }
   .timeline-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; margin: 6px 0; }
   .timeline-legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 4px; background: currentColor; }
-  .timeline-tag-legend span, .timeline-detail-count.tag-swatch { overflow-wrap: anywhere; }
+  .timeline-tag-legend span, .timeline-detail-count.tag-swatch { overflow-wrap: anywhere; white-space: pre-wrap; }
   .timeline-legend span.tag-swatch::before, .timeline-detail-count.tag-swatch::before { background: var(--tag-color); }
   .timeline-detail-count.tag-swatch::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 4px; }
   .timeline-total-bar { fill: var(--muted); opacity: .2; }

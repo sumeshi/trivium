@@ -62,7 +62,7 @@
     }
     const merged = [...tagList];
     for (const tag of parts) {
-      if (!merged.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
+      if (!merged.includes(tag)) {
         merged.push(tag);
       }
     }

@@ -249,6 +249,33 @@ def _narrow_note(web, project_id: str) -> dict:
     return measurements
 
 
+def _narrow_row_note_focus(web) -> dict:
+    original = web.request("GET", web.route("window/rect"))
+    try:
+        web.request("POST", web.route("window/rect"), {"width": 260, "height": original["height"]})
+        _settle(web)
+        web.script("document.querySelector('.virtual-viewport').scrollTop=0;")
+        _horizontal_to(web, 1200)
+        web.script("document.querySelector('.data-row[data-position=\"0\"] .flag-safe').focus({preventScroll:true});")
+        _key(web, "\ue004")
+        return wait_for(lambda: web.script("""
+          const view=document.querySelector('.virtual-viewport'),root=view.getBoundingClientRect();
+          const row=view.querySelector('.data-row[data-position="0"]'),note=row.querySelector('.memo-button');
+          const bounds=note.getBoundingClientRect(),start=root.left+view.clientLeft;
+          const fixed=[...row.querySelectorAll(':scope > .sticky:not([data-column-id])')]
+            .reduce((width,e)=>width+e.getBoundingClientRect().width,0);
+          const x=(Math.max(start+fixed,bounds.left)+Math.min(start+view.clientWidth,bounds.right))/2;
+          const hit=note.contains(document.elementFromPoint(x,(bounds.top+bounds.bottom)/2));
+          return {focused:document.activeElement===note,leading:bounds.left>=start+fixed-1,hit,
+            unpinned:!note.parentElement.classList.contains('sticky'),
+            aligned:new Set([view,document.querySelector('.table-header-scroll'),document.querySelector('.table-horizontal-scroll')]
+              .map(e=>e.scrollLeft)).size===1};
+        """), lambda item: all(item.values()), "Tab reveals the leading edge of a row Note beside the fixed controls")
+    finally:
+        web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
+        _settle(web)
+
+
 def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -> None:
     web.close_drawer()
     web.results(data["total"])
@@ -345,6 +372,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         checks["wide_resize_handle_visible"] = _wide_column_resize(web)
         _oversized_prefix(web, data, evidence, checks)
         checks["narrow_note_keeps_data_reachable"] = _narrow_note(web, data["id"])
+        checks["narrow_row_note_keeps_keyboard_focus_visible"] = _narrow_row_note_focus(web)
         report["column_pinning"] = checks
     finally:
         # Closing clears the tab snapshot; restore only synthetic fixture settings

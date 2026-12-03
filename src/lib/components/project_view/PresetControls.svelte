@@ -25,11 +25,12 @@
   let warning = '';
   let busy = false;
   let choosingDestination = false;
+  let applyingPreset = false;
   let destroyed = false;
   onDestroy(() => { destroyed = true; });
 
-  export function isChoosingSaveDestination(): boolean {
-    return choosingDestination;
+  export function blocksProjectNavigation(): boolean {
+    return choosingDestination || applyingPreset;
   }
 
   const clearMessages = () => {
@@ -82,7 +83,7 @@
       console.error(err);
       const message = errorMessage(err, 'Failed to save preset.');
       if (isCurrent()) error = message;
-      else if (!isChoosingSaveDestination()) showToast(message, 'error');
+      else if (!blocksProjectNavigation()) showToast(message, 'error');
     } finally {
       choosingDestination = false;
       busy = false;
@@ -97,6 +98,7 @@
     const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;
     clearMessages();
     busy = true;
+    applyingPreset = true;
     let applied = false;
     try {
       await acceptSave(async () => {
@@ -130,6 +132,7 @@
         ? `Preset applied. ${errorMessage(err, 'Could not save visible columns.')}`
         : errorMessage(err, 'Failed to apply preset.');
     } finally {
+      applyingPreset = false;
       busy = false;
     }
   };

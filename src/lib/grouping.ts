@@ -1,6 +1,7 @@
 import type { GroupTreeNode } from "./types";
 import type { EditorCondition } from "./stores/condition";
 import type * as Wire from "./generated/engine";
+import { exactValueLabel } from "./ipcValues.ts";
 
 export const MAX_GROUP_LEVELS = 8;
 export const GROUP_PAGE_SIZE = 100;
@@ -61,15 +62,9 @@ export function groupPathKey(path: GroupTreeNode[]): string {
 }
 
 export function groupDisplayValue(node: GroupTreeNode): string {
-  const missing = "(missing / null)", empty = "(empty string)";
+  const missing = "(missing / null)";
   if (isMissingGroup(node)) return missing;
-  if (node.label === "") return empty;
-  const trimmed = node.label.trim();
-  if (trimmed === missing || trimmed === empty || trimmed.startsWith('"')
-    || trimmed !== node.label || / {2,}|[\x00-\x1f]/.test(node.label)) {
-    return JSON.stringify(node.label);
-  }
-  return node.label;
+  return exactValueLabel(node.label, "(empty string)", missing);
 }
 
 /** Sort siblings before paging, retaining original values and path identities. */

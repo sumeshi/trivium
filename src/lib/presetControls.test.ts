@@ -27,12 +27,12 @@ const widths=new Map([['a',100],['b',200]]);
 const panel=await mountHeadless(Presets,{columnWidths:widths,defaultColumnWidths:new Map(widths)});
 const pending=panel.$capture_state().savePreset();
 assert.equal(typeof finishPicker,'function');
-assert.equal(panel.isChoosingSaveDestination(),true);
+assert.equal(panel.blocksProjectNavigation(),true);
 workspace.search.set('later edit'); workspace.searchColumns.set(['a']);
 workspace.flagFilter.set('none'); workspace.bookmarkedOnly.set(false);
 workspace.columnOrder.set(['b','a']); widths.set('a',400);
 finishPicker('/chosen/preset.json'); await saveStarted;
-assert.equal(panel.isChoosingSaveDestination(),false,'the origin only owns navigation during the picker');
+assert.equal(panel.blocksProjectNavigation(),false,'the origin only owns navigation during the picker');
 assert.deepEqual(saved.filters,{search:'beacon',searchColumns:['b'],flagFilter:'safe|critical',bookmarkedOnly:true});
 assert.deepEqual(saved.columnOrder,[],'a newly saved default order explicitly restores source order');
 assert.deepEqual(saved.columnWidths,{},'default widths explicitly reset a destination with custom widths');
@@ -171,9 +171,9 @@ for (const failure of ['read','write']) {
 }
 `));
 
-test('preset operations wait for the actual project view to finish restoring its saved state', () => runSvelteTest(String.raw`
+test('presets wait for saved-view restoration and retain the source through Load', () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){}};
-globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
+globalThis.document={dispatchEvent(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const fs=(await import('node:fs/promises')).default;
 const read=fs.readFile;
@@ -186,10 +186,17 @@ const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {get}=await import('svelte/store');
 let release,pickers=0,loads=0,saved=[];
 const restoring=new Promise(resolve=>{release=resolve;});
+let choosePreset, startPicker, readPreset, startRead, finishApplication, startApplication;
+const pickerStarted=new Promise(resolve=>{startPicker=resolve;});
+const reading=new Promise(resolve=>{readPreset=resolve;});
+const readStarted=new Promise(resolve=>{startRead=resolve;});
+const applying=new Promise(resolve=>{finishApplication=resolve;});
+const applicationStarted=new Promise(resolve=>{startApplication=resolve;});
 const api={loadViewState:()=>restoring,saveViewState:async()=>{},cancelRequest:async()=>0,
- savePreset:async payload=>{saved.push(payload);},setHiddenColumns:async()=>{},
- loadPreset:async()=>{loads++;return {condition:null,hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
-  filters:{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true}};},
+ savePreset:async payload=>{saved.push(payload);},setHiddenColumns:async()=>{startApplication();await applying;},
+ loadPreset:async()=>{loads++;startRead();await reading;
+  return {condition:null,hiddenColumns:[],sortKey:null,sortDirection:'asc',unknown_columns:[],
+    filters:{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true}};},
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:1,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0}},
  columns:['c1'],columns_meta:[{id:'c1',label:'Message',source:'Message',order:0}],column_kinds:{c1:'string'},
@@ -202,9 +209,16 @@ const state=project.$capture_state(),workspace=state.workspace;
 assert.equal(project.$capture_state().initialized,false);
 const original={...state.view.buildViewState(),search:'saved-original'};
 globalThis.__workspace=workspace;
-mockIPC(command=>{assert.ok(['choose_save_destination','plugin:dialog|open'].includes(command));pickers++;return '/chosen/preset.json';});
+mockIPC(command=>{
+ assert.ok(['choose_save_destination','plugin:dialog|open'].includes(command));pickers++;
+ if(command==='plugin:dialog|open') return new Promise(resolve=>{choosePreset=resolve;startPicker();});
+ return '/chosen/preset.json';
+});
 const Presets=await compileHeadless('PresetControls');
 const panel=await mountHeadless(Presets,{ready:project.$capture_state().initialized});
+const Filters=await compileHeadless('FilterControls');
+const controls=await mountHeadless(Filters);
+controls.$inject_state({presetControls:panel});project.$inject_state({filterControls:controls});
 await panel.$capture_state().savePreset();
 await panel.$capture_state().applyPreset();
 assert.equal(pickers,0,'an uninitialized view cannot open a preset picker');
@@ -214,7 +228,15 @@ release({status:'ok',state:original});await settle();
 assert.equal(project.$capture_state().initialized,true);
 assert.equal(get(workspace.search),'saved-original');
 panel.$set({ready:project.$capture_state().initialized});await tick();
-await panel.$capture_state().applyPreset();await settle();
+const loadingPreset=panel.$capture_state().applyPreset();
+await pickerStarted;
+assert.equal(project.canAutoNavigate(),false,'an automatic result must not displace the pending Open dialog');
+choosePreset('/chosen/preset.json');await readStarted;
+assert.equal(project.canAutoNavigate(),false,'the original view owns the pending preset read');
+readPreset();await applicationStarted;
+assert.equal(project.canAutoNavigate(),false,'the original view owns the ongoing application');
+finishApplication();await loadingPreset;await settle();
+assert.equal(project.canAutoNavigate(),true);
 assert.equal(pickers,1);assert.equal(loads,1);
 assert.equal(get(workspace.search),'loaded-preset');
 assert.deepEqual(get(workspace.searchColumns),['c1']);
@@ -222,5 +244,5 @@ assert.equal(get(workspace.flagFilter),'critical');assert.equal(get(workspace.bo
 await panel.$capture_state().savePreset();
 assert.equal(pickers,2);assert.equal(saved.length,1);
 assert.deepEqual(saved[0].filters,{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true});
-panel.$destroy();project.$destroy();clearMocks();
+panel.$destroy();project.$destroy();controls.$destroy();clearMocks();
 `,20_000));

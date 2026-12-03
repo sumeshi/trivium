@@ -1,5 +1,5 @@
 //! Decimal axis spacing and exact membership in the displayed boundaries.
-use std::{collections::HashMap, mem::size_of};
+use std::mem::size_of;
 
 use polars::prelude::Series;
 
@@ -182,13 +182,13 @@ impl ExactBins {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn histogram(
+pub(super) fn histogram<'a>(
     column: &str,
     series: &Series,
     rows: &[usize],
     buckets: usize,
     range: Option<(&str, &str)>,
-    flags: Option<&HashMap<usize, FlagEntry>>,
+    flags: impl Fn(usize) -> Option<&'a FlagEntry>,
     job: &JobContext,
 ) -> Result<Histogram, String> {
     let bounds = match range {
@@ -233,10 +233,7 @@ pub(super) fn histogram(
         if let Some(index) = bins.index(&point) {
             let bucket = &mut result.buckets[index];
             bucket.count += 1;
-            add_flag(
-                &mut bucket.flags,
-                flags.and_then(|entries| entries.get(row)),
-            );
+            add_flag(&mut bucket.flags, flags(*row));
         } else {
             result.outside += 1;
         }

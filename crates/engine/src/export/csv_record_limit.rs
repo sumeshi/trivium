@@ -5,7 +5,7 @@ use memchr::memchr2_iter;
 
 use crate::{error::AppError, import::record_limit::MAX_RECORD_BYTES};
 
-pub(super) fn write_checked_csv<W: Write>(
+pub(crate) fn write_checked_csv<W: Write>(
     writer: W,
     write: impl FnOnce(&mut CheckedCsv<W>) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
@@ -19,7 +19,7 @@ pub(super) fn write_checked_csv<W: Write>(
     result
 }
 
-pub(super) struct CheckedCsv<W> {
+pub(crate) struct CheckedCsv<W> {
     writer: W,
     limit: usize,
     record_bytes: usize,

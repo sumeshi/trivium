@@ -1,6 +1,28 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
+test('the note editor saves distinct case tags and removes only exact baseline tags', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const Dialog=await compileHeadless('MemoEditorDialog');
+const row={row_index:0,flag:'',memo:'original',tags:['review','REVIEW','retained'],bookmarked:false};
+const memoEditor=writable({projectId:'case',rowIndex:0,row});
+const saved=[];
+globalThis.__workspace={memoEditor,backend:writable({}),currentProjectId:writable('case'),
+ saveAnnotation:async (projectId,baseline,patch)=>{saved.push({projectId,baseline,patch});return true;}};
+const dialog=await mountHeadless(Dialog);
+try {
+ dialog.$inject_state({tagDraft:'Review, review, Review',memoDraft:'updated'});
+ dialog.$capture_state().addTags();
+ assert.deepEqual(dialog.$capture_state().tagList,['review','REVIEW','retained','Review']);
+ dialog.$capture_state().removeTag('REVIEW');
+ dialog.$inject_state({tagDraft:'Review'});
+ await dialog.$capture_state().saveMemo();
+ assert.deepEqual(saved,[{projectId:'case',baseline:row,patch:{memo:'updated',add_tags:['Review'],remove_tags:['REVIEW']}}]);
+ assert.equal(get(memoEditor),null);
+ assert.deepEqual(row.tags,['review','REVIEW','retained'],'saving does not mutate the baseline');
+} finally {dialog.$destroy();}
+`));
+
 test('clicking the backdrop closes a clean note but preserves edits until explicitly cancelled', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
 const Dialog=await compileHeadless('MemoEditorDialog');

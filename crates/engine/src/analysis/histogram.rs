@@ -8,7 +8,7 @@ mod tags;
 mod values;
 
 pub use annotated::histogram_series_annotated;
-pub(crate) use annotated::histogram_series_annotated_with_job;
+pub(crate) use annotated::histogram_series_annotated_kind;
 use integer::IntegerBins;
 use values::int_point;
 
@@ -166,7 +166,7 @@ pub(crate) fn histogram_series_ranged_kind(
             }
         }
         ColumnKind::Float => {
-            float::histogram(column, series, row_indices, buckets, range, None, job)
+            float::histogram(column, series, row_indices, buckets, range, |_| None, job)
         }
         ColumnKind::Datetime => {
             let mut result = annotated::datetime_histogram(
@@ -175,7 +175,7 @@ pub(crate) fn histogram_series_ranged_kind(
                 row_indices,
                 buckets,
                 range,
-                &Default::default(),
+                |_| None,
                 false,
                 false,
                 job,

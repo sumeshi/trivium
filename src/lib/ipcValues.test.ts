@@ -5,8 +5,16 @@ import {
   buildCellCaches,
   copyText,
   displayText,
+  exactValueLabel,
 } from "./ipcValues.ts";
 import type { Cell, ProjectRow } from "./types";
+
+test("count labels distinguish significant whitespace and literal placeholders", () => {
+  const values = ["alice", "alice ", "alice  ", "a b", "a  b", "a\tb", "", "(empty string)"];
+  assert.deepEqual(values.map(value => exactValueLabel(value, "(empty string)")), [
+    "alice", '"alice "', '"alice  "', "a b", '"a  b"', '"a\\tb"', "(empty string)", '"(empty string)"',
+  ]);
+});
 
 /** Reads a cell exactly as it arrives from the Tauri IPC JSON. */
 function fromIpc(json: string): Cell {

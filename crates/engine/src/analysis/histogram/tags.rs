@@ -55,7 +55,7 @@ impl<'a> TagCounts<'a> {
         self,
         points: &[(i64, usize)],
         bins: Option<&IntegerBins>,
-        flags: &HashMap<usize, FlagEntry>,
+        flags: impl Fn(usize) -> Option<&'a FlagEntry>,
         job: &JobContext,
     ) -> Result<HistogramTagBreakdown, String> {
         let mut ranked: Vec<_> = self.ranks.into_iter().collect();
@@ -86,7 +86,7 @@ impl<'a> TagCounts<'a> {
                 if position.is_multiple_of(1024) {
                     job.check_cancelled().map_err(|error| error.to_string())?;
                 }
-                let Some(entry) = flags.get(&row) else {
+                let Some(entry) = flags(row) else {
                     continue;
                 };
                 let Some(bucket) = bins.index(i128::from(point)) else {
@@ -148,7 +148,7 @@ mod tests {
             .finish(
                 &points,
                 Some(&IntegerBins::new(1, 2, 2)),
-                &flags,
+                |row| flags.get(&row),
                 &JobContext::none(),
             )
             .unwrap();

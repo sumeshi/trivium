@@ -4,6 +4,7 @@
   import { errorMessage } from "../../errors";
   import { buildBulkAnnotateArgs, buildBulkPatch } from "../../bulkAnnotation";
   import type { BulkFlag, BulkTagOperation, BulkTarget } from "../../bulkAnnotation";
+  import { showToast } from "../../utils/toast";
   import { FLAG_OPTIONS } from './state';
   import { useWorkspace } from "../../workspaceContext";
 
@@ -27,14 +28,17 @@
     generation += 1;
     error = "";
   };
-  // Query changes can arrive while a preview is pending, independently of
-  // this form. They must not turn its old response into a new Apply token.
+  // Only results and selections depend on the current table view. A project
+  // change invalidates every scope, including All rows.
   const subscriptions = [workspace.currentProjectId, workspace.appliedFilters,
     workspace.search, workspace.searchColumns, workspace.flagFilter,
     workspace.bookmarkedOnly, workspace.conditionPayload,
     workspace.sortKey, workspace.sortDirection, workspace.selectedRowIds].map(store => {
     let initial = true;
-    return store.subscribe(() => { if (initial) initial = false; else invalidate(); });
+    return store.subscribe(() => {
+      if (initial) { initial = false; return; }
+      if (store === workspace.currentProjectId || target !== "all") invalidate();
+    });
   });
   const cleanup = () => {
     if (!alive) return;
@@ -72,6 +76,8 @@
     const api = get(backend), owner = get(workspace.currentProjectId);
     if (!api || !owner || busy) return;
     if (operation === "apply" && (filteredResultUnavailable || selectionUnavailable || !hasPatch || targetEmpty)) return;
+    const meta = get(projectDetail)?.project.meta;
+    const sourceName = meta?.source_file_name || meta?.name;
     const ticket = generation;
     const owned = () => alive && get(workspace.currentProjectId) === owner;
     const current = () => owned() && generation === ticket
@@ -79,8 +85,8 @@
       && !(target === "filtered" && (get(appliedResultLoading) || !get(queryCountKnown)));
     busy = true; error = ""; count = null;
     try {
-      // Closing the panel preserves an accepted Apply. Changing its form or
-      // query while mounted cancels a pending preview.
+      // Closing the panel preserves an accepted Apply. Changes that affect
+      // the target while mounted cancel a pending preview.
       const result = operation === "undo"
         ? await api.bulkUndo({ projectId: owner })
         : await api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current()));
@@ -90,8 +96,12 @@
       resultKind = operation === "undo" ? "restored" : "applied";
       if (count > 0) dispatch("refresh");
     } catch (err) {
-      if (owned()) {
-        error = errorMessage(err);
+      const detail = errorMessage(err);
+      if (owned()) error = detail;
+      else {
+        const action = operation === "undo" ? "undo bulk annotation" : "apply bulk annotation";
+        const source = sourceName ? ` for ${sourceName}` : "";
+        showToast(`Could not ${action}${source}. ${detail}`, "error");
       }
     } finally { if (alive) busy = false; }
   };

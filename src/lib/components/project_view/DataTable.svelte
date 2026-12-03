@@ -687,9 +687,31 @@
     else if (isTabKey(event) && !event.shiftKey) columnTab(event, -1);
   };
 
+  const revealRowNoteControl = (control: HTMLElement) => {
+    const body = get(bodyScrollEl);
+    if (annotationLayout.pinNote || !body?.contains(control) || document.activeElement !== control) return;
+    const start = body.getBoundingClientRect().left + body.clientLeft;
+    const left = start + stickyWidth;
+    const right = start + body.clientWidth;
+    if (right <= left) return;
+    const rect = control.getBoundingClientRect();
+    // A wide Note can only show its leading portion beside the fixed controls.
+    const visibleWidth = Math.min(rect.width, right - left);
+    const delta = rect.left < left ? Math.floor(rect.left - left)
+      : rect.left + visibleWidth > right ? Math.ceil(rect.left + visibleWidth - right) : 0;
+    if (delta === 0) return;
+    body.scrollLeft += delta;
+    syncHeader(body.scrollLeft);
+  };
+
   const trackFocus = (event: FocusEvent) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
+    if (!annotationLayout.pinNote && !restoringTableFocus && target instanceof HTMLElement
+      && target.matches('.memo-button:focus-visible, .row-tags-button:focus-visible')) {
+      // Wait for native focus scrolling, which can center the Note behind the fixed controls.
+      requestAnimationFrame(() => revealRowNoteControl(target));
+    }
     const cell = target.closest<HTMLElement>('[data-column-id]');
     if (cell && ($headerScrollEl?.contains(cell) || $bodyScrollEl?.contains(cell))) {
       focusedColumnId = cell.dataset.columnId ?? null;

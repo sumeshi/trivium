@@ -25,7 +25,7 @@ export function buildBulkPatch(input: {
   return patch;
 }
 
-/** Builds the full bulk IPC payload from the applied query snapshot. */
+/** Only filtered results and table selection depend on the applied query. */
 export function buildBulkAnnotateArgs(input: {
   projectId: string;
   target: BulkTarget;
@@ -35,10 +35,12 @@ export function buildBulkAnnotateArgs(input: {
   sortDirection: "asc" | "desc";
   patch: AnnotationPatch;
 }): BulkAnnotateArgs {
+  const { projectId, target, patch } = input;
+  if (target === "all") return { projectId, target, ...patch };
   return {
-    projectId: input.projectId,
-    target: input.target,
-    ...(input.target === "selection"
+    projectId,
+    target,
+    ...(target === "selection"
       ? { rowIndices: [...input.selectedRowIds] }
       : {}),
     search: input.filters.search.trim() || undefined,
@@ -48,7 +50,7 @@ export function buildBulkAnnotateArgs(input: {
     sortKey: input.sortKey,
     sortDirection: input.sortDirection,
     condition: input.filters.condition,
-    ...input.patch,
+    ...patch,
   };
 }
 

@@ -103,6 +103,9 @@ pub fn analyze_series(
     burst_window_seconds: u64,
     burst_min: u64,
 ) -> Result<TimeAnalysis, String> {
+    let job = crate::jobs::JobContext::none();
+    let kind =
+        series_kind_for_rows_with_job(series, row_indices, &job).map_err(|e| e.to_string())?;
     analyze_series_with_job(
         column,
         series,
@@ -111,8 +114,8 @@ pub fn analyze_series(
         session_minutes,
         burst_window_seconds,
         burst_min,
-        false,
-        &crate::jobs::JobContext::none(),
+        kind,
+        &job,
     )
 }
 
@@ -125,13 +128,10 @@ pub(crate) fn analyze_series_with_job(
     session_minutes: u64,
     burst_window_seconds: u64,
     burst_min: u64,
-    as_datetime: bool,
+    kind: ColumnKind,
     job: &crate::jobs::JobContext,
 ) -> Result<TimeAnalysis, String> {
-    if !as_datetime
-        && series_kind_for_rows_with_job(series, row_indices, job).map_err(|e| e.to_string())?
-            != ColumnKind::Datetime
-    {
+    if kind != ColumnKind::Datetime {
         return Err("Column is not datetime.".into());
     }
     let mut events = Vec::new();

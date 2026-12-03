@@ -278,7 +278,7 @@
   export function canAutoNavigate(): boolean {
     return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
-      && !filterControls?.isChoosingPresetSaveDestination()
+      && !filterControls?.blocksPresetNavigation()
       && !exportSnapshot && exportStage !== 'destination';
   }
 

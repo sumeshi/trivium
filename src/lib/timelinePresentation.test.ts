@@ -37,12 +37,16 @@ test("timeline selection sums each tag series separately from untagged events", 
 });
 
 test("timeline labels distinguish literal whitespace and reserved labels from empty or absent tags", () => {
-  const tags = [null, "", " ", "review", " review ", "Untagged", "(empty tag)", '" review "', "line\nbreak"];
+  const tags = [null, "", " ", "review", " review ", "urgent issue", "urgent  issue", "urgent   issue",
+    "Untagged", "(empty tag)", '" review "', "line\nbreak"];
   const labels = tags.map(timelineTagLabel);
   assert.equal(new Set(labels).size, tags.length);
   assert.equal(timelineTagLabel(null), "Untagged");
   assert.equal(timelineTagLabel("Untagged"), '"Untagged"');
   assert.equal(timelineTagLabel(" review "), '" review "');
+  assert.equal(timelineTagLabel("urgent issue"), "urgent issue");
+  assert.equal(timelineTagLabel("urgent  issue"), '"urgent  issue"');
+  assert.equal(timelineTagLabel("urgent   issue"), '"urgent   issue"');
   assert.equal(timelineTagLabel("line\nbreak"), '"line\\nbreak"');
 });
 

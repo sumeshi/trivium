@@ -26,6 +26,7 @@ mod temporary;
 
 pub use load::{load_column_kinds_with_job, load_project, load_project_with_job};
 use profile::save_import_profile;
+pub(super) use profile::{cached_column_kind, KindAccumulator};
 pub use temporary::is_temporary_project;
 
 /// Fixed-size streaming buffer. The whole source is never held in memory just
