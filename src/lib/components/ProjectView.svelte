@@ -339,9 +339,7 @@
   });
   const { locatingRow, bookmarkRowIndex, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
   const jumpToEnteredRow = () => navigation.jumpToEnteredRow(gotoRowInput);
-  const jumpToGroupOccurrence = async (event: CustomEvent<number>) => {
-    if (await navigation.jumpToEnteredRow(event.detail + 1)) filterControls?.closeAfterGroupJump();
-  };
+  const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
   const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, top => {
     lastBookmarkedOnly = false;
     bookmarkedOnly.set(false);
@@ -766,13 +764,14 @@
     }
     const projectId = projectDetail.project.meta.id;
     const generation = get(viewGeneration);
-    const sourceName = projectDetail.project.meta.name;
+    const projectName = projectDetail.project.meta.name;
+    const sourceName = projectDetail.project.meta.source_file_name || projectName;
     const isCurrent = () => !destroyed && generation === get(viewGeneration)
       && projectId === get(currentProjectId);
     exportStage = 'destination';
     try {
       await acceptSavePreparation(async () => {
-        const suggested = exportFileName(sourceName);
+        const suggested = exportFileName(projectName);
         const selected = await chooseSaveDestination('project', suggested, projectId);
         if (!selected || !isCurrent()) {
           return;
@@ -896,7 +895,7 @@
     bookmarkJumpReady={initialized && !$locatingRow && $queryCountKnown && !$appliedResultLoading && filterTimeout === null && annotationRefreshTimer === null}
     on:extract={(event) => dispatch('extract', event.detail)}
     on:openResults={(event) => dispatch('openGroupResults', event.detail)}
-    on:jumpOccurrence={jumpToGroupOccurrence}
+    {jumpToGroupOccurrence}
     on:jump={jumpToBookmark}
     on:columnWidths={event => applyPresetColumnWidths(event.detail)}
     on:grouping={event => { groupSettings = event.detail; schedulePersist(); }}

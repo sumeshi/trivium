@@ -7,10 +7,11 @@
   import { conditionValues, isIncompleteTextCondition } from "../../stores/condition";
   import { conditionValueHelp, createConditionValueChecker, isOrderedCondition, utcPickerValue } from "../../conditionValueInput";
   import type { ConditionValueCheckState } from "../../conditionValueInput";
-  import { editedTextareaText, pastedTextareaText, textForTextarea } from "../../textareaText";
+  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from "../../textareaText";
   import { formats } from "../../patternCatalog";
   import { useWorkspace } from "../../workspaceContext";
   const { backend, projectDetail, patchCondition, setConditionFormat } = useWorkspace();
+  const conditionText = createTextareaTextEditor();
 
   export let node: EditorCondition;
   let state: ConditionValueCheckState | null = null;
@@ -83,7 +84,9 @@
       value={textForTextarea(node.value)}
       placeholder={help.placeholder}
       title={inputHint}
-      on:input={(event) => setValue(editedTextareaText(node.value, event.currentTarget.value, event.currentTarget.selectionStart))}
+      on:beforeinput={conditionText.beforeInput}
+      on:input={event => setValue(conditionText.edit(node.value, event.currentTarget))}
+      on:copy={event => copyTextareaText(node.value, event)}
       on:paste={pasteValue}
       aria-label="Value"
       aria-describedby={`condition-help-${node.id} condition-check-${node.id}`}

@@ -71,8 +71,17 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
     if tag_breakdown {
         return Err("Tag breakdown requires a datetime column.".into());
     }
-    if kind == ColumnKind::Float {
-        return super::float::histogram(column, series, rows, buckets.max(1), range, flags, job);
+    if super::uses_decimal_bins(kind, range) {
+        return super::float::histogram(
+            column,
+            series,
+            rows,
+            buckets.max(1),
+            range,
+            flags,
+            kind,
+            job,
+        );
     }
     let mut result =
         super::histogram_series_ranged_kind(column, series, rows, buckets, range, kind, job)?;

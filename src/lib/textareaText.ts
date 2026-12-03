@@ -14,10 +14,27 @@ export function replaceTextareaRange(value: string, start: number, end: number, 
   return value.slice(0, rawOffset(value, start)) + inserted + value.slice(rawOffset(value, end));
 }
 
+type TextareaSelection = Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd">;
+type TextareaRange = Omit<TextareaSelection, "value">;
+const rawTextareaMime = "application/x-trivium-raw-text";
+
+function rawSelection(value: string, { selectionStart, selectionEnd }: TextareaRange): string {
+  return value.slice(rawOffset(value, selectionStart), rawOffset(value, selectionEnd));
+}
+
 /** Textarea offsets count CR and CRLF as LF. Keep raw line endings outside the edit. */
-export function editedTextareaText(value: string, edited: string, caret = edited.length): string {
+export function editedTextareaText(value: string, edited: string, caret = edited.length, insertion?: TextareaSelection): string {
   if (!value.includes("\r")) return edited;
   const displayed = textForTextarea(value);
+  if (insertion?.value === displayed) {
+    const { selectionStart, selectionEnd } = insertion;
+    // Confirm the browser replaced the captured selection. Identical visible
+    // line breaks on either side of an insertion may have different raw bytes.
+    if (caret >= selectionStart && edited.slice(0, selectionStart) === displayed.slice(0, selectionStart)
+      && edited.slice(caret) === displayed.slice(selectionEnd)) {
+      return replaceTextareaRange(value, selectionStart, selectionEnd, edited.slice(selectionStart, caret));
+    }
+  }
   let start = 0;
   const common = Math.min(caret, displayed.length, edited.length);
   while (start < common && displayed[start] === edited[start]) start++;
@@ -29,12 +46,54 @@ export function editedTextareaText(value: string, edited: string, caret = edited
   return replaceTextareaRange(value, start, end, edited.slice(start, after));
 }
 
-/** Handle a paste explicitly when the input event would lose carriage returns. */
+/** Remember the native selection before insertion, without handling the edit ourselves. */
+export function createTextareaTextEditor() {
+  let insertion: (TextareaSelection & { input: HTMLTextAreaElement }) | undefined;
+  return {
+    beforeInput(event: InputEvent & { currentTarget: HTMLTextAreaElement }) {
+      const input = event.currentTarget;
+      const { value, selectionStart, selectionEnd } = input;
+      insertion = event.inputType.startsWith("insert") ? { input, value, selectionStart, selectionEnd } : undefined;
+    },
+    edit(value: string, input: HTMLTextAreaElement): string {
+      const selection = insertion?.input === input ? insertion : undefined;
+      insertion = undefined;
+      return editedTextareaText(value, input.value, input.selectionStart, selection);
+    },
+  };
+}
+
+/** Copy the original selection where the textarea's displayed text differs. */
+export function copyTextareaText(value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }): void {
+  if (!event.clipboardData || !value.includes("\r")) return;
+  const text = rawSelection(value, event.currentTarget);
+  if (!text.includes("\r")) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
+  // Some WebViews normalize carriage returns when reading plain clipboard text.
+  event.clipboardData.setData(rawTextareaMime, JSON.stringify(text));
+}
+
+/** Keep native paste history unless the displayed text cannot identify the raw change. */
 export function pastedTextareaText(
   value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement },
 ): string | undefined {
-  const pasted = event.clipboardData?.getData("text/plain");
-  if (!pasted || (!pasted.includes("\r") && !value.includes("\r"))) return;
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  let pasted = clipboard.getData("text/plain");
+  if (!pasted) return;
+  const exact = clipboard.getData(rawTextareaMime);
+  if (exact) {
+    try {
+      const raw: unknown = JSON.parse(exact);
+      if (typeof raw === "string" && textForTextarea(raw) === textForTextarea(pasted)) pasted = raw;
+    } catch { /* Use the plain representation if the exact text is malformed. */ }
+  }
+  if (!pasted.includes("\r")) {
+    if (!value.includes("\r")) return;
+    const selected = rawSelection(value, event.currentTarget);
+    if (selected === pasted || textForTextarea(selected) !== pasted) return;
+  }
   event.preventDefault();
   const { selectionStart, selectionEnd } = event.currentTarget;
   event.currentTarget.setRangeText(textForTextarea(pasted), selectionStart, selectionEnd, "end");

@@ -179,6 +179,61 @@ impl Fixture {
 }
 
 #[test]
+fn decimal_bounds_returned_for_a_broader_scope_work_after_filtering_to_integers() {
+    let fixture = Fixture::new(&["0.5", "1", "1.5"]);
+    let broad = fixture.histogram(2, None).unwrap();
+    assert_eq!(broad.kind, "float");
+    let payload = json!({
+        "projectId": fixture.id,
+        "column": fixture.column,
+        "buckets": 2,
+        "condition": {"column": fixture.column, "op": "eq", "values": ["1"]},
+        "range": {"min": broad.buckets[0].start, "max": broad.buckets[1].end},
+    });
+    let narrowed =
+        ops::histogram::histogram(&fixture.store, serde_json::from_value(payload).unwrap())
+            .unwrap();
+    assert_eq!(narrowed.kind, "int");
+    assert_eq!(narrowed.outside, 0);
+    for (actual, original) in narrowed.buckets.iter().zip(&broad.buckets) {
+        assert_eq!(actual.start, original.start);
+        assert_eq!(actual.end, original.end);
+        assert_eq!(actual.end_inclusive, original.end_inclusive);
+    }
+    assert_eq!(narrowed.buckets[0].count, 0);
+    assert_eq!(narrowed.buckets[1].count, 1);
+    assert_eq!(narrowed.buckets[1].flags.critical, 1);
+}
+
+#[test]
+fn decimal_bounds_keep_exact_integer_membership_and_reject_invalid_ranges() {
+    let fixture = Fixture::new(&[
+        "9223372036854775806",
+        "9223372036854775807",
+        "9223372036854775808",
+    ]);
+    let min = "9223372036854775806.5";
+    let max = "9223372036854775807.5";
+    for (histogram, annotated) in fixture.all_histograms(2, Some((min, max))) {
+        assert_eq!(histogram.kind, "int");
+        assert_eq!(histogram.outside, 2);
+        assert_eq!(histogram.buckets[0].count, 0);
+        assert_eq!(histogram.buckets[1].count, 1);
+        fixture.assert_intervals(&histogram, annotated);
+    }
+    let range = Some(("9223372036854775806", "9223372036854775808"));
+    for (histogram, annotated) in fixture.all_histograms(4, range) {
+        assert_eq!(histogram.kind, "int");
+        assert_eq!(histogram.outside, 0);
+        assert_eq!(histogram.buckets[0].end, "9223372036854775807");
+        fixture.assert_intervals(&histogram, annotated);
+    }
+    for range in [(max, min), ("NaN", max), (min, "1e400")] {
+        assert!(fixture.histogram(2, Some(range)).is_err(), "{range:?}");
+    }
+}
+
+#[test]
 fn explicit_decimal_ranges_keep_distinct_values_that_round_to_the_same_float() {
     for values in [
         ["0.1", "0.10000000000000000001"],

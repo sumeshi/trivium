@@ -159,11 +159,17 @@ const Panel=await compileHeadless('IocRulesPanel');
 const panel=await mountHeadless(Panel);
 try {
  const id=get(editor.state).entries[0].id;
- const {editQuery,pasteQuery}=panel.$capture_state();
- const edited='host:alpha\nmessage:"first\nsecondx"';
- editQuery(id,raw,{value:edited,selectionStart:edited.length-1});
+ const {ruleText,editQuery,pasteQuery}=panel.$capture_state();
+ const displayed='host:alpha\nmessage:"first\nsecond"';
+ const at=displayed.lastIndexOf('\n');
+ const input={value:displayed,selectionStart:at,selectionEnd:at};
+ ruleText.beforeInput({inputType:'insertLineBreak',currentTarget:input});
+ const edited=displayed.slice(0,at)+'\n'+displayed.slice(at);
+ input.value=edited;
+ input.selectionStart=input.selectionEnd=at+1;
+ editQuery(id,raw,input);
  const current=get(editor.state).entries[0].query;
- assert.equal(current,'host:alpha\nmessage:"first\r\nsecondx"');
+ assert.equal(current,'host:alpha\nmessage:"first\n\r\nsecond"');
  const ranges=[];
  pasteQuery(id,current,{
   clipboardData:{getData:()=> '\r\nrefinement'},preventDefault(){},

@@ -62,6 +62,7 @@ type PendingExport = {
 export function createProjectExports(
   backend: Pick<Backend, "exportProject" | "cancelOperation">,
   notify: (message: string, tone: "success" | "error") => void,
+  notifyCancelError = notify,
 ) {
   const pending = writable<PendingExport[]>([]);
 
@@ -73,9 +74,13 @@ export function createProjectExports(
       const result = await backend.exportProject({ ...args, requestId });
       const warnings = result.warnings.length ? ` ${result.warnings.join(" ")}` : "";
       const count = `${result.rows.toLocaleString()} ${result.rows === 1 ? "row" : "rows"}`;
-      notify(`Exported ${count} to CSV.${warnings}`, "success");
+      notify(`Exported ${count} to CSV for ${sourceName}.${warnings}`, "success");
     } catch (error) {
-      if (!isJobCancelled(error)) notify(errorMessage(error, "Failed to export CSV."), "error");
+      if (!isJobCancelled(error)) {
+        const detail = errorMessage(error, "");
+        const message = `Failed to export CSV for ${sourceName}.`;
+        notify(detail ? `${message} ${detail}` : message, "error");
+      }
     } finally {
       pending.update(tasks => tasks.filter(task => task.requestId !== requestId));
     }
@@ -92,7 +97,7 @@ export function createProjectExports(
     } catch (error) {
       if (!get(pending).some(item => item.requestId === requestId)) return;
       setCancelling(false);
-      notify(errorMessage(error, "Could not cancel CSV export."), "error");
+      notifyCancelError(errorMessage(error, "Could not cancel CSV export."), "error");
     }
   }
 

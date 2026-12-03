@@ -5,6 +5,7 @@ import { get } from "svelte/store";
 import { buildExportArgs, createProjectExports, exportFileName } from "./exportFlow.ts";
 import type { ExportProjectArgs, ExportResult } from "./backend.ts";
 import type { ExportSnapshot } from "./components/project_view/state.ts";
+import { queueToast, showToast, toast } from "./utils/toast.ts";
 
 const snapshot: ExportSnapshot = {
   search: "alpha",
@@ -84,6 +85,49 @@ test("project cancellation routes to the owner and uses the actual native comple
   await exports.cancel(b.requestId);
   jobs.get(b.requestId)!.resolve({ rows: 1, columns: [], warnings: [] });
   await second;
-  assert.deepEqual(notices, ["Exported 1 row to CSV."]);
+  assert.deepEqual(notices, ["Exported 1 row to CSV for second.csv."]);
   assert.deepEqual(get(exports.pending), []);
+});
+
+test("simultaneous CSV completions display both results with their source names", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const deliveries = new Map<string, { resolve: (result: ExportResult) => void; reject: (error: string) => void }>();
+  const exports = createProjectExports({
+    exportProject: ({ projectId }) => new Promise((resolve, reject) => deliveries.set(projectId, { resolve, reject })),
+    cancelOperation: async () => 0,
+  }, queueToast, showToast);
+  const first = exports.start({ projectId: "alpha", destination: "/chosen/a.csv" }, "alpha-source.csv");
+  const second = exports.start({ projectId: "beta", destination: "/chosen/b.csv" }, "beta-source.csv");
+
+  deliveries.get("alpha")!.reject("Choose its destination again.");
+  deliveries.get("beta")!.resolve({ rows: 1, columns: [], warnings: ["One column was renamed."] });
+  await Promise.all([first, second]);
+  assert.deepEqual(get(exports.pending), []);
+  assert.deepEqual(get(toast), {
+    message: "Failed to export CSV for alpha-source.csv. Choose its destination again.",
+    tone: "error",
+  });
+  t.mock.timers.tick(3200);
+  assert.deepEqual(get(toast), {
+    message: "Exported 1 row to CSV for beta-source.csv. One column was renamed.",
+    tone: "success",
+  });
+  t.mock.timers.tick(3200);
+  assert.equal(get(toast), null);
+});
+
+test("immediate notifications still replace one another without discarding queued completions", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  queueToast("First export completion.", "error");
+  queueToast("Second export completion.", "success");
+  showToast("Copied source path.");
+  showToast("Save your note.", "error");
+  assert.deepEqual(get(toast), { message: "Save your note.", tone: "error" });
+
+  t.mock.timers.tick(3200);
+  assert.equal(get(toast)?.message, "First export completion.");
+  t.mock.timers.tick(3200);
+  assert.equal(get(toast)?.message, "Second export completion.");
+  t.mock.timers.tick(3200);
+  assert.equal(get(toast), null);
 });

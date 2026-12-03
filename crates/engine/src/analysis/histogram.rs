@@ -106,9 +106,9 @@ pub fn histogram_series(
 
 /// Like [`histogram_series`], but confines the buckets to `[min, max]`.
 ///
-/// `min`/`max` are parsed with the same rules used for the column values
-/// (integer text, finite floats, and the shared datetime formats). Values
-/// outside the window are counted in `outside` instead of a bucket.
+/// Numeric ranges accept integer and finite decimal bounds even when the
+/// selected values are all integers. Datetime ranges use the shared datetime
+/// formats. Values outside the window are counted in `outside`.
 pub fn histogram_series_ranged(
     column: &str,
     series: &Series,
@@ -140,6 +140,16 @@ pub(crate) fn histogram_series_ranged_kind(
 ) -> Result<Histogram, String> {
     let buckets = buckets.max(1);
     match kind {
+        kind if uses_decimal_bins(kind, range) => float::histogram(
+            column,
+            series,
+            row_indices,
+            buckets,
+            range,
+            |_| None,
+            kind,
+            job,
+        ),
         ColumnKind::Int => {
             let points = integer_points(series, row_indices, job)?;
             match range {
@@ -165,9 +175,6 @@ pub(crate) fn histogram_series_ranged_kind(
                 )),
             }
         }
-        ColumnKind::Float => {
-            float::histogram(column, series, row_indices, buckets, range, |_| None, job)
-        }
         ColumnKind::Datetime => {
             let mut result = annotated::datetime_histogram(
                 column,
@@ -185,6 +192,19 @@ pub(crate) fn histogram_series_ranged_kind(
             Ok(result)
         }
         _ => Err("Column is not numeric or datetime.".into()),
+    }
+}
+
+fn uses_decimal_bins(kind: ColumnKind, range: Option<(&str, &str)>) -> bool {
+    match kind {
+        ColumnKind::Float => true,
+        // A range saved from a broader float scope stays usable after the
+        // selected values narrow to integers. Keep existing i128 bins for
+        // automatic and explicitly integer ranges.
+        ColumnKind::Int => range.is_some_and(|(min, max)| {
+            min.trim().parse::<i128>().is_err() || max.trim().parse::<i128>().is_err()
+        }),
+        _ => false,
     }
 }
 

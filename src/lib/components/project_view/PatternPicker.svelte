@@ -1,6 +1,6 @@
 <script lang="ts">
   import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { useWorkspace } from '../../workspaceContext';
@@ -20,6 +20,8 @@
   let editing: 'new' | 'json' | null = null;
   let original: FormatDefinition | null = null;
   let busy = false, loading = true, destroyed = false;
+  let patternName: HTMLInputElement;
+  let newPatternButton: HTMLButtonElement;
   export function blocksProjectNavigation(): boolean { return busy; }
   $: visible = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
   $: originalJson = original === null ? null : JSON.stringify(original, null, 2);
@@ -36,8 +38,21 @@
     catch { /* The shared catalog displays the load error. */ }
     finally { if (!destroyed) loading = false; }
   }
-  function newPattern() {
+  async function focusNewPatternControl(mode: 'new' | null) {
+    await tick();
+    if (editing !== mode || document.activeElement !== document.body) return;
+    const target = mode === 'new' ? patternName : newPatternButton;
+    if (target?.isConnected) target.focus();
+  }
+  function newPattern(event: MouseEvent) {
+    const hadFocus = event.currentTarget === document.activeElement;
     original = null; name = pattern = valueGroup = error = ''; editing = 'new';
+    if (hadFocus) void focusNewPatternControl('new');
+  }
+  function cancelEdit(event: MouseEvent) {
+    const hadFocus = editing === 'new' && event.currentTarget === document.activeElement;
+    editing = null; error = '';
+    if (hadFocus) void focusNewPatternControl(null);
   }
   function edit(entry: FormatCatalogEntry) {
     original = entry.builtin ? null : entry.definition;
@@ -109,14 +124,14 @@
   {#if editing}
     <div class="pattern-form" aria-label="Pattern editor">
       {#if editing === 'new'}
-        <label>Name<input aria-label="Pattern name" bind:value={name} autocomplete="off" disabled={busy} /></label>
+        <label>Name<input aria-label="Pattern name" bind:this={patternName} bind:value={name} autocomplete="off" disabled={busy} /></label>
         <label>Regular expression<textarea aria-label="Pattern expression" bind:value={pattern} rows="3" spellcheck="false" placeholder="(?i)error|warning" disabled={busy}></textarea></label>
         <label>Capture group<input aria-label="Pattern capture group" bind:value={valueGroup} placeholder="Whole match" autocomplete="off" disabled={busy} /></label>
       {:else}
         <label>Definition JSON<textarea class="definition-json" aria-label="Pattern definition JSON" bind:value={json} rows="12" spellcheck="false" disabled={busy}></textarea></label>
       {/if}
       <div class="pattern-actions">
-        <button type="button" class="ghost compact-action" on:click={() => { editing = null; error = ''; }} disabled={busy}>Cancel</button>
+        <button type="button" class="ghost compact-action" on:click={cancelEdit} disabled={busy}>Cancel</button>
         <button type="button" class="primary compact-action" on:click={storePattern} disabled={busy || (editing === 'new' && (!name.trim() || !pattern))}>{busy ? 'Saving…' : 'Save pattern'}</button>
       </div>
     </div>
@@ -146,7 +161,7 @@
       {#if loading}<p role="status">Loading patterns…</p>{:else if !visible.length}<p>No matching patterns</p>{/if}
     </div>
     <div class="pattern-actions">
-      <button type="button" class="ghost compact-action" on:click={newPattern} disabled={busy}>New pattern</button>
+      <button type="button" class="ghost compact-action" bind:this={newPatternButton} on:click={newPattern} disabled={busy}>New pattern</button>
       <button type="button" class="ghost compact-action" on:click={importPattern} disabled={busy}>Import JSON</button>
       <button type="button" class="pattern-icon" aria-label="Reload pattern definitions" title="Reload definitions" on:click={() => { const service = get(backend); if (service) void ensureFormatsLoaded(service, true).catch(() => {}); }} disabled={busy || loading}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 7M4 12l2 7a7 7 0 0 0 12-2" /></svg>

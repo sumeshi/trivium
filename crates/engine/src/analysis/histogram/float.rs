@@ -4,7 +4,7 @@ use std::mem::size_of;
 use polars::prelude::Series;
 
 use crate::{
-    jobs::JobContext, models::FlagEntry, number::ExactNumber,
+    analysis::infer::ColumnKind, jobs::JobContext, models::FlagEntry, number::ExactNumber,
     value_utils::bounded_text::present_text,
 };
 
@@ -189,6 +189,7 @@ pub(super) fn histogram<'a>(
     buckets: usize,
     range: Option<(&str, &str)>,
     flags: impl Fn(usize) -> Option<&'a FlagEntry>,
+    kind: ColumnKind,
     job: &JobContext,
 ) -> Result<Histogram, String> {
     let bounds = match range {
@@ -203,7 +204,7 @@ pub(super) fn histogram<'a>(
     };
     let mut result = Histogram {
         column: column.into(),
-        kind: "float".into(),
+        kind: kind.as_str().to_string(),
         buckets: Vec::new(),
         missing: 0,
         invalid: 0,

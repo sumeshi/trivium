@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorMessage } from "../../errors";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { createLatestRequest } from "../../latestRequest";
   import type { Backend } from "../../backend";
   import type { Histogram, HistogramBucket } from "../../types";
@@ -61,6 +61,8 @@
   let svgEl: SVGSVGElement | null = null;
   let lastResetKey = "";
   let inspectedIndex: number | null = null;
+  let panLeftButton: HTMLButtonElement;
+  let panRightButton: HTMLButtonElement;
 
   onDestroy(() => {
     destroyed = true;
@@ -84,12 +86,22 @@
     autoFocus = false;
   };
 
-  const pan = (direction: -1 | 1) => {
+  const pan = async (direction: -1 | 1) => {
+    const trigger = direction < 0 ? panLeftButton : panRightButton;
+    const opposite = direction < 0 ? panRightButton : panLeftButton;
+    const hadFocus = trigger && trigger === document.activeElement;
     fullPeriod = false;
     const current = zoomRange ?? visibleRange(histogram);
     const full = histogram?.full_range;
     if (current && full) zoomRange = panTimelineRange(current, full, direction);
     autoFocus = false;
+    if (!hadFocus) return;
+    await tick();
+    const active = document.activeElement;
+    if (trigger.isConnected && trigger.disabled && opposite?.isConnected && !opposite.disabled
+      && (active === trigger || active === document.body)) {
+      opposite.focus({ preventScroll: true });
+    }
   };
 
   const showAll = () => {
@@ -382,8 +394,8 @@
       <div class="timeline-actions">
         <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
         <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>
-        <button type="button" class="ghost compact-action timeline-icon" disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
-        <button type="button" class="ghost compact-action timeline-icon" disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={panLeftButton} disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={panRightButton} disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
         <button type="button" class="ghost compact-action" disabled={!$backend || !projectId || !column} on:click={showAll}
           title="Clear the timeline time filter and show the full period" aria-label="Show all events">Show all</button>
         <button type="button" class="ghost compact-action timeline-icon timeline-view-toggle"

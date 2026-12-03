@@ -4,11 +4,12 @@
   import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { createCompositionGuard } from '../../keyboard';
   import { filterColumnLabels } from '../../columnLabelFilter';
-  import { editedTextareaText, pastedTextareaText, textForTextarea } from '../../textareaText';
+  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
   import PatternPicker from './PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();
   const searchComposition = createCompositionGuard();
+  const searchText = createTextareaTextEditor();
   let searchToolsEl: HTMLDivElement | null = null;
   let scopeOpen = false;
   let helpOpen = false;
@@ -77,7 +78,7 @@
     dispatch('submit');
   };
   const editSearch = (input: HTMLTextAreaElement) => {
-    $search = editedTextareaText($search, input.value, input.selectionStart);
+    $search = searchText.edit($search, input);
   };
   const pasteSearch = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
     const value = pastedTextareaText($search, event);
@@ -96,7 +97,9 @@
     <textarea rows="1" wrap="off" role="searchbox" placeholder='Search: error timeout · error | warning · -noise' aria-label="Search rows"
       title={SEARCH_SYNTAX_HELP}
       bind:this={searchInput} value={textForTextarea($search)}
+      on:beforeinput={searchText.beforeInput}
       on:input={event => editSearch(event.currentTarget)}
+      on:copy={event => copyTextareaText($search, event)}
       on:paste={pasteSearch}
       on:compositionstart={searchComposition.start} on:compositionend={searchComposition.end}
       on:keydown={handleSearchKeydown}></textarea>

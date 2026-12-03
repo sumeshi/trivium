@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { conditionValues } from "./stores/condition.ts";
 import { conditionValueHelp, createConditionValueChecker, utcPickerValue } from "./conditionValueInput.ts";
-import { editedTextareaText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
+import { copyTextareaText, editedTextareaText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
 import type { ConditionValueCheckResult, ConditionValueCheckState } from "./conditionValueInput.ts";
 import type { EditorCondition } from "./stores/condition.ts";
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
@@ -29,6 +29,22 @@ test("edits and paste retain the original line endings around the changed exact 
   assert.equal(editedTextareaText("alpha\nbeta", "alpha\nbetaX"), "alpha\nbetaX");
   assert.equal(replaceTextareaRange(raw, 6, 10, "left\r\nright"), "alpha\r\nleft\r\nright\rgamma\n");
   assert.equal(replaceTextareaRange("alpha\r\nbeta", 0, 10, "alpha\nbeta"), "alpha\nbeta");
+});
+
+test("copy writes original carriage returns only when they are within the selection", () => {
+  const raw = "a\r\nb\rc\nd";
+  const copied: [string, string][] = [];
+  let prevented = 0;
+  const event = (selectionStart: number, selectionEnd: number) => ({
+    currentTarget: { selectionStart, selectionEnd },
+    clipboardData: { setData: (format: string, value: string) => copied.push([format, value]) },
+    preventDefault: () => { prevented++; },
+  }) as unknown as ClipboardEvent & { currentTarget: HTMLTextAreaElement };
+  copyTextareaText(raw, event(1, 5));
+  copyTextareaText(raw, event(4, 7));
+  copyTextareaText(raw, event(0, 0));
+  assert.deepEqual(copied, [["text/plain", "\r\nb\rc"], ["application/x-trivium-raw-text", JSON.stringify("\r\nb\rc")]]);
+  assert.equal(prevented, 1);
 });
 
 test("validation consumes the exact query values without rounding or splitting exact source cells", () => {

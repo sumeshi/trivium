@@ -3,6 +3,7 @@
   import { get } from 'svelte/store';
   import { createCompositionGuard, isTabKey } from '../../keyboard';
   import { buildMemoPatch } from '../../memoAnnotation';
+  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
   import { useWorkspace } from "../../workspaceContext";
   const {
     memoEditor, backend, saveAnnotation, currentProjectId,
@@ -19,6 +20,7 @@
   let tagDraft = '';
   let tagList: string[] = [];
   let bookmarkDraft = false;
+  let memoText = createTextareaTextEditor();
   const memoComposition = createCompositionGuard();
   const tagComposition = createCompositionGuard();
 
@@ -39,6 +41,11 @@
   export function focusDraft(): void {
     textareaEl?.focus();
   }
+
+  const pasteMemo = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
+    const value = pastedTextareaText(memoDraft, event);
+    if (value !== undefined) memoDraft = value;
+  };
 
   const closeMemoEditor = () => {
     const editor = get(memoEditor);
@@ -173,6 +180,7 @@
 
   const stopMemoEditorSubscription = memoEditor.subscribe(async (editor) => {
     if (!editor) return;
+    memoText = createTextareaTextEditor();
     memoDraft = editor.row.memo ?? '';
     tagList = [...(editor.row.tags ?? [])];
     tagDraft = '';
@@ -221,7 +229,11 @@
         <textarea
           aria-label="Note"
           bind:this={textareaEl}
-          bind:value={memoDraft}
+          value={textForTextarea(memoDraft)}
+          on:beforeinput={event => memoText.beforeInput(event)}
+          on:input={event => { memoDraft = memoText.edit(memoDraft, event.currentTarget); }}
+          on:copy={event => copyTextareaText(memoDraft, event)}
+          on:paste={pasteMemo}
           rows="8"
           placeholder="Add note"
           spellcheck="true"

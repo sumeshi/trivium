@@ -4,7 +4,7 @@
   import { get } from 'svelte/store';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { iocEntryError } from '../../iocRules';
-  import { editedTextareaText, pastedTextareaText, textForTextarea } from '../../textareaText';
+  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { errorMessage } from '../../errors';
   import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
@@ -17,6 +17,7 @@
 
   const { iocEditor, projectDetail, currentProjectId, columnLabels } = useWorkspace();
   const editorState = iocEditor.state;
+  const ruleText = createTextareaTextEditor();
   let panel: HTMLDivElement | null = null;
   let picking = false;
   let pickerError = '';
@@ -46,14 +47,14 @@
     return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
   };
   const editCellValue = (id: string, cell: IocCellMatch, textarea: HTMLTextAreaElement) => {
-    iocEditor.updateCell(id, cell.column, editedTextareaText(cell.value, textarea.value, textarea.selectionStart));
+    iocEditor.updateCell(id, cell.column, ruleText.edit(cell.value, textarea));
   };
   const pasteCellValue = (id: string, cell: IocCellMatch, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
     const value = pastedTextareaText(cell.value, event);
     if (value !== undefined) iocEditor.updateCell(id, cell.column, value);
   };
   const editQuery = (id: string, query: string, input: HTMLTextAreaElement) => {
-    iocEditor.update(id, 'query', editedTextareaText(query, input.value, input.selectionStart));
+    iocEditor.update(id, 'query', ruleText.edit(query, input));
   };
   const pasteQuery = (id: string, query: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
     const value = pastedTextareaText(query, event);
@@ -153,13 +154,17 @@
             placeholder="Empty string" aria-invalid={activeProblem ? 'true' : undefined}
             aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
             title="Exact source text; an empty value matches empty strings. Null and missing fields are excluded."
+            on:beforeinput={ruleText.beforeInput}
             on:input={event => editCellValue(id, cell, event.currentTarget)}
+            on:copy={event => copyTextareaText(cell.value, event)}
             on:paste={event => pasteCellValue(id, cell, event)} disabled={busy}></textarea>
         {:else}
           <div class="ioc-query">
             <textarea rows="1" wrap="off" value={textForTextarea(entry.query)} placeholder="Search query" aria-label={`Rule query ${activeIndex + 1}`} title={SEARCH_SYNTAX_HELP}
               aria-invalid={activeProblem ? 'true' : undefined} aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
+              on:beforeinput={ruleText.beforeInput}
               on:input={event => editQuery(id, entry.query, event.currentTarget)}
+              on:copy={event => copyTextareaText(entry.query, event)}
               on:paste={event => pasteQuery(id, entry.query, event)} disabled={busy}></textarea>
           </div>
         {/if}

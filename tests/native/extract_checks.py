@@ -37,6 +37,26 @@ def _pattern(web, name):
     web.tap(button)
 
 
+def _verify_pattern_editor_focus(web) -> None:
+    web.script("""
+      [...document.querySelectorAll('#search-pattern-menu .pattern-actions button')]
+        .find(button=>button.textContent.trim()==='New pattern').focus();
+    """)
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("""
+      return document.activeElement===document.querySelector('#search-pattern-menu [aria-label="Pattern name"]');
+    """), bool, "New pattern focuses its name field")
+    _key(web, "n")
+    assert web.script("return document.querySelector('[aria-label=\"Pattern name\"]').value;") == "n"
+    web.script("document.querySelector('#search-pattern-menu .pattern-form .pattern-actions button').focus();")
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("""
+      const active=document.activeElement,picker=active.closest('#search-pattern-menu');
+      return !!picker?.getClientRects().length&&!picker.querySelector('.pattern-form')
+        &&active.textContent.trim()==='New pattern';
+    """), bool, "Cancel restores the New pattern button in the open picker")
+
+
 def _custom_pattern(web, name):
     web.named("Choose search patterns")
     wait_for(lambda: web.script("""
@@ -263,6 +283,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         assert not any(name.startswith("Hex data candidate") for name in bundled), bundled
         assert not set(bundled).intersection({"BitLocker recovery-key candidate", "CVE ID", "JWT candidate",
             "PEM block candidate", "SSH public key", "IP endpoint", "IPv4 CIDR", "IPv6 CIDR"}), bundled
+        _verify_pattern_editor_focus(web)
         presentation = web.script("""
           const button=[...document.querySelectorAll('#search-pattern-menu .pattern-select')]
             .find(e=>e.querySelector('strong')?.textContent.trim()==='IPv4-like'),

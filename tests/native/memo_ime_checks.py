@@ -174,19 +174,30 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
             _saved(web)
             assert _stored(web, owner)["memo"] == note, "Editing again must not remove XML or whitespace"
 
-        # Preserve remote/API notes too. Textareas normalize CRLF for display,
-        # but opening and saving without an input event must keep the stored bytes.
-        crlf = '  remote <alice@example.org>\r\n\t<XML>value</XML> \r\n'
-        web.command("update_flag", {"projectId": owner, "row_index": 1, "memo": crlf})
+        # Textareas normalize line endings for display. No-op saves and edits
+        # outside those line breaks must preserve the stored note's bytes.
+        original_note = '  remote <alice@example.org>\r\n\t<XML>value</XML> \rfinal'
+        web.command("update_flag", {"projectId": owner, "row_index": 1, "memo": original_note})
         app.end_session()
         web = app.start()
         open_project(web, case["meta"]["name"])
         web.results(3)
         _editor(web, 1)
-        assert web.script("return document.querySelector('.memo-dialog textarea').value;") == crlf.replace("\r\n", "\n")
+        displayed_note = original_note.replace("\r\n", "\n").replace("\r", "\n")
+        assert web.script("return document.querySelector('.memo-dialog textarea').value;") == displayed_note
         web.named("Save", ".memo-dialog")
         _saved(web)
-        assert _stored(web, owner, 1)["memo"] == crlf
+        assert _stored(web, owner, 1)["memo"] == original_note
+
+        _editor(web, 1)
+        wait_for(lambda: web.script("return document.activeElement===document.querySelector('.memo-dialog textarea');"),
+                 bool, "the reopened note owns the next typed character")
+        _key(web, "x")
+        assert web.script("return document.querySelector('.memo-dialog textarea').value;") == displayed_note + "x"
+        web.named("Save", ".memo-dialog")
+        _saved(web)
+        edited_note = original_note + "x"
+        assert _stored(web, owner, 1)["memo"] == edited_note
 
         _editor(web)
         _draft(web, '.memo-dialog textarea', "日本語 <alice@example.org>")
@@ -242,7 +253,7 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         open_project(web, case["meta"]["name"])
         web.results(3)
         assert _stored(web, owner)["memo"] == final
-        assert _stored(web, owner, 1)["memo"] == crlf
+        assert _stored(web, owner, 1)["memo"] == edited_note
         _editor(web)
         assert web.script("return document.querySelector('.memo-dialog textarea').value;") == final
         web.screenshot(evidence / "memo-plain-text.png")
@@ -251,11 +262,11 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         web.command("export_project", {"projectId": owner, "destination": str(destination), "scope": "all", "includeAnnotations": True})
         with destination.open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle))
-        assert rows[0]["trivium-memo"] == final and rows[1]["trivium-memo"] == crlf
+        assert rows[0]["trivium-memo"] == final and rows[1]["trivium-memo"] == edited_note
         assert source.read_bytes() == original
         report["memo_ime"] = {"plain_text_cases": len(samples), "markup_not_executed": True,
             "keyboard_focus": focus,
-            "native_restart": True, "remote_crlf_noop_edit": True, "csv_exact": True,
+            "native_restart": True, "remote_line_endings_preserved_on_save_and_edit": True, "csv_exact": True,
             "synthetic_composition_orders": ["isComposing", "keyCode229", "compositionstart", "compositionend-before-keydown"],
             "normal_enter_and_shift_enter": True, "real_os_japanese_ime": "unverified"}
     finally:

@@ -327,6 +327,30 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
         "surrounding_rows_requests": 0, "owned_full_cell_reads": len(full_reads)}
 
 
+def _verify_timeline_pan_focus(web) -> None:
+    left = web.node('.timeline-panel [aria-label="Pan left"]')
+    right = web.node('.timeline-panel [aria-label="Pan right"]')
+    web.script("document.querySelector('.timeline-panel [aria-label=\"Zoom in\"]').focus();")
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("return !arguments[0].disabled&&!arguments[1].disabled;", left, right),
+             bool, "zooming in allows panning both ways")
+    web.script("arguments[0].focus();", left)
+    for trigger, opposite in ((left, right), (right, left)):
+        for _ in range(8):
+            _key(web, "\ue007")
+            _settle(web)
+            if web.script("return arguments[0].disabled;", trigger):
+                break
+        assert web.script("""
+          return arguments[0].disabled&&!arguments[1].disabled&&document.activeElement===arguments[1];
+        """, trigger, opposite), "panning to a timeline endpoint focuses the available direction"
+    web.named("Show all", ".analysis-drawer")
+    wait_for(lambda: web.script("""
+      return document.querySelector('.timeline-panel').getAttribute('aria-busy')==='false'
+        &&Number(document.querySelector('.timeline-chart')?.dataset.outside??-1)===0;
+    """), bool, "restoring the full timeline finishes")
+
+
 def _timeline(web, project_id: str, evidence: Path) -> dict:
     web.drawer("Timeline")
     heading = web.script("const e=document.querySelector('#analysis-tool-label'),r=e.getBoundingClientRect(),t=document.querySelector('.analysis-tabs').getBoundingClientRect();return {tag:e.tagName,label:e.textContent.trim(),clickable:!!e.closest('button,a,summary,[role=button]'),aboveTabs:r.bottom<=t.top+1};")
@@ -379,6 +403,7 @@ def _timeline(web, project_id: str, evidence: Path) -> dict:
     assert aligned["align"] == "center" and all(offset <= 1 for offset in aligned["offsets"]), aligned
     web.click(intervals)
     web.screenshot(evidence / "followup-single-flag-timeline.png")
+    _verify_timeline_pan_focus(web)
     return {"separate_noninteractive_category": heading, "single_flag_marker": geometry,
         "axis_ticks": ticks, "exact_window_range": window, "bucket": bucket, "details": details,
         "keyboard_and_hover_inspection_without_requery": True}

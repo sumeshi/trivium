@@ -42,6 +42,7 @@
   export let groupReady = true;
   export let openingGroupResults = false;
   export let bookmarkJumpReady = true;
+  export let jumpToGroupOccurrence: (rowIndex: number) => Promise<boolean | undefined> = async () => undefined;
 
   let toolbarHeight = 0;
   let toolbarEl: HTMLElement;
@@ -146,9 +147,11 @@
     if (restoreFocus && drawerTrigger?.isConnected) drawerTrigger.focus({ preventScroll: true });
     return true;
   };
-  export function closeAfterGroupJump(): void {
-    if (activeTool === 'groups') closeTool();
-  }
+  const handleGroupJump = async (event: CustomEvent<number>) => {
+    const owner = groupingPanel;
+    if (!owner || !await jumpToGroupOccurrence(event.detail)) return;
+    if (activeTool === 'groups' && groupingPanel === owner) closeTool();
+  };
   const searchByTag = (tag: string) => {
     search.set(tagSearch(tag));
     closeTool(false);
@@ -564,7 +567,7 @@
         {:else if activeTool === 'groups'}
           <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
-            openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:openResults on:jumpOccurrence />
+            openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:openResults on:jumpOccurrence={handleGroupJump} />
         {:else if activeTool === 'time'}
           <TimePanel open={true} bind:inputs={analysisInputs.time} />
         {:else if activeTool === 'timeline'}

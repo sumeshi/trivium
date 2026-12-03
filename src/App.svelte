@@ -27,7 +27,7 @@
   import type { FileDropEvent } from './lib/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/saveDrain';
-  import { showToast } from './lib/utils/toast';
+  import { queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/theme';
   import { initTableTextSize } from './lib/tableTextSize';
   import { createProjectController } from './lib/stores/projects';
@@ -43,7 +43,7 @@
   const canCreateProject = projectController.canCreateProject;
   const extractions = createExtractScan(backend, message => showToast(message, 'error'));
   const extractState = extractions.state;
-  const projectExports = createProjectExports(backend, showToast);
+  const projectExports = createProjectExports(backend, queueToast, showToast);
   const pendingExports = projectExports.pending;
   let stopExtractJobs: UnlistenFn | undefined;
   let pendingAnalysisTab: { requestId: string; projectId: string; kind: 'group' | 'nearby' } | null = null;

@@ -195,6 +195,20 @@ def _groups(web, project_id, columns, evidence):
 
     wait_for(lambda: web.script("return document.querySelector('.grouping-panel select[aria-label=\"Group time column\"]')?.value;"),
              lambda column: column == columns["Timestamp"], "returning preserves the source Groups panel and time column")
+    web.script("window.__workspaceHold={name:'locate_project_row',projectId:arguments[0]};", project_id)
+    try:
+        web.click(web.node('[data-group-occurrence=first]:not(:disabled)'))
+        wait_for(lambda: web.script("return window.__workspaceHold?.ready;"), bool, "hold the original observation jump")
+        web.drawer("Conditions")
+        web.drawer("Groups")
+        web.script("document.querySelector('[aria-label=\"Group time column\"]').focus();")
+    finally:
+        web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
+    wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Original row number\"]')?.getAttribute('aria-busy');"),
+             lambda busy: busy == "false", "the original jump finishes")
+    assert web.script("return document.activeElement === document.querySelector('.grouping-panel [aria-label=\"Group time column\"]');"), \
+        "An earlier jump must leave the reopened Groups panel and its focus in place"
+
     audit = _row(web, 0, "Audit")
     expand = web.script("return arguments[0].querySelector('.expand-group');", audit)
     if web.script("return arguments[0].getAttribute('aria-expanded');", expand) != "true":
