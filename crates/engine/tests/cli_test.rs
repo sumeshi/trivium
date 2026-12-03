@@ -347,6 +347,17 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
     let mut cli = Session::start(&root);
     for (request, code, id) in [
         ("broken\n", "invalid_json", Value::Null),
+        ("[1,7,\"hello\",{}]\n", "invalid_request", Value::Null),
+        (
+            "{\"id\":7,\"method\":\"hello\",\"method\":\"list\"}\n",
+            "invalid_request",
+            json!(7),
+        ),
+        (
+            "{\"id\":8,\"method\":\"hello\",\"params\":{},\"params\":{}}\n",
+            "invalid_request",
+            json!(8),
+        ),
         (
             "{\"id\":\"missing\",\"method\":\"missing\"}\n",
             "unknown_method",

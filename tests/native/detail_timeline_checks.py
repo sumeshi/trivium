@@ -142,12 +142,20 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
     actions = web.script("return [...document.querySelectorAll('.cell-context-menu [role=menuitem]')].map(e=>({label:e.textContent.trim(),disabled:e.disabled}));")
     assert actions and [action["label"] for action in actions if not action["disabled"]] == ["Copy value", nearby], actions
     assert web.query() == before, "Inspecting NULL must not add a filter or replace the search"
-    wait_for(lambda: web.script("return document.activeElement?.closest('.cell-context-menu')&&document.activeElement.textContent.trim();"),
-             lambda text: text == "Copy value", "the NULL menu focuses its first enabled action")
+    def focused_item():
+        return web.script("return document.activeElement?.closest('.cell-context-menu')&&document.activeElement.textContent.trim();")
+
+    def press_menu_key(key):
+        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "cell-menu", "actions": [
+            {"type": "keyDown", "value": key}, {"type": "keyUp", "value": key}]}]})
+
+    wait_for(focused_item, lambda text: text == "Copy value", "the NULL menu focuses its first enabled action")
+    for key, label in [("\ue015", nearby), ("\ue013", "Copy value"), ("\ue010", nearby), ("\ue011", "Copy value")]:
+        press_menu_key(key)
+        wait_for(focused_item, lambda text: text == label, "menu navigation skips disabled actions")
     _copy_audit(web)
     try:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "null-cell-copy", "actions": [
-            {"type": "keyDown", "value": "\ue007"}, {"type": "keyUp", "value": "\ue007"}]}]})
+        press_menu_key("\ue007")
         _copy_notice(web, "Copied cell value.")
         copied = web.script("return window.__detailCopyAudit.values;")
         assert copied and all(value == "null" for value in copied), "Enter copies the exact explicit null spelling"
@@ -155,6 +163,14 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
         assert web.query() == before, "Keyboard copy must not change the investigation query"
     finally:
         web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
+
+    context(2)
+    press_menu_key("\ue00c")
+    selector = f'.data-row[data-row-index="2"] button[data-column-id="{column_id}"]'
+    wait_for(lambda: web.script("""
+      return !document.querySelector('.cell-context-menu')
+        && document.activeElement === document.querySelector(arguments[0]);
+    """, selector), bool, "Escape closes the cell menu and restores its source cell")
 
     context(2)
     web.click(web.node(f'.data-row[data-row-index="1"] button[data-column-id="{column_id}"]'))

@@ -80,7 +80,7 @@
 
   let cellMenu: CellMenuState | null = null;
   let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'trigger'> | null = null;
-  let restoringNearbyFocus = false;
+  let restoringRowControlFocus = false;
   let columnMenu: { columnId: string; x: number; y: number; trigger: HTMLElement } | null = null;
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
@@ -244,19 +244,29 @@
     cellMenu = null;
   };
 
-  const closeNearbyDialog = () => {
-    const owner = nearbyDialog;
-    nearbyDialog = null;
+  const restoreRowControlFocus = (owner: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'trigger'> | null) => {
     if (owner?.projectId === projectId && owner.trigger.isConnected
       && owner.trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(owner.rowIndex)) {
       // The cell's focus handler also pans the table to reveal keyboard focus.
-      restoringNearbyFocus = true;
+      restoringRowControlFocus = true;
       try {
         owner.trigger.focus({ preventScroll: true });
       } finally {
-        restoringNearbyFocus = false;
+        restoringRowControlFocus = false;
       }
     }
+  };
+
+  const closeCellMenu = (restoreFocus: boolean) => {
+    const owner = cellMenu;
+    cellMenu = null;
+    if (restoreFocus) restoreRowControlFocus(owner);
+  };
+
+  const closeNearbyDialog = () => {
+    const owner = nearbyDialog;
+    nearbyDialog = null;
+    restoreRowControlFocus(owner);
   };
 
   const submitNearbyDialog = (intent: NearbyIntent) => {
@@ -622,7 +632,7 @@
   const focusColumn = (index: number) => {
     if (!$bodyScrollEl) return;
     focusedColumnId = $visibleColumns[index] ?? null;
-    if (restoringNearbyFocus) return;
+    if (restoringRowControlFocus) return;
     $bodyScrollEl.scrollLeft = horizontalScrollForColumn(index, $visibleColumns, dataWidths,
       frozenLayout, stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth);
     syncHeader($bodyScrollEl.scrollLeft);
@@ -972,7 +982,7 @@
     {@const { trigger, ...menuProps } = cellMenu}
     <CellContextMenu
       {...menuProps}
-      on:close={() => (cellMenu = null)}
+      on:close={(event) => closeCellMenu(event.detail.restoreFocus)}
       on:notify={(event) => dispatch('notify', event.detail)}
       on:iocRule={(event) => dispatch('iocRule', event.detail)}
       on:nearby={openNearbyDialog}

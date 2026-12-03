@@ -381,6 +381,22 @@ fn quoted_and_encoded_tags_preserve_arbitrary_literals_without_syntax_injection(
 }
 
 #[test]
+fn partially_encoded_unicode_tag_search_folds_the_decoded_word() {
+    let _serial = SERIAL.lock().unwrap();
+    let f = Fixture::new();
+    f.tags(3, vec!["ΑΣ", "ΓΣΑ"]);
+    for search in [
+        "@tag:ΑΣ",
+        "@tag:%CE%91%CE%A3",
+        "@tag:%CE%91Σ",
+        "@tag:ΓΣ%CE%91",
+    ] {
+        assert_eq!(f.ids(search), [3], "{search}");
+    }
+    assert_eq!(f.ids("@tag:reviewed|%CE%91Σ"), [1, 3]);
+}
+
+#[test]
 fn tag_only_resolution_reads_annotations_without_source_columns_or_full_text() {
     let _serial = SERIAL.lock().unwrap();
     let f = Fixture::new();

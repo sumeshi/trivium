@@ -111,10 +111,14 @@ pub fn tokenize_search_query(input: &str) -> Vec<SearchToken> {
         let col = scope.or(inherited_column.take());
         let phrase =
             parts.next_if(|(_, is_phrase, negated)| pending_scope && *is_phrase && !*negated);
-        let text = phrase
-            .as_ref()
-            .map_or(value, |(text, _, _)| text.as_str())
-            .to_lowercase();
+        let value = phrase.as_ref().map_or(value, |(text, _, _)| text.as_str());
+        let text = if col.as_deref().is_some_and(super::is_tag_scope) {
+            // Tag preparation folds the decoded value as a whole, so an
+            // encoded character cannot separate letters during Unicode casing.
+            value.to_owned()
+        } else {
+            value.to_lowercase()
+        };
         let token = if quoted || phrase.is_some() {
             SearchToken::QuotedTerm { col, text }
         } else {

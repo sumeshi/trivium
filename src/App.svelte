@@ -384,11 +384,14 @@
           await backend.deleteProject(result.meta.id);
           return;
         }
+        await projectController.adoptTemporaryProject(result, false);
+        if (!current() || appDestroyed || close.isBlocked()) return;
         const activate = $projectState.selectedProjectId === projectId && !tabCloseBusy
           && !activeView?.unsavedDraftMessage() && activeView?.canAutoNavigate() !== false;
-        if (activate) captureActive();
-        await projectController.adoptTemporaryProject(result, activate);
-        if (!activate) showToast(kind === 'nearby' ? 'Nearby events opened in a new tab.' : 'Group results opened in a new tab.');
+        if (activate) {
+          captureActive();
+          await readProject(() => projectController.selectProject(result.meta.id), failure);
+        } else showToast(kind === 'nearby' ? 'Nearby events opened in a new tab.' : 'Group results opened in a new tab.');
       });
     } catch (error) {
       showToast(errorMessage(error, failure), 'error');

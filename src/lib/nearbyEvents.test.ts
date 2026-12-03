@@ -26,7 +26,7 @@ test("context menus prefer the clicked timestamp column and retain the other cho
   }), ["User", "Time", "Received"]);
 });
 
-test("returning focus from Nearby preserves the scroll of a partially visible source cell", () => runSvelteTest(String.raw`
+test("returning focus from the context menu or Nearby preserves the scroll of a partially visible source cell", () => runSvelteTest(String.raw`
 import { get } from 'svelte/store';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
 globalThis.document = {dispatchEvent(){}, activeElement: null, documentElement: {style: {setProperty(){}}}};
@@ -61,19 +61,22 @@ const trigger = {
     table.$capture_state().focusColumn(1);
   },
 };
-for (const submit of [false, true]) {
+for (const action of ['escape', 'cancel', 'submit']) {
   table.$inject_state({focusedColumnId: 'c1',
     cellMenu: {projectId: 'wide', rowIndex: 4, timeColumns: ['c0'], trigger}});
-  table.$capture_state().openNearbyDialog();
-  await tick();
-  table.$capture_state().trackFocus({target: new Element()});
-  assert.equal(table.$capture_state().focusedColumnId, 'c1', 'the modal keeps its source column in the virtual window');
-  if (submit) table.$capture_state().submitNearbyDialog(intent);
-  else table.$capture_state().closeNearbyDialog();
+  if (action === 'escape') table.$capture_state().closeCellMenu(true);
+  else {
+    table.$capture_state().openNearbyDialog();
+    await tick();
+    table.$capture_state().trackFocus({target: new Element()});
+    assert.equal(table.$capture_state().focusedColumnId, 'c1', 'the modal keeps its source column in the virtual window');
+    if (action === 'submit') table.$capture_state().submitNearbyDialog(intent);
+    else table.$capture_state().closeNearbyDialog();
+  }
   assert.equal(body.scrollLeft, 40);
   assert.equal(get(workspace.scrollLeft), 40);
 }
-assert.equal(focused, 2);
+assert.equal(focused, 3);
 assert.deepEqual(intents, [intent]);
 table.$capture_state().focusColumn(1);
 assert.equal(body.scrollLeft, 0, 'ordinary column focus still reveals the full cell');

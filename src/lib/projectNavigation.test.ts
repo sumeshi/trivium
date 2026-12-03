@@ -205,6 +205,45 @@ app.$destroy();
 clearMocks();
 `));
 
+test('a temporary result can retry its first read without making close report a save failure', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const operation=groups();
+await new Promise(resolve=>setImmediate(resolve));
+failReads.add('group-results');
+groupJobs[0].resolve(summary('group-results'));
+await operation;
+assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results']);
+assert.deepEqual(get(state.projectState).temporaryProjectIds,['group-results']);
+assert.equal(get(state.projectState).selectedProjectId,'group-results');
+assert.match(get(state.projectState).detailError,/file missing/);
+await state.handleSelectProject('group-results');
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'group-results');
+await state.close.request();
+assert.equal(finished,1);
+assert.deepEqual(deleted,['group-results']);
+app.$destroy();
+clearMocks();
+`));
+
+test('a cancelled analysis still reports a failure to clean up its late result', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const operation=groups();
+await new Promise(resolve=>setImmediate(resolve));
+state.cancelAnalysisTab();
+failDelete=true;
+groupJobs[0].resolve(summary('cancelled-result'));
+await operation;
+assert.deepEqual(cancelledRequests,[groupJobs[0].requestId]);
+assert.deepEqual(deleted,['cancelled-result']);
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+await state.close.request();
+assert.equal(finished,0);
+assert.equal(get(state.closeState).phase,'failed');
+assert.match(get(state.closeState).message,/save or export failed/);
+app.$destroy();
+clearMocks();
+`));
+
 test('an extraction completing after navigation adds a background tab without replacing the selected project', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=extract();

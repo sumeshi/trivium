@@ -42,14 +42,25 @@ pub(super) fn error(id: Option<Value>, code: &str, message: &str) -> Value {
 }
 
 pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Value {
-    let value: Value = match serde_json::from_slice(line) {
-        Ok(value) => value,
-        Err(failure) => return error(None, "invalid_json", &failure.to_string()),
-    };
-    let id = value.get("id").cloned();
-    let request: Request = match serde_json::from_value(value) {
-        Ok(request) => request,
-        Err(failure) => return error(id, "invalid_request", &failure.to_string()),
+    // Deserialize the envelope directly so duplicate fields cannot be
+    // collapsed into one key before serde validates the request structure.
+    let request: Request = match serde_json::from_slice(line) {
+        Ok(request) if line.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{') => {
+            request
+        }
+        Ok(_) => return error(None, "invalid_request", "Request must be a JSON object."),
+        Err(failure) => {
+            // Recover the identifier only for well-formed JSON, without
+            // using the untyped value to dispatch a request.
+            return match serde_json::from_slice::<Value>(line) {
+                Ok(value) => error(
+                    value.get("id").cloned(),
+                    "invalid_request",
+                    &failure.to_string(),
+                ),
+                Err(syntax) => error(None, "invalid_json", &syntax.to_string()),
+            };
+        }
     };
     if request.version != 1 {
         return error(

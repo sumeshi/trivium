@@ -64,6 +64,42 @@ fn recoverable_csv_quote_errors_count_against_the_sample_scan_limit_not_the_row_
 }
 
 #[test]
+fn strict_preview_marks_rows_omitted_after_an_invalid_record() {
+    for (name, text, warning) in [
+        (
+            "sample.csv",
+            "name\nfirst\n\"broken\"suffix\nlast\n",
+            "CSV record starting on line 3",
+        ),
+        (
+            "sample.json",
+            r#"[{"name":"first"},42,{"name":"last"}]"#,
+            "JSON array element 2",
+        ),
+    ] {
+        let (_, strict) = sample(name, text, ImportOptions::default());
+        assert_eq!(strict.rows, [vec![Some("first".into())]], "{name}");
+        assert!(strict.truncated, "{name} stopped before the last row");
+        assert!(strict.warnings.iter().any(|item| item.contains(warning)));
+
+        let (_, recovered) = sample(
+            name,
+            text,
+            ImportOptions {
+                recover: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            recovered.rows,
+            [vec![Some("first".into())], vec![Some("last".into())]],
+            "{name}"
+        );
+        assert!(!recovered.truncated, "{name} scanned all rows");
+    }
+}
+
+#[test]
 fn tab_candidate_does_not_change_the_selected_comma_parser() {
     let (_root, result) = sample(
         "events.csv",

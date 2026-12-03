@@ -23,7 +23,7 @@
   export let timeColumns: readonly string[] = [];
 
   const dispatch = createEventDispatcher<{
-    close: void;
+    close: { restoreFocus: boolean };
     notify: { message: string; tone: 'success' | 'error' };
     iocRule: { projectId: string; columnId: string; value: string };
     nearby: void;
@@ -46,7 +46,11 @@
     reads.dispose();
   });
 
-  const close = () => { closed = true; dispatch('close'); };
+  const close = (restoreFocus = false) => {
+    if (closed) return;
+    closed = true;
+    dispatch('close', { restoreFocus });
+  };
 
   const placeMenu = () => {
     if (!menuEl) return;
@@ -69,10 +73,27 @@
   };
 
   const handleWindowKeydown = (event: KeyboardEvent) => {
+    if (!menuEl || event.defaultPrevented) return;
+    const inside = event.target instanceof Node && menuEl.contains(event.target);
     if (event.key === 'Escape') {
       event.preventDefault();
-      close();
+      close(inside);
+      return;
     }
+    if (!inside || event.altKey || event.ctrlKey || event.metaKey) return;
+    const buttons = [...menuEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    if (!buttons.length) return;
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === 'ArrowDown' ? (index + 1) % buttons.length
+      : event.key === 'ArrowUp' ? (index > 0 ? index - 1 : buttons.length - 1)
+      : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    buttons[next].focus();
+  };
+
+  const handleWindowFocus = (event: FocusEvent) => {
+    if (!busy && menuEl && event.target instanceof Node && !menuEl.contains(event.target)) close();
   };
 
   const handleWindowScroll = (event: Event) => {
@@ -198,6 +219,7 @@
 <svelte:window
   on:mousedown={handleWindowMouseDown}
   on:keydown={handleWindowKeydown}
+  on:focusin={handleWindowFocus}
   on:scroll|capture={handleWindowScroll}
   on:resize={handleWindowResize}
 />

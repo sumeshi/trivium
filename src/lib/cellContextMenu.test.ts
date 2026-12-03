@@ -20,6 +20,49 @@ for (const confirm of [false, true]) {
 }
 `));
 
+test('cell menu keyboard navigation stays in the enabled actions and Escape restores the trigger', () => runSvelteTest(String.raw`
+globalThis.Node = class {};
+globalThis.document = {dispatchEvent: () => true, activeElement: null};
+globalThis.__workspace = {createReadScope: () => ({dispose(){}})};
+const Menu = await compileHeadless('CellContextMenu');
+const props = {projectId: 'case', rowIndex: 1, columnId: 'c1', preview: 'null', kind: 'null', x: 0, y: 0};
+const menu = await mountHeadless(Menu, props);
+const buttons = ['Copy value', 'Show nearby events…'].map(label => Object.assign(new Node(), {
+  label, focus() { document.activeElement = this; },
+}));
+const outside = new Node();
+const menuEl = {contains: target => buttons.includes(target), querySelectorAll(selector) {
+  assert.equal(selector, 'button:not(:disabled)');
+  return buttons;
+}};
+menu.$inject_state({menuEl});
+const {handleWindowKeydown, handleWindowFocus} = menu.$capture_state();
+const events = [];
+menu.$on('close', event => events.push(event.detail));
+const press = (key, target = document.activeElement) => {
+  let prevented = false;
+  handleWindowKeydown({key, target, preventDefault(){ prevented = true; }});
+  return prevented;
+};
+buttons[0].focus();
+assert.equal(press('ArrowDown', outside), false);
+for (const [key, index] of [['ArrowUp', 1], ['ArrowDown', 0], ['End', 1], ['Home', 0]]) {
+  assert.equal(press(key), true);
+  assert.equal(document.activeElement, buttons[index]);
+}
+assert.equal(press('Escape'), true);
+handleWindowFocus({target: outside});
+assert.deepEqual(events, [{restoreFocus: true}]);
+menu.$destroy();
+
+const tabbed = await mountHeadless(Menu, props);
+tabbed.$inject_state({menuEl});
+tabbed.$on('close', event => events.push(event.detail));
+tabbed.$capture_state().handleWindowFocus({target: outside});
+assert.deepEqual(events, [{restoreFocus: true}, {restoreFocus: false}]);
+tabbed.$destroy();
+`));
+
 test('a completed copy notifies and closes only its still-mounted context menu', () => runSvelteTest(String.raw`
 globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{append(){}},execCommand:()=>false,
  createElement:()=>({style:{},select(){},remove(){}})};

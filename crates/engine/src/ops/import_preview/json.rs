@@ -105,6 +105,7 @@ impl<'de> Visitor<'de> for Array<'_> {
                     self.preview
                         .warning(format!("JSON array element {index}: {error}"));
                     if !self.recover {
+                        self.preview.truncated = true;
                         *self.stopped = true;
                         return Err(serde::de::Error::custom("invalid sampled record"));
                     }

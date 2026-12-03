@@ -109,6 +109,7 @@ pub(super) fn preview(
                     if options.recover {
                         continue;
                     }
+                    result.truncated = true;
                     break;
                 }
                 if rows.len() == MAX_ROWS {
