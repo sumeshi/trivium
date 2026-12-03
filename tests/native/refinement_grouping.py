@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 from feedback_checks import _settle
 
@@ -390,8 +390,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.results(1)
         web.choose('select[aria-label="Sort groups by"]', "name")
         web.named(f"Close {source.name}")
-        wait_for(lambda: web.script("return document.getElementById(arguments[0])===null;", f"project-tab-{project_id}"),
-                 bool, "grouped tab closes before reopening")
+        wait_for_tab_closed(web, project_id)
         open_project(web, case["meta"]["name"])
         web.applied(projectId=project_id, condition=expected)
         web.results(1)

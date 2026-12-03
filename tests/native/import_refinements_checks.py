@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import uuid
 
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from import_recovery_checks import _install_picker, _pick, _set_checkbox, _import, _values
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
@@ -207,6 +207,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         _close_report(web)
         web.tab(data["id"])
         web.named(f"Close {broken.name}")
+        wait_for_tab_closed(web, recovered["id"])
         open_project(web, recovered["name"])
         web.results(2)
         reopened = web.command("load_project", {"projectId": recovered["id"]}, request=True)

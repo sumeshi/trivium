@@ -6,7 +6,7 @@ import uuid
 
 from column_pin_checks import _key
 from feedback_checks import _settle
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 from runtime import context_click
 
@@ -101,6 +101,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         checkpoint = web.checkpoint()
         web.named("Close tabs to the right", ".project-tab-context-menu")
         wait_for(lambda: _tabs(web), lambda tabs: tabs == [base, b["id"]], "Close right keeps the context tab and all tabs to its left")
+        wait_for_tab_closed(web, c["id"])
         assert _active(web) == base and web.query() == outer_query
         assert not any(item["name"] == "load_project" for item in web.trace(after=checkpoint)), "Closing inactive right-hand tabs does not load another case"
         open_project(web, c["name"])
@@ -125,6 +126,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         assert disabled["Close others"] and disabled["Close tabs to the right"] and not disabled["Close all"]
         web.named("Close all", ".project-tab-context-menu")
         wait_for(lambda: _tabs(web), lambda tabs: tabs == [], "Close all leaves no open tabs")
+        wait_for_tab_closed(web, base)
         _settle(web)
         assert set(expected).issubset({case["meta"]["id"] for case in web.command("list_projects")})
         open_project(web, data["name"])

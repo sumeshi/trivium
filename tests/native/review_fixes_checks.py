@@ -8,7 +8,7 @@ import uuid
 
 from column_pin_checks import _key, _saved
 from feedback_checks import _horizontal_to, _settle
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
 
@@ -144,6 +144,7 @@ def _resize_note(web, case: dict, source: Path, report: dict) -> None:
     assert panned["scroll"] == 300 and abs(panned["header"]["left"] - before["header"]["left"]) <= 1, panned
     _saved(web, case["meta"]["id"], lambda state: state.get("noteColumnWidth") == 150, "Note width is saved")
     web.named(f"Close {source.name}")
+    wait_for_tab_closed(web, case["meta"]["id"])
     open_project(web, case["meta"]["name"])
     web.results(8)
     _note_width(web, 150)

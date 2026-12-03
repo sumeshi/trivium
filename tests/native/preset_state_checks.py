@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 
+from fixture_cleanup import wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
 
@@ -79,6 +80,7 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
     web.close_drawer()
     web.tab(data["id"])
     web.named(f"Close {source.name}")
+    wait_for_tab_closed(web, project_id)
     open_project(web, case["meta"]["name"])
     web.applied(**expected_query)
     web.results(1)
@@ -160,6 +162,7 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         web.close_drawer()
         web.tab(data["id"])
         web.named(f"Close {source.name}")
+        wait_for_tab_closed(web, project_id)
         open_project(web, case["meta"]["name"])
         web.applied(condition=literal)
         web.results(2)

@@ -9,7 +9,7 @@ import hashlib
 from pathlib import Path
 import uuid
 
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from native_file_picker import approve_test_input
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
@@ -150,6 +150,7 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
         # Closing a tab and reopening through Recent must retain the report.
         web.tab(data["id"])
         web.named(f"Close {ragged.name}")
+        wait_for_tab_closed(web, repaired["id"])
         open_project(web, repaired["name"])
         web.results(3)
         restored = web.command("load_project", {"projectId": repaired["id"]}, request=True)

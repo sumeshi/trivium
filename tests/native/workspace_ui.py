@@ -24,6 +24,7 @@ import uuid
 
 from row_navigation import ELEMENT, WebView, free_port, open_project, wait_for
 from feedback_checks import verify_feedback
+from fixture_cleanup import wait_for_tab_closed
 from refinement_checks import verify_refinements
 from column_pin_checks import verify_column_pinning
 from detail_timeline_checks import verify_detail_timeline
@@ -996,6 +997,7 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
     web.named(f'Close {data["filename"]}')
+    wait_for_tab_closed(web, data["id"])
     wait_for(lambda: web.state()["tabs"], lambda count: count == 1, "inactive tab closes")
     saved = web.command("list_projects")
     assert {data["id"], second_id}.issubset({project["meta"]["id"] for project in saved})
@@ -1041,6 +1043,7 @@ def pending_annotation_reopen(web: WorkspaceView, data: dict[str, Any], root: Pa
         uncommitted = web.command("query_project_rows", {"projectId": project_id, "offset": 0, "limit": 1})
         assert uncommitted["rows"][0]["flag"] == "" and uncommitted["annotated_total"] == 0, uncommitted
         web.named(f"Close {source.name}")
+        wait_for_tab_closed(web, project_id)
         wait_for(lambda: web.state()["active"], lambda value: value == f'project-tab-{data["id"]}', "other case activates while annotation is blocked")
         web.applied(projectId=data["id"], search="never-present")
         web.results(0)

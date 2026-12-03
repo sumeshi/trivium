@@ -10,7 +10,7 @@ import uuid
 from column_pin_checks import _key
 from column_presentation_checks import _focus_resize, _order, _reorder, _width
 from feedback_checks import _settle
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
@@ -69,6 +69,7 @@ def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original
     # Reopening must preserve it for correction rather than choosing Safe.
     web.tab(data["id"])
     web.named(f"Close {source.name}")
+    wait_for_tab_closed(web, project_id)
     invalid_saved = [*saved, {"flag": "critcal", "tag": "invalid", "query": "message:clear"}]
     with sqlite3.connect(_case_database(root, project_id)) as database:
         database.execute("UPDATE settings SET value=? WHERE key='iocs'", (json.dumps(invalid_saved).encode(),))

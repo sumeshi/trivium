@@ -13,7 +13,7 @@ import sqlite3
 import sys
 import uuid
 
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from native_file_picker import approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose
@@ -194,10 +194,7 @@ def _pending_tabs(app, data: dict, root: Path, report: dict) -> list[tuple[dict,
     web.named("Safe", ".data-row"); _held(web, a, checkpoint="inactive flag")
     web.named("Critical", ".data-row")
     web.named(f"Close {first_source.name}")
-    wait_for(lambda: web.script("""
-      const shell=document.querySelector('.app-shell');
-      return !!shell && !shell.inert && !document.querySelector(arguments[0]);
-    """, f"#project-tab-{a}"), bool, "the tab closes and the workspace is interactive again")
+    wait_for_tab_closed(web, a)
     _open_case(web, second)
     web.named("Suspicious", ".data-row"); _held(web, b, checkpoint="active flag")
     _save_note(web)

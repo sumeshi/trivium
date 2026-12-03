@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import uuid
 
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
 from runtime import IPC_COMMAND_JS
@@ -258,6 +258,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         wait_for(lambda: web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(e=>Number(e.dataset.rowIndex));"),
                  lambda indices: indices == expected_order, "restored CSV follows the filtered descending source order")
         web.named(f"Close {second.name}")
+        wait_for_tab_closed(web, second_id)
         open_project(web, loaded["project"]["meta"]["name"])
         web.applied(**saved_query)
         web.results(2)

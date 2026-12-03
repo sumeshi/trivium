@@ -7,7 +7,7 @@ import time
 import uuid
 
 from feedback_checks import _horizontal_to, _settle
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
 
@@ -129,6 +129,7 @@ def _oversized_prefix(web, data, evidence: Path, checks: dict) -> None:
     wide = [data["columns"][name] for name in ("source_id", "score", "cohort", "timestamp")]
     saved = {**saved, "columnWidths": {**saved.get("columnWidths", {}), **dict.fromkeys(wide, 450)}}
     web.named(f"Close {data['filename']}")
+    wait_for_tab_closed(web, data["id"])
     wait_for(lambda: [entry for entry in web.trace() if entry["name"] == "save_view_state" and entry["request"].get("projectId") == data["id"]
         and "result" not in entry and "error" not in entry], lambda pending: not pending, "wide fixture waits for old saved writes")
     web.command("save_view_state", {"projectId": data["id"], "state": saved})
@@ -258,22 +259,30 @@ def _narrow_row_note_focus(web) -> dict:
         _horizontal_to(web, 1200)
         web.script("document.querySelector('.data-row[data-position=\"0\"] .flag-safe').focus({preventScroll:true});")
         _key(web, "\ue004")
-        return wait_for(lambda: web.script("""
+        focused = wait_for(lambda: web.script("""
           const view=document.querySelector('.virtual-viewport'),root=view.getBoundingClientRect();
           const row=view.querySelector('.data-row[data-position="0"]'),note=row.querySelector('.memo-button');
           const bounds=note.getBoundingClientRect(),start=root.left+view.clientLeft;
           const fixed=[...row.querySelectorAll(':scope > .sticky:not([data-column-id])')]
             .reduce((width,e)=>width+e.getBoundingClientRect().width,0);
-          const x=(Math.max(start+fixed,bounds.left)+Math.min(start+view.clientWidth,bounds.right))/2;
-          const hit=note.contains(document.elementFromPoint(x,(bounds.top+bounds.bottom)/2));
+          const first=Math.max(start+fixed,bounds.left),last=Math.min(start+view.clientWidth,bounds.right);
+          const x=Math.min(first+2,(first+last)/2);
+          const hit=last>first&&note.contains(document.elementFromPoint(x,(bounds.top+bounds.bottom)/2));
           return {focused:document.activeElement===note,leading:bounds.left>=start+fixed-1,hit,
             unpinned:!note.parentElement.classList.contains('sticky'),
             aligned:new Set([view,document.querySelector('.table-header-scroll'),document.querySelector('.table-horizontal-scroll')]
               .map(e=>e.scrollLeft)).size===1};
         """), lambda item: all(item.values()), "Tab reveals the leading edge of a row Note beside the fixed controls")
+        row_number = web.script("return Number(document.activeElement.closest('.data-row').dataset.rowIndex)+1;")
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return document.querySelector('.memo-dialog')?.closest('[role=dialog]').getAttribute('aria-label');"),
+            lambda label: label == f"Edit note for row {row_number}", "Enter opens the focused row's Note editor")
+        return {**focused, "enter_opens_note": True}
     finally:
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
         _settle(web)
+        if web.script("return !!document.querySelector('.memo-dialog');"):
+            web.named("Cancel", ".memo-dialog")
 
 
 def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -381,6 +390,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         if web.script("return !!document.querySelector('#visible-column-menu');"):
             web.named("Done", "#visible-column-menu")
         web.named(f"Close {data['filename']}")
+        wait_for_tab_closed(web, data["id"])
         wait_for(lambda: [entry for entry in web.trace() if entry["name"] == "save_view_state"
             and entry["request"].get("projectId") == data["id"] and "result" not in entry and "error" not in entry],
             lambda pending: not pending, "closed case finishes its saved-view writes")

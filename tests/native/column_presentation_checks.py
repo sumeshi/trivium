@@ -9,7 +9,7 @@ import uuid
 
 from column_pin_checks import _key, _menu_items, _prefix, _saved
 from feedback_checks import _horizontal_to, _settle
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 from runtime import context_click
 
@@ -248,13 +248,6 @@ def _blocked_restore_actions(web, project_id: str, first: str) -> dict:
         web.script("for(const name of ['contextmenu','pointerup','click'])document.removeEventListener(name,window.__columnRestoreAudit,true);delete window.__columnRestoreAudit;delete window.__columnRestoreEvents;")
 
 
-def _wait_for_visibility_tab_closed(web, project_id: str) -> None:
-    wait_for(lambda: web.script("""
-      const shell = document.querySelector('.app-shell');
-      return !!shell && !shell.inert && !document.getElementById('project-tab-'+arguments[0]);
-    """, project_id), bool, "the tab is closed and the workspace is interactive")
-
-
 def _hide_and_request_close(web, project_id: str, second: str) -> dict:
     points = web.script("""
       const checkbox=document.getElementById('column-'+arguments[1]),
@@ -299,7 +292,7 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
         _saved(web, project_id, lambda state: not state["hiddenColumns"] and state.get("frozenThrough") is None,
                "the existing visibility fixture starts with the default frozen first column")
         web.named(f"Close {source.name}")
-        _wait_for_visibility_tab_closed(web, project_id)
+        wait_for_tab_closed(web, project_id)
         web.script("window.__workspaceHold={name:'load_view_state',projectId:arguments[0],ready:false};", project_id)
         open_project(web, case["meta"]["name"])
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the existing project's real saved view is held during restoration")
@@ -332,9 +325,9 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
                     && !!document.getElementById('project-tab-'+arguments[0]);
                 """, project_id), "The tab stays open until its final view save completes"
             else:
-                _wait_for_visibility_tab_closed(web, project_id)
+                wait_for_tab_closed(web, project_id)
             web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
-            _wait_for_visibility_tab_closed(web, project_id)
+            wait_for_tab_closed(web, project_id)
 
             open_project(web, case["meta"]["name"])
             web.applied(projectId=project_id)

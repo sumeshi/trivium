@@ -10,6 +10,14 @@ PROJECT_WRITES = frozenset({
 })
 
 
+def wait_for_tab_closed(web, project_id: str) -> None:
+    """Wait for a successful close and any switch to the adjacent tab."""
+    wait_for(lambda: web.script("""
+      const shell=document.querySelector('.app-shell');
+      return !!shell && !shell.inert && !document.querySelector(arguments[0]);
+    """, f"#project-tab-{project_id}"), bool, "the tab closes and the workspace is interactive again")
+
+
 def delete_fixture_project(web, project_id: str):
     """Finish tab teardown and its real IPC responses before deleting its data.
 
@@ -17,8 +25,7 @@ def delete_fixture_project(web, project_id: str):
     normal delete action. Completed errors remain in the trace for the final
     strict validation; they are neither hidden nor accepted by this barrier.
     """
-    wait_for(lambda: web.script("return !document.querySelector(arguments[0]);", f"#project-tab-{project_id}"),
-             bool, "fixture tab closes before direct deletion")
+    wait_for_tab_closed(web, project_id)
     web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
 
     def pending():

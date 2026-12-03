@@ -8,7 +8,7 @@ import uuid
 from column_pin_checks import _saved
 from extract_checks import _close_generated
 from feedback_checks import _settle
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from refinement_grouping import _row, _rows
 from row_navigation import open_project, wait_for
 from runtime import context_click
@@ -237,8 +237,7 @@ def _timezone(web, project, source, column, query, root):
     _saved(web, project_id, lambda state: state.get("columnFormats", {}).get(column) == "+05:30",
            "display offset is persisted in the actual project view")
     web.named(f"Close {source.name}")
-    wait_for(lambda: not web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"),
-             bool, "source tab closes")
+    wait_for_tab_closed(web, project_id)
     open_project(web, project["name"])
     web.applied(**query)
     web.results(MATCHES)

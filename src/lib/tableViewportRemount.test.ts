@@ -5,6 +5,10 @@ test('keyboard focus reveals unpinned Note controls and synchronizes the table',
 import { get } from 'svelte/store';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
 globalThis.document = {activeElement:null, dispatchEvent(){}, documentElement: {style: {setProperty(){}}}};
+globalThis.Element = class {};
+globalThis.HTMLElement = class extends Element {};
+const frames=[];
+globalThis.requestAnimationFrame = callback => frames.push(callback);
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 const columns = ['c1', 'c2'];
@@ -20,7 +24,7 @@ workspace.bodyScrollEl.set(body);
 workspace.headerScrollEl.set(header);
 const table = await mountHeadless(await compileHeadless('DataTable'));
 table.$inject_state({horizontalScrollEl: footer});
-const {revealResizeHandle, revealAfterResize, revealRowNoteControl} = table.$capture_state();
+const {revealResizeHandle, revealAfterResize, revealRowNoteControl, trackTabPress, clearTabFocus, trackFocus} = table.$capture_state();
 const offscreen = {getBoundingClientRect: () => ({left: -782, right: -775})};
 revealResizeHandle(offscreen, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [193, 193, 193, 193]);
@@ -40,7 +44,10 @@ await tick();
 revealResizeHandle({getBoundingClientRect: () => ({left: 418, right: 425})}, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [114, 114, 114, 114]);
 
-const rowNote = {getBoundingClientRect: () => ({left: 237-body.scrollLeft, width: 182})};
+const rowNote = Object.assign(new HTMLElement(), {
+  getBoundingClientRect: () => ({left: 237-body.scrollLeft, width: 182}),
+  matches: selector => selector.includes('.memo-button'), closest: () => null,
+});
 body.contains = element => element === rowNote;
 body.clientWidth = 242;
 workspace.tableWidth.set(242);
@@ -50,7 +57,14 @@ await tick();
 revealRowNoteControl(rowNote);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [198, 198, 198, 198]);
 document.activeElement = rowNote;
-revealRowNoteControl(rowNote);
+trackTabPress({key:'Tab'});
+clearTabFocus(); // A pointer gesture can arrive before keyboard focus finishes.
+trackFocus({target:rowNote});
+for(const callback of frames.splice(0))callback();
+assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [198, 198, 198, 198]);
+trackTabPress({key:'Tab'});
+trackFocus({target:rowNote});
+for(const callback of frames.splice(0))callback();
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [12, 12, 12, 12]);
 
 workspace.tableWidth.set(900);

@@ -83,6 +83,7 @@
   let cellMenu: CellMenuState | null = null;
   let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'unloadedTimeColumns' | 'trigger'> | null = null;
   let restoringTableFocus = false;
+  let tabFocusPending = false;
   let columnMenu: { columnId: string; x: number; y: number; trigger: HTMLElement } | null = null;
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
@@ -704,11 +705,19 @@
     syncHeader(body.scrollLeft);
   };
 
+  const clearTabFocus = () => { tabFocusPending = false; };
+  const trackTabPress = (event: KeyboardEvent) => {
+    if (annotationLayout.pinNote || !isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+    // WebKitGTK can focus a row button via Tab without applying :focus-visible.
+    tabFocusPending = true;
+    requestAnimationFrame(clearTabFocus);
+  };
+
   const trackFocus = (event: FocusEvent) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
     if (!annotationLayout.pinNote && !restoringTableFocus && target instanceof HTMLElement
-      && target.matches('.memo-button:focus-visible, .row-tags-button:focus-visible')) {
+      && target.matches('.memo-button, .row-tags-button') && (tabFocusPending || target.matches(':focus-visible'))) {
       // Wait for native focus scrolling, which can center the Note behind the fixed controls.
       requestAnimationFrame(() => revealRowNoteControl(target));
     }
@@ -860,7 +869,7 @@
 
 </script>
 
-<svelte:window on:focusin={trackFocus} />
+<svelte:window on:keydown|capture={trackTabPress} on:pointerdown|capture={clearTabFocus} on:focusin={trackFocus} />
 
 <section class="table-wrapper" data-frozen-pan={frozenViewport.pan}
   data-frozen-max-pan={frozenViewport.maxPan} data-frozen-reserve={frozenViewport.reserve}>
