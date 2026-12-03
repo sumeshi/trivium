@@ -120,6 +120,51 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
         assert_eq!(narrowed.total, child.count, "exact path {:?}", child.value);
         assert_eq!(narrowed.nodes[0].children.len(), 1);
     }
+
+    let empty_text = condition(&columns[1], Op::Regex, "\\A\\z");
+    let nonempty_or_missing = condition(&columns[1], Op::Ne, "");
+    let mut query = payload(id, &columns);
+    query.condition = Some(empty_text.clone());
+    assert_eq!(
+        grouped(&store, query).total,
+        1,
+        "plain regex matches empty text"
+    );
+
+    // Saved group predicates can be reordered and separated by ordinary rules.
+    // A cached standalone regex result must not constrain the missing group.
+    let mut query = payload(id, &columns);
+    query.condition = Some(Node::Group(Group {
+        kind: GroupKind::And,
+        children: vec![
+            empty_text.clone(),
+            condition(&columns[0], Op::Eq, "p"),
+            nonempty_or_missing.clone(),
+        ],
+    }));
+    assert_eq!(grouped(&store, query).total, 2);
+
+    let mut query = payload(id, &columns);
+    query.condition = Some(Node::Group(Group {
+        kind: GroupKind::Or,
+        children: vec![empty_text.clone(), nonempty_or_missing],
+    }));
+    assert_eq!(
+        grouped(&store, query).total,
+        7,
+        "OR retains each leaf's semantics"
+    );
+
+    let mut query = payload(id, &columns);
+    query.condition = Some(Node::Group(Group {
+        kind: GroupKind::And,
+        children: vec![empty_text, condition(&columns[0], Op::Ne, "")],
+    }));
+    assert_eq!(
+        grouped(&store, query).total,
+        1,
+        "guards belong to their column"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -808,6 +808,7 @@ button.compact-action {
 
 .column-heading.sticky { position: sticky; }
 .note-heading { cursor: default; }
+.note-heading:not(.sticky) { position: relative; left: auto; }
 .column-heading.dragging { color: var(--accent); }
 .column-heading.dropBefore { box-shadow: inset 2px 0 var(--accent); }
 .column-heading.dropAfter { box-shadow: inset -2px 0 var(--accent); }

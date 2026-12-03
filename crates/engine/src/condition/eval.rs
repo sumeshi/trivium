@@ -15,6 +15,7 @@ use super::model::{GroupKind, Node, Op};
 mod bound;
 mod budget;
 mod formats;
+mod missing_group;
 mod ordered;
 pub use bound::BoundNode;
 pub use formats::PreparedFormat;
@@ -229,14 +230,7 @@ impl PreparedNode {
             Node::Format(condition) => PreparedFormat::new(condition)
                 .map(Box::new)
                 .map(Self::Format),
-            Node::Group(group) => Ok(Self::group(
-                group.kind,
-                group
-                    .children
-                    .iter()
-                    .map(|node| Self::prepare_inner(node, metadata))
-                    .collect::<Result<Vec<_>, _>>()?,
-            )),
+            Node::Group(group) => missing_group::prepare(group, metadata),
         }
     }
 

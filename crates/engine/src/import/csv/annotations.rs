@@ -1,5 +1,7 @@
 //! Explicit CSV annotation restoration; ordinary imports keep these as data.
-use crate::annotation_columns::{leading_block, matches_header, ANNOTATION_COLUMNS};
+use std::collections::HashMap;
+
+use crate::annotation_columns::{leading_block, ANNOTATION_COLUMNS};
 use crate::{error::AppError, models::FlagEntry};
 
 fn boolean_cell(
@@ -86,6 +88,28 @@ pub(super) struct FlagColumns {
     bookmarked: Option<usize>,
 }
 
+fn reordered_export_collision(headers: &[&str]) -> Option<&'static str> {
+    // An export emits each canonical name or retains it as the source name
+    // that caused the collision. An absent canonical name means this cannot
+    // be a complete export with only its columns reordered.
+    if !ANNOTATION_COLUMNS.iter().all(|name| headers.contains(name)) {
+        return None;
+    }
+    let mut counts = HashMap::new();
+    for &name in headers {
+        *counts.entry(name).or_insert(0) += 1;
+    }
+    ANNOTATION_COLUMNS.into_iter().find(|canonical| {
+        // The exporter picks the first unused suffix and emits each derived
+        // name once. A suffix past a missing number could only be source data.
+        (2..=headers.len())
+            .map(|suffix| counts.get(format!("{canonical}_{suffix}").as_str()))
+            .take_while(Option::is_some)
+            .flatten()
+            .any(|&count| count == 1)
+    })
+}
+
 impl FlagColumns {
     fn find(headers: &[&str], name: &str) -> Result<Option<usize>, String> {
         let mut matches = headers
@@ -121,24 +145,9 @@ impl FlagColumns {
                 });
             }
         }
-        // A reordered export can retain a complete set of annotation names
-        // while the original data has a competing name for one of them.
-        let candidates = ANNOTATION_COLUMNS.map(|canonical| {
-            let mut matches = headers
-                .iter()
-                .filter(|header| matches_header(header, canonical));
-            matches
-                .next()
-                .map(|first| matches.any(|other| other != first))
-        });
-        if let Some(index) = candidates
-            .iter()
-            .position(|candidate| *candidate == Some(true))
-            .filter(|_| candidates.iter().all(Option::is_some))
-        {
+        if let Some(canonical) = reordered_export_collision(&headers) {
             return Err(format!(
-                "Cannot restore annotations: multiple possible {:?} columns outside a leading Trivium annotation block. Keep the export's annotation columns at the front or import without restoring annotations.",
-                ANNOTATION_COLUMNS[index],
+                "Cannot restore annotations: multiple possible {canonical:?} columns outside a leading Trivium annotation block. Keep the export's annotation columns at the front or import without restoring annotations."
             ));
         }
         Ok(Self {

@@ -198,12 +198,15 @@ def _narrow_note(web, project_id: str) -> dict:
                 wait_for(lambda: web.script("""
                   const handle=document.activeElement,view=document.querySelector('.virtual-viewport');
                   const v=view.getBoundingClientRect(),r=handle.getBoundingClientRect();
+                  const note=document.querySelector('.note-heading').getBoundingClientRect();
                   const fixed=[...document.querySelectorAll('.data-header>.sticky:not([data-column-id])')]
                     .reduce((width,e)=>width+e.getBoundingClientRect().width,0);
                   const topmost=handle.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));
-                  return {name:handle.getAttribute('aria-label'),visible:r.left>=v.left+fixed-1&&r.right<=v.left+view.clientWidth+1&&topmost,
+                  return {name:handle.getAttribute('aria-label'),attached:Math.abs(r.right-note.right)<=1,
+                    visible:r.left>=v.left+fixed-1&&r.right<=v.left+view.clientWidth+1&&topmost,
                     offsets:[view,document.querySelector('.table-header-scroll'),document.querySelector('.table-horizontal-scroll')].map(e=>e.scrollLeft)};
-                """), lambda item: item["name"] == "Resize column Note" and item["visible"] and len(set(item["offsets"])) == 1,
+                """), lambda item: item["name"] == "Resize column Note" and item["attached"] and item["visible"]
+                    and len(set(item["offsets"])) == 1,
                     "Tab reveals the unpinned Note resize handle and keeps the table aligned")
             measurements[width] = measurement
     finally:

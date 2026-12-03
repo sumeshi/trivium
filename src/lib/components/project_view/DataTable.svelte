@@ -888,7 +888,7 @@
             class:frozenDataEdge={frozenLayout.offsets.size === 0}>
             <span class="note-label">Note</span>
             <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
-              tabIndex={0} on:focus={focusNoteResize} on:resize={(event) => dispatch('noteWidth', event.detail)}
+              tabIndex={0} on:focusin={focusNoteResize} on:resize={(event) => dispatch('noteWidth', event.detail)}
               on:fit={() => fitColumn(null)}
               on:keydown={(event) => { if (isTabKey(event) && !event.shiftKey) columnTab(event, -1); }} />
           </div>

@@ -132,7 +132,7 @@ export function groupPathConditions(
       // them before the exact nanosecond comparisons; null also stays excluded.
       children.push(condition("regex", "\\S"), condition("ge", node.range.start), condition("lt", node.range.end));
     } else if (isMissingGroup(node)) {
-      // Regex sees null as empty, whereas exact equality distinguishes them.
+      // Keep the portable missing-cell pair used by saved group rules.
       children.push(condition("ne", ""), condition("regex", "\\A\\z"));
     } else {
       // The original text is exact even for integers beyond JS Number precision.

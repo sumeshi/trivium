@@ -84,7 +84,7 @@
   aria-valuetext={`${Math.round(width)} pixels`}
   title={`Resize ${label} (drag or arrow keys); double-click or Enter to fit visible rows`} aria-keyshortcuts="Enter"
   draggable="false" tabindex={tabIndex}
-  on:mousedown={begin} on:dblclick={fit} on:keydown={keydown} on:keydown on:focus on:click|stopPropagation></div>
+  on:mousedown={begin} on:dblclick={fit} on:keydown={keydown} on:keydown on:focusin on:click|stopPropagation></div>
 
 <style>
   .column-resize-handle {

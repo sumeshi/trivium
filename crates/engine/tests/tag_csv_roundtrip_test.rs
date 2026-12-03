@@ -410,4 +410,32 @@ fn partial_annotation_blocks_do_not_guess_suffixed_source_columns() {
         assert_eq!(entries[&0].tags, ["canonical tag"], "{malformed}");
         assert!(!entries[&0].bookmarked, "{malformed}");
     }
+
+    let path = fixture.0.join("unused-suffix.csv");
+    write_csv(
+        &path,
+        &[
+            "id",
+            "trivium-safe",
+            "trivium-suspicious",
+            "trivium-critical",
+            "trivium-memo",
+            "trivium-tags-json",
+            "trivium-bookmarked",
+            "trivium-memo_3",
+        ],
+        &[vec![
+            "0",
+            "0",
+            "0",
+            "0",
+            "canonical note",
+            "[]",
+            "0",
+            "source data",
+        ]],
+    );
+    let id = import(&store, &path, true).unwrap();
+    let entries = load_flags(&store.database_path(&id)).unwrap();
+    assert_eq!(entries[&0].memo.as_deref(), Some("canonical note"));
 }

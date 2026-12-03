@@ -17,7 +17,7 @@ pub(crate) const ANNOTATION_COLUMNS: [&str; 6] = [
 /// Each annotated re-export can prepend one more complete block.
 pub(crate) const MAX_LEADING_ANNOTATION_COLUMNS: usize = 16 * ANNOTATION_COLUMNS.len();
 
-pub(crate) fn matches_header(actual: &str, canonical: &str) -> bool {
+fn matches_header(actual: &str, canonical: &str) -> bool {
     actual == canonical
         || actual
             .strip_prefix(canonical)

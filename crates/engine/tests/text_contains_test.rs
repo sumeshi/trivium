@@ -10,12 +10,16 @@ fn prepared(values: &[&str], negated: bool) -> PreparedNode {
     .unwrap()
 }
 
-fn check(hay: Option<&str>, values: &[&str]) {
+fn check_ascii(hay: Option<&str>, values: &[&str]) {
     let lower = hay.unwrap_or_default().to_lowercase();
     let matched = values
         .iter()
         .filter(|value| !value.is_empty())
         .any(|value| lower.contains(&value.to_lowercase()));
+    check(hay, values, matched);
+}
+
+fn check(hay: Option<&str>, values: &[&str], matched: bool) {
     for negated in [false, true] {
         let predicate = prepared(values, negated);
         let bound = predicate.bind_columns(&|_| 0);
@@ -53,13 +57,13 @@ fn contains_keeps_literal_case_insensitive_and_null_semantics() {
             vec!["missing", "POWERSHELL"],
             vec!["", "missing", "a+b"],
         ] {
-            check(hay, &values);
+            check_ascii(hay, &values);
         }
     }
 }
 
 #[test]
-fn contains_preserves_contextual_unicode_lowercase() {
+fn contains_matches_case_insensitive_regex_unicode_folding() {
     for hay in [
         "ΟΣ",
         "ΟΣ Σ",
@@ -84,8 +88,13 @@ fn contains_preserves_contextual_unicode_lowercase() {
             "powershell",
             "調査",
         ] {
-            check(Some(hay), &[value]);
-            check(Some(hay), &["missing", value]);
+            let matched = regex::RegexBuilder::new(&regex::escape(value))
+                .case_insensitive(true)
+                .build()
+                .unwrap()
+                .is_match(hay);
+            check(Some(hay), &[value], matched);
+            check(Some(hay), &["missing", value], matched);
         }
     }
 }
@@ -110,13 +119,13 @@ fn contains_matches_reference_across_offsets_and_repeated_prefixes() {
         }
         let hay = String::from_utf8(hay).unwrap();
         let needle = String::from_utf8(needle).unwrap();
-        check(Some(&hay), &[&needle]);
+        check_ascii(Some(&hay), &[&needle]);
     }
     for prefix in [1, 2, 8, 128, 4096] {
         let hay = format!("{}B", "a".repeat(8192));
         let needle = format!("{}b", "a".repeat(prefix));
-        check(Some(&hay), &[&needle]);
-        check(Some(&"a".repeat(8192)), &[&needle]);
+        check_ascii(Some(&hay), &[&needle]);
+        check_ascii(Some(&"a".repeat(8192)), &[&needle]);
     }
 }
 
