@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store';
+import { caseInsensitivePickerExtensions } from './pickerExtensions.ts';
 
 export type FileDropEvent =
   | { type: 'enter' | 'drop'; paths: readonly string[] }
@@ -8,14 +9,7 @@ export type FileDropState = { supported: number; ignored: number; blocked: strin
 const dataExtensions = ['csv', 'json', 'jsonl', 'ndjson'];
 const dataFilePattern = new RegExp(`\\.(${dataExtensions.join('|')})$`, 'i');
 export const DATA_FILE_TYPES = dataExtensions.map(extension => extension.toUpperCase()).join(' / ');
-// GTK matches each picker extension case-sensitively.
-export const DATA_PICKER_EXTENSIONS = dataExtensions.flatMap(extension => {
-  let variants = [''];
-  for (const letter of extension) {
-    variants = variants.flatMap(prefix => [prefix + letter, prefix + letter.toUpperCase()]);
-  }
-  return variants;
-});
+export const DATA_PICKER_EXTENSIONS = caseInsensitivePickerExtensions(dataExtensions);
 export const UNSUPPORTED_DROP = `Only ${DATA_FILE_TYPES} files are supported.`;
 
 /** Native file paths stay on disk. Dropping only stages the import form. */

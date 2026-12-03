@@ -126,8 +126,8 @@
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
   }
-  export function blocksPresetNavigation(): boolean {
-    return presetControls?.blocksProjectNavigation() === true;
+  export function blocksToolNavigation(): boolean {
+    return presetControls?.blocksProjectNavigation() === true || iocPanel?.blocksProjectNavigation() === true;
   }
   export function snapshotGrouping(): GroupPanelState {
     return { open: activeTool === 'groups', columns: [...groupColumns], granularities: { ...groupGranularities },
@@ -202,7 +202,7 @@
     await tick();
     drawerEl?.querySelector<HTMLTextAreaElement>(`[data-condition-id="${ruleId}"]`)?.focus();
   }
-  export async function openGroupingForColumn(columnId: string): Promise<void> {
+  export async function openGroupingForColumn(columnId: string, keyboard = false): Promise<void> {
     if (!$projectDetail?.columns.includes(columnId)) return;
     // Set the requested levels before mounting, so reopening the panel does
     // not start an aggregation for its old levels followed by a second one.
@@ -212,7 +212,11 @@
     drawerTrigger = document.getElementById('tool-group-analysis') as HTMLButtonElement | null;
     await selectTool('groups');
     await tick();
-    groupingPanel?.groupByColumn(columnId);
+    await groupingPanel?.groupByColumn(columnId);
+    if (keyboard && activeTool === 'groups') {
+      const index = Math.max(0, groupColumns.indexOf(columnId));
+      drawerEl?.querySelector<HTMLSelectElement>(`#group-level-${index}`)?.focus();
+    }
   }
   const openRelatedTool = async (tool: 'conditions' | 'groups') => {
     const category = tool === 'groups' ? 'analysis' : 'filters';
@@ -250,6 +254,11 @@
   const closeBookmarks = (restoreFocus = true) => {
     bookmarkMenuOpen = false;
     if (restoreFocus) bookmarkPickerEl?.querySelector('button')?.focus({ preventScroll: true });
+  };
+
+  const handleBookmarkFocusout = (event: FocusEvent) => {
+    const next = event.relatedTarget;
+    if (bookmarkMenuOpen && next instanceof Node && !bookmarkPickerEl?.contains(next)) closeBookmarks(false);
   };
 
   const toggleBookmarks = async () => {
@@ -387,7 +396,7 @@
   <div class="filter-row">
     <div class="filter-primary">
       <slot name="history" />
-    <div class="bookmark-picker" bind:this={bookmarkPickerEl}>
+    <div class="bookmark-picker" bind:this={bookmarkPickerEl} on:focusout={handleBookmarkFocusout}>
       <button type="button" class="tool-button bookmark-toggle" class:active={$bookmarkedOnly || bookmarkMenuOpen}
         aria-label="Bookmarks" title="Bookmarks" aria-expanded={bookmarkMenuOpen} aria-controls="bookmark-menu"
         on:click={toggleBookmarks}>

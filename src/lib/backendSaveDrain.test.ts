@@ -80,6 +80,40 @@ test("a caught direct storage failure still prevents a normal close", async () =
   });
 });
 
+test("IOC import validation leaves close available but an actual write failure blocks it", async () => {
+  const projectId = "ioc-import-close-case";
+  const existing: IocEntry = { flag: "safe", tag: "existing", query: "original rule" };
+  const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
+  for (const rejection of [{ sourceError: "IOC CSV line 3: invalid flag" }, "Database write failed."]) {
+    const gate = deferred();
+    let closeSettled = false;
+    await withBackend(async (command, args) => {
+      assert.equal(command, "import_iocs");
+      assert.deepEqual(args, { payload: { projectId, path: "/approved/rules.csv" } });
+      await gate.promise;
+      throw rejection;
+    }, async backend => {
+      const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {
+        assert.fail("A rejected import must not replace the saved rule set.");
+      } });
+      editor.initialize(projectId, [existing]);
+      const importing = editor.importFile("/approved/rules.csv");
+      const closing = flushAllSaves().then(() => null, error => error).finally(() => { closeSettled = true; });
+      await turn();
+      assert.equal(closeSettled, false, "closing waits for the accepted import to resolve");
+      gate.resolve();
+      assert.equal(await importing, false);
+      assert.equal(get(editor.state).entries[0].tag, "existing");
+      assert.equal(editor.hasUnsavedChanges(), false);
+      const failure = await closing;
+      assert.equal(get(editor.state).error, typeof rejection === "string" ? rejection : rejection.sourceError);
+      if (typeof rejection === "string") assert.match(failure?.message ?? "", /A save or export failed/);
+      else assert.equal(failure, null);
+      editor.dispose();
+    });
+  }
+});
+
 test("Save & apply reserves the case before the first IOC write and drains before later annotations or exports", async () => {
   const firstSave = deferred(), statusSave = deferred();
   const order: string[] = [];

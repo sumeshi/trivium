@@ -25,6 +25,12 @@ export function timelineTagCounts(breakdown: HistogramTagBreakdown, low: number,
   ];
 }
 
+/** A constant range has one inclusive interval, followed by empty intervals at the same instant. */
+export function timelinePlotBuckets(buckets: readonly HistogramBucket[]): readonly HistogramBucket[] {
+  const first = buckets[0];
+  return first?.start && first.start === buckets.at(-1)?.end ? buckets.slice(0, 1) : buckets;
+}
+
 /** Start with an annotated bucket when possible, otherwise the busiest bucket. */
 export function initialTimelineBucket(buckets: readonly HistogramBucket[]): number | null {
   const flagged = buckets.findIndex((bucket) => TIMELINE_MARKER_FLAGS.some((flag) => bucket.flags[flag] > 0));

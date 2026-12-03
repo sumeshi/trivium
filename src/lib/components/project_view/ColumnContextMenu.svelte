@@ -16,7 +16,7 @@
     close: { restoreFocus: boolean };
     search: { columnId: string };
     rule: { columnId: string };
-    group: { columnId: string };
+    group: { columnId: string; keyboard: boolean };
     hide: { columnId: string };
     freeze: { columnId: string };
     unfreeze: void;
@@ -111,7 +111,7 @@
     <button type="button" role="menuitem" on:click={() => dispatch('rule', { columnId })}>
       Add rule for this column…
     </button>
-    <button type="button" role="menuitem" on:click={() => dispatch('group', { columnId })}>
+    <button type="button" role="menuitem" on:click={(event) => dispatch('group', { columnId, keyboard: event.detail === 0 })}>
       Group by this column
     </button>
     <div class="context-menu-separator" role="separator"></div>

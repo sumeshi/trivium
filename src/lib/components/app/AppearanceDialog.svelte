@@ -10,6 +10,7 @@
   import { wallpaper, wallpaperWarning, importWallpaper, clearWallpaper, setWallpaperSettings } from '../../appearance';
   import { acceptSavePreparation } from '../../saveDrain';
   import { errorMessage } from '../../errors';
+  import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
   import type { WallpaperSettings } from '../../appearanceModel';
   import { createCompositionGuard } from '../../keyboard';
 
@@ -88,7 +89,7 @@
     if (next) void run(() => setTheme(next));
   };
   const importTheme = () => run(() => acceptSavePreparation(async () => {
-    const selected = await open({ multiple: false, filters: [{ name: 'Trivium theme JSON', extensions: ['json', 'JSON'] }] });
+    const selected = await open({ multiple: false, filters: [{ name: 'Trivium theme JSON', extensions: caseInsensitivePickerExtensions(['json']) }] });
     if (typeof selected !== 'string') return;
     const imported = await importThemeFile(selected, name => confirm(`Replace the existing theme “${name}”?`));
     if (imported) message = 'Theme imported.';
@@ -101,7 +102,7 @@
     message = 'Theme JSON exported.';
   }));
   const chooseWallpaper = () => run(() => acceptSavePreparation(async () => {
-    const selected = await open({ multiple: false, filters: [{ name: 'Background image', extensions: ['png', 'PNG', 'jpg', 'JPG', 'jpeg', 'JPEG', 'webp', 'WEBP'] }] });
+    const selected = await open({ multiple: false, filters: [{ name: 'Background image', extensions: caseInsensitivePickerExtensions(['png', 'jpg', 'jpeg', 'webp']) }] });
     if (typeof selected === 'string') await importWallpaper(selected);
   }));
   const changeWallpaper = (patch: Partial<WallpaperSettings>) => {

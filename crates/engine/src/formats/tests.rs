@@ -129,6 +129,109 @@ fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes
 }
 
 #[test]
+fn builtin_paths_preserve_whitespace_inside_matching_quotes() {
+    let cases = [
+        (
+            include_str!("../../../../definitions/formats/windows-path.json"),
+            r#"Opened "C:\Program Files\Vendor\Logs" and 'D:\Case Files\archive' and C:\Temp\logs."#,
+            [
+                r"C:\Program Files\Vendor\Logs",
+                r"D:\Case Files\archive",
+                r"C:\Temp\logs.",
+            ],
+            r"C:\Program",
+        ),
+        (
+            include_str!("../../../../definitions/formats/unc-path.json"),
+            r#"Copied "\\fileserver\shared reports\archive" and '\\other\share\case notes' and \\host\share\report.txt"#,
+            [
+                r"\\fileserver\shared reports\archive",
+                r"\\other\share\case notes",
+                r"\\host\share\report.txt",
+            ],
+            r"\\fileserver\shared",
+        ),
+        (
+            include_str!("../../../../definitions/formats/posix-path.json"),
+            r#"Wrote "/home/alice/case notes/report.txt" and '/var/log/調査 notes' and /tmp/log"#,
+            [
+                "/home/alice/case notes/report.txt",
+                "/var/log/調査 notes",
+                "/tmp/log",
+            ],
+            "/home/alice/case",
+        ),
+    ];
+    for (source, text, expected, truncated) in cases {
+        let definition = serde_json::from_str(source).unwrap();
+        let matcher = CompiledFormat::new(&definition).unwrap();
+        let found = matcher.occurrences(text).collect::<Vec<_>>();
+        assert_eq!(
+            found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+            expected,
+        );
+        for hit in found {
+            assert_eq!(&text[hit.start..hit.end], hit.value);
+            assert!(matcher
+                .has_match_with_check(text, Some(hit.value), &mut || Ok(()))
+                .unwrap());
+        }
+        assert!(!matcher.has_match(text, Some(truncated)));
+    }
+}
+
+#[test]
+fn builtin_path_quotes_do_not_join_unterminated_or_non_path_values() {
+    let definition = serde_json::from_str(include_str!(
+        "../../../../definitions/formats/posix-path.json"
+    ))
+    .unwrap();
+    let matcher = CompiledFormat::new(&definition).unwrap();
+    let text = "\"/tmp/first partial'\nsecond text\"";
+    assert!(!matcher.has_match(text, Some("/tmp/first partial")));
+    assert!(!matcher.has_match(text, Some("/tmp/first partial'\nsecond text")));
+    for invalid in [
+        r#""https://example.org/a b""#,
+        r#""relative/a b""#,
+        r#""/""#,
+    ] {
+        assert!(!matcher.has_match(invalid, None), "{invalid}");
+    }
+}
+
+#[test]
+fn builtin_mac_matches_colon_delimited_labels_without_salvaging_long_addresses() {
+    let current: FormatDefinition =
+        serde_json::from_str(include_str!("../../../../definitions/formats/mac.json")).unwrap();
+    let mut previous = current.clone();
+    previous.pattern = previous
+        .pattern
+        .replacen(r"[^\p{L}\p{N}_.\-]", r"[^\p{L}\p{N}_.:\-]", 1);
+    previous.examples = None;
+    for definition in [current, previous] {
+        let matcher = CompiledFormat::new(&definition).unwrap();
+        let text = "srcmac:00:1A:2b:3C:4d:5E,dst=AA-BB-CC-DD-EE-FF 抽出:001a.2b3c.4d5e";
+        assert_eq!(
+            matcher
+                .occurrences(text)
+                .map(|hit| hit.value)
+                .collect::<Vec<_>>(),
+            ["00:1A:2b:3C:4d:5E", "AA-BB-CC-DD-EE-FF", "001a.2b3c.4d5e"],
+        );
+        for invalid in [
+            "00:11:22:33:44:55:66",
+            "srcmac:00:11:22:33:44:55:66",
+            "srcmac:00:11-22:33:44:55",
+            "12345:00:11:22:33:44:55",
+            "00-11-22-33-44-55:AA:BB:CC:DD:EE:FF",
+            "srcmac::00:11:22:33:44:55",
+        ] {
+            assert!(!matcher.has_match(invalid, None), "{invalid}");
+        }
+    }
+}
+
+#[test]
 fn absent_and_zero_length_captures_do_not_count_or_skip_the_next_value() {
     let optional = CompiledFormat::new(&definition(r"a|(?P<value>b)", Some("value"))).unwrap();
     assert_eq!(

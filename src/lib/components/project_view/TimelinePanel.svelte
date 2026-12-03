@@ -10,7 +10,7 @@
   } from "../../timelineRange";
   import type { TimelineRange } from "../../timelineRange";
   import { requestTimelineHistogram } from "../../timelineRequests";
-  import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "../../timelinePresentation";
+  import { initialTimelineBucket, timelineAxisTicks, timelineBucketSelection, timelineFlagMarkers, timelinePlotBuckets, timelineTagCounts, timelineTagLabel } from "../../timelinePresentation";
 
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import { shouldRequestPanel } from "../../panelRequest";
@@ -97,7 +97,7 @@
   };
 
   const selectBuckets = (low: number, high: number) => {
-    const selected = histogram ? timelineBucketSelection(histogram.buckets, low, high) : null;
+    const selected = timelineBucketSelection(buckets, low, high);
     if (!selected?.start || !selected.end || !column) return;
     const min = parseTimelineNanos(selected.start), rawEnd = parseTimelineNanos(selected.end);
     if (min === null || rawEnd === null) return;
@@ -242,12 +242,13 @@
       if (!next || !requests.isCurrent(ticket)) {
         return;
       }
-      const inspected = inspectedIndex === null ? null : histogram?.buckets[inspectedIndex];
-      const replacement = inspectedIndex === null ? null : next.buckets[inspectedIndex];
+      const nextBuckets = timelinePlotBuckets(next.buckets);
+      const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
+      const replacement = inspectedIndex === null ? null : nextBuckets[inspectedIndex];
       histogram = next;
       if (!inspected || !replacement || inspected.start !== replacement.start || inspected.end !== replacement.end) {
         const taggedIndex = next.tags?.series[0]?.counts.findIndex(count => count > 0) ?? -1;
-        inspectedIndex = taggedIndex >= 0 ? taggedIndex : initialTimelineBucket(next.buckets);
+        inspectedIndex = taggedIndex >= 0 && taggedIndex < nextBuckets.length ? taggedIndex : initialTimelineBucket(nextBuckets);
       }
     } catch (err) {
       if (!requests.isCurrent(ticket)) {
@@ -334,7 +335,7 @@
     scheduleHistogram($backend, projectId, column, zoomRange, $appliedFilters, autoFocus, view);
   }
 
-  $: buckets = histogram?.buckets ?? [];
+  $: buckets = timelinePlotBuckets(histogram?.buckets ?? []);
   $: maxCount = buckets.reduce((max, bucket) => Math.max(max, bucket.count), 0);
   $: bucketTotal = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
   $: currentRange = zoomRange ?? visibleRange(histogram);
@@ -346,7 +347,12 @@
   $: canZoom = fullMin !== null && fullMax !== null && fullMax > fullMin;
   $: canPanLeft = currentMin !== null && fullMin !== null && currentMin > fullMin;
   $: canPanRight = currentMax !== null && fullMax !== null && currentMax < fullMax;
-  $: slotWidth = viewWidth / Math.max(buckets.length, 1);
+  $: intervalCount = histogram?.buckets.length ?? 0;
+  $: slotWidth = viewWidth / Math.max(intervalCount, 1);
+  $: barWidth = Math.max(1, slotWidth - 1);
+  $: singleInstant = buckets.length === 1 && buckets[0].start === buckets[0].end;
+  $: plotLeft = singleInstant ? (viewWidth - slotWidth) / 2 : 0;
+  $: barInset = singleInstant ? (slotWidth - barWidth) / 2 : 0;
   $: selection =
     dragStart !== null && dragEnd !== null
       ? {
@@ -414,39 +420,42 @@
           <line class="axis" x1="0" y1={PLOT_BOTTOM} x2={viewWidth} y2={PLOT_BOTTOM} />
           {#each buckets as bucket, index (`${index}:${bucket.start}`)}
             {@const tags = tagBreakdown ? timelineTagCounts(tagBreakdown, index) : null}
+            {@const left = plotLeft + index * slotWidth}
+            {@const center = left + slotWidth / 2}
+            {@const barLeft = left + barInset}
             <g class="timeline-bucket" class:inspected={inspectedIndex === index} data-bucket-index={index} data-count={bucket.count} data-safe={bucket.flags.safe}
               data-suspicious={bucket.flags.suspicious} data-critical={bucket.flags.critical} data-unflagged={bucket.flags.unflagged}>
               <title>{bucketTitle(bucket, view, tags)}</title>
-              <rect aria-hidden="true" fill="transparent" pointer-events="all" x={index * slotWidth} y={PLOT_TOP}
+              <rect aria-hidden="true" fill="transparent" pointer-events="all" x={left} y={PLOT_TOP}
                 width={slotWidth} height={PLOT_BOTTOM - PLOT_TOP} />
               {#if view === 'flags'}
                 {#each FLAG_STACK as flag, flagIndex}
                   {@const count = bucket.flags[flag]}
                   {@const lower = FLAG_STACK.slice(0, flagIndex).reduce((sum, key) => sum + bucket.flags[key], 0)}
-                  <rect class={`bar flag-${flag}`} x={index * slotWidth} width={Math.max(1, slotWidth - 1)}
+                  <rect class={`bar flag-${flag}`} x={barLeft} width={barWidth}
                     y={PLOT_BOTTOM - barHeight(lower + count, maxCount)} height={barHeight(count, maxCount)} />
                 {/each}
                 {#each timelineFlagMarkers(bucket) as marker (marker.flag)}
                   <circle class={`timeline-flag-marker flag-${marker.flag}`} data-flag={marker.flag}
-                    data-bucket-index={index} data-count={marker.count} cx={(index + .5) * slotWidth}
+                    data-bucket-index={index} data-count={marker.count} cx={center}
                     cy={PLOT_BOTTOM + 10 + marker.row * 7} r="2.6">
                     <title>{marker.flag}: {marker.count.toLocaleString()} in this bucket (presence marker)</title>
                   </circle>
                 {/each}
               {:else}
-                <rect class="timeline-total-bar" x={index * slotWidth} width={Math.max(1, slotWidth - 1)}
+                <rect class="timeline-total-bar" x={barLeft} width={barWidth}
                   y={PLOT_BOTTOM - barHeight(bucket.count, maxCount)} height={barHeight(bucket.count, maxCount)} />
                 {#if tags}
-                  {@const tagSlot = Math.max(1, slotWidth - 1) / tags.length}
+                  {@const tagSlot = barWidth / tags.length}
                   {#each tags as {tag, count}, tagIndex (tag)}
                     {@const color = tagColor(tag, tagIndex)}
                     {#if count > 0}
                       <rect class="timeline-tag-bar" data-tag={tag ?? undefined} data-count={count}
                         data-untagged={tag === null ? 'true' : undefined} fill={color}
-                        x={index * slotWidth + tagIndex * tagSlot} width={tagSlot - Math.min(0.4, tagSlot * .18)}
+                        x={barLeft + tagIndex * tagSlot} width={tagSlot - Math.min(0.4, tagSlot * .18)}
                         y={PLOT_BOTTOM - barHeight(count, maxCount)} height={barHeight(count, maxCount)} />
                       {#if tag !== null}
-                        <circle class="timeline-tag-marker" fill={color} cx={(index + .5) * slotWidth}
+                        <circle class="timeline-tag-marker" fill={color} cx={center}
                           cy={PLOT_BOTTOM + 8 + tagIndex * 5.6} r="2.2" />
                       {/if}
                     {/if}
@@ -456,11 +465,12 @@
             </g>
           {/each}
           {#if inspectedIndex !== null}
-            <line class="inspection-cursor" x1={(inspectedIndex + .5) * slotWidth} x2={(inspectedIndex + .5) * slotWidth}
+            {@const x = plotLeft + (inspectedIndex + .5) * slotWidth}
+            <line class="inspection-cursor" x1={x} x2={x}
               y1={PLOT_TOP} y2={PLOT_BOTTOM} />
           {/if}
           {#if selection}
-            <rect class="selection" x={selection.start * slotWidth} y={PLOT_TOP}
+            <rect class="selection" x={plotLeft + selection.start * slotWidth} y={PLOT_TOP}
               width={(selection.end - selection.start + 1) * slotWidth} height={PLOT_BOTTOM - PLOT_TOP} />
           {/if}
           {#each axisTicks as tick (tick.value)}

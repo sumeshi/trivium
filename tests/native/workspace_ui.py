@@ -228,7 +228,7 @@ class WorkspaceView(WebView):
             message:String(e.reason),name:e.reason?.name,rejection:true}));
           const original=window.fetch;
           const failed=(entry,error)=>{
-            entry.error=String(error);
+            entry.error=typeof error?.sourceError==='string'?error.sourceError:String(error);
             const errors=window.__workspaceIpcErrors;
             if(errors.has(entry.sequence)||errors.size<2000)errors.set(entry.sequence,entry);
             else window.__workspaceIpcLostErrors++;

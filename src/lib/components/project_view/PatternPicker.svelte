@@ -10,6 +10,7 @@
   import { acceptSavePreparation } from '../../saveDrain';
   import { errorMessage } from '../../errors';
   import { readImportText } from '../../boundedText';
+  import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
   import PatternLabel from './PatternLabel.svelte';
 
   const { backend } = useWorkspace();
@@ -72,7 +73,7 @@
     busy = true; error = '';
     try {
       await acceptSavePreparation(async () => {
-        const source = await open({ multiple: false, filters: [{ name: 'Trivium pattern', extensions: ['json'] }] });
+        const source = await open({ multiple: false, filters: [{ name: 'Trivium pattern', extensions: caseInsensitivePickerExtensions(['json']) }] });
         if (!source || destroyed) return;
         const path = Array.isArray(source) ? source[0] : source;
         const text = await readImportText(path, 'pattern');

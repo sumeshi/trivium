@@ -5,6 +5,7 @@ use std::{fs, io::Write};
 
 use uuid::Uuid;
 
+use trivium_engine::import::csv::MAX_CSV_COLUMNS;
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
@@ -58,6 +59,101 @@ fn run_export(store: &ProjectsStore, root: &Path, payload: ExportProjectPayload)
     )
     .expect("export failed");
     fs::read_to_string(&destination).expect("failed to read export")
+}
+
+#[test]
+fn export_applies_the_import_width_to_the_final_annotation_prefix() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("wide.csv");
+    let destination = root.path().join("export.csv");
+    let annotations = [
+        "trivium-safe",
+        "trivium-suspicious",
+        "trivium-critical",
+        "trivium-memo",
+        "trivium-tags-json",
+        "trivium-bookmarked",
+    ];
+    let mut csv = csv::Writer::from_path(&source).unwrap();
+    csv.write_record(
+        annotations
+            .map(str::to_owned)
+            .into_iter()
+            .chain((0..MAX_CSV_COLUMNS).map(|index| format!("field {index}"))),
+    )
+    .unwrap();
+    csv.write_record(
+        ["0", "0", "0", "", "[]", "0"]
+            .into_iter()
+            .chain(std::iter::repeat_n("evidence", MAX_CSV_COLUMNS)),
+    )
+    .unwrap();
+    csv.flush().unwrap();
+    drop(csv);
+
+    let import = |path: &Path| {
+        projects::create_project(
+            &store,
+            CreateProjectPayload {
+                path: path.to_string_lossy().into(),
+                description: None,
+                delimiter: None,
+                restore_annotations: Some(true),
+                import_options: None,
+            },
+        )
+        .unwrap()
+        .meta
+    };
+    let project = import(&source);
+    assert_eq!(project.columns.len(), MAX_CSV_COLUMNS + annotations.len());
+    let export = |columns, include_annotations| {
+        export_project(
+            &store,
+            ExportProjectPayload {
+                project_id: project.id,
+                destination: destination.to_string_lossy().into(),
+                allow_overwrite: true,
+                scope: Some("all".into()),
+                spec: QuerySpec::default(),
+                columns,
+                row_indices: None,
+                include_annotations: Some(include_annotations),
+            },
+        )
+    };
+    for include_annotations in [false, true] {
+        export(None, include_annotations).unwrap();
+        let roundtrip_source = root
+            .path()
+            .join(format!("roundtrip-{include_annotations}.csv"));
+        fs::copy(&destination, &roundtrip_source).unwrap();
+        let roundtrip = import(&roundtrip_source);
+        assert_eq!(roundtrip.total_records, 1);
+        assert_eq!(
+            roundtrip.columns.len(),
+            MAX_CSV_COLUMNS + annotations.len() * (1 + usize::from(include_annotations))
+        );
+        let published = fs::read(&destination).unwrap();
+
+        let columns = project.columns[1..]
+            .iter()
+            .map(|column| column.id.clone())
+            .collect();
+        let error = export(Some(columns), include_annotations)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!(
+                "Exported CSV header has {} data columns; the limit is {MAX_CSV_COLUMNS}",
+                MAX_CSV_COLUMNS + annotations.len() - 1
+            )),
+            "{error}"
+        );
+        assert!(error.contains("Select fewer columns"), "{error}");
+        assert_eq!(fs::read(&destination).unwrap(), published);
+    }
 }
 
 #[test]

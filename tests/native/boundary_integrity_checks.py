@@ -25,7 +25,8 @@ def _rejected(web, name: str, payload: dict, expected_errors: list[dict]) -> Non
     response = web.async_script("""
       const done=arguments[arguments.length-1];
       window.__TAURI_INTERNALS__.invoke(arguments[0],{payload:arguments[1]})
-        .then(()=>done({ok:true}),error=>done({ok:false,reason:String(error)}));
+        .then(()=>done({ok:true}),error=>done({ok:false,
+          reason:typeof error?.sourceError==='string'?error.sourceError:String(error)}));
     """, name, payload)
     assert response["ok"] is False and response["reason"], (name, response)
     entries = [entry for entry in web.trace(after=start) if entry["name"] == name and entry.get("error") == response["reason"]]

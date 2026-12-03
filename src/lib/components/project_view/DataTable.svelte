@@ -56,7 +56,7 @@
   const dispatch = createEventDispatcher<{
     notify: { message: string; tone: 'success' | 'error' };
     columnRule: { columnId: string };
-    columnGroup: { columnId: string };
+    columnGroup: { columnId: string; keyboard: boolean };
     columnWidth: { columnId: string; width: number };
     noteWidth: { width: number };
     columnFormat: { columnId: string; format: 'original' | ColumnDisplayFormat };

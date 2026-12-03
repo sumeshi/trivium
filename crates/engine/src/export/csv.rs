@@ -7,7 +7,9 @@ use super::{
     sorted_runs::ExternalSorter,
 };
 use crate::{
+    annotation_columns::leading_annotation_width,
     error::AppError,
+    import::csv::{validate_width, MAX_CSV_COLUMNS},
     jobs::JobContext,
     ops::{analysis_data::AnalysisSource, query::QuerySpec},
     project_io::{ProjectColumns, INTERNAL_ROW_ID},
@@ -167,6 +169,17 @@ pub fn export_project_with_job(
         .map(|column| column.header.clone())
         .chain(data_headers)
         .collect::<Vec<_>>();
+    validate_width(
+        headers.len(),
+        leading_annotation_width(headers.iter().map(String::as_str)),
+        MAX_CSV_COLUMNS,
+        format_args!("Exported CSV header"),
+    )
+    .map_err(|error| {
+        AppError::Message(format!(
+            "{error} Select fewer columns or keep existing leading Trivium annotation blocks intact."
+        ))
+    })?;
     let projection = if columns.is_empty() {
         vec![source
             .target

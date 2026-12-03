@@ -278,7 +278,7 @@
   export function canAutoNavigate(): boolean {
     return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
-      && !filterControls?.blocksPresetNavigation()
+      && !filterControls?.blocksToolNavigation()
       && !exportSnapshot && exportStage !== 'destination';
   }
 
@@ -967,6 +967,6 @@
     on:cancelSearch={queries.cancelResult}
     on:columnWidth={changeColumnWidth} on:columnFormat={changeColumnFormat}
     on:columnRule={(event) => void filterControls?.openRuleForColumn(event.detail.columnId)}
-    on:columnGroup={(event) => void filterControls?.openGroupingForColumn(event.detail.columnId)} />
+    on:columnGroup={(event) => void filterControls?.openGroupingForColumn(event.detail.columnId, event.detail.keyboard)} />
   <FilterStatus bind:height={filterStatusHeight} {temporary} on:clear={clearAllFilters} />
 </section>

@@ -7,8 +7,8 @@ use trivium_engine::{
     models::IocEntry,
     ops::{
         iocs::{
-            export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
-            SaveIocsPayload,
+            export_iocs, import_iocs, prepare_ioc_import, save_iocs, ExportIocsPayload,
+            ImportIocsPayload, SaveIocsPayload,
         },
         projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
     },
@@ -147,6 +147,34 @@ fn crlf_csv_preserves_literal_cell_newlines_without_normalizing_source_values() 
     assert_eq!(entries[0].flag, "critical");
     assert_eq!(entries[0].cell.as_ref().unwrap().column, "message");
     assert_eq!(entries[0].cell.as_ref().unwrap().value, literal);
+}
+
+#[test]
+fn preparing_a_valid_import_leaves_saved_rules_unchanged_until_commit() {
+    let (root, store, id) = setup();
+    let project_dir = store.project_dir(&id);
+    save_ioc_entries(&project_dir, &[rule("critical")]).unwrap();
+    let source = root.join("rules.csv");
+    fs::write(
+        &source,
+        "flag,tag,query,column,value\nsafe,imported,notepad,,\n",
+    )
+    .unwrap();
+    let prepared = prepare_ioc_import(
+        &store,
+        ImportIocsPayload {
+            project_id: id,
+            path: source.to_string_lossy().into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(load_ioc_entries(&project_dir).unwrap()[0].flag, "critical");
+    fs::remove_file(source).unwrap();
+    let imported = prepared.save().unwrap();
+    assert_eq!(imported[0].tag, "imported");
+    assert!(imported[0].pending_apply);
+    assert_eq!(load_ioc_entries(&project_dir).unwrap(), imported);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -5,12 +5,34 @@ import json
 from pathlib import Path
 import uuid
 
+from column_pin_checks import _key
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 from feedback_checks import _settle
 
 
 DRAWER_FOOTER = ".analysis-drawer-footer"
+
+
+def _verify_column_group_keyboard(web, column: str) -> None:
+    web.script("""
+      const heading=document.querySelector('.data-header [data-column-id="'+arguments[0]+'"] .column-sort');
+      heading.focus({preventScroll:true});
+    """, column)
+    _settle(web)
+    _key(web, "\ue015")
+    wait_for(lambda: web.script("return !!document.querySelector('.column-context-menu')?.contains(document.activeElement);"),
+        bool, "ArrowDown opens the column menu and focuses its first action")
+    _key(web, "\ue015", 2)
+    assert web.script("return document.activeElement.textContent.trim();") == "Group by this column"
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("""
+      const level=document.querySelector('#group-level-0');
+      return level?.value===arguments[0]&&document.activeElement===level&&!document.querySelector('.column-context-menu');
+    """, column), bool, "keyboard Group by this column focuses the selected grouping level")
+    _key(web, "\ue004")
+    wait_for(lambda: web.script("return document.activeElement.id;"), lambda value: value == "group-calendar-0",
+        "Tab continues to the grouping level's next control")
 
 
 def _check_drawer_footer(web, label: str) -> None:
@@ -180,6 +202,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.named("Group by this column", ".column-context-menu")
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected');"), lambda value: value == "true", "header action opens Analysis Groups")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "first grouping contains every source row")
+        _verify_column_group_keyboard(web, columns["level1"])
         initial = _rows(web)
         actual = {(row["missing"], row["label"]): row["count"] for row in initial}
         assert actual == {(False, "alpha"): 4, (False, "beta"): 2, (True, ""): 2, (False, ""): 1, (False, " "): 1}, actual

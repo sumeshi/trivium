@@ -86,7 +86,13 @@ pub(super) fn preview(
             result.suggested_delimiter = Some(char::from(candidates[0].0).to_string());
         }
     }
-    let (prefix, omitted) = complete_prefix(source, complete, separator);
+    // At real EOF the quote checker can report the malformed record and its
+    // source line. Only discard an unfinished record from a bounded sample.
+    let (prefix, omitted) = if complete {
+        (source, false)
+    } else {
+        complete_prefix(source, false, separator)
+    };
     if omitted {
         result.truncated = true;
         result.warning("An incomplete CSV record at the end of the sample is not shown.");

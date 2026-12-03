@@ -5,8 +5,20 @@ import csv
 from pathlib import Path
 
 from column_pin_checks import _key
+from feedback_checks import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
+
+
+def _verify_bookmarks_tab_exit(web, last_control: str) -> None:
+    web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", last_control)
+    _key(web, "\ue004")
+    wait_for(lambda: web.script("""
+      return document.activeElement===document.querySelector('.flag-trigger')&&!document.querySelector('.bookmark-menu');
+    """), bool, "Tab closes Bookmarks and keeps focus on the Flag filter")
+    _key(web, "\ue00c")
+    _settle(web)
+    assert web.script("return document.activeElement===document.querySelector('.flag-trigger');")
 
 
 def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
@@ -106,6 +118,9 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
         _key(web, "\ue00c")
         wait_for(lambda: closed() and web.script("return document.activeElement?.getAttribute('aria-label')==='Bookmarks';"),
                  bool, "Escape closes bookmarks and restores the star's focus")
+        open_menu()
+        wait_for(entries, bool, "bookmark controls are ready for Tab navigation")
+        _verify_bookmarks_tab_exit(web, '.bookmark-pages button:last-child')
         open_menu()
         web.tap(web.node('input[aria-label="Search rows"]'))
         wait_for(closed, bool, "pointer action outside dismisses bookmarks")

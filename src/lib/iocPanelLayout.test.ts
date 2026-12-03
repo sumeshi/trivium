@@ -1,6 +1,52 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
+test('clean IOC import and export pickers hold navigation until their case-owned work finishes', () => runSvelteTest(String.raw`
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+import { createBackend } from './src/lib/backend.ts';
+globalThis.window={};
+globalThis.document={dispatchEvent(){},removeEventListener(){}};
+const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+const owner='original-case';
+const rules=[{flag:'safe',tag:'original-rule',query:'beacon'}];
+workspace.currentProjectId.set(owner);
+workspace.projectDetail.set({project:{meta:{id:owner,name:'Original case',source_file_name:'original.csv'}},columns:['c1']});
+workspace.backend.set(createBackend());workspace.iocEditor.initialize(owner,rules);
+const Panel=await compileHeadless('IocRulesPanel');
+const Filters=await compileHeadless('FilterControls');
+const panel=await mountHeadless(Panel);
+const controls=await mountHeadless(Filters);
+controls.$inject_state({iocPanel:panel});
+for(const [action,chooser,command,path] of [
+ ['export','choose_save_destination','export_iocs','/approved/export.csv'],
+ ['import','plugin:dialog|open','import_iocs','/approved/import.csv'],
+]){
+ let resolvePicker, enterPicker, finishWork, enterWork;
+ const pickerStarted=new Promise(resolve=>{enterPicker=resolve;});
+ const workStarted=new Promise(resolve=>{enterWork=resolve;});
+ const commands=[];
+ mockIPC((name,args)=>{
+  commands.push(name);
+  if(name===chooser)return new Promise(resolve=>{resolvePicker=resolve;enterPicker();});
+  assert.equal(name,command);assert.equal(args.payload.projectId,owner);
+  assert.equal(action==='export' ? args.payload.destination : args.payload.path,path);
+  return new Promise(resolve=>{finishWork=()=>resolve(action==='import'?rules:undefined);enterWork();});
+ });
+ assert.equal(controls.blocksToolNavigation(),false);
+ const choosing=panel.$capture_state().pick(action);
+ await pickerStarted;
+ assert.equal(workspace.iocEditor.isBusy(),false,'the picker precedes the case write');
+ assert.equal(controls.blocksToolNavigation(),true,'navigation ownership includes the clean picker');
+ resolvePicker(path);await workStarted;
+ assert.equal(controls.blocksToolNavigation(),true);
+ finishWork();await choosing;
+ assert.equal(controls.blocksToolNavigation(),false);
+ assert.deepEqual(commands,[chooser,command]);
+}
+panel.$destroy();controls.$destroy();workspace.dispose();clearMocks();
+`,20_000));
+
 test('the compact IOC panel selects among many rules without losing drafts or changing accepted operations', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
 const {createIocEditor}=await import('./src/lib/iocEditor.ts');

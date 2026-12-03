@@ -373,20 +373,25 @@ fn explicit_utf16le_keeps_a_nul_delimiter_after_the_overlapping_bom() {
 
 #[test]
 fn an_unclosed_csv_tail_is_not_fabricated_as_a_complete_record() {
-    let (_root, result) = sample(
-        "unclosed.csv",
-        "name,value\nfirst,complete\nbroken,\"incomplete\nstill part of this record\n",
-        ImportOptions::default(),
-    );
-    assert_eq!(
-        result.rows,
-        [vec![Some("first".into()), Some("complete".into())]]
-    );
-    assert!(result.truncated);
-    assert!(result
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("incomplete CSV record")));
+    for recover in [false, true] {
+        let (_root, result) = sample(
+            "unclosed.csv",
+            "name,value\nfirst,complete\nbroken,\"incomplete\nstill part of this record\n",
+            ImportOptions {
+                recover,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            result.rows,
+            [vec![Some("first".into()), Some("complete".into())]]
+        );
+        assert!(result.truncated);
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].contains(
+            "Unterminated quoted CSV field starting on line 3 (record starting on line 3)"
+        ));
+    }
 }
 
 #[test]
@@ -404,6 +409,10 @@ fn source_prefix_and_display_limits_do_not_scan_or_return_the_remaining_data() {
         .warnings
         .iter()
         .any(|warning| warning.contains("bounded source sample")));
+    assert!(result
+        .warnings
+        .iter()
+        .any(|warning| warning.contains("An incomplete CSV record at the end of the sample")));
 
     let mut source = String::new();
     for index in 0..25 {

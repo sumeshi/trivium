@@ -6,6 +6,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { applyPresetAndSaveColumns, changedPresetLayout } from '../../presetView';
   import { presetFileName } from '../../presetFileName';
+  import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
   import { acceptSave, acceptSavePreparation } from '../../saveDrain';
   import { showToast } from '../../utils/toast';
   import { useWorkspace } from "../../workspaceContext";
@@ -104,7 +105,7 @@
       await acceptSave(async () => {
         const selected = await open({
           multiple: false,
-          filters: [{ name: 'Trivium preset', extensions: ['json'] }],
+          filters: [{ name: 'Trivium preset', extensions: caseInsensitivePickerExtensions(['json']) }],
         });
         if (!selected || !isCurrent()) {
           return;

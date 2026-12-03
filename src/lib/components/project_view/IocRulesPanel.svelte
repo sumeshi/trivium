@@ -6,6 +6,7 @@
   import { iocEntryError } from '../../iocRules';
   import { SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { errorMessage } from '../../errors';
+  import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
   import { acceptSavePreparation } from '../../saveDrain';
   import { useWorkspace } from '../../workspaceContext';
   import { FLAG_OPTIONS } from './state';
@@ -22,6 +23,9 @@
   let selectedPosition = 0;
   let focusTicket = 0;
   onDestroy(() => { alive = false; });
+  export function blocksProjectNavigation(): boolean {
+    return picking;
+  }
   $: busy = picking || $editorState.busy;
   $: dirty = ($editorState.entries, $editorState.applyId, iocEditor.hasUnsavedChanges());
   $: columns = $projectDetail?.columns ?? [];
@@ -73,7 +77,7 @@
     picking = true; pickerError = '';
     try {
       await acceptSavePreparation(async () => {
-        const filters = [{ name: 'IOC rules', extensions: ['csv'] }];
+        const filters = [{ name: 'IOC rules', extensions: caseInsensitivePickerExtensions(['csv']) }];
         const path = operation === 'import' ? await open({ multiple: false, filters })
           : await chooseSaveDestination('iocs', `trivium-iocs-${stem}.csv`, owner);
         if (!path || !isCurrent()) return;

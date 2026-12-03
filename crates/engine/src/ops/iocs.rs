@@ -66,6 +66,26 @@ pub fn import_iocs(
     store: &ProjectsStore,
     payload: ImportIocsPayload,
 ) -> Result<Vec<IocEntry>, AppError> {
+    prepare_ioc_import(store, payload)?.save()
+}
+
+/// A validated import can be committed without consulting the source again.
+pub struct PreparedIocImport {
+    project_dir: PathBuf,
+    entries: Vec<IocEntry>,
+}
+
+impl PreparedIocImport {
+    pub fn save(self) -> Result<Vec<IocEntry>, AppError> {
+        save_prepared_ioc_entries(&self.project_dir, &self.entries).map_err(AppError::from)?;
+        load_ioc_entries(&self.project_dir).map_err(AppError::from)
+    }
+}
+
+pub fn prepare_ioc_import(
+    store: &ProjectsStore,
+    payload: ImportIocsPayload,
+) -> Result<PreparedIocImport, AppError> {
     let Some(meta) = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
@@ -82,10 +102,10 @@ pub fn import_iocs(
     for entry in &mut entries {
         entry.pending_apply = true;
     }
-    save_prepared_ioc_entries(&project_dir, &entries).map_err(AppError::from)?;
-
-    let final_entries = load_ioc_entries(&project_dir).map_err(AppError::from)?;
-    Ok(final_entries)
+    Ok(PreparedIocImport {
+        project_dir,
+        entries,
+    })
 }
 
 /// Writes the current IOC set to a destination CSV file.

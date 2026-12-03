@@ -7,6 +7,8 @@ use super::{catalog::validate_format_id, FormatDefinition, FormatExample};
 use crate::error::AppError;
 
 mod ipv6;
+mod mac;
+mod paths;
 mod url;
 
 #[derive(Debug)]
@@ -14,8 +16,10 @@ pub struct CompiledFormat {
     definition: FormatDefinition,
     regex: Regex,
     capture: usize,
+    quoted_path_captures: Option<[usize; 2]>,
     separate_adjacent_urls: bool,
     bracketed_ipv6_after_colon: bool,
+    recognize_mac_labels: bool,
     legacy_capture_overlap: bool,
 }
 
@@ -62,28 +66,38 @@ impl CompiledFormat {
         }
         let builtin_url = url::builtin_pattern(definition);
         let builtin_ipv6 = ipv6::builtin_pattern(definition);
-        let pattern = builtin_url.or(builtin_ipv6).unwrap_or(&definition.pattern);
-        let regex = RegexBuilder::new(pattern)
+        let builtin_mac = mac::builtin_pattern(definition);
+        let pattern = builtin_url
+            .or(builtin_ipv6)
+            .or(builtin_mac)
+            .unwrap_or(&definition.pattern);
+        let quoted_pattern =
+            paths::quoted_pattern(definition).map(|quoted| format!("(?:{quoted}|{pattern})"));
+        let regex = RegexBuilder::new(quoted_pattern.as_deref().unwrap_or(pattern))
             .size_limit(2 * 1024 * 1024)
             .dfa_size_limit(2 * 1024 * 1024)
             .build()
             .map_err(|error| AppError::Message(format!("Invalid format regex: {error}")))?;
+        let capture_index =
+            |name: &str| regex.capture_names().position(|known| known == Some(name));
         let capture = if let Some(name) = &definition.value_group {
-            regex
-                .capture_names()
-                .position(|known| known == Some(name.as_str()))
-                .ok_or_else(|| {
-                    AppError::Message(format!("Format valueGroup does not name a capture: {name}"))
-                })?
+            capture_index(name).ok_or_else(|| {
+                AppError::Message(format!("Format valueGroup does not name a capture: {name}"))
+            })?
         } else {
             0
         };
+        let quoted_path_captures = quoted_pattern.is_some().then(|| {
+            paths::QUOTED_CAPTURES.map(|name| capture_index(name).expect("built-in path capture"))
+        });
         let mut compiled = Self {
             definition: definition.clone(),
             regex,
             capture,
+            quoted_path_captures,
             separate_adjacent_urls: builtin_url.is_some(),
             bracketed_ipv6_after_colon: builtin_ipv6.is_some(),
+            recognize_mac_labels: builtin_mac.is_some(),
             legacy_capture_overlap: false,
         };
         let examples = definition.examples.as_deref().unwrap_or(&[]);
@@ -200,15 +214,21 @@ impl<'a> FormatOccurrences<'a> {
                 return Ok(None);
             };
             let whole = captures.get(0).expect("a regex capture has a full match");
-            if let Some(value) = captures
-                .get(self.matcher.capture)
-                .filter(|value| value.start() < value.end())
-            {
+            let ordinary_value = captures.get(self.matcher.capture);
+            let value = ordinary_value.or_else(|| {
+                self.matcher
+                    .quoted_path_captures?
+                    .into_iter()
+                    .find_map(|slot| captures.get(slot))
+            });
+            if let Some(value) = value.filter(|value| value.start() < value.end()) {
                 if value.end() > self.offset {
                     // Reuse delimiter context, e.g. `IP,IP`, without duplicating
                     // or overlapping captured values. Anchors keep full-cell meaning.
-                    self.offset = if self.matcher.legacy_capture_overlap
-                        || shared_separator(&self.text[value.end()..whole.end()])
+                    // The closing quote of a quoted path has already been paired.
+                    self.offset = if ordinary_value.is_some()
+                        && (self.matcher.legacy_capture_overlap
+                            || shared_separator(&self.text[value.end()..whole.end()]))
                     {
                         value.end()
                     } else {
@@ -216,6 +236,8 @@ impl<'a> FormatOccurrences<'a> {
                     };
                     if (self.matcher.bracketed_ipv6_after_colon
                         && !ipv6::accepts_boundary(&self.text[..value.start()], value.as_str()))
+                        || (self.matcher.recognize_mac_labels
+                            && !mac::accepts_boundary(&self.text[..value.start()]))
                         || self
                             .matcher
                             .definition

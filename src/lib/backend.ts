@@ -13,7 +13,7 @@ import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
 import { isJobCancelled } from "./errors.ts";
-import { persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
+import { IocImportSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
 import type {
   CellKind,
   ColorRule,
@@ -713,11 +713,12 @@ class NativeBackend implements Backend {
 
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]> {
     return acceptSave(() => invoke<IocEntry[]>("import_iocs", {
-      payload: {
-        projectId: args.projectId,
-        path: args.path,
-      },
-    }));
+      payload: { projectId: args.projectId, path: args.path },
+    }).catch((error: unknown) => {
+      if (typeof error === "object" && error !== null && "sourceError" in error
+        && typeof error.sourceError === "string") throw new IocImportSourceError(error.sourceError);
+      throw error;
+    }), error => error instanceof IocImportSourceError);
   }
 
   exportIocs(args: ExportIocsArgs): Promise<void> {

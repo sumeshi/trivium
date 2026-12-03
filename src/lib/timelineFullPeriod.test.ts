@@ -117,21 +117,23 @@ try{
 }finally{panel.$destroy();workspace.dispose();}
 `,15_000));
 
-test('dragging across a constant timestamp and empty trailing intervals filters that instant', () => runSvelteTest(String.raw`
+test('a constant timestamp has one centered interval with exact hover, keyboard, flag, tag and filter results', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
 const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
 const {parseTimelineNanos}=await import('./src/lib/timelineRange.ts');
 const flush=async()=>{for(let i=0;i<6;i++){await Promise.resolve();await tick();}};
 const workspace=createWorkspaceController();
 const timestamp='2026-11-19T00:00:00.000000001';
-// Equal endpoints put every valid row in the first inclusive bucket; the
-// remaining displayed buckets are empty half-open intervals at the same point.
+// The engine puts all rows in the first inclusive bucket and pads its response
+// with empty half-open intervals at the same timestamp.
 const buckets=Array.from({length:60},(_,index)=>({
- start:timestamp,end:timestamp,count:index===0?1:0,end_inclusive:index===0,
- flags:{safe:0,suspicious:0,critical:0,unflagged:index===0?1:0},
+ start:timestamp,end:timestamp,count:index===0?3:0,end_inclusive:index===0,
+ flags:{safe:0,suspicious:0,critical:index===0?1:0,unflagged:index===0?2:0},
 }));
-workspace.backend.set({histogram:async()=>({column:'Timestamp',kind:'datetime',
- buckets,missing:1,invalid:1,outside:0,full_range:{min:timestamp,max:timestamp},auto_focused:false})});
+const tags={series:[{tag:'review',counts:[2,...Array(59).fill(0)]}],untagged:[1,...Array(59).fill(0)],omittedTags:0};
+workspace.backend.set({histogram:async({tagBreakdown})=>({column:'Timestamp',kind:'datetime',
+ buckets,missing:1,invalid:1,outside:0,full_range:{min:timestamp,max:timestamp},auto_focused:false,
+ ...(tagBreakdown?{tags}:{}),})});
 workspace.projectDetail.set({project:{meta:{id:'constant-case'}},columns:['Timestamp'],columns_meta:[],
  column_kinds:{Timestamp:'string'},column_max_chars:{},hidden_columns:[],iocs:[],});
 workspace.currentProjectId.set('constant-case');
@@ -142,29 +144,50 @@ const panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
 try{
  await new Promise(done=>setTimeout(done,160));await flush();
- assert.equal(state().histogram.buckets[0].count,1);
+ const {axisTicks,barInset,barWidth,bucketTotal,plotLeft,slotWidth,viewWidth}=state();
+ assert.equal(bucketTotal,3);
+ assert.equal(state().buckets.length,1);
+ assert.equal(state().histogram.buckets.length,60);
+ assert.equal(state().canZoom,false);
+ assert.equal(axisTicks.length,1);
+ assert.equal(plotLeft+slotWidth/2,axisTicks[0].position*viewWidth);
+ assert.equal(plotLeft+barInset+barWidth/2,axisTicks[0].position*viewWidth);
  assert.equal(get(workspace.conditionPayload),null);
  panel.$inject_state({svgEl:{
   getScreenCTM:()=>({inverse:()=>({})}),
   createSVGPoint:()=>({x:0,y:0,matrixTransform(){return {x:this.x,y:this.y};}}),
  }});
  const pointer=x=>({button:0,clientX:x,clientY:20,preventDefault(){}});
+ state().inspectBucket(pointer(viewWidth/2));await flush();
+ assert.equal(state().inspectedIndex,0);
+ assert.equal(state().inspectedBucket.count,3);
+ assert.equal(state().inspectedBucket.flags.critical,1);
+ for (const key of ['ArrowRight','End','Home','ArrowLeft']) {
+  state().inspectWithKeyboard({key,preventDefault(){}});await flush();
+  assert.equal(state().inspectedIndex,0);
+ }
+ panel.$set({view:'tags'});await new Promise(done=>setTimeout(done,160));await flush();
+ assert.deepEqual(state().inspectedTags,[{tag:'review',count:2},{tag:null,count:1}]);
+ state().inspectWithKeyboard({key:'Enter',preventDefault(){}});await flush();
+ const checkExactBounds=condition=>{
+  assert.ok(condition,'the selection applies the one instant as a range');
+  const terms=condition.children;
+  assert.ok(terms.some(term=>term.op==='regex'&&term.values[0]==='\\S'));
+  const bounds=terms.filter(term=>term.op==='ge'||term.op==='le');
+  assert.deepEqual(bounds.map(term=>parseTimelineNanos(term.values[0])),[
+   parseTimelineNanos(timestamp),parseTimelineNanos(timestamp),
+  ]);
+ };
+ checkExactBounds(get(workspace.conditionPayload));
  state().startDrag(pointer(1));await flush();
  assert.equal(state().dragStart,0);
- state().moveDrag(pointer(999));await flush();
- assert.equal(state().dragEnd,59);
+ state().moveDrag(pointer(viewWidth-1));await flush();
+ assert.equal(state().dragEnd,0);
  const preview=state().inspectedBucket;
  assert.deepEqual([preview.start,preview.end,preview.end_inclusive,preview.count],
-  [timestamp,timestamp,true,1],'the selection preview includes the same exact point as the filter');
+  [timestamp,timestamp,true,3],'the selection preview includes the same exact point as the filter');
  state().endDrag();await flush();
- const condition=get(workspace.conditionPayload);
- assert.ok(condition,'a drag containing the event must apply a range even with empty trailing intervals');
- const terms=condition.children;
- assert.ok(terms.some(term=>term.op==='regex'&&term.values[0]==='\\S'));
- const bounds=terms.filter(term=>term.op==='ge'||term.op==='le');
- assert.deepEqual(bounds.map(term=>parseTimelineNanos(term.values[0])),[
-  parseTimelineNanos(timestamp),parseTimelineNanos(timestamp),
- ]);
+ checkExactBounds(get(workspace.conditionPayload));
 }finally{panel.$destroy();workspace.dispose();}
 `));
 

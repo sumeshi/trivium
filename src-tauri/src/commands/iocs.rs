@@ -1,3 +1,4 @@
+use serde::Serialize;
 use tauri::State;
 
 use crate::commands::storage_worker::run_storage;
@@ -16,19 +17,40 @@ pub async fn save_iocs(state: State<'_, AppState>, payload: SaveIocsPayload) -> 
     .await
 }
 
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum IocImportError {
+    Source {
+        #[serde(rename = "sourceError")]
+        message: String,
+    },
+    Storage(String),
+}
+
 /// Imports IOC rules from a CSV, replacing the current set.
 #[tauri::command]
 pub async fn import_iocs(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     mut payload: ImportIocsPayload,
-) -> Result<Vec<IocEntry>, String> {
+) -> Result<Vec<IocEntry>, IocImportError> {
     let store = state.projects.clone();
     run_storage(payload.project_id, move || {
-        payload.path = super::source_access::picker_path(&app, &payload.path)?;
-        ops::iocs::import_iocs(&store, payload)
+        let prepared = super::source_access::picker_path(&app, &payload.path).and_then(|path| {
+            payload.path = path;
+            ops::iocs::prepare_ioc_import(&store, payload)
+        });
+        // A pre-write rejection still finishes in case order, without being
+        // recorded as a failed save by the worker.
+        match prepared {
+            Ok(import) => import.save().map(Ok),
+            Err(error) => Ok(Err(IocImportError::Source {
+                message: error.into(),
+            })),
+        }
     })
     .await
+    .map_err(IocImportError::Storage)?
 }
 
 /// Writes the current IOC set to a destination CSV file.
