@@ -1,9 +1,9 @@
-//! Keep comma and semicolon in URL paths while still recognizing adjacent URLs.
-use std::sync::LazyLock;
+//! Preserve punctuation inside URL components while still recognizing adjacent URLs.
+use std::{collections::HashMap, sync::LazyLock};
 
 use regex::Regex;
 
-use crate::formats::FormatDefinition;
+use crate::{error::AppError, formats::FormatDefinition};
 
 pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static str> {
     static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
@@ -24,6 +24,8 @@ pub(super) struct Segments<'a> {
     cursor: usize,
     in_url: bool,
     end: Option<usize>,
+    nested_parentheses: Option<NestedParentheses>,
+    matching_text: Option<String>,
 }
 
 impl<'a> Segments<'a> {
@@ -33,20 +35,36 @@ impl<'a> Segments<'a> {
             cursor: 0,
             in_url: false,
             end: None,
+            nested_parentheses: None,
+            matching_text: None,
         }
     }
 
-    pub(super) fn end_at(&mut self, offset: usize) -> usize {
+    pub(super) fn matching_text(&self) -> &str {
+        self.matching_text.as_deref().unwrap_or(self.text)
+    }
+
+    pub(super) fn end_at(
+        &mut self,
+        offset: usize,
+        check: &mut impl FnMut() -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
         let len = self.text.len();
-        let mut end = self.end.unwrap_or_else(|| self.next_boundary());
+        let mut end = match self.end {
+            Some(end) => end,
+            None => self.next_boundary(check)?,
+        };
         while offset >= end && end < len {
-            end = self.next_boundary();
+            end = self.next_boundary(check)?;
         }
         self.end = Some(end);
-        end
+        Ok(end)
     }
 
-    fn next_boundary(&mut self) -> usize {
+    fn next_boundary(
+        &mut self,
+        check: &mut impl FnMut() -> Result<(), AppError>,
+    ) -> Result<usize, AppError> {
         // A balanced URL component protects its interior delimiter (for
         // example, /list/(first,https://other.example/path)). The same brackets
         // preceding a URL can wrap a list, so scan their contents in that case.
@@ -62,21 +80,97 @@ impl<'a> Segments<'a> {
         loop {
             if !self.in_url {
                 let Some(start) = START.find_at(self.text, self.cursor) else {
-                    return self.text.len();
+                    return Ok(self.text.len());
                 };
                 self.cursor = start.end();
                 self.in_url = true;
             }
             let Some(token) = TOKEN.find_at(self.text, self.cursor) else {
-                return self.text.len();
+                return Ok(self.text.len());
             };
             self.cursor = token.end();
             match token.as_str().as_bytes()[0] {
-                b',' | b';' => return token.start(),
+                b',' | b';' => return Ok(token.start()),
                 b'h' | b'H' => {}
                 b'(' | b'[' if token.len() > 1 => {}
+                b'(' => self.in_url = self.keep_nested_group(token.start(), check)?,
                 _ => self.in_url = false,
             }
         }
     }
+
+    fn keep_nested_group(
+        &mut self,
+        start: usize,
+        check: &mut impl FnMut() -> Result<(), AppError>,
+    ) -> Result<bool, AppError> {
+        if self
+            .nested_parentheses
+            .as_ref()
+            .is_none_or(|groups| start >= groups.end)
+        {
+            self.nested_parentheses = Some(nested_parentheses(self.text, start, check)?);
+        }
+        let Some(&end) = self
+            .nested_parentheses
+            .as_ref()
+            .and_then(|groups| groups.pairs.get(&start))
+        else {
+            return Ok(false);
+        };
+        // The original regex handles one balanced component. Mask its inner
+        // delimiters in the same segment the matcher sees, keeping byte offsets.
+        let interior = start + 1..end - 1;
+        let masked = self.text[interior.clone()].replace(['(', ')'], "~");
+        self.matching_text
+            .get_or_insert_with(|| self.text.to_owned())
+            .replace_range(interior, &masked);
+        self.cursor = end;
+        Ok(true)
+    }
+}
+
+struct NestedParentheses {
+    end: usize,
+    pairs: HashMap<usize, usize>,
+}
+
+fn nested_parentheses(
+    text: &str,
+    start: usize,
+    check: &mut impl FnMut() -> Result<(), AppError>,
+) -> Result<NestedParentheses, AppError> {
+    let mut open = Vec::new();
+    let mut previous_close = 0;
+    let mut pairs = HashMap::new();
+    // Match each opener once, including malformed sequences. Cache only
+    // nested groups, since the regular token scan already handles flat ones.
+    for (count, (index, ch)) in text[start..].char_indices().enumerate() {
+        if count.is_multiple_of(4096) {
+            check()?;
+        }
+        let position = start + index;
+        match ch {
+            '(' => open.push(position),
+            ')' => {
+                if let Some(opening) = open.pop() {
+                    if previous_close > opening {
+                        pairs.insert(opening, position + 1);
+                    }
+                    previous_close = position;
+                }
+            }
+            ch if ch.is_whitespace() || matches!(ch, '<' | '>' | '"') => {
+                return Ok(NestedParentheses {
+                    end: position,
+                    pairs,
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(NestedParentheses {
+        end: text.len(),
+        pairs,
+    })
 }

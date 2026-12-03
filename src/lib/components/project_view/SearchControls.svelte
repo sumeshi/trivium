@@ -24,9 +24,12 @@
   $: scopeLabel = selectedNames.length === 0 ? 'All columns' : selectedNames.length === 1
     ? selectedNames[0] : `${selectedNames.length} columns`;
   $: scopeTitle = `Search columns: ${selectedNames.length ? selectedNames.join(', ') : 'all data columns'}. Applies to text and patterns.`;
-  export function close(): void { scopeOpen = helpOpen = patternsOpen = false; }
+  export function close(): void {
+    if (!blocksPatternNavigation()) scopeOpen = helpOpen = patternsOpen = false;
+  }
   export function dismissPopover(): boolean {
     if (!scopeOpen && !helpOpen && !patternsOpen) return false;
+    if (blocksPatternNavigation()) return true;
     const trigger = scopeOpen ? scopeTrigger : patternsOpen ? patternsTrigger : helpTrigger;
     close();
     trigger?.focus({ preventScroll: true });
@@ -50,6 +53,7 @@
       ? current.filter((item) => item !== column) : [...current, column]);
   };
   const openSearchPopover = (kind: 'scope' | 'help' | 'patterns') => {
+    if (blocksPatternNavigation()) return;
     const next = kind === 'scope' ? !scopeOpen : kind === 'help' ? !helpOpen : !patternsOpen;
     scopeOpen = kind === 'scope' && next;
     helpOpen = kind === 'help' && next;

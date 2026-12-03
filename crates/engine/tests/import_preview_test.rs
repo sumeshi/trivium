@@ -335,6 +335,48 @@ fn csv_preview_enforces_the_import_width_with_the_same_annotation_allowance() {
 }
 
 #[test]
+fn csv_recovery_preview_checks_raw_width_before_skipping_corrupt_rows() {
+    use trivium_engine::import::csv::MAX_CSV_COLUMNS;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("wide.csv");
+    for bad_field in [b"\xff".as_slice(), b"\"bad\"suffix".as_slice()] {
+        let mut source = b"id,detail\nfirst,good\n".to_vec();
+        source.extend_from_slice(bad_field);
+        source.extend_from_slice(&b",x".repeat(MAX_CSV_COLUMNS - 1));
+        let recover = || {
+            payload(
+                &path,
+                ImportOptions {
+                    recover: true,
+                    ..Default::default()
+                },
+            )
+        };
+        for extra in [0, 1, 100] {
+            let mut bytes = source.clone();
+            bytes.extend_from_slice(&b",x".repeat(extra));
+            bytes.extend_from_slice(b"\nlast,good\n");
+            fs::write(&path, bytes).unwrap();
+            let result = preview_import(recover());
+            if extra > 0 {
+                let error = result.unwrap_err().to_string();
+                assert!(
+                    error.contains("line 3") && error.contains("limit") && error.contains("4096"),
+                    "{error}"
+                );
+            } else {
+                let result = result.unwrap();
+                assert_eq!(result.rows.len(), 2);
+                assert_eq!(result.rows[1][0].as_deref(), Some("last"));
+                assert_eq!(result.warnings.len(), 1);
+                assert!(!result.truncated);
+            }
+        }
+    }
+}
+
+#[test]
 fn explicit_utf16le_keeps_a_nul_delimiter_after_the_overlapping_bom() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("nul-delimited.csv");

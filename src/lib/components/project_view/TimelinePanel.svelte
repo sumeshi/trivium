@@ -41,7 +41,7 @@
   const tagColor = (tag: string | null, index: number) => tag === null ? "var(--muted)"
     : `color-mix(in srgb, ${TAG_COLORS[index]} 76%, var(--fg))`;
 
-  export let column = "";
+  export let column: string | null = null;
   let zoomRange: { min: string; max: string } | null = null;
   let histogram: Histogram | null = null;
   let autoFocus = true;
@@ -332,7 +332,7 @@
   }
 
   $: requestKey = `${resetKey}::${JSON.stringify(zoomRange)}::${autoFocus}::${view}::${$annotationVersions[projectId] ?? 0}`;
-  $: if ($backend && shouldRequestPanel({ open, projectId, column }) && requestKey !== lastRequestKey) {
+  $: if ($backend && column !== null && shouldRequestPanel({ open, projectId, column }) && requestKey !== lastRequestKey) {
     lastRequestKey = requestKey;
     scheduleHistogram($backend, projectId, column, zoomRange, $appliedFilters, autoFocus, view);
   }
@@ -413,7 +413,7 @@
           data-missing={histogram.missing} data-invalid={histogram.invalid} data-auto-focused={histogram.auto_focused}
           bind:clientWidth={plotWidth}>
         <svg bind:this={svgEl} class="timeline-svg" viewBox={`0 0 ${viewWidth} ${VIEW_HEIGHT}`}
-          role="slider" tabindex="0" aria-label={`Timeline histogram for ${$columnLabels.get(column) ?? column}`}
+          role="slider" tabindex="0" aria-label={`Timeline histogram for ${$columnLabels.get(column ?? "") ?? column ?? ""}`}
           aria-orientation="horizontal" aria-valuemin="1" aria-valuemax={buckets.length}
           aria-valuenow={(inspectedIndex ?? 0) + 1}
           aria-valuetext={inspectedBucket ? `Interval ${(inspectedIndex ?? 0) + 1}. ${bucketTitle(inspectedBucket, view, inspectedTags)}` : ''}

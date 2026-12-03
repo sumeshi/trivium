@@ -10,7 +10,7 @@ use super::{
     flag_entry, invalid_delimiter, valid_delimiter, BatchLimits, ColumnOptions, FlagColumns,
 };
 use crate::{
-    annotation_columns::leading_annotation_width,
+    annotation_columns::{leading_annotation_width, ANNOTATION_COLUMNS},
     error::AppError,
     import::{
         column_id,
@@ -34,6 +34,7 @@ pub(super) struct Prepared {
     pub report: ImportReport,
     pub positions: PhysicalPositions,
     pub header_line: Option<usize>,
+    pub strict_min_fields: usize,
 }
 
 pub(crate) fn validate_width(
@@ -49,6 +50,39 @@ pub(crate) fn validate_width(
         )));
     }
     Ok(())
+}
+
+pub(crate) fn strict_min_fields(width: usize, annotation_width: usize, restore: bool) -> usize {
+    if restore && annotation_width > 0 {
+        ANNOTATION_COLUMNS.len()
+    } else {
+        width
+    }
+}
+
+/// Malformed annotations are skipped before schema discovery. Invalid quoting
+/// or UTF-8 still must satisfy the raw width limit before they can be skipped.
+pub(crate) fn validate_recovery_record(
+    record: Option<&csv::StringRecord>,
+    width: usize,
+    line: usize,
+    flags: FlagColumns,
+    annotation_width: usize,
+    max_columns: usize,
+) -> Result<Option<AppError>, AppError> {
+    if let Some(error) = record
+        .filter(|_| flags.any())
+        .and_then(|r| flag_entry(flags, r).err())
+    {
+        return Ok(Some(error));
+    }
+    validate_width(
+        width,
+        annotation_width,
+        max_columns,
+        format_args!("CSV record at line {line}"),
+    )?;
+    Ok(None)
 }
 
 fn open_reader(
@@ -104,7 +138,7 @@ fn open_reader(
     let reader = csv::ReaderBuilder::new()
         .delimiter(separator)
         .has_headers(options.has_headers)
-        .flexible(options.recover || columns.allow_short_rows)
+        .flexible(options.recover || columns.allow_short_rows || columns.restore_annotations)
         .buffer_capacity(limits.read_buffer.max(4))
         .from_reader(input);
     Ok((reader, positions))
@@ -146,6 +180,11 @@ pub(super) fn prepare(
         0
     };
     let original_width = headers.len();
+    let strict_min_fields = if columns.allow_short_rows {
+        0
+    } else {
+        strict_min_fields(original_width, annotations, columns.restore_annotations)
+    };
     let header_line = if headers.is_empty() {
         None
     } else {
@@ -187,17 +226,18 @@ pub(super) fn prepare(
             let readable = (!start.bad_quote)
                 .then(|| csv::StringRecord::from_byte_record(record).ok())
                 .flatten();
-            if readable.as_ref().is_some_and(|record| {
-                flag_columns.any() && flag_entry(flag_columns, record).is_err()
-            }) {
-                continue;
-            }
-            validate_width(
+            if validate_recovery_record(
+                readable.as_ref(),
                 record_width,
+                start.line,
+                flag_columns,
                 annotations,
                 max_columns,
-                format_args!("CSV record at line {}", start.line),
-            )?;
+            )?
+            .is_some()
+            {
+                continue;
+            }
             if readable.is_some() {
                 width = record_width;
             }
@@ -264,5 +304,6 @@ pub(super) fn prepare(
         report,
         positions,
         header_line: header_line.filter(|_| options.has_headers),
+        strict_min_fields,
     })
 }

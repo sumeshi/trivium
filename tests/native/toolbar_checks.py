@@ -191,6 +191,41 @@ def _verify_toolbar_popup_tab_exit(web) -> None:
         assert web.script("return document.activeElement===document.querySelector(arguments[0]);", following)
 
 
+def _verify_workspace_options_keyboard(web) -> None:
+    summary = web.node('.workspace-menu summary')
+
+    def open_menu():
+        web.script("arguments[0].focus();", summary)
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return !!document.querySelector('.workspace-menu[open]');"), bool,
+                 "Workspace options opens from the keyboard")
+
+    web.drawer("Groups")
+    open_menu()
+    _key(web, "\ue004")
+    assert web.script("return document.activeElement.getAttribute('aria-label');") == "Theme"
+    _key(web, "\ue00c")
+    wait_for(lambda: web.script("""
+      return !document.querySelector('.workspace-menu[open]')&&document.activeElement===arguments[0]
+        &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
+    """, summary), bool, "Escape closes Workspace options and keeps Groups open")
+    web.close_drawer()
+
+    open_menu()
+    web.script("""
+      const actions=document.querySelectorAll('.workspace-options .menu-action:not(:disabled)');
+      actions[actions.length-1].focus();
+    """)
+    _key(web, "\ue004")
+    destination = wait_for(lambda: web.script("""
+      const focus=document.activeElement;
+      return !document.querySelector('.workspace-menu[open]')&&focus!==document.body
+        &&!focus.closest('.workspace-menu')?focus:null;
+    """), bool, "Tab closes Workspace options and leaves focus on the following control")
+    _key(web, "\ue00c")
+    assert web.script("return document.activeElement===arguments[0];", destination)
+
+
 def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     """Panel choices remain reachable, while only unused outside areas dismiss."""
     web.close_drawer()
@@ -207,6 +242,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     _verify_toolbar_popup_escape(web)
     _verify_column_chooser_done(web)
     _verify_toolbar_popup_tab_exit(web)
+    _verify_workspace_options_keyboard(web)
     switches = []
     try:
         for width in [1280, 800, 320]:

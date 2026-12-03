@@ -59,6 +59,32 @@ def _verify_keyboard_group_removal(web, selector: str, focus_id: str) -> None:
         "keyboard removal focuses the adjacent grouping level or Add level")
 
 
+def _verify_keyboard_recalculate(web, project_id: str) -> None:
+    button = web.node('[aria-label="Recalculate groups"]')
+    web.script("arguments[0].focus({preventScroll:true});", button)
+    checkpoint = web.checkpoint()
+    web.script("window.__workspaceHold={name:'group_tree',projectId:arguments[0]};", project_id)
+    try:
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("return window.__workspaceHold?.ready;"), bool, "recalculation response is held")
+        assert web.script("""
+          const button=arguments[0];
+          return document.activeElement===button&&!button.disabled
+            &&button.getAttribute('aria-disabled')==='true';
+        """, button), "Recalculate remains focused while busy"
+        _key(web, "\ue007")
+        _settle(web)
+        assert len([entry for entry in web.trace(after=checkpoint) if entry["name"] == "group_tree"]) == 1
+    finally:
+        web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
+    wait_for(lambda: web.script("""
+      return document.activeElement===arguments[0]&&arguments[0].getAttribute('aria-disabled')==='false';
+    """, button), bool, "Recalculate remains focused after completing")
+    _key(web, "\ue004")
+    wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
+             lambda label: label == "Open group results in a new tab", "Tab continues from Recalculate")
+
+
 def _check_drawer_footer(web, label: str) -> None:
     layout = web.script("""
       const footer=document.querySelector(arguments[0]),body=document.querySelector('.analysis-body');
@@ -227,6 +253,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         wait_for(lambda: web.script("return document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected');"), lambda value: value == "true", "header action opens Analysis Groups")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "first grouping contains every source row")
         _verify_column_group_keyboard(web, columns["level1"])
+        _verify_keyboard_recalculate(web, project_id)
         initial = _rows(web)
         actual = {(row["missing"], row["label"]): row["count"] for row in initial}
         assert actual == {(False, "alpha"): 4, (False, "beta"): 2, (True, ""): 2, (False, ""): 1, (False, " "): 1}, actual

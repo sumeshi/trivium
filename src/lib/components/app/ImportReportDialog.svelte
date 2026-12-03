@@ -20,7 +20,6 @@
   let closeButton: HTMLButtonElement;
   let reportBody: HTMLDivElement;
   let reportFooter: HTMLElement | undefined;
-  let previousFocus: HTMLElement | null = null;
   let showSkipped = false;
   let previewPage: SkippedRecordsPage | null = null;
   let previewPageIndex = 0;
@@ -38,14 +37,10 @@
     return exportStage === 'destination';
   }
 
-  onMount(() => {
-    previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    closeButton.focus();
-  });
+  onMount(() => closeButton.focus());
   onDestroy(() => {
     destroyed = true;
     reads.dispose();
-    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   });
   const closeOutside = (event: MouseEvent) => {
     if (event.target === event.currentTarget) dispatch('close');

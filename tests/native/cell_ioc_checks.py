@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 import uuid
 
 from column_pin_checks import _key
 from fixture_cleanup import delete_fixture_project
 from feedback_checks import _settle
-from row_navigation import open_project, wait_for
+from row_navigation import ELEMENT, open_project, wait_for
 from runtime import IPC_COMMAND_JS, context_click
 
 
@@ -345,6 +346,42 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
         "discard_restores_definitions": True, "annotations_unchanged": True}
 
 
+def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> None:
+    source = root / f"ioc-line-endings-{uuid.uuid4().hex[:8]}.jsonl"
+    original, expected, decoy = "first\r\nsecond", "first\r\nsecondx", "first\nsecondx"
+    source.write_text("".join(json.dumps({"message": text}) + "\n" for text in [expected, decoy, original]))
+    owner = web.command("create_project", {"path": str(source)})["meta"]
+    project_id, column = owner["id"], owner["columns"][0]["id"]
+    rule = {"flag": "critical", "tag": "review", "query": "", "cell": {"column": column, "value": original}}
+    web.command("save_iocs", {"projectId": project_id, "entries": [{**rule, "pendingApply": True}]})
+    web.close_drawer()
+    open_project(web, owner["name"])
+    web.results(3)
+    try:
+        _panel(web)
+        _select_rule(web, 0)
+        field = web.node('textarea[aria-label="Rule value 1"]')
+        web.click(field)
+        web.script("const input=arguments[0];input.setSelectionRange(input.value.length,input.value.length);", field)
+        web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "x"})
+        _toggle_rule(web, 0)
+        web.named("Save & apply", ".ioc-panel")
+        _notice(web, "1 rows annotated.", exact=False)
+        saved = web.command("load_project", {"projectId": project_id}, request=True)["iocs"]
+        assert saved == [{**rule, "cell": {"column": column, "value": expected}}], saved
+        rows = web.command("query_project_rows", {"projectId": project_id, "limit": 10})["rows"]
+        assert [row["flag"] for row in rows] == ["critical", "", ""], rows
+        report["ioc_line_endings"] = {"preserved_after_edit": True, "lf_control_unannotated": True}
+    finally:
+        discard = web.script("return [...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Discard'&&!e.disabled);")
+        if discard:
+            web.named("Discard", ".ioc-panel")
+        web.close_drawer()
+        web.tab(return_to)
+        web.named(f"Close {source.name}")
+        delete_fixture_project(web, project_id)
+
+
 def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker) -> None:
     raw = '  -literal:field | "quoted", C:\\Temp\\証拠\n' + "raw-evidence-" * 500 + "  "
     source = root / f"cell-ioc-{uuid.uuid4().hex[:8]}.csv"
@@ -504,6 +541,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
             "hidden_draft_retained": True, "dirty_close_and_reload_blocked": True, "row_detail_flag_action": True}
         report["cell_iocs"]["mixed_rule_saved_csv_roundtrip"] = roundtrip
         report["cell_iocs"]["editor_geometry_stable_when_adding_and_switching_rules"] = True
+        verify_ioc_line_endings(web, root, owner, report)
     except Exception:
         web.screenshot(evidence / "cell-ioc-failure.png")
         raise

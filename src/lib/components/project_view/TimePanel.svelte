@@ -4,8 +4,8 @@
   import { createLatestRequest } from "../../latestRequest";
   import type { Backend } from "../../backend";
   import type { TimeAnalysis } from "../../types";
-  import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../timeAnalysisInputs";
-  import type { TimeAnalysisInputs } from "../../timeAnalysisInputs";
+  import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../analysisInputs";
+  import type { TimeAnalysisInputs } from "../../analysisInputs";
   import { shouldRequestPanel } from "../../panelRequest";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
@@ -47,6 +47,7 @@
     spec: AppliedFilters
   ) => {
     const { column, gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } = activeInputs;
+    if (column === null) return;
     reads.cancelAll();
     const ticket = requests.next();
     analysis = null;
@@ -98,7 +99,7 @@
   }
 
   $: analysisKey = JSON.stringify([scope, inputs, $appliedFilters]);
-  $: if ($backend && shouldRequestPanel({ open, projectId, column }) && analysisKey !== lastAnalysisKey) {
+  $: if ($backend && column !== null && shouldRequestPanel({ open, projectId, column }) && analysisKey !== lastAnalysisKey) {
     lastAnalysisKey = analysisKey;
     void loadAnalysis(
       $backend,

@@ -2,6 +2,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import type { ImportOptions } from '../../types';
+  import { importFileName } from '../../importOptions';
   import { createImportPreview } from '../../importPreview';
 
   export let backend: Backend;
@@ -15,7 +16,7 @@
   const { state } = preview;
   let expanded = false;
   $: preview.configure(expanded && !disabled && path ? { path, delimiter, importOptions: options, restoreAnnotations } : null);
-  $: fileName = path?.split(/[/\\]/).at(-1) ?? '';
+  $: fileName = importFileName(path ?? '');
   $: suggestion = $state.result?.suggestedDelimiter;
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };
   const delimiterName = (value: string) => delimiterNames[value] ?? value;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
   import type { LoadProjectResponse } from '../../types';
   import type { Backend } from '../../backend';
   import { theme, setTheme, themeOptions } from '../../theme';
@@ -17,9 +17,11 @@
 
   const dispatch = createEventDispatcher();
   let menuEl: HTMLDetailsElement;
+  let workspaceOptionsSummary: HTMLElement;
   let menuOpen = false;
   let appearanceOpen = false;
   let importReportOpen = false;
+  let importReportTrigger: HTMLElement | null = null;
   let projectMenuButton: HTMLButtonElement;
   let appearanceDialog: AppearanceDialog | null = null;
   let importReportDialog: ImportReportDialog | null = null;
@@ -45,6 +47,7 @@
   $: if ((meta?.id ?? null) !== reportProjectId) {
     reportProjectId = meta?.id ?? null;
     importReportOpen = false;
+    importReportTrigger = null;
   }
   $: fileName = meta?.source_file_name || meta?.name || '';
   $: sourcePath = meta?.source_path || '';
@@ -65,11 +68,30 @@
   const closeOutside = (event: MouseEvent) => {
     if (menuOpen && !menuEl?.contains(event.target as Node)) menuOpen = false;
   };
+  const closeOnFocusExit = (event: FocusEvent) => {
+    if (menuOpen && event.relatedTarget instanceof Node && !menuEl.contains(event.relatedTarget)) menuOpen = false;
+  };
   const closeOnEscape = (event: KeyboardEvent) => {
-    if (menuOpen && event.key === 'Escape') {
+    if (menuOpen && event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      event.stopPropagation();
       menuOpen = false;
-      menuEl?.querySelector('summary')?.focus();
+      void restoreHeaderFocus();
     }
+  };
+  const restoreHeaderFocus = async (trigger: HTMLElement | null = workspaceOptionsSummary) => {
+    await tick();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  };
+  const openImportReport = (trigger: HTMLElement) => {
+    menuOpen = false;
+    importReportTrigger = trigger;
+    importReportOpen = true;
+  };
+  const closeImportReport = () => {
+    importReportOpen = false;
+    void restoreHeaderFocus(importReportTrigger);
+    importReportTrigger = null;
   };
   const changeTheme = (event: Event) => {
     const next = parseTheme((event.currentTarget as HTMLSelectElement).value);
@@ -78,7 +100,7 @@
 
 </script>
 
-<svelte:document on:click={closeOutside} on:keydown={closeOnEscape} />
+<svelte:document on:click={closeOutside} />
 
 <header class="app-header">
   <div class="header-left">
@@ -125,13 +147,16 @@
       <button type="button" class="import-report-indicator"
         class:incomplete={meta.import_report.skippedRecords > 0 || meta.import_report.unreadableTail}
         aria-label="View import report" title={importReportSummary(meta.import_report)}
-        on:click={() => importReportOpen = true}>
+        on:click={(event) => openImportReport(event.currentTarget)}>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3h.01" /></svg>
         <span>{importReportSummary(meta.import_report)}</span>
       </button>
     {/if}
-    <details class="workspace-menu" bind:this={menuEl} bind:open={menuOpen}>
-      <summary class="icon-button" aria-label="Workspace options" title="Workspace options" aria-expanded={menuOpen}>
+    <!-- Details handles Escape only for its focused summary or descendants. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <details class="workspace-menu" bind:this={menuEl} bind:open={menuOpen}
+      on:focusout={closeOnFocusExit} on:keydown={closeOnEscape}>
+      <summary bind:this={workspaceOptionsSummary} class="icon-button" aria-label="Workspace options" title="Workspace options" aria-expanded={menuOpen}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" />
         </svg>
@@ -164,7 +189,7 @@
         </div>
         <button type="button" class="menu-action" on:click={() => { menuOpen = false; appearanceOpen = true; }}>Appearance…</button>
         {#if meta?.import_report}
-          <button type="button" class="menu-action" on:click={() => { menuOpen = false; importReportOpen = true; }}>Import report…</button>
+          <button type="button" class="menu-action" on:click={() => openImportReport(workspaceOptionsSummary)}>Import report…</button>
         {/if}
         <button
           type="button"
@@ -198,10 +223,10 @@
   </div>
 </header>
 
-{#if appearanceOpen}<AppearanceDialog bind:this={appearanceDialog} on:close={() => { appearanceOpen = false; menuEl?.querySelector('summary')?.focus(); }} />{/if}
+{#if appearanceOpen}<AppearanceDialog bind:this={appearanceDialog} on:close={() => { appearanceOpen = false; void restoreHeaderFocus(); }} />{/if}
 {#if importReportOpen && meta?.import_report}
   {#key meta.id}
-    <ImportReportDialog bind:this={importReportDialog} {backend} projectId={meta.id} report={meta.import_report} {fileName} format={meta.source_format} on:close={() => importReportOpen = false} />
+    <ImportReportDialog bind:this={importReportDialog} {backend} projectId={meta.id} report={meta.import_report} {fileName} format={meta.source_format} on:close={closeImportReport} />
   {/key}
 {/if}
 

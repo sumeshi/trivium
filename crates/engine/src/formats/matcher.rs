@@ -200,14 +200,16 @@ impl<'a> FormatOccurrences<'a> {
                 check()?;
             }
             self.attempts = self.attempts.wrapping_add(1);
-            let end = self
-                .url_segments
-                .as_mut()
-                .map_or(self.text.len(), |segments| segments.end_at(self.offset));
+            let (end, matching_text) = if let Some(segments) = &mut self.url_segments {
+                let end = segments.end_at(self.offset, check)?;
+                (end, segments.matching_text())
+            } else {
+                (self.text.len(), self.text)
+            };
             let Some(captures) = self
                 .matcher
                 .regex
-                .captures_at(&self.text[..end], self.offset)
+                .captures_at(&matching_text[..end], self.offset)
             else {
                 if end < self.text.len() {
                     self.offset = end;
@@ -226,6 +228,7 @@ impl<'a> FormatOccurrences<'a> {
             });
             if let Some(value) = value.filter(|value| value.start() < value.end()) {
                 if value.end() > self.offset {
+                    let raw = &self.text[value.start()..value.end()];
                     // Reuse delimiter context, e.g. `IP,IP`, without duplicating
                     // or overlapping captured values. Anchors keep full-cell meaning.
                     // The closing quote of a quoted path has already been paired.
@@ -238,19 +241,19 @@ impl<'a> FormatOccurrences<'a> {
                         whole.end()
                     };
                     if (self.matcher.bracketed_ipv6_after_colon
-                        && !ipv6::accepts_boundary(&self.text[..value.start()], value.as_str()))
+                        && !ipv6::accepts_boundary(&self.text[..value.start()], raw))
                         || (self.matcher.recognize_mac_labels
                             && !mac::accepts_boundary(&self.text[..value.start()]))
                         || self
                             .matcher
                             .definition
                             .validation
-                            .is_some_and(|kind| !super::validation::accepts(kind, value.as_str()))
+                            .is_some_and(|kind| !super::validation::accepts(kind, raw))
                     {
                         continue;
                     }
                     return Ok(Some(FormatOccurrence {
-                        value: value.as_str(),
+                        value: raw,
                         start: value.start(),
                         end: value.end(),
                     }));

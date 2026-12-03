@@ -217,11 +217,17 @@ fn invalid_replacement_preserves_a_saved_user_definition() {
     let original = fs::read(&path).unwrap();
     let mut invalid = definition.clone();
     invalid.pattern = "(?=unsupported-lookahead)".into();
-    assert!(save_format(&directory.0, &invalid).is_err());
+    assert!(matches!(
+        save_format(&directory.0, &invalid),
+        Err(AppError::InvalidFormatDefinition(_))
+    ));
     assert_eq!(fs::read(&path).unwrap(), original);
     invalid = definition;
     invalid.schema_version = 2;
-    assert!(save_format(&directory.0, &invalid).is_err());
+    assert!(matches!(
+        save_format(&directory.0, &invalid),
+        Err(AppError::InvalidFormatDefinition(_))
+    ));
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 
@@ -339,7 +345,10 @@ fn managed_directory_and_definition_symlinks_are_rejected() {
     fs::create_dir(&outside).unwrap();
     let root_link = directory.0.join("linked");
     symlink(&outside, &root_link).unwrap();
-    assert!(save_format(&root_link, &custom("marker")).is_err());
+    assert!(matches!(
+        save_format(&root_link, &custom("marker")),
+        Err(AppError::Message(_))
+    ));
     assert!(list_formats(&root_link).is_err());
     let root = directory.0.join("formats");
     fs::create_dir(&root).unwrap();

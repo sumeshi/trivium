@@ -27,6 +27,7 @@
   let top = y;
   let showingOffsets = false;
   let closed = false;
+  const offsetGridColumns = 4;
   $: displayedOffset = displayFormat === 'original' || displayFormat === 'iso' ? null : displayFormat;
   $: offsets = displayedOffset && !UTC_OFFSETS.includes(displayedOffset)
     ? [...UTC_OFFSETS, displayedOffset] : UTC_OFFSETS;
@@ -71,9 +72,20 @@
     }
     const buttons = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
     const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    const next = event.key === 'ArrowDown' || (showingOffsets && event.key === 'ArrowRight') ? (at + 1) % buttons.length
-      : event.key === 'ArrowUp' || (showingOffsets && event.key === 'ArrowLeft') ? (at - 1 + buttons.length) % buttons.length
-      : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+    let next: number | null;
+    if (showingOffsets && at > 0 && event.key.startsWith('Arrow')) {
+      // Back is the first button. Grid navigation stays in the offset list.
+      const column = (at - 1) % offsetGridColumns;
+      next = event.key === 'ArrowDown' ? at + offsetGridColumns
+        : event.key === 'ArrowUp' ? at - offsetGridColumns
+        : event.key === 'ArrowRight' ? at + (column < offsetGridColumns - 1 ? 1 : 0)
+        : event.key === 'ArrowLeft' ? at - (column > 0 ? 1 : 0) : null;
+      if (next !== null && (next < 1 || next >= buttons.length)) next = at;
+    } else {
+      next = event.key === 'ArrowDown' || (showingOffsets && event.key === 'ArrowRight') ? (at + 1) % buttons.length
+        : event.key === 'ArrowUp' || (showingOffsets && event.key === 'ArrowLeft') ? (at - 1 + buttons.length) % buttons.length
+        : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : null;
+    }
     if (next === null) return;
     event.preventDefault();
     buttons[next]?.focus();
@@ -97,7 +109,7 @@
   </span>
   {#if showingOffsets && columnKind === 'datetime'}
     <button type="button" role="menuitem" on:click={() => showOffsets(false)}>Back to column actions</button>
-    <div class="utc-offset-list" role="group" aria-label="UTC offsets">
+    <div class="utc-offset-list" role="group" aria-label="UTC offsets" style:--offset-columns={offsetGridColumns}>
       {#each offsets as offset (offset)}
         <button type="button" role="menuitemradio" aria-checked={offset === displayedOffset}
           aria-label={`UTC${offset}`} class:offset-default={offset === '+00:00' && !displayedOffset}
@@ -143,7 +155,7 @@
   .column-menu-label { display: flex; align-items: baseline; gap: 7px; padding: 4px 7px 5px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 10.5px; white-space: nowrap; }
   .column-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .column-menu-type { flex-shrink: 0; font-weight: 400; }
-  .utc-offset-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 2px; }
+  .utc-offset-list { display: grid; grid-template-columns: repeat(var(--offset-columns), minmax(0, 1fr)); gap: 2px; padding: 2px; }
   .utc-offset-list button { text-align: center; padding: 4px 5px; font-variant-numeric: tabular-nums; }
   .utc-offset-list button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); }
 </style>

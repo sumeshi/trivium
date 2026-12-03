@@ -169,6 +169,10 @@
     page = 0;
   }
 
+  function recalculate() {
+    if (!loading && groupColumns.length > 0) refreshRevision += 1;
+  }
+
   function toggle(key: string) {
     const next = new Set(expanded);
     if (next.has(key)) next.delete(key);
@@ -247,8 +251,9 @@
       aria-label="Back one group" title="Remove the last group filter; keep grouping levels">← Back</button>
     <button type="button" class="text-button" on:click={ungroupAll} disabled={groupColumns.length === 0 && !$groupSelection}
       title="Remove all grouping levels and their filters">Ungroup all</button>
-    <button type="button" class="icon-button" on:click={() => refreshRevision += 1}
-      disabled={loading || groupColumns.length === 0} title="Recalculate groups" aria-label="Recalculate groups">
+    <button type="button" class="icon-button" on:click={recalculate}
+      disabled={groupColumns.length === 0} aria-disabled={loading || groupColumns.length === 0} aria-busy={loading}
+      title="Recalculate groups" aria-label="Recalculate groups">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 7a7 7 0 0 1 11.6-2L20 8M4 16l2.3 3A7 7 0 0 0 17.9 17" /></svg>
     </button>
     <button type="button" class="icon-button" on:click={openResults}
@@ -424,7 +429,8 @@
   .group-time-column { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 11px; }
   .group-time-column select { flex: 1; min-width: 0; }
   .icon-button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--muted); }
-  .icon-button:hover:not(:disabled), .text-button:hover:not(:disabled) { color: var(--fg); background: var(--accent-soft); }
+  .icon-button:hover:not(:disabled, [aria-disabled="true"]), .text-button:hover:not(:disabled) { color: var(--fg); background: var(--accent-soft); }
+  .icon-button[aria-disabled="true"]:not(:disabled) { opacity: .45; cursor: default; }
   .icon-button:focus-visible, .expand-group:focus-visible, .group-value:focus-visible, .group-occurrence:focus-visible, .text-button:focus-visible, .path-part:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   button:disabled { opacity: .4; }
   .group-levels { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }

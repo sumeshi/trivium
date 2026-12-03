@@ -14,7 +14,7 @@ import type { LoadProjectResponse } from "./types.ts";
 
 const ipv4: FormatDefinition = { schemaVersion: 1, id: "ipv4", name: "IPv4", pattern: "(?P<value>[0-9]+(?:\\.[0-9]+){3})", valueGroup: "value" };
 
-test("clean pattern file operations retain the owning tab through the picker and the file transfer", () => runSvelteTest(String.raw`
+test("clean pattern file operations retain the owning popover and tab through the picker and transfer", () => runSvelteTest(String.raw`
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
@@ -28,7 +28,7 @@ const Filters=await compileHeadless('FilterControls');
 const pattern=await mountHeadless(Picker);
 const search=await mountHeadless(Search);
 const filters=await mountHeadless(Filters);
-search.$inject_state({patternPicker:pattern});
+search.$inject_state({patternPicker:pattern,searchToolsEl:{}});
 filters.$inject_state({searchControls:search});
 const definition={schemaVersion:1,id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
 for (const [operation,chooser,transfer] of [
@@ -45,6 +45,7 @@ for (const [operation,chooser,transfer] of [
   if(operation==='exportPattern')assert.deepEqual(JSON.parse(args.contents),definition);
   return new Promise(resolve=>{finishTransfer=resolve;enteredTransfer();});
  });
+ search.$inject_state({patternsOpen:true});
  assert.equal(filters.blocksToolNavigation(),false);
  const running=pattern.$capture_state()[operation](definition);
  await pickerStarted;
@@ -52,10 +53,18 @@ for (const [operation,chooser,transfer] of [
  assert.equal(filters.blocksToolNavigation(),true);
  choose('/selected/pattern.json');await transferStarted;
  assert.equal(filters.blocksToolNavigation(),true);
+ search.$capture_state().outside({composedPath:()=>[]});
+ assert.equal(search.$capture_state().patternsOpen,true,'an outside click cannot unmount the accepted file operation');
+ assert.equal(search.dismissPopover(),true,'Escape is consumed by the Patterns popover');
+ search.$capture_state().openSearchPopover('scope');
+ assert.equal(search.$capture_state().patternsOpen,true);
+ assert.equal(search.$capture_state().scopeOpen,false);
  finishTransfer(operation==='importPattern'?JSON.stringify(definition):undefined);
  await running;
  assert.equal(filters.blocksToolNavigation(),false);
  if(operation==='importPattern')assert.deepEqual(JSON.parse(pattern.$capture_state().json),definition);
+ search.close();
+ assert.equal(search.$capture_state().patternsOpen,false,'the completed popover can close again');
 }
 pattern.$destroy();search.$destroy();filters.$destroy();workspace.dispose();clearMocks();
 `,20_000));

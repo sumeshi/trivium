@@ -124,11 +124,21 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
                  lambda text: "3 values" in text and "Missing 1" in text and "Unparseable 1" in text,
                  "manual datetime stats histogram")
         assert not web.script("return !!document.querySelector('.stats-summary');"), "Column stats omit the redundant kind, missing and unique summary row"
+        web.click(web.node('.rare-section summary'))
+        web.write('input[aria-label="Rare maximum frequency"]', "2")
+        web.write('input[aria-label="Histogram buckets"]', "3")
         web.drawer("Time analysis")
         assert web.script("return document.querySelector('[aria-label=\"Time column\"]').value;") == timestamp
+        before = web.checkpoint()
         web.drawer("Column stats")
         assert web.script("return document.querySelector('[aria-label=\"Stats column\"]').value;") == timestamp
         assert web.script("return document.querySelector('[aria-label=\"Histogram interpretation\"]').value;") == "datetime"
+        for name, key, value in [("column_stats", "rareMax", 2), ("histogram", "buckets", 3)]:
+            wait_for(lambda: next((entry for entry in web.trace(after=before)
+                     if entry["name"] == name and "result" in entry
+                     and entry["request"].get("column") == timestamp
+                     and entry["request"].get(key) == value), None),
+                     bool, f"remounted Column stats requests {key}={value}")
 
         checked = []
         for kind in ("and", "or"):

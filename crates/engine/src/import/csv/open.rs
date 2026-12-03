@@ -99,7 +99,7 @@ impl CsvImporter {
             columns: prepared.columns,
             flag_columns: Ok(prepared.flag_columns),
             recover: options.recover,
-            allow_short_rows: columns.allow_short_rows,
+            strict_min_fields: prepared.strict_min_fields,
             recovery_input: options.recover.then(|| RecoveryInput {
                 path: path.to_owned(),
                 delimiter,

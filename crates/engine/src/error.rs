@@ -17,6 +17,8 @@ pub enum AppError {
     InvalidImportSource(String),
     #[error("{0}")]
     InvalidIocRules(String),
+    #[error("{0}")]
+    InvalidFormatDefinition(String),
     #[error(transparent)]
     BulkUndoRejected(#[from] BulkUndoRejection),
     #[error(transparent)]

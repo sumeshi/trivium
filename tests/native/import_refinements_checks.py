@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import uuid
 
+from column_pin_checks import _key
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from import_recovery_checks import _install_picker, _pick, _set_checkbox, _import, _values
 from row_navigation import open_project, wait_for
@@ -31,6 +32,27 @@ def _close_report(web) -> None:
     web.named("Close import report", ".import-report-dialog")
     wait_for(lambda: web.script("return !document.querySelector('.import-report-dialog');"),
              bool, "saved import settings close")
+
+
+def _verify_import_report_keyboard_return(web) -> None:
+    summary = web.node('.workspace-menu summary')
+    indicator = web.node('[aria-label="View import report"]')
+    for trigger in (summary, indicator):
+        web.script("arguments[0].focus();", trigger)
+        _key(web, "\ue007")
+        if trigger == summary:
+            web.script("""
+              [...document.querySelectorAll('.workspace-options button')]
+                .find(button=>button.textContent.trim()==='Import report…').focus();
+            """)
+            _key(web, "\ue007")
+        wait_for(lambda: web.script("""
+          return document.activeElement===document.querySelector('.import-report-dialog .dialog-close');
+        """), bool, "opening Import report focuses its Close button")
+        _key(web, "\ue00c")
+        wait_for(lambda: web.script("""
+          return !document.querySelector('.import-report-dialog')&&document.activeElement===arguments[0];
+        """, trigger), bool, "Escape closes Import report and restores its visible control")
 
 
 def _dismiss_report_from_outside(web) -> None:
@@ -186,6 +208,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         diagnostics = recovered["import_report"]
         assert diagnostics["issueCount"] == 35 and len(diagnostics["issues"]) == 30, diagnostics
         assert diagnostics["fullDiagnostics"] is True and diagnostics["recover"] is True
+        _verify_import_report_keyboard_return(web)
         fields = _open_report(web)
         assert fields["Mode"] == "Recovery", fields
         assert web.script("return document.querySelectorAll('.import-report-dialog tbody tr').length;") == 30

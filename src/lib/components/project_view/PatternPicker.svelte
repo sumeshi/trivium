@@ -20,8 +20,7 @@
   let editing: 'new' | 'json' | null = null;
   let original: FormatDefinition | null = null;
   let busy = false, loading = true, destroyed = false;
-  let fileOperationPending = false;
-  export function blocksProjectNavigation(): boolean { return fileOperationPending; }
+  export function blocksProjectNavigation(): boolean { return busy; }
   $: visible = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
   $: originalJson = original === null ? null : JSON.stringify(original, null, 2);
   $: dirty = editing === 'new' ? Boolean(name || pattern || valueGroup)
@@ -72,7 +71,7 @@
   async function importPattern() {
     const service = get(backend);
     if (!service || busy) return;
-    busy = fileOperationPending = true; error = '';
+    busy = true; error = '';
     try {
       await acceptSavePreparation(async () => {
         const source = await open({ multiple: false, filters: [{ name: 'Trivium pattern', extensions: caseInsensitivePickerExtensions(['json']) }] });
@@ -89,12 +88,12 @@
         original = null; json = JSON.stringify(definition, null, 2); editing = 'json';
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not read pattern file.'); }
-    finally { fileOperationPending = false; if (!destroyed) busy = false; }
+    finally { if (!destroyed) busy = false; }
   }
   async function exportPattern(definition: FormatDefinition) {
     if (busy) return;
     const snapshot = structuredClone(definition);
-    busy = fileOperationPending = true; error = '';
+    busy = true; error = '';
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('pattern', formatFileName(snapshot));
@@ -102,7 +101,7 @@
         await exportDefinitionFile('pattern', destination, JSON.stringify(snapshot, null, 2) + '\n');
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not export pattern.'); }
-    finally { fileOperationPending = false; if (!destroyed) busy = false; }
+    finally { if (!destroyed) busy = false; }
   }
 </script>
 
@@ -110,11 +109,11 @@
   {#if editing}
     <div class="pattern-form" aria-label="Pattern editor">
       {#if editing === 'new'}
-        <label>Name<input aria-label="Pattern name" bind:value={name} autocomplete="off" /></label>
-        <label>Regular expression<textarea aria-label="Pattern expression" bind:value={pattern} rows="3" spellcheck="false" placeholder="(?i)error|warning"></textarea></label>
-        <label>Capture group<input aria-label="Pattern capture group" bind:value={valueGroup} placeholder="Whole match" autocomplete="off" /></label>
+        <label>Name<input aria-label="Pattern name" bind:value={name} autocomplete="off" disabled={busy} /></label>
+        <label>Regular expression<textarea aria-label="Pattern expression" bind:value={pattern} rows="3" spellcheck="false" placeholder="(?i)error|warning" disabled={busy}></textarea></label>
+        <label>Capture group<input aria-label="Pattern capture group" bind:value={valueGroup} placeholder="Whole match" autocomplete="off" disabled={busy} /></label>
       {:else}
-        <label>Definition JSON<textarea class="definition-json" aria-label="Pattern definition JSON" bind:value={json} rows="12" spellcheck="false"></textarea></label>
+        <label>Definition JSON<textarea class="definition-json" aria-label="Pattern definition JSON" bind:value={json} rows="12" spellcheck="false" disabled={busy}></textarea></label>
       {/if}
       <div class="pattern-actions">
         <button type="button" class="ghost compact-action" on:click={() => { editing = null; error = ''; }} disabled={busy}>Cancel</button>

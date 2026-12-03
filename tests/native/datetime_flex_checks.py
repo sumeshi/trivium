@@ -93,6 +93,15 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         web.results(2)
         matched = web.command("query_project_rows", {**web.query(), "offset": 0, "limit": 20})
         assert [row["row_index"] for row in matched["rows"]] == [5, 6], matched
+        web.drawer("Time analysis")
+        web.choose('select[aria-label="Time column"]', "")
+        wait_for(lambda: web.script("return !document.querySelector('.time-panel .time-section');"),
+                 bool, "clearing the datetime column removes Time analysis results")
+        web.drawer("Timeline")
+        before = web.checkpoint()
+        web.drawer("Time analysis")
+        assert web.script("return document.querySelector('[aria-label=\"Time column\"]').value;") == ""
+        assert not any(entry["name"] == "time_analysis" for entry in web.trace(after=before))
         web.close_drawer()
         web.named("Clear all filters")
         web.results(len(values))

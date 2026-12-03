@@ -1,6 +1,8 @@
 mod annotations;
 pub(crate) mod atomic;
 pub mod csv;
+mod csv_fields;
+pub(crate) use csv_fields::CsvRecord;
 mod csv_record_limit;
 pub(crate) use csv_record_limit::write_checked_csv;
 

@@ -23,8 +23,8 @@
   import ExtractPanel from './ExtractPanel.svelte';
   import IocRulesPanel from './IocRulesPanel.svelte';
   import type { ExtractPanelState, ExtractPending } from '../../extractTypes';
-  import { DEFAULT_TIME_ANALYSIS_INPUTS } from '../../timeAnalysisInputs';
-  import type { TimeAnalysisInputs } from '../../timeAnalysisInputs';
+  import { initialAnalysisInputs } from '../../analysisInputs';
+  import type { AnalysisInputs } from '../../analysisInputs';
   import { useWorkspace } from "../../workspaceContext";
   const workspace = useWorkspace();
   const {
@@ -37,7 +37,7 @@
   export let extractPending: ExtractPending | null = null;
   export let extractError: string | null = null;
   export let extractSession: ExtractPanelState | null = null;
-  export let timeAnalysisSession: TimeAnalysisInputs | null = null;
+  export let analysisSession: AnalysisInputs | null = null;
   export let groupSession: GroupPanelSettings | null = null;
   export let groupReady = true;
   export let openingGroupResults = false;
@@ -89,27 +89,20 @@
   let restoredGrouping: GroupPanelSettings | null = null;
   // Keep small analysis inputs while inactive panels are unmounted. Results
   // and request scopes remain owned by the mounted panel.
-  let timelineColumn = "";
-  let timelineView: "flags" | "tags" = "flags";
-  let timeAnalysisInputs = { ...DEFAULT_TIME_ANALYSIS_INPUTS };
-  let statsColumn = "";
-  let statsHistogramMode: "auto" | "datetime" = "auto";
+  let analysisInputs = initialAnalysisInputs();
   let analysisProjectId = "";
   let extractColumns: string[] | null = null;
   let extractScope: 'all' | 'filtered' = 'filtered';
   $: if (($projectDetail?.project.meta.id ?? "") !== analysisProjectId) {
     analysisProjectId = $projectDetail?.project.meta.id ?? "";
     bookmarkMenuOpen = false;
-    timelineColumn = statsColumn = "";
-    timelineView = "flags";
-    timeAnalysisInputs = { ...(timeAnalysisSession ?? DEFAULT_TIME_ANALYSIS_INPUTS) };
+    analysisInputs = analysisSession ? structuredClone(analysisSession) : initialAnalysisInputs();
     extractColumns = extractSession?.selectedColumns ? [...extractSession.selectedColumns] : null;
     extractScope = extractSession?.scope ?? 'filtered';
     if (extractSession?.open) {
       activeTool = 'extract';
       rememberedTools.filters = 'extract';
     }
-    statsHistogramMode = "auto";
   }
   $: if (analysisProjectId !== groupingProjectId || groupSession !== restoredGrouping) {
     groupingProjectId = analysisProjectId;
@@ -130,8 +123,8 @@
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
   }
-  export function snapshotTimeAnalysis(): TimeAnalysisInputs {
-    return { ...timeAnalysisInputs };
+  export function snapshotAnalysisInputs(): AnalysisInputs {
+    return structuredClone(analysisInputs);
   }
   export function blocksToolNavigation(): boolean {
     return presetControls?.blocksProjectNavigation() === true || iocPanel?.blocksProjectNavigation() === true
@@ -559,15 +552,17 @@
             bind:selectedColumns={extractColumns} bind:scope={extractScope}
             on:extract={(event) => dispatch('extract', event.detail)} />
         {:else if activeTool === 'stats'}
-          <StatsPanel open={true} bind:column={statsColumn} bind:histogramMode={statsHistogramMode} />
+          <StatsPanel open={true}
+            bind:column={analysisInputs.stats.column} bind:histogramMode={analysisInputs.stats.histogramMode}
+            bind:rareMax={analysisInputs.stats.rareMax} bind:bucketCount={analysisInputs.stats.bucketCount} />
         {:else if activeTool === 'groups'}
           <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
             openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:openResults on:jumpOccurrence />
         {:else if activeTool === 'time'}
-          <TimePanel open={true} bind:inputs={timeAnalysisInputs} />
+          <TimePanel open={true} bind:inputs={analysisInputs.time} />
         {:else if activeTool === 'timeline'}
-          <TimelinePanel open={true} bind:column={timelineColumn} bind:view={timelineView} />
+          <TimelinePanel open={true} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view} />
         {:else if activeTool === 'presets'}
           <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths} on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}

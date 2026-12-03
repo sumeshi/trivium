@@ -141,13 +141,9 @@ impl PhysicalPositions {
     /// Do not retain csv-core's LF-only line number in user-facing reasons.
     pub(crate) fn error(&self, error: &csv::Error) -> String {
         match error.kind() {
-            csv::ErrorKind::Utf8 { pos, err } => self.line(pos.as_ref()).map(|line| {
-                format!(
-                    "Invalid UTF-8 in CSV record at line {line}, field {}, byte {}.",
-                    err.field() + 1,
-                    err.valid_up_to()
-                )
-            }),
+            csv::ErrorKind::Utf8 { pos, err } => self
+                .line(pos.as_ref())
+                .map(|line| Self::utf8_error(line, err)),
             csv::ErrorKind::UnequalLengths {
                 pos,
                 expected_len,
@@ -158,6 +154,14 @@ impl PhysicalPositions {
             _ => return error.to_string(),
         }
         .unwrap_or_else(|_| error.to_string())
+    }
+
+    pub(crate) fn utf8_error(line: usize, error: &csv::Utf8Error) -> String {
+        format!(
+            "Invalid UTF-8 in CSV record at line {line}, field {}, byte {}.",
+            error.field() + 1,
+            error.valid_up_to()
+        )
     }
 }
 

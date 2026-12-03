@@ -2,7 +2,7 @@ import { get, writable } from "svelte/store";
 import type { Backend } from "./backend";
 import type { FormatCatalogEntry, FormatDefinition } from "./formats";
 import { formatDefinitionKey } from "./formats.ts";
-import { acceptSave } from "./saveDrain.ts";
+import { acceptSavePreparation } from "./saveDrain.ts";
 import { errorMessage } from "./errors.ts";
 
 export type FormatCatalogBackend = Pick<Backend, "listFormats" | "saveFormat" | "deleteFormat">;
@@ -43,7 +43,9 @@ export function ensureFormatsLoaded(backend: FormatCatalogBackend, force = false
 }
 
 function enqueue<T>(work: () => Promise<T>): Promise<T> {
-  return acceptSave(() => {
+  // The queued lookup and replacement prompt must finish before close. The
+  // backend tracks the actual storage mutation once the user accepts it.
+  return acceptSavePreparation(() => {
     const next = writes.catch(() => {}).then(work);
     writes = next.then(() => {}, () => {});
     return next;

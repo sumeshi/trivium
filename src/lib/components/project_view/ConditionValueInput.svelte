@@ -5,9 +5,9 @@
   import type { ColumnKind } from "../../types";
   import type { EditorCondition } from "../../stores/condition";
   import { conditionValues, isIncompleteTextCondition } from "../../stores/condition";
-  import { conditionValueForEditor, conditionValueHelp, createConditionValueChecker, editedConditionValue,
-    isOrderedCondition, replaceConditionValueRange, utcPickerValue } from "../../conditionValueInput";
+  import { conditionValueHelp, createConditionValueChecker, isOrderedCondition, utcPickerValue } from "../../conditionValueInput";
   import type { ConditionValueCheckState } from "../../conditionValueInput";
+  import { editedTextareaText, pastedTextareaText, textForTextarea } from "../../textareaText";
   import { formats } from "../../patternCatalog";
   import { useWorkspace } from "../../workspaceContext";
   const { backend, projectDetail, patchCondition, setConditionFormat } = useWorkspace();
@@ -58,12 +58,8 @@
 
   const setValue = (value: string) => patchCondition(node.id, { value, exact: false });
   const pasteValue = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const pasted = event.clipboardData?.getData("text/plain");
-    if (!pasted || (!pasted.includes("\r") && !node.value.includes("\r"))) return;
-    event.preventDefault();
-    const { selectionStart, selectionEnd } = event.currentTarget;
-    event.currentTarget.setRangeText(conditionValueForEditor(pasted), selectionStart, selectionEnd, "end");
-    setValue(replaceConditionValueRange(node.value, selectionStart, selectionEnd, pasted));
+    const pasted = pastedTextareaText(node.value, event);
+    if (pasted !== undefined) setValue(pasted);
   };
   const choosePattern = (id: string) => {
     const entry = get(formats).find(item => item.definition.id === id);
@@ -84,10 +80,10 @@
       bind:this={inputEl}
       rows={/[\r\n]/.test(node.value) ? 3 : 1}
       inputmode={kind === "int" && ordered ? "numeric" : undefined}
-      value={conditionValueForEditor(node.value)}
+      value={textForTextarea(node.value)}
       placeholder={help.placeholder}
       title={inputHint}
-      on:input={(event) => setValue(editedConditionValue(node.value, event.currentTarget.value, event.currentTarget.selectionStart))}
+      on:input={(event) => setValue(editedTextareaText(node.value, event.currentTarget.value, event.currentTarget.selectionStart))}
       on:paste={pasteValue}
       aria-label="Value"
       aria-describedby={`condition-help-${node.id} condition-check-${node.id}`}

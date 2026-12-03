@@ -43,6 +43,38 @@ afterEach(async () => {
   await flushAllSaves().catch(() => {});
 });
 
+test("import progress and failures identify files using the desktop's path separators", async () => {
+  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const oldTauri = Object.getOwnPropertyDescriptor(globalThis, "isTauri");
+  const host = { __TAURI_INTERNALS__: { plugins: { path: { sep: "/" } } } };
+  Object.defineProperty(globalThis, "window", { value: host, configurable: true });
+  Object.defineProperty(globalThis, "isTauri", { value: true, configurable: true });
+  try {
+    for (const [sep, path, fileName] of [
+      ["/", "/logs/C:\\Host-A\\activity.csv", "C:\\Host-A\\activity.csv"],
+      ["\\", "C:\\logs/group\\activity.csv", "activity.csv"],
+      ["\\", "\\\\server\\share\\activity.csv", "activity.csv"],
+    ]) {
+      host.__TAURI_INTERNALS__.plugins.path.sep = sep;
+      const pending = deferred();
+      const f = fixture(async () => { await pending.promise; throw "Malformed data"; });
+      f.controller.setPendingFiles([path]);
+      const importing = f.controller.createProjects();
+      const progress = get(f.controller.state).importProgress;
+      pending.resolve();
+      const result = await importing;
+      assert.equal(progress?.fileName, fileName);
+      assert.deepEqual(result.failures, [{ path, fileName, message: "Malformed data" }]);
+      f.controller.dispose();
+    }
+  } finally {
+    if (oldWindow) Object.defineProperty(globalThis, "window", oldWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+    if (oldTauri) Object.defineProperty(globalThis, "isTauri", oldTauri);
+    else Reflect.deleteProperty(globalThis, "isTauri");
+  }
+});
+
 test("a rejected source keeps its diagnostic without blocking close, while a write failure still blocks it", async () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });

@@ -267,7 +267,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         report["unverified"].append("Windows OS file drag and drop")
         return
     token = uuid.uuid4().hex[:8]
-    csv = root / f"drop space {token}.CsV"
+    csv = root / f"drop backslash\\space {token}.CsV"
     jsonl = root / f"ドロップ調査 {token}.jsonl"
     note_import = root / f"drop-note-{token}.csv"
     saving_import = root / f"drop-saving-note-{token}.csv"
@@ -312,6 +312,13 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
             lambda value: value == expected, "native URI list supplies both exact full paths")
         assert web.script("return [...document.querySelectorAll('.pending-files li')].map(e=>e.textContent.trim());") == [csv.name, jsonl.name]
         web.choose('select[aria-label="CSV delimiter"]', "\t")
+        web.named("Preview import", ".workspace-drawer")
+        wait_for(lambda: web.script("""
+            return { name:document.querySelector('.preview-heading [title]')?.textContent.trim(),
+                rows:document.querySelectorAll('.preview-table tbody tr').length };
+        """), lambda value: value == {"name": csv.name, "rows": 2},
+                 "preview keeps the full name and reads both rows of the selected native file")
+        web.named("Preview import", ".workspace-drawer")
         source = GtkFileSource([csv, jsonl], evidence, f"{token}-cancel-options")
         _cancel(web, source, pointer)
         source.close()
@@ -370,7 +377,8 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.screenshot(evidence / "native-external-file-drop.png")
         report["file_drop"] = {"input": "Cross-process GTK text/uri-list with XTest pointer input",
             "overlay_before_release": True, "leave_clears_overlay": True, "cancel_preserves_tab_delimiter": True,
-            "space_and_unicode_paths": True, "manual_import_only": True, "actual_imported_tabs": 2,
+            "space_and_unicode_paths": True, "literal_backslash_preserved_in_file_name": True,
+            "manual_import_only": True, "actual_imported_tabs": 2,
             "csv_tab_and_jsonl_rows_verified": True, "source_bytes_unchanged": True,
             "unsupported_file_rejected": True, "directory_and_bare_extension_rejected": True, "native_picker_calls": 0,
             "nearby_modal_rejects_drop": True, "nearby_cancel_preserves_horizontal_scroll": True}

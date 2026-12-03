@@ -63,7 +63,19 @@ def _custom_pattern(web, name):
         document.querySelector('[aria-label="Pattern expression"]').value];
     """) == [name, "TOKEN-[0-9]{2}"], "A dismissed pattern draft keeps its name and expression"
     checkpoint = web.checkpoint()
-    web.named("Save pattern", "#search-pattern-menu")
+    web.script("window.__workspaceHold={name:'save_format',ready:false,release:null};")
+    try:
+        web.named("Save pattern", "#search-pattern-menu")
+        wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "native pattern Save acknowledgement is held")
+        assert web.script("""
+          const controls=[...document.querySelectorAll('.pattern-form input, .pattern-form textarea')];
+          return controls.length===3&&controls.every(control=>control.disabled);
+        """), "Pattern fields stay locked until the accepted save settles"
+        web.tap(web.element('.project-title'))
+        still_open = web.script("return !!document.querySelector('#search-pattern-menu')?.getClientRects().length;")
+        assert still_open, "An outside click cannot dismiss the active pattern save"
+    finally:
+        web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
     entry = wait_for(lambda: next((item for item in reversed(web.trace(after=checkpoint)) if item["name"] == "save_format"), None),
         lambda item: bool(item and "result" in item), "custom pattern saves through the actual Rust catalog")
     definition = entry["request"]["definition"]

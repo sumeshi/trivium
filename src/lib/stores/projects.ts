@@ -3,7 +3,7 @@ import { createOwnedRequests } from "../workspaceRequests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectSummary } from "../types";
-import { defaultImportOptions, isCsvSource } from "../importOptions.ts";
+import { defaultImportOptions, importFileName, isCsvSource } from "../importOptions.ts";
 
 export interface ProjectsState {
   projects: ProjectSummary[];
@@ -41,8 +41,6 @@ export interface ProjectImportResult {
   cancelled: boolean;
   openError?: string;
 }
-
-const fileName = (path: string) => path.split(/[/\\]/).at(-1) ?? path;
 
 function retainDelimiters(delimiters: ReadonlyMap<string, string>, paths: readonly string[]) {
   const retained = new Map<string, string>();
@@ -259,7 +257,8 @@ export function createProjectController(backend: Backend) {
         if (disposed || get(state).cancellingImport) break;
         const requestId = crypto.randomUUID();
         importRequestId = requestId;
-        state.update((value) => ({ ...value, importProgress: { index: index + 1, total: paths.length, fileName: fileName(path) } }));
+        const fileName = importFileName(path);
+        state.update((value) => ({ ...value, importProgress: { index: index + 1, total: paths.length, fileName } }));
         try {
           const csv = isCsvSource(path);
           const summary = await backend.createProject({
@@ -283,7 +282,7 @@ export function createProjectController(backend: Backend) {
           }));
         } catch (error) {
           if (get(state).cancellingImport && isJobCancelled(error)) break;
-          const failure = { path, fileName: fileName(path), message: errorMessage(error, "Failed to import file.") };
+          const failure = { path, fileName, message: errorMessage(error, "Failed to import file.") };
           result.failures.push(failure);
           if (!disposed) state.update((value) => ({ ...value, importFailures: [...result.failures] }));
         } finally {

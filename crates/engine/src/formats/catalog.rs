@@ -191,19 +191,24 @@ pub fn save_format(
     root: &Path,
     definition: &FormatDefinition,
 ) -> Result<FormatCatalogEntry, AppError> {
-    CompiledFormat::new(definition)?;
+    CompiledFormat::new(definition).map_err(|error| match error {
+        AppError::Message(message) => AppError::InvalidFormatDefinition(message),
+        error => error,
+    })?;
     if builtins()?
         .iter()
         .any(|builtin| builtin.id == definition.id)
     {
-        return Err(error(
-            "Built-in formats cannot be replaced. Save a copy with another ID.",
+        return Err(AppError::InvalidFormatDefinition(
+            "Built-in formats cannot be replaced. Save a copy with another ID.".into(),
         ));
     }
     let bytes =
         serde_json::to_vec_pretty(definition).map_err(|error| AppError::Other(error.into()))?;
     if bytes.len() as u64 > MAX_FORMAT_BYTES {
-        return Err(error("Custom format definition exceeds 256 KiB."));
+        return Err(AppError::InvalidFormatDefinition(
+            "Custom format definition exceeds 256 KiB.".into(),
+        ));
     }
     directory(root, true)?;
     let path = root.join(format!("{}.json", definition.id));

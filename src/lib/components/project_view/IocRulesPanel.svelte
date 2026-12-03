@@ -4,6 +4,7 @@
   import { get } from 'svelte/store';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { iocEntryError } from '../../iocRules';
+  import { editedTextareaText, pastedTextareaText, textForTextarea } from '../../textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { errorMessage } from '../../errors';
   import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
@@ -11,6 +12,7 @@
   import { useWorkspace } from '../../workspaceContext';
   import { FLAG_OPTIONS } from './state';
   import type { IocEntry } from '../../types';
+  import type { IocCellMatch } from '../../generated/engine';
   import FlagSelect from './FlagSelect.svelte';
 
   const { iocEditor, projectDetail, currentProjectId, columnLabels } = useWorkspace();
@@ -42,6 +44,13 @@
   const summary = (entry: IocEntry) => {
     const text = entry.cell ? entry.cell.value : entry.query;
     return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
+  };
+  const editCellValue = (id: string, cell: IocCellMatch, textarea: HTMLTextAreaElement) => {
+    iocEditor.updateCell(id, cell.column, editedTextareaText(cell.value, textarea.value, textarea.selectionStart));
+  };
+  const pasteCellValue = (id: string, cell: IocCellMatch, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
+    const value = pastedTextareaText(cell.value, event);
+    if (value !== undefined) iocEditor.updateCell(id, cell.column, value);
   };
 
   export async function focusRule(id: string): Promise<void> {
@@ -125,18 +134,20 @@
         </div>
         <div class="ioc-rule-body">
         {#if entry.cell}
+          {@const cell = entry.cell}
           <div class="ioc-cell-label"><span>Cell equals</span>
-            <select aria-label={`Rule column ${activeIndex + 1}`} disabled={busy} value={entry.cell.column}
-              on:change={event => iocEditor.updateCell(id, event.currentTarget.value, entry.cell?.value ?? '')}>
-              {#if !columns.includes(entry.cell.column)}<option value={entry.cell.column}>{entry.cell.column} (unavailable)</option>{/if}
+            <select aria-label={`Rule column ${activeIndex + 1}`} disabled={busy} value={cell.column}
+              on:change={event => iocEditor.updateCell(id, event.currentTarget.value, cell.value)}>
+              {#if !columns.includes(cell.column)}<option value={cell.column}>{cell.column} (unavailable)</option>{/if}
               {#each columns as column}<option value={column}>{$columnLabels.get(column) ?? column}</option>{/each}
             </select>
           </div>
-          <textarea class="ioc-cell-value" rows="2" value={entry.cell.value} aria-label={`Rule value ${activeIndex + 1}`}
+          <textarea class="ioc-cell-value" rows="2" value={textForTextarea(cell.value)} aria-label={`Rule value ${activeIndex + 1}`}
             placeholder="Empty string" aria-invalid={activeProblem ? 'true' : undefined}
             aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
             title="Exact source text; an empty value matches empty strings. Null and missing fields are excluded."
-            on:input={event => iocEditor.updateCell(id, entry.cell?.column ?? '', event.currentTarget.value)} disabled={busy}></textarea>
+            on:input={event => editCellValue(id, cell, event.currentTarget)}
+            on:paste={event => pasteCellValue(id, cell, event)} disabled={busy}></textarea>
         {:else}
           <div class="ioc-query">
             <input value={entry.query} placeholder="Search query" aria-label={`Rule query ${activeIndex + 1}`} title={SEARCH_SYNTAX_HELP}

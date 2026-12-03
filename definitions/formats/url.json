@@ -103,6 +103,14 @@
         "https://example.org/manual#sections'/links",
         "https://example.org/open?next=/owners"
       ]
+    },
+    {
+      "text": "(https://example.org/wiki/Team_(division_(2025))),https://example.org/search?filter=(name_(value)) https://example.org/doc#section_(a_(b))",
+      "values": [
+        "https://example.org/wiki/Team_(division_(2025))",
+        "https://example.org/search?filter=(name_(value))",
+        "https://example.org/doc#section_(a_(b))"
+      ]
     }
   ]
 }

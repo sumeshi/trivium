@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { conditionValues } from "./stores/condition.ts";
-import { conditionValueForEditor, conditionValueHelp, createConditionValueChecker, editedConditionValue,
-  replaceConditionValueRange, utcPickerValue } from "./conditionValueInput.ts";
+import { conditionValueHelp, createConditionValueChecker, utcPickerValue } from "./conditionValueInput.ts";
+import { editedTextareaText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
 import type { ConditionValueCheckResult, ConditionValueCheckState } from "./conditionValueInput.ts";
 import type { EditorCondition } from "./stores/condition.ts";
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
@@ -21,14 +21,14 @@ const deferred = () => {
 
 test("edits and paste retain the original line endings around the changed exact value", () => {
   const raw = "alpha\r\nbeta\rgamma\n";
-  assert.equal(conditionValueForEditor(raw), "alpha\nbeta\ngamma\n");
-  assert.equal(editedConditionValue(raw, "alpha\nbeta\ngamma\nX"), raw + "X");
-  assert.equal(editedConditionValue(raw, "alpha\nB\ngamma\n", 7), "alpha\r\nB\rgamma\n");
-  assert.equal(editedConditionValue("a\r\n\rb", "a\nb", 1), "a\rb");
-  assert.equal(editedConditionValue("a\r\n\rb", "a\nb", 2), "a\r\nb");
-  assert.equal(editedConditionValue("alpha\nbeta", "alpha\nbetaX"), "alpha\nbetaX");
-  assert.equal(replaceConditionValueRange(raw, 6, 10, "left\r\nright"), "alpha\r\nleft\r\nright\rgamma\n");
-  assert.equal(replaceConditionValueRange("alpha\r\nbeta", 0, 10, "alpha\nbeta"), "alpha\nbeta");
+  assert.equal(textForTextarea(raw), "alpha\nbeta\ngamma\n");
+  assert.equal(editedTextareaText(raw, "alpha\nbeta\ngamma\nX"), raw + "X");
+  assert.equal(editedTextareaText(raw, "alpha\nB\ngamma\n", 7), "alpha\r\nB\rgamma\n");
+  assert.equal(editedTextareaText("a\r\n\rb", "a\nb", 1), "a\rb");
+  assert.equal(editedTextareaText("a\r\n\rb", "a\nb", 2), "a\r\nb");
+  assert.equal(editedTextareaText("alpha\nbeta", "alpha\nbetaX"), "alpha\nbetaX");
+  assert.equal(replaceTextareaRange(raw, 6, 10, "left\r\nright"), "alpha\r\nleft\r\nright\rgamma\n");
+  assert.equal(replaceTextareaRange("alpha\r\nbeta", 0, 10, "alpha\nbeta"), "alpha\nbeta");
 });
 
 test("validation consumes the exact query values without rounding or splitting exact source cells", () => {

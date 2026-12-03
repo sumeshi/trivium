@@ -5,7 +5,7 @@
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
-  import { defaultImportOptions, isCsvSource } from '../../importOptions';
+  import { defaultImportOptions, importFileName, isCsvSource } from '../../importOptions';
   import { createCompositionGuard, isTabKey } from '../../keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
@@ -33,7 +33,7 @@
   let closeButton: HTMLButtonElement;
   const composition = createCompositionGuard();
   let selectedFile = '';
-  $: pendingFileName = pendingFilePaths[0]?.split(/[/\\]/).at(-1) ?? '';
+  $: pendingFileName = importFileName(pendingFilePaths[0] ?? '');
   $: reviewPath = pendingFilePaths.includes(selectedFile) ? selectedFile : pendingFilePaths[0] ?? '';
   $: reviewDelimiter = pendingDelimiters.get(reviewPath) ?? '';
   $: csvSettingsRelevant = pendingFilePaths.some(isCsvSource);
@@ -143,7 +143,7 @@
             {#each pendingFilePaths as path (path)}
               <li title={path}>
                 <button type="button" aria-pressed={reviewPath === path} disabled={creating}
-                  on:click={() => { selectedFile = path; }}>{path.split(/[/\\]/).at(-1)}</button>
+                  on:click={() => { selectedFile = path; }}>{importFileName(path)}</button>
               </li>
             {/each}
           </ul>

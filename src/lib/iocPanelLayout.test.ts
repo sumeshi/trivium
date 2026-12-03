@@ -103,3 +103,40 @@ try{
  assert.equal(await editor.save(),false,'invalid selected rules cannot apply');
 }finally{panel.$destroy();editor.dispose();}
 `,15_000));
+
+test('editing an exact IOC value preserves untouched and explicitly pasted line endings', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const {createIocEditor}=await import('./src/lib/iocEditor.ts');
+const {persistAndApplyIocRule}=await import('./src/lib/iocRules.ts');
+const original='first\r\nsecond';
+const rules=[{flag:'critical',tag:'review',query:'',cell:{column:'message',value:original},pendingApply:true}];
+const detail={project:{meta:{id:'case-a'}},columns:['message'],iocs:rules};
+const calls=[];
+const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
+ bulkApply:async args=>{calls.push(['apply',structuredClone(args)]);return {updated:1};},
+ applyIocRule:(args,progress)=>persistAndApplyIocRule(api,args,progress)};
+const editor=createIocEditor({backend:()=>api,project:()=>detail,annotationsChanged(){},saved(){}});
+editor.initialize('case-a',rules);
+globalThis.__workspace={iocEditor:editor,projectDetail:writable(detail),currentProjectId:writable('case-a'),columnLabels:writable(new Map())};
+const Panel=await compileHeadless('IocRulesPanel');
+const panel=await mountHeadless(Panel);
+try{
+ const id=get(editor.state).entries[0].id;
+ const {editCellValue,pasteCellValue}=panel.$capture_state();
+ editCellValue(id,get(editor.state).entries[0].cell,{value:'first\nsecondx',selectionStart:13});
+ assert.equal(get(editor.state).entries[0].cell.value,'first\r\nsecondx');
+ let prevented=false;
+ const ranges=[];
+ pasteCellValue(id,get(editor.state).entries[0].cell,{
+  clipboardData:{getData:()=> '\rthird'},preventDefault:()=>{prevented=true;},
+  currentTarget:{selectionStart:13,selectionEnd:13,setRangeText:(...range)=>ranges.push(range)},
+ });
+ assert.equal(prevented,true);
+ assert.deepEqual(ranges,[['\nthird',13,13,'end']]);
+ editor.selectForApply(id,true);
+ assert.equal(await editor.save(),true);
+ const expected='first\r\nsecondx\rthird';
+ assert.equal(calls[0][1].entries[0].cell.value,expected);
+ assert.deepEqual(calls[1][1].condition,{column:'message',op:'eq',values:[expected],negated:false});
+}finally{panel.$destroy();editor.dispose();}
+`,15_000));

@@ -46,6 +46,16 @@ function rethrowIocRuleError(error: unknown): never {
   throw message === null ? error : new IocRuleSourceError(message);
 }
 
+class InvalidFormatDefinitionError extends Error {}
+
+function rethrowFormatError(error: unknown): never {
+  if (typeof error === "object" && error !== null && "formatError" in error
+    && typeof error.formatError === "string") {
+    throw new InvalidFormatDefinitionError(error.formatError);
+  }
+  throw error;
+}
+
 /** Transport ownership never participates in query/result identity. */
 export type ValidateConditionValuesArgs = Wire.ValidateConditionValuesPayload;
 export type ConditionValuesValidation = Wire.ConditionValuesValidation;
@@ -406,7 +416,10 @@ class NativeBackend implements Backend {
 
   listFormats(): Promise<FormatCatalogEntry[]> { return invoke("list_formats"); }
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry> {
-    return acceptSave(() => invoke("save_format", { payload: { definition } }));
+    return acceptSave(
+      () => invoke<FormatCatalogEntry>("save_format", { payload: { definition } }).catch(rethrowFormatError),
+      error => error instanceof InvalidFormatDefinitionError,
+    );
   }
   deleteFormat(id: string): Promise<void> {
     return acceptSave(() => invoke("delete_format", { payload: { id } }));

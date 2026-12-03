@@ -265,8 +265,8 @@
     const snapshot = view.snapshotSession();
     if (snapshot) {
       snapshot.extractPanel = filterControls?.snapshotExtraction() ?? session?.extractPanel;
-      snapshot.timeAnalysis = filterControls?.snapshotTimeAnalysis()
-        ?? (session?.projectId === snapshot.projectId ? session.timeAnalysis : undefined);
+      snapshot.analysisInputs = filterControls?.snapshotAnalysisInputs()
+        ?? (session?.projectId === snapshot.projectId ? session.analysisInputs : undefined);
     }
     return snapshot;
   }
@@ -892,7 +892,7 @@
   <FilterControls bind:this={filterControls} {columnWidths} {defaultColumnWidths}
     {extractPending} {extractError} {openingGroupResults}
     extractSession={session?.projectId === projectDetail.project.meta.id ? session.extractPanel ?? null : null}
-    timeAnalysisSession={session?.projectId === projectDetail.project.meta.id ? session.timeAnalysis ?? null : null}
+    analysisSession={session?.projectId === projectDetail.project.meta.id ? session.analysisInputs ?? null : null}
     groupSession={groupRestore}
     groupReady={initialized}
     bookmarkJumpReady={initialized && !$locatingRow && $queryCountKnown && !$appliedResultLoading && filterTimeout === null && annotationRefreshTimer === null}

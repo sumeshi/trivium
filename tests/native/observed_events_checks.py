@@ -5,7 +5,7 @@ import csv
 from pathlib import Path
 import uuid
 
-from column_pin_checks import _saved
+from column_pin_checks import _key, _saved
 from extract_checks import _close_generated
 from feedback_checks import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
@@ -208,12 +208,26 @@ def _groups(web, project_id, columns, evidence):
              bool, "clicking an observation returns to the original event")
 
 
+def _verify_utc_grid_keyboard(web, heading):
+    web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", f"{heading} .column-sort")
+    _key(web, "\ue015")
+    trigger = wait_for(lambda: web.script("return document.querySelector('.column-context-menu .show-utc-offsets');"),
+                       bool, "keyboard opens datetime column actions")
+    web.script("arguments[0].focus();", trigger)
+    _key(web, "\ue007")
+    focused_offset = lambda: web.script("return document.activeElement.getAttribute('aria-label');")
+    wait_for(focused_offset, lambda label: label == "UTC+00:00", "UTC grid focuses the default offset")
+    for key, label in [("\ue015", "UTC+03:30"), ("\ue013", "UTC+00:00"),
+                       ("\ue014", "UTC+01:00"), ("\ue012", "UTC+00:00")]:
+        _key(web, key)
+        assert focused_offset() == label, "Arrow keys follow the grid layout"
+
+
 def _timezone(web, project, source, column, query, root):
     project_id = project["id"]
     _jump(web, ANCHOR_ID)
     heading = f'.data-header [data-column-id="{column}"]'
-    web.named("Actions for column Timestamp")
-    web.tap(web.node(".column-context-menu .show-utc-offsets"))
+    _verify_utc_grid_keyboard(web, heading)
     offset = web.node('.column-context-menu [role="menuitemradio"][aria-label="UTC+05:30"]')
     web.tap(offset)
     badge = lambda: web.script("return document.querySelector(arguments[0])?.textContent.trim()??null;",

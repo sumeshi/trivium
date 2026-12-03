@@ -3,17 +3,15 @@
   import { useWorkspace } from "../../workspaceContext";
   const { columnLabels, projectDetail } = useWorkspace();
 
-  export let column = "";
+  export let column: string | null = null;
   export let label = "Datetime column";
-  let previousProject = "";
 
   $: columns = $projectDetail?.columns ?? [];
   $: kinds = $projectDetail?.column_kinds ?? {};
   $: choices = datetimeAnalysisColumns(columns, kinds);
   $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: if (projectId !== previousProject || (column && !columns.includes(column))) {
-    previousProject = projectId;
-    column = initialDatetimeColumn(columns, kinds, column);
+  $: if (projectId && (column === null || (column !== "" && !columns.includes(column)))) {
+    column = initialDatetimeColumn(columns, kinds);
   }
 </script>
 

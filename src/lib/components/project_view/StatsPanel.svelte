@@ -4,6 +4,8 @@
   import { createLatestRequest } from "../../latestRequest";
   import type { Backend } from "../../backend";
   import type { ColumnStats, Histogram } from "../../types";
+  import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysisInputs";
+  import type { ColumnStatsInputs } from "../../analysisInputs";
   import { shouldRequestPanel } from "../../panelRequest";
   import { shortTimelineLabel } from "../../timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
@@ -15,10 +17,10 @@
 
   export let open = false;
 
-  export let column = "";
-  let rareMax: number | null = 1;
-  let bucketCount: number | null = 50;
-  export let histogramMode: "auto" | "datetime" = "auto";
+  export let column = DEFAULT_COLUMN_STATS_INPUTS.column;
+  export let rareMax = DEFAULT_COLUMN_STATS_INPUTS.rareMax;
+  export let bucketCount = DEFAULT_COLUMN_STATS_INPUTS.bucketCount;
+  export let histogramMode: ColumnStatsInputs["histogramMode"] = DEFAULT_COLUMN_STATS_INPUTS.histogramMode;
   let modeColumn = "";
   let stats: ColumnStats | null = null;
   let histogram: Histogram | null = null;

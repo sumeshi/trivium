@@ -1,6 +1,15 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { sep } from '@tauri-apps/api/path';
 import type { ImportOptions, ImportReport } from './types';
 
 export const isCsvSource = (path: string) => /\.csv$/i.test(path);
+
+export function importFileName(path: string): string {
+  const slash = path.lastIndexOf('/');
+  // Windows accepts both separators. Outside the desktop, fixtures can use either style.
+  const backslash = !isTauri() || sep() === '\\' ? path.lastIndexOf('\\') : -1;
+  return path.slice(Math.max(slash, backslash) + 1);
+}
 
 /** A new selection must never inherit a previous file's recovery choices. */
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });

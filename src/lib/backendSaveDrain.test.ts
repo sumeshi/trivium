@@ -5,7 +5,9 @@ import { get } from "svelte/store";
 import { createBackend } from "./backend.ts";
 import type { Backend } from "./backend";
 import type { IocEntry, LoadProjectResponse, ViewState } from "./types";
+import type { FormatDefinition } from "./formats.ts";
 import { createIocEditor } from "./iocEditor.ts";
+import { saveCustomFormat } from "./patternCatalog.ts";
 import { saveWorkspaceView } from "./workspaceSession.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./saveDrain.ts";
 
@@ -40,6 +42,41 @@ const directMutations: Array<{ command: string; start: (backend: Backend) => Pro
   { command: "save_preset", start: backend => backend.savePreset({ projectId: "drain-case", hiddenColumns: [], destination: "/synthetic/view.json" }) },
   { command: "save_color_rules", start: backend => backend.saveColorRules({ projectId: "drain-case", rules: [] }) },
 ];
+
+test("pattern catalog reads and invalid definitions do not poison close, but actual writes do", async () => {
+  const definition: FormatDefinition = { schemaVersion: 1, id: "marker", name: "Marker", pattern: "[" };
+  const invalid = "Invalid format regex: unclosed character class";
+  const modeByFailure = { read: "Cannot read catalog.", validation: invalid, write: "Disk full." };
+  for (const [mode, message] of Object.entries(modeByFailure)) {
+    const gate = deferred();
+    const order: string[] = [];
+    await withBackend(async command => {
+      order.push(command);
+      if (command === "list_formats") {
+        if (mode === "read") throw message;
+        return [];
+      }
+      assert.equal(command, "save_format");
+      await gate.promise;
+      throw mode === "validation" ? { formatError: message } : message;
+    }, async backend => {
+      const saving = assert.rejects(saveCustomFormat(backend, definition, null), new RegExp(message.replace(/[.]/g, "\\.")));
+      let settled = false;
+      const closing = flushAllSaves().then(() => null, error => error).finally(() => { settled = true; });
+      try {
+        await turn();
+        assert.deepEqual(order, mode === "read" ? ["list_formats"] : ["list_formats", "save_format"]);
+        if (mode !== "read") assert.equal(settled, false, "close waits for the accepted pattern mutation");
+      } finally {
+        gate.resolve();
+      }
+      await saving;
+      const failure = await closing;
+      if (mode === "write") assert.match(failure?.message ?? "", /A save or export failed/);
+      else assert.equal(failure, null);
+    });
+  }
+});
 
 for (const mutation of directMutations) {
   test(`normal close awaits accepted ${mutation.command} and rejects a new request`, async () => {

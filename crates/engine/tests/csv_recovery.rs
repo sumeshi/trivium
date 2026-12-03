@@ -427,7 +427,9 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
         store.try_find(&id).unwrap().unwrap().import_report.as_ref(),
         Some(&report)
     );
-    let journal_path = store.project_dir(&id).join(trivium_engine::import::diagnostics::ISSUES_FILE);
+    let journal_path = store
+        .project_dir(&id)
+        .join(trivium_engine::import::diagnostics::ISSUES_FILE);
     let journal = fs::read_to_string(journal_path).unwrap();
     let skipped = journal
         .lines()
@@ -435,7 +437,10 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
         .find(|issue| issue["action"] == "skipped")
         .unwrap();
     assert_eq!(skipped["sourceRecord"], 3);
-    assert_eq!(skipped["preview"], serde_json::json!({"text": "�,invalid", "truncated": false}));
+    assert_eq!(
+        skipped["preview"],
+        serde_json::json!({"text": "�,invalid", "truncated": false})
+    );
     let note = "Sender: <alice@example.test>\n<CommandLine>whoami</CommandLine>";
     update_flag(
         &store,
@@ -491,6 +496,142 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
     assert!(loaded_rows[1].bookmarked);
     assert_eq!(restored.meta.import_report.unwrap().skipped_records, 0);
     assert_eq!(fs::read(&source).unwrap(), bytes);
+}
+
+#[test]
+fn csv_export_and_reimport_keep_trailing_nulls_distinct_from_empty_text() {
+    use trivium_engine::{
+        ops::{
+            export::{export_project, ExportProjectPayload},
+            projects::{create_project, CreateProjectPayload},
+            rows::QuerySpec,
+        },
+        store::ProjectsStore,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("no-headers.csv");
+    fs::write(&source, "absent\nempty,\nnonempty,x\n").unwrap();
+    let import = |path: &Path, has_headers, recover, restore_annotations| {
+        create_project(
+            &store,
+            CreateProjectPayload {
+                path: path.to_string_lossy().into(),
+                description: None,
+                delimiter: None,
+                restore_annotations: Some(restore_annotations),
+                import_options: Some(ImportOptions {
+                    has_headers,
+                    recover,
+                    ..Default::default()
+                }),
+            },
+        )
+    };
+    let project = import(&source, false, true, false).unwrap().meta;
+    let ids = common::column_ids(&store, project.id);
+    let id = common::id(&ids, "column 1");
+    let optional = common::id(&ids, "column 2");
+    let export =
+        |destination: &Path, annotated, sorted: bool, columns, row_indices: Option<Vec<usize>>| {
+            export_project(
+                &store,
+                ExportProjectPayload {
+                    project_id: project.id,
+                    destination: destination.to_string_lossy().into(),
+                    allow_overwrite: false,
+                    scope: Some(
+                        if row_indices.is_some() {
+                            "selected"
+                        } else {
+                            "all"
+                        }
+                        .into(),
+                    ),
+                    spec: QuerySpec {
+                        sort_key: sorted.then(|| id.clone()),
+                        sort_direction: sorted.then(|| "desc".into()),
+                        ..Default::default()
+                    },
+                    columns,
+                    row_indices,
+                    include_annotations: Some(annotated),
+                },
+            )
+            .unwrap()
+        };
+
+    for annotated in [false, true] {
+        let destination = root.path().join(format!("export-{annotated}.csv"));
+        let result = export(&destination, annotated, annotated, None, None);
+        assert_eq!(result.rows, 3);
+        assert!(result
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Recover readable records")));
+        assert!(
+            import(&destination, true, false, false).is_err(),
+            "unmarked strict import still requires uniform width"
+        );
+        let restored = import(&destination, true, !annotated, annotated)
+            .unwrap()
+            .meta;
+        let restored_ids = common::column_ids(&store, restored.id);
+        let label = common::id(&restored_ids, "column 1");
+        let value = common::id(&restored_ids, "column 2");
+        let rows = common::rows(&store, restored.id);
+        let mut expected = vec![
+            ("absent", "null", None),
+            ("empty", "string", Some("")),
+            ("nonempty", "string", Some("x")),
+        ];
+        if annotated {
+            expected.reverse();
+        }
+        for (row, (name, kind, text)) in rows.iter().zip(expected) {
+            assert_eq!(common::cell_text(row, &label), Some(name));
+            assert_eq!(row.cells[&value].kind, kind);
+            assert_eq!(common::cell_text(row, &value), text);
+        }
+        assert_eq!(rows.len(), 3);
+    }
+
+    for (name, columns) in [
+        ("interior.csv", vec![optional.clone(), id.clone()]),
+        ("all-null.csv", vec![optional]),
+    ] {
+        let destination = root.path().join(name);
+        let result = export(&destination, false, false, Some(columns), Some(vec![0]));
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("exported as empty")),
+            "{name}"
+        );
+        assert_eq!(
+            import(&destination, true, false, false)
+                .unwrap()
+                .meta
+                .total_records,
+            1
+        );
+    }
+
+    let complete = "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id,note";
+    let damaged = root.path().join("damaged-annotations.csv");
+    for (header, row) in [
+        (complete, "0,0,0,,[]"),
+        (complete, "0,0,0,,[],0,id,note,extra"),
+        ("trivium-memo,id,note", "memo,id"),
+    ] {
+        fs::write(&damaged, format!("{header}\n{row}\n")).unwrap();
+        assert!(import(&damaged, true, false, true)
+            .unwrap_err()
+            .to_string()
+            .contains("line 2 has"));
+    }
 }
 
 mod common;

@@ -116,6 +116,41 @@ fn saved_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
 }
 
 #[test]
+fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
+    let definition =
+        serde_json::from_str(include_str!("../../../../definitions/formats/url.json")).unwrap();
+    let matcher = CompiledFormat::new(&definition).unwrap();
+    let text = concat!(
+        "日本 (https://example.org/wiki/Topic_(α_(β_(γ))));https://example.org/search?f=(term_(value)) ",
+        "https://example.org/doc#part_(a_(b)) ",
+        "https://example.org/list/(outer,(inner,https://nested.example.org/path)),https://next.example.org/ok ",
+        "https://example.org/incomplete_(outer_(inner) https://last.example.org/ok",
+    );
+    let expected = [
+        "https://example.org/wiki/Topic_(α_(β_(γ)))",
+        "https://example.org/search?f=(term_(value))",
+        "https://example.org/doc#part_(a_(b))",
+        "https://example.org/list/(outer,(inner,https://nested.example.org/path))",
+        "https://next.example.org/ok",
+        "https://example.org/incomplete_",
+        "https://last.example.org/ok",
+    ];
+    let found = matcher.occurrences(text).collect::<Vec<_>>();
+    assert_eq!(
+        found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+        expected
+    );
+    for hit in found {
+        assert_eq!(&text[hit.start..hit.end], hit.value);
+        assert!(matcher
+            .has_match_with_check(text, Some(hit.value), &mut || Ok(()))
+            .unwrap());
+    }
+    assert!(!matcher.has_match(text, Some("https://example.org/wiki/Topic_")));
+    assert!(!matcher.has_match(text, Some("https://nested.example.org/path")));
+}
+
+#[test]
 fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes() {
     let current: FormatDefinition =
         serde_json::from_str(include_str!("../../../../definitions/formats/ipv6.json")).unwrap();

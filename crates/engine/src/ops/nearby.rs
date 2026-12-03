@@ -310,7 +310,7 @@ fn write_csv_rows(
         .iter()
         .map(|column| column.id.clone())
         .collect::<Vec<_>>();
-    let mut record = csv::StringRecord::new();
+    let mut record = crate::export::CsvRecord::default();
     for_nearby_rows(
         path,
         &columns,
@@ -422,11 +422,10 @@ fn write_csv_record(
     columns: &[String],
     index: usize,
     original: usize,
-    record: &mut csv::StringRecord,
+    record: &mut crate::export::CsvRecord,
 ) -> Result<(), AppError> {
     record.clear();
-    record.push_field(&(original + 1).to_string());
-    let mut present_fields = record.len();
+    record.push(Some(&(original + 1).to_string()));
     for column in columns {
         let value = frame
             .column(column)
@@ -434,15 +433,9 @@ fn write_csv_record(
             .get(index)
             .context("failed to read nearby output value")?;
         let text = anyvalue_text(&value);
-        record.push_field(text.as_deref().unwrap_or_default());
-        if text.is_some() {
-            present_fields = record.len();
-        }
+        record.push(text.as_deref());
     }
-    // A recovered CSV row represents missing cells by ending early. An
-    // explicit empty value still occupies a field and extends the record.
-    record.truncate(present_fields);
-    csv.write_record(&*record)
+    csv.write_record(record.finish())
         .context("failed to write nearby CSV row")?;
     Ok(())
 }

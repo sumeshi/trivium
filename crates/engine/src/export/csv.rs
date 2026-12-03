@@ -1,6 +1,7 @@
 use super::{
     annotations,
     atomic::{validate_destination, write_atomically},
+    csv_fields::{CsvRecord, MissingFields},
     csv_record_limit::write_checked_csv,
     ranks::RowRanks,
     record_sink::RecordSink,
@@ -14,6 +15,7 @@ use crate::{
     ops::{analysis_data::AnalysisSource, query::QuerySpec},
     project_io::{ProjectColumns, INTERNAL_ROW_ID},
     store::ProjectsStore,
+    value_utils::anyvalue_text,
 };
 use anyhow::Context;
 use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, SerWriter};
@@ -192,6 +194,8 @@ pub fn export_project_with_job(
     };
     let reader = source.selected_reader(&projection)?;
     let source_order = source.target.ids.windows(2).all(|ids| ids[0] < ids[1]);
+    let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
+    let mut missing = MissingFields::default();
     let rows = write_atomically(&destination, job, validate, |workspace, writer| {
         write_headers(writer, &headers)?;
         job.report_progress(1, Some(3), Some("Writing CSV".into()));
@@ -262,10 +266,16 @@ pub fn export_project_with_job(
             }));
             let mut frame =
                 DataFrame::new_infer_height(output).context("failed to build export batch")?;
+            let missing = preserve_missing.then_some(&mut missing);
             if let Some(sorter) = &mut sorter {
                 let mut sink = RecordSink::new(sorter, &batch_ranks, job);
-                let encoded =
-                    write_batch(&mut sink, &mut frame, "failed to encode sorted CSV batch");
+                let encoded = write_batch(
+                    &mut sink,
+                    &mut frame,
+                    missing,
+                    job,
+                    "failed to encode sorted CSV batch",
+                );
                 // Polars wraps errors from its writer, including native
                 // cancellation from the disk-backed sort sink.
                 job.check_cancelled()?;
@@ -274,7 +284,13 @@ pub fn export_project_with_job(
                     return Err(AppError::Message("Incomplete encoded CSV batch.".into()));
                 }
             } else {
-                write_batch(&mut *writer, &mut frame, "failed to write CSV batch")?;
+                write_batch(
+                    &mut *writer,
+                    &mut frame,
+                    missing,
+                    job,
+                    "failed to write CSV batch",
+                )?;
             }
             written += ids.len();
             job.check_cancelled()?;
@@ -300,6 +316,12 @@ pub fn export_project_with_job(
         }
         Ok(written)
     })?;
+    if missing.shortened {
+        warnings.push("Trailing missing fields were omitted. Reimport with Recover readable records to preserve them.".into());
+    }
+    if missing.converted_to_empty {
+        warnings.push("CSV cannot distinguish missing interior fields or entirely missing rows from empty text. Those fields were exported as empty. For trailing missing fields, export the columns in source order.".into());
+    }
     job.report_progress(3, Some(3), Some("Export complete".into()));
     Ok(ExportResult {
         rows,
@@ -370,9 +392,33 @@ fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppE
 fn write_batch(
     writer: impl Write,
     frame: &mut DataFrame,
+    missing: Option<&mut MissingFields>,
+    job: &JobContext,
     error_context: &'static str,
 ) -> Result<(), AppError> {
     write_checked_csv(writer, |writer| {
+        if let Some(missing) =
+            missing.filter(|_| frame.columns().iter().any(|column| column.null_count() > 0))
+        {
+            let mut csv = csv::WriterBuilder::new().flexible(true).from_writer(writer);
+            let mut record = CsvRecord::default();
+            for row in 0..frame.height() {
+                if row.is_multiple_of(1024) {
+                    job.check_cancelled()?;
+                }
+                record.clear();
+                for column in frame.columns() {
+                    let value = column.get(row).context(error_context)?;
+                    record.push(anyvalue_text(&value).as_deref());
+                }
+                let row_missing = record.missing_fields();
+                missing.shortened |= row_missing.shortened;
+                missing.converted_to_empty |= row_missing.converted_to_empty;
+                csv.write_record(record.finish()).context(error_context)?;
+            }
+            csv.flush().context(error_context)?;
+            return Ok(());
+        }
         let mut csv = CsvWriter::new(writer).include_header(false);
         if frame.width() == 1 {
             // A missing single field must encode an empty cell. A bare newline

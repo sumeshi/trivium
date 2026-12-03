@@ -18,7 +18,10 @@ mod open;
 mod reader;
 pub(crate) use annotations::{flag_entry, FlagColumns};
 pub(crate) use open::ColumnOptions;
-pub(crate) use reader::{complete_prefix, validate_width, PhysicalPositions, QuoteCheckedReader};
+pub(crate) use reader::{
+    complete_prefix, strict_min_fields, validate_recovery_record, validate_width,
+    PhysicalPositions, QuoteCheckedReader,
+};
 
 /// Maximum number of records in one import batch. The byte limit can stop a
 /// batch earlier; the row limit keeps narrow tables from growing the batch
@@ -112,7 +115,7 @@ pub struct CsvImporter {
     columns: Vec<ColumnMeta>,
     flag_columns: Result<FlagColumns, String>,
     recover: bool,
-    allow_short_rows: bool,
+    strict_min_fields: usize,
     recovery_input: Option<open::RecoveryInput>,
     header_line: Option<usize>,
     report: ImportReport,
@@ -150,7 +153,7 @@ impl CsvImporter {
             columns: column_meta,
             flag_columns,
             recover,
-            allow_short_rows,
+            strict_min_fields,
             report,
             diagnostics,
             limits,
@@ -233,6 +236,12 @@ impl CsvImporter {
                     );
                     continue;
                 }
+                if !*recover && !(*strict_min_fields..=column_meta.len()).contains(&record.len()) {
+                    return Err(AppError::InvalidImportSource(format!(
+                        "Failed to parse the CSV data: CSV record at line {source_line} has {} fields; expected {}.",
+                        record.len(), column_meta.len()
+                    )));
+                }
                 let row_index = *rows_read;
                 let annotation = if let Some(columns) = flag_columns {
                     match flag_entry(columns, &record) {
@@ -259,9 +268,7 @@ impl CsvImporter {
                 } else {
                     None
                 };
-                if record.len() > column_meta.len()
-                    || (!*recover && !*allow_short_rows && record.len() != column_meta.len())
-                {
+                if record.len() > column_meta.len() {
                     return Err(AppError::InvalidImportSource(
                         "Failed to parse the CSV data: unequal record length.".into(),
                     ));
@@ -397,8 +404,19 @@ pub fn load(
     restore_annotations: bool,
 ) -> Result<ImportedData, AppError> {
     let job = JobContext::none();
-    let mut importer = CsvImporter::open(path, delimiter, BatchLimits::default())?
-        .with_annotations(restore_annotations);
+    let mut importer = CsvImporter::open_with_column_limit(
+        path,
+        delimiter,
+        BatchLimits::default(),
+        &ImportOptions::default(),
+        &job,
+        None,
+        ColumnOptions {
+            max_columns: MAX_CSV_COLUMNS,
+            restore_annotations,
+            allow_short_rows: false,
+        },
+    )?;
     let columns = importer.columns().to_vec();
     let mut frame: Option<DataFrame> = None;
     while let Some(batch) = importer.next_batch(&job)? {

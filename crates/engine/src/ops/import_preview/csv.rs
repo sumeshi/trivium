@@ -4,8 +4,8 @@ use crate::{
     error::AppError,
     import::{
         csv::{
-            complete_prefix, flag_entry, validate_width, FlagColumns, PhysicalPositions,
-            QuoteCheckedReader, MAX_CSV_COLUMNS,
+            complete_prefix, flag_entry, strict_min_fields, validate_recovery_record,
+            validate_width, FlagColumns, PhysicalPositions, QuoteCheckedReader, MAX_CSV_COLUMNS,
         },
         options::ImportOptions,
     },
@@ -97,17 +97,17 @@ pub(super) fn preview(
         result.truncated = true;
         result.warning("An incomplete CSV record at the end of the sample is not shown.");
     }
-    let (mut records, positions) = reader(prefix, separator, options.recover);
-    let mut records = records.records();
+    let (mut reader, positions) = reader(prefix, separator, options.recover || restore_annotations);
     let mut headers = Vec::new();
     let mut expected = 0;
     let mut annotation_width = 0;
     let mut flag_columns = FlagColumns::default();
     if has_headers {
-        if let Some(record) = records.next() {
-            let record = record.map_err(|error| {
-                AppError::Message(format!("Failed to preview CSV header: {error}"))
-            })?;
+        let mut record = csv::StringRecord::new();
+        if reader
+            .read_record(&mut record)
+            .map_err(|error| AppError::Message(format!("Failed to preview CSV header: {error}")))?
+        {
             let start = positions.record(record.position())?;
             if let Some(error) = start.quote_error() {
                 return Err(error);
@@ -130,73 +130,105 @@ pub(super) fn preview(
     let mut width = expected;
     let mut rows = Vec::new();
     let mut unequal = false;
-    for (index, record) in records.enumerate() {
+    let mut minimum = strict_min_fields(expected, annotation_width, restore_annotations);
+    for (index, record) in reader.byte_records().enumerate() {
         if index >= super::MAX_SAMPLE_RECORDS {
             result.truncated = true;
             break;
         }
         job.check_cancelled()?;
-        match record {
-            Ok(record) => {
-                let start = positions.record(record.position())?;
-                if let Some(error) = start.quote_error() {
-                    result.warning(error.to_string());
-                    if options.recover {
-                        continue;
-                    }
-                    result.truncated = true;
-                    break;
-                }
-                if rows.len() == MAX_ROWS {
-                    result.truncated = true;
-                    break;
-                }
-                if flag_columns.any() {
-                    if let Err(error) = flag_entry(flag_columns, &record) {
-                        if options.recover {
-                            result.warning(format!(
-                                "CSV line {}: Invalid restored annotation: {error}",
-                                start.line
-                            ));
-                            continue;
-                        }
-                        result.warning(format!(
-                            "Invalid annotation at CSV record {} (line {}): {error}",
-                            rows.len() + 1,
-                            start.line,
-                        ));
-                        result.truncated = true;
-                        break;
-                    }
-                }
-                if !has_headers && rows.is_empty() {
-                    expected = record.len();
-                }
-                unequal |= record.len() != expected;
-                validate_width(
-                    record.len(),
-                    annotation_width,
-                    MAX_CSV_COLUMNS,
-                    format_args!("CSV record at line {}", start.line),
-                )?;
-                width = width.max(record.len());
-                rows.push(
-                    record
-                        .iter()
-                        .take(MAX_COLUMNS)
-                        .map(|text| Some(text.to_owned()))
-                        .collect::<Vec<_>>(),
-                );
+        let raw = match record {
+            Ok(raw) => raw,
+            Err(error) if matches!(error.kind(), csv::ErrorKind::Io(error) if error.kind() == std::io::ErrorKind::InvalidData) =>
+            {
+                return Err(positions.parse_error("CSV data", &error));
             }
             Err(error) => {
                 result.warning(positions.error(&error));
-                if options.recover && matches!(error.kind(), csv::ErrorKind::Utf8 { .. }) {
+                result.truncated = true;
+                break;
+            }
+        };
+        let start = positions.record(raw.position())?;
+        let record_width = raw.len();
+        let record = csv::StringRecord::from_byte_record(raw)
+            .map_err(|error| PhysicalPositions::utf8_error(start.line, error.utf8_error()))
+            .and_then(|record| match start.quote_error() {
+                Some(error) => Err(error.to_string()),
+                None => Ok(record),
+            });
+        if options.recover {
+            if let Some(error) = validate_recovery_record(
+                record.as_ref().ok(),
+                record_width,
+                start.line,
+                flag_columns,
+                annotation_width,
+                MAX_CSV_COLUMNS,
+            )? {
+                result.warning(format!(
+                    "CSV line {}: Invalid restored annotation: {error}",
+                    start.line
+                ));
+                continue;
+            }
+        }
+        let record = match record {
+            Ok(record) => record,
+            Err(warning) => {
+                result.warning(warning);
+                if options.recover {
                     continue;
                 }
                 result.truncated = true;
                 break;
             }
+        };
+        if rows.len() == MAX_ROWS {
+            result.truncated = true;
+            break;
         }
+        if !has_headers && rows.is_empty() {
+            expected = record_width;
+            minimum = expected;
+        }
+        let unequal_for_strict = !(minimum..=expected).contains(&record_width);
+        if !options.recover {
+            if unequal_for_strict {
+                result.warning(format!(
+                    "CSV record at line {} has {record_width} fields; expected {expected}.",
+                    start.line
+                ));
+                result.truncated = true;
+                break;
+            }
+            if flag_columns.any() {
+                if let Err(error) = flag_entry(flag_columns, &record) {
+                    result.warning(format!(
+                        "Invalid annotation at CSV record {} (line {}): {error}",
+                        rows.len() + 1,
+                        start.line
+                    ));
+                    result.truncated = true;
+                    break;
+                }
+            }
+            validate_width(
+                record_width,
+                annotation_width,
+                MAX_CSV_COLUMNS,
+                format_args!("CSV record at line {}", start.line),
+            )?;
+        }
+        unequal |= unequal_for_strict;
+        width = width.max(record_width);
+        rows.push(
+            record
+                .iter()
+                .take(MAX_COLUMNS)
+                .map(|text| Some(text.to_owned()))
+                .collect::<Vec<_>>(),
+        );
     }
     if unequal {
         result.warning("Sampled CSV records have different field counts. Strict import will reject unequal records.");
