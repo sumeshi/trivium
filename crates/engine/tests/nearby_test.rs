@@ -1,0 +1,380 @@
+//! Nearby windows produce ordinary independent CSV cases from all source rows.
+use std::{collections::HashMap, fs, sync::Arc};
+
+use tempfile::TempDir;
+use trivium_engine::{
+    jobs::{self, JobContext, JobKind},
+    models::FlagEntry,
+    ops::{
+        export::{export_project, ExportProjectPayload},
+        nearby::{open_nearby_csv, OpenNearbyCsvPayload},
+        projects::{create_project, is_temporary_project, list_projects, CreateProjectPayload},
+        rows::QuerySpec,
+    },
+    storage::{load_flags, save_flags},
+    store::ProjectsStore,
+};
+use uuid::Uuid;
+
+mod common;
+
+struct Case {
+    root: TempDir,
+    store: ProjectsStore,
+    id: Uuid,
+    columns: HashMap<String, String>,
+}
+
+impl Case {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("source.csv");
+        let mut csv = csv::Writer::from_path(&path).unwrap();
+        csv.write_record(["time", "message", "Source row", "Source row (2)", "time2"])
+            .unwrap();
+        for (index, time) in [
+            "2026-12-03T12:00:00.123456789Z",
+            "2026-12-03T11:55:00.123456789Z",
+            "2026-12-03T11:55:00.123456788Z",
+            "2026-12-03T13:01:00.123456789+01:00",
+            "2026-12-03T12:05:00.123456789Z",
+            "2026-12-03T12:05:00.123456790Z",
+            "",
+            "N/A",
+            "2026-12-03T12:00:00.123456789Z",
+            "2026-12-03T12:00:00.123456788Z",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            csv.write_record([
+                time,
+                &format!("  row {index}, \"raw\"\r\n18446744073709551615  "),
+                "source value",
+                "another source value",
+                "1969-12-31T23:59:59.999999999Z",
+            ])
+            .unwrap();
+        }
+        csv.flush().unwrap();
+        drop(csv);
+        let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+        let id = create_project(
+            &store,
+            CreateProjectPayload {
+                path: path.to_string_lossy().into(),
+                description: None,
+                delimiter: None,
+                restore_annotations: None,
+                import_options: None,
+            },
+        )
+        .unwrap()
+        .meta
+        .id;
+        let columns = common::column_ids(&store, id);
+        Self {
+            root,
+            store,
+            id,
+            columns,
+        }
+    }
+
+    fn payload(&self) -> OpenNearbyCsvPayload {
+        OpenNearbyCsvPayload {
+            project_id: self.id,
+            row_index: 0,
+            column_id: self.columns["time"].clone(),
+            minutes: 5,
+        }
+    }
+
+    fn assert_only_source(&self) {
+        assert_eq!(
+            self.store
+                .try_all()
+                .unwrap()
+                .iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>(),
+            [self.id]
+        );
+        assert_eq!(self.store.staging_root().read_dir().unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn nearby_csv_keeps_exact_time_order_source_values_annotations_and_normal_export() {
+    let case = Case::new();
+    let source_bytes = fs::read(case.root.path().join("source.csv")).unwrap();
+    let flags = HashMap::from([
+        (
+            0,
+            FlagEntry {
+                flag: "safe".into(),
+                memo: None,
+                tags: vec![],
+                bookmarked: false,
+            },
+        ),
+        (
+            3,
+            FlagEntry {
+                flag: "critical".into(),
+                memo: Some("Sender: <alice@example.org>\r\n  raw note  ".into()),
+                tags: vec!["review,\"exact\"".into(), " ".into()],
+                bookmarked: true,
+            },
+        ),
+        (
+            9,
+            FlagEntry {
+                flag: "unknown-original".into(),
+                memo: Some("retained".into()),
+                tags: vec![],
+                bookmarked: false,
+            },
+        ),
+    ]);
+    save_flags(&case.store.database_path(&case.id), &flags).unwrap();
+    let result = open_nearby_csv(&case.store, case.payload(), &JobContext::none()).unwrap();
+    assert_eq!(result.meta.total_records, 6);
+    assert_eq!(result.meta.flagged_records, 2);
+    assert!(is_temporary_project(&case.store, &result.meta.id));
+    assert_eq!(list_projects(&case.store).unwrap().len(), 1);
+    let csv_path = result.meta.source_path.as_ref().unwrap();
+    assert!(std::path::Path::new(csv_path).exists());
+    let mut csv = csv::Reader::from_path(csv_path).unwrap();
+    assert_eq!(
+        csv.headers().unwrap().iter().collect::<Vec<_>>(),
+        [
+            "Source row (3)",
+            "time",
+            "message",
+            "Source row",
+            "Source row (2)",
+            "time2"
+        ]
+    );
+    let records = csv.records().map(Result::unwrap).collect::<Vec<_>>();
+    assert_eq!(
+        records.iter().map(|r| r[0].to_owned()).collect::<Vec<_>>(),
+        ["2", "10", "1", "9", "4", "5"]
+    );
+    assert_eq!(&records[4][1], "2026-12-03T13:01:00.123456789+01:00");
+    for (record, source_row) in records.iter().zip([1, 9, 0, 8, 3, 4]) {
+        assert_eq!(
+            &record[2],
+            format!("  row {source_row}, \"raw\"\r\n18446744073709551615  ")
+        );
+        assert_eq!(&record[3], "source value");
+    }
+    let mapped = load_flags(&case.store.database_path(&result.meta.id)).unwrap();
+    assert_eq!(
+        mapped,
+        HashMap::from([
+            (2, flags[&0].clone()),
+            (4, flags[&3].clone()),
+            (1, flags[&9].clone())
+        ])
+    );
+    assert_eq!(
+        load_flags(&case.store.database_path(&case.id)).unwrap(),
+        flags
+    );
+    assert_eq!(
+        fs::read(case.root.path().join("source.csv")).unwrap(),
+        source_bytes
+    );
+
+    let destination = case.root.path().join("nearby-export.csv");
+    let exported = export_project(
+        &case.store,
+        ExportProjectPayload {
+            project_id: result.meta.id,
+            destination: destination.to_string_lossy().into(),
+            allow_overwrite: false,
+            scope: Some("all".into()),
+            spec: QuerySpec::default(),
+            columns: None,
+            row_indices: None,
+            include_annotations: Some(true),
+        },
+    )
+    .unwrap();
+    assert_eq!(exported.rows, 6);
+    // Normal annotated export/restore works with the generated case too. Unknown
+    // raw flags remain unflagged through the existing CSV export contract.
+    let restored = create_project(
+        &case.store,
+        CreateProjectPayload {
+            path: destination.to_string_lossy().into(),
+            description: None,
+            delimiter: None,
+            restore_annotations: Some(true),
+            import_options: None,
+        },
+    )
+    .unwrap();
+    let roundtrip = load_flags(&case.store.database_path(&restored.meta.id)).unwrap();
+    assert_eq!(roundtrip[&4], mapped[&4]);
+    assert_eq!(roundtrip[&2], mapped[&2]);
+    assert_eq!(roundtrip[&1].memo, mapped[&1].memo);
+    assert!(roundtrip[&1].flag.is_empty());
+    // A result is a new investigation; editing it cannot modify the source.
+    save_flags(&case.store.database_path(&result.meta.id), &HashMap::new()).unwrap();
+    assert_eq!(
+        load_flags(&case.store.database_path(&case.id)).unwrap(),
+        flags
+    );
+}
+
+#[test]
+fn chosen_timestamp_column_controls_the_entire_source_and_pre_epoch_values() {
+    let case = Case::new();
+    let mut payload = case.payload();
+    payload.column_id = case.columns["time2"].clone();
+    let result = open_nearby_csv(&case.store, payload, &JobContext::none()).unwrap();
+    let mut csv = csv::Reader::from_path(result.meta.source_path.unwrap()).unwrap();
+    assert_eq!(
+        csv.records()
+            .map(|r| r.unwrap()[0].to_owned())
+            .collect::<Vec<_>>(),
+        (1..=10).map(|i| i.to_string()).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn nearby_json_preserves_nested_fields_large_numbers_and_source_text() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let path = root.path().join("source.jsonl");
+    let original = concat!(
+        "{\"time\":\"2026-12-03T12:00:00.000000002Z\",\"payload\":{\"id\":18446744073709551615,\"text\":\"  <raw>\\r\\nexact  \"},\"decimal\":1.2300}\n",
+        "{\"time\":\"2026-12-03T12:00:00.000000001Z\",\"payload\":{\"id\":9007199254740993,\"text\":\"second\"},\"decimal\":1.2300000000000000001}\n",
+    );
+    fs::write(&path, original).unwrap();
+    let source = create_project(
+        &store,
+        CreateProjectPayload {
+            path: path.to_string_lossy().into(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+    )
+    .unwrap();
+    let column = source
+        .meta
+        .columns
+        .iter()
+        .find(|column| column.source == "/time")
+        .unwrap();
+    let result = open_nearby_csv(
+        &store,
+        OpenNearbyCsvPayload {
+            project_id: source.meta.id,
+            row_index: 0,
+            column_id: column.id.clone(),
+            minutes: 5,
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    let before = common::rows(&store, source.meta.id);
+    let after = common::rows(&store, result.meta.id);
+    assert_eq!(after.len(), 2);
+    for (row, original_row) in after.iter().zip([1, 0]) {
+        for column in &source.meta.columns {
+            let copied = result
+                .meta
+                .columns
+                .iter()
+                .find(|copied| copied.label == column.label)
+                .unwrap();
+            assert_eq!(
+                row.cells[&copied.id].text, before[original_row].cells[&column.id].text,
+                "{}",
+                column.source
+            );
+        }
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn invalid_nearby_inputs_do_not_create_cases_or_staging_files() {
+    let case = Case::new();
+    for outcome in ["minutes", "column", "row", "missing", "invalid"] {
+        let mut payload = case.payload();
+        match outcome {
+            "minutes" => payload.minutes = 0,
+            "column" => payload.column_id = "not-a-column".into(),
+            "row" => payload.row_index = 10,
+            "missing" => payload.row_index = 6,
+            "invalid" => payload.row_index = 7,
+            _ => unreachable!(),
+        }
+        assert!(
+            open_nearby_csv(&case.store, payload, &JobContext::none()).is_err(),
+            "{outcome}"
+        );
+        // Early failures may not need to create the staging root at all.
+        assert_eq!(case.store.try_all().unwrap().len(), 1);
+        if case.store.staging_root().exists() {
+            assert_eq!(case.store.staging_root().read_dir().unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn cancellation_and_annotation_failure_remove_an_imported_nearby_case() {
+    let case = Case::new();
+    for fail_save in [false, true] {
+        let guard = jobs::queue_job(JobKind::Analysis, Some(case.id)).unwrap();
+        let id = guard.id();
+        let store = case.store.clone();
+        let source = case.id;
+        save_flags(
+            &store.database_path(&source),
+            &HashMap::from([(
+                0,
+                FlagEntry {
+                    flag: "critical".into(),
+                    memo: None,
+                    tags: vec![],
+                    bookmarked: false,
+                },
+            )]),
+        )
+        .unwrap();
+        let progress = Arc::new(move |event: jobs::JobProgress| {
+            if event.message.as_deref() != Some("Copying annotations") {
+                return;
+            }
+            if fail_save {
+                let result = store
+                    .try_all()
+                    .unwrap()
+                    .into_iter()
+                    .find(|m| m.id != source)
+                    .unwrap();
+                fs::remove_file(store.database_path(&result.id)).unwrap();
+            } else {
+                jobs::request_cancel(id);
+            }
+        });
+        let error = open_nearby_csv(
+            &case.store,
+            case.payload(),
+            &JobContext::with_job(guard, Some(progress)),
+        )
+        .unwrap_err();
+        if !fail_save {
+            assert_eq!(error.to_string(), "Cancelled.");
+        }
+        case.assert_only_source();
+    }
+}

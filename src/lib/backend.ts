@@ -4,8 +4,10 @@ import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { queueHiddenColumnWrite, waitForHiddenColumnWrites } from "./hiddenColumnWrites.ts";
 import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotationWrites.ts";
+import type { AnnotationReadLabel } from "./annotationWrites";
 import type { FormatDefinition, FormatCatalogEntry } from "./formats";
 import type { ExtractBackend, ExtractPayload } from "./extractTypes";
+import type { NearbyIntent } from "./nearbyEvents";
 import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "./annotationVersions.ts";
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
@@ -328,6 +330,7 @@ export interface Backend extends ExtractBackend {
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult>;
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
   openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary>;
+  openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary>;
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
   bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null>;
   bulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied>;
@@ -406,9 +409,9 @@ class NativeBackend implements Backend {
   }
 
   private openAnalysisCsv(
-    command: "extract_values" | "open_group_csv",
-    args: (ExtractPayload & RequestOwned) | OpenGroupCsvArgs,
-    label: "Extraction" | "Grouping",
+    command: "extract_values" | "open_group_csv" | "open_nearby_csv",
+    args: (ExtractPayload & RequestOwned) | OpenGroupCsvArgs | (NearbyIntent & RequestOwned),
+    label: AnnotationReadLabel,
   ): Promise<ProjectSummary> {
     const { requestId, ...payload } = structuredClone(args);
     const token = { cancelled: false };
@@ -602,6 +605,10 @@ class NativeBackend implements Backend {
 
   openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary> {
     return this.openAnalysisCsv("open_group_csv", args, "Grouping");
+  }
+
+  openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary> {
+    return this.openAnalysisCsv("open_nearby_csv", args, "Nearby events");
   }
 
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount> {

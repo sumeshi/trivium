@@ -73,7 +73,10 @@ def _size(web, action: str | None, expected: int) -> None:
 
 def _sample(web, percent: int) -> dict:
     sample = web.script("""
-      const row=document.querySelector('.data-row:not(.loading)'),font=e=>parseFloat(getComputedStyle(e).fontSize),
+      const viewport=document.querySelector('.virtual-viewport').getBoundingClientRect(),
+        row=[...document.querySelectorAll('.data-row:not(.loading)')].find(e=>{
+          const r=e.getBoundingClientRect();return r.top>=viewport.top&&r.bottom<=viewport.bottom;
+        }),font=e=>parseFloat(getComputedStyle(e).fontSize),
         box=e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height];},
         index=row.querySelector('.index'),s=getComputedStyle(index),canvas=document.createElement('canvas');
       const context=canvas.getContext('2d'),canvasFont=style=>`${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
@@ -87,6 +90,14 @@ def _sample(web, percent: int) -> dict:
         rowHeights:[...document.querySelectorAll('.data-row')].map(e=>e.getBoundingClientRect().height),
         headerHeight:document.querySelector('.data-header').getBoundingClientRect().height,
         grid:document.querySelector('.data-header').style.gridTemplateColumns,
+        flagWidth:row.querySelector('.cell.flag').getBoundingClientRect().width,
+        flagHeaderWidth:document.querySelector('.data-header .sticky-flag').getBoundingClientRect().width,
+        flags:[...row.querySelectorAll('.flag-buttons button')].map(e=>{
+          const r=e.getBoundingClientRect(),cell=e.closest('.cell').getBoundingClientRect(),
+            x=Math.round((r.left+r.right)/2),y=Math.round((r.top+r.bottom)/2);
+          return {label:e.getAttribute('aria-label'),left:r.left,right:r.right,width:r.width,
+            inside:r.left>=cell.left&&r.right<=cell.right&&r.top>=cell.top&&r.bottom<=cell.bottom,
+            reachable:e.contains(document.elementFromPoint(x,y))};}),
         outside:[...document.querySelectorAll('.brand-name,.filter-row,.filter-row input,.aux-trigger,.table-meta')].map(e=>({font:font(e),box:box(e)})),
         controls:[...row.querySelectorAll('.flag-buttons button,.row-tags-button')].map(e=>{
           const r=e.getBoundingClientRect(),tag=e.classList.contains('row-tags-button'),label=tag?e.querySelector('span'):e,
@@ -113,6 +124,10 @@ def _sample(web, percent: int) -> dict:
     row_height = round(32 * percent / 100)
     assert all(height == row_height for height in sample["rowHeights"]) and sample["headerHeight"] == 38, sample
     assert sample["sevenDigitWidth"] <= sample["indexContentWidth"] + .1, sample
+    assert sample["flagWidth"] == sample["flagHeaderWidth"] == 96, sample
+    assert [flag["label"] for flag in sample["flags"]] == ["Critical", "Suspicious", "Safe"], sample
+    assert all(flag["width"] == 21 and flag["inside"] and flag["reachable"] for flag in sample["flags"]), sample
+    assert all(left["right"] <= right["left"] for left, right in zip(sample["flags"], sample["flags"][1:])), sample
     failed = [(index, control) for index, control in enumerate(sample["controls"])
               if not control["fits"] or control["height"] != min(20 if control["tag"] else 21, row_height - 4)]
     if failed:

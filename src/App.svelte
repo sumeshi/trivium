@@ -21,6 +21,8 @@
   import { createExtractScan } from './lib/extractScan';
   import { createProjectExports } from './lib/exportFlow';
   import type { ExtractIntent } from './lib/extractTypes';
+  import type { NearbyIntent } from './lib/nearbyEvents';
+  import type { ProjectSummary } from './lib/types';
   import { createFileDrop } from './lib/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/saveDrain';
@@ -43,11 +45,11 @@
   const projectExports = createProjectExports(backend, showToast);
   const pendingExports = projectExports.pending;
   let stopExtractJobs: UnlistenFn | undefined;
-  let pendingGroupResults: { requestId: string; projectId: string } | null = null;
-  const cancelGroupResults = () => {
-    if (!pendingGroupResults) return;
-    const { requestId } = pendingGroupResults;
-    pendingGroupResults = null;
+  let pendingAnalysisTab: { requestId: string; projectId: string; kind: 'group' | 'nearby' } | null = null;
+  const cancelAnalysisTab = () => {
+    if (!pendingAnalysisTab) return;
+    const { requestId } = pendingAnalysisTab;
+    pendingAnalysisTab = null;
     void backend.cancelRequest(requestId).catch(() => {});
   };
 
@@ -57,7 +59,7 @@
     stopFileDropListener?.();
     stopExtractJobs?.();
     extractions.dispose();
-    cancelGroupResults();
+    cancelAnalysisTab();
     fileDrop.dispose();
     close.dispose();
     projectController.dispose();
@@ -81,7 +83,7 @@
       showToast(message, 'error');
       void tick().then(() => activeView?.focusUnsavedDraft());
     },
-    freeze: () => { extractions.cancel(); cancelGroupResults(); activeView?.pauseForClose(); },
+    freeze: () => { extractions.cancel(); cancelAnalysisTab(); activeView?.pauseForClose(); },
     drain: flushAllSaves,
     flushActive: async () => {
       await tick();
@@ -211,7 +213,7 @@
   const deleteProject = async (projectId: string) => {
     if (editsBlocked()) return;
     if ($extractState.pending?.request.projectId === projectId) extractions.cancel();
-    if (pendingGroupResults?.projectId === projectId) cancelGroupResults();
+    if (pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     try {
       await acceptSave(async () => {
         captureActive();
@@ -286,7 +288,7 @@
   };
 
   const closeTab = async (projectId: string, selectAdjacent = true) => {
-    if (pendingGroupResults?.projectId === projectId) cancelGroupResults();
+    if (pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     if ($projectState.temporaryProjectIds.includes(projectId)) {
       pendingDeletions.add(projectId);
       try { await projectController.deleteProject(projectId, tick, selectAdjacent); }
@@ -315,7 +317,7 @@
     if ($projectState.creating) { showToast('Wait for the import to finish before closing multiple tabs.', 'error'); return; }
     tabCloseBusy = true;
     if (!keepProjectId || targets.includes($extractState.pending?.request.projectId ?? '')) extractions.cancel();
-    if (targets.includes(pendingGroupResults?.projectId ?? '')) cancelGroupResults();
+    if (targets.includes(pendingAnalysisTab?.projectId ?? '')) cancelAnalysisTab();
     try {
       await acceptSave(async () => {
         captureActive();
@@ -357,17 +359,24 @@
     } catch (error) { showToast(errorMessage(error, 'Could not start extraction.'), 'error'); }
   };
 
-  const startGroupResults = async (args: OpenGroupCsvArgs) => {
-    if (editsBlocked() || pendingGroupResults) return;
-    const { projectId } = args;
-    if (!$projectState.openProjectIds.includes(projectId)) return;
+  const openAnalysisTab = async (
+    projectId: string,
+    kind: 'group' | 'nearby',
+    openResult: (requestId: string) => Promise<ProjectSummary>,
+  ) => {
+    if (editsBlocked() || !$projectState.openProjectIds.includes(projectId)) return;
+    if (pendingAnalysisTab) {
+      showToast('Wait for the current results tab to finish opening.', 'error');
+      return;
+    }
     const requestId = crypto.randomUUID();
-    const current = () => pendingGroupResults?.requestId === requestId;
-    pendingGroupResults = { projectId, requestId };
+    const current = () => pendingAnalysisTab?.requestId === requestId;
+    const failure = kind === 'nearby' ? 'Could not open nearby events.' : 'Could not open group results.';
+    pendingAnalysisTab = { projectId, requestId, kind };
     try {
       await acceptSave(async () => {
-        const result = await backend.openGroupCsv({ ...args, requestId }).catch(error => {
-          if (current()) showToast(errorMessage(error, 'Could not open group results.'), 'error');
+        const result = await openResult(requestId).catch(error => {
+          if (current()) showToast(errorMessage(error, failure), 'error');
           return null;
         });
         if (!result) return;
@@ -379,14 +388,18 @@
           && !activeView?.unsavedDraftMessage() && activeView?.canAutoNavigate() !== false;
         if (activate) captureActive();
         await projectController.adoptTemporaryProject(result, activate);
-        showToast(`Group CSV ready: ${result.meta.source_file_name || result.meta.name}`);
+        if (!activate) showToast(kind === 'nearby' ? 'Nearby events opened in a new tab.' : 'Group results opened in a new tab.');
       });
     } catch (error) {
-      showToast(errorMessage(error, 'Could not open group results.'), 'error');
+      showToast(errorMessage(error, failure), 'error');
     } finally {
-      if (current()) pendingGroupResults = null;
+      if (current()) pendingAnalysisTab = null;
     }
   };
+  const startGroupResults = (args: OpenGroupCsvArgs) =>
+    openAnalysisTab(args.projectId, 'group', requestId => backend.openGroupCsv({ ...args, requestId }));
+  const startNearbyResults = (args: NearbyIntent) =>
+    openAnalysisTab(args.projectId, 'nearby', requestId => backend.openNearbyCsv({ ...args, requestId }));
 
   const startCloseListener = async () => {
     if (startingCloseListener || appDestroyed) return;
@@ -499,7 +512,7 @@
             projectDetail={$projectState.projectDetail}
             session={sessions.get($projectState.selectedProjectId) ?? null}
             extractPending={$extractState.pending}
-            openingGroupResults={pendingGroupResults !== null}
+            openingGroupResults={pendingAnalysisTab !== null}
             exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
             runProjectExport={projectExports.start}
             extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
@@ -510,6 +523,7 @@
             on:notify={handleNotify}
             on:extract={(event) => void startExtraction(event.detail)}
             on:openGroupResults={(event) => void startGroupResults(event.detail)}
+            on:openNearbyResults={(event) => void startNearbyResults(event.detail)}
           />
         </div>
         {/key}
@@ -537,8 +551,14 @@
   {/if}
   <div class="background-notices">
     <ExtractionProgress pending={$extractState.pending} on:cancel={() => extractions.cancel()} />
+    {#if pendingAnalysisTab?.kind === 'nearby'}
+      <div class="background-progress">
+        <span role="status">Opening nearby events…</span>
+        <button type="button" aria-label="Cancel opening nearby events" on:click={cancelAnalysisTab}>Cancel</button>
+      </div>
+    {/if}
     {#each $pendingExports as task (task.requestId)}
-      <div class="export-progress">
+      <div class="background-progress">
         <span role="status" title={task.sourceName}>
           {task.cancelling ? 'Cancelling CSV export…' : 'Exporting CSV…'} {task.sourceName}
         </span>
@@ -551,11 +571,11 @@
 
 <style>
   .background-notices { position: fixed; right: 20px; bottom: 44px; z-index: 300; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(420px, calc(100vw - 40px)); pointer-events: none; }
-  .export-progress { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-strong); font-size: 11px; pointer-events: auto; }
-  .export-progress span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .export-progress button { padding: 3px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-weak); color: var(--fg); font: inherit; }
-  .export-progress button:not(:disabled):hover { border-color: var(--accent-border); }
-  .export-progress button:disabled { color: var(--muted); }
+  .background-progress { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-strong); font-size: 11px; pointer-events: auto; }
+  .background-progress span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .background-progress button { padding: 3px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-weak); color: var(--fg); font: inherit; }
+  .background-progress button:not(:disabled):hover { border-color: var(--accent-border); }
+  .background-progress button:disabled { color: var(--muted); }
   .project-load-error { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; min-width: 0; }
   .project-load-error h2 { margin: 0; color: var(--fg); font-size: 14px; }
   .project-load-error p { margin: 0; max-width: 48rem; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

@@ -22,8 +22,6 @@
   export let projectId: string;
   export let selected = false;
   export let bookmarkTarget = false;
-  export let nearbyTarget = false;
-  export let nearbyActive = false;
   export let nearbyAvailable = false;
   export let largePage = false;
   export let showLargeNotice = false;
@@ -103,7 +101,6 @@
   class:alt-row={position % 2 === 1}
   class:loading={!row && !largePage}
   class:bookmarked={row?.bookmarked === true}
-  class:nearby-target={nearbyTarget}
   style:grid-template-columns={gridTemplate}
   style:--row-color={displayRowColor(row?.color)}
 >
@@ -136,9 +133,9 @@
     </div>
     {#if row && nearbyAvailable}
       <button type="button" class="cell index sticky-index" class:sticky={pinControls}
-        aria-current={nearbyTarget || bookmarkTarget ? 'location' : undefined}
+        aria-current={bookmarkTarget ? 'location' : undefined}
         aria-label={`Nearby events for row ${row.row_index + 1}`} aria-haspopup="menu"
-        title={nearbyTarget ? 'Nearby events anchor' : 'Show nearby events'}
+        title="Show nearby events"
         on:mousedown={(event) => { if (event.button === 2) event.preventDefault(); }}
         on:contextmenu={(event) => row && openCellMenu(event, row)}
         on:click={(event) => row && openCellMenu(event, row)}
@@ -287,7 +284,6 @@
   {#key `${tagMenu.projectId}:${tagMenu.rowIndex}`}
     <RowTagsMenu projectId={tagMenu.projectId} rowIndex={tagMenu.rowIndex} tags={tagMenu.tags}
       trigger={tagMenu.trigger} menuId={`row-tags-${tagMenu.projectId}-${tagMenu.rowIndex}`}
-      searchable={!nearbyActive}
       on:close={(event) => closeTags(event.detail)} on:choose={(event) => chooseTag(event.detail.tag)} />
   {/key}
 {/if}

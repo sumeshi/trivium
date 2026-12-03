@@ -206,6 +206,10 @@ pub struct Cell {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub datetime_nanos: Option<String>,
+    /// Source fractional digits when truncation hides the original spelling.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub datetime_fraction_digits: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]

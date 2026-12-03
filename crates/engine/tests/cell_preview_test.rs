@@ -154,6 +154,38 @@ fn long_cell_page_is_a_preview_and_get_cell_returns_the_full_value() {
 }
 
 #[test]
+fn truncated_datetime_keeps_fraction_digits_without_changing_full_source_text() {
+    let _guard = test_guard();
+    let root = temp_root("datetime-precision");
+    let csv = root.join("precision.csv");
+    let source = format!("{}2026-11-14T03:04:05.0000000Z", " ".repeat(300));
+    fs::write(&csv, format!("timestamp\n{source}\n")).unwrap();
+    let store = ProjectsStore::new(root.clone()).unwrap();
+    let id = create(&store, &csv);
+    let column = common::id(&common::column_ids(&store, id), "timestamp");
+    let rows = page_rows(&store, id);
+    let preview = &rows[0].cells[&column];
+    assert!(preview.truncated);
+    assert_eq!(
+        preview.text.as_deref(),
+        Some(" ".repeat(PREVIEW_CHARS).as_str())
+    );
+    assert_eq!(
+        preview.datetime_nanos.as_deref(),
+        Some("1794625445000000000")
+    );
+    assert_eq!(preview.datetime_fraction_digits, Some(7));
+    let full = get_cell(&store, cell_payload(id, 0, &column)).unwrap();
+    assert_eq!(full.text.as_deref(), Some(source.as_str()));
+    assert_eq!(full.datetime_nanos, preview.datetime_nanos);
+    assert_eq!(
+        full.datetime_fraction_digits, None,
+        "full text carries its own precision"
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn get_cell_keeps_null_missing_and_empty_kinds() {
     let _guard = test_guard();
     let root = temp_root("kinds");

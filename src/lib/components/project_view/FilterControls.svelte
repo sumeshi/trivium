@@ -38,7 +38,6 @@
   export let groupReady = true;
   export let openingGroupResults = false;
   export let bookmarkJumpReady = true;
-  export let nearbyActive = false;
 
   let toolbarHeight = 0;
   let toolbarEl: HTMLElement;
@@ -369,7 +368,7 @@
   });
 </script>
 
-<section class="filters" bind:this={toolbarEl} hidden={nearbyActive} style:display={nearbyActive ? 'none' : undefined}>
+<section class="filters" bind:this={toolbarEl}>
   <div class="filter-row">
     <div class="filter-primary">
       <slot name="history" />
@@ -496,7 +495,7 @@
     </div>
   </div>
 
-  {#if activeTool && !nearbyActive}
+  {#if activeTool}
     <div class="analysis-drawer" id="analysis-drawer" role="dialog" aria-labelledby="analysis-tool-label"
       bind:this={drawerEl} tabindex="-1" style={`top: ${toolbarHeight + 4}px;`}>
       <div class="analysis-head">

@@ -31,17 +31,25 @@ export const UTC_OFFSETS = [
   -570, -210, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825,
 ].sort((left, right) => left - right).map(offsetLabel);
 
-function formatInZone(nanos: bigint, format: ColumnDisplayFormat): string {
-  if (format === 'iso') return `${formatTimelineNanos(nanos)}Z`;
-  const shifted = nanos + BigInt(offsetMinutes(format)) * 60_000_000_000n;
-  return `${formatTimelineNanos(shifted)}${format}`;
+function fractionalDigits(source: string): number {
+  return /\d{1,2}:\d{1,2}:\d{1,2}[.,](\d{1,9})(?!\d)/.exec(source)?.[1].length ?? 0;
+}
+
+function formatInZone(nanos: bigint, format: ColumnDisplayFormat, precision = 0): string {
+  const shifted = format === 'iso' ? nanos : nanos + BigInt(offsetMinutes(format)) * 60_000_000_000n;
+  let text = formatTimelineNanos(shifted);
+  if (precision > 0) {
+    const [whole, fraction = ''] = text.split('.');
+    text = `${whole}.${fraction.padEnd(precision, '0')}`;
+  }
+  return `${text}${format === 'iso' ? 'Z' : format}`;
 }
 
 /** Display a canonical analysis timestamp using the column's presentation. */
 export function formatDateTimeInColumn(value: string, format?: ColumnDisplayFormat): string {
   if (!format) return value;
   const nanos = parseTimelineNanos(value);
-  return nanos === null ? value : formatInZone(nanos, format);
+  return nanos === null ? value : formatInZone(nanos, format, fractionalDigits(value));
 }
 
 /** Presentation only. Source text remains the copy, filter and export value. */
@@ -55,7 +63,8 @@ export function formatIsoCell(cell: Cell | null | undefined, format: ColumnDispl
     result = { text: original };
   } else if (cell.datetime_nanos != null) {
     try {
-      const iso = formatInZone(BigInt(cell.datetime_nanos), format);
+      const precision = cell.datetime_fraction_digits ?? fractionalDigits(original);
+      const iso = formatInZone(BigInt(cell.datetime_nanos), format, precision);
       result = /^\d{4}-\d{2}-\d{2}T/.test(iso)
         ? { text: iso }
         : { text: original, error: 'Timestamp is outside the display range.' };

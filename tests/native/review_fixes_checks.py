@@ -153,7 +153,7 @@ def _resize_note(web, case: dict, source: Path, report: dict) -> None:
         "data_widths_unchanged": True, "sticky_alignment_after_horizontal_scroll": True, "reopened_width": 150}
 
 
-def _detail_navigation(web, columns: dict[str, str], report: dict) -> None:
+def _detail_navigation(web, filename: str, columns: dict[str, str], report: dict) -> None:
     _search(web, "cohort:keep", [0, 2, 4, 6])
     for direction in ["asc", "desc"]:
         web.tap(web.node(f'.data-header [data-column-id="{columns["score"]}"] .column-sort'))
@@ -165,11 +165,12 @@ def _detail_navigation(web, columns: dict[str, str], report: dict) -> None:
 
     def at(original: int, position: int):
         return wait_for(lambda: web.script("""
-          const d=document.querySelector('.row-detail-dialog');return d?{label:d.getAttribute('aria-label'),
+          const d=document.querySelector('.row-detail-dialog');return d?{
+            label:document.getElementById(d.getAttribute('aria-labelledby'))?.textContent.trim(),
             position:d.querySelector('.row-detail-position')?.textContent.trim()??'',
             previous:d.querySelector('[aria-label="Previous row"]').disabled,
             next:d.querySelector('[aria-label="Next row"]').disabled}:null;
-        """), lambda value: value is not None and value["label"] == f"Row {original}"
+        """), lambda value: value is not None and value["label"] == f"{filename} - #{original}"
             and value["position"] == f"{position}/4" and value["previous"] == (position == 1)
             and value["next"] == (position == 4), f"inspector original row {original} at result position {position}")
 
@@ -216,7 +217,7 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         _query_failure(web, project_id, report)
         _cancel_search(web, project_id, report)
         _resize_note(web, case, source, report)
-        _detail_navigation(web, columns, report)
+        _detail_navigation(web, source.name, columns, report)
         assert source.read_bytes() == original
         _settle(web)
         web.screenshot(evidence / "review-fixes.png")

@@ -25,6 +25,11 @@ static NAMED_MONTH: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub(crate) fn parse_datetime_nanos(text: &str) -> Option<i64> {
+    parse_datetime_with_precision(text).map(|(nanos, _)| nanos)
+}
+
+/// Preserve the spelling's fractional precision alongside its comparison key.
+pub(crate) fn parse_datetime_with_precision(text: &str) -> Option<(i64, u8)> {
     // Do not spend format probing or allocation on a large arbitrary log cell.
     if text.len() > MAX_TIMESTAMP_BYTES {
         return None;
@@ -37,10 +42,10 @@ pub(crate) fn parse_datetime_nanos(text: &str) -> Option<i64> {
     if year_first {
         // Keep the common RFC3339 path allocation-free. Chrono accepts excess
         // fractional digits by truncating them, so check precision beforehand.
-        if rfc3339_precision(text) {
+        if let Some(precision) = rfc3339_precision(text) {
             if let Ok(value) = chrono::DateTime::parse_from_rfc3339(text) {
                 if value.timestamp_subsec_nanos() < 1_000_000_000 {
-                    return value.timestamp_nanos_opt();
+                    return value.timestamp_nanos_opt().map(|nanos| (nanos, precision));
                 }
                 return None;
             }
@@ -78,22 +83,22 @@ pub(crate) fn parse_datetime_nanos(text: &str) -> Option<i64> {
     captured_datetime(&captures, month)
 }
 
-fn rfc3339_precision(text: &str) -> bool {
+fn rfc3339_precision(text: &str) -> Option<u8> {
     if text.as_bytes().get(19) != Some(&b'.') {
-        return true;
+        return Some(0);
     }
     let digits = text.as_bytes()[20..]
         .iter()
         .take_while(|byte| byte.is_ascii_digit())
         .count();
-    (1..=9).contains(&digits)
+    (1..=9).contains(&digits).then_some(digits as u8)
 }
 
 fn number(captures: &Captures<'_>, name: &str) -> Option<u32> {
     captures.name(name)?.as_str().parse().ok()
 }
 
-fn captured_datetime(captures: &Captures<'_>, month: u32) -> Option<i64> {
+fn captured_datetime(captures: &Captures<'_>, month: u32) -> Option<(i64, u8)> {
     let date = NaiveDate::from_ymd_opt(
         number(captures, "year")? as i32,
         month,
@@ -147,6 +152,7 @@ fn captured_datetime(captures: &Captures<'_>, month: u32) -> Option<i64> {
         .and_local_timezone(offset)
         .single()?
         .timestamp_nanos_opt()
+        .map(|nanos| (nanos, fraction.len() as u8))
 }
 
 #[cfg(test)]
@@ -158,6 +164,33 @@ mod tests {
     struct Fixture {
         input: String,
         iso: Option<String>,
+    }
+
+    #[test]
+    fn source_fraction_precision_survives_zero_and_trailing_zero_seconds() {
+        let whole = parse_datetime_nanos("2026-11-14T03:04:05Z").unwrap();
+        for precision in 1..=9 {
+            let zero = "0".repeat(precision);
+            for source in [
+                format!("2026-11-14T12:04:05.{zero}+09:00"),
+                format!("2026/11/14 03:04:05,{zero} UTC"),
+                format!("Sat, 14 Nov 2026 03:04:05.{zero} GMT"),
+            ] {
+                assert_eq!(
+                    parse_datetime_with_precision(&source),
+                    Some((whole, precision as u8)),
+                    "{source}"
+                );
+            }
+        }
+        assert_eq!(
+            parse_datetime_with_precision("2026-11-14T03:04:05.1200000Z"),
+            Some((whole + 120_000_000, 7))
+        );
+        assert_eq!(
+            parse_datetime_with_precision("2026-11-14T03:04:05Z"),
+            Some((whole, 0))
+        );
     }
 
     #[test]

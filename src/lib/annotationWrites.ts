@@ -51,13 +51,15 @@ export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Pro
 }
 
 /** A cancellable analysis shares the snapshot order without becoming a save. */
+export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events";
+
 export function queueAnnotationRead<T>(
-  projectId: string, read: () => Promise<T>, cancelled: () => boolean, label: "Extraction" | "Grouping" = "Extraction",
+  projectId: string, read: () => Promise<T>, cancelled: () => boolean, label: AnnotationReadLabel = "Extraction",
 ): Promise<T> {
   return queueSnapshot(projectId, read, label, cancelled);
 }
 
-function queueSnapshot<T>(projectId: string, read: () => Promise<T>, label: "Export" | "Extraction" | "Grouping", cancelled?: () => boolean): Promise<T> {
+function queueSnapshot<T>(projectId: string, read: () => Promise<T>, label: "Export" | AnnotationReadLabel, cancelled?: () => boolean): Promise<T> {
   const queue = queueFor(projectId);
   const acknowledgedAtRequest = queue.acknowledgedFailures;
   return enqueue(projectId, queue, async () => {

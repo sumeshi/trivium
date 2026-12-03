@@ -727,14 +727,6 @@ button.compact-action {
   box-shadow: inset 2px 0 0 var(--bookmark, #b58a24);
 }
 
-.data-row.nearby-target {
-  --row-bg: color-mix(in srgb, var(--accent) 15%, var(--row-color, var(--row-base)));
-}
-
-.data-row.nearby-target > .select-cell {
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
 .data-row:last-child {
   border-bottom: none;
 }

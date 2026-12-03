@@ -13,6 +13,7 @@ pub mod histogram;
 pub mod import_preview;
 pub mod import_report;
 pub mod iocs;
+pub mod nearby;
 pub mod preset;
 pub mod projects;
 pub(crate) mod query;

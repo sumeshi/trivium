@@ -4,6 +4,13 @@ import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
 import type { ExtractPanelState } from "./extractTypes";
 
+export interface WorkspaceViewport {
+  top: number;
+  height: number;
+  rowHeight: number;
+  totalRows: number;
+}
+
 /** Inactive tabs retain controls and row IDs, never row data or page caches. */
 export interface WorkspaceSession {
   projectId: string;
@@ -12,6 +19,7 @@ export interface WorkspaceSession {
   selectionSignature: string;
   history: History;
   scrollLeft: number;
+  viewport?: WorkspaceViewport;
   writable: boolean;
   extractPanel?: ExtractPanelState;
 }
@@ -26,6 +34,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
     history: structuredClone(session.history),
     scrollLeft: session.scrollLeft,
     writable: session.writable,
+    ...(session.viewport ? { viewport: { ...session.viewport } } : {}),
     ...(session.extractPanel ? { extractPanel: structuredClone(session.extractPanel) } : {}),
   };
 }

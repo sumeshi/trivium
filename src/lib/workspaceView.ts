@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import type { Backend } from "./backend";
 import type { LoadProjectResponse, ViewState } from "./types";
 import type { WorkspaceController } from "./workspaceController";
-import type { WorkspaceSession } from "./workspaceSession";
+import type { WorkspaceSession, WorkspaceViewport } from "./workspaceSession";
 import type { SavedView } from "./viewState";
 import { cloneTree } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./workspaceSession.ts";
@@ -19,7 +19,6 @@ interface ViewOptions {
   scrollLeft: () => number;
   signature: () => string;
   notify: (message: string) => void;
-  persistentView?: (state: ViewState) => ViewState;
 }
 
 /** View persistence and lightweight tab snapshots share a single projection. */
@@ -32,21 +31,25 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   let timer: ReturnType<typeof setTimeout> | null = null;
   let viewportRevision = 0;
   let lastViewport: { projectId: string | null; generation: number; signature: string; total: number;
-    revision: number; logicalRow: number; scrollLeft: number } | null = null;
+    revision: number; logicalRow: number; scrollLeft: number; viewport?: WorkspaceViewport } | null = null;
   const notify = (message: string) => { if (!disposed) options.notify(message); };
   const cancelScheduled = () => { if (timer) clearTimeout(timer); timer = null; };
   const viewportSnapshot = () => {
     const projectId = get(workspace.currentProjectId), generation = get(workspace.viewGeneration);
     const signature = options.signature(), total = get(workspace.totalFilteredRows);
-    const connected = get(workspace.bodyScrollEl)?.isConnected === true;
+    const body = get(workspace.bodyScrollEl);
+    const connected = body?.isConnected === true;
     // Svelte can detach the parent's wrapper before this view's onDestroy.
     // Detached scroll getters read 0; retain the last live capture, including
     // input ahead of the rAF-published stores, for both the tab and final save.
     if (!connected && lastViewport?.projectId === projectId && lastViewport.generation === generation
       && lastViewport.signature === signature && lastViewport.total === total
       && lastViewport.revision === viewportRevision) return lastViewport;
+    const viewport = connected && get(workspace.queryCountKnown) && !get(workspace.appliedResultLoading)
+      ? { top: body.scrollTop, height: body.clientHeight, rowHeight: get(workspace.rowHeight), totalRows: total }
+      : undefined;
     const current = { projectId, generation, signature, total,
-      revision: viewportRevision, logicalRow: options.logicalRow(), scrollLeft: options.scrollLeft() };
+      revision: viewportRevision, logicalRow: options.logicalRow(), scrollLeft: options.scrollLeft(), viewport };
     if (connected) lastViewport = current;
     return current;
   };
@@ -86,12 +89,12 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       projectId, view: buildViewState(), selectedRowIds: [...get(workspace.selectedRowIds)],
       selectionSignature: options.signature(), history: workspace.snapshotHistory(),
       scrollLeft: viewport.scrollLeft, writable,
+      ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
   const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
     if (disposed || !projectId || !writable || !options.isReady() || projectId !== get(workspace.currentProjectId)) return;
-    const current = buildViewState();
-    const state = options.persistentView?.(current) ?? current;
+    const state = buildViewState();
     try { await saveWorkspaceView(options.backend, projectId, state); }
     catch (error) {
       console.error("[view] failed to save view state:", error);

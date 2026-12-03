@@ -13,7 +13,7 @@ const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv',created_at:'2026
 const detail=id=>({project:summary(id),columns:['c1'],columns_meta:[],column_max_chars:{},
   column_kinds:{},color_rules:[],iocs:[],hidden_columns:[],});
 const failReads=new Set();
-const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],deleteJobs=[],cancelledRequests=[];
+const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],deleteJobs=[],cancelledRequests=[];
 let failDelete=false,holdDeletes=false,finished=0;
 mockIPC((command,args)=>{
   if(command==='list_projects') return [summary('a'),summary('b')];
@@ -34,6 +34,7 @@ mockIPC((command,args)=>{
   if(command==='cancel_request_jobs') { cancelledRequests.push(args.requestId);return 0; }
   if(command==='extract_values') return new Promise(resolve=>extractionJobs.push({request:args.payload,resolve}));
   if(command==='open_group_csv') return new Promise(resolve=>groupJobs.push({request:args.payload,requestId:args.requestId,resolve}));
+  if(command==='open_nearby_csv') return new Promise(resolve=>nearbyJobs.push({request:args.payload,requestId:args.requestId,resolve}));
   throw new Error('Unexpected IPC '+command);
 });
 globalThis.__annotations=(await import('./src/lib/annotationVersions.ts')).annotationVersions;
@@ -182,6 +183,24 @@ groupJobs[2].resolve(summary('retired-groups'));
 await pending;
 assert.ok(deleted.includes('retired-groups'));
 assert.ok(!get(state.projectState).openProjectIds.includes('retired-groups'));
+app.$destroy();
+clearMocks();
+`));
+
+test('nearby results open a temporary tab with the selected source timestamp', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const request={projectId:'a',rowIndex:3,columnId:'c2',minutes:30};
+const operation=state.startNearbyResults(request);
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(nearbyJobs[0].request,request);
+assert.ok(nearbyJobs[0].requestId);
+nearbyJobs[0].resolve(summary('nearby-results'));
+await operation;
+assert.deepEqual(get(state.projectState).openProjectIds,['a','nearby-results']);
+assert.deepEqual(get(state.projectState).temporaryProjectIds,['nearby-results']);
+assert.equal(get(state.projectState).selectedProjectId,'nearby-results');
+await state.handleSelectProject('a');
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 app.$destroy();
 clearMocks();
 `));

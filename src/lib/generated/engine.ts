@@ -140,7 +140,11 @@ length: number | null,
 /**
  * Exact engine-recognized instant; source text remains unchanged.
  */
-datetime_nanos?: string, };
+datetime_nanos?: string,
+/**
+ * Source fractional digits when truncation hides the original spelling.
+ */
+datetime_fraction_digits?: number, };
 export type ProjectRow = { row_index: number,
 /**
  * Exact per-column cell DTOs. This is the only row-value map; display,
@@ -241,6 +245,11 @@ export type TagCount = { tag: string, count: number, };
 export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
 export type ExtractScope = "all" | "filtered";
 export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, sortKey?: string | null, sortDirection?: string | null, };
+export type OpenNearbyCsvPayload = { projectId: string,
+/**
+ * Zero-based original row in the source case, never a result position.
+ */
+rowIndex: number, columnId: string, minutes: number, };
 export type HistogramBucket = { start: string, end: string, count: number, flags: HistogramFlags, end_inclusive: boolean, };
 export type HistogramFlags = { safe: number, suspicious: number, critical: number, unflagged: number, };
 export type HistogramRangeInfo = { min: string, max: string, };

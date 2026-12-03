@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import csv
-import os
 from pathlib import Path
 import uuid
 
@@ -37,7 +36,7 @@ def _records():
         ("2026-11-15T00:05:00.123456790Z", "Shell", "Operational", "one nanosecond outside five minutes"),
         ("", "Audit", "Diagnostic", "powershell also missing time"),
         ("2026-11-14T22:00:00Z", "Audit", "System", "outside every window"),
-        ("2026-11-15T00:10:00Z", "Audit", "System", "powershell system event"),
+        ("2026-11-15T00:10:00.0000000Z", "Audit", "System", "powershell system event"),
     ]
     records.extend((f"2026-11-16T01:{minute:02d}:00Z", "Filler", "Operational", "powershell later event")
                    for minute in range(60))
@@ -101,7 +100,25 @@ def _groups(web, project_id, columns, evidence):
     last = wait_for(lambda: bound("last"), lambda value: bool(value and ANCHOR in value["title"]),
                     "last observation preserves the exact duplicate instant")
     assert "#10" in first["label"] and "#3" in last["label"], (first, last)
+    assert first["title"] == first["label"] and last["title"] == last["label"], "Full timestamp precision is available on hover and to assistive technology"
     assert (first["display"], last["display"]) == ("26-11-14 23:50", "26-11-15 00:00"), (first, last)
+    layout = web.script("""
+      return [...document.querySelectorAll('.group-row')].map(row=>{
+        const column=row.querySelector('.group-value-column'),divider=row.querySelector('.group-value-divider');
+        return {prefix:column.textContent,visible:getComputedStyle(column).display!=='none'
+          &&getComputedStyle(divider).display!=='none'&&column.getBoundingClientRect().width>0,
+          times:[...row.querySelectorAll('[data-group-occurrence]')].map(button=>{
+            const text=button.querySelector('time').getBoundingClientRect(),box=button.getBoundingClientRect();
+            return {left:box.left,slack:button.clientWidth-text.width};
+          })};
+      });
+    """)
+    assert layout and all(row["visible"] for row in layout), layout
+    assert {row["prefix"] for row in layout} == {"Provider", "Channel"}, layout
+    assert all(-1 <= time["slack"] <= 32 for row in layout for time in row["times"]), "Compact date columns fit the shown minute precision without excessive blank width"
+    timed = [row["times"] for row in layout if row["times"]]
+    assert timed and all(abs(times[index]["left"] - timed[0][index]["left"]) <= 1
+                         for times in timed for index in range(2)), "Root and nested time columns remain aligned"
     assert any(row["depth"] == 1 and row["label"] == "Security" and row["count"] == 4 for row in _rows(web))
     assert web.script("""
       const row=arguments[0],items=['.group-count','[data-group-occurrence=first]','[data-group-occurrence=last]']
@@ -114,6 +131,21 @@ def _groups(web, project_id, columns, evidence):
     assert bound("first", unparseable) is None and bound("last", unparseable) is None
     assert "current" in web.script("return document.querySelector('.grouping-panel').textContent.toLowerCase();")
     web.screenshot(evidence / "group-observations.png")
+    original_window = web.request("GET", web.route("window/rect"))
+    try:
+        web.request("POST", web.route("window/rect"), {"width": 420, "height": original_window["height"]})
+        _settle(web)
+        assert web.script("""
+          const rows=[...document.querySelectorAll('.group-row')];
+          return rows.length>0&&rows.every(row=>{
+            const prefix=row.querySelector('.group-value-column'),divider=row.querySelector('.group-value-divider');
+            return getComputedStyle(prefix).display!=='none'&&prefix.getBoundingClientRect().width>0
+              &&getComputedStyle(divider).display!=='none';
+          });
+        """), "Narrow Groups views retain the column prefix and hierarchy separator"
+    finally:
+        web.request("POST", web.route("window/rect"), {"width": original_window["width"], "height": original_window["height"]})
+        _settle(web)
 
     checkpoint = web.checkpoint()
     tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
@@ -185,6 +217,10 @@ def _timezone(web, project, source, column, query, root):
     wait_for(badge, lambda value: value == "+05:30", "column header indicates the display offset")
     wait_for(lambda: _timestamp_cell(web, column, ANCHOR_ID), lambda text: text == SHIFTED_ANCHOR,
              "offset display keeps all nine fractional digits")
+    _jump(web, 13)
+    wait_for(lambda: _timestamp_cell(web, column, 13),
+             lambda text: text == "2026-11-15T05:40:00.0000000+05:30",
+             "offset display keeps seven zero fractional digits")
     assert web.query() == query
     raw = web.command("get_cell", {"projectId": project_id, "rowIndex": ANCHOR_ID, "columnId": column})
     assert raw["text"] == ANCHOR, raw
@@ -206,94 +242,66 @@ def _timezone(web, project, source, column, query, root):
     assert badge() == "+05:30" and _timestamp_cell(web, column, ANCHOR_ID) == SHIFTED_ANCHOR
 
 
-def _nearby(web, project_id, original, channel, evidence):
-    def viewport():
-        state = web.state()
-        return {"first": next((row["id"] for row in state["rows"] if row["bottom"] > state["top"] + .5), None),
-                "scroll": state["scrollTop"], "height": state["viewportHeight"], "selected": state["selectedIds"]}
-
-    def go_back(before, resized=False):
-        web.named("Back to original search", ".nearby-events")
-        web.applied(**original)
-        web.results(MATCHES)
-        try:
-            wait_for(viewport, lambda state: state["first"] == before["first"]
-                     and abs(state["scroll"] - before["scroll"]) <= 1
-                     and state["selected"] == before["selected"], f"nearby Back restores {before}")
-        except AssertionError:
-            if os.environ.get("GITHUB_ACTIONS") == "true":
-                actual = viewport()
-                print(f"::error title=Nearby Back geometry::Resized={resized}, "
-                      f"scroll delta={actual['scroll'] - before['scroll']:.2f}px, "
-                      f"viewport {before['height']} to {actual['height']}px, "
-                      f"top row restored={actual['first'] == before['first']}, "
-                      f"selection restored={actual['selected'] == before['selected']}", flush=True)
-            raise
-        assert web.state()["search"] == "powershell" and _row_visible(web, ANCHOR_ID)
-
+def _nearby(web, project_id, original, columns, evidence):
     _jump(web, ANCHOR_ID)
     selector = f'.data-row[data-row-index="{ANCHOR_ID}"]'
     web.tap(web.node(f'{selector} input[aria-label="Select row {ANCHOR_ID + 1}"]'))
-    _settle(web)
-    before = wait_for(viewport, lambda state: state["selected"] == [ANCHOR_ID + 1], "original event is selected")
-    assert before["scroll"] > 32
+    before = wait_for(web.state, lambda state: state["selectedIds"] == [ANCHOR_ID + 1],
+                      "original event is selected")
+    assert before["scrollTop"] > 32
+    project_ids = {item["meta"]["id"] for item in web.command("list_projects")}
 
-    def open_window(label, match_column, expected):
-        # Let the preceding viewport update finish before sending the next
-        # native mouse event. The menu closes when its table scrolls.
+    def open_window(label, timestamp, expected, check_menu=False):
         _settle(web)
-        _right_click(web, f"{selector} .cell.index")
-        if match_column:
-            option = wait_for(lambda: web.script("""
-              const select=document.querySelector('select[aria-label="Nearby event scope"]');
-              return [...(select?.options??[])].find(option=>option.value===arguments[0])??null;
-            """, match_column), bool, "native row menu offers the hidden scope column")
-            web.click(option)
-        button = wait_for(lambda: web.script("""
-          return [...document.querySelectorAll('.nearby-durations button:not(:disabled)')]
-            .find(button=>button.textContent.trim()===arguments[0])??null;
-        """, label), bool, f"native row menu offers {label}")
-        _settle(web)
+        if check_menu:
+            _right_click(web, f'{selector} button[data-column-id="{columns["Timestamp"]}"]')
+            actions = wait_for(lambda: web.script("""
+                const menu=document.querySelector('.cell-context-menu');
+                return menu ? [...menu.querySelectorAll(':scope > button')].map(b=>b.textContent.trim()) : null;
+            """), bool, "native cell menu opens")
+            assert actions == ["Copy value", "Search", "Filter in", "Filter out", "Create IOC rule…"], actions
+        else:
+            _right_click(web, f"{selector} .cell.index")
+        time_column = 'select[aria-label="Time column"]'
+        menu = web.node(time_column)
+        assert web.script("return [...arguments[0].options].map(o=>o.textContent);", menu) == ["Timestamp", "ReceivedAt"]
+        assert web.script("return document.querySelectorAll('.nearby-actions select').length;") == 1
+        if timestamp != columns["Timestamp"]:
+            web.choose(time_column, timestamp)
+        checkpoint = web.checkpoint()
+        tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
+        button = web.script("""
+            return [...document.querySelectorAll('.nearby-durations button')]
+                .find(b=>b.textContent.trim()===arguments[0])??null;
+        """, label)
         web.tap(button)
-        wait_for(lambda: web.script("""
-          return {banner:document.querySelector('.nearby-events')?.textContent??'',
-            notice:document.querySelector('.toast[role=alert]')?.textContent??''};
-        """), lambda state: label in state["banner"] and (
-                ("Same Channel" in state["banner"] and "Security" in state["banner"]) if match_column
-                else "Entire file" in state["banner"]),
-            "nearby scope and duration are visible")
-        query = web.applied(projectId=project_id, search="", sortDirection="asc")
-        if match_column:
-            assert {"column": channel, "op": "eq", "values": ["Security"], "negated": False} in query["condition"]["children"], query
+        tab = wait_for(lambda: web.state()["active"], lambda active: bool(active and active not in tabs),
+                       "nearby events open in an ordinary new tab")
+        derived_id = tab.removeprefix("project-tab-")
+        entry = next(item for item in web.trace(after=checkpoint) if item["name"] == "open_nearby_csv")
+        assert entry["request"] == {"projectId": project_id, "columnId": timestamp, "rowIndex": ANCHOR_ID,
+                                    "minutes": {"±5 min": 5, "±30 min": 30, "±1 hour": 60}[label]}, entry
+        detail = web.command("load_project", {"projectId": derived_id}, request=True)
+        output = {column["label"]: column["id"] for column in detail["columns_meta"]}
         web.results(len(expected))
-        visible = web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(row=>Number(row.dataset.rowIndex));")
-        assert set(visible) == expected and len(visible) == len(expected), (label, expected, visible)
-        assert web.script("return document.querySelector('.data-row.nearby-target')?.dataset.rowIndex;") == str(ANCHOR_ID)
+        rows = web.command("query_project_rows", {"projectId": derived_id, "offset": 0, "limit": 20})["rows"]
+        assert [int(row["cells"][output["Source row"]]["text"]) - 1 for row in rows] == expected
+        assert {item["meta"]["id"] for item in web.command("list_projects")} == project_ids
+        assert web.script("return !!document.querySelector('.applied-filter-status .temporary-result');")
+        web.screenshot(evidence / "nearby-observed-events.png")
+        web.tab(project_id)
+        web.applied(**original)
+        web.results(MATCHES)
+        restored = wait_for(web.state, lambda state: state["selectedIds"] == before["selectedIds"]
+                            and abs(state["scrollTop"] - before["scrollTop"]) <= 1,
+                            "source tab keeps its query, viewport row and selection")
+        assert restored["search"] == "powershell" and _row_visible(web, ANCHOR_ID)
+        _close_generated(web, {"id": derived_id, "meta": detail["project"]["meta"]})
 
-    open_window("±5 min", None, {0, 2, 3, 6, 7})
-    open_window("±30 min", None, {0, 1, 2, 3, 4, 6, 7, 9, 10, 13})
-    open_window("±1 hour", None, {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 13})
-    open_window("±5 min", channel, {0, 2, 7})
-    web.screenshot(evidence / "nearby-observed-events.png")
-    go_back(before)
-
-    # A partial first row must stay at the same offset when the window becomes shorter.
-    web.script("""
-      const view=document.querySelector('.virtual-viewport');
-      const height=Number.parseFloat(getComputedStyle(view).getPropertyValue('--row-height'));
-      view.scrollTop=Math.floor((view.scrollTop-8)/height)*height+8;
-    """)
-    _settle(web)
-    before = viewport()
-    rect = web.request("GET", web.route("window/rect"))
-    open_window("±5 min", channel, {0, 2, 7})
-    try:
-        nearby_height = viewport()["height"]
-        web.request("POST", web.route("window/rect"), {"width": rect["width"], "height": rect["height"] - 32})
-        wait_for(viewport, lambda state: state["height"] < nearby_height, "nearby table settles at the shorter height")
-        go_back(before, resized=True)
-    finally:
-        web.request("POST", web.route("window/rect"), {"width": rect["width"], "height": rect["height"]})
+    open_window("±5 min", columns["Timestamp"], [0, 2, 6, 7, 3], check_menu=True)
+    open_window("±30 min", columns["Timestamp"], [1, 9, 4, 0, 2, 6, 7, 3, 10, 13])
+    open_window("±1 hour", columns["Timestamp"], [1, 9, 4, 0, 2, 6, 7, 3, 10, 13, 8])
+    open_window("±5 min", columns["ReceivedAt"], [9, 2, 12])
 
 
 def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -301,8 +309,10 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
     records = _records()
     with source.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["Timestamp", "Provider", "Channel", "Message"])
-        writer.writerows(records)
+        writer.writerow(["Timestamp", "Provider", "Channel", "Message", "ReceivedAt"])
+        received = {9: "2026-11-15T02:55:00Z", ANCHOR_ID: "2026-11-15T03:00:00Z", 12: "2026-11-15T03:05:00Z"}
+        for row_id, record in enumerate(records):
+            writer.writerow([*record, received.get(row_id, record[0])])
     source_bytes = source.read_bytes()
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]
@@ -327,16 +337,12 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
 
         _groups(web, project_id, columns, evidence)
         _timezone(web, case["meta"], source, timestamp, query, root)
-        web.named("Choose visible columns")
-        web.click(web.element(f'#column-{columns["Channel"]}'))
-        web.named("Done", "#visible-column-menu")
-        wait_for(web.visible_column_count, lambda count: count == len(columns) - 1, "scope column is hidden from the source table")
-        _nearby(web, project_id, query, columns["Channel"], evidence)
+        _nearby(web, project_id, query, columns, evidence)
         assert source.read_bytes() == source_bytes
         report["observed_events"] = {"groups_include_first_last": True, "temporary_nested_group_rows": 5,
             "group_endpoint_navigates": True, "utc_offset": "+05:30", "raw_timestamp_exported": True,
-            "nearby_windows": [5, 30, 60], "nearby_exact_hidden_column_scope": True,
-            "nearby_restores_filtered_view": True}
+            "nearby_windows": [5, 30, 60], "nearby_selected_timestamp_and_new_tab": True,
+            "nearby_preserves_source_view": True}
     finally:
         web.close_drawer()
         open_project(web, data["name"])

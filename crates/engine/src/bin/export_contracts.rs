@@ -69,6 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ops::tags::TagInventory,
         ops::extract::ExtractScope,
         ops::extract::ExtractPayload,
+        ops::nearby::OpenNearbyCsvPayload,
         analysis::histogram::HistogramBucket,
         analysis::histogram::HistogramFlags,
         analysis::histogram::HistogramRangeInfo,

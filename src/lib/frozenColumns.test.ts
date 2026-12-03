@@ -53,13 +53,13 @@ test("a wide saved Note leaves evidence reachable as the table viewport narrows"
   const ordinary = annotationColumnLayout(noteWidth, 1280, true);
   assert.equal(ordinary.noteWidth, noteWidth);
   const constrained = annotationColumnLayout(noteWidth, 800, true);
-  assert.equal(constrained.noteWidth, 470);
+  assert.equal(constrained.noteWidth, 504);
   assert.equal(constrained.pinnedWidth, 720);
   const narrow = annotationColumnLayout(noteWidth, 320, true);
   assert.equal(narrow.pinNote, false);
   assert.equal(narrow.pinControls, true);
-  assert.equal(narrow.pinnedWidth, 250);
-  assert.equal(narrow.dataStart, 850);
+  assert.equal(narrow.pinnedWidth, 216);
+  assert.equal(narrow.dataStart, 816);
   for (const [viewport, geometry] of [[800, constrained], [320, narrow]] as const) {
     for (const boundary of ["", "source"]) {
       const frozen = frozenColumnLayout(columns, columns, widths, boundary, geometry.pinnedWidth, geometry.dataStart);
@@ -71,7 +71,7 @@ test("a wide saved Note leaves evidence reachable as the table viewport narrows"
       assert.ok(visible.some(column => column.id === "host"), JSON.stringify({ viewport, boundary, left, edge }));
     }
   }
-  assert.equal(annotationColumnLayout(noteWidth, 240, true).pinnedWidth, 0);
+  assert.equal(annotationColumnLayout(noteWidth, 200, true).pinnedWidth, 0);
   assert.equal(annotationColumnLayout(noteWidth, 1280, true).noteWidth, noteWidth);
 });
 

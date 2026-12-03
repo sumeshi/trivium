@@ -5,16 +5,15 @@ test('nearby row actions deliver their owned timestamp column before dismissing 
 globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
  createReadScope:()=>({dispose(){}})};
 const Menu=await compileHeadless('CellContextMenu');
-for (const matchColumnId of ['', 'c000007']) {
+for (const timeColumn of ['c000003', 'c000002']) {
  const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:42,columnId:'',kind:'missing',preview:'',
   truncated:false,x:0,y:0,timeColumns:['c000003','c000002']});
- menu.$set({matchColumnId});
+ menu.$inject_state({timeColumn});
  const events=[];
  menu.$on('nearby',event=>events.push(event.detail));
  menu.$on('close',()=>{events.push('close');menu.$destroy();});
  menu.$capture_state().showNearby(30);
- assert.deepEqual(events,[{projectId:'case',rowIndex:42,columnId:'c000003',minutes:30,
-  ...(matchColumnId ? {matchColumnId} : {})},'close']);
+ assert.deepEqual(events,[{projectId:'case',rowIndex:42,columnId:timeColumn,minutes:30},'close']);
 }
 `));
 

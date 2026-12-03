@@ -67,14 +67,14 @@ from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_
 
 FLAGS = [("Safe", "safe"), ("Suspicious", "suspicious"), ("Critical", "critical"), ("Unflagged", "none")]
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
-HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "extract_values"}
+HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "open_nearby_csv", "extract_values"}
 IPC_COMMANDS = frozenset({
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
     "list_projects", "create_project", "delete_project", "load_project", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "cancel_job", "cancel_request_jobs", "active_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "set_hidden_columns", "export_project",
-    "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree", "open_group_csv",
+    "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree", "open_group_csv", "open_nearby_csv",
     "time_analysis", "surrounding_rows", "bulk_preview", "bulk_update", "bulk_undo",
     "save_color_rules", "color_rules", "save_preset", "load_preset", "validate_condition_values",
     "load_view_state", "save_view_state", "finish_app_close", "cancel_app_close", "app_close_requested",

@@ -11,7 +11,6 @@
   export let frozen = false;
   export let displayFormat: 'original' | ColumnDisplayFormat = 'original';
   export let columnKind: ColumnKind | undefined = undefined;
-  export let nearbyActive = false;
 
   const dispatch = createEventDispatcher<{
     close: { restoreFocus: boolean };
@@ -101,18 +100,16 @@
       {/each}
     </div>
   {:else}
-    {#if !nearbyActive}
-      <button type="button" role="menuitem" on:click={() => dispatch('search', { columnId })}>
-        Search this column
-      </button>
-      <button type="button" role="menuitem" on:click={() => dispatch('rule', { columnId })}>
-        Add rule for this column…
-      </button>
-      <button type="button" role="menuitem" on:click={() => dispatch('group', { columnId })}>
-        Group by this column
-      </button>
-      <div class="column-menu-separator" role="separator"></div>
-    {/if}
+    <button type="button" role="menuitem" on:click={() => dispatch('search', { columnId })}>
+      Search this column
+    </button>
+    <button type="button" role="menuitem" on:click={() => dispatch('rule', { columnId })}>
+      Add rule for this column…
+    </button>
+    <button type="button" role="menuitem" on:click={() => dispatch('group', { columnId })}>
+      Group by this column
+    </button>
+    <div class="column-menu-separator" role="separator"></div>
     <button type="button" role="menuitem" on:click={() => dispatch('hide', { columnId })}>
       Hide this column
     </button>

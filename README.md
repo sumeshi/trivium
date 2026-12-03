@@ -124,7 +124,7 @@ Zoom in on periods of high activity, or select a time range to narrow down the t
 
 In **Analyze → Groups**, add grouping columns and choose a time column to see the first and last events in the current filtered results. Click either time to jump to its source row. Open the grouping in a temporary CSV tab to see each combination of keys, its count, and its first and last timestamps together. Export the tab to keep the results.
 
-Right-click a row and choose **Nearby events** to see a window of 5 minutes, 30 minutes, or 1 hour on either side of it. The window covers the source file, and the starting row is highlighted. Choose a column under **Scope** to limit the window to rows with the same value as the starting row, such as the same host or user. Use **Back to original search** to restore your previous search and position.
+Right-click a row to open **Nearby events**. Choose the timestamp column and a window of 5 minutes, 30 minutes, or 1 hour on either side of the selected event. Trivium searches the whole file and opens the results in a temporary tab with their source row numbers. Export the tab to keep the results.
 
 Right-click a datetime column header to set a UTC offset for that column. The header shows the selected offset. The setting is saved with the project and affects timestamp display. Filters, sorting, and exports still use the source values or their normalized instants.
 

@@ -417,7 +417,7 @@
   }
   .with-time .group-result-heading, .with-time .group-row {
     grid-template-columns: calc(19px + var(--group-depth, 0) * 8px) minmax(0, 1fr)
-      clamp(40px, 13%, 74px) repeat(2, minmax(0, clamp(60px, 22%, 118px)));
+      clamp(40px, 13%, 74px) repeat(2, minmax(0, clamp(84px, 18%, 92px)));
   }
   .group-result-heading { padding-bottom: 3px; color: var(--muted); font-size: 10px; }
   .group-result-heading > .value-heading { grid-column: 2; padding-left: 6px; }
@@ -443,7 +443,4 @@
   .group-date, .group-no-time { color: var(--muted); }
   .group-occurrence:hover:not(:disabled) { background: var(--accent-soft); }
   .group-pages { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 10px; color: var(--muted); }
-  @media (max-width: 450px) {
-    .with-time .group-value-column, .with-time .group-value-divider { display: none; }
-  }
 </style>

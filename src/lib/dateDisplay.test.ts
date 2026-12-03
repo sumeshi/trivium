@@ -44,6 +44,37 @@ test('ISO display formats exact engine datetime keys without changing source or 
   }
 });
 
+test('ISO and offset display retain source fractional precision, including all-zero seconds', () => {
+  for (let digits = 1; digits <= 9; digits++) {
+    const fraction = '0'.repeat(digits);
+    const source = `2026-11-14T12:04:05.${fraction}+09:00`;
+    const value = Object.freeze(cell(source, { datetime_nanos: '1794625445000000000' }));
+    assert.deepEqual(formatIsoCell(value), { text: `2026-11-14T03:04:05.${fraction}Z` });
+    assert.deepEqual(formatIsoCell(value, '+05:45'), { text: `2026-11-14T08:49:05.${fraction}+05:45` });
+    assert.equal(formatDateTimeInColumn(source, 'iso'), `2026-11-14T03:04:05.${fraction}Z`);
+    assert.equal(formatDateTimeInColumn(source, '-03:30'), `2026-11-13T23:34:05.${fraction}-03:30`);
+    assert.equal(copyText(value), source);
+  }
+  for (const source of ['2026/11/14 03:04:05,1200000 UTC', 'Sat, 14 Nov 2026 03:04:05.1200000 GMT']) {
+    const value = cell(source, { datetime_nanos: '1794625445120000000' });
+    assert.deepEqual(formatIsoCell(value), { text: '2026-11-14T03:04:05.1200000Z' });
+    assert.deepEqual(formatIsoCell(value, '+09:00'), { text: '2026-11-14T12:04:05.1200000+09:00' });
+    assert.equal(copyText(value), source);
+  }
+});
+
+test('a truncated timestamp retains its fractional precision from the full-source metadata', () => {
+  const source = `${' '.repeat(300)}2026-11-14T03:04:05.0000000Z`;
+  const value = Object.freeze(cell(source.slice(0, 256), {
+    datetime_nanos: '1794625445000000000', datetime_fraction_digits: 7, truncated: true, length: source.length,
+  }));
+  assert.deepEqual(formatIsoCell(value), { text: '2026-11-14T03:04:05.0000000Z' });
+  assert.deepEqual(formatIsoCell(value, '+09:00'), { text: '2026-11-14T12:04:05.0000000+09:00' });
+  const full = cell(source, { datetime_nanos: value.datetime_nanos });
+  assert.deepEqual(formatIsoCell(full), formatIsoCell(value));
+  assert.equal(copyText(full), source);
+});
+
 test('fixed offsets preserve the exact instant across dates and display format changes', () => {
   const source = '1970-01-01T00:29:59.999999999+00:30';
   const value = Object.freeze(cell(source, { datetime_nanos: '-1' }));

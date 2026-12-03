@@ -6,7 +6,7 @@
   import { writeClipboard } from '../../clipboard';
   import { normalizeSearchText } from '../../searchScope';
   import { useWorkspace } from "../../workspaceContext";
-  import { NEARBY_DURATIONS, nearbyScopeColumns } from '../../nearbyEvents';
+  import { NEARBY_DURATIONS, nearbyColumnChoices } from '../../nearbyEvents';
   import type { NearbyIntent, NearbyMinutes } from '../../nearbyEvents';
   const { backend, projectDetail, columnLabels, search, addFilterCondition, createReadScope } = useWorkspace();
 
@@ -22,7 +22,6 @@
   export let kind: CellKind;
   export let x: number;
   export let y: number;
-  export let nearbyActive = false;
   export let timeColumns: readonly string[] = [];
 
   const dispatch = createEventDispatcher<{
@@ -44,7 +43,6 @@
   $: filterable = kind !== 'null' && kind !== 'missing';
   $: searchable = filterable && (truncated || Boolean(normalizeSearchText(preview)));
   let timeColumn = timeColumns[0] ?? '';
-  let matchColumnId = '';
 
   onDestroy(() => {
     alive = false;
@@ -203,7 +201,6 @@
     if (busy || !timeColumn || closed) return;
     dispatch('nearby', {
       projectId, rowIndex, columnId: timeColumn, minutes,
-      ...(matchColumnId ? { matchColumnId } : {}),
     });
     close();
   };
@@ -224,69 +221,46 @@
   aria-label={columnId ? 'Cell actions' : 'Row actions'}
 >
   {#if columnId}
-  {#if !nearbyActive}
-  <button
-    type="button"
-    role="menuitem"
-    disabled={busy || !filterable}
-    title={filterable ? '' : 'Null and missing cells have no filter value.'}
-    on:click={() => applyFilter('eq')}
-  >
-    Filter in
-  </button>
-  <button
-    type="button"
-    role="menuitem"
-    disabled={busy || !filterable}
-    title={filterable ? '' : 'Null and missing cells have no filter value.'}
-    on:click={() => applyFilter('ne')}
-  >
-    Filter out
-  </button>
-  <button type="button" role="menuitem" disabled={busy || !searchable}
-    title={searchable ? 'Use this value as the search query' : NO_SEARCH_TEXT} on:click={searchValue}>
-    Search
-  </button>
-  {/if}
-  <button type="button" role="menuitem" disabled={busy || kind === 'missing'}
-    title={kind === 'missing' ? 'This field is missing; there is no value to copy.' : ''} on:click={copyValue}>
-    Copy value
-  </button>
-  {#if !nearbyActive}
-  <button type="button" role="menuitem" disabled={busy || !filterable}
-    title={filterable ? 'Create a Critical IOC rule from this exact value.' : 'Null and missing cells have no IOC rule value.'}
-    on:click={createIocRule}>
-    Create IOC rule…
-  </button>
-  {/if}
+    <button type="button" role="menuitem" disabled={busy || kind === 'missing'}
+      title={kind === 'missing' ? 'This field is missing; there is no value to copy.' : ''} on:click={copyValue}>
+      Copy value
+    </button>
+    <button type="button" role="menuitem" disabled={busy || !searchable}
+      title={searchable ? 'Use this value as the search query' : NO_SEARCH_TEXT} on:click={searchValue}>
+      Search
+    </button>
+    <button type="button" role="menuitem" disabled={busy || !filterable}
+      title={filterable ? '' : 'Null and missing cells have no filter value.'} on:click={() => applyFilter('eq')}>
+      Filter in
+    </button>
+    <button type="button" role="menuitem" disabled={busy || !filterable}
+      title={filterable ? '' : 'Null and missing cells have no filter value.'} on:click={() => applyFilter('ne')}>
+      Filter out
+    </button>
+    <button type="button" role="menuitem" disabled={busy || !filterable}
+      title={filterable ? 'Create a Critical IOC rule from this exact value.' : 'Null and missing cells have no IOC rule value.'}
+      on:click={createIocRule}>
+      Create IOC rule…
+    </button>
   {/if}
   {#if timeColumns.length}
     <div class="nearby-actions" class:with-cell-actions={Boolean(columnId)}>
       <span class="nearby-menu-label">Nearby events</span>
       {#if timeColumns.length > 1}
-        <select aria-label="Time column" bind:value={timeColumn}>
+        {@const choices = new Map(nearbyColumnChoices($projectDetail?.columns ?? timeColumns, $columnLabels)
+          .map(column => [column.id, column.label]))}
+        <select aria-label="Time column" bind:value={timeColumn} disabled={busy}>
           {#each timeColumns as column}
-            <option value={column}>{$columnLabels.get(column) ?? column}</option>
+            <option value={column}>{choices.get(column) ?? column}</option>
           {/each}
         </select>
       {:else}
         <span class="nearby-menu-column" title={$columnLabels.get(timeColumn) ?? timeColumn}>{$columnLabels.get(timeColumn) ?? timeColumn}</span>
       {/if}
-      <label class="nearby-scope-setting">
-        <span>Scope</span>
-        <select aria-label="Nearby event scope" bind:value={matchColumnId}>
-          <option value="">Entire file</option>
-          <optgroup label="Same value in">
-            {#each nearbyScopeColumns($projectDetail?.columns ?? [], $columnLabels) as column (column.id)}
-              <option value={column.id}>{column.label}</option>
-            {/each}
-          </optgroup>
-        </select>
-      </label>
       <div class="nearby-durations">
         {#each NEARBY_DURATIONS as duration}
           <button type="button" role="menuitem" disabled={busy}
-            title={matchColumnId ? 'Show events with the same value in this column' : 'Show events in the entire file'}
+            title="Open nearby events in a new tab"
             on:click={() => showNearby(duration.minutes)}>{duration.label}</button>
         {/each}
       </div>
@@ -297,12 +271,10 @@
 <style>
   .cell-context-menu { max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
   .nearby-actions { display: grid; gap: 4px; padding: 4px; min-width: 0; }
-  .nearby-actions.with-cell-actions { margin-top: 3px; border-top: 1px solid var(--border); }
+  .nearby-actions.with-cell-actions { margin-top: 4px; }
   .nearby-menu-label { color: var(--fg); font-size: 11px; font-weight: 600; }
   .nearby-menu-column { color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nearby-actions select { width: 100%; max-width: 220px; }
-  .nearby-scope-setting { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; }
-  .nearby-scope-setting select { width: auto; flex: 1; min-width: 0; }
   .nearby-durations { display: flex; gap: 3px; }
   .nearby-durations button { white-space: nowrap; border: 1px solid var(--border); padding: 3px 5px; }
 </style>

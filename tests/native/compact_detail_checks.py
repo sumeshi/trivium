@@ -17,7 +17,11 @@ def _geometry(web, last_id: str) -> dict:
       const dialog=document.querySelector('.row-detail-dialog'),s=document.querySelector('.row-detail-scroll'),
         d=dialog.getBoundingClientRect(),r=s.getBoundingClientRect(),last=s.querySelector('[data-column-id="'+arguments[0]+'"]'),a=last.getBoundingClientRect(),
         b=last.querySelector('[aria-label^="Filter in "]'),br=b.getBoundingClientRect(),list=s.querySelector('.row-fields').getBoundingClientRect();
+      const heading=document.getElementById(dialog.getAttribute('aria-labelledby')),filename=heading.querySelector('.row-detail-filename'),
+        row=heading.querySelector('.row-detail-number').getBoundingClientRect(),nav=dialog.querySelector('.row-detail-navigation').getBoundingClientRect();
       return {window:[innerWidth,innerHeight],dialog:{top:d.top,bottom:d.bottom,width:d.width,height:d.height},
+        heading:{text:heading.textContent.trim(),fullFileName:filename.title,truncated:filename.scrollWidth>filename.clientWidth,
+          actionsFit:nav.right<=d.right+1&&(row.right<=nav.left+1||row.bottom<=nav.top+1)},
         scroll:{top:s.scrollTop,height:s.clientHeight,total:s.scrollHeight,bottom:r.bottom},
         last:{top:a.top,bottom:a.bottom,visible:a.top>=r.top-1&&a.bottom<=r.bottom+1,
           clickable:b.contains(document.elementFromPoint(br.left+br.width/2,br.top+br.height/2))},
@@ -47,7 +51,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict, m
         record["very_long"] = long_value if row == 0 else "ordinary"
         record["last_field"] = last_value if row == 0 else "other-last"
         records.append(record)
-    source = root / f"dense-row-detail-{uuid.uuid4().hex[:8]}.jsonl"
+    source = root / f"dense-row-detail-{uuid.uuid4().hex[:8]}-{'W' * 96}.jsonl"
     source.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]
@@ -77,6 +81,8 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict, m
                 web.screenshot(evidence / "dense-detail-before-fix.png")
                 break
             assert before["dialog"]["top"] >= -1 and before["dialog"]["bottom"] <= before["window"][1] + 1, before
+            assert before["heading"] == {"text": f"{source.name} - #1", "fullFileName": source.name,
+                "truncated": True, "actionsFit": True}, before["heading"]
             assert before["scroll"]["height"] > 0 and before["scroll"]["total"] > before["scroll"]["height"], before
             assert len(before["shortHeights"]) == 64 and statistics.median(before["shortHeights"]) <= 36, before
             wait_for(lambda: _geometry(web, columns["last_field"]), lambda g: g["scroll"]["top"] > before["scroll"]["top"], "trusted wheel scrolls the row-detail region")

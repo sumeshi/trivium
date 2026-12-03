@@ -14,7 +14,6 @@
   import { normalizeRow } from './state';
   import { annotationVersions } from '../../annotationVersions';
 
-  export let nearbyActive = false;
   const {
     backend, columnLabels, expandedCell, hiddenColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
@@ -40,6 +39,7 @@
   let fieldObserver: IntersectionObserver | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
   let navigationScope: DetailResultScope | null = null;
+  $: detailFileName = $projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details';
   const resultScopeKey = (projectId: string) => JSON.stringify([
     projectId, $viewGeneration, $appliedFilters, $sortKey, $sortDirection,
     $annotationVersions[projectId] ?? 0,
@@ -283,9 +283,11 @@
 {#if $expandedCell}
   <div class="cell-dialog-backdrop" role="presentation" on:click={handleBackdropClick}>
     <div class="cell-dialog row-detail-dialog" role="dialog" aria-modal="true"
-      aria-label={`Row ${$expandedCell.rowIndex + 1}`} bind:this={dialogEl}>
+      aria-labelledby="row-detail-title" bind:this={dialogEl}>
       <div class="cell-dialog-header">
-        <h3>Row {$expandedCell.rowIndex + 1}</h3>
+        <h3 id="row-detail-title" class="row-detail-title">
+          <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<span class="row-detail-number">- #{$expandedCell.rowIndex + 1}</span>
+        </h3>
         <div class="row-detail-navigation">
           <button type="button" class="ghost dialog-close" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
@@ -347,7 +349,6 @@
                   disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
                 </button>
-                {#if !nearbyActive}
                 <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
                   disabled={detailFilterValue(value) === null} on:click={() => filterField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8Z" /><path d="M18 15v6m-3-3h6" /></svg>
@@ -357,7 +358,6 @@
                   disabled={detailFilterValue(value) === null} on:click={() => createIocField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c4-4 9 4 14 0v10c-5 4-10-4-14 0" /></svg>
                 </button>
-                {/if}
               </dd>
             </div>
           {/each}
@@ -369,7 +369,10 @@
 
 <style>
   .cell-dialog-header { flex-wrap: wrap; gap: 6px 12px; }
-  .row-detail-navigation { display: flex; align-items: center; gap: 3px; margin-inline-start: auto; }
+  .row-detail-title { display: flex; align-items: baseline; gap: .25em; flex: 1 1 120px; min-width: 0; }
+  .row-detail-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-detail-number { flex: none; white-space: nowrap; }
+  .row-detail-navigation { display: flex; align-items: center; gap: 3px; flex: none; margin-inline-start: auto; }
   .row-detail-position { min-width: 3ch; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
   .row-fields { display: block; margin: 0; border: 1px solid var(--border); border-radius: 4px; }
   .row-detail-field { display: grid; grid-template-columns: minmax(110px, 20%) minmax(0, 1fr) 75px; min-height: 29px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; min-width: 0; }

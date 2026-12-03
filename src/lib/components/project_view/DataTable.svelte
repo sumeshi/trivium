@@ -49,7 +49,6 @@
   export let columnWidths: Map<string, number> = new Map();
   export let noteColumnWidth = MEMO_COL_WIDTH;
   export let bookmarkRowIndex: number | null = null;
-  export let nearbyRowIndex: number | null = null;
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
   const dispatch = createEventDispatcher<{
     notify: { message: string; tone: 'success' | 'error' };
@@ -896,8 +895,6 @@
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}
-                nearbyTarget={item.row?.row_index === nearbyRowIndex}
-                nearbyActive={nearbyRowIndex !== null}
                 {nearbyAvailable}
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
                 {largePage} showLargeNotice={item.position === startIndex}
@@ -939,7 +936,6 @@
   {#key cellMenu}
     <CellContextMenu
       {...cellMenu}
-      nearbyActive={nearbyRowIndex !== null}
       on:close={() => (cellMenu = null)}
       on:notify={(event) => dispatch('notify', event.detail)}
       on:iocRule={(event) => dispatch('iocRule', event.detail)}
@@ -952,7 +948,6 @@
   {#key columnMenu}
     <ColumnContextMenu columnId={columnMenu.columnId}
       label={$columnLabels.get(columnMenu.columnId) ?? columnMenu.columnId}
-      nearbyActive={nearbyRowIndex !== null}
       frozen={frozenLayout.offsets.has(columnMenu.columnId)}
       displayFormat={$columnFormats[columnMenu.columnId] ?? 'original'}
       columnKind={columnKinds[columnMenu.columnId]}

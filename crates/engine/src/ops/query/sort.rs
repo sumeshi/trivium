@@ -177,7 +177,7 @@ pub fn sort_row_indices(
 
 /// The standard sort cannot return a cancellation error from its comparator.
 /// Bound that work to small runs, then merge with cooperative checkpoints.
-fn cancellable_order(
+pub(crate) fn cancellable_order(
     len: usize,
     compare: impl Fn(usize, usize) -> Ordering,
     mut checkpoint: impl FnMut() -> Result<(), AppError>,

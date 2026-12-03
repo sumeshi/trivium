@@ -5,7 +5,7 @@ use std::sync::{Mutex, OnceLock};
 use polars::prelude::{AnyValue, DataFrame, Series};
 use serde_json::Value;
 
-use crate::analysis::{datetime::parse_datetime_nanos, temporal::datetime_value_nanos};
+use crate::analysis::{datetime::parse_datetime_with_precision, temporal::datetime_value_nanos};
 use crate::models::{Cell, ColumnMeta};
 use crate::project_io::INTERNAL_ORIGINAL;
 
@@ -206,14 +206,16 @@ fn build_value_cell(
         Some(text) => {
             let length = text.chars().count();
             let kind = original_json_kind(original, path).unwrap_or_else(|| anyvalue_kind(value));
-            let nanos = match value {
+            let datetime = match value {
                 AnyValue::Date(_)
                 | AnyValue::Datetime(_, _, _)
-                | AnyValue::DatetimeOwned(_, _, _) => datetime_value_nanos(value),
+                | AnyValue::DatetimeOwned(_, _, _) => {
+                    datetime_value_nanos(value).map(|nanos| (nanos, 0))
+                }
                 AnyValue::Time(_) => None,
                 // Reuse the already-materialized text. Recognition is per
                 // value so page and full-cell responses agree in mixed columns.
-                _ => parse_datetime_nanos(text.trim()),
+                _ => parse_datetime_with_precision(text.trim()),
             };
             let truncated = preview_chars.is_some_and(|limit| length > limit);
             let text = if truncated {
@@ -226,7 +228,12 @@ fn build_value_cell(
                 kind: kind.to_string(),
                 truncated,
                 length: Some(length),
-                datetime_nanos: nanos.map(|nanos| nanos.to_string()),
+                datetime_nanos: datetime.map(|(nanos, _)| nanos.to_string()),
+                datetime_fraction_digits: if truncated {
+                    datetime.map(|(_, digits)| digits)
+                } else {
+                    None
+                },
             }
         }
         None => Cell {
@@ -235,6 +242,7 @@ fn build_value_cell(
             truncated: false,
             length: None,
             datetime_nanos: None,
+            datetime_fraction_digits: None,
         },
     }
 }

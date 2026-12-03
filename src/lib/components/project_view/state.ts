@@ -37,7 +37,7 @@ export { ROW_HEIGHT };
 export const BUFFER = 8;
 export const SELECT_COL_WIDTH = 40;
 export const INDEX_COL_WIDTH = 80;
-export const FLAG_COL_WIDTH = 130;
+export const FLAG_COL_WIDTH = 96;
 export const MEMO_COL_WIDTH = 200;
 export const MIN_MEMO_WIDTH = 120;
 export const MAX_MEMO_WIDTH = 600;

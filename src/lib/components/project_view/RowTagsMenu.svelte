@@ -9,7 +9,6 @@
   export let tags: readonly string[];
   export let trigger: HTMLButtonElement;
   export let menuId: string;
-  export let searchable = true;
   const dispatch = createEventDispatcher<{
     choose: { tag: string };
     close: { restoreFocus: boolean; tab?: KeyboardEvent };
@@ -53,7 +52,7 @@
     left = Math.max(8, Math.min(anchor.right - rect.width, innerWidth - rect.width - 8));
     top = anchor.bottom + rect.height + 4 <= innerHeight - 8
       ? anchor.bottom + 4 : Math.max(8, anchor.top - rect.height - 4);
-    menu.querySelector<HTMLButtonElement>(searchable ? '[role="menuitem"]' : '.tag-menu-close')?.focus();
+    (menu.querySelector<HTMLButtonElement>('[role="menuitem"]') ?? menu.querySelector<HTMLButtonElement>('.tag-menu-close'))?.focus();
   });
 </script>
 
@@ -73,7 +72,6 @@
     {#each tags as tag}
       {@const label = tagLabel(tag)}
       {@const action = tag ? `Search tag ${label}` : `Add tag filter ${label}`}
-      {#if searchable}
       <button type="button" role="menuitem" class="row-tag-item" aria-label={action}
         title={action} on:click={() => dispatch('choose', { tag })}>
         <svg class="tag-search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -82,9 +80,6 @@
         </svg>
         <span>{label}</span>
       </button>
-      {:else}
-        <div class="row-tag-item"><span>{label}</span></div>
-      {/if}
     {/each}
   </div>
 </div>

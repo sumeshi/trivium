@@ -24,20 +24,22 @@ def _open_detail(web) -> None:
     wait_for(lambda: web.script("return !!document.querySelector('.row-detail-dialog');"), bool, "actual row detail opens")
 
 
-def _detail_position(web, position: int, total: int, source_row: int) -> None:
+def _detail_position(web, filename: str, position: int, total: int, source_row: int) -> None:
     expected = f"{position}/{total}"
+    expected_title = f"{filename} - #{source_row}"
     observed = wait_for(lambda: web.script(r"""
       const counter=document.querySelector('.row-detail-position');
       if(!counter)return null;
+      const dialog=counter.closest('.row-detail-dialog');
       const previous=counter.previousElementSibling,next=counter.nextElementSibling;
       const [left,center,right]=[previous,counter,next].map(element=>element.getBoundingClientRect());
       return {counter:counter.textContent.replace(/\s/g,''),
-        title:counter.closest('.row-detail-dialog').getAttribute('aria-label'),
+        title:document.getElementById(dialog.getAttribute('aria-labelledby'))?.textContent.trim(),
         previous:previous.getAttribute('aria-label'), next:next.getAttribute('aria-label'),
         aligned:left.right<=center.left+1&&center.right<=right.left+1,
         previousDisabled:previous.disabled, nextDisabled:next.disabled};
-    """), lambda value: value and value["counter"] == expected, f"row detail shows result {expected}")
-    assert observed["title"] == f"Row {source_row}", observed
+    """), lambda value: value and value["counter"] == expected and value["title"] == expected_title,
+         f"row detail shows source row #{source_row} at result {expected}")
     assert observed["previous"] == "Previous row" and observed["next"] == "Next row" and observed["aligned"], observed
     assert observed["previousDisabled"] == (position == 1) and observed["nextDisabled"] == (position == total), observed
 
@@ -114,7 +116,7 @@ def _field_action_affordance(web, column_id: str) -> None:
     assert web.script("return Number(getComputedStyle(arguments[0]).opacity);", button) == 1, "Hover reveals the field action clearly"
 
 
-def _missing_cell_actions(web, project_id: str, column_id: str, total: int) -> None:
+def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, total: int) -> None:
     before = web.query()
 
     def context(row_index: int) -> None:
@@ -156,7 +158,7 @@ def _missing_cell_actions(web, project_id: str, column_id: str, total: int) -> N
 
     context(2)
     web.click(web.node(f'.data-row[data-row-index="1"] button[data-column-id="{column_id}"]'))
-    _detail_position(web, 2, total, 2)
+    _detail_position(web, filename, 2, total, 2)
     assert not web.script("return !!document.querySelector('.cell-context-menu');"), "A normal cell click dismisses the preceding NULL menu"
     wait_for(lambda: web.script("return arguments[0].querySelector('[data-value-kind=\"missing\"]')?.textContent;", _field(web, column_id)),
              lambda value: value == "Missing field", "normal left-click still opens the missing field's row details")
@@ -165,13 +167,13 @@ def _missing_cell_actions(web, project_id: str, column_id: str, total: int) -> N
     assert web.query() == before and before["projectId"] == project_id
 
 
-def _details(web, project_id: str, columns: dict[str, str], first_row: dict, total: int, evidence: Path) -> dict:
+def _details(web, project_id: str, filename: str, columns: dict[str, str], first_row: dict, total: int, evidence: Path) -> dict:
     message = first_row["message"]
     checkpoint = web.checkpoint()
-    _missing_cell_actions(web, project_id, columns["id"], total)
+    _missing_cell_actions(web, project_id, filename, columns["id"], total)
     _open_detail(web)
     wait_for(lambda: web.script("return document.querySelector(arguments[0])?.querySelector('.row-field-value')?.textContent;", f'.row-detail-field[data-column-id="{columns["message"]}"]'), lambda value: value == message, "truncated message is fetched and shown in full")
-    assert web.script("return document.querySelector('.row-detail-dialog').getAttribute('aria-label');") == "Row 1"
+    _detail_position(web, filename, 1, total, 1)
     assert not web.script("return [...document.querySelectorAll('.row-detail-dialog button,.row-detail-dialog select,.row-detail-dialog label')].some(e=>/around|neighbor|surround/i.test(e.textContent));")
     fields = web.script("return [...document.querySelectorAll('.row-detail-field')].map(e=>{const s=getComputedStyle(e);return {column:e.dataset.columnId,borders:[s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth].map(parseFloat)};});")
     assert len(fields) == len(columns) and all(any(width > 0 for width in item["borders"]) for item in fields), fields
@@ -215,11 +217,11 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         web.screenshot(evidence / "followup-row-detail.png")
     finally:
         web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
-    _detail_position(web, 1, total, 1)
+    _detail_position(web, filename, 1, total, 1)
     web.named("Next row", ".row-detail-navigation")
-    _detail_position(web, 2, total, 2)
+    _detail_position(web, filename, 2, total, 2)
     web.named("Previous row", ".row-detail-navigation")
-    _detail_position(web, 1, total, 1)
+    _detail_position(web, filename, 1, total, 1)
     web.named("Filter in message", ".row-detail-dialog")
     web.applied(projectId=project_id, condition={"column": columns["message"], "op": "eq", "values": [message], "negated": False})
     web.results(1)
@@ -264,7 +266,7 @@ def _details(web, project_id: str, columns: dict[str, str], first_row: dict, tot
         && !document.querySelector('.cell-context-menu,.row-detail-dialog');
     """, CELL_SEARCH_QUERY), "Search fills the search box and closes the menu"
     _open_detail(web)
-    _detail_position(web, 1, 1, 4)
+    _detail_position(web, filename, 1, 1, 4)
     web.named("Close", ".row-detail-navigation")
     _clear(web, total)
     requests = web.trace(after=checkpoint)
@@ -420,7 +422,7 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
         web.results(len(records))
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
-        report["followup_detail"] = _details(web, project_id, columns, records[0], len(records), evidence)
+        report["followup_detail"] = _details(web, project_id, source.name, columns, records[0], len(records), evidence)
         report["followup_timeline"] = _timeline(web, project_id, evidence)
         report["followup_timeline"]["tag_breakdown"] = _timeline_tags(web, project_id)
     finally:
