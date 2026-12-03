@@ -109,7 +109,7 @@
     <button type="button" role="menuitem" on:click={() => dispatch('group', { columnId })}>
       Group by this column
     </button>
-    <div class="column-menu-separator" role="separator"></div>
+    <div class="context-menu-separator" role="separator"></div>
     <button type="button" role="menuitem" on:click={() => dispatch('hide', { columnId })}>
       Hide this column
     </button>
@@ -118,7 +118,7 @@
       {frozen ? 'Unfreeze data columns' : 'Freeze columns through this column'}
     </button>
     {#if columnKind === 'datetime'}
-      <div class="column-menu-separator" role="separator"></div>
+      <div class="context-menu-separator" role="separator"></div>
       <button type="button" role="menuitem" class="show-utc-offsets" aria-haspopup="menu"
         title="Changes display only; source values stay unchanged"
         on:click={() => showOffsets(true)}>
@@ -135,7 +135,6 @@
 
 <style>
   .column-context-menu { min-width: 190px; max-width: min(300px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; overscroll-behavior: contain; }
-  .column-menu-separator { border-top: 1px solid var(--border); margin: 3px 0; }
   .column-menu-label { display: flex; align-items: baseline; gap: 7px; padding: 4px 7px 5px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 10.5px; white-space: nowrap; }
   .column-menu-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .column-menu-type { flex-shrink: 0; font-weight: 400; }

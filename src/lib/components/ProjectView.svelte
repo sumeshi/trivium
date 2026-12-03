@@ -936,7 +936,7 @@
     />
   {/if}
 
-  <DataTable {columnWidths} {noteColumnWidth} {ensureRangeLoaded} bookmarkRowIndex={$bookmarkRowIndex}
+  <DataTable {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} bookmarkRowIndex={$bookmarkRowIndex}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}

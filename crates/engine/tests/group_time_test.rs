@@ -374,8 +374,8 @@ fn observed_endpoints_use_filtered_rows_and_exact_instants_at_every_level() {
 #[test]
 fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     let (root, store, id, ids) = setup(&[
-        json!({"Provider":"A","Channel":"System","ts":"2026-11-15T03:12:29Z","scope":"keep"}),
-        json!({"Provider":"A","Channel":"System","ts":"2026-11-15T12:12:04+09:00","scope":"keep"}),
+        json!({"Provider":"A","Channel":"System","ts":"2015-03-22T14:34:48.921524200Z","scope":"keep"}),
+        json!({"Provider":"A","Channel":"System","ts":"2015-03-22T23:33:53.237+09:00","scope":"keep"}),
         json!({"Provider":"A","Channel":"=raw,\ntext","ts":"2026-11-15T01:00:00Z","scope":"keep"}),
         json!({"Provider":"B","Channel":"(missing / null)","ts":null,"scope":"keep"}),
         json!({"Provider":"B","Channel":"","ts":null,"scope":"keep"}),
@@ -425,15 +425,15 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
                 "A",
                 "System",
                 "2",
-                "2026-11-15T03:12:04Z",
-                "2026-11-15T03:12:29Z"
+                "2015-03-22T14:33:53.237000000Z",
+                "2015-03-22T14:34:48.921524200Z"
             ],
             [
                 "A",
                 "=raw,\ntext",
                 "1",
-                "2026-11-15T01:00:00Z",
-                "2026-11-15T01:00:00Z"
+                "2026-11-15T01:00:00.000000000Z",
+                "2026-11-15T01:00:00.000000000Z"
             ],
             ["B", "", "1", "", ""],
             ["B", "(missing / null) 2", "1", "", ""],

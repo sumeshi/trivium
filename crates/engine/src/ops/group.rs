@@ -85,13 +85,14 @@ pub fn group_tree_with_job(
     payload: GroupTreePayload,
     job: &JobContext,
 ) -> Result<GroupTreeResponse, AppError> {
-    build_tree(store, payload, job).map(|(_, tree)| tree)
+    build_tree(store, payload, job, SecondsFormat::AutoSi).map(|(_, tree)| tree)
 }
 
 fn build_tree(
     store: &ProjectsStore,
     payload: GroupTreePayload,
     job: &JobContext,
+    observation_format: SecondsFormat,
 ) -> Result<(ProjectMeta, GroupTreeResponse), AppError> {
     let requested: Vec<String> = payload
         .group_columns
@@ -229,7 +230,11 @@ fn build_tree(
             "Group source rows changed while scanning.".into(),
         ));
     }
-    let nodes = tree.finish().into_iter().map(to_response).collect();
+    let nodes = tree
+        .finish()
+        .into_iter()
+        .map(|node| to_response(node, observation_format))
+        .collect();
     Ok((
         source.meta,
         GroupTreeResponse {
@@ -240,22 +245,29 @@ fn build_tree(
     ))
 }
 
-fn to_response(node: GroupNode) -> GroupTreeNode {
+fn to_response(node: GroupNode, observation_format: SecondsFormat) -> GroupTreeNode {
     GroupTreeNode {
         value: node.value,
         label: node.label,
         count: node.count,
-        children: node.children.into_iter().map(to_response).collect(),
+        children: node
+            .children
+            .into_iter()
+            .map(|child| to_response(child, observation_format))
+            .collect(),
         range: node.range,
-        first: node.observed.map(|observed| to_occurrence(observed.first)),
-        last: node.observed.map(|observed| to_occurrence(observed.last)),
+        first: node
+            .observed
+            .map(|observed| to_occurrence(observed.first, observation_format)),
+        last: node
+            .observed
+            .map(|observed| to_occurrence(observed.last, observation_format)),
     }
 }
 
-fn to_occurrence(event: Observation) -> GroupOccurrence {
+fn to_occurrence(event: Observation, format: SecondsFormat) -> GroupOccurrence {
     GroupOccurrence {
-        timestamp: DateTime::<Utc>::from_timestamp_nanos(event.nanos)
-            .to_rfc3339_opts(SecondsFormat::AutoSi, true),
+        timestamp: DateTime::<Utc>::from_timestamp_nanos(event.nanos).to_rfc3339_opts(format, true),
         row_index: event.row_index,
     }
 }

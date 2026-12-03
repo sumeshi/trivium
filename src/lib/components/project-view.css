@@ -1535,6 +1535,12 @@ button.dialog-close:hover:not(:disabled) { background: var(--surface-weak); colo
   cursor: default;
 }
 
+.cell-context-menu > .context-menu-separator {
+  flex: none;
+  margin-inline: 4px;
+  border-top: 1px solid var(--border-strong);
+}
+
 
 /* The IOC flag selector reuses `.flag-option`; keep the filter menu
    styling explicit so the later dialog rules cannot change its density. */

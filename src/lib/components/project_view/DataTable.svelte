@@ -23,6 +23,7 @@
   import type { CellKind, ColumnKind } from '../../types';
   import { headerSelectionState } from '../../selection';
   import CellContextMenu from './CellContextMenu.svelte';
+  import NearbyEventsDialog from './NearbyEventsDialog.svelte';
   import { nearbyTimeColumns } from '../../nearbyEvents';
   import type { NearbyIntent } from '../../nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
@@ -46,6 +47,7 @@
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
 
+  export let closing = false;
   export let columnWidths: Map<string, number> = new Map();
   export let noteColumnWidth = MEMO_COL_WIDTH;
   export let bookmarkRowIndex: number | null = null;
@@ -71,11 +73,13 @@
     truncated: boolean;
     kind: CellKind;
     timeColumns: string[];
+    trigger: HTMLElement;
     x: number;
     y: number;
   };
 
   let cellMenu: CellMenuState | null = null;
+  let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'trigger'> | null = null;
   let columnMenu: { columnId: string; x: number; y: number; trigger: HTMLElement } | null = null;
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
@@ -231,6 +235,27 @@
   $: if (cellMenu && cellMenu.projectId !== projectId) {
     cellMenu = null;
   }
+  $: if (nearbyDialog && (closing || nearbyDialog.projectId !== projectId)) nearbyDialog = null;
+
+  const openNearbyDialog = () => {
+    if (closing || !cellMenu?.timeColumns.length || cellMenu.projectId !== projectId) return;
+    nearbyDialog = cellMenu;
+    cellMenu = null;
+  };
+
+  const closeNearbyDialog = () => {
+    const owner = nearbyDialog;
+    nearbyDialog = null;
+    if (owner?.projectId === projectId && owner.trigger.isConnected
+      && owner.trigger.closest<HTMLElement>('[data-row-index]')?.dataset.rowIndex === String(owner.rowIndex)) {
+      owner.trigger.focus({ preventScroll: true });
+    }
+  };
+
+  const submitNearbyDialog = (intent: NearbyIntent) => {
+    closeNearbyDialog();
+    if (!closing && intent.projectId === projectId) dispatch('nearby', intent);
+  };
 
   const openCellMenu = (event: MouseEvent | KeyboardEvent, row: CachedRow, column = '') => {
     event.preventDefault();
@@ -244,7 +269,8 @@
       cellMenu = null;
       return;
     }
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const trigger = event.currentTarget as HTMLElement;
+    const rect = trigger.getBoundingClientRect();
     cellMenu = {
       projectId,
       rowIndex: row.row_index,
@@ -253,6 +279,7 @@
       truncated: cell?.truncated ?? false,
       kind: cell?.kind ?? 'missing',
       timeColumns,
+      trigger,
       x: event instanceof MouseEvent && event.clientX ? event.clientX : rect.left,
       y: event instanceof MouseEvent && event.clientY ? event.clientY : rect.bottom,
     };
@@ -934,14 +961,21 @@
 
 {#if cellMenu}
   {#key cellMenu}
+    {@const { trigger, ...menuProps } = cellMenu}
     <CellContextMenu
-      {...cellMenu}
+      {...menuProps}
       on:close={() => (cellMenu = null)}
       on:notify={(event) => dispatch('notify', event.detail)}
       on:iocRule={(event) => dispatch('iocRule', event.detail)}
-      on:nearby={(event) => dispatch('nearby', event.detail)}
+      on:nearby={openNearbyDialog}
     />
   {/key}
+{/if}
+
+{#if nearbyDialog}
+  <NearbyEventsDialog projectId={nearbyDialog.projectId} rowIndex={nearbyDialog.rowIndex}
+    timeColumns={nearbyDialog.timeColumns} on:cancel={closeNearbyDialog}
+    on:submit={(event) => submitNearbyDialog(event.detail)} />
 {/if}
 
 {#if columnMenu}

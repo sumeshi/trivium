@@ -1,5 +1,6 @@
 use std::{cmp::Ordering, collections::HashSet, io::Write};
 
+use chrono::SecondsFormat;
 use serde::Deserialize;
 
 use crate::{
@@ -62,7 +63,8 @@ pub fn open_group_csv(
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let include_times = payload.groups.time_column.is_some();
-    let (source, mut result) = build_tree(store, payload.groups, job)?;
+    // Use a fixed fractional width for the generated timestamp columns.
+    let (source, mut result) = build_tree(store, payload.groups, job, SecondsFormat::Nanos)?;
     sort_tree(&mut result.nodes, payload.sort_by, payload.sort_direction);
     let columns = ProjectColumns::from_meta(&source);
     let mut headers: Vec<_> = result.columns.iter().map(|id| columns.label(id)).collect();

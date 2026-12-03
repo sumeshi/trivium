@@ -130,17 +130,17 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
         _settle(web)
 
     context(1)
-    nearby = ["±5 min", "±30 min", "±1 hour"]
+    nearby = "Show nearby events…"
     assert web.script("""
       return [...document.querySelectorAll('[aria-label="Row actions"] [role=menuitem]:not(:disabled)')]
         .map(button=>button.textContent.trim());
-    """) == nearby, "A missing value can expose row actions when the row has a datetime column"
+    """) == [nearby], "A missing value can expose row actions when the row has a datetime column"
     assert not web.script("return !!document.querySelector('.row-detail-dialog');")
     assert web.query() == before
 
     context(2)
     actions = web.script("return [...document.querySelectorAll('.cell-context-menu [role=menuitem]')].map(e=>({label:e.textContent.trim(),disabled:e.disabled}));")
-    assert actions and [action["label"] for action in actions if not action["disabled"]] == ["Copy value", *nearby], actions
+    assert actions and [action["label"] for action in actions if not action["disabled"]] == ["Copy value", nearby], actions
     assert web.query() == before, "Inspecting NULL must not add a filter or replace the search"
     wait_for(lambda: web.script("return document.activeElement?.closest('.cell-context-menu')&&document.activeElement.textContent.trim();"),
              lambda text: text == "Copy value", "the NULL menu focuses its first enabled action")

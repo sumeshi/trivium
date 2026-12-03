@@ -1,19 +1,22 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
-test('nearby row actions deliver their owned timestamp column before dismissing the menu', () => runSvelteTest(String.raw`
-globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
- createReadScope:()=>({dispose(){}})};
-const Menu=await compileHeadless('CellContextMenu');
-for (const timeColumn of ['c000003', 'c000002']) {
- const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:42,columnId:'',kind:'missing',preview:'',
-  truncated:false,x:0,y:0,timeColumns:['c000003','c000002']});
- menu.$inject_state({timeColumn});
+test('nearby event options submit the chosen window and cancel without opening a tab', () => runSvelteTest(String.raw`
+globalThis.__workspace={projectDetail:writable({columns:['c000003','c000002']}),columnLabels:writable(new Map())};
+const Dialog=await compileHeadless('NearbyEventsDialog');
+for (const confirm of [false, true]) {
+ const dialog=await mountHeadless(Dialog,{projectId:'case',rowIndex:42,timeColumns:['c000003','c000002']});
+ const element={open:true,close(){this.open=false;}};
+ dialog.$inject_state({dialog:element,columnId:'c000002',minutes:30});
  const events=[];
- menu.$on('nearby',event=>events.push(event.detail));
- menu.$on('close',()=>{events.push('close');menu.$destroy();});
- menu.$capture_state().showNearby(30);
- assert.deepEqual(events,[{projectId:'case',rowIndex:42,columnId:timeColumn,minutes:30},'close']);
+ dialog.$on('submit',event=>events.push(event.detail));
+ dialog.$on('cancel',()=>events.push('cancel'));
+ const actions=dialog.$capture_state();
+ if (confirm) actions.submit(); else actions.cancel();
+ actions.submit();
+ assert.equal(element.open,false);
+ assert.deepEqual(events,confirm?[{projectId:'case',rowIndex:42,columnId:'c000002',minutes:30}]:['cancel']);
+ dialog.$destroy();
 }
 `));
 

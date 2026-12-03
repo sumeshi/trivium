@@ -183,6 +183,10 @@ def _groups(web, project_id, columns, evidence):
                                ("Filler", "Operational"), ("Shell", "Operational")}, values
         assert sum(record[0] for record in values.values()) == MATCHES
         assert values[("Audit", "Security")] == (4, FIRST_AUDIT_SECURITY, ANCHOR)
+        assert values[("Audit", "System")] == (
+            1, "2026-11-15T00:10:00.000000000Z", "2026-11-15T00:10:00.000000000Z")
+        assert values[("Filler", "Operational")] == (
+            60, "2026-11-16T01:00:00.000000000Z", "2026-11-16T01:59:00.000000000Z")
         assert values[("Audit", "Diagnostic")] == (1, "", "")
     finally:
         web.tab(project_id)
@@ -251,7 +255,7 @@ def _nearby(web, project_id, original, columns, evidence):
     assert before["scrollTop"] > 32
     project_ids = {item["meta"]["id"] for item in web.command("list_projects")}
 
-    def open_window(label, timestamp, expected, check_menu=False):
+    def open_window(minutes, timestamp, expected, check_menu=False):
         _settle(web)
         if check_menu:
             _right_click(web, f'{selector} button[data-column-id="{columns["Timestamp"]}"]')
@@ -259,28 +263,48 @@ def _nearby(web, project_id, original, columns, evidence):
                 const menu=document.querySelector('.cell-context-menu');
                 return menu ? [...menu.querySelectorAll(':scope > button')].map(b=>b.textContent.trim()) : null;
             """), bool, "native cell menu opens")
-            assert actions == ["Copy value", "Search", "Filter in", "Filter out", "Create IOC rule…"], actions
+            assert actions == ["Copy value", "Search", "Filter in", "Filter out",
+                               "Create IOC rule…", "Show nearby events…"], actions
+            separators = web.script("""
+                return [...document.querySelectorAll('.cell-context-menu > [role=separator]')].map(line => {
+                    const rect = line.getBoundingClientRect();
+                    return [line.previousElementSibling.textContent.trim(),
+                            line.nextElementSibling.textContent.trim(),
+                            rect.height === 1 && rect.width > 0 && getComputedStyle(line).borderTopStyle === 'solid'];
+                });
+            """)
+            assert separators == [["Search", "Filter in", True],
+                                  ["Filter out", "Create IOC rule…", True]], separators
         else:
             _right_click(web, f"{selector} .cell.index")
-        time_column = 'select[aria-label="Time column"]'
-        menu = web.node(time_column)
-        assert web.script("return [...arguments[0].options].map(o=>o.textContent);", menu) == ["Timestamp", "ReceivedAt"]
-        assert web.script("return document.querySelectorAll('.nearby-actions select').length;") == 1
+        popup = ".nearby-events-dialog[open]"
+        time_column = f'{popup} select[aria-label="Time column"]'
+        checkpoint = web.checkpoint()
+        web.named("Show nearby events…", ".cell-context-menu")
+        column_options = web.node(time_column)
+        assert web.script("return [...arguments[0].options].map(o=>o.textContent);", column_options) == ["Timestamp", "ReceivedAt"]
+        assert not web.script("return !!document.querySelector('.cell-context-menu');")
+        assert not any(entry["name"] == "open_nearby_csv" for entry in web.trace(after=checkpoint))
+        if check_menu:
+            web.named("Cancel", popup)
+            wait_for(lambda: web.script("return !document.querySelector(arguments[0]);", popup),
+                     bool, "cancelling closes Nearby options")
+            assert not any(entry["name"] == "open_nearby_csv" for entry in web.trace(after=checkpoint))
+            assert web.state()["active"] == f"project-tab-{project_id}"
+            _right_click(web, f'{selector} button[data-column-id="{columns["Timestamp"]}"]')
+            web.named("Show nearby events…", ".cell-context-menu")
         if timestamp != columns["Timestamp"]:
             web.choose(time_column, timestamp)
+        web.choose(f'{popup} select[aria-label="Range"]', str(minutes))
         checkpoint = web.checkpoint()
         tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
-        button = web.script("""
-            return [...document.querySelectorAll('.nearby-durations button')]
-                .find(b=>b.textContent.trim()===arguments[0])??null;
-        """, label)
-        web.tap(button)
+        web.named("Open new tab", popup)
         tab = wait_for(lambda: web.state()["active"], lambda active: bool(active and active not in tabs),
                        "nearby events open in an ordinary new tab")
         derived_id = tab.removeprefix("project-tab-")
         entry = next(item for item in web.trace(after=checkpoint) if item["name"] == "open_nearby_csv")
         assert entry["request"] == {"projectId": project_id, "columnId": timestamp, "rowIndex": ANCHOR_ID,
-                                    "minutes": {"±5 min": 5, "±30 min": 30, "±1 hour": 60}[label]}, entry
+                                    "minutes": minutes}, entry
         detail = web.command("load_project", {"projectId": derived_id}, request=True)
         output = {column["label"]: column["id"] for column in detail["columns_meta"]}
         web.results(len(expected))
@@ -298,10 +322,10 @@ def _nearby(web, project_id, original, columns, evidence):
         assert restored["search"] == "powershell" and _row_visible(web, ANCHOR_ID)
         _close_generated(web, {"id": derived_id, "meta": detail["project"]["meta"]})
 
-    open_window("±5 min", columns["Timestamp"], [0, 2, 6, 7, 3], check_menu=True)
-    open_window("±30 min", columns["Timestamp"], [1, 9, 4, 0, 2, 6, 7, 3, 10, 13])
-    open_window("±1 hour", columns["Timestamp"], [1, 9, 4, 0, 2, 6, 7, 3, 10, 13, 8])
-    open_window("±5 min", columns["ReceivedAt"], [9, 2, 12])
+    open_window(5, columns["Timestamp"], [0, 2, 6, 7, 3], check_menu=True)
+    open_window(30, columns["Timestamp"], [1, 9, 4, 0, 2, 6, 7, 3, 10, 13])
+    open_window(60, columns["Timestamp"], [1, 9, 4, 0, 2, 6, 7, 3, 10, 13, 8])
+    open_window(5, columns["ReceivedAt"], [9, 2, 12])
 
 
 def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) -> None:
