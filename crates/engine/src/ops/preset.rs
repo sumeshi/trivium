@@ -447,7 +447,7 @@ fn validate_qualified_search(
         let positional =
             actual.id.eq_ignore_ascii_case(column) || saved.id.eq_ignore_ascii_case(column);
         if actual.source != saved.source
-            && (positional || fold_case(&actual.source) != fold_case(&saved.source))
+            && (positional || !same_named_search_source(saved, actual, original, columns))
         {
             return Err(AppError::Message(format!(
                 "Preset search column {column} refers to a different source. Use source column names."
@@ -469,6 +469,35 @@ fn validate_qualified_search(
         }
     }
     Ok(())
+}
+
+fn same_named_search_source(
+    saved: &ColumnMeta,
+    actual: &ColumnMeta,
+    original: &[ColumnMeta],
+    target: &[ColumnMeta],
+) -> bool {
+    let saved_source = fold_case(&saved.source);
+    let actual_source = fold_case(&actual.source);
+    if saved_source == actual_source {
+        return true;
+    }
+    let label = fold_case(&saved.label);
+    if label.is_empty() || label.starts_with('/') || label != fold_case(&actual.label) {
+        return false;
+    }
+    let is_pointer_for_label = |source: &str| source.strip_prefix('/') == Some(label.as_ref());
+    let csv_and_pointer = (saved_source == label && is_pointer_for_label(&actual_source))
+        || (actual_source == label && is_pointer_for_label(&saved_source));
+    // CSV headings and JSON pointer labels can name the same field. A schema
+    // containing both representations makes that correspondence ambiguous.
+    csv_and_pointer
+        && !original
+            .iter()
+            .any(|column| fold_case(&column.source) == actual_source)
+        && !target
+            .iter()
+            .any(|column| fold_case(&column.source) == saved_source)
 }
 
 fn remap_condition(node: &mut Node, remap: &impl Fn(&mut String)) {

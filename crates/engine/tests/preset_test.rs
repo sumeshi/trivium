@@ -1303,3 +1303,57 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
     }
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn named_preset_search_preserves_matching_csv_and_json_fields() {
+    let (root, store, _, _, ids) = setup();
+    let csv = root.join("named-search.csv");
+    let json = root.join("named-search.jsonl");
+    fs::write(&csv, "host,Host Name\nalpha,matched phrase\nalpha,other\n").unwrap();
+    fs::write(
+        &json,
+        concat!(
+            "{\"HOST NAME\":\"matched phrase\",\"host\":\"alpha\"}\n",
+            "{\"HOST NAME\":\"other\",\"host\":\"alpha\"}\n",
+        ),
+    )
+    .unwrap();
+    let csv = create_project(&store, &csv);
+    let json = create_project(&store, &json);
+    let search = r#"host:alpha "Host Name":"matched phrase""#;
+    for (index, (source, target)) in [(csv, json), (json, csv)].into_iter().enumerate() {
+        let path = root.join(format!("cross-format-{index}.json"));
+        let mut payload = save_payload(source, &ids, &path);
+        payload.condition = None;
+        payload.hidden_columns.clear();
+        payload.sort_key = None;
+        payload.filters = Some(PresetFilters {
+            search: search.into(),
+            search_columns: Vec::new(),
+            flag_filter: "all".into(),
+            bookmarked_only: false,
+        });
+        save_preset(&store, payload).unwrap();
+        let filters = load_preset(&store, load_payload(Some(target), &path))
+            .unwrap()
+            .filters
+            .unwrap();
+        assert_eq!(filters.search, search);
+        let page = ops::rows::query_project_rows(
+            &store,
+            ops::rows::QueryRowsPayload {
+                project_id: target,
+                spec: ops::rows::QuerySpec {
+                    search: Some(filters.search),
+                    ..Default::default()
+                },
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(page.total_filtered_rows, 1);
+        assert_eq!(page.rows[0].row_index, 0);
+    }
+    let _ = fs::remove_dir_all(root);
+}
