@@ -60,17 +60,30 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   const search = writable("");
   const storedSearchColumns = writable<string[]>([]);
-  const setSearchColumns = (columns: readonly string[]) => {
-    const next = orderSearchColumns(columns, get(projectDetail)?.columns ?? []);
+  // A preset or saved view can specify a different order for joined text.
+  let restoredSearchOrder: string[] | undefined;
+  const searchColumnOrder = (columns: readonly string[]) =>
+    orderSearchColumns(columns, restoredSearchOrder ?? get(projectDetail)?.columns ?? []);
+  const publishSearchColumns = (next: string[]) => {
     const previous = get(storedSearchColumns);
     if (next.length !== previous.length || next.some((column, index) => column !== previous[index])) {
       storedSearchColumns.set(next);
     }
   };
+  const setSearchColumns = (columns: readonly string[]) => {
+    restoredSearchOrder = undefined;
+    publishSearchColumns(searchColumnOrder(columns));
+  };
   const searchColumns = {
     subscribe: storedSearchColumns.subscribe,
     set: setSearchColumns,
     update: (update: (current: string[]) => string[]) => setSearchColumns(update(get(storedSearchColumns))),
+    order: searchColumnOrder,
+    restore(columns: readonly string[]) {
+      const restored = [...new Set(columns)];
+      restoredSearchOrder = restored.length ? restored : undefined;
+      publishSearchColumns(restored);
+    },
   };
   const flagFilter = writable<FlagFilterValue>("all");
   const bookmarkedOnly = writable(false);

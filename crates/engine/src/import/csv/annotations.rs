@@ -24,7 +24,7 @@ fn boolean_cell(
     }
 }
 
-pub(super) fn flag_entry(
+pub(crate) fn flag_entry(
     columns: FlagColumns,
     record: &csv::StringRecord,
 ) -> Result<Option<FlagEntry>, AppError> {
@@ -79,7 +79,7 @@ pub(super) fn flag_entry(
 
 /// Source column positions of the optional annotation side channel.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct FlagColumns {
+pub(crate) struct FlagColumns {
     safe: Option<usize>,
     suspicious: Option<usize>,
     critical: Option<usize>,
@@ -128,7 +128,7 @@ impl FlagColumns {
         Ok(Some(first))
     }
 
-    pub(super) fn from_headers<'a>(headers: impl Iterator<Item = &'a str>) -> Result<Self, String> {
+    pub(crate) fn from_headers<'a>(headers: impl Iterator<Item = &'a str>) -> Result<Self, String> {
         let headers: Vec<_> = headers.collect();
         if let Some(block) = headers.get(..ANNOTATION_COLUMNS.len()) {
             if leading_block(block).is_some() {
@@ -160,7 +160,7 @@ impl FlagColumns {
         })
     }
 
-    pub(super) fn any(self) -> bool {
+    pub(crate) fn any(self) -> bool {
         self.safe.is_some()
             || self.suspicious.is_some()
             || self.critical.is_some()

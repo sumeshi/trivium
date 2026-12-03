@@ -29,7 +29,7 @@ type PresetWorkspace = Pick<WorkspaceController,
 export function applyPresetView(workspace: PresetWorkspace, preset: PresetData): void {
   if (preset.filters !== undefined) {
     workspace.search.set(preset.filters.search);
-    workspace.searchColumns.set([...preset.filters.searchColumns]);
+    workspace.searchColumns.restore(preset.filters.searchColumns);
     workspace.flagFilter.set(preset.filters.flagFilter);
     workspace.bookmarkedOnly.set(preset.filters.bookmarkedOnly);
   }

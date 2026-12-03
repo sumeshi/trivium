@@ -56,8 +56,10 @@
     if (!menuEl) return;
     const margin = 8;
     const rect = menuEl.getBoundingClientRect();
-    left = x + rect.width + margin > window.innerWidth ? Math.max(margin, x - rect.width) : x;
-    top = y + rect.height + margin > window.innerHeight ? Math.max(margin, y - rect.height) : y;
+    const maxLeft = window.innerWidth - rect.width - margin;
+    const maxTop = window.innerHeight - rect.height - margin;
+    left = Math.max(margin, Math.min(maxLeft, x > maxLeft ? x - rect.width : x));
+    top = Math.max(margin, Math.min(maxTop, y > maxTop ? y - rect.height : y));
   };
 
   onMount(() => {

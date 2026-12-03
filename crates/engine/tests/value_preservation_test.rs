@@ -111,6 +111,7 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
             path: path.to_string_lossy().into_owned(),
             delimiter: None,
             import_options: None,
+            restore_annotations: None,
         })
         .unwrap();
         assert_eq!(preview.columns, ["reading", "array"], "{name}");

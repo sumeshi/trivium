@@ -105,8 +105,12 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
         let mut predicates = vec![condition(&columns[0], Op::Eq, "p")];
         if child.value == Value::Null && child.label.is_empty() {
             assert_eq!(child.count, 2, "missing and explicit null share a group");
-            predicates.push(condition(&columns[1], Op::Ne, ""));
-            predicates.push(condition(&columns[1], Op::Regex, "\\A\\z"));
+            predicates.push(Node::Condition(Condition {
+                column: columns[1].clone(),
+                op: Op::Regex,
+                values: vec![r"\A".into()],
+                negated: true,
+            }));
         } else {
             assert_eq!(child.value, Value::String(child.label.clone()));
             predicates.push(condition(&columns[1], Op::Eq, &child.label));
@@ -131,18 +135,32 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
         "plain regex matches empty text"
     );
 
-    // Saved group predicates can be reordered and separated by ordinary rules.
-    // A cached standalone regex result must not constrain the missing group.
+    // Adding a sibling comparison cannot turn the empty match into a missing
+    // match, either in the same group or through an associative nested AND.
+    let other = condition(&columns[0], Op::Eq, "p");
     let mut query = payload(id, &columns);
     query.condition = Some(Node::Group(Group {
         kind: GroupKind::And,
         children: vec![
             empty_text.clone(),
-            condition(&columns[0], Op::Eq, "p"),
+            other.clone(),
             nonempty_or_missing.clone(),
         ],
     }));
-    assert_eq!(grouped(&store, query).total, 2);
+    assert_eq!(grouped(&store, query).total, 0);
+
+    let mut query = payload(id, &columns);
+    query.condition = Some(Node::Group(Group {
+        kind: GroupKind::And,
+        children: vec![
+            empty_text.clone(),
+            Node::Group(Group {
+                kind: GroupKind::And,
+                children: vec![other, nonempty_or_missing.clone()],
+            }),
+        ],
+    }));
+    assert_eq!(grouped(&store, query).total, 0);
 
     let mut query = payload(id, &columns);
     query.condition = Some(Node::Group(Group {

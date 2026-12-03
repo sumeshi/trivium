@@ -4,7 +4,9 @@ use std::{collections::HashMap, fs, path::PathBuf};
 use polars::prelude::{NamedFrom, Series};
 use serde_json::json;
 use trivium_engine::{
-    analysis::histogram::{histogram_series_annotated, histogram_series_ranged, Histogram},
+    analysis::histogram::{
+        histogram_series_annotated, histogram_series_ranged, Histogram, MAX_HISTOGRAM_BUCKETS,
+    },
     models::FlagEntry,
     ops::{self, projects::CreateProjectPayload, rows::QueryRowsPayload},
     store::ProjectsStore,
@@ -251,6 +253,97 @@ fn finite_extrema_that_overflow_the_float_span_keep_exact_bucket_membership() {
             fixture.assert_intervals(&histogram, annotated);
         }
     }
+}
+
+#[test]
+fn ordinary_decimal_midpoints_split_histogram_and_queries_at_the_same_exact_value() {
+    for values in [["0.1", "0.3", "0.5"], ["-0.5", "-0.3", "-0.1"]] {
+        let fixture = Fixture::new(&values);
+        for range in [None, Some((values[0], values[2]))] {
+            for (histogram, annotated) in fixture.all_histograms(2, range) {
+                assert_eq!(histogram.buckets[0].end, values[1]);
+                assert_eq!(histogram.buckets[1].start, values[1]);
+                assert_eq!(
+                    (histogram.buckets[0].count, histogram.buckets[1].count),
+                    (1, 2)
+                );
+                fixture.assert_intervals(&histogram, annotated);
+            }
+        }
+    }
+}
+
+#[test]
+fn maximum_bucket_count_keeps_ordinary_decimal_edges_exact() {
+    let series = Series::new("n".into(), ["0.1", "0.3", "0.5"]);
+    let histogram =
+        histogram_series_ranged("n", &series, &[0, 1, 2], MAX_HISTOGRAM_BUCKETS, None).unwrap();
+    let middle = MAX_HISTOGRAM_BUCKETS / 2;
+    assert_eq!(histogram.buckets.len(), MAX_HISTOGRAM_BUCKETS);
+    assert_eq!(histogram.buckets[middle - 1].end, "0.3");
+    assert_eq!(histogram.buckets[middle].start, "0.3");
+    assert_eq!(histogram.buckets[middle].count, 1);
+    assert_eq!(
+        histogram
+            .buckets
+            .iter()
+            .map(|bucket| bucket.count)
+            .sum::<u64>(),
+        3
+    );
+}
+
+#[test]
+fn json_negative_zero_is_numeric_without_rewriting_its_text() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("zeros.jsonl");
+    let input = "{\"n\":-0,\"id\":\"001\"}\n{\"n\":1,\"id\":\"002\"}\n";
+    fs::write(&source, input).unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let project_id = ops::projects::create_project(
+        &store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into_owned(),
+            import_options: None,
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+        },
+    )
+    .unwrap()
+    .meta
+    .id;
+    let ids = common::column_ids(&store, project_id);
+    let column = common::id(&ids, "/n");
+    let loaded =
+        ops::projects::load_project(&store, ops::projects::ProjectRequest { project_id }).unwrap();
+    assert_eq!(loaded.column_kinds[&column], "int");
+    assert_eq!(loaded.column_kinds[&common::id(&ids, "/id")], "string");
+    let rows = common::rows(&store, project_id);
+    assert_eq!(common::cell_text(&rows[0], &column), Some("-0"));
+    assert_eq!(rows[0].cells[&column].kind, "int");
+    let payload = json!({"projectId": project_id, "column": column});
+    let stats =
+        ops::stats::column_stats(&store, serde_json::from_value(payload.clone()).unwrap()).unwrap();
+    assert_eq!(stats.kind, "int");
+    assert!(stats
+        .top
+        .iter()
+        .any(|item| item.value == "-0" && item.count == 1));
+    let histogram =
+        ops::histogram::histogram(&store, serde_json::from_value(payload).unwrap()).unwrap();
+    assert_eq!(histogram.kind, "int");
+    assert_eq!(histogram.missing, 0);
+    assert_eq!(histogram.buckets[0].start, "0");
+    assert_eq!(
+        histogram
+            .buckets
+            .iter()
+            .map(|bucket| bucket.count)
+            .sum::<u64>(),
+        2
+    );
+    assert_eq!(fs::read_to_string(source).unwrap(), input);
 }
 
 #[test]

@@ -16,7 +16,7 @@ use crate::{
 const PROFILE_KEY: &str = "column_profile";
 // Type hints are derived from parser semantics as well as Parquet contents.
 // Increment when newly recognized values change column classification.
-const INFERENCE_VERSION: u32 = 1;
+const INFERENCE_VERSION: u32 = 2;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Signature {

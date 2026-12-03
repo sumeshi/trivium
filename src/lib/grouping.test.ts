@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { groupDisplayValue, groupPathKey, groupRowsPage, selectedGroupGranularities, sortGroupTree } from "./grouping.ts";
 import type { GroupTreeNode } from "./types";
-import type { EditorGroup } from "./stores/condition";
+import type { EditorCondition, EditorGroup } from "./stores/condition";
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 import { get } from "svelte/store";
 import { createConditionState, presetCondition } from "./stores/condition.ts";
@@ -81,6 +81,13 @@ test("group keys preserve null, empty, whitespace and embedded separators", () =
   assert.equal(groupDisplayValue(node("NaN", [], null)), "NaN");
 });
 
+test("missing and empty group labels differ from identically named source values", () => {
+  const groups = [node("", [], null), node(""), node("(missing / null)"), node("(empty string)"),
+    node('"(missing / null)"'), node(" (empty string) ")];
+  assert.deepEqual(groups.map(groupDisplayValue), ["(missing / null)", "(empty string)",
+    ...groups.slice(2).map(({ label }) => JSON.stringify(label))]);
+});
+
 test("group pages include expanded ancestors only and clamp after collapse", () => {
   const children = Array.from({ length: 205 }, (_, index) => node(`child-${index}`));
   const root = node("parent", children);
@@ -108,8 +115,8 @@ test("nested drilldown narrows an existing OR without losing exact values", () =
   const next = get(state.conditionTree);
   assert.equal(next.kind, "and");
   assert.equal(next.children[0].type === "group" && next.children[0].kind, "or");
-  assert.deepEqual(next.children.slice(1).map((row) => row.type === "condition" ? [row.column, row.op, row.value] : []),
-    [["parent", "eq", "a,b"], ["child", "eq", "9007199254740993"], ["absent", "ne", ""], ["absent", "regex", "\\A\\z"]]);
+  assert.deepEqual(next.children.slice(1).map((row) => row.type === "condition" ? [row.column, row.op, row.value, row.negated] : []),
+    [["parent", "eq", "a,b", false], ["child", "eq", "9007199254740993", false], ["absent", "regex", "\\A", true]]);
   assert.equal(root.children.length, 1);
 });
 
@@ -392,6 +399,37 @@ test("selected group metadata keeps exact context without retaining result branc
   assert.equal(groupDisplayValue(selected.path[1]), "(missing / null)");
   state.patchCondition(get(state.conditionTree).children[0].id, { value: "manual edit" });
   assert.equal(get(state.groupSelection), null, "manual edits retire the managed breadcrumb");
+});
+
+test("verified older group selections restore explicit missing predicates without rewriting ordinary Rules", () => {
+  const state = createConditionState();
+  const selection = { columns: ["parent", "absent"], path: [node("a,b"), node("", [], null)] };
+  const owned: EditorCondition[] = [
+    { type: "condition", id: "parent", column: "parent", op: "eq", value: "a,b", exact: true, negated: false },
+    { type: "condition", id: "ne", column: "absent", op: "ne", value: "", exact: true, negated: false },
+    { type: "condition", id: "regex", column: "absent", op: "regex", value: "\\A\\z", exact: true, negated: false },
+  ];
+  const manual: EditorCondition = { ...owned[0], id: "manual", column: "message", value: "keep" };
+  const original: EditorGroup = { type: "group", id: "root", kind: "and", collapsed: false, children: [...owned, manual] };
+  const snapshot = { selection, ids: owned.map(rule => rule.id) };
+  for (const saved of [snapshot, { ...snapshot, signature: JSON.stringify(owned),
+    path: JSON.stringify(owned, (key, value: unknown) => key === "id" ? undefined : value) }]) {
+    state.restoreViewConditions(original);
+    state.restoreGroupFilter(saved);
+    assert.deepEqual(get(state.groupSelection), selection);
+    assert.deepEqual(get(state.groupRuleIds), ["parent", "ne"]);
+    assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
+      { column: "parent", op: "eq", values: ["a,b"], negated: false },
+      { column: "absent", op: "regex", values: ["\\A"], negated: true },
+      { column: "message", op: "eq", values: ["keep"], negated: false },
+    ] });
+    state.clearGroupFilter();
+    assert.deepEqual(get(state.conditionTree).children, [manual]);
+  }
+  state.conditionTree.set(original);
+  state.restoreGroupFilter({ ...snapshot, ids: ["manual", "ne", "regex"] });
+  assert.equal(get(state.groupSelection), null);
+  assert.deepEqual(get(state.conditionTree), original);
 });
 
 test("a tab can restore verified group ownership without changing or reclaiming edited Rules", () => {

@@ -165,6 +165,46 @@ def _oversized_prefix(web, data, evidence: Path, checks: dict) -> None:
     web.screenshot(evidence / "columns-oversized-frozen-prefix.png")
 
 
+def _focused_resize(web) -> dict:
+    return web.script("""
+      const handle=document.activeElement,view=document.querySelector('.virtual-viewport');
+      const v=view.getBoundingClientRect(),r=handle.getBoundingClientRect();
+      const heading=handle.parentElement?.getBoundingClientRect();
+      const fixed=[...document.querySelectorAll('.data-header>.sticky:not([data-column-id])')]
+        .reduce((width,e)=>width+e.getBoundingClientRect().width,0);
+      const topmost=handle.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));
+      return {name:handle.getAttribute('aria-label'),width:Number(handle.getAttribute('aria-valuenow')),
+        visible:r.left>=v.left+fixed-1&&r.right<=v.left+view.clientWidth+1&&topmost&&Math.abs(r.right-heading?.right)<=1,
+        aligned:new Set([view,document.querySelector('.table-header-scroll'),document.querySelector('.table-horizontal-scroll')]
+          .map(e=>e.scrollLeft)).size===1};
+    """)
+
+
+def _wide_column_resize(web) -> dict:
+    original = web.request("GET", web.route("window/rect"))
+    try:
+        _horizontal_to(web, 0)
+        web.script("document.querySelector('.column-sort[aria-label=score]').focus({preventScroll:true});")
+        _key(web, "\ue032")
+        wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column score", "F2 enters score column resizing")
+        _key(web, "\ue010")
+        wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column score" and item["width"] == 932,
+            "End makes the score column wider than a narrow viewport")
+        _key(web, "\ue00c")
+        web.request("POST", web.route("window/rect"), {"width": 640, "height": original["height"]})
+        _settle(web)
+        web.script("document.querySelector('.note-heading [role=slider]').focus({preventScroll:true});")
+        _key(web, "\ue004", 2)
+        assert web.script("return document.activeElement.getAttribute('aria-label');") == "score"
+        _key(web, "\ue032")
+        return wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column score" and item["visible"] and item["aligned"],
+            "F2 reveals the wide score column's resize handle")
+    finally:
+        _key(web, "\ue00c")
+        web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
+        _settle(web)
+
+
 def _narrow_note(web, project_id: str) -> dict:
     original = web.request("GET", web.route("window/rect"))
     measurements = {}
@@ -195,19 +235,12 @@ def _narrow_note(web, project_id: str) -> dict:
                 web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus({preventScroll:true});")
                 assert web.script("return document.activeElement.getAttribute('aria-label');") == "Select visible rows"
                 _key(web, "\ue004")
-                wait_for(lambda: web.script("""
-                  const handle=document.activeElement,view=document.querySelector('.virtual-viewport');
-                  const v=view.getBoundingClientRect(),r=handle.getBoundingClientRect();
-                  const note=document.querySelector('.note-heading').getBoundingClientRect();
-                  const fixed=[...document.querySelectorAll('.data-header>.sticky:not([data-column-id])')]
-                    .reduce((width,e)=>width+e.getBoundingClientRect().width,0);
-                  const topmost=handle.contains(document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2));
-                  return {name:handle.getAttribute('aria-label'),attached:Math.abs(r.right-note.right)<=1,
-                    visible:r.left>=v.left+fixed-1&&r.right<=v.left+view.clientWidth+1&&topmost,
-                    offsets:[view,document.querySelector('.table-header-scroll'),document.querySelector('.table-horizontal-scroll')].map(e=>e.scrollLeft)};
-                """), lambda item: item["name"] == "Resize column Note" and item["attached"] and item["visible"]
-                    and len(set(item["offsets"])) == 1,
-                    "Tab reveals the unpinned Note resize handle and keeps the table aligned")
+                for key, expected in ((None, 600), ("\ue012", 590), ("\ue014", 600)):
+                    if key:
+                        _key(web, key)
+                    wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column Note"
+                        and item["width"] == expected and item["visible"] and item["aligned"],
+                        f"The unpinned Note resize handle remains visible and aligned at width {expected}")
             measurements[width] = measurement
     finally:
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
@@ -309,6 +342,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         checks["visibility_and_unfreeze_separate"] = _prefix(web, [], "unfreezing stays available from the column context menu")
         assert web.visible_column_count() == 27
         checks["query_unchanged_by_visibility_and_freeze"] = True
+        checks["wide_resize_handle_visible"] = _wide_column_resize(web)
         _oversized_prefix(web, data, evidence, checks)
         checks["narrow_note_keeps_data_reachable"] = _narrow_note(web, data["id"])
         report["column_pinning"] = checks

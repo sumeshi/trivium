@@ -164,6 +164,7 @@ fn strict_import_preview_and_recovery_agree_on_jsonl_whitespace() {
                 recover,
                 ..Default::default()
             }),
+            restore_annotations: None,
         })
         .unwrap();
         assert_eq!(preview.rows.len(), if recover { 2 } else { 1 });

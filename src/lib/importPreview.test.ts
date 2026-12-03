@@ -96,6 +96,8 @@ assert.equal(component.$capture_state().expanded,false);assert.equal(calls.lengt
 const selected=[];component.$on('delimiter',event=>selected.push(event.detail));
 component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
 assert.equal(calls.length,1);assert.deepEqual(selected,[]);
+component.$set({restoreAnnotations:true});await tick();await new Promise(r=>setImmediate(r));await tick();
+assert.equal(calls.length,2);assert.equal(calls[1].restoreAnnotations,true);
 component.$capture_state().applySuggestion();assert.deepEqual(selected,['\t']);
 assert.deepEqual(options,{encoding:'auto',hasHeaders:true,recover:false});
 component.$inject_state({expanded:false});await tick();component.$destroy();

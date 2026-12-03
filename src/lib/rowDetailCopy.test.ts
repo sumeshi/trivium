@@ -46,6 +46,30 @@ async function open(rowIndex=91){
 }
 `;
 
+test('focused row details consume history shortcuts and keep ordinary keys local', () => runSvelteTest(fixture + String.raw`
+const dialog=await open();
+try {
+ const keyboard=dialog.$capture_state().handleDialogKey;
+ const key=(key,altKey=false)=>({key,altKey,stopped:false,prevented:false,
+  stopPropagation(){this.stopped=true;},preventDefault(){this.prevented=true;}});
+ for(const action of ['ArrowLeft','ArrowRight']){
+  const event=key(action,true);
+  keyboard(event);
+  assert.equal(event.stopped,true);
+  assert.equal(event.prevented,true);
+  assert.ok(dialog.$capture_state().$expandedCell,'a history shortcut also keeps row details open');
+ }
+ const enter=key('Enter');
+ keyboard(enter);
+ assert.equal(enter.stopped,true);
+ assert.equal(enter.prevented,false,'native keyboard activation of modal controls remains available');
+ const escape=key('Escape');
+ keyboard(escape);await tick();
+ assert.equal(escape.stopped,true);assert.equal(escape.prevented,true);
+ assert.equal(dialog.$capture_state().$expandedCell,null);
+} finally {dialog.$destroy();}
+`));
+
 test('Copy all fields uses one owned read and copies full values in field order', () => runSvelteTest(fixture + String.raw`
 const dialog=await open();
 const notices=[];

@@ -153,6 +153,7 @@
 
       <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter}
         options={pendingImportOptions} disabled={creating}
+        restoreAnnotations={pendingRestoreAnnotations && pendingImportOptions.hasHeaders && isCsvSource(reviewPath)}
         on:delimiter={(event) => changeDelimiter(event.detail)} />
 
       <ImportOptions options={pendingImportOptions} csv={csvSettingsRelevant} disabled={creating}

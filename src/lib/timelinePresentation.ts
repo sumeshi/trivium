@@ -61,15 +61,17 @@ export function timelineAxisTicks(range: TimelineRange | null, width: number) {
   const desired = width >= 720 ? 5 : 3;
   // A sub-nanosecond duplicate label is impossible; narrow spans use fewer
   // unique ticks rather than repeating keys or inventing fractional precision.
-  const count = last - first < BigInt(desired) ? Number(last - first) + 1 : desired;
-  const subsecond = last - first < 1_000_000_000n;
+  const span = last - first;
+  const count = span < BigInt(desired) ? Number(span) + 1 : desired;
+  const subsecond = span < 1_000_000_000n;
+  const fractionalClock = !subsecond && span < BigInt(count - 1) * 1_000_000_000n;
   return Array.from({ length: count }, (_, index) => {
     const position = count === 1 ? .5 : index / (count - 1);
-    const value = formatTimelineNanos(first + (count === 1 ? 0n : (last - first) * BigInt(index) / BigInt(count - 1)));
+    const value = formatTimelineNanos(first + (count === 1 ? 0n : span * BigInt(index) / BigInt(count - 1)));
     const fraction = value.split(".")[1];
     return {
       value, position,
-      primary: value.slice(11, 19),
+      primary: fractionalClock ? value.slice(11) : value.slice(11, 19),
       secondary: subsecond ? `.${fraction ?? "0"}` : value.slice(0, 10),
       anchor: index === 0 && count > 1 ? "start" : index === count - 1 && count > 1 ? "end" : "middle",
     };

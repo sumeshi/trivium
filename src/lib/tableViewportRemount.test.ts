@@ -4,7 +4,7 @@ import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 test('keyboard focus reveals the unpinned Note handle and synchronizes the table', () => runSvelteTest(String.raw`
 import { get } from 'svelte/store';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
-globalThis.document = {dispatchEvent(){}, documentElement: {style: {setProperty(){}}}};
+globalThis.document = {activeElement:null, dispatchEvent(){}, documentElement: {style: {setProperty(){}}}};
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 const columns = ['c1', 'c2'];
@@ -20,20 +20,30 @@ workspace.bodyScrollEl.set(body);
 workspace.headerScrollEl.set(header);
 const table = await mountHeadless(await compileHeadless('DataTable'));
 table.$inject_state({horizontalScrollEl: footer});
-const event = {target: {getBoundingClientRect: () => ({left: -782, right: -775})}};
-table.$capture_state().focusNoteResize(event);
+const {revealResizeHandle, revealAfterResize} = table.$capture_state();
+const offscreen = {getBoundingClientRect: () => ({left: -782, right: -775})};
+revealResizeHandle(offscreen, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [193, 193, 193, 193]);
+
+const narrowed = {getBoundingClientRect: () => ({left: 215, right: 222})};
+document.activeElement = narrowed;
+await revealAfterResize({target:narrowed}, null);
+assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [183, 183, 183, 183]);
+const stale = revealAfterResize({target:narrowed}, null);
+document.activeElement = null;
+await stale;
+assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [183, 183, 183, 183]);
 
 body.scrollLeft = header.scrollLeft = footer.scrollLeft = 0;
 workspace.scrollLeft.set(0);
 await tick();
-table.$capture_state().focusNoteResize({target: {getBoundingClientRect: () => ({left: 418, right: 425})}});
+revealResizeHandle({getBoundingClientRect: () => ({left: 418, right: 425})}, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [114, 114, 114, 114]);
 
 workspace.tableWidth.set(900);
 await tick();
 assert.equal(table.$capture_state().annotationLayout.pinNote, true);
-table.$capture_state().focusNoteResize(event);
+revealResizeHandle(offscreen, null);
 assert.deepEqual([body.scrollLeft, header.scrollLeft, footer.scrollLeft, get(workspace.scrollLeft)], [114, 114, 114, 114]);
 table.$destroy();
 workspace.dispose();

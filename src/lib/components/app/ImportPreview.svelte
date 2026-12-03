@@ -8,12 +8,13 @@
   export let path: string | null = null;
   export let delimiter = '';
   export let options: ImportOptions;
+  export let restoreAnnotations = false;
   export let disabled = false;
   const dispatch = createEventDispatcher<{ delimiter: string }>();
   const preview = createImportPreview(backend);
   const { state } = preview;
   let expanded = false;
-  $: preview.configure(expanded && !disabled && path ? { path, delimiter, importOptions: options } : null);
+  $: preview.configure(expanded && !disabled && path ? { path, delimiter, importOptions: options, restoreAnnotations } : null);
   $: fileName = path?.split(/[/\\]/).at(-1) ?? '';
   $: suggestion = $state.result?.suggestedDelimiter;
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };

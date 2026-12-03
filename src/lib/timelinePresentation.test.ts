@@ -70,6 +70,13 @@ test("axis dates distinguish midnight crossings and offset values normalize only
   assert.deepEqual(timelineAxisTicks({ min: "bad", max: "2026-11-12" }, 400), []);
 });
 
+test("subsecond tick spacing retains distinct clock labels and dates across midnight", () => {
+  const range = { min: "2026-11-12T23:59:59Z", max: "2026-11-13T00:00:01Z" };
+  const ticks = timelineAxisTicks(range, 800);
+  assert.deepEqual(ticks.map(({ primary }) => primary), ["23:59:59", "23:59:59.5", "00:00:00", "00:00:00.5", "00:00:01"]);
+  assert.deepEqual(ticks.map(({ secondary }) => secondary), ["2026-11-12", "2026-11-12", "2026-11-13", "2026-11-13", "2026-11-13"]);
+});
+
 
 test("a one-nanosecond window never produces duplicate keyed tick values", () => {
   const ticks = timelineAxisTicks({ min: "2026-11-12T00:00:00.000000001", max: "2026-11-12T00:00:00.000000002" }, 1000);

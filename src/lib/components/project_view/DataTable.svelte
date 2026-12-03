@@ -389,12 +389,15 @@
   };
   const focusColumnResize = async (columnId: string) => {
     await focusHeaderColumn(columnId);
-    [...(get(headerScrollEl)?.querySelectorAll<HTMLElement>('.column-heading') ?? [])]
+    const handle = [...(get(headerScrollEl)?.querySelectorAll<HTMLElement>('.column-heading') ?? [])]
       .find((element) => element.dataset.columnId === columnId)
-      ?.querySelector<HTMLElement>('.column-resize-handle')?.focus({ preventScroll: true });
+      ?.querySelector<HTMLElement>('.column-resize-handle');
+    if (!handle) return;
+    revealResizeHandle(handle, columnId);
+    handle.focus({ preventScroll: true });
   };
   const resizeKeydown = (event: KeyboardEvent, columnId: string, index: number) => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented) { void revealAfterResize(event, columnId); return; }
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); void focusHeaderColumn(columnId);
     } else columnTab(event, index);
@@ -652,18 +655,31 @@
     syncHeader($bodyScrollEl.scrollLeft);
   };
 
-  const focusNoteResize = (event: FocusEvent) => {
+  const revealResizeHandle = (handle: HTMLElement, columnId: string | null) => {
     const body = get(bodyScrollEl), header = get(headerScrollEl);
-    if (annotationLayout.pinNote || !body || !header) return;
+    if ((columnId === null && annotationLayout.pinNote) || !body || !header) return;
+    const frozen = columnId !== null && frozenLayout.offsets.has(columnId);
     const viewportStart = body.getBoundingClientRect().left + body.clientLeft;
-    const left = viewportStart + stickyWidth;
+    const pinned = columnId !== null && !frozen ? Math.max(stickyWidth, frozenViewport.edge) : stickyWidth;
+    const left = viewportStart + pinned;
     const right = viewportStart + body.clientWidth;
-    const handle = (event.target as HTMLElement).getBoundingClientRect();
-    const delta = handle.left < left ? Math.floor(handle.left - left)
-      : handle.right > right ? Math.ceil(handle.right - right) : 0;
+    const rect = handle.getBoundingClientRect();
+    const delta = rect.left < left ? Math.floor(rect.left - left)
+      : rect.right > right ? Math.ceil(rect.right - right) : 0;
     // The browser can scroll the header independently when focusing its handle.
-    body.scrollLeft = header.scrollLeft + delta;
+    body.scrollLeft = (frozen && delta ? frozenViewport.pan : header.scrollLeft) + delta;
     syncHeader(body.scrollLeft);
+  };
+
+  const revealAfterResize = async (event: KeyboardEvent, columnId: string | null) => {
+    const handle = event.target as HTMLElement;
+    await tick();
+    if (document.activeElement === handle) revealResizeHandle(handle, columnId);
+  };
+
+  const noteResizeKeydown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) void revealAfterResize(event, null);
+    else if (isTabKey(event) && !event.shiftKey) columnTab(event, -1);
   };
 
   const trackFocus = (event: FocusEvent) => {
@@ -888,9 +904,9 @@
             class:frozenDataEdge={frozenLayout.offsets.size === 0}>
             <span class="note-label">Note</span>
             <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
-              tabIndex={0} on:focusin={focusNoteResize} on:resize={(event) => dispatch('noteWidth', event.detail)}
-              on:fit={() => fitColumn(null)}
-              on:keydown={(event) => { if (isTabKey(event) && !event.shiftKey) columnTab(event, -1); }} />
+              tabIndex={0} on:focusin={(event) => revealResizeHandle(event.target as HTMLElement, null)}
+              on:resize={(event) => dispatch('noteWidth', event.detail)}
+              on:fit={() => fitColumn(null)} on:keydown={noteResizeKeydown} />
           </div>
           {#each renderedColumns as column (column.id)}
             {@const utcOffset = columnKinds[column.id] === 'datetime' && $columnFormats[column.id] !== 'iso'

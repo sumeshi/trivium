@@ -5884,6 +5884,7 @@ dependencies = [
  "chrono",
  "csv",
  "encoding_rs",
+ "idna",
  "libc",
  "memchr",
  "parking_lot",

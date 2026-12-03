@@ -138,7 +138,22 @@ pub fn export_project_with_job(
     let project_columns = ProjectColumns::from_meta(&source.meta);
     let data_headers: Vec<String> = columns
         .iter()
-        .map(|name| project_columns.label(name))
+        .map(|id| {
+            project_columns
+                .columns()
+                .iter()
+                .find(|column| &column.id == id)
+                .map(|column| {
+                    // The importer gives an unnamed CSV column a display
+                    // label while keeping its empty source header.
+                    if column.source.is_empty() {
+                        String::new()
+                    } else {
+                        column.label.clone()
+                    }
+                })
+                .unwrap_or_else(|| id.clone())
+        })
         .collect();
     let mut warnings = Vec::new();
     let plan = if include_annotations {
@@ -324,6 +339,7 @@ fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppE
     if headers
         .first()
         .is_some_and(|name| name.starts_with('\u{feff}'))
+        || matches!(headers, [name] if name.is_empty())
     {
         builder.quote_style(csv::QuoteStyle::Always);
     }

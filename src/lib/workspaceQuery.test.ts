@@ -8,6 +8,7 @@ import { createWorkspaceController } from "./workspaceController.ts";
 import { createWorkspaceQuery } from "./workspaceQuery.ts";
 import { createWorkspaceNavigation } from "./workspaceNavigation.ts";
 import { markAnnotationsChanged, forgetAnnotationVersion } from "./annotationVersions.ts";
+import { applyPresetView } from "./presetView.ts";
 
 const TOTAL = PAGE_SIZE * 100;
 async function settle() { for (let step = 0; step < 16; step += 1) await Promise.resolve(); }
@@ -114,6 +115,33 @@ test("Search in checkbox order and display order do not change the applied query
   await queries.applyFilters({ ...filters, searchColumns: ["z", "a"] }, true, false);
   assert.equal(calls.length, 1);
   assert.deepEqual(get(workspace.appliedFilters).searchColumns, ["z", "a"]);
+  await finish();
+});
+
+test("ordered preset scope survives a reordered source and ordinary checkbox edits reset to source order", async () => {
+  const { workspace, queries, calls, finish } = setup(["b", "a"]);
+  applyPresetView(workspace, {
+    condition: { column: "", op: "regex", values: ["\\Afoo bar\\z"], negated: false },
+    hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [],
+    filters: { search: "", searchColumns: ["a", "b"], flagFilter: "all", bookmarkedOnly: false },
+  });
+  const filters = {
+    ...get(workspace.appliedFilters), searchColumns: get(workspace.searchColumns), condition: get(workspace.conditionPayload),
+  };
+  const first = queries.applyFilters(filters, true, false);
+  await settle();
+  assert.deepEqual(calls[0].args.searchColumns, ["a", "b"]);
+  calls[0].resolve();
+  await first;
+  assert.deepEqual(get(workspace.appliedFilters).searchColumns, ["a", "b"]);
+
+  workspace.searchColumns.set(["b"]);
+  workspace.searchColumns.update(columns => [...columns, "a"]);
+  const edited = queries.applyFilters({ ...filters, searchColumns: get(workspace.searchColumns) }, true, false);
+  await settle();
+  assert.deepEqual(calls[1].args.searchColumns, ["b", "a"]);
+  calls[1].resolve();
+  await edited;
   await finish();
 });
 

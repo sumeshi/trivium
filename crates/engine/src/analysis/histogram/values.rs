@@ -1,4 +1,4 @@
-use crate::value_utils::anyvalue_to_search_string;
+use crate::{number::parse_canonical_i128, value_utils::anyvalue_to_search_string};
 use polars::prelude::{AnyValue, Series};
 
 pub(super) fn int_point(series: &Series, idx: usize) -> Option<i128> {
@@ -19,9 +19,7 @@ pub(super) fn int_point(series: &Series, idx: usize) -> Option<i128> {
 
 fn canonical_i128(value: &AnyValue) -> Option<i128> {
     let text = anyvalue_to_search_string(value)?;
-    let text = text.trim();
-    let parsed = text.parse::<i128>().ok()?;
-    (text == parsed.to_string()).then_some(parsed)
+    parse_canonical_i128(text.trim())
 }
 
 pub(super) fn format_nanos(value: i128) -> String {

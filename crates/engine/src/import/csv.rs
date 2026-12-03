@@ -16,7 +16,7 @@ mod annotations;
 mod batch_budget;
 mod open;
 mod reader;
-use annotations::{flag_entry, FlagColumns};
+pub(crate) use annotations::{flag_entry, FlagColumns};
 pub(crate) use open::ColumnOptions;
 pub(crate) use reader::{complete_prefix, PhysicalPositions, QuoteCheckedReader};
 

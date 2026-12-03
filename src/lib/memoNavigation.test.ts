@@ -1,6 +1,32 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
+test('clicking the backdrop closes a clean note but preserves edits until explicitly cancelled', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const Dialog=await compileHeadless('MemoEditorDialog');
+const target={projectId:'case',rowIndex:0,row:{row_index:0,flag:'',memo:'Original',tags:[],bookmarked:false}};
+const memoEditor=writable(target);
+globalThis.__workspace={memoEditor,backend:writable({}),currentProjectId:writable('case')};
+const dialog=await mountHeadless(Dialog);
+const state=dialog.$capture_state();
+const backdrop={};
+const click=()=>state.handleMemoBackdropClick({target:backdrop,currentTarget:backdrop});
+for(const draft of [{memoDraft:'Edited note'},{tagDraft:'new tag'},{bookmarkDraft:true}]){
+ dialog.$inject_state({memoDraft:'Original',tagDraft:'',bookmarkDraft:false,...draft});
+ assert.equal(dialog.hasUnsavedChanges(),true);
+ click();
+ assert.equal(get(memoEditor),target);
+ for(const [name,value] of Object.entries(draft)) assert.equal(dialog.$capture_state()[name],value);
+}
+state.closeMemoEditor();
+assert.equal(get(memoEditor),null,'explicit Cancel can close a changed note');
+memoEditor.set(target);await tick();
+assert.equal(dialog.hasUnsavedChanges(),false);
+click();
+assert.equal(get(memoEditor),null,'a clean editor can still be dismissed by the backdrop');
+dialog.$destroy();
+`));
+
 test('pending note saves block automatic navigation while normal close can drain them', () => runSvelteTest(String.raw`
 console.error=()=>{};
 const Dialog=await compileHeadless('MemoEditorDialog');

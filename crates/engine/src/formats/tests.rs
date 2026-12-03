@@ -50,21 +50,28 @@ fn capture_groups_do_not_reuse_words_consumed_by_the_match() {
 }
 
 #[test]
-fn both_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
+fn saved_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
     let current: FormatDefinition =
         serde_json::from_str(include_str!("../../../../definitions/formats/url.json")).unwrap();
-    let mut saved = current.clone();
-    saved.pattern = saved
+    let mut previous = current.clone();
+    previous.pattern = previous
+        .pattern
+        .replace(r"|'[\p{L}\p{N}]", "")
+        .replace(r#"[^\s<>"()]*"#, r#"[^\s<>"'()]*"#)
+        .replace(r#"[^\s<>"\[\]]*"#, r#"[^\s<>"'\[\]]*"#);
+    previous.examples = None;
+    let mut older = previous.clone();
+    older.pattern = older
         .pattern
         .replacen(r#"[^\s<>"'()\[\]{}?#]"#, r#"[^\s<>"'()\[\]{},;?#]"#, 1);
-    saved.examples = None;
 
-    let text = "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv";
+    let text = "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv https://例え.テスト/(O'Reilly,https://inside.example/a)";
     let expected = [
         "https://example.org/records;view=full",
         "hxxps[:]//other[.]example/red,blue.csv",
+        "https://例え.テスト/(O'Reilly,https://inside.example/a)",
     ];
-    for format in [current, saved] {
+    for format in [current, previous, older] {
         let matcher = CompiledFormat::new(&format).unwrap();
         let found: Vec<_> = matcher.occurrences(text).collect();
         assert_eq!(

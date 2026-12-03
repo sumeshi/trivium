@@ -103,3 +103,55 @@ assert.deepEqual(events.pop(),['export',{scope:'all',useVisibleColumns:false,inc
 assert.deepEqual(snapshot,original,'focus and option changes must not mutate the applied-query snapshot');
 dialog.$destroy();
 `));
+
+test('CSV destination selection protects its source and hands approved exports to the background job', () => runSvelteTest(String.raw`
+globalThis.window={dispatchEvent(){}};
+document.documentElement={style:{setProperty(){}}};
+globalThis.Element=class {};globalThis.HTMLElement=class {};
+const fs=(await import('node:fs/promises')).default;
+const read=fs.readFile;
+fs.readFile=async(...args)=>{
+ const source=await read(...args);
+ return String(args[0]).replaceAll('\\','/').endsWith('/ProjectView.svelte')&&typeof source==='string'
+  ? source.replace("import './project-view.css';",'') : source;
+};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+let choose, finish, start;
+const started=new Promise(resolve=>{start=resolve;});
+const exports=[];
+mockIPC((command,args)=>{
+ assert.equal(command,'choose_save_destination');
+ assert.equal(args.projectId,'source-case');
+ return new Promise(resolve=>{choose=resolve;});
+});
+const detail={project:{meta:{id:'source-case',name:'Original case',total_records:3,flagged_records:0}},
+ columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},hidden_columns:[],iocs:[],color_rules:[]};
+const api={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
+ queryProjectRows:async()=>({offset:0,rows:[],total_rows:3,total_filtered_rows:3,
+  annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+const runProjectExport=(args,name)=>{exports.push({args,name});start();return new Promise(resolve=>{finish=resolve;});};
+const View=await compileHeadless('../ProjectView');
+const view=await mountHeadless(View,{projectDetail:detail,backend:api,runProjectExport});
+await new Promise(resolve=>setImmediate(resolve));await tick();
+const state=view.$capture_state();
+const options={scope:'filtered',useVisibleColumns:true,includeAnnotations:false};
+assert.equal(view.canAutoNavigate(),true);
+state.openExportDialog();await tick();
+assert.equal(view.canAutoNavigate(),false,'keep the source while export options are visible');
+const cancelled=state.runExport(options);
+assert.equal(view.canAutoNavigate(),false,'keep the source until the picker resolves');
+choose(null);await cancelled;
+assert.deepEqual(exports,[]);
+assert.equal(view.canAutoNavigate(),true,'cancelling returns navigation to normal');
+
+state.openExportDialog();await tick();
+const exporting=state.runExport(options);
+assert.equal(view.canAutoNavigate(),false);
+choose('/chosen/source.csv');await started;
+assert.deepEqual(exports,[{args:{projectId:'source-case',destination:'/chosen/source.csv',scope:'filtered',
+  search:'',searchColumns:[],condition:null,flagFilter:'all',bookmarkedOnly:false,sortKey:null,sortDirection:'asc',
+  columns:['c1'],includeAnnotations:false,allowOverwrite:true},name:'Original case'}]);
+assert.equal(view.canAutoNavigate(),true,'a running background export no longer holds tab navigation');
+finish();await exporting;
+view.$destroy();clearMocks();
+`,20_000));

@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, TagCondition};
 use trivium_engine::ops;
-use trivium_engine::ops::preset::{load_preset, save_preset, LoadPresetPayload, SavePresetPayload};
 use trivium_engine::ops::preset::PresetFilters;
+use trivium_engine::ops::preset::{load_preset, save_preset, LoadPresetPayload, SavePresetPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::store::ProjectsStore;
 
@@ -194,6 +194,73 @@ fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
     .unwrap();
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 1);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
+    let (root, store, _, _, _) = setup();
+    let source_csv = root.join("joined-source.csv");
+    let target_csv = root.join("joined-target.csv");
+    fs::write(&source_csv, "a,b\nfoo,bar\nbar,foo\n").unwrap();
+    fs::write(&target_csv, "b,a\nbar,foo\nfoo,bar\n").unwrap();
+    let source = create_project(&store, &source_csv);
+    let target = create_project(&store, &target_csv);
+    let source_ids = common::column_ids(&store, source);
+    let target_ids = common::column_ids(&store, target);
+    let destination = root.join("joined-preset.json");
+    let condition = Node::Condition(Condition {
+        column: String::new(),
+        op: Op::Regex,
+        values: vec![r"\Afoo bar\z".into()],
+        negated: false,
+    });
+    for search_columns in [
+        vec![source_ids["a"].clone(), source_ids["b"].clone()],
+        vec![],
+    ] {
+        save_preset(
+            &store,
+            SavePresetPayload {
+                project_id: source,
+                name: None,
+                condition: Some(condition.clone()),
+                filters: Some(PresetFilters {
+                    search: String::new(),
+                    search_columns,
+                    flag_filter: "all".into(),
+                    bookmarked_only: false,
+                }),
+                hidden_columns: vec![],
+                sort_key: None,
+                sort_direction: None,
+                column_order: None,
+                column_widths: None,
+                destination: destination.to_string_lossy().into_owned(),
+                allow_overwrite: true,
+            },
+        )
+        .unwrap();
+        let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
+        let scope = loaded.filters.unwrap().search_columns;
+        assert_eq!(scope, [target_ids["a"].clone(), target_ids["b"].clone()]);
+        let page = ops::rows::query_project_rows(
+            &store,
+            ops::rows::QueryRowsPayload {
+                project_id: target,
+                spec: ops::rows::QuerySpec {
+                    condition: loaded.condition,
+                    search_columns: Some(scope),
+                    ..Default::default()
+                },
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(page.total_filtered_rows, 1);
+        assert_eq!(page.rows[0].row_index, 0);
+    }
     let _ = fs::remove_dir_all(root);
 }
 
@@ -882,17 +949,25 @@ fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
     payload.hidden_columns.clear();
     payload.sort_key = None;
     payload.filters = Some(PresetFilters {
-        search: "host:WS01".into(), search_columns: Vec::new(),
-        flag_filter: "all".into(), bookmarked_only: false,
+        search: "host:WS01".into(),
+        search_columns: Vec::new(),
+        flag_filter: "all".into(),
+        bookmarked_only: false,
     });
     save_preset(&store, payload).unwrap();
     let original = fs::read(&destination).unwrap();
-    for search in ["missing:word", "-missing:\"two words\"", "host:WS01|missing:WS02"] {
+    for search in [
+        "missing:word",
+        "-missing:\"two words\"",
+        "host:WS01|missing:WS02",
+    ] {
         let mut payload = save_payload(source, &ids, &destination);
         payload.allow_overwrite = true;
         payload.filters = Some(PresetFilters {
-            search: search.into(), search_columns: Vec::new(),
-            flag_filter: "all".into(), bookmarked_only: false,
+            search: search.into(),
+            search_columns: Vec::new(),
+            flag_filter: "all".into(),
+            bookmarked_only: false,
         });
         assert!(String::from(save_preset(&store, payload).unwrap_err())
             .contains("Unknown preset search column: missing"));
@@ -926,18 +1001,80 @@ fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() 
     payload.hidden_columns.clear();
     payload.sort_key = None;
     payload.filters = Some(PresetFilters {
-        search: search.into(), search_columns: Vec::new(),
-        flag_filter: "all".into(), bookmarked_only: false,
+        search: search.into(),
+        search_columns: Vec::new(),
+        flag_filter: "all".into(),
+        bookmarked_only: false,
     });
     save_preset(&store, payload).unwrap();
     let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
     let filters = loaded.filters.unwrap();
-    assert_eq!(filters.search, search, "preflight must not rewrite entered text");
-    let page = ops::rows::query_project_rows(&store, ops::rows::QueryRowsPayload {
-        project_id: target,
-        spec: ops::rows::QuerySpec { search: Some(filters.search), ..Default::default() },
-        offset: Some(0), limit: Some(10),
-    }).unwrap();
+    assert_eq!(
+        filters.search, search,
+        "preflight must not rewrite entered text"
+    );
+    let page = ops::rows::query_project_rows(
+        &store,
+        ops::rows::QueryRowsPayload {
+            project_id: target,
+            spec: ops::rows::QuerySpec {
+                search: Some(filters.search),
+                ..Default::default()
+            },
+            offset: Some(0),
+            limit: Some(10),
+        },
+    )
+    .unwrap();
+    assert_eq!(page.total_filtered_rows, 1);
+    assert_eq!(page.rows[0].row_index, 0);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering() {
+    let (root, store, _, _, ids) = setup();
+    let input = root.join("unicode-saved.csv");
+    fs::write(&input, "ΟΣ,İ\nneedle,correct value\n").unwrap();
+    let source = create_project(&store, &input);
+    let input = root.join("unicode-reordered.csv");
+    fs::write(
+        &input,
+        "İ,ΟΣ\ncorrect value,needle\ncorrect value,miss\nother,needle\n",
+    )
+    .unwrap();
+    let target = create_project(&store, &input);
+    let destination = root.join("unicode-qualified-search.json");
+    let search = "οσ:needle İ:\"correct value\"";
+    let mut payload = save_payload(source, &ids, &destination);
+    payload.condition = None;
+    payload.hidden_columns.clear();
+    payload.sort_key = None;
+    payload.filters = Some(PresetFilters {
+        search: search.into(),
+        search_columns: Vec::new(),
+        flag_filter: "all".into(),
+        bookmarked_only: false,
+    });
+    save_preset(&store, payload).unwrap();
+    let filters = load_preset(&store, load_payload(Some(target), &destination))
+        .unwrap()
+        .filters
+        .unwrap();
+    assert_eq!(filters.search, search);
+    let page = ops::rows::query_project_rows(
+        &store,
+        ops::rows::QueryRowsPayload {
+            project_id: target,
+            spec: ops::rows::QuerySpec {
+                search: Some(filters.search),
+                ..Default::default()
+            },
+            offset: Some(0),
+            limit: Some(10),
+        },
+    )
+    .unwrap();
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 0);
     let _ = fs::remove_dir_all(root);
@@ -954,12 +1091,20 @@ fn qualified_search_preflight_keeps_literal_colons_and_tags() {
         payload.hidden_columns.clear();
         payload.sort_key = None;
         payload.filters = Some(PresetFilters {
-            search: search.into(), search_columns: Vec::new(),
-            flag_filter: "all".into(), bookmarked_only: false,
+            search: search.into(),
+            search_columns: Vec::new(),
+            flag_filter: "all".into(),
+            bookmarked_only: false,
         });
         save_preset(&store, payload).unwrap();
-        assert_eq!(load_preset(&store, load_payload(Some(target), &destination))
-            .unwrap().filters.unwrap().search, search);
+        assert_eq!(
+            load_preset(&store, load_payload(Some(target), &destination))
+                .unwrap()
+                .filters
+                .unwrap()
+                .search,
+            search
+        );
     }
     let _ = fs::remove_dir_all(root);
 }
@@ -974,8 +1119,10 @@ fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering
     payload.sort_key = None;
     let search = format!("{}:WS01", ids["host"]);
     payload.filters = Some(PresetFilters {
-        search: search.clone(), search_columns: Vec::new(),
-        flag_filter: "all".into(), bookmarked_only: false,
+        search: search.clone(),
+        search_columns: Vec::new(),
+        flag_filter: "all".into(),
+        bookmarked_only: false,
     });
     save_preset(&store, payload).unwrap();
     let loaded = load_preset(&store, load_payload(Some(same_schema), &destination)).unwrap();

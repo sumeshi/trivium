@@ -14,10 +14,10 @@ function ruleUsesSearchScope(rule: ConditionNode): boolean {
   return "column" in rule && rule.column === "";
 }
 
-/** Search in is a set. Join selected cells in the case's source-column order. */
-export function orderSearchColumns(selected: readonly string[], sourceColumns: readonly string[]): string[] {
+/** Order a Search in selection by the source or by a restored join order. */
+export function orderSearchColumns(selected: readonly string[], columnOrder: readonly string[]): string[] {
   const pending = new Set(selected);
-  const ordered = sourceColumns.filter(column => pending.delete(column));
+  const ordered = columnOrder.filter(column => pending.delete(column));
   // Preserve invalid IDs for normal validation rather than broadening the search.
   return [...ordered, ...pending];
 }

@@ -129,6 +129,35 @@ fn invalid_replacement_preserves_a_saved_user_definition() {
 }
 
 #[test]
+fn earlier_capture_examples_keep_their_behavior_and_the_catalog_available() {
+    let directory = Directory::new();
+    let legacy: FormatDefinition = serde_json::from_value(json!({
+        "schemaVersion": 1,
+        "id": "legacy-word-pair",
+        "name": "Legacy word pair",
+        "pattern": "(?P<value>[a-z]+) [a-z]+",
+        "valueGroup": "value",
+        "examples": [{"text": "alpha beta gamma", "values": ["alpha", "beta"]}]
+    }))
+    .unwrap();
+    save_format(&directory.0, &custom("other")).unwrap();
+    let path = directory.0.join("legacy-word-pair.json");
+    let bytes = serde_json::to_vec(&legacy).unwrap();
+    fs::write(&path, &bytes).unwrap();
+
+    let entries = list_formats(&directory.0).unwrap();
+    assert!(entries.iter().any(|entry| entry.builtin));
+    assert!(entries.iter().any(|entry| entry.definition.id == "other"));
+    let entry = entries
+        .iter()
+        .find(|entry| entry.definition == legacy)
+        .unwrap();
+    let matcher = CompiledFormat::new(&entry.definition).unwrap();
+    assert!(matcher.has_match("alpha beta gamma", Some("beta")));
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn builtins_cannot_be_overridden_or_deleted_and_file_identity_is_checked() {
     let directory = Directory::new();
     let entries = list_formats(&directory.0).unwrap();

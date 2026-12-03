@@ -1,11 +1,11 @@
-//! Decimal interpolation when binary floating point collapses distinct edges.
+//! Equal-width decimal interpolation without binary floating-point rounding.
 use crate::number::ExactNumber;
 
 use super::budget_error;
 
-// Keep a finite decimal approximation for nonterminating divisions. This
-// covers the terminating precision needed by any supported bucket count.
-const FRACTION_DIGITS: usize = 12;
+// Retain every digit of terminating divisions for any supported bucket count
+// and up to 24 additional places for recurring decimals.
+const FRACTION_DIGITS: usize = 24;
 
 struct Coefficient<'a> {
     digits: &'a [u8],
@@ -18,11 +18,11 @@ impl Coefficient<'_> {
         if place < self.zeroes {
             return 0;
         }
+        let offset = place - self.zeroes;
         self.digits
-            .iter()
-            .rev()
-            .nth(place - self.zeroes)
-            .map_or(0, |digit| i32::from(digit - b'0') * self.sign)
+            .len()
+            .checked_sub(offset + 1)
+            .map_or(0, |index| i32::from(self.digits[index] - b'0') * self.sign)
     }
 }
 

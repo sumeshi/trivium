@@ -168,13 +168,7 @@ pub(super) fn http_url(value: &str) -> bool {
         let (host, suffix) = authority
             .split_once(':')
             .map_or((authority, None), |(host, suffix)| (host, Some(suffix)));
-        let numeric = host.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-        let valid_host = if numeric {
-            host.parse::<Ipv4Addr>().is_ok()
-        } else {
-            label(host) || domain(host)
-        };
-        valid_host && suffix.is_none_or(port)
+        url_host(host) && suffix.is_none_or(port)
     };
     if !valid {
         return false;
@@ -196,6 +190,29 @@ pub(super) fn http_url(value: &str) -> bool {
         }
     }
     true
+}
+
+fn url_host(host: &str) -> bool {
+    let normalized;
+    let host = if host.is_ascii() {
+        host
+    } else {
+        // Convert only the host for validation. Bound the UTF-8 spelling
+        // before allocating and retain the original URL as the match.
+        if host.len() > 253 * 4 {
+            return false;
+        }
+        let Ok(ascii) = idna::domain_to_ascii_strict(host) else {
+            return false;
+        };
+        normalized = ascii;
+        &normalized
+    };
+    if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        host.parse::<Ipv4Addr>().is_ok()
+    } else {
+        label(host) || domain(host)
+    }
 }
 
 pub(super) fn mac(value: &str) -> bool {

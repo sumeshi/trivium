@@ -4,8 +4,34 @@ import { get } from "svelte/store";
 import { COMPARE_OPS, conditionValues, createConditionState, presetCondition } from "./stores/condition.ts";
 import type { EditorCondition } from "./stores/condition.ts";
 import type { ConditionNode } from "./types.ts";
+import { savedViewFromUnknown } from "./viewStateMapping.ts";
 
 const leaf = (state: ReturnType<typeof createConditionState>) => get(state.conditionTree).children[0] as EditorCondition;
+
+test("literal empty groups preserve their boolean identities in presets and saved editor trees", () => {
+  const state = createConditionState();
+  const falseRule = { kind: "or" as const, children: [] };
+  const trueRule = { kind: "and" as const, children: [] };
+  const rule = { column: "c1", op: "eq" as const, values: ["needle"], negated: false };
+  for (const condition of [falseRule, trueRule, { kind: "and" as const, children: [rule, falseRule] },
+    { kind: "or" as const, children: [rule, trueRule] }]) {
+    state.conditionTree.set(presetCondition(condition)!);
+    assert.deepEqual(get(state.conditionPayload), condition);
+    const saved = savedViewFromUnknown({ version: 1, condition: get(state.conditionTree), search: "", searchColumns: [],
+      flagFilter: "all", bookmarkedOnly: false, hiddenColumns: [], sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0,
+    }, ["c1"]);
+    assert.ok(saved);
+    state.restoreViewConditions(saved.condition);
+    assert.deepEqual(get(state.conditionPayload), condition);
+  }
+  state.conditionTree.set(presetCondition(falseRule)!);
+  state.addCondition("root", "c1");
+  assert.deepEqual(get(state.conditionPayload), falseRule, "an unfinished draft does not change an explicit condition");
+  state.filterByValue("c1", "needle");
+  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [falseRule,
+    { ...rule, op: "in" },
+  ] });
+});
 
 test("preset conditions preserve every operator's literal value array, including empty arrays and text", () => {
   for (const { value: op } of COMPARE_OPS) {

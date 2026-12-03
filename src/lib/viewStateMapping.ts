@@ -41,6 +41,7 @@ function isNode(value: unknown): boolean {
       typeof value.id === "string" &&
       (value.kind === "and" || value.kind === "or") &&
       typeof value.collapsed === "boolean" &&
+      (value.literalEmpty === undefined || value.literalEmpty === true) &&
       Array.isArray(value.children) &&
       value.children.every((child) => isNode(child)) &&
       (value.snippets === undefined || (Array.isArray(value.snippets) && value.snippets.every(snippet =>

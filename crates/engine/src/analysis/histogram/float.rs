@@ -1,4 +1,4 @@
-//! Approximate axis spacing, exact decimal boundaries and source membership.
+//! Decimal axis spacing and exact membership in the displayed boundaries.
 use std::{collections::HashMap, mem::size_of};
 
 use polars::prelude::Series;
@@ -22,7 +22,6 @@ fn budget_error() -> String {
 struct Point {
     label: String,
     exact: ExactNumber,
-    axis: f64,
 }
 
 impl Point {
@@ -33,16 +32,15 @@ impl Point {
         if estimate_bytes(text.len()) > available {
             return Err(budget_error());
         }
-        let Some(axis) = text.parse::<f64>().ok().filter(|value| value.is_finite()) else {
+        if !text.parse::<f64>().is_ok_and(f64::is_finite) {
             return Ok(None);
-        };
+        }
         let Some(exact) = ExactNumber::parse(text) else {
             return Ok(None);
         };
         Ok(Some(Self {
             label: text.into(),
             exact,
-            axis,
         }))
     }
 
@@ -111,18 +109,16 @@ impl ExactBins {
         // The DTO and count buffers coexist with the edge vector. Point::bytes
         // separately reserves each label/key and their final output copies.
         let fixed = (buckets + 1)
-            .saturating_mul(size_of::<Point>() + size_of::<f64>())
+            .saturating_mul(size_of::<Point>())
             .saturating_add(buckets.saturating_mul(size_of::<HistogramBucket>()));
         let bounds_bytes = min.bytes() + max.bytes();
         if fixed.saturating_add(bounds_bytes) > MAX_BOUNDARY_BYTES {
             return Err(budget_error());
         }
-        let axis = FloatBins::new(min.axis, max.axis, buckets)?;
         let constant = min.exact.cmp(&max.exact).is_eq();
-        let decimal_axis =
-            (!constant && buckets > 1 && axis.edges.windows(2).any(|edge| edge[0] >= edge[1]))
-                .then(|| DecimalAxis::new(&min.exact, &max.exact))
-                .transpose()?;
+        let decimal_axis = (!constant && buckets > 1)
+            .then(|| DecimalAxis::new(&min.exact, &max.exact))
+            .transpose()?;
         let mut edges = Vec::with_capacity(buckets + 1);
         let mut retained = fixed;
         for index in 0..=buckets {
@@ -135,16 +131,7 @@ impl ExactBins {
                 let label = decimal.edge(index, buckets, available)?;
                 Point::parse(&label, available.saturating_sub(label.capacity() + 32))?
             } else {
-                let approximate = axis.edges[index].to_string();
-                let number = ExactNumber::parse(&approximate).expect("finite axis edge");
-                let label = if number.cmp(&min.exact).is_lt() {
-                    &min.label
-                } else if number.cmp(&max.exact).is_gt() {
-                    &max.label
-                } else {
-                    &approximate
-                };
-                Point::parse(label, available)?
+                Point::parse(&min.label, available)?
             }
             .ok_or_else(|| {
                 "Invalid range: a histogram boundary could not be represented.".to_string()
@@ -256,36 +243,6 @@ pub(super) fn histogram(
     }
     job.check_cancelled().map_err(|error| error.to_string())?;
     Ok(result)
-}
-
-/// Floating point determines axis spacing only. Decimal source values and
-/// displayed boundaries never round through it when deciding membership.
-struct FloatBins {
-    edges: Vec<f64>,
-}
-
-impl FloatBins {
-    fn new(min: f64, max: f64, buckets: usize) -> Result<Self, String> {
-        let span = max - min;
-        let edges: Vec<_> = (0..=buckets)
-            .map(|index| {
-                let fraction = index as f64 / buckets as f64;
-                if index == buckets {
-                    max
-                } else if span.is_finite() {
-                    min + span * fraction
-                } else {
-                    // Finite bounds of opposite signs can overflow when
-                    // subtracted. Each weighted endpoint still fits.
-                    min * (1.0 - fraction) + max * fraction
-                }
-            })
-            .collect();
-        if edges.iter().any(|edge| !edge.is_finite()) {
-            return Err("Invalid range: span is too wide.".into());
-        }
-        Ok(Self { edges })
-    }
 }
 
 #[cfg(test)]

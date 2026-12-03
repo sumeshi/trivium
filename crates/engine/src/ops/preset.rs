@@ -5,14 +5,14 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::query::{resolve_search_column, QuerySpec};
-use crate::condition::{Node, PreparedNode};
+use super::query::{resolve_search_column, rewrite_search_scopes, QuerySpec};
+use crate::condition::{Node, Op, PreparedNode};
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically};
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::project_io::ProjectColumns;
-use crate::search::{is_tag_scope, tokenize_search_query, SearchToken};
+use crate::search::is_tag_scope;
 use crate::store::ProjectsStore;
 
 mod file;
@@ -208,6 +208,9 @@ fn resolve_columns(
         .iter()
         .map(|column| &column.source)
         .eq(target.iter().map(|column| &column.source));
+    if !same_sources {
+        retain_implicit_join_order(preset, target);
+    }
     if let Some(filters) = &preset.filters {
         let original =
             (!same_sources && !preset.columns.is_empty()).then_some(preset.columns.as_slice());
@@ -316,6 +319,38 @@ fn resolve_columns(
     Ok(missing)
 }
 
+fn retain_implicit_join_order(preset: &mut PresetFile, target: &[ColumnMeta]) {
+    let Some(filters) = &mut preset.filters else {
+        return;
+    };
+    if !filters.search_columns.is_empty() || !preset.condition.as_ref().is_some_and(joins_source) {
+        return;
+    }
+    // For a reordered copy of the same schema, the original all-column order
+    // is the only extra information an ordered join needs. Other schemas
+    // retain their ordinary all-column scope and ambiguity behavior.
+    let source_names: HashSet<_> = preset.columns.iter().map(|column| &column.source).collect();
+    let target_names: HashSet<_> = target.iter().map(|column| &column.source).collect();
+    if source_names.len() == preset.columns.len()
+        && target_names.len() == target.len()
+        && source_names == target_names
+    {
+        filters.search_columns = preset
+            .columns
+            .iter()
+            .map(|column| column.id.clone())
+            .collect();
+    }
+}
+
+fn joins_source(node: &Node) -> bool {
+    match node {
+        Node::Condition(condition) => condition.column.is_empty() && condition.op != Op::Contains,
+        Node::Group(group) => group.children.iter().any(joins_source),
+        Node::Format(_) | Node::Tag(_) => false,
+    }
+}
+
 fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
     if let Some(condition) = &preset.condition {
         PreparedNode::prepare(condition)?;
@@ -366,28 +401,21 @@ fn validate_qualified_search(
     original: Option<&[ColumnMeta]>,
 ) -> Result<(), AppError> {
     let mut checked = HashSet::new();
-    for token in tokenize_search_query(search) {
-        let column = match token {
-            SearchToken::Term {
-                col: Some(column), ..
-            }
-            | SearchToken::QuotedTerm {
-                col: Some(column), ..
-            } => column,
-            _ => continue,
-        };
-        if column.is_empty() || is_tag_scope(&column) || !checked.insert(column.clone()) {
-            continue;
+    rewrite_search_scopes(search, |column| {
+        if column.is_empty() || is_tag_scope(column) || !checked.insert(column.to_owned()) {
+            return Ok(None);
         }
-        let actual = resolve_search_column(&column, columns)?
+        let actual = resolve_search_column(column, columns)?
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
-        let Some(original) = original else { continue };
-        let saved = resolve_search_column(&column, original)?
+        let Some(original) = original else {
+            return Ok(None);
+        };
+        let saved = resolve_search_column(column, original)?
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
         // A name can become a positional ID when the destination has more columns,
         // or vice versa. Named searches on both sides retain normal label matching.
-        if !actual.id.eq_ignore_ascii_case(&column) && !saved.id.eq_ignore_ascii_case(&column) {
-            continue;
+        if !actual.id.eq_ignore_ascii_case(column) && !saved.id.eq_ignore_ascii_case(column) {
+            return Ok(None);
         }
         if actual.source != saved.source {
             return Err(AppError::Message(format!(
@@ -405,7 +433,8 @@ fn validate_qualified_search(
                 "Preset search column {column} is ambiguous after the source columns changed."
             )));
         }
-    }
+        Ok(None)
+    })?;
     Ok(())
 }
 

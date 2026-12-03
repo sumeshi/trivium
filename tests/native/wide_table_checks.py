@@ -115,6 +115,26 @@ def _reverse_tab_reveals_previous_row(web, last_column: str) -> None:
         "Shift+Tab reveals the previous row after focusing its last data column")
 
 
+def _offscreen_cell_context_menu(web, column: str) -> None:
+    owner = web.node(f'.data-row[data-position="0"] > [data-column-id="{column}"]')
+    web.script("arguments[0].focus({preventScroll:true});", owner)
+    _horizontal_wheel(web, 1800)
+    assert web.script("return document.activeElement===arguments[0] && arguments[0].getBoundingClientRect().right<0;", owner)
+    try:
+        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "wide-cell-context-menu", "actions": [
+            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue03a"},
+            {"type": "keyUp", "value": "\ue03a"}, {"type": "keyUp", "value": "\ue008"}]}]})
+        wait_for(lambda: web.script("""
+          const menu=document.querySelector('.cell-context-menu[aria-label="Cell actions"]');
+          if(!menu||!menu.contains(document.activeElement))return false;
+          const r=menu.getBoundingClientRect();
+          return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;
+        """), bool, "Shift+F10 keeps actions for an offscreen cell visible and focused")
+    finally:
+        _keys(web, "\ue00c", 1)
+        _horizontal_wheel(web, 0)
+
+
 def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
     """A remounted narrow table must discard impossible stored scroll offsets."""
     _horizontal_wheel(web, 2000)
@@ -177,6 +197,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         wait_for(lambda: web.script("return document.querySelectorAll('.data-header .stickyData').length;"),
             lambda count: count == 0, "wide keyboard checks use no frozen data prefix")
         _clipped_header_context_menu(web)
+        _offscreen_cell_context_menu(web, columns[names[1]])
 
         web.named(f"Actions for column {names[0]}")
         wait_for(lambda: web.script("return !!document.activeElement.closest('.column-context-menu');"),

@@ -59,6 +59,7 @@ fn closing_quote_suffix_never_merges_evidence_and_recovery_resumes_at_the_next_r
             path: path.to_string_lossy().into(),
             delimiter: None,
             import_options: Some(options.clone()),
+            restore_annotations: None,
         })
         .unwrap();
         assert_eq!(preview.rows.len(), if recover { 2 } else { 1 });
@@ -105,7 +106,8 @@ fn closing_quote_suffix_never_merges_evidence_and_recovery_resumes_at_the_next_r
     assert!(preview_import(PreviewImportPayload {
         path: path.to_string_lossy().into(),
         delimiter: None,
-        import_options: Some(recovery())
+        import_options: Some(recovery()),
+        restore_annotations: None,
     })
     .is_err());
 }

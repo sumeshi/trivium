@@ -1,5 +1,11 @@
 use std::cmp::Ordering;
 
+/// Recognize canonical integers without treating padded identifiers as numbers.
+pub(crate) fn parse_canonical_i128(text: &str) -> Option<i128> {
+    let value = text.parse::<i128>().ok()?;
+    (text == "-0" || text == value.to_string()).then_some(value)
+}
+
 /// Exact finite base-ten key. Keeping significant digits and their decimal
 /// position avoids f64 rounding and never allocates zeroes for an exponent.
 #[derive(Debug)]

@@ -94,3 +94,25 @@ test("native project creation forwards explicit annotation restore intent and de
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("native import preview forwards annotation restoration only when requested", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
+  const writes: Array<Record<string, unknown>> = [];
+  mockIPC((command, args) => {
+    assert.equal(command, "preview_import");
+    writes.push((args as { payload: Record<string, unknown> }).payload);
+    return {};
+  });
+  try {
+    const backend = createBackend();
+    for (const restoreAnnotations of [undefined, true, false]) {
+      await backend.previewImport({ path: "/source/export.csv", restoreAnnotations });
+      assert.equal(writes.at(-1)?.restore_annotations, restoreAnnotations ? true : undefined);
+    }
+  } finally {
+    clearMocks();
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

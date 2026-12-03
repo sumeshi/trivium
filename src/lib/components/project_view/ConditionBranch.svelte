@@ -22,6 +22,7 @@
   export let siblingCount = 1;
   export let isRoot = false;
   $: managed = node.type === 'condition' && $groupRuleIds.includes(node.id);
+  $: managedMissing = managed && node.type === 'condition' && node.op === 'regex' && node.negated && node.value === '\\A';
   onMount(() => {
     const service = get(backend);
     if (isRoot && service) void ensureFormatsLoaded(service).catch(() => {});
@@ -94,7 +95,9 @@
             siblingCount={node.children.length}
           />
         {/each}
-        {#if node.children.length === 0}<p class="empty-group">Add a condition or nested group.</p>{/if}
+        {#if node.children.length === 0}
+          <p class="empty-group">{node.literalEmpty ? (node.kind === 'or' ? 'Matches no rows.' : 'Matches all rows.') : 'Add a condition or nested group.'}</p>
+        {/if}
         </div>
       {/if}
     </div>
@@ -124,8 +127,8 @@
     <div class="managed-rule" role="group" aria-label="Rule from Groups" data-condition-id={node.id}>
       <span class="managed-source" title="Managed by Groups. Use Convert to Rules to edit.">Group</span>
       <span class="managed-column" title={$columnLabels.get(node.column) ?? node.column}>{$columnLabels.get(node.column) ?? node.column}</span>
-      <span class="managed-operator">{COMPARE_OPS.find(op => op.value === node.op)?.label ?? node.op}</span>
-      <span class="managed-value" title={node.value}>{node.value === '' ? '(empty string)' : node.value}</span>
+      <span class="managed-operator">{managedMissing ? 'is missing / null' : (COMPARE_OPS.find(op => op.value === node.op)?.label ?? node.op)}</span>
+      {#if !managedMissing}<span class="managed-value" title={node.value}>{node.value === '' ? '(empty string)' : node.value}</span>{/if}
     </div>
   {:else}
     <div class="condition-row">

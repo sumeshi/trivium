@@ -106,6 +106,11 @@
   };
   const handleDialogKey = (event: KeyboardEvent) => {
     if (!$expandedCell) return;
+    event.stopPropagation();
+    if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       closeCell();
@@ -278,12 +283,10 @@
   };
 </script>
 
-<svelte:window on:keydown={handleDialogKey} />
-
 {#if $expandedCell}
   <div class="cell-dialog-backdrop" role="presentation" on:click={handleBackdropClick}>
     <div class="cell-dialog row-detail-dialog" role="dialog" aria-modal="true"
-      aria-labelledby="row-detail-title" bind:this={dialogEl}>
+      aria-labelledby="row-detail-title" tabindex="-1" bind:this={dialogEl} on:keydown={handleDialogKey}>
       <div class="cell-dialog-header">
         <h3 id="row-detail-title" class="row-detail-title">
           <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<span class="row-detail-number">- #{$expandedCell.rowIndex + 1}</span>

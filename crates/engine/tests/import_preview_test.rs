@@ -5,10 +5,15 @@ use tempfile::TempDir;
 use trivium_engine::{
     import::options::{ImportOptions, TextEncoding},
     jobs::{queue_job, request_cancel, JobContext, JobKind},
-    ops::import_preview::{
-        preview_import, preview_import_with_job, ImportPreview, PreviewImportPayload,
-        MAX_PREVIEW_BYTES,
+    ops::{
+        import_preview::{
+            preview_import, preview_import_with_job, ImportPreview, PreviewImportPayload,
+            MAX_PREVIEW_BYTES,
+        },
+        projects::{create_project, CreateProjectPayload},
+        rows::{query_project_rows, QueryRowsPayload},
     },
+    store::ProjectsStore,
 };
 
 fn payload(path: &Path, options: ImportOptions) -> PreviewImportPayload {
@@ -16,6 +21,7 @@ fn payload(path: &Path, options: ImportOptions) -> PreviewImportPayload {
         path: path.to_string_lossy().into_owned(),
         delimiter: None,
         import_options: Some(options),
+        restore_annotations: None,
     }
 }
 
@@ -36,6 +42,113 @@ fn sample(name: &str, bytes: impl AsRef<[u8]>, options: ImportOptions) -> (TempD
         "preview creates no case or intermediate files"
     );
     (root, result)
+}
+
+#[test]
+fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("annotations.csv");
+    fs::write(
+        &path,
+        concat!(
+            "id,trivium-critical,trivium-tags-json\r\n",
+            "\"keep\r\nthis\",0,[]\r\n",
+            "excluded,2,[],phantom\r\n",
+            "without-tags,1\r\n",
+            "invalid-tags,0,\r\n",
+            "last,0,[]\r\n",
+        ),
+    )
+    .unwrap();
+    let options = ImportOptions {
+        recover: true,
+        ..Default::default()
+    };
+    let omitted = preview_import(payload(&path, options.clone())).unwrap();
+    assert_eq!(omitted.rows.len(), 5);
+    assert_eq!(omitted.columns[3], "column 4");
+    let request = serde_json::from_value(serde_json::json!({
+        "path": path,
+        "restore_annotations": true,
+        "importOptions": options,
+    }))
+    .unwrap();
+    let preview = preview_import(request).unwrap();
+    assert_eq!(
+        preview.columns,
+        ["id", "trivium-critical", "trivium-tags-json"]
+    );
+    assert!(!preview.truncated);
+
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let imported = create_project(
+        &store,
+        CreateProjectPayload {
+            path: path.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: Some(true),
+            import_options: Some(options),
+        },
+    )
+    .unwrap()
+    .meta;
+    let page = query_project_rows(
+        &store,
+        QueryRowsPayload {
+            project_id: imported.id,
+            spec: Default::default(),
+            offset: None,
+            limit: None,
+        },
+    )
+    .unwrap();
+    let imported_rows: Vec<Vec<_>> = page
+        .rows
+        .iter()
+        .map(|row| {
+            imported
+                .columns
+                .iter()
+                .map(|column| row.cells[&column.id].text.clone())
+                .collect()
+        })
+        .collect();
+    assert_eq!(preview.rows, imported_rows);
+    assert_eq!(preview.rows.len(), 3);
+    assert!(preview.rows[1][2].is_none());
+    let report = imported.import_report.unwrap();
+    assert_eq!(report.skipped_records, 2);
+    for issue in report
+        .issues
+        .iter()
+        .filter(|issue| issue.reason.starts_with("Invalid restored annotation"))
+    {
+        assert!(preview.warnings.contains(&format!(
+            "CSV line {}: {}",
+            issue.source_record.unwrap(),
+            issue.reason
+        )));
+    }
+}
+
+#[test]
+fn strict_annotation_preview_stops_and_ambiguous_headers_fail_before_sampling() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("annotations.csv");
+    let request = || PreviewImportPayload {
+        restore_annotations: Some(true),
+        ..payload(&path, ImportOptions::default())
+    };
+    fs::write(&path, b"id,trivium-critical\nkeep,0\nexcluded,2\nlast,0\n").unwrap();
+    let preview = preview_import(request()).unwrap();
+    assert_eq!(preview.rows.len(), 1);
+    assert!(preview.truncated);
+    assert!(preview.warnings[0].contains("Invalid annotation at CSV record 2 (line 3)"));
+
+    fs::write(&path, b"id,trivium-critical,trivium-critical\nx,0,1\n").unwrap();
+    let error = preview_import(request()).unwrap_err().to_string();
+    assert!(error.contains("Cannot restore annotations") && error.contains("columns 2 and 3"));
 }
 
 #[test]

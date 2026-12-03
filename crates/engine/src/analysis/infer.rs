@@ -1,7 +1,7 @@
 use polars::prelude::{AnyValue, DataType, Series};
 use serde::{Deserialize, Serialize};
 
-use crate::value_utils::anyvalue_to_search_string;
+use crate::{number::parse_canonical_i128, value_utils::anyvalue_to_search_string};
 
 use super::datetime::parse_datetime_nanos;
 
@@ -174,16 +174,11 @@ fn classify_text(text: &str) -> Option<ColumnKind> {
     if text.is_empty() {
         return None;
     }
-    if let Ok(value) = text.parse::<i128>() {
-        return Some(if text == value.to_string() {
-            ColumnKind::Int
-        } else {
-            ColumnKind::String
-        });
+    if parse_canonical_i128(text).is_some() {
+        return Some(ColumnKind::Int);
     }
-    // Integer analysis buckets are limited to i128. Larger integer text stays
-    // a string here rather than being rounded through f64; ordered conditions
-    // can still compare it exactly.
+    // Noncanonical identifiers and integers beyond i128 remain text instead
+    // of falling through to f64. Ordered conditions can still compare them.
     if looks_integer(text) {
         return Some(ColumnKind::String);
     }

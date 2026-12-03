@@ -104,10 +104,12 @@ def _save_picker(web) -> None:
 def verify_import_refinements(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
     token = uuid.uuid4().hex[:8]
     tabbed = root / f"preview-tab-{token}.csv"
+    annotated = root / f"preview-annotations-{token}.csv"
     broken = root / f"full-diagnostics-{token}.jsonl"
     unicode_lines = root / f"encoded-recovery-{token}.jsonl"
     exported = root / f"import-report-{token}.jsonl"
     tabbed.write_bytes(b"name\tvalue\nalpha\t00123\nbeta\t00045\n")
+    annotated.write_bytes(b"id,trivium-critical\nkeep,0\nexcluded,2\nlast,0\n")
     rejected = "not-json <b>preview evidence</b>"
     broken.write_bytes(b'{"message":"first"}\n' + f"{rejected}\n".encode("utf-8")
                        + b"not-json\n" * 34 + b'{"message":"last"}\n')
@@ -115,7 +117,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
     unicode_lines.write_bytes(b"\xff\xfe" + '{"message":"日本語"}\n'.encode("utf-16le")
                              + readable_prefix.encode("utf-16le") + b"\x00\xd8"
                              + '"}\n{"message":"last"}\n'.encode("utf-16le"))
-    paths = [tabbed, broken, unicode_lines]
+    paths = [tabbed, annotated, broken, unicode_lines]
     originals = {path: path.read_bytes() for path in paths}
     created: list[dict] = []
     _install_picker(web)
@@ -157,6 +159,24 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         assert fields["CSV delimiter"] == "Tab" and fields["Mode"] == "Strict" and fields["Restore annotations"] == "Off", fields
         assert not web.script("return [...document.querySelectorAll('.import-report-dialog button')].some(button=>button.textContent.trim()==='Preview skipped');"), "A clean import has no skipped record preview"
         _dismiss_report_from_outside(web)
+
+        _pick(web, annotated, csv=True)
+        _set_checkbox(web, "Recover readable records", True)
+        web.named("Preview import", ".workspace-drawer")
+        def sampled_ids():
+            return web.script("return [...document.querySelectorAll('.preview-table tbody tr')].map(row=>row.cells[0].textContent);")
+        wait_for(sampled_ids, lambda ids: ids == ["keep", "excluded", "last"],
+                 "preview includes raw CSV rows when annotation restoration is off")
+        _set_checkbox(web, "Restore Trivium annotations", True)
+        wait_for(sampled_ids, lambda ids: ids == ["keep", "last"],
+                 "toggling annotation restoration refreshes the preview")
+        warning = web.script("return document.querySelector('.preview-warning')?.textContent;")
+        restored = _import(web, annotated, 2, created)
+        assert _values(web, restored) == [["keep", "0"], ["last", "0"]]
+        restored_report = restored["import_report"]
+        assert restored_report["restoreAnnotations"] and restored_report["skippedRecords"] == 1
+        issue = restored_report["issues"][0]
+        assert issue["sourceRecord"] == 3 and warning == f"CSV line 3: {issue['reason']}", (warning, issue)
 
         _pick(web, broken, csv=False)
         assert not web.script("return document.querySelector('.import-preview').open;"), "A new drawer starts with preview disabled"
@@ -209,6 +229,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         assert all(path.read_bytes() == before for path, before in originals.items())
         report["import_refinements"] = {"preview_default_off_no_reads": True, "preview_expands_and_collapses": True,
             "delimiter_suggestion_requires_explicit_click": True, "preview_uses_real_engine": True,
+            "preview_matches_annotation_restore_diagnostics": True,
             "actual_import_settings_persist": True, "all_35_diagnostics_exported": True,
             "ui_examples_remain_bounded_at_30": True, "settings_and_report_survive_reopen": True,
             "skipped_preview_after_reopening": True, "skipped_text_displays_as_plain_text": True,

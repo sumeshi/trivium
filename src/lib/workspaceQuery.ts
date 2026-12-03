@@ -5,7 +5,7 @@ import { PAGE_SIZE, PREFETCH_PAGES, normalizeRow } from "./components/project_vi
 import { errorMessage } from "./errors.ts";
 import { isJobLimitError } from "./jobTracking.ts";
 import { logicalRowAt } from "./virtualScroll.ts";
-import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "./searchScope.ts";
+import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
 import { beginPageTiming } from "./renderPerformance.ts";
 import { annotationVersions } from "./annotationVersions.ts";
 import type { WorkspaceController } from "./workspaceController";
@@ -98,7 +98,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
   const searchScope = (filters: AppliedFilters) => effectiveSearchColumns(
     filters.search,
-    orderSearchColumns(filters.searchColumns, get(workspace.projectDetail)?.columns ?? []),
+    workspace.searchColumns.order(filters.searchColumns),
     filters.condition,
   );
   const signatureFor = (filters: AppliedFilters) =>

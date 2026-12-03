@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::{Regex, RegexBuilder};
 
-use super::{catalog::validate_format_id, FormatDefinition};
+use super::{catalog::validate_format_id, FormatDefinition, FormatExample};
 use crate::error::AppError;
 
 mod url;
@@ -13,6 +13,7 @@ pub struct CompiledFormat {
     regex: Regex,
     capture: usize,
     separate_adjacent_urls: bool,
+    legacy_capture_overlap: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,11 +73,12 @@ impl CompiledFormat {
         } else {
             0
         };
-        let compiled = Self {
+        let mut compiled = Self {
             definition: definition.clone(),
             regex,
             capture,
             separate_adjacent_urls: builtin_url.is_some(),
+            legacy_capture_overlap: false,
         };
         let examples = definition.examples.as_deref().unwrap_or(&[]);
         if examples.len() > 128 {
@@ -84,17 +86,19 @@ impl CompiledFormat {
                 "A format supports at most 128 examples.".into(),
             ));
         }
-        for (index, example) in examples.iter().enumerate() {
+        for example in examples {
             if example.text.len() > 32 * 1024 || example.values.len() > 128 {
                 return Err(AppError::Message(
                     "Format examples exceed their size limit.".into(),
                 ));
             }
-            let actual: Vec<_> = compiled
-                .occurrences(&example.text)
-                .map(|found| found.value)
-                .collect();
-            if actual != example.values {
+        }
+        if let Some(index) = compiled.mismatched_example(examples) {
+            // Examples saved under the old traversal can intentionally require
+            // overlapping matches. Keep that behavior only if every example
+            // agrees with it.
+            compiled.legacy_capture_overlap = capture != 0 && builtin_url.is_none();
+            if !compiled.legacy_capture_overlap || compiled.mismatched_example(examples).is_some() {
                 return Err(AppError::Message(format!(
                     "Format example {} produced unexpected values.",
                     index + 1
@@ -102,6 +106,15 @@ impl CompiledFormat {
             }
         }
         Ok(compiled)
+    }
+
+    fn mismatched_example(&self, examples: &[FormatExample]) -> Option<usize> {
+        examples.iter().position(|example| {
+            !self
+                .occurrences(&example.text)
+                .map(|found| found.value)
+                .eq(example.values.iter().map(String::as_str))
+        })
     }
 
     pub fn definition(&self) -> &FormatDefinition {
@@ -188,7 +201,9 @@ impl<'a> FormatOccurrences<'a> {
                 if value.end() > self.offset {
                     // Reuse delimiter context, e.g. `IP,IP`, without duplicating
                     // or overlapping captured values. Anchors keep full-cell meaning.
-                    self.offset = if shared_separator(&self.text[value.end()..whole.end()]) {
+                    self.offset = if self.matcher.legacy_capture_overlap
+                        || shared_separator(&self.text[value.end()..whole.end()])
+                    {
                         value.end()
                     } else {
                         whole.end()

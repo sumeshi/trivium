@@ -50,7 +50,7 @@ function structureKey(node: EditorNode): string {
     "format", node.columns, formatDefinitionKey(node.format), node.equals !== undefined, node.negated,
   ]);
   if (node.type === "tag") return JSON.stringify(["tag", node.tag, node.negated]);
-  return `g:${node.kind}:${node.children.map((child) => structureKey(child)).join(",")}:s:${
+  return `g:${node.kind}:${node.literalEmpty === true}:${node.children.map((child) => structureKey(child)).join(",")}:s:${
     (node.snippets ?? []).map(snippet => `${snippet.id}:${snippet.format.id}`).join(",")}`;
 }
 

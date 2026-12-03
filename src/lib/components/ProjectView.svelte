@@ -106,8 +106,8 @@
   let noteColumnWidth = MEMO_COL_WIDTH;
   let defaultColumnWidths: ReadonlyMap<string, number> = new Map();
   let exportSnapshot: ExportSnapshot | null = null;
-  let exportInFlight = false;
-  $: isExporting.set(exportInFlight || exportPending);
+  let exportStage: 'destination' | 'running' | null = null;
+  $: isExporting.set(exportStage !== null || exportPending);
 
   let destroyed = false;
   let closePrepared = false;
@@ -277,14 +277,15 @@
 
   export function canAutoNavigate(): boolean {
     return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
-      && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern();
+      && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
+      && !exportSnapshot && exportStage !== 'destination';
   }
 
   export function focusUnsavedDraft(): void {
     if (memoDialog?.hasUncommittedChanges()) memoDialog.focusDraft();
     else if (filterControls?.hasUnsavedPattern() &&
       !(workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy())) filterControls.focusUnsavedPattern();
-    else void filterControls?.openIocEditor();
+    else if (workspace.iocEditor.hasUnsavedChanges() || workspace.iocEditor.isBusy()) void filterControls?.openIocEditor();
   }
 
   export function pauseForClose(): void {
@@ -425,7 +426,7 @@
     groupRestore = saved?.groupPanel ?? null;
     lastConditionJson = JSON.stringify(get(conditionPayload));
     search.set(saved?.search ?? '');
-    searchColumns.set(saved ? [...saved.searchColumns] : []);
+    searchColumns.restore(saved?.searchColumns ?? []);
     flagFilter.set(saved?.flagFilter ?? 'all');
     bookmarkedOnly.set(saved?.bookmarkedOnly ?? false);
     hiddenColumns.set(new Set(saved ? saved.hiddenColumns : (detail.hidden_columns ?? [])));
@@ -708,7 +709,7 @@
    * Debounced search input or later edits must not change the exported rows.
    */
   const openExportDialog = () => {
-    if (!projectDetail || closing || get(isExporting)) {
+    if (!projectDetail || closing || exportStage !== null || get(isExporting)) {
       return;
     }
     // The displayed result counts lag the applied QuerySpec until a page of
@@ -742,7 +743,7 @@
   };
 
   const runExport = async (options: ExportOptions) => {
-    if (closing || get(isExporting)) return;
+    if (closing || exportStage !== null || get(isExporting)) return;
     const snapshot = exportSnapshot;
     exportSnapshot = null;
     if (!snapshot || !projectDetail) {
@@ -753,7 +754,7 @@
     const sourceName = projectDetail.project.meta.name;
     const isCurrent = () => !destroyed && generation === get(viewGeneration)
       && projectId === get(currentProjectId);
-    exportInFlight = true;
+    exportStage = 'destination';
     try {
       await acceptSavePreparation(async () => {
         const suggested = exportFileName(sourceName);
@@ -763,6 +764,7 @@
         }
         const args = buildExportArgs(projectId, snapshot, options, selected);
         // The native Save dialog confirms replacement before returning a path.
+        exportStage = 'running';
         await runProjectExport({ ...args, allowOverwrite: true }, sourceName);
       });
     } catch (error) {
@@ -775,7 +777,7 @@
         tone: 'error'
       });
     } finally {
-      exportInFlight = false;
+      exportStage = null;
     }
   };
 

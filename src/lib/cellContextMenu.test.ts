@@ -1,6 +1,20 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
+test('cell menu placement keeps keyboard anchors and flipped pointer menus on screen', () => runSvelteTest(String.raw`
+globalThis.window={innerWidth:480,innerHeight:320};
+globalThis.__workspace={createReadScope:()=>({dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+for(const [x,y,expected] of [[-1258,-80,[8,8]], [12,15,[12,15]], [460,300,[280,100]], [800,600,[292,112]]]) {
+ const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:'value',kind:'string',x,y});
+ menu.$inject_state({menuEl:{getBoundingClientRect:()=>({width:180,height:200})}});
+ menu.$capture_state().placeMenu();
+ const {left,top}=menu.$capture_state();
+ assert.deepEqual([left,top],expected);
+ menu.$destroy();
+}
+`));
+
 test('nearby event options submit the chosen window and cancel without opening a tab', () => runSvelteTest(String.raw`
 globalThis.__workspace={projectDetail:writable({columns:['c000003','c000002']}),columnLabels:writable(new Map())};
 const Dialog=await compileHeadless('NearbyEventsDialog');

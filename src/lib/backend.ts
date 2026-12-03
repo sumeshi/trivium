@@ -67,6 +67,7 @@ export interface PreviewImportArgs extends RequestOwned {
   path: string;
   delimiter?: string | null;
   importOptions?: ImportOptions;
+  restoreAnnotations?: boolean;
 }
 
 export interface PreviewSkippedRecordsArgs extends RequestOwned {
@@ -446,6 +447,7 @@ class NativeBackend implements Backend {
     return invokeOwned<ImportPreview>("preview_import", { payload: {
       path: args.path, delimiter: args.delimiter ?? null,
       ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
+      ...(args.restoreAnnotations ? { restore_annotations: true } : {}),
     } }, args);
   }
 

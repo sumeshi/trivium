@@ -1,6 +1,6 @@
 //! Resolve search-bar column labels before projection, caching or evaluation.
 
-use crate::{error::AppError, models::ColumnMeta};
+use crate::{error::AppError, models::ColumnMeta, search::fold_case};
 
 use super::QuerySpec;
 
@@ -51,9 +51,9 @@ pub(crate) fn resolve_search_column<'a>(
     {
         return Ok(Some(column));
     }
-    let folded = name.to_lowercase();
+    let folded = fold_case(name);
     let mut matches = columns.iter().filter(|column| {
-        column.label.to_lowercase() == folded || column.source.to_lowercase() == folded
+        fold_case(&column.label) == folded || fold_case(&column.source) == folded
     });
     let Some(first) = matches.next() else {
         return Ok(None);
@@ -167,6 +167,30 @@ mod tests {
             rewrite_scopes("unknown:value \"duplicate:value\"", &columns).unwrap(),
             "unknown:value \"duplicate:value\""
         );
+    }
+
+    #[test]
+    fn labels_and_sources_use_unicode_simple_case_folding() {
+        let columns = [
+            column("c000001", "ΟΣ", "/named"),
+            column("c000002", "other", "/K"),
+            column("c000003", "İ", "/dotted"),
+        ];
+        assert_eq!(
+            rewrite_scopes("οσ:value ος:value /k:value İ:value i\u{307}:value", &columns).unwrap(),
+            "c000001:value c000001:value c000002:value c000003:value i\u{307}:value"
+        );
+    }
+
+    #[test]
+    fn simple_fold_equivalent_aliases_are_ambiguous() {
+        let columns = [
+            column("c000001", "ΟΣ", "/named"),
+            column("c000002", "other", "οσ"),
+        ];
+        let error = rewrite_scopes("ΟΣ:value", &columns).unwrap_err().to_string();
+        assert!(error.contains("Ambiguous search column: ΟΣ"));
+        assert!(error.contains("c000001 or c000002"));
     }
 
     #[test]

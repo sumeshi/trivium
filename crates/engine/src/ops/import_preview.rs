@@ -26,6 +26,8 @@ pub struct PreviewImportPayload {
     pub delimiter: Option<String>,
     #[serde(default, rename = "importOptions")]
     pub import_options: Option<ImportOptions>,
+    #[serde(default)]
+    pub restore_annotations: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -175,6 +177,7 @@ pub fn preview_import_from_path_with_job(
                 whole_sample,
                 payload.delimiter.as_deref(),
                 &options,
+                payload.restore_annotations.unwrap_or(false),
                 &mut result,
                 job,
             )?;

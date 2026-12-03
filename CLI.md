@@ -102,7 +102,7 @@ It matches accepted pattern occurrences in any chosen cell. Omit `valueGroup` to
 | --- | --- | --- |
 | `hello` | `{}` | `{protocolVersion,engineVersion,methods}` |
 | `list` | `{}` | Array of `{meta}`, newest first |
-| `preview_import` | **`path`**, `delimiter?`, `importOptions?` | `{columns,rows,encoding,bom,truncated,suggestedDelimiter,warnings}`; bounded preview, no case created |
+| `preview_import` | **`path`**, `delimiter?`, `restore_annotations=false`, `importOptions?` | `{columns,rows,encoding,bom,truncated,suggestedDelimiter,warnings}`; bounded preview, no case created |
 | `import` | **`path`**, `description?`, `delimiter?`, `restore_annotations=false`, `importOptions?` | `{meta}` for a newly saved case |
 | `export_import_report` | **`projectId`**, **`destination`**, `allowOverwrite=false` | `{destination,issuesWritten,complete}`; writes JSONL diagnostics |
 | `load` | **`projectId`** | Case and column metadata described above |
@@ -128,7 +128,7 @@ It matches accepted pattern occurrences in any chosen cell. Omit `valueGroup` to
 ### Import and export
 
 - `importOptions` is `{"encoding":"auto","hasHeaders":true,"recover":false}` by default. Encodings: `auto`, `utf-8`, `utf-16le`, `utf-16be`, `utf-32le`, `utf-32be`, `windows-1252`, `shift-jis`. Auto detects a Unicode BOM; otherwise it uses UTF-8. `hasHeaders` applies to CSV. Recovery is explicit and records skipped/repaired input; it does not guarantee a complete import.
-- `delimiter` and `restore_annotations` are siblings of `importOptions`. The CSV delimiter defaults to comma; tab is `"\t"`. A preview's `suggestedDelimiter` is not automatically applied. `restore_annotations:true` restores Trivium annotations from CSV exports; default is false.
+- `delimiter` and `restore_annotations` are siblings of `importOptions`. The CSV delimiter defaults to comma; tab is `"\t"`. A preview's `suggestedDelimiter` is not automatically applied. Set `restore_annotations:true` to restore Trivium annotations from CSV exports. Pass the same option to validate those annotations in a preview.
 - Import leaves the source file unchanged. Check `meta.import_report` for `sourceRecords`, `importedRecords`, `skippedRecords`, `repairedRecords`, `unreadableTail`, and `issueCount`. Its `issues` list is bounded; `export_import_report` writes the persisted diagnostic journal. Check the result's `complete` flag.
 - With `scope:"all"`, export writes every row in the requested sort order. The default `filtered` scope writes every matching row across all pages. To export specific rows, send `scope:"selected"` and their `rowIndices`. Each ID must belong to the current result. Duplicates are written once in result order. Supply each output column ID once in `columns` to set the CSV column order. Search scope is set separately with `searchColumns`.
 - Existing destinations require `allowOverwrite:true`, including original source files. Only enable replacement when authorized. Managed case storage remains protected. Prefer a new output file; check `rows` and `warnings`.

@@ -119,7 +119,7 @@
   };
 
   const handleMemoBackdropClick = (event: MouseEvent) => {
-    if (event.target === event.currentTarget && !memoSaving) {
+    if (event.target === event.currentTarget && !hasUncommittedChanges()) {
       closeMemoEditor();
     }
   };

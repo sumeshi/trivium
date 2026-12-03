@@ -2,13 +2,17 @@ use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS};
 use crate::{
     error::AppError,
     import::{
-        csv::{complete_prefix, PhysicalPositions, QuoteCheckedReader},
+        csv::{complete_prefix, flag_entry, FlagColumns, PhysicalPositions, QuoteCheckedReader},
         options::ImportOptions,
     },
     jobs::JobContext,
 };
 
-fn reader(source: &[u8], separator: u8) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
+fn reader(
+    source: &[u8],
+    separator: u8,
+    flexible: bool,
+) -> (csv::Reader<impl std::io::Read>, PhysicalPositions) {
     // csv-core consumes one UTF-8 BOM. Supply a marker so a literal leading
     // U+FEFF in already-decoded source text remains evidence.
     let mut bytes = Vec::with_capacity(source.len() + 3);
@@ -23,7 +27,7 @@ fn reader(source: &[u8], separator: u8) -> (csv::Reader<impl std::io::Read>, Phy
     );
     let reader = csv::ReaderBuilder::new()
         .has_headers(false)
-        .flexible(true)
+        .flexible(flexible)
         .delimiter(separator)
         .from_reader(checked);
     (reader, positions)
@@ -31,7 +35,7 @@ fn reader(source: &[u8], separator: u8) -> (csv::Reader<impl std::io::Read>, Phy
 
 fn candidate(source: &[u8], complete: bool, separator: u8) -> Option<usize> {
     let (prefix, _) = complete_prefix(source, complete, separator);
-    let (mut reader, positions) = reader(prefix, separator);
+    let (mut reader, positions) = reader(prefix, separator, true);
     let mut row = csv::StringRecord::new();
     let mut count = 0;
     let mut width = 0;
@@ -53,10 +57,16 @@ pub(super) fn preview(
     complete: bool,
     delimiter: Option<&str>,
     options: &ImportOptions,
+    restore_annotations: bool,
     result: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
     let has_headers = options.has_headers;
+    if restore_annotations && !has_headers {
+        return Err(AppError::Message(
+            "Restoring Trivium annotations requires a header row.".into(),
+        ));
+    }
     let separator = crate::import::csv::build_delimiter(delimiter)?.unwrap_or(b',');
     let current = candidate(source, complete, separator);
     if current.is_none() {
@@ -77,10 +87,12 @@ pub(super) fn preview(
         result.truncated = true;
         result.warning("An incomplete CSV record at the end of the sample is not shown.");
     }
-    let (mut records, positions) = reader(prefix, separator);
+    let (mut records, positions) =
+        reader(prefix, separator, !restore_annotations || options.recover);
     let mut records = records.records();
     let mut headers = Vec::new();
     let mut expected = 0;
+    let mut flag_columns = FlagColumns::default();
     if has_headers {
         if let Some(record) = records.next() {
             let record = record.map_err(|error| {
@@ -90,6 +102,10 @@ pub(super) fn preview(
                 return Err(error);
             }
             expected = record.len();
+            if restore_annotations {
+                flag_columns =
+                    FlagColumns::from_headers(record.iter()).map_err(AppError::Message)?;
+            }
             headers = record.iter().take(MAX_COLUMNS).map(str::to_owned).collect();
         }
     }
@@ -104,7 +120,8 @@ pub(super) fn preview(
         job.check_cancelled()?;
         match record {
             Ok(record) => {
-                if let Some(error) = positions.record(record.position())?.quote_error() {
+                let start = positions.record(record.position())?;
+                if let Some(error) = start.quote_error() {
                     result.warning(error.to_string());
                     if options.recover {
                         continue;
@@ -115,6 +132,24 @@ pub(super) fn preview(
                 if rows.len() == MAX_ROWS {
                     result.truncated = true;
                     break;
+                }
+                if flag_columns.any() {
+                    if let Err(error) = flag_entry(flag_columns, &record) {
+                        if options.recover {
+                            result.warning(format!(
+                                "CSV line {}: Invalid restored annotation: {error}",
+                                start.line
+                            ));
+                            continue;
+                        }
+                        result.warning(format!(
+                            "Invalid annotation at CSV record {} (line {}): {error}",
+                            rows.len() + 1,
+                            start.line,
+                        ));
+                        result.truncated = true;
+                        break;
+                    }
                 }
                 if !has_headers && rows.is_empty() {
                     expected = record.len();

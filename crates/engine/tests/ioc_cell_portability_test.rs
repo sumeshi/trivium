@@ -9,6 +9,7 @@ use trivium_engine::{
     ioc::read_ioc_csv,
     models::{IocCellMatch, IocEntry, ProjectMeta},
     ops::{
+        export::{export_project, ExportProjectPayload},
         flags::{update_flag, UpdateFlagPayload},
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
@@ -288,6 +289,75 @@ fn ambiguous_and_unnamed_sources_never_replace_rules_exports_or_annotations() {
         assert!(fixture.import(meta.id, &input).is_err());
         assert_eq!(fixture.snapshot(meta.id), before);
     }
+}
+
+#[test]
+fn unnamed_csv_headers_keep_their_source_identity_and_named_ioc_bindings_after_export() {
+    let fixture = Fixture::new();
+    let first = fixture.case("original.csv", "id,,column 2\nx,left,right\n");
+    let rule = fixture.root.join("rules.csv");
+    fixture
+        .export(
+            first.id,
+            &rule,
+            vec![cell(column(&first, "column 2"), "right")],
+        )
+        .unwrap();
+    let export = |name: &str, columns, include_annotations| {
+        let destination = fixture.root.join(name);
+        let result = export_project(
+            &fixture.store,
+            ExportProjectPayload {
+                project_id: first.id,
+                destination: destination.to_string_lossy().into_owned(),
+                allow_overwrite: false,
+                scope: None,
+                spec: Default::default(),
+                columns,
+                row_indices: None,
+                include_annotations,
+            },
+        )
+        .unwrap();
+        let imported = create_project(
+            &fixture.store,
+            CreateProjectPayload {
+                path: destination.to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                restore_annotations: include_annotations,
+                import_options: None,
+            },
+        )
+        .unwrap()
+        .meta;
+        (destination, result, imported)
+    };
+    for (name, annotated) in [("plain.csv", false), ("annotated.csv", true)] {
+        let (_, result, imported) = export(name, None, Some(annotated));
+        assert!(result
+            .columns
+            .ends_with(&["id".into(), "".into(), "column 2".into()]));
+        assert!(result.warnings.is_empty());
+        assert_eq!(imported.columns[imported.columns.len() - 2].source, "");
+        let entries = fixture.import(imported.id, &rule).unwrap();
+        assert_eq!(
+            entries[0].cell,
+            Some(IocCellMatch {
+                column: column(&imported, "column 2").into(),
+                value: "right".into()
+            })
+        );
+    }
+    let (path, result, imported) = export(
+        "unnamed-only.csv",
+        Some(vec![column(&first, "").into()]),
+        Some(false),
+    );
+    assert_eq!(result.columns, [""]);
+    assert_eq!(fs::read_to_string(path).unwrap(), "\"\"\nleft\n");
+    assert_eq!(imported.columns[0].source, "");
+    assert_eq!(imported.total_records, 1);
 }
 
 fn query_rule(query: &str) -> IocEntry {
