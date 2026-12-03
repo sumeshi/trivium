@@ -68,6 +68,7 @@
 
   let sidebarOpen = true;
   let deleteCandidate: { id: string; name: string } | null = null;
+  let header: Header | null = null;
   let activeView: ProjectView | null = null;
   let closeReady = false;
   let closeListenerError = '';
@@ -78,15 +79,20 @@
   let appDestroyed = false;
   let initializedApp = false;
   const close = createAppClose({
-    unsavedDraft: () => activeView?.unsavedDraftMessage() ?? null,
+    unsavedDraft: () => header?.unsavedDraftMessage() ?? activeView?.unsavedDraftMessage() ?? null,
     notifyDraft: (message) => {
       showToast(message, 'error');
-      void tick().then(() => activeView?.focusUnsavedDraft());
+      void tick().then(() => {
+        if (header?.unsavedDraftMessage()) header.focusUnsavedDraft();
+        else activeView?.focusUnsavedDraft();
+      });
     },
     freeze: () => { extractions.cancel(); cancelAnalysisTab(); activeView?.pauseForClose(); },
     drain: flushAllSaves,
     flushActive: async () => {
       await tick();
+      const headerDraft = header?.unsavedDraftMessage();
+      if (headerDraft) throw new Error(headerDraft);
       await activeView?.flushForClose();
       await projectController.cleanupTemporaryProjects(tick);
     },
@@ -139,9 +145,10 @@
     showToast(event.detail.message, event.detail.tone);
   };
 
+  const canAutoNavigate = () => header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
-    if (!message && activeView?.canAutoNavigate() !== false) return true;
+    if (!message && canAutoNavigate()) return true;
     showToast(message ?? 'Wait for the current edit to finish.', 'error');
     activeView?.focusUnsavedDraft();
     return false;
@@ -175,7 +182,7 @@
     try {
       await acceptSave(async () => {
         captureActive();
-        const result = await projectController.createProjects(() => activeView?.canAutoNavigate() ?? true);
+        const result = await projectController.createProjects(canAutoNavigate);
         if (result.failures.length) {
           const failure = result.failures[0];
           showToast(`${failure.fileName}: ${failure.message}`, 'error');
@@ -193,6 +200,15 @@
       // Tauri commands return Result<_, String>, so the line/record reason is
       // usually a plain string rather than an Error instance.
       showToast(errorMessage(error, 'Failed to import file.'), 'error');
+    }
+  };
+
+  const cancelImport = async () => {
+    try {
+      await projectController.cancelImport();
+    } catch (error) {
+      const detail = errorMessage(error, '');
+      showToast(detail ? `Could not cancel import. ${detail}` : 'Could not cancel import.', 'error');
     }
   };
 
@@ -390,7 +406,7 @@
         await projectController.adoptTemporaryProject(result, false);
         if (!current() || appDestroyed || close.isBlocked()) return;
         const activate = $projectState.selectedProjectId === projectId && !tabCloseBusy
-          && !activeView?.unsavedDraftMessage() && activeView?.canAutoNavigate() !== false;
+          && !activeView?.unsavedDraftMessage() && canAutoNavigate();
         if (activate) {
           captureActive();
           await readProject(() => projectController.selectProject(result.meta.id), failure);
@@ -453,7 +469,7 @@
 <svelte:window on:blur={() => fileDrop.clear()} on:keydown={(event) => { if (event.key === 'Escape') fileDrop.clear(); }} />
 
 <div class="app-shell" inert={!closeReady || $closeState.phase !== 'idle' || Boolean(deleteCandidate)}>
-  <Header {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = !sidebarOpen; }} on:refreshClick={handleRefreshRequest} />
+  <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = !sidebarOpen; }} on:refreshClick={handleRefreshRequest} />
   <ProjectTabs projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
     temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
     on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
@@ -486,7 +502,7 @@
       on:deleteProject={(e) => requestDeleteProject(e.detail)}
       on:pickCsv={pickCsv}
       on:createProject={createProject}
-      on:cancelImport={projectController.cancelImport}
+      on:cancelImport={cancelImport}
       on:loadProjects={refreshRecent}
       on:close={() => (sidebarOpen = false)}
     />

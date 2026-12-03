@@ -296,7 +296,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         for index, value in enumerate(("keep", "other")):
             web.named("Add condition", ".condition-editor")
             web.choose('.condition-row select[aria-label="Column"]', columns["gate"], index)
-            web.write('.condition-row input[aria-label="Value"]', value, index)
+            web.write('.condition-row .condition-value[aria-label="Value"]', value, index)
             web.choose('.condition-row select[aria-label="Operator"]', "eq", index)
         original_or = {"kind": "or", "children": [{"column": columns["gate"], "op": "eq", "values": [value], "negated": False} for value in ("keep", "other")]}
         web.applied(projectId=project_id, condition=original_or)
@@ -417,7 +417,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         assert len(managed) == 1 and managed[0]["controls"] == 0, "Group predicates are identified and read-only until converted"
         assert "Group" in managed[0]["text"] and "alpha" in managed[0]["text"], managed
         web.screenshot(evidence / "group-managed-rules.png")
-        connectors = web.script("const control=document.querySelector('.condition-row input[aria-label=\"Value\"]');return [...document.querySelectorAll('.condition-connector')].map(e=>({font:parseFloat(getComputedStyle(e).fontSize),control:parseFloat(getComputedStyle(control).fontSize),weight:Number(getComputedStyle(e).fontWeight)}));")
+        connectors = web.script("const control=document.querySelector('.condition-row .condition-value[aria-label=\"Value\"]');return [...document.querySelectorAll('.condition-connector')].map(e=>({font:parseFloat(getComputedStyle(e).fontSize),control:parseFloat(getComputedStyle(control).fontSize),weight:Number(getComputedStyle(e).fontWeight)}));")
         assert connectors and all(item["font"] <= item["control"] and item["weight"] <= 500 for item in connectors), connectors
         web.named("Go to Groups", DRAWER_FOOTER)
         wait_for(lambda: _levels(web), lambda levels: levels == [columns["level1"]], "Rules links to the active group hierarchy")
@@ -440,7 +440,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         web.named("Go to Rules", DRAWER_FOOTER)
         value_index = web.script("return [...document.querySelectorAll('.condition-row')].findIndex(e=>e.querySelector('select[aria-label=\"Column\"]').value===arguments[0]);", columns["level1"])
         assert value_index >= 0
-        web.write('.condition-row input[aria-label="Value"]', "beta", value_index)
+        web.write('.condition-row .condition-value[aria-label="Value"]', "beta", value_index)
         manually_edited = _condition(columns, (("level1", "beta"),), original_or)
         web.applied(projectId=project_id, condition=manually_edited)
         web.results(2)

@@ -203,7 +203,7 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
     let source_csv = root.join("joined-source.csv");
     let target_csv = root.join("joined-target.csv");
     fs::write(&source_csv, "a,b\nfoo,bar\nbar,foo\n").unwrap();
-    fs::write(&target_csv, "b,a\nbar,foo\nfoo,bar\n").unwrap();
+    fs::write(&target_csv, "b,extra,a\nbar,,foo\nfoo,,bar\n").unwrap();
     let source = create_project(&store, &source_csv);
     let target = create_project(&store, &target_csv);
     let source_ids = common::column_ids(&store, source);
@@ -215,35 +215,39 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
         values: vec![r"\Afoo bar\z".into()],
         negated: false,
     });
-    for search_columns in [
-        vec![source_ids["a"].clone(), source_ids["b"].clone()],
-        vec![],
+    let preset = |project_id, search_columns| SavePresetPayload {
+        project_id,
+        name: None,
+        condition: Some(condition.clone()),
+        filters: Some(PresetFilters {
+            search: String::new(),
+            search_columns,
+            flag_filter: "all".into(),
+            bookmarked_only: false,
+        }),
+        hidden_columns: vec![],
+        sort_key: None,
+        sort_direction: None,
+        column_order: None,
+        column_widths: None,
+        destination: destination.to_string_lossy().into_owned(),
+        allow_overwrite: true,
+    };
+    for (search_columns, implicit) in [
+        (
+            vec![source_ids["a"].clone(), source_ids["b"].clone()],
+            false,
+        ),
+        (vec![], true),
     ] {
-        save_preset(
-            &store,
-            SavePresetPayload {
-                project_id: source,
-                name: None,
-                condition: Some(condition.clone()),
-                filters: Some(PresetFilters {
-                    search: String::new(),
-                    search_columns,
-                    flag_filter: "all".into(),
-                    bookmarked_only: false,
-                }),
-                hidden_columns: vec![],
-                sort_key: None,
-                sort_direction: None,
-                column_order: None,
-                column_widths: None,
-                destination: destination.to_string_lossy().into_owned(),
-                allow_overwrite: true,
-            },
-        )
-        .unwrap();
+        save_preset(&store, preset(source, search_columns)).unwrap();
         let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
         let scope = loaded.filters.unwrap().search_columns;
-        assert_eq!(scope, [target_ids["a"].clone(), target_ids["b"].clone()]);
+        let mut expected = vec![target_ids["a"].clone(), target_ids["b"].clone()];
+        if implicit {
+            expected.push(target_ids["extra"].clone());
+        }
+        assert_eq!(scope, expected);
         let page = ops::rows::query_project_rows(
             &store,
             ops::rows::QueryRowsPayload {
@@ -261,6 +265,18 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, 0);
     }
+
+    let duplicate_csv = root.join("joined-duplicate.csv");
+    fs::write(&duplicate_csv, "b,a,a\nbar,foo,multiple\n").unwrap();
+    let duplicate = create_project(&store, &duplicate_csv);
+    let error = load_preset(&store, load_payload(Some(duplicate), &destination)).unwrap_err();
+    assert!(String::from(error).contains("Preset join column is ambiguous: a"));
+
+    save_preset(&store, preset(duplicate, vec![])).unwrap();
+    let unchanged = load_preset(&store, load_payload(Some(duplicate), &destination)).unwrap();
+    assert!(unchanged.filters.unwrap().search_columns.is_empty());
+    let error = load_preset(&store, load_payload(Some(target), &destination)).unwrap_err();
+    assert!(String::from(error).contains("Preset join column is ambiguous: a"));
     let _ = fs::remove_dir_all(root);
 }
 

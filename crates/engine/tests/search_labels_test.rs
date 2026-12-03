@@ -143,6 +143,38 @@ fn csv_scopes_preserve_quoted_literals_negation_case_and_or_carry() {
 }
 
 #[test]
+fn quoted_columns_bind_values_without_matching_unrelated_cells() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let fixture = Fixture::new(
+        "quoted-label.csv",
+        concat!(
+            "Event ID,Comment,Risk: Score|priority\n",
+            "4624,correct,other\n",
+            "9999,Event ID 4624,needle\n",
+            "4624,Event ID,other\n",
+            "8001,Event ID 4624,other\n",
+        ),
+    );
+    for (search, rows) in [
+        (r#""Event ID":4624"#, &[0, 2][..]),
+        (r#""event id":"4624"|9999"#, &[0, 1, 2]),
+        (r#"-"Event ID":4624"#, &[1, 3]),
+        (r#"correct"Event ID":4624"#, &[0]),
+        (r#""Risk: Score|priority":needle"#, &[1]),
+        (r#""Event ID" :4624"#, &[1, 2, 3]),
+        (r#"Comment:"Event ID":4624"#, &[1, 2, 3]),
+    ] {
+        assert_eq!(fixture.search(search), rows, "{search:?}");
+    }
+    let error = query_project_rows(
+        &fixture.store,
+        fixture.payload(json!({"search": r#""Missing Name":4624"#})),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("Unknown column: missing name"), "{error}");
+}
+
+#[test]
 fn a_colon_in_an_operand_is_independent_of_the_next_quoted_phrase() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new(

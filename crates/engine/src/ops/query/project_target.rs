@@ -15,7 +15,7 @@ use super::{
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::FlagEntry,
+    models::{FlagEntry, ProjectMeta},
     project_io::{
         is_internal_column, read_project_columns_with_job, read_project_schema_and_row_count,
         record_column_read_projection,
@@ -59,20 +59,21 @@ pub fn resolve_project_target(
         .filter(|name| !is_internal_column(name))
         .cloned()
         .collect();
-    resolve_project_target_with_metadata(store, project_id, &spec, columns, total_rows, job)
+    resolve_project_target_with_metadata(store, &meta, &spec, columns, total_rows, job)
 }
 
 /// Reuse the caller's validated columns, row count and resolved search labels
 /// within this operation. Nothing is retained across requests.
 pub(super) fn resolve_project_target_with_metadata(
     store: &ProjectsStore,
-    project_id: Uuid,
+    meta: &ProjectMeta,
     spec: &QuerySpec,
     columns: Vec<String>,
     total_rows: usize,
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
     job.check_cancelled()?;
+    let project_id = meta.id;
     let path = store.project_dir(&project_id).join("data.parquet");
     let (flags, revision) =
         load_flag_snapshot(&store.database_path(&project_id)).map_err(AppError::from)?;
@@ -123,6 +124,7 @@ pub(super) fn resolve_project_target_with_metadata(
             _ => None,
         };
         let candidates = candidates.as_deref().filter(|ids| ids.len() < total_rows);
+        prepared.configure_json_formats(meta)?;
         let mut projection = prepared.projection();
         job.report_progress(1, Some(3), Some("Evaluating query".into()));
         let target = if candidates.is_some_and(Vec::is_empty) {

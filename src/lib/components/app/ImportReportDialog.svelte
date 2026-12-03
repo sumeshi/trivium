@@ -5,6 +5,7 @@
   import { acceptSavePreparation } from '../../saveDrain';
   import { errorMessage } from '../../errors';
   import { createOwnedRequests } from '../../workspaceRequests';
+  import { showToast } from '../../utils/toast';
   import type { Backend } from '../../backend';
   import type { SkippedRecordsPage } from '../../generated/engine';
   import type { ImportReport } from '../../types';
@@ -27,10 +28,15 @@
   let previewLoading = false;
   let previewError = '';
   let previewMismatch = '';
-  let exporting = false;
+  let exportStage: 'destination' | 'running' | null = null;
+  $: exporting = exportStage !== null;
   let error = '';
   let notice = '';
   let destroyed = false;
+
+  export function isChoosingExportDestination(): boolean {
+    return exportStage === 'destination';
+  }
 
   onMount(() => {
     previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -101,23 +107,27 @@
     void loadSkipped(pageIndex);
   };
   const exportReport = async () => {
-    if (!backend || !projectId || exporting || report.fullDiagnostics !== true) return;
-    const service = backend, owner = projectId;
+    if (!backend || !projectId || exportStage !== null || report.fullDiagnostics !== true) return;
+    const service = backend, owner = projectId, sourceName = fileName;
     const isCurrent = () => !destroyed && projectId === owner && backend === service;
-    const stem = (fileName.split(/[/\\]/).at(-1) ?? 'data').replace(/\.[^.]*$/, '') || 'data';
-    exporting = true; error = ''; notice = '';
+    const stem = (sourceName.split(/[/\\]/).at(-1) ?? 'data').replace(/\.[^.]*$/, '') || 'data';
+    exportStage = 'destination'; error = ''; notice = '';
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('importReport', `trivium-import-report-${stem}.jsonl`, owner);
         if (!destination || !isCurrent()) return;
         // Native Save confirms replacing an existing destination.
+        exportStage = 'running';
         await service.exportImportReport({ projectId: owner, destination, allowOverwrite: true });
         if (isCurrent()) notice = 'Report exported.';
+        else showToast(`Exported import report for ${sourceName}.`);
       });
     } catch (failure) {
-      if (isCurrent()) error = errorMessage(failure, 'Failed to export import report.');
+      const message = errorMessage(failure, 'Failed to export import report.');
+      if (isCurrent()) error = message;
+      else if (!isChoosingExportDestination()) showToast(message, 'error');
     } finally {
-      if (isCurrent()) exporting = false;
+      exportStage = null;
     }
   };
   $: positionLabel = format === 'json' ? 'Element' : 'Line';

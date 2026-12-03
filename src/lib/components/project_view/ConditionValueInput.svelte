@@ -5,7 +5,8 @@
   import type { ColumnKind } from "../../types";
   import type { EditorCondition } from "../../stores/condition";
   import { conditionValues, isIncompleteTextCondition } from "../../stores/condition";
-  import { conditionValueHelp, createConditionValueChecker, isOrderedCondition, utcPickerValue } from "../../conditionValueInput";
+  import { conditionValueForEditor, conditionValueHelp, createConditionValueChecker, editedConditionValue,
+    isOrderedCondition, replaceConditionValueRange, utcPickerValue } from "../../conditionValueInput";
   import type { ConditionValueCheckState } from "../../conditionValueInput";
   import { formats } from "../../patternCatalog";
   import { useWorkspace } from "../../workspaceContext";
@@ -18,7 +19,7 @@
   let pickedDate = "";
   let pickedTime = "";
   let pickerOpen = false;
-  let inputEl: HTMLInputElement;
+  let inputEl: HTMLTextAreaElement;
   const checker = createConditionValueChecker({
     validate: (input) => {
       const service = get(backend);
@@ -56,6 +57,14 @@
   $: pickerValue = utcPickerValue(pickedDate, pickedTime);
 
   const setValue = (value: string) => patchCondition(node.id, { value, exact: false });
+  const pasteValue = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
+    const pasted = event.clipboardData?.getData("text/plain");
+    if (!pasted || (!pasted.includes("\r") && !node.value.includes("\r"))) return;
+    event.preventDefault();
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    event.currentTarget.setRangeText(conditionValueForEditor(pasted), selectionStart, selectionEnd, "end");
+    setValue(replaceConditionValueRange(node.value, selectionStart, selectionEnd, pasted));
+  };
   const choosePattern = (id: string) => {
     const entry = get(formats).find(item => item.definition.id === id);
     if (entry) setConditionFormat(node.id, entry.definition);
@@ -70,15 +79,16 @@
 
 <div class="condition-value-input">
   <div class="value-controls">
-    <input
+    <textarea
       class="condition-value"
       bind:this={inputEl}
-      type="text"
+      rows={/[\r\n]/.test(node.value) ? 3 : 1}
       inputmode={kind === "int" && ordered ? "numeric" : undefined}
-      value={node.value}
+      value={conditionValueForEditor(node.value)}
       placeholder={help.placeholder}
       title={inputHint}
-      on:input={(event) => setValue(event.currentTarget.value)}
+      on:input={(event) => setValue(editedConditionValue(node.value, event.currentTarget.value, event.currentTarget.selectionStart))}
+      on:paste={pasteValue}
       aria-label="Value"
       aria-describedby={`condition-help-${node.id} condition-check-${node.id}`}
       aria-invalid={invalid ? "true" : undefined}
@@ -87,7 +97,7 @@
       autocomplete="off"
       autocapitalize="off"
       spellcheck="false"
-    />
+    ></textarea>
     <select class="value-pattern" aria-label="Choose value pattern" title="Use a pattern for this column" value=""
       on:change={(event) => { choosePattern(event.currentTarget.value); event.currentTarget.value = ''; }}>
       <option value="" disabled>Pattern</option>
@@ -115,9 +125,9 @@
 
 <style>
   .condition-value-input { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-  .value-controls { display: flex; gap: 3px; align-items: center; min-width: 0; }
-  input.condition-value { flex: 1; min-width: 0; width: 100%; height: 27px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); font-size: 11px; }
-  input.condition-value[aria-invalid="true"] { border-color: var(--danger); }
+  .value-controls { display: flex; gap: 3px; align-items: flex-start; min-width: 0; }
+  .condition-value { flex: 1; min-width: 0; width: 100%; min-height: 27px; max-height: 160px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); font: inherit; font-size: 11px; line-height: 17px; resize: vertical; white-space: pre; }
+  .condition-value[aria-invalid="true"] { border-color: var(--danger); }
   .value-pattern { flex: 0 0 82px; min-width: 0; width: 82px; height: 27px; padding: 0 3px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 11px; }
   .value-help { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   .value-check { margin: 0; font-size: 10px; line-height: 1.45; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -125,7 +135,7 @@
   .value-check.invalid { color: var(--danger); }
   .date-assist { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 27px; height: 27px; padding: 0; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); background: var(--surface); }
   .date-assist:hover { color: var(--fg); border-color: var(--border-strong); }
-  input:focus-visible, button:focus-visible { outline: 1px solid var(--accent-border); outline-offset: 1px; }
+  input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 1px solid var(--accent-border); outline-offset: 1px; }
   .date-picker { display: flex; flex-wrap: wrap; align-items: end; gap: 5px; padding: 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); }
   .date-picker label { flex: 1; min-width: 110px; display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 10px; }
   .date-picker input { min-width: 0; width: 100%; height: 27px; padding: 0 4px; font-size: 11px; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }

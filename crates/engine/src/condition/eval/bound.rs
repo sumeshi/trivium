@@ -61,11 +61,15 @@ impl PreparedNode {
                 condition,
             },
             Self::Format(condition) => BoundNode::Format {
-                slots: condition
-                    .columns
-                    .iter()
-                    .map(|column| resolve(column))
-                    .collect(),
+                slots: if condition.reads_json() {
+                    Vec::new()
+                } else {
+                    condition
+                        .columns
+                        .iter()
+                        .map(|column| resolve(column))
+                        .collect()
+                },
                 condition,
             },
             Self::Tag(condition) => BoundNode::Tag(condition),
@@ -110,6 +114,18 @@ impl BoundNode<'_> {
         tags: &[String],
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<bool, AppError> {
+        self.eval_with_source(cells, unscoped_cells, joined, tags, None, check)
+    }
+
+    pub(crate) fn eval_with_source(
+        &self,
+        cells: &[Option<Cow<'_, str>>],
+        unscoped_cells: &[Option<Cow<'_, str>>],
+        joined: Option<&str>,
+        tags: &[String],
+        original: Option<(&str, usize)>,
+        check: &mut impl FnMut() -> Result<(), AppError>,
+    ) -> Result<bool, AppError> {
         match self {
             Self::Condition {
                 condition,
@@ -136,6 +152,9 @@ impl BoundNode<'_> {
                     None => joined,
                 })
                 .map_err(AppError::from),
+            Self::Format { condition, .. } if condition.reads_json() => {
+                condition.eval_json(original, check)
+            }
             Self::Format { condition, slots } => condition.eval_cells_with_check(
                 slots
                     .iter()
@@ -148,11 +167,12 @@ impl BoundNode<'_> {
                 children,
             } => {
                 for child in children {
-                    if !child.eval_with_tags_and_check(
+                    if !child.eval_with_source(
                         cells,
                         unscoped_cells,
                         joined,
                         tags,
+                        original,
                         check,
                     )? {
                         return Ok(false);
@@ -165,7 +185,14 @@ impl BoundNode<'_> {
                 children,
             } => {
                 for child in children {
-                    if child.eval_with_tags_and_check(cells, unscoped_cells, joined, tags, check)? {
+                    if child.eval_with_source(
+                        cells,
+                        unscoped_cells,
+                        joined,
+                        tags,
+                        original,
+                        check,
+                    )? {
                         return Ok(true);
                     }
                 }

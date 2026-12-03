@@ -149,6 +149,21 @@ fn unscoped_contains_reads_source_cells_and_never_the_joined_entry() {
 }
 
 #[test]
+fn unscoped_empty_regex_distinguishes_a_missing_join_from_present_empty_cells() {
+    let mut row = HashMap::from([(String::new(), Value::String(String::new()))]);
+    let empty = condition("", Op::Regex, &["^$"], false);
+    let missing = condition("", Op::Regex, &[r"\A"], true);
+    assert!(!eval(&empty, &row).unwrap());
+    assert!(eval(&missing, &row).unwrap());
+    row.insert("event".into(), Value::Null);
+    assert!(!eval(&empty, &row).unwrap());
+    assert!(eval(&missing, &row).unwrap());
+    row.insert("event".into(), Value::String(String::new()));
+    assert!(eval(&empty, &row).unwrap());
+    assert!(!eval(&missing, &row).unwrap());
+}
+
+#[test]
 fn numeric_compare_keeps_integer_and_decimal_precision() {
     // Integers compare exactly through i128; adjacent long integers never
     // collapse into the same value.

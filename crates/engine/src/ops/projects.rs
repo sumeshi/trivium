@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::{ProjectMeta, ProjectSummary},
+    models::{ColumnMeta, ProjectMeta, ProjectSummary},
     project_io::read_project_schema_columns,
     storage::{save_column_metrics, save_flags},
     store::ProjectsStore,
@@ -208,17 +208,17 @@ pub fn create_project_from_path_with_job(
         source,
         job,
         false,
-        crate::import::csv::MAX_CSV_COLUMNS,
+        ImportColumns::Discover(crate::import::csv::MAX_CSV_COLUMNS),
     )
 }
 
 /// Generated results use the ordinary import/storage/query path. Their owned
 /// marker is published with the case, so they never enter the Recent list.
-pub(crate) fn create_temporary_project_with_job(
+pub(super) fn create_temporary_project_with_job(
     store: &ProjectsStore,
     payload: CreateProjectPayload,
     job: &JobContext,
-    max_csv_columns: usize,
+    columns: ImportColumns<'_>,
 ) -> Result<ProjectSummary, AppError> {
     create_project_impl(
         store,
@@ -226,8 +226,13 @@ pub(crate) fn create_temporary_project_with_job(
         Path::new(&payload.path),
         job,
         true,
-        max_csv_columns,
+        columns,
     )
+}
+
+pub(super) enum ImportColumns<'a> {
+    Discover(usize),
+    Json(&'a [ColumnMeta]),
 }
 
 fn create_project_impl(
@@ -236,7 +241,7 @@ fn create_project_impl(
     source: &Path,
     job: &JobContext,
     temporary: bool,
-    max_csv_columns: usize,
+    columns: ImportColumns<'_>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
     let source_path = PathBuf::from(&payload.path);
@@ -288,7 +293,7 @@ fn create_project_impl(
             restore_annotations,
             options: &options,
             diagnostics: Some(diagnostics.clone()),
-            max_csv_columns,
+            columns,
         },
         job,
     );
@@ -339,7 +344,7 @@ fn create_project_impl(
         source_size: Some(copied.size),
         source_path: Some(
             if temporary {
-                temporary::source_path(store, &project_id)?
+                temporary::source_path(store, &project_id, source_format)?
             } else {
                 fs::canonicalize(source).unwrap_or_else(|_| source.to_owned())
             }
@@ -375,9 +380,9 @@ fn create_project_impl(
     }
 
     // Ordinary imports discard the copied source. Temporary result cases
-    // keep their generated CSV and marker inside the atomic publication.
+    // keep their generated source and marker inside the atomic publication.
     if temporary {
-        temporary::retain_source(staging.path(), &copied.path)?;
+        temporary::retain_source(staging.path(), &copied.path, source_format)?;
     } else {
         fs::remove_file(&copied.path).map_err(|e| {
             AppError::Message(format!("Failed to remove temporary import file: {}", e))

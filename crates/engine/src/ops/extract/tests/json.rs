@@ -132,6 +132,77 @@ fn selected_numeric_object_keys_never_read_array_positions() {
 }
 
 #[test]
+fn json_format_filters_and_extraction_agree_on_decoded_array_values() {
+    let case = Case::new(
+        "urls.jsonl",
+        concat!(
+            r#"{"rank":2,"items":["https://example.org/path\nother message"]}"#,
+            "\n",
+            r#"{"rank":1,"items":["https://example.org/path"]}"#,
+            "\n",
+            r#"{"rank":0,"items":[{"https://example.org/path":"ordinary value"}]}"#,
+            "\n",
+            r#"{"rank":3,"items":null}"#,
+            "\n",
+        ),
+    );
+    let column = source_column(&case, "/items");
+    let rank = source_column(&case, "/rank");
+    let url = "https://example.org/path";
+    let format: FormatDefinition = serde_json::from_str(include_str!(
+        "../../../../../../definitions/formats/url.json"
+    ))
+    .unwrap();
+    let condition = |value, negated| {
+        Node::Format(crate::condition::FormatCondition {
+            columns: vec![column.clone()],
+            format: format.clone(),
+            equals: Some(value),
+            negated,
+        })
+    };
+    for (value, negated, sort, expected) in [
+        (url, false, None, vec![0, 1]),
+        (url, false, Some(rank), vec![1, 0]),
+        (url, true, None, vec![2, 3]),
+        (r"https://example.org/path\nother", false, None, vec![]),
+    ] {
+        let result = query_project_rows(
+            &case.store,
+            QueryRowsPayload {
+                project_id: case.id,
+                spec: QuerySpec {
+                    condition: Some(condition(value.to_string(), negated)),
+                    sort_key: sort,
+                    ..QuerySpec::default()
+                },
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        let ids: Vec<_> = result.rows.iter().map(|row| row.row_index).collect();
+        assert_eq!(ids, expected);
+    }
+    let result = extract_values(
+        &case.store,
+        ExtractPayload {
+            project_id: case.id,
+            columns: vec![column.clone()],
+            format: format.clone(),
+            scope: ExtractScope::Filtered,
+            spec: QuerySpec {
+                condition: Some(condition(url.to_string(), false)),
+                ..QuerySpec::default()
+            },
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    assert_eq!(case.values(&result), [record(url, "2", "2")]);
+}
+
+#[test]
 fn json_arrays_decoded_strings_and_escaped_paths_use_source_values_not_keys() {
     let case = Case::new(
         "values.json",

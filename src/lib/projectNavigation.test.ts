@@ -225,6 +225,46 @@ app.$destroy();
 clearMocks();
 `));
 
+test('automatic group and import activation leave a header-owned report chooser on its source', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+app.$inject_state({header:{canAutoNavigate:()=>false}});
+const grouped=groups();
+await new Promise(resolve=>setImmediate(resolve));
+groupJobs[0].resolve(summary('group-results'));await grouped;
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results']);
+assert.deepEqual(loaded,['a']);
+
+mockIPC(command=>{
+ if(command==='create_project') return summary('imported');
+ if(command==='list_projects') return [summary('a'),summary('b'),summary('imported')];
+ throw new Error('Unexpected IPC '+command);
+});
+state.projectController.setPendingFiles(['imported.csv']);
+await state.createProject();
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results','imported']);
+assert.deepEqual(loaded,['a']);
+app.$destroy();clearMocks();
+`,20_000));
+
+test('window close focuses an unsaved theme even with no active case', () => runSvelteTest(appFixture + String.raw`
+let dirty=true,focused=0;
+app.$inject_state({header:{
+ unsavedDraftMessage:()=>dirty ? 'Save or cancel your theme changes before closing.' : null,
+ focusUnsavedDraft:()=>{focused++;}
+}});
+assert.equal(get(state.projectState).selectedProjectId,null);
+await state.close.request();await tick();
+assert.equal(finished,0);
+assert.equal(get(state.closeState).phase,'idle');
+assert.equal(focused,1);
+dirty=false;
+await state.close.request();
+assert.equal(finished,1);
+app.$destroy();clearMocks();
+`,20_000));
+
 test('a cancelled analysis still reports a failure to clean up its late result', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=groups();

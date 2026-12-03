@@ -1,6 +1,7 @@
 use super::{
     annotations,
     atomic::{validate_destination, write_atomically},
+    csv_record_limit::write_checked_csv,
     ranks::RowRanks,
     record_sink::RecordSink,
     sorted_runs::ExternalSorter,
@@ -250,16 +251,17 @@ pub fn export_project_with_job(
                 DataFrame::new_infer_height(output).context("failed to build export batch")?;
             if let Some(sorter) = &mut sorter {
                 let mut sink = RecordSink::new(sorter, &batch_ranks, job);
-                let encoded = write_batch(&mut sink, &mut frame);
+                let encoded =
+                    write_batch(&mut sink, &mut frame, "failed to encode sorted CSV batch");
                 // Polars wraps errors from its writer, including native
                 // cancellation from the disk-backed sort sink.
                 job.check_cancelled()?;
-                encoded.context("failed to encode sorted CSV batch")?;
+                encoded?;
                 if !sink.complete() {
                     return Err(AppError::Message("Incomplete encoded CSV batch.".into()));
                 }
             } else {
-                write_batch(&mut *writer, &mut frame).context("failed to write CSV batch")?;
+                write_batch(&mut *writer, &mut frame, "failed to write CSV batch")?;
             }
             written += ids.len();
             job.check_cancelled()?;
@@ -343,19 +345,28 @@ fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppE
     {
         builder.quote_style(csv::QuoteStyle::Always);
     }
-    let mut csv = builder.from_writer(writer);
-    csv.write_record(headers)
-        .context("failed to write CSV header")?;
-    csv.flush().context("failed to flush CSV header")?;
-    Ok(())
+    write_checked_csv(writer, |writer| {
+        let mut csv = builder.from_writer(writer);
+        csv.write_record(headers)
+            .context("failed to write CSV header")?;
+        csv.flush().context("failed to flush CSV header")?;
+        Ok(())
+    })
 }
 
-fn write_batch(writer: impl Write, frame: &mut DataFrame) -> polars::prelude::PolarsResult<()> {
-    let mut csv = CsvWriter::new(writer).include_header(false);
-    if frame.width() == 1 {
-        // A missing single field must encode an empty cell. A bare newline
-        // would instead be skipped as a blank line by CSV readers.
-        csv = csv.with_null_value("\"\"".into());
-    }
-    csv.finish(frame)
+fn write_batch(
+    writer: impl Write,
+    frame: &mut DataFrame,
+    error_context: &'static str,
+) -> Result<(), AppError> {
+    write_checked_csv(writer, |writer| {
+        let mut csv = CsvWriter::new(writer).include_header(false);
+        if frame.width() == 1 {
+            // A missing single field must encode an empty cell. A bare newline
+            // would instead be skipped as a blank line by CSV readers.
+            csv = csv.with_null_value("\"\"".into());
+        }
+        csv.finish(frame).context(error_context)?;
+        Ok(())
+    })
 }

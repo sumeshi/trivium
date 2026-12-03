@@ -373,6 +373,15 @@ impl PreparedCondition {
             Value::String(value) => Some(Cow::Borrowed(value.as_str())),
             other => Some(Cow::Owned(other.to_string())),
         });
+        if self.column.is_empty()
+            && self.op == Op::Regex
+            && cell.as_deref() == Some("")
+            && !row
+                .iter()
+                .any(|(column, value)| !column.is_empty() && !value.is_null())
+        {
+            return self.eval_text(None);
+        }
         self.eval_text(cell.as_deref())
     }
 

@@ -4,7 +4,7 @@
 //! operation with a project id and original row id to obtain untruncated
 //! values without reading the whole frame.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use polars::prelude::{AnyValue, DataFrame};
 use serde::Deserialize;
@@ -35,6 +35,8 @@ pub struct GetRowCellsPayload {
     pub project_id: Uuid,
     /// Original row id, not a position in the current query result.
     pub row_index: usize,
+    /// Omit for the full row. Explicit requests may include hidden data columns.
+    pub column_ids: Option<Vec<String>>,
 }
 
 /// Full cell value. The shape matches the list `Cell` DTO so the frontend can
@@ -88,7 +90,7 @@ pub fn get_row_cells(
     get_row_cells_with_job(store, payload, &JobContext::none())
 }
 
-/// Reads all data cells in one projection and interprets the original record once.
+/// Reads the requested data cells in one projection and interprets the original record once.
 pub fn get_row_cells_with_job(
     store: &ProjectsStore,
     payload: GetRowCellsPayload,
@@ -96,11 +98,28 @@ pub fn get_row_cells_with_job(
 ) -> Result<GetRowCellsResponse, AppError> {
     job.check_cancelled()?;
     let meta = project_meta(store, payload.project_id)?;
+    let requested = payload
+        .column_ids
+        .as_ref()
+        .map(|columns| columns.iter().map(String::as_str).collect::<HashSet<_>>());
     let columns: Vec<_> = meta
         .columns
         .iter()
-        .filter(|column| !is_internal_column(&column.id))
+        .filter(|column| {
+            !is_internal_column(&column.id)
+                && requested
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(column.id.as_str()))
+        })
         .collect();
+    if requested
+        .as_ref()
+        .is_some_and(|ids| ids.is_empty() || ids.len() != columns.len())
+    {
+        return Err(AppError::Message(
+            "Choose valid data columns for the row.".into(),
+        ));
+    }
     let projection = columns.iter().map(|column| column.id.clone()).collect();
     let row = read_cell_row(store, &meta, payload.row_index, projection, job)?;
     let original = cell_row_original(&row);

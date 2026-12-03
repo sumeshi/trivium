@@ -253,6 +253,7 @@ fn headerless_first_row_is_data_and_empty_cells_remain_distinct_from_missing() {
         "00123,\n00456\n",
         ImportOptions {
             has_headers: false,
+            recover: true,
             ..Default::default()
         },
     );
@@ -271,16 +272,103 @@ fn headerless_first_row_is_data_and_empty_cells_remain_distinct_from_missing() {
             .any(|warning| warning.contains("field counts")),
         "headerless unequal records must also warn that strict import rejects them"
     );
-    let (_root, result) = sample(
-        "ragged.csv",
-        "name,value\nfirst,\nsecond\n",
-        ImportOptions::default(),
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("ragged.csv");
+    fs::write(&path, b"name,value\nfirst,\nsecond\nthird,ok\n").unwrap();
+    for restore_annotations in [None, Some(false), Some(true)] {
+        let result = preview_import(PreviewImportPayload {
+            restore_annotations,
+            ..payload(&path, ImportOptions::default())
+        })
+        .unwrap();
+        assert_eq!(result.rows, [vec![Some("first".into()), Some("".into())]]);
+        assert_eq!(
+            result.warnings,
+            ["CSV record at line 3 has 1 fields; expected 2."]
+        );
+        assert!(result.truncated);
+    }
+}
+
+#[test]
+fn csv_preview_enforces_the_import_width_with_the_same_annotation_allowance() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("wide.csv");
+    let data_headers = (0..4096)
+        .map(|index| format!("field {index}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let annotations = "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked";
+    for prefix in ["", &format!("{annotations},")] {
+        fs::write(&path, format!("{prefix}{data_headers}\n")).unwrap();
+        let preview = preview_import(payload(&path, ImportOptions::default())).unwrap();
+        assert_eq!(preview.columns.len(), 20);
+        assert!(preview.truncated);
+        fs::write(&path, format!("{prefix}{data_headers},extra\n")).unwrap();
+        let error = preview_import(payload(&path, ImportOptions::default())).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("CSV header at line 1 has 4097 data columns"),
+            "{error}"
+        );
+    }
+    let wide_row = "x,".repeat(4096);
+    fs::write(&path, format!("id\nvalid\n{wide_row}x\n")).unwrap();
+    let error = preview_import(payload(
+        &path,
+        ImportOptions {
+            recover: true,
+            ..Default::default()
+        },
+    ))
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("CSV record at line 3 has 4097 data columns"),
+        "{error}"
     );
-    assert!(result
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("field counts")));
-    assert_eq!(result.rows[1][1], None);
+}
+
+#[test]
+fn explicit_utf16le_keeps_a_nul_delimiter_after_the_overlapping_bom() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("nul-delimited.csv");
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend("\0id\nx\0y\n".encode_utf16().flat_map(u16::to_le_bytes));
+    fs::write(&path, &bytes).unwrap();
+    let options = ImportOptions {
+        encoding: TextEncoding::Utf16Le,
+        ..Default::default()
+    };
+    let preview = preview_import(PreviewImportPayload {
+        delimiter: Some("\0".into()),
+        ..payload(&path, options.clone())
+    })
+    .unwrap();
+    assert_eq!(preview.encoding, "utf-16le");
+    assert!(preview.bom);
+    assert_eq!(preview.columns, ["column 1", "id"]);
+    assert_eq!(preview.rows, [vec![Some("x".into()), Some("y".into())]]);
+
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let imported = create_project(
+        &store,
+        CreateProjectPayload {
+            path: path.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: Some("\0".into()),
+            import_options: Some(options),
+            restore_annotations: None,
+        },
+    )
+    .unwrap()
+    .meta;
+    assert_eq!(imported.total_records, 1);
+    assert_eq!(imported.columns[0].source, "");
+    assert_eq!(imported.columns[1].source, "id");
+    assert_eq!(fs::read(&path).unwrap(), bytes);
 }
 
 #[test]

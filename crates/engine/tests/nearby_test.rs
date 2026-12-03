@@ -1,4 +1,4 @@
-//! Nearby windows produce ordinary independent CSV cases from all source rows.
+//! Nearby windows produce independently annotated cases from all source rows.
 use std::{collections::HashMap, fs, sync::Arc};
 
 use tempfile::TempDir;
@@ -228,6 +228,108 @@ fn nearby_csv_keeps_exact_time_order_source_values_annotations_and_normal_export
         load_flags(&case.store.database_path(&case.id)).unwrap(),
         flags
     );
+}
+
+#[test]
+fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenance() {
+    let records = [
+        r#"{"time":"2026-01-01T00:00:01Z","evidence":null,"Source row":{"key":"original"},"precise":9223372036854775808.00000000000001}"#,
+        r#"{"time":"2026-01-01T00:00:00Z"}"#,
+        r#"{"time":"2026-01-01T00:00:02Z","evidence":""}"#,
+        r#"{"time":"2026-01-01T00:10:00Z","onlyOutside":"untouched"}"#,
+    ];
+    for extension in ["json", "jsonl"] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(format!("source.{extension}"));
+        let original = if extension == "json" {
+            format!("[{}]", records.join(",\n"))
+        } else {
+            records.join("\n")
+        };
+        fs::write(&path, &original).unwrap();
+        let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+        let source = create_project(
+            &store,
+            CreateProjectPayload {
+                path: path.to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                restore_annotations: None,
+                import_options: None,
+            },
+        )
+        .unwrap();
+        let ids = common::column_ids(&store, source.meta.id);
+        let result = open_nearby_csv(
+            &store,
+            OpenNearbyCsvPayload {
+                project_id: source.meta.id,
+                row_index: 0,
+                column_id: ids["/time"].clone(),
+                minutes: 5,
+            },
+            &JobContext::none(),
+        )
+        .unwrap();
+        assert_eq!(result.meta.source_format.as_deref(), Some("jsonl"));
+        assert!(result
+            .meta
+            .source_file_name
+            .as_deref()
+            .unwrap()
+            .ends_with(".jsonl"));
+        assert!(is_temporary_project(&store, &result.meta.id));
+        assert_eq!(list_projects(&store).unwrap().len(), 1);
+        assert_eq!(result.meta.columns[0].source, "/Source row (2)");
+        let ids = common::column_ids(&store, result.meta.id);
+        let output = common::rows(&store, result.meta.id);
+        assert_eq!(
+            output
+                .iter()
+                .map(|row| common::cell_text(row, &ids["/Source row (2)"]))
+                .collect::<Vec<_>>(),
+            [Some("2"), Some("1"), Some("3")]
+        );
+        assert_eq!(
+            output
+                .iter()
+                .map(|row| row.cells[&ids["/evidence"]].kind.as_str())
+                .collect::<Vec<_>>(),
+            ["missing", "null", "string"]
+        );
+        assert_eq!(common::cell_text(&output[2], &ids["/evidence"]), Some(""));
+        assert!(output
+            .iter()
+            .all(|row| row.cells[&ids["/onlyOutside"]].kind == "missing"));
+        assert_eq!(
+            common::cell_text(&output[1], &ids["/Source row/key"]),
+            Some("original")
+        );
+        assert_eq!(
+            common::cell_text(&output[1], &ids["/precise"]),
+            Some("9223372036854775808.00000000000001")
+        );
+        let retained = fs::read_to_string(result.meta.source_path.as_ref().unwrap()).unwrap();
+        assert!(retained.contains(r#""Source row (2)":1"#));
+        assert!(retained.contains(r#""evidence":null"#));
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        let destination = root.path().join("nearby-export.csv");
+        let exported = export_project(
+            &store,
+            ExportProjectPayload {
+                project_id: result.meta.id,
+                destination: destination.to_string_lossy().into_owned(),
+                allow_overwrite: false,
+                scope: Some("all".into()),
+                spec: QuerySpec::default(),
+                columns: None,
+                row_indices: None,
+                include_annotations: Some(false),
+            },
+        )
+        .unwrap();
+        assert_eq!(exported.rows, 3);
+    }
 }
 
 #[test]

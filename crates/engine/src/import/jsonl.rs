@@ -154,11 +154,29 @@ impl JsonImporter {
         job: &JobContext,
         diagnostics: Option<IssueSink>,
     ) -> Result<Self, AppError> {
+        Self::open_with_columns(path, format, limits, options, job, diagnostics, None)
+    }
+
+    /// Internally generated subsets can retain source columns absent from all
+    /// selected records. The ordinary import still discovers and limits its schema.
+    pub(crate) fn open_with_columns(
+        path: &Path,
+        format: RecordFormat,
+        limits: BatchLimits,
+        options: &ImportOptions,
+        job: &JobContext,
+        diagnostics: Option<IssueSink>,
+        source_columns: Option<&[ColumnMeta]>,
+    ) -> Result<Self, AppError> {
         job.check_cancelled()?;
         let metadata = fs::metadata(path)
             .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-        let mut columns = Vec::new();
-        let mut column_index = HashMap::new();
+        let mut columns = source_columns.unwrap_or_default().to_vec();
+        let mut column_index = columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| (column.source.clone(), index))
+            .collect();
         let mut remaining_path_bytes = MAX_JSON_PATH_BYTES;
         let mut rows = 0usize;
 
@@ -171,13 +189,15 @@ impl JsonImporter {
             diagnostics.as_ref(),
             |record_no, value| {
                 rows += 1;
-                collect_columns(
-                    &value,
-                    record_no,
-                    &mut columns,
-                    &mut column_index,
-                    &mut remaining_path_bytes,
-                )?;
+                if source_columns.is_none() {
+                    collect_columns(
+                        &value,
+                        record_no,
+                        &mut columns,
+                        &mut column_index,
+                        &mut remaining_path_bytes,
+                    )?;
+                }
                 if rows.is_multiple_of(PROGRESS_RECORD_INTERVAL) {
                     job.report_progress(rows as u64, None, Some("Scanning JSON".into()));
                 }

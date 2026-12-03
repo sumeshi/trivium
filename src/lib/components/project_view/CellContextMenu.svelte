@@ -119,7 +119,6 @@
     const api = $backend;
     if (!api) {
       dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
-      close();
       return null;
     }
     try {
@@ -131,7 +130,6 @@
       console.error(error);
       if (!alive) return null;
       dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
-      close();
       return null;
     }
   };
@@ -140,10 +138,11 @@
     if (busy) return;
     busy = true;
     const value = await resolveValue();
-    if (value === null) return;
+    if (!alive || closed) return;
+    if (value === null) { close(); return; }
     // The menu belongs to the project and row it was opened for. A project
     // switch must not add a condition built from another project's cell.
-    if (!alive || $projectDetail?.project.meta.id !== projectId) {
+    if ($projectDetail?.project.meta.id !== projectId) {
       close();
       return;
     }
@@ -151,21 +150,25 @@
     close();
   };
 
-  const copyValue = async () => {
+  const copyValue = async (event: MouseEvent) => {
     if (busy || kind === 'missing') return;
+    const keyboard = event.detail === 0;
     busy = true;
     const value = await resolveValue();
-    if (value === null) return;
-    try {
-      await writeClipboard(value);
-      if (!alive) return;
-      dispatch('notify', { message: 'Copied cell value.', tone: 'success' });
-    } catch (error) {
-      console.error(error);
-      if (!alive) return;
-      dispatch('notify', { message: 'Failed to copy cell value.', tone: 'error' });
+    if (!alive || closed) return;
+    if (value !== null) {
+      try {
+        await writeClipboard(value);
+        if (!alive || closed) return;
+        dispatch('notify', { message: 'Copied cell value.', tone: 'success' });
+      } catch (error) {
+        console.error(error);
+        if (!alive || closed) return;
+        dispatch('notify', { message: 'Failed to copy cell value.', tone: 'error' });
+      }
     }
-    close();
+    const focused = document.activeElement;
+    close(keyboard && (focused === document.body || Boolean(menuEl?.contains(focused))));
   };
 
   const withFullValue = async (use: (value: string, owner: { projectId: string; columnId: string }) => void) => {

@@ -275,6 +275,33 @@ assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
 dialog.$destroy();clearMocks();
 `));
 
+test("a changed color editor draft needs saving or cancelling, and failed saves keep it protected", () => runSvelteTest(String.raw`
+document.documentElement={style:{removeProperty(){},setProperty(){}},setAttribute(){}};
+const {createThemeDraft}=await import('./src/lib/themeEditor.ts');
+const Appearance=await compileHeadless('../app/AppearanceDialog');
+const dialog=await mountHeadless(Appearance);
+const initial=createThemeDraft('dark','appearance-draft-test');
+let rejectSave,focussed=0;
+const preview={cancel(){},save:()=>new Promise((_resolve,reject)=>{rejectSave=reject;})};
+dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview,
+ dialog:{querySelector:()=>({focus(){focussed++;}})}});
+await tick();
+assert.equal(dialog.hasUnsavedTheme(),false,'an untouched editor can close');
+dialog.$inject_state({draft:{...initial,name:'Unsaved palette'}});await tick();
+assert.equal(dialog.hasUnsavedTheme(),true);
+dialog.focusThemeDraft();
+assert.equal(focussed,1);
+dialog.$capture_state().saveColors();
+assert.equal(dialog.hasUnsavedTheme(),false,'the accepted save can drain during close');
+rejectSave(new Error('Theme storage failed'));
+await new Promise(resolve=>setImmediate(resolve));await tick();
+assert.equal(dialog.hasUnsavedTheme(),true);
+assert.equal(dialog.$capture_state().draft.name,'Unsaved palette');
+dialog.$capture_state().cancelEditing();
+assert.equal(dialog.hasUnsavedTheme(),false);
+dialog.$destroy();
+`));
+
 test("an accepted appearance export writes after its picker resolves and close sees write failures", () => runSvelteTest(String.raw`
 globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');

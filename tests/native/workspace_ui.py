@@ -825,7 +825,7 @@ def timeline_gestures(web: WorkspaceView, data: dict[str, Any], report: dict[str
     wait_for(lambda: web.query().get("condition"), bool, "pointer drag selects a structured time range")
     web.close_drawer()
     web.drawer("Conditions")
-    clauses = web.script("return [...document.querySelectorAll('.condition-row')].map(e=>({op:e.querySelector('select[aria-label=\"Operator\"]').value,value:e.querySelector('input[aria-label=\"Value\"]').value}));")
+    clauses = web.script("return [...document.querySelectorAll('.condition-row')].map(e=>({op:e.querySelector('select[aria-label=\"Operator\"]').value,value:e.querySelector('.condition-value[aria-label=\"Value\"]').value}));")
     assert [clause["op"] for clause in clauses] == ["regex", "ge", "le"], clauses
     assert clauses[0]["value"] == r"\S", clauses
     values = [clause["value"] for clause in clauses[1:]]
@@ -869,16 +869,16 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     web.drawer("Conditions")
     web.named("Add condition", ".condition-editor")
     web.choose('.condition-row select[aria-label="Column"]', data["columns"]["score"])
-    web.write('.condition-row input[aria-label="Value"]', "100")
+    web.write('.condition-row .condition-value[aria-label="Value"]', "100")
     web.choose('.condition-row select[aria-label="Operator"]', "ge")
     web.named("Add group", ".condition-editor")
     web.choose('select[aria-label="Combine conditions"]', "or", 1)
     for index, value in enumerate(["keep", "drop"], 1):
         web.named("Add condition", ".condition-group .condition-group")
         web.choose('.condition-row select[aria-label="Column"]', data["columns"]["cohort"], index)
-        web.write('.condition-row input[aria-label="Value"]', value, index)
+        web.write('.condition-row .condition-value[aria-label="Value"]', value, index)
         web.choose('.condition-row select[aria-label="Operator"]', "eq", index)
-    conditions = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('input[aria-label=\"Value\"]')].map(e=>e.value)};")
+    conditions = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('.condition-value[aria-label=\"Value\"]')].map(e=>e.value)};")
     assert conditions == {"kinds": ["and", "or"], "values": ["100", "keep", "drop"]}, conditions
     web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
     boolean_layout = web.script("""
@@ -959,7 +959,7 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     assert configured_after == configured_before, (configured_before, configured_after)
     web.named("Done", "#visible-column-menu")
     web.drawer("Conditions")
-    restored = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('input[aria-label=\"Value\"]')].map(e=>e.value)};")
+    restored = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('.condition-value[aria-label=\"Value\"]')].map(e=>e.value)};")
     assert restored == conditions, restored
     web.screenshot(evidence / "tabs-restored-conditions.png")
     web.close_drawer()

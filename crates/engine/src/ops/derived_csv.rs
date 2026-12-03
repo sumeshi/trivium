@@ -7,16 +7,19 @@ use std::{
 use anyhow::Context;
 
 use crate::{
-    error::AppError, import::csv::MAX_CSV_COLUMNS, jobs::JobContext, models::ProjectSummary,
+    error::AppError,
+    import::csv::MAX_CSV_COLUMNS,
+    jobs::JobContext,
+    models::{ColumnMeta, ProjectSummary},
     store::ProjectsStore,
 };
 
-use super::projects::{create_temporary_project_with_job, CreateProjectPayload};
+use super::projects::{create_temporary_project_with_job, CreateProjectPayload, ImportColumns};
 
 /// The importer retains its own copy of the generated input inside the case.
-struct CsvWorkspace(PathBuf);
+struct GeneratedWorkspace(PathBuf);
 
-impl Drop for CsvWorkspace {
+impl Drop for GeneratedWorkspace {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -44,20 +47,20 @@ impl Default for CsvOptions {
     }
 }
 
-pub(super) struct CsvOutput {
+pub(super) struct GeneratedOutput {
     file: File,
     remaining: Option<usize>,
     limit_exceeded: bool,
 }
 
-impl Write for CsvOutput {
+impl Write for GeneratedOutput {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self
             .remaining
             .is_some_and(|remaining| bytes.len() > remaining)
         {
             self.limit_exceeded = true;
-            return Err(io::Error::other("result CSV byte limit exceeded"));
+            return Err(io::Error::other("result byte limit exceeded"));
         }
         let written = self.file.write(bytes)?;
         if let Some(remaining) = &mut self.remaining {
@@ -77,33 +80,82 @@ pub(super) fn open_csv(
     description: String,
     job: &JobContext,
     options: CsvOptions,
-    write: impl FnOnce(&mut csv::Writer<CsvOutput>) -> Result<(), AppError>,
+    write: impl FnOnce(&mut csv::Writer<&mut GeneratedOutput>) -> Result<(), AppError>,
+) -> Result<ProjectSummary, AppError> {
+    open_generated(
+        store,
+        filename,
+        description,
+        job,
+        options.byte_limit,
+        ImportColumns::Discover(options.max_columns),
+        Some(","),
+        |output| {
+            let mut csv = csv::WriterBuilder::new()
+                .quote_style(options.quote_style)
+                .from_writer(output);
+            write(&mut csv)?;
+            csv.flush().context("failed to flush result CSV")?;
+            Ok(())
+        },
+    )
+}
+
+pub(super) fn open_jsonl(
+    store: &ProjectsStore,
+    filename: &str,
+    description: String,
+    job: &JobContext,
+    limit: CsvLimit,
+    columns: &[ColumnMeta],
+    write: impl FnOnce(&mut GeneratedOutput) -> Result<(), AppError>,
+) -> Result<ProjectSummary, AppError> {
+    open_generated(
+        store,
+        filename,
+        description,
+        job,
+        Some(limit),
+        ImportColumns::Json(columns),
+        None,
+        write,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_generated(
+    store: &ProjectsStore,
+    filename: &str,
+    description: String,
+    job: &JobContext,
+    limit: Option<CsvLimit>,
+    columns: ImportColumns<'_>,
+    delimiter: Option<&str>,
+    write: impl FnOnce(&mut GeneratedOutput) -> Result<(), AppError>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
     fs::create_dir_all(store.staging_root()).context("failed to create result workspace")?;
     let directory = store
         .staging_root()
-        .join(format!("derived-csv-{}", uuid::Uuid::new_v4()));
+        .join(format!("derived-result-{}", uuid::Uuid::new_v4()));
     crate::storage::create_private_dir(&directory).context("failed to create result workspace")?;
-    let workspace = CsvWorkspace(directory);
+    let workspace = GeneratedWorkspace(directory);
     let path = workspace.0.join(filename);
-    let file = File::create(&path).context("failed to create result CSV")?;
-    let mut csv = csv::WriterBuilder::new()
-        .quote_style(options.quote_style)
-        .from_writer(CsvOutput {
-            file,
-            remaining: options.byte_limit.map(|limit| limit.bytes),
-            limit_exceeded: false,
-        });
-    let written = write(&mut csv).and_then(|()| {
-        csv.flush().context("failed to flush result CSV")?;
+    let file = File::create(&path).context("failed to create result source")?;
+    let mut output = GeneratedOutput {
+        file,
+        remaining: limit.map(|limit| limit.bytes),
+        limit_exceeded: false,
+    };
+    let written = write(&mut output).and_then(|()| {
+        output.flush().context("failed to flush result source")?;
         Ok(())
     });
-    if let Some(limit) = options.byte_limit.filter(|_| csv.get_ref().limit_exceeded) {
+    if let Some(limit) = limit.filter(|_| output.limit_exceeded) {
         return Err(AppError::Message(limit.message.into()));
     }
     written?;
-    drop(csv);
+    drop(output);
     job.check_cancelled()?;
     create_temporary_project_with_job(
         store,
@@ -111,11 +163,11 @@ pub(super) fn open_csv(
             import_options: None,
             path: path.to_string_lossy().into(),
             description: Some(description),
-            delimiter: Some(",".into()),
+            delimiter: delimiter.map(str::to_owned),
             restore_annotations: Some(false),
         },
         job,
-        options.max_columns,
+        columns,
     )
 }
 

@@ -194,6 +194,16 @@ fn prepare_csv_query(
     let mut query_size = query.len();
     let rewritten = rewrite_search_scopes(query, |scope| {
         if !is_positional_query_scope(scope) {
+            if matches!(direction, CsvColumns::Import) && !scope.is_empty() && !is_tag_scope(scope)
+            {
+                resolve_search_column(scope, columns)
+                    .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?
+                    .ok_or_else(|| {
+                        AppError::Message(format!(
+                            "IOC rule {rule}: unknown query column {scope:?} in this project."
+                        ))
+                    })?;
+            }
             return Ok(None);
         }
         let unshareable = || {

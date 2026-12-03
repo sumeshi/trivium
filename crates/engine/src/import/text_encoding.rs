@@ -101,6 +101,11 @@ pub(crate) fn resolve_encoding(
 ) -> Result<(TextEncoding, u64, bool), AppError> {
     let (marked, skip) =
         detect_bom(input).map_err(|error| failure("read the source encoding", error))?;
+    // FF FE 00 00 is also a UTF-16LE BOM followed by an ordinary NUL
+    // code unit. An explicit UTF-16LE selection preserves that unit.
+    if requested == TextEncoding::Utf16Le && marked == Some(TextEncoding::Utf32Le) {
+        return Ok((TextEncoding::Utf16Le, 2, true));
+    }
     let encoding = match (requested, marked) {
         (TextEncoding::Auto, marked) => marked.unwrap_or(TextEncoding::Utf8),
         (selected, Some(marked)) if selected != marked => {

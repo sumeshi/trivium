@@ -18,7 +18,7 @@ function conditionReadsTags(node: ConditionNode | null): boolean {
 
 export function annotationChangeAffectsResult(filters: AppliedFilters, change?: AnnotationChange): boolean {
   const selected = parseFlagFilter(filters.flag) ?? [];
-  const readsTags = filters.search.toLowerCase().includes("@tag:") || conditionReadsTags(filters.condition);
+  const readsTags = /@tag"?:/i.test(filters.search) || conditionReadsTags(filters.condition);
   if (!change) return filters.bookmarkedOnly || readsTags || (selected.length > 0 && selected.length < 4);
 
   const matches = (flag: string, bookmarked: boolean) =>

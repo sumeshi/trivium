@@ -60,7 +60,8 @@ const row = {row_index: 0, cells: {
 }};
 table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}}, row, 'Created');
 table.$capture_state().openNearbyDialog();
-const {projectId, rowIndex, timeColumns} = table.$capture_state().nearbyDialog;
+const {projectId, rowIndex, timeColumns, unloadedTimeColumns} = table.$capture_state().nearbyDialog;
+assert.deepEqual(unloadedTimeColumns, [], 'the loaded timestamp skips the lookup');
 const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), {projectId, rowIndex, timeColumns});
 dialog.$inject_state({dialog: {open: true, close(){this.open = false;}}});
 const requests = [];
@@ -68,6 +69,62 @@ dialog.$on('submit', event => requests.push(event.detail));
 dialog.$capture_state().submit();
 assert.deepEqual(requests, [{projectId: 'case', rowIndex: 0, columnId: 'Received', minutes: 5}]);
 dialog.$destroy();
+table.$destroy();
+workspace.dispose();
+`));
+
+test("Nearby resolves only unloaded timestamp columns and retires the read on cancel", () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.document.documentElement = {style: {setProperty(){}}};
+globalThis.MouseEvent = class {};
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+const calls = [], cancelled = [];
+let resolve;
+workspace.backend.set({
+  getRowCells: args => { calls.push(args); return new Promise(done => { resolve = done; }); },
+  cancelRequest: async owner => { cancelled.push(owner); return 1; },
+});
+workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
+  columns: ['Created', 'Sent', 'Received', 'Message'], columns_meta: [],
+  hidden_columns: ['Sent', 'Received'], column_max_chars: {}, iocs: [],
+  column_kinds: {Created: 'datetime', Sent: 'datetime', Received: 'datetime', Message: 'string'}});
+workspace.currentProjectId.set('case');
+const table = await mountHeadless(await compileHeadless('DataTable'));
+const Dialog = await compileHeadless('NearbyEventsDialog');
+const trigger = {getBoundingClientRect: () => ({left: 0, bottom: 0})};
+const blank = {kind: 'string', text: '', length: 0, truncated: false};
+const valid = {kind: 'string', text: '2026-01-01T00:00:01Z', datetime_nanos: '1767225601000000000', length: 20, truncated: false};
+const row = {row_index: 1, cells: {Created: blank}};
+for (const cancel of [false, true]) {
+  table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}}, row, 'Created');
+  table.$capture_state().openNearbyDialog();
+  const {projectId, rowIndex, timeColumns, unloadedTimeColumns} = table.$capture_state().nearbyDialog;
+  assert.deepEqual(timeColumns, ['Created', 'Sent', 'Received']);
+  assert.deepEqual(unloadedTimeColumns, ['Sent', 'Received']);
+  const dialog = await mountHeadless(Dialog, {projectId, rowIndex, timeColumns, unloadedTimeColumns});
+  dialog.$inject_state({dialog: {open: true, close(){this.open = false;}}});
+  const intents = [];
+  dialog.$on('submit', event => intents.push(event.detail));
+  const pending = dialog.$capture_state().resolveTimeColumn();
+  const {requestId, ...request} = calls.at(-1);
+  assert.ok(requestId);
+  assert.deepEqual(request, {projectId: 'case', rowIndex: 1, columnIds: ['Sent', 'Received']});
+  dialog.$capture_state().submit();
+  assert.deepEqual(intents, [], 'the invalid fallback cannot submit while loading');
+  if (cancel) dialog.$capture_state().cancel();
+  resolve({Sent: blank, Received: valid});
+  await pending;
+  if (cancel) {
+    assert.equal(dialog.$capture_state().columnId, 'Created');
+    assert.deepEqual(cancelled, [requestId]);
+  } else {
+    dialog.$capture_state().submit();
+    assert.deepEqual(intents, [{projectId: 'case', rowIndex: 1, columnId: 'Received', minutes: 5}]);
+  }
+  dialog.$destroy();
+  table.$capture_state().closeNearbyDialog();
+}
 table.$destroy();
 workspace.dispose();
 `));

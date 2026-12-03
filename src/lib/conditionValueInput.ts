@@ -12,6 +12,39 @@ export function isOrderedCondition(op: CompareOp): boolean {
   return op === "gt" || op === "ge" || op === "lt" || op === "le";
 }
 
+function conditionValueRawOffset(value: string, offset: number): number {
+  let raw = 0;
+  for (let index = 0; index < offset; index++) {
+    raw += value[raw] === "\r" && value[raw + 1] === "\n" ? 2 : 1;
+  }
+  return raw;
+}
+
+export function conditionValueForEditor(value: string): string {
+  return value.replace(/\r\n?/g, "\n");
+}
+
+/** Apply a textarea range to evidence text without changing its other line endings. */
+export function replaceConditionValueRange(value: string, start: number, end: number, inserted: string): string {
+  return value.slice(0, conditionValueRawOffset(value, start)) + inserted
+    + value.slice(conditionValueRawOffset(value, end));
+}
+
+/** Textarea offsets count CR and CRLF as LF. Keep raw line endings outside the edit. */
+export function editedConditionValue(value: string, edited: string, caret = edited.length): string {
+  if (!value.includes("\r")) return edited;
+  const displayed = conditionValueForEditor(value);
+  let start = 0;
+  const common = Math.min(caret, displayed.length, edited.length);
+  while (start < common && displayed[start] === edited[start]) start++;
+  let end = displayed.length, after = edited.length;
+  while (end > start && after > start && displayed[end - 1] === edited[after - 1]) {
+    end--;
+    after--;
+  }
+  return replaceConditionValueRange(value, start, end, edited.slice(start, after));
+}
+
 /** Formatting help follows the evaluator: equality/membership remain text. */
 export function conditionValueHelp(kind: ColumnKind, op: CompareOp, exact = false) {
   if (op === "regex") return {

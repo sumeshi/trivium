@@ -172,7 +172,7 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         web.applied(condition=changed)
         web.results(2)
         changed["children"][0]["values"] = ["alpha"]
-        web.write('input[aria-label="Value"]', "alpha")
+        web.write('.condition-value[aria-label="Value"]', "alpha")
         web.applied(condition=changed)
         web.results(1)
 

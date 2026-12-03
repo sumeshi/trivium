@@ -65,6 +65,7 @@ Use the search box to narrow down results with case-insensitive text matching. I
 | `error\|warn` | Find rows containing either term (OR) |
 | `-test` | Exclude rows containing `test` (NOT) |
 | `EventID:4624` | Find rows containing `4624` in the `EventID` column |
+| `"Event ID":4624` | Find rows containing `4624` in a column named `Event ID` |
 | `"powershell -enc"` | Find the quoted phrase within a single cell |
 | `-"powershell -enc"` | Exclude rows with the quoted phrase within a single cell |
 | `@tag:review` | Find rows tagged with `review` |
@@ -86,7 +87,7 @@ Built-in pattern definitions live in `definitions/formats/`. Adding a valid JSON
 
 Open **Filter → Extract**, choose whether to scan all rows or the current results, select the source columns, and then pick a pattern. Trivium opens the extracted values in a temporary CSV tab with **Value**, **Count** (occurrences), and **Rows** (source rows containing the value). Three occurrences in a single row count as **Count: 3 / Rows: 1**. Hidden source columns can also be included.
 
-JSON extraction counts primitive source values once across overlapping parent/child selections. Object keys are excluded.
+Pattern filters and extraction read decoded JSON primitive values and exclude object keys. Extraction counts each primitive once across overlapping parent and child selections.
 
 <img src="assets/screenshots/filter-extract.png" alt="Extract panel with source rows, columns, and patterns" width="720">
 
@@ -124,7 +125,7 @@ Zoom in on periods of high activity, or select a time range to narrow down the t
 
 In **Analyze → Groups**, add grouping columns and choose a time column to see the first and last events in the current filtered results. Click either time to jump to its source row. Open the grouping in a temporary CSV tab to see each combination of keys, its count, and its first and last timestamps together. Export the tab to keep the results.
 
-Right-click a row to open **Nearby events**. Choose the timestamp column and a window of 5 minutes, 30 minutes, or 1 hour on either side of the selected event. Trivium searches the whole file and opens the results in a temporary tab with their source row numbers. Export the tab to keep the results.
+Right-click a row to open **Nearby events**. Choose the timestamp column and a window of 5 minutes, 30 minutes, or 1 hour on either side of the selected event. Trivium searches the whole file and opens the results in a temporary tab with their source row numbers. Nearby results from JSON sources preserve null, missing, and empty values. Export the tab to keep the results.
 
 Right-click a datetime column header to set a UTC offset for that column. The header shows the selected offset. The setting is saved with the project and affects timestamp display. Filters, sorting, and exports still use the source values or their normalized instants.
 

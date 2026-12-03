@@ -36,7 +36,7 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         web.choose('select[aria-label="Column"]', cohort)
         # One input event represents pasting a complete rule value. The Back
         # assertion should cover query changes, rather than each typed letter.
-        web.script("const e=document.querySelector('input[aria-label=\"Value\"]');e.value='keep';e.dispatchEvent(new Event('input',{bubbles:true}));")
+        web.script("const e=document.querySelector('.condition-value[aria-label=\"Value\"]');e.value='keep';e.dispatchEvent(new Event('input',{bubbles:true}));")
         rule = {"column": cohort, "op": "contains", "values": ["keep"], "negated": False}
         web.applied(projectId=owner, condition=rule)
         web.results(100)

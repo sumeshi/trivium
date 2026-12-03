@@ -195,7 +195,7 @@
     drawerTrigger = document.getElementById('tool-group-filters') as HTMLButtonElement | null;
     await selectTool('conditions');
     await tick();
-    drawerEl?.querySelector<HTMLInputElement>(`[data-condition-id="${ruleId}"]`)?.focus();
+    drawerEl?.querySelector<HTMLTextAreaElement>(`[data-condition-id="${ruleId}"]`)?.focus();
   }
   export async function openGroupingForColumn(columnId: string): Promise<void> {
     if (!$projectDetail?.columns.includes(columnId)) return;

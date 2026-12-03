@@ -18,7 +18,7 @@ mod open;
 mod reader;
 pub(crate) use annotations::{flag_entry, FlagColumns};
 pub(crate) use open::ColumnOptions;
-pub(crate) use reader::{complete_prefix, PhysicalPositions, QuoteCheckedReader};
+pub(crate) use reader::{complete_prefix, validate_width, PhysicalPositions, QuoteCheckedReader};
 
 /// Maximum number of records in one import batch. The byte limit can stop a
 /// batch earlier; the row limit keeps narrow tables from growing the batch

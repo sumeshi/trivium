@@ -74,13 +74,14 @@
     truncated: boolean;
     kind: CellKind;
     timeColumns: string[];
+    unloadedTimeColumns: string[];
     trigger: HTMLElement;
     x: number;
     y: number;
   };
 
   let cellMenu: CellMenuState | null = null;
-  let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'trigger'> | null = null;
+  let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'unloadedTimeColumns' | 'trigger'> | null = null;
   let restoringTableFocus = false;
   let columnMenu: { columnId: string; x: number; y: number; trigger: HTMLElement } | null = null;
   let virtualRows: VirtualRow[] = [];
@@ -285,6 +286,9 @@
     if (!projectId) return;
     const cell = row.cells[column];
     const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], columnKinds, column, row.cells);
+    // A loaded, usable timestamp already determines the dialog's default.
+    const unloadedTimeColumns = row.cells[timeColumns[0]]?.datetime_nanos != null ? []
+      : timeColumns.filter(candidate => !Object.hasOwn(row.cells, candidate));
     focusedColumnId = column || null;
     columnMenu = null;
     if ((!cell || cell.kind === 'missing') && !timeColumns.length) {
@@ -301,6 +305,7 @@
       truncated: cell?.truncated ?? false,
       kind: cell?.kind ?? 'missing',
       timeColumns,
+      unloadedTimeColumns,
       trigger,
       x: event instanceof MouseEvent && event.clientX ? event.clientX : rect.left,
       y: event instanceof MouseEvent && event.clientY ? event.clientY : rect.bottom,
@@ -1047,7 +1052,7 @@
 
 {#if nearbyDialog}
   <NearbyEventsDialog projectId={nearbyDialog.projectId} rowIndex={nearbyDialog.rowIndex}
-    timeColumns={nearbyDialog.timeColumns} on:cancel={closeNearbyDialog}
+    timeColumns={nearbyDialog.timeColumns} unloadedTimeColumns={nearbyDialog.unloadedTimeColumns} on:cancel={closeNearbyDialog}
     on:submit={(event) => submitNearbyDialog(event.detail)} />
 {/if}
 

@@ -62,7 +62,7 @@ In the method table, **Filters** means the first five fields; **Query** means al
 
 For `flagFilter`, join a nonempty subset of `safe`, `suspicious`, `critical`, `none` with the literal `|`, in **that order**, without repeats. Example: `"suspicious|critical"`. `none` means unflagged; an empty string is not a valid filter.
 
-Text search ignores case: `error timeout` is AND; `error|warn` is OR; `-test` excludes a term; `"failed login"` is a phrase within one cell; `-"failed login"` excludes that phrase. `c000001:4624` restricts a term to a column. Unique display/source names also work in the text query's column prefix. `@tag:review` matches an annotation tag, `@tag:*` any tag. Parentheses and raw regular expressions are not interpreted by text search; use `condition`.
+Text search ignores case: `error timeout` is AND; `error|warn` is OR; `-test` excludes a term; `"failed login"` is a phrase within one cell; `-"failed login"` excludes that phrase. `c000001:4624` restricts a term to a column. Unique display/source names also work in the text query's column prefix. Quote names containing spaces or colons as in `"Event ID":4624`. `@tag:review` matches an annotation tag, `@tag:*` any tag. Parentheses and raw regular expressions are not interpreted by text search; use `condition`.
 
 ### Conditions
 
@@ -92,7 +92,7 @@ An inline format node can reuse a portable pattern definition without an Extract
 {"columns":["c000002"],"format":{"schemaVersion":1,"id":"custom","name":"Custom","pattern":"(?P<value>error-[0-9]+)","valueGroup":"value"},"negated":false}
 ```
 
-It matches accepted pattern occurrences in any chosen cell. Omit `valueGroup` to use the whole match; optional `equals` compares the captured text exactly. Do not invent validation names; plain regex conditions need no format definition.
+It matches accepted pattern occurrences in any chosen cell. For JSON arrays and objects, format matching reads decoded primitive values and excludes object keys. Omit `valueGroup` to use the whole match; optional `equals` compares the captured text exactly. Do not invent validation names; plain regex conditions need no format definition.
 
 ## Methods
 

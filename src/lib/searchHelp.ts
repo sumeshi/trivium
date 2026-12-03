@@ -5,6 +5,7 @@ export const SEARCH_EXAMPLES = [
   ['"failed login"', 'Keep the phrase together'],
   ['-"failed login"', 'Exclude the phrase'],
   ['column:value', 'Search one named column'],
+  ['"Event ID":4624', 'Quote a column name containing spaces'],
   ['column:"failed login"', 'A phrase in one column'],
   ['@tag:review', 'Rows with the tag review'],
   ['@tag:*', 'Rows with any tag'],

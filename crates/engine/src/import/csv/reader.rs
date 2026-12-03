@@ -36,7 +36,7 @@ pub(super) struct Prepared {
     pub header_line: Option<usize>,
 }
 
-fn validate_width(
+pub(crate) fn validate_width(
     width: usize,
     annotations: usize,
     max_columns: usize,

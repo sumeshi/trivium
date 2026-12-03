@@ -49,7 +49,7 @@ async function open(rowIndex=91){
 test('focused row details consume history shortcuts and keep ordinary keys local', () => runSvelteTest(fixture + String.raw`
 const dialog=await open();
 try {
- const keyboard=dialog.$capture_state().handleDialogKey;
+ const {handleDialogKey:keyboard,blockHistoryShortcut}=dialog.$capture_state();
  const key=(key,altKey=false)=>({key,altKey,stopped:false,prevented:false,
   stopPropagation(){this.stopped=true;},preventDefault(){this.prevented=true;}});
  for(const action of ['ArrowLeft','ArrowRight']){
@@ -59,6 +59,9 @@ try {
   assert.equal(event.prevented,true);
   assert.ok(dialog.$capture_state().$expandedCell,'a history shortcut also keeps row details open');
  }
+ const outside=key('ArrowLeft',true);
+ assert.equal(blockHistoryShortcut(outside),true);
+ assert.ok(outside.stopped&&outside.prevented,'the modal also captures history keys sent outside the dialog');
  const enter=key('Enter');
  keyboard(enter);
  assert.equal(enter.stopped,true);
@@ -67,7 +70,31 @@ try {
  keyboard(escape);await tick();
  assert.equal(escape.stopped,true);assert.equal(escape.prevented,true);
  assert.equal(dialog.$capture_state().$expandedCell,null);
+ assert.equal(blockHistoryShortcut(key('ArrowLeft',true)),false);
 } finally {dialog.$destroy();}
+`));
+
+test('row navigation keeps focus in the dialog until its buttons are available', () => runSvelteTest(fixture + String.raw`
+let release;
+globalThis.__workspace.backend.update(api=>({...api,queryProjectRows:()=>new Promise(resolve=>{release=resolve;})}));
+const makeButton=()=>({isConnected:true,disabled:false,focus(){document.activeElement=this;}});
+for(const outcome of ['enabled','boundary','tabbed']){
+ const dialog=await open();
+ const next=makeButton(),other=makeButton();
+ const fields={...makeButton(),querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0,bottom:100})};
+ dialog.$inject_state({scrollEl:fields});
+ next.focus();
+ try {
+  const moving=dialog.$capture_state().moveRow(1,{currentTarget:next});
+  assert.equal(document.activeElement,fields,'busy navigation retains modal focus');
+  if(outcome==='boundary')next.disabled=true;
+  if(outcome==='tabbed')other.focus();
+  release({offset:1,total_filtered_rows:2,rows:[makeTarget(92).row]});
+  await moving;
+  assert.equal(dialog.$capture_state().$expandedCell.rowIndex,92);
+  assert.equal(document.activeElement,outcome==='enabled'?next:outcome==='boundary'?fields:other);
+ } finally {dialog.$destroy();}
+}
 `));
 
 test('Copy all fields uses one owned read and copies full values in field order', () => runSvelteTest(fixture + String.raw`

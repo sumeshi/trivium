@@ -208,9 +208,11 @@ fn resolve_columns(
         .iter()
         .map(|column| &column.source)
         .eq(target.iter().map(|column| &column.source));
-    if !same_sources {
-        retain_implicit_join_order(preset, target);
-    }
+    let joined_scope = if same_sources {
+        None
+    } else {
+        remap_implicit_join_order(preset, target)?
+    };
     if let Some(filters) = &preset.filters {
         let original =
             (!same_sources && !preset.columns.is_empty()).then_some(preset.columns.as_slice());
@@ -297,7 +299,11 @@ fn resolve_columns(
         remap(column);
     }
     if let Some(filters) = &mut preset.filters {
-        filters.search_columns.iter_mut().for_each(&remap);
+        if let Some(columns) = joined_scope {
+            filters.search_columns = columns;
+        } else {
+            filters.search_columns.iter_mut().for_each(&remap);
+        }
     }
     if let Some(column) = &mut preset.sort_key {
         remap(column);
@@ -319,28 +325,53 @@ fn resolve_columns(
     Ok(missing)
 }
 
-fn retain_implicit_join_order(preset: &mut PresetFile, target: &[ColumnMeta]) {
-    let Some(filters) = &mut preset.filters else {
-        return;
-    };
-    if !filters.search_columns.is_empty() || !preset.condition.as_ref().is_some_and(joins_source) {
-        return;
-    }
-    // For a reordered copy of the same schema, the original all-column order
-    // is the only extra information an ordered join needs. Other schemas
-    // retain their ordinary all-column scope and ambiguity behavior.
-    let source_names: HashSet<_> = preset.columns.iter().map(|column| &column.source).collect();
-    let target_names: HashSet<_> = target.iter().map(|column| &column.source).collect();
-    if source_names.len() == preset.columns.len()
-        && target_names.len() == target.len()
-        && source_names == target_names
+fn remap_implicit_join_order(
+    preset: &PresetFile,
+    target: &[ColumnMeta],
+) -> Result<Option<Vec<String>>, AppError> {
+    if !preset
+        .filters
+        .as_ref()
+        .is_some_and(|filters| filters.search_columns.is_empty())
+        || !preset.condition.as_ref().is_some_and(joins_source)
     {
-        filters.search_columns = preset
-            .columns
-            .iter()
-            .map(|column| column.id.clone())
-            .collect();
+        return Ok(None);
     }
+    let mut targets = HashMap::new();
+    for column in target {
+        targets
+            .entry(column.source.as_str())
+            .and_modify(|known| *known = None)
+            .or_insert(Some(column.id.as_str()));
+    }
+
+    // An all-column scope stays all columns. Join shared fields in the saved
+    // order, then any newly introduced fields in destination order.
+    let mut used = HashSet::new();
+    let mut ordered = Vec::with_capacity(target.len());
+    for column in &preset.columns {
+        let Some(id) = targets.get(column.source.as_str()) else {
+            continue;
+        };
+        let Some(id) = id.filter(|id| used.insert(*id)) else {
+            return Err(AppError::Message(format!(
+                "Preset join column is ambiguous: {}",
+                column.source
+            )));
+        };
+        ordered.push(id);
+    }
+    ordered.extend(
+        target
+            .iter()
+            .map(|column| column.id.as_str())
+            .filter(|id| !used.contains(id)),
+    );
+    Ok(ordered
+        .iter()
+        .copied()
+        .ne(target.iter().map(|column| column.id.as_str()))
+        .then(|| ordered.into_iter().map(str::to_owned).collect()))
 }
 
 fn joins_source(node: &Node) -> bool {

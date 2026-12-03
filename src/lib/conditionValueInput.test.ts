@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { conditionValues } from "./stores/condition.ts";
-import { conditionValueHelp, createConditionValueChecker, utcPickerValue } from "./conditionValueInput.ts";
+import { conditionValueForEditor, conditionValueHelp, createConditionValueChecker, editedConditionValue,
+  replaceConditionValueRange, utcPickerValue } from "./conditionValueInput.ts";
 import type { ConditionValueCheckResult, ConditionValueCheckState } from "./conditionValueInput.ts";
 import type { EditorCondition } from "./stores/condition.ts";
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
@@ -17,6 +18,18 @@ const deferred = () => {
   const promise = new Promise<ConditionValueCheckResult>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 };
+
+test("edits and paste retain the original line endings around the changed exact value", () => {
+  const raw = "alpha\r\nbeta\rgamma\n";
+  assert.equal(conditionValueForEditor(raw), "alpha\nbeta\ngamma\n");
+  assert.equal(editedConditionValue(raw, "alpha\nbeta\ngamma\nX"), raw + "X");
+  assert.equal(editedConditionValue(raw, "alpha\nB\ngamma\n", 7), "alpha\r\nB\rgamma\n");
+  assert.equal(editedConditionValue("a\r\n\rb", "a\nb", 1), "a\rb");
+  assert.equal(editedConditionValue("a\r\n\rb", "a\nb", 2), "a\r\nb");
+  assert.equal(editedConditionValue("alpha\nbeta", "alpha\nbetaX"), "alpha\nbetaX");
+  assert.equal(replaceConditionValueRange(raw, 6, 10, "left\r\nright"), "alpha\r\nleft\r\nright\rgamma\n");
+  assert.equal(replaceConditionValueRange("alpha\r\nbeta", 0, 10, "alpha\nbeta"), "alpha\nbeta");
+});
 
 test("validation consumes the exact query values without rounding or splitting exact source cells", () => {
   const source = "2026-11-12T09:30:00.123456789+09:00";
@@ -122,6 +135,27 @@ control.$set({node:node('text','contains','')});await flush();
 assert.equal(control.$capture_state().checkMessage,'');
 assert.match(control.$capture_state().inputHint,/Enter text to apply this rule/);
 control.$destroy();
+`));
+
+test("the rule control applies the pasted line endings through its exact value payload", () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const {createConditionState}=await import('./src/lib/stores/condition.ts');
+const conditions=createConditionState();
+conditions.addFilterCondition('message','eq','alpha\r\nbeta');
+globalThis.__workspace={...conditions,backend:writable(null),projectDetail:writable(null)};
+const Control=await compileHeadless('ConditionValueInput');
+const control=await mountHeadless(Control,{node:get(conditions.conditionTree).children[0]});
+try {
+ let prevented=false;
+ const ranges=[];
+ control.$capture_state().pasteValue({
+  clipboardData:{getData:()=> 'alpha\nbeta'}, preventDefault:()=>{prevented=true;},
+  currentTarget:{selectionStart:0,selectionEnd:10,setRangeText:(...range)=>ranges.push(range)},
+ });
+ assert.equal(prevented,true);
+ assert.deepEqual(ranges,[['alpha\nbeta',0,10,'end']]);
+ assert.deepEqual(get(conditions.conditionPayload),{column:'message',op:'eq',values:['alpha\nbeta'],negated:false});
+} finally { control.$destroy(); }
 `));
 
 test("choosing a pattern beside Value replaces only that rule with its full validated format", () => runSvelteTest(String.raw`

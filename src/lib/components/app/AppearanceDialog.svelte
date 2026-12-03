@@ -16,6 +16,7 @@
   const dispatch = createEventDispatcher<{ close: void }>();
   let dialog: HTMLElement;
   let busy = false;
+  let savingTheme = false;
   let message = '';
   let failed = false;
   let draft: UserTheme | null = null;
@@ -25,6 +26,12 @@
   const composition = createCompositionGuard();
   $: validDraft = draft ? validThemeDraft(draft) : null;
   $: contrastWarning = paintedDraft ? themeContrastWarning(paintedDraft) : '';
+  export function hasUnsavedTheme(): boolean {
+    return !savingTheme && draft !== null && JSON.stringify(draft) !== JSON.stringify(initialDraft);
+  }
+  export function focusThemeDraft(): void {
+    dialog?.querySelector<HTMLInputElement>('[aria-label="Theme name"]')?.focus({ preventScroll: true });
+  }
   const cancelEditing = () => {
     preview?.cancel(); preview = null;
     draft = initialDraft = paintedDraft = null;
@@ -66,9 +73,14 @@
     const definition = validDraft, editor = preview;
     if (!definition || !editor) return;
     void run(async () => {
-      await editor.save(definition);
-      preview = null; draft = initialDraft = paintedDraft = null;
-      message = 'Theme saved.';
+      savingTheme = true;
+      try {
+        await editor.save(definition);
+        preview = null; draft = initialDraft = paintedDraft = null;
+        message = 'Theme saved.';
+      } finally {
+        savingTheme = false;
+      }
     });
   };
   const chooseTheme = (event: Event) => {

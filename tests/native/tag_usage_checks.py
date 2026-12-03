@@ -47,7 +47,7 @@ def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query:
         web.named("Add condition", ".condition-editor")
         web.choose('.condition-row select[aria-label="Column"]', columns["tag"])
         web.choose('.condition-row select[aria-label="Operator"]', "eq")
-        web.write('.condition-row input[aria-label="Value"]', "review")
+        web.write('.condition-row .condition-value[aria-label="Value"]', "review")
         web.results(1)
         assert row_ids() == [2], "Existing text search and source-column Rule intersect at row 3"
 

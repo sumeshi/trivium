@@ -29,7 +29,7 @@ pub(super) struct ParseOptions<'a> {
     pub restore_annotations: bool,
     pub options: &'a ImportOptions,
     pub diagnostics: Option<IssueSink>,
-    pub max_csv_columns: usize,
+    pub columns: super::ImportColumns<'a>,
 }
 
 pub(super) fn import_batches(
@@ -46,13 +46,18 @@ pub(super) fn import_batches(
     } else {
         jsonl::RecordFormat::JsonLines
     };
-    let importer = jsonl::JsonImporter::open_with_diagnostics(
+    let json_columns = match config.columns {
+        super::ImportColumns::Discover(_) => None,
+        super::ImportColumns::Json(columns) => Some(columns),
+    };
+    let importer = jsonl::JsonImporter::open_with_columns(
         source,
         format,
         jsonl::BatchLimits::default(),
         config.options,
         job,
         config.diagnostics,
+        json_columns,
     )?;
     let columns = importer.columns().to_vec();
     let mut writer = BatchDataWriter::create(parquet_path, &columns).map_err(AppError::from)?;
@@ -82,6 +87,11 @@ fn import_csv(
     config: ParseOptions<'_>,
     job: &JobContext,
 ) -> Result<ImportedSource, AppError> {
+    let super::ImportColumns::Discover(max_columns) = config.columns else {
+        return Err(AppError::Message(
+            "An explicit JSON schema requires JSON input.".into(),
+        ));
+    };
     let mut importer = csv::CsvImporter::open_with_column_limit(
         source,
         csv::build_delimiter(config.delimiter)?,
@@ -90,7 +100,7 @@ fn import_csv(
         job,
         config.diagnostics,
         csv::ColumnOptions {
-            max_columns: config.max_csv_columns,
+            max_columns,
             restore_annotations: config.restore_annotations,
         },
     )?;

@@ -164,6 +164,59 @@ for (const committed of [false, true]) {
   });
 }
 
+test("a rejected cancel can be retried on the same import operation", async () => {
+  const held = deferred();
+  const f = fixture(async () => { await held.promise; throw "Cancelled."; });
+  const attempts: string[] = [];
+  f.backend.cancelOperation = async (requestId) => {
+    attempts.push(requestId);
+    if (attempts.length === 1) throw new Error("Transport unavailable");
+    held.resolve();
+    return 1;
+  };
+  f.controller.setPendingFiles(["large.csv", "remaining.csv"]);
+  const importing = f.controller.createProjects();
+  await assert.rejects(f.controller.cancelImport(), /Transport unavailable/);
+  assert.equal(get(f.controller.state).creating, true);
+  assert.equal(get(f.controller.state).cancellingImport, false);
+  await f.controller.cancelImport();
+  assert.deepEqual(attempts, [f.calls[0].requestId, f.calls[0].requestId]);
+  assert.equal((await importing).cancelled, true);
+  assert.deepEqual(get(f.controller.state).pendingFilePaths, ["large.csv", "remaining.csv"]);
+  f.controller.dispose();
+});
+
+test("an old cancel rejection cannot change the cancelling state of a newer import", async () => {
+  const first = deferred(), second = deferred();
+  const f = fixture(async ({ path }) => {
+    if (path === "first.csv") await first.promise;
+    else {
+      await second.promise;
+      throw "Cancelled.";
+    }
+  });
+  let rejectOld!: (failure: unknown) => void;
+  f.backend.cancelOperation = (requestId) => requestId === f.calls[0].requestId
+    ? new Promise((_resolve, reject) => { rejectOld = reject; })
+    : Promise.resolve(1);
+  f.controller.setPendingFiles(["first.csv"]);
+  const firstImport = f.controller.createProjects();
+  const stale = f.controller.cancelImport();
+  first.resolve();
+  await firstImport;
+
+  f.controller.setPendingFiles(["second.csv"]);
+  const secondImport = f.controller.createProjects();
+  await f.controller.cancelImport();
+  assert.equal(get(f.controller.state).cancellingImport, true);
+  rejectOld(new Error("Old cancel reply failed"));
+  await stale;
+  assert.equal(get(f.controller.state).cancellingImport, true);
+  second.resolve();
+  assert.equal((await secondImport).cancelled, true);
+  f.controller.dispose();
+});
+
 test("a user tab selection during a batch wins over every later imported file", async () => {
   const held = deferred();
   const f = fixture(async ({ path }) => { if (path === "a.csv") await held.promise; });

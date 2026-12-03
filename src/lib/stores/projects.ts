@@ -232,11 +232,17 @@ export function createProjectController(backend: Backend) {
     await loadProjects(true);
   }
 
-  function cancelImport() {
+  async function cancelImport() {
     const requestId = importRequestId;
     if (requestId === null || get(state).cancellingImport) return;
     state.update((value) => ({ ...value, cancellingImport: true }));
-    void backend.cancelOperation(requestId).catch(console.error);
+    try {
+      await backend.cancelOperation(requestId);
+    } catch (error) {
+      if (disposed || importRequestId !== requestId) return;
+      state.update((value) => ({ ...value, cancellingImport: false }));
+      throw error;
+    }
   }
 
   async function createProjects(canActivate: () => boolean = () => true): Promise<ProjectImportResult> {

@@ -1,7 +1,7 @@
 //! F27 export options: filtered scope, visible columns, and sort reflection.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io::Write};
 
 use uuid::Uuid;
 
@@ -403,4 +403,78 @@ fn unknown_output_columns_never_silently_drop_requested_data_or_replace_a_destin
     }
     drop(store);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn export_with_annotations_rejects_a_record_too_large_to_reimport() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("large.csv");
+    let mut file = fs::File::create(&source).unwrap();
+    file.write_all(b"id,event\na,").unwrap();
+    let block = vec![b'x'; 1024 * 1024];
+    for _ in 0..62 {
+        file.write_all(&block).unwrap();
+    }
+    file.write_all(b"\nz,small\n").unwrap();
+    drop(file);
+    let project = projects::create_project(
+        &store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+    )
+    .unwrap()
+    .meta;
+    update_flag(
+        &store,
+        UpdateFlagPayload {
+            project_id: project.id,
+            row_index: 0,
+            flag: None,
+            memo: Some(Some("x".repeat(3 * 1024 * 1024))),
+            tags: None,
+            bookmarked: None,
+        },
+    )
+    .unwrap();
+
+    let destination = root.path().join("existing.csv");
+    let existing = b"keep existing output";
+    fs::write(&destination, existing).unwrap();
+    let sorted = QuerySpec {
+        sort_key: Some(project.columns[0].id.clone()),
+        sort_direction: Some("desc".into()),
+        ..Default::default()
+    };
+    for spec in [QuerySpec::default(), sorted] {
+        let error = export_project(
+            &store,
+            ExportProjectPayload {
+                project_id: project.id,
+                destination: destination.to_string_lossy().into_owned(),
+                allow_overwrite: true,
+                scope: Some("all".into()),
+                spec,
+                columns: None,
+                row_indices: None,
+                include_annotations: None,
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("67108864-byte import limit"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&destination).unwrap(), existing);
+        assert!(fs::read_dir(root.path()).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".trivium-export-")));
+    }
 }

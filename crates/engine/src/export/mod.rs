@@ -1,6 +1,7 @@
 mod annotations;
 pub(crate) mod atomic;
 pub mod csv;
+mod csv_record_limit;
 
 mod destination;
 pub use destination::SelectedOutput;

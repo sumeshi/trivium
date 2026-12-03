@@ -1,7 +1,8 @@
-//! Nearby source events become an ordinary, independently annotated CSV case.
-use std::{collections::HashMap, path::Path};
+//! Nearby source events become an ordinary, independently annotated result case.
+use std::{collections::HashMap, io::Write, path::Path};
 
 use anyhow::Context;
+use polars::prelude::DataFrame;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -9,8 +10,8 @@ use crate::{
     analysis::temporal::datetime_value_nanos,
     error::AppError,
     jobs::JobContext,
-    models::{FlagEntry, ProjectMeta, ProjectSummary},
-    project_io::{read_page_rows_dataframe_with_job, ProjectBatchReader},
+    models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
+    project_io::{read_page_rows_dataframe_with_job, ProjectBatchReader, INTERNAL_ORIGINAL},
     storage::{load_flag_snapshot, save_flags},
     store::ProjectsStore,
     value_utils::anyvalue_text,
@@ -26,6 +27,10 @@ use super::{
 const CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
     bytes: 64 * 1024 * 1024,
     message: "Nearby CSV exceeds 64 MiB. Choose a shorter time window.",
+};
+const JSONL_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
+    bytes: CSV_LIMIT.bytes,
+    message: "Nearby JSONL exceeds 64 MiB. Choose a shorter time window.",
 };
 const OUTPUT_BATCH_ROWS: usize = 64;
 
@@ -112,8 +117,13 @@ pub fn open_nearby_csv(
     }
     drop(flags);
     let source_row = payload.row_index + 1;
+    let json = matches!(
+        source.source_format.as_deref(),
+        Some("json" | "jsonl" | "ndjson")
+    );
+    let extension = if json { "jsonl" } else { "csv" };
     let filename = format!(
-        "nearby-{}m-{}-{}.csv",
+        "nearby-{}m-{}-{}.{extension}",
         payload.minutes,
         source_row,
         derived_csv::safe_name(&source.name)
@@ -130,19 +140,45 @@ pub fn open_nearby_csv(
         timestamp_label,
         payload.minutes,
     );
-    let result = derived_csv::open_csv(
-        store,
-        &filename,
-        description,
-        job,
-        derived_csv::CsvOptions {
-            byte_limit: Some(CSV_LIMIT),
-            // The owned CSV preserves the source schema and adds one column.
-            max_columns: source.columns.len() + 1,
-            ..Default::default()
-        },
-        |csv| write_rows(csv, &source, &path, &rows, job),
-    )?;
+    let trace = source_row_label(&source, json);
+    let result = if json {
+        let columns = json_columns(&source, &trace);
+        let key =
+            serde_json::to_string(&trace).context("failed to encode nearby source row label")?;
+        derived_csv::open_jsonl(
+            store,
+            &filename,
+            description,
+            job,
+            JSONL_LIMIT,
+            &columns,
+            |output| {
+                for_nearby_rows(
+                    &path,
+                    &[INTERNAL_ORIGINAL.to_owned()],
+                    &rows,
+                    job,
+                    "Preparing nearby JSONL",
+                    |frame, index, original| {
+                        write_json_record(output, &key, frame, index, original)
+                    },
+                )
+            },
+        )?
+    } else {
+        derived_csv::open_csv(
+            store,
+            &filename,
+            description,
+            job,
+            derived_csv::CsvOptions {
+                byte_limit: Some(CSV_LIMIT),
+                max_columns: source.columns.len() + 1,
+                ..Default::default()
+            },
+            |csv| write_csv_rows(csv, &source, &trace, &path, &rows, job),
+        )?
+    };
     finish_result(store, result, remapped, job)
 }
 
@@ -190,25 +226,80 @@ fn nearby_rows(
     Ok(order.into_iter().map(|index| matches[index].1).collect())
 }
 
-fn write_rows(
-    csv: &mut csv::Writer<derived_csv::CsvOutput>,
+fn source_row_label(source: &ProjectMeta, json: bool) -> String {
+    let mut trace = "Source row".to_string();
+    let mut suffix = 2;
+    while source.columns.iter().any(|column| {
+        column.label.eq_ignore_ascii_case(&trace)
+            || (json
+                && column
+                    .source
+                    .split('/')
+                    .nth(1)
+                    .is_some_and(|key| key.eq_ignore_ascii_case(&trace)))
+    }) {
+        trace = format!("Source row ({suffix})");
+        suffix += 1;
+    }
+    trace
+}
+
+fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {
+    let provenance = ColumnMeta {
+        id: String::new(),
+        label: trace.to_owned(),
+        source: format!("/{trace}"),
+        order: 0,
+    };
+    std::iter::once(provenance)
+        .chain(source.columns.iter().cloned())
+        .enumerate()
+        .map(|(order, column)| ColumnMeta {
+            id: crate::import::column_id(order),
+            order,
+            ..column
+        })
+        .collect()
+}
+
+fn write_json_record(
+    output: &mut impl Write,
+    key: &str,
+    frame: &DataFrame,
+    index: usize,
+    original: usize,
+) -> Result<(), AppError> {
+    let value = frame
+        .column(INTERNAL_ORIGINAL)
+        .context("failed to read nearby original records")?
+        .get(index)
+        .context("failed to read nearby original record")?;
+    let text = anyvalue_text(&value);
+    // The JSON import stores a compact original object. Splice only its outer
+    // braces so nested values and original number spellings survive verbatim.
+    let contents = text
+        .as_deref()
+        .and_then(|text| text.strip_prefix('{'))
+        .and_then(|text| text.strip_suffix('}'))
+        .context("nearby original record is not a JSON object")?;
+    write!(output, "{{{key}:{}", original + 1).context("failed to write nearby JSONL row")?;
+    if !contents.is_empty() {
+        write!(output, ",{contents}").context("failed to write nearby JSONL row")?;
+    }
+    writeln!(output, "}}").context("failed to write nearby JSONL row")?;
+    Ok(())
+}
+
+fn write_csv_rows(
+    csv: &mut csv::Writer<impl Write>,
     source: &ProjectMeta,
+    trace: &str,
     path: &Path,
     rows: &[usize],
     job: &JobContext,
 ) -> Result<(), AppError> {
-    let mut trace = "Source row".to_string();
-    let mut suffix = 2;
-    while source
-        .columns
-        .iter()
-        .any(|column| column.label.eq_ignore_ascii_case(&trace))
-    {
-        trace = format!("Source row ({suffix})");
-        suffix += 1;
-    }
-    let headers = std::iter::once(trace.as_str())
-        .chain(source.columns.iter().map(|column| column.label.as_str()));
+    let headers =
+        std::iter::once(trace).chain(source.columns.iter().map(|column| column.label.as_str()));
     csv.write_record(headers)
         .context("failed to write nearby CSV headers")?;
     let columns = source
@@ -217,11 +308,31 @@ fn write_rows(
         .map(|column| column.id.clone())
         .collect::<Vec<_>>();
     let mut record = csv::StringRecord::new();
+    for_nearby_rows(
+        path,
+        &columns,
+        rows,
+        job,
+        "Preparing nearby CSV",
+        |frame, index, original| {
+            write_csv_record(csv, frame, &columns, index, original, &mut record)
+        },
+    )
+}
+
+fn for_nearby_rows(
+    path: &Path,
+    columns: &[String],
+    rows: &[usize],
+    job: &JobContext,
+    progress: &str,
+    mut write: impl FnMut(&DataFrame, usize, usize) -> Result<(), AppError>,
+) -> Result<(), AppError> {
     if rows.is_sorted() {
         // Time-ordered logs are normally already in source order. Keep one
         // projected reader rather than decoding their row groups per page.
         let mut reader =
-            ProjectBatchReader::for_rows(path, &columns, rows).map_err(AppError::from)?;
+            ProjectBatchReader::for_rows(path, columns, rows).map_err(AppError::from)?;
         let mut next = 0;
         while let Some(batch) = reader.next_with_job(job) {
             let batch = batch.map_err(AppError::from)?;
@@ -231,14 +342,10 @@ fn write_rows(
                 let index = original.checked_sub(batch.offset).ok_or_else(|| {
                     AppError::Message("Nearby source rows changed while reading.".into())
                 })?;
-                write_record(csv, &batch.frame, &columns, index, original, &mut record)?;
+                write(&batch.frame, index, original)?;
                 next += 1;
             }
-            job.report_progress(
-                next as u64,
-                Some(rows.len() as u64),
-                Some("Preparing nearby CSV".into()),
-            );
+            job.report_progress(next as u64, Some(rows.len() as u64), Some(progress.into()));
             if next == rows.len() {
                 break;
             }
@@ -256,23 +363,23 @@ fn write_rows(
     for (batch_index, ids) in rows.chunks(OUTPUT_BATCH_ROWS).enumerate() {
         job.check_cancelled()?;
         let frame =
-            read_page_rows_dataframe_with_job(path, &columns, ids, job).map_err(AppError::from)?;
+            read_page_rows_dataframe_with_job(path, columns, ids, job).map_err(AppError::from)?;
         for (index, original) in ids.iter().enumerate() {
             job.check_cancelled()?;
-            write_record(csv, &frame, &columns, index, *original, &mut record)?;
+            write(&frame, index, *original)?;
         }
         job.report_progress(
             (batch_index * OUTPUT_BATCH_ROWS + ids.len()) as u64,
             Some(rows.len() as u64),
-            Some("Preparing nearby CSV".into()),
+            Some(progress.into()),
         );
     }
     Ok(())
 }
 
-fn write_record(
-    csv: &mut csv::Writer<derived_csv::CsvOutput>,
-    frame: &polars::prelude::DataFrame,
+fn write_csv_record(
+    csv: &mut csv::Writer<impl Write>,
+    frame: &DataFrame,
     columns: &[String],
     index: usize,
     original: usize,

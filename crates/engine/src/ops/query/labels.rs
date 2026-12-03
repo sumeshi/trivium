@@ -1,6 +1,10 @@
 //! Resolve search-bar column labels before projection, caching or evaluation.
 
-use crate::{error::AppError, models::ColumnMeta, search::fold_case};
+use crate::{
+    error::AppError,
+    models::ColumnMeta,
+    search::{fold_case, search_scopes},
+};
 
 use super::QuerySpec;
 
@@ -73,47 +77,20 @@ fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppErro
     })
 }
 
-/// Replace only a field prefix at the beginning of an unquoted operand.
-/// Values, whitespace, negation, quotes and OR carry remain byte-for-byte as entered.
+/// Replace only explicit field names. Quotes, values, whitespace, negation and OR
+/// syntax remain byte-for-byte as entered.
 pub(in crate::ops) fn rewrite_search_scopes<'a>(
     input: &str,
     mut rewrite: impl FnMut(&str) -> Result<Option<&'a str>, AppError>,
 ) -> Result<String, AppError> {
     let mut output = String::with_capacity(input.len());
     let mut copied = 0;
-    let mut offset = 0;
-    let mut quoted = false;
-    let mut operand_start = true;
-    while offset < input.len() {
-        let ch = input[offset..]
-            .chars()
-            .next()
-            .expect("valid character offset");
-        if ch == '"' {
-            quoted = !quoted;
-            // Quotes flush a tokenizer part even without intervening space.
-            operand_start = !quoted;
-        } else if !quoted && (ch.is_whitespace() || ch == '|') {
-            operand_start = true;
-        } else if !quoted && operand_start {
-            let start = offset + usize::from(ch == '-');
-            for (relative, next) in input[start..].char_indices() {
-                if next == ':' {
-                    let end = start + relative;
-                    if let Some(scope) = rewrite(&input[start..end])? {
-                        output.push_str(&input[copied..start]);
-                        output.push_str(scope);
-                        copied = end;
-                    }
-                    break;
-                }
-                if next == '"' || next.is_whitespace() || next == '|' {
-                    break;
-                }
-            }
-            operand_start = false;
+    for scope in search_scopes(input) {
+        if let Some(replacement) = rewrite(scope.name)? {
+            output.push_str(&input[copied..scope.prefix.start]);
+            output.push_str(replacement);
+            copied = scope.prefix.end;
         }
-        offset += ch.len_utf8();
     }
     output.push_str(&input[copied..]);
     Ok(output)

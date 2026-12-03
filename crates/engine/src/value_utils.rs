@@ -285,7 +285,7 @@ fn original_json_field<'a>(
     Some(value)
 }
 
-fn decode_json_path(source: &str) -> Option<Vec<String>> {
+pub(crate) fn decode_json_path(source: &str) -> Option<Vec<String>> {
     Some(
         source
             .strip_prefix('/')?

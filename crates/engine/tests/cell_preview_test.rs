@@ -260,6 +260,7 @@ fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
         GetRowCellsPayload {
             project_id: id,
             row_index: 0,
+            column_ids: None,
         },
     )
     .unwrap();
@@ -281,11 +282,27 @@ fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
         &store,
         GetRowCellsPayload {
             project_id: id,
-            row_index: 2
+            row_index: 2,
+            column_ids: None,
         }
     )
     .is_err());
     assert_eq!(project_page_reads(), 1);
+
+    let selected = get_row_cells(
+        &store,
+        GetRowCellsPayload {
+            project_id: id,
+            row_index: 0,
+            column_ids: Some(vec![note.clone()]),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        selected,
+        HashMap::from([(note.clone(), cells[&note].clone())])
+    );
+    assert_eq!(last_page_projection(), [note, INTERNAL_ORIGINAL.to_owned()]);
 
     for (column, cell) in cells {
         assert!(!cell.truncated);

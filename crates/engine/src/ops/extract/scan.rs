@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     aggregate::{limit_error, Accumulator, ExtractValue, Limits},
-    json::JsonSelection,
+    json::JsonExtraction,
     ExtractPayload, ExtractScope,
 };
 
@@ -31,7 +31,7 @@ pub(super) struct ExtractedTable {
 
 struct ScanColumns<'a> {
     cells: &'a [String],
-    json: Option<&'a JsonSelection>,
+    json: Option<&'a JsonExtraction>,
 }
 
 pub(super) fn build(
@@ -65,7 +65,7 @@ pub(super) fn build(
             "Choose each extraction column only once.".into(),
         ));
     }
-    let json = JsonSelection::from_project(&source.meta, &columns, &path, job)?;
+    let json = JsonExtraction::from_project(&source.meta, &columns, &path, job)?;
     let total_rows = source.target.total_rows;
     let source_rows = source.target.ids.len();
     let name = source

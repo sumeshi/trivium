@@ -144,7 +144,7 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
                 web.named("Add condition", ".condition-editor")
                 web.choose('.condition-row select[aria-label="Column"]', column, index)
                 web.choose('.condition-row select[aria-label="Operator"]', "eq", index)
-                web.write('.condition-row input[aria-label="Value"]', value, index)
+                web.write('.condition-row .condition-value[aria-label="Value"]', value, index)
                 rules.append({"column": column, "op": "eq", "values": [value], "negated": False})
             original_rules = {"kind": kind, "children": rules}
             web.applied(projectId=project_id, condition=original_rules)

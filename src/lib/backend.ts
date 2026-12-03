@@ -268,7 +268,7 @@ export interface GetCellArgs extends RequestOwned {
 
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Omit<Wire.Cell, "kind"> & { kind: CellKind };
-export type GetRowCellsArgs = Omit<GetCellArgs, "columnId">;
+export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
 export type GetRowCellsResult = Record<string, GetCellResult>;
 
 export interface GroupTreeArgs extends RequestOwned {

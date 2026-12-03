@@ -212,3 +212,41 @@ const operation=dialog.$capture_state().exportReport();
 dialog.$destroy();finish('/output/late.jsonl');await operation;
 assert.equal(writes,0);clearMocks();
 `));
+
+test('the header keeps the case during report destination selection and unblocks once the write is owned', () => runSvelteTest(String.raw`
+globalThis.HTMLElement=class {};globalThis.window={};
+const {get}=await import('svelte/store');
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {toast}=await import('./src/lib/utils/toast.ts');
+let choose,finish,entered;
+const started=new Promise(resolve=>{entered=resolve;});
+mockIPC((command,args)=>{
+ assert.equal(command,'choose_save_destination');
+ assert.equal(args.projectId,'source-case');
+ return new Promise(resolve=>{choose=resolve;});
+});
+const Header=await compileHeadless('../app/Header');
+const Report=await compileHeadless('../app/ImportReportDialog');
+const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:3,importedRecords:2,skippedRecords:1,
+ repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
+const calls=[];
+const backend={exportImportReport:args=>{calls.push(args);entered();return new Promise(resolve=>{finish=resolve;});}};
+const header=await mountHeadless(Header,{projectDetail:{project:{meta:{id:'source-case'}}}});
+const dialog=await mountHeadless(Report,{report,fileName:'source.jsonl',projectId:'source-case',backend});
+header.$inject_state({importReportDialog:dialog});
+assert.equal(header.canAutoNavigate(),true);
+const cancelled=dialog.$capture_state().exportReport();
+assert.equal(header.canAutoNavigate(),false,'the source owns the open picker');
+choose(null);await cancelled;
+assert.equal(header.canAutoNavigate(),true);
+assert.deepEqual(calls,[]);
+const exporting=dialog.$capture_state().exportReport();
+assert.equal(header.canAutoNavigate(),false);
+choose('/chosen/source-report.jsonl');await started;
+assert.equal(header.canAutoNavigate(),true,'the accepted write can continue after navigation');
+assert.deepEqual(calls,[{projectId:'source-case',destination:'/chosen/source-report.jsonl',allowOverwrite:true}]);
+dialog.$destroy();
+finish();await exporting;
+assert.equal(get(toast).message,'Exported import report for source.jsonl.');
+header.$destroy();clearMocks();
+`));

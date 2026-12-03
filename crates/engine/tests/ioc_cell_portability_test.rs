@@ -454,6 +454,24 @@ fn query_ioc_csv_rejects_legacy_positional_scopes_without_replacing_saved_rules(
 }
 
 #[test]
+fn query_ioc_import_checks_every_named_scope_before_replacing_existing_rules() {
+    let fixture = Fixture::new();
+    let meta = fixture.case("target.csv", "host,host,service\nleft,right,clear\n");
+    let source = fixture.root.join("queries.csv");
+    let before = fixture.snapshot(meta.id);
+    for (query, expected) in [("hostname:needle", "unknown query column"), ("host:left", "Ambiguous search column")] {
+        fs::write(
+            &source,
+            format!("flag,tag,query,column,value\ncritical,a,service:clear,,\ncritical,b,{query},,\n"),
+        )
+        .unwrap();
+        let error = fixture.import(meta.id, &source).unwrap_err().to_string();
+        assert!(error.contains("IOC rule 2") && error.contains(expected), "{error}");
+        assert_eq!(fixture.snapshot(meta.id), before);
+    }
+}
+
+#[test]
 fn query_ioc_csv_rejects_unshareable_sources_before_overwriting() {
     for header in [
         "host,host",

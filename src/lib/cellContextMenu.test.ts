@@ -109,15 +109,16 @@ const Menu=await compileHeadless('CellContextMenu');
 const props={projectId:'case',rowIndex:1,columnId:'c1',preview:'exact old value',truncated:false,kind:'string',x:0,y:0};
 console.error=()=>{};let copies=0;
 for(const destroyed of [false,true])for(const failed of [false,true]){
- let release;
+ let release,begin;
  const held=new Promise((done,reject)=>{release=()=>failed?reject(Error('Permission denied')):done();});
+ const started=new Promise(resolve=>{begin=resolve;});
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:text=>{
-  assert.equal(text,'exact old value');copies++;return held;
+  assert.equal(text,'exact old value');copies++;begin();return held;
  }}}});
  const menu=await mountHeadless(Menu,props);
  let current='old-menu';const notifications=[];
  menu.$on('close',()=>{current=null;});menu.$on('notify',event=>notifications.push(event.detail.message));
- const copying=menu.$capture_state().copyValue();await Promise.resolve();
+ const copying=menu.$capture_state().copyValue({detail:1});await started;
  if(destroyed){menu.$destroy();current='replacement-menu';}
  release();await copying;
  assert.equal(current,destroyed?'replacement-menu':null);
@@ -131,10 +132,29 @@ for(const [kind,preview,expected] of [['missing','',null],['string','',''],['nul
  const menu=await mountHeadless(Menu,{...props,kind,preview});
  let closed=false;const notifications=[];
  menu.$on('close',()=>{closed=true;});menu.$on('notify',event=>notifications.push(event.detail.message));
- await menu.$capture_state().copyValue();
+ await menu.$capture_state().copyValue({detail:1});
  assert.deepEqual(written,expected===null?[]:[expected]);
  assert.equal(closed,expected!==null);
  assert.deepEqual(notifications,expected===null?[]:['Copied cell value.']);
+ menu.$destroy();
+}
+`));
+
+test('keyboard copy restores the cell when no other control took focus', () => runSvelteTest(String.raw`
+const button={},body={},outside={};
+globalThis.document={dispatchEvent:()=>true,activeElement:button,body};
+globalThis.__workspace={createReadScope:()=>({dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+for(const [detail,destination,restoreFocus] of [[0,button,true],[0,body,true],[0,outside,false],[1,body,false]]){
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async()=>{
+  document.activeElement=destination;
+ }}}});
+ const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:'value',kind:'string',x:0,y:0});
+ menu.$inject_state({menuEl:{contains:element=>element===button}});
+ const closings=[];menu.$on('close',event=>closings.push(event.detail));
+ document.activeElement=button;
+ await menu.$capture_state().copyValue({detail});
+ assert.deepEqual(closings,[{restoreFocus}]);
  menu.$destroy();
 }
 `));

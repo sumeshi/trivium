@@ -1,8 +1,12 @@
 use super::{ImportPreview, MAX_COLUMNS, MAX_ROWS};
 use crate::{
+    annotation_columns::leading_annotation_width,
     error::AppError,
     import::{
-        csv::{complete_prefix, flag_entry, FlagColumns, PhysicalPositions, QuoteCheckedReader},
+        csv::{
+            complete_prefix, flag_entry, validate_width, FlagColumns, PhysicalPositions,
+            QuoteCheckedReader, MAX_CSV_COLUMNS,
+        },
         options::ImportOptions,
     },
     jobs::JobContext,
@@ -87,21 +91,29 @@ pub(super) fn preview(
         result.truncated = true;
         result.warning("An incomplete CSV record at the end of the sample is not shown.");
     }
-    let (mut records, positions) =
-        reader(prefix, separator, !restore_annotations || options.recover);
+    let (mut records, positions) = reader(prefix, separator, options.recover);
     let mut records = records.records();
     let mut headers = Vec::new();
     let mut expected = 0;
+    let mut annotation_width = 0;
     let mut flag_columns = FlagColumns::default();
     if has_headers {
         if let Some(record) = records.next() {
             let record = record.map_err(|error| {
                 AppError::Message(format!("Failed to preview CSV header: {error}"))
             })?;
-            if let Some(error) = positions.record(record.position())?.quote_error() {
+            let start = positions.record(record.position())?;
+            if let Some(error) = start.quote_error() {
                 return Err(error);
             }
             expected = record.len();
+            annotation_width = leading_annotation_width(record.iter());
+            validate_width(
+                expected,
+                annotation_width,
+                MAX_CSV_COLUMNS,
+                format_args!("CSV header at line {}", start.line),
+            )?;
             if restore_annotations {
                 flag_columns =
                     FlagColumns::from_headers(record.iter()).map_err(AppError::Message)?;
@@ -155,6 +167,12 @@ pub(super) fn preview(
                     expected = record.len();
                 }
                 unequal |= record.len() != expected;
+                validate_width(
+                    record.len(),
+                    annotation_width,
+                    MAX_CSV_COLUMNS,
+                    format_args!("CSV record at line {}", start.line),
+                )?;
                 width = width.max(record.len());
                 rows.push(
                     record

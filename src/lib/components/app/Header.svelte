@@ -20,7 +20,21 @@
   let menuOpen = false;
   let appearanceOpen = false;
   let importReportOpen = false;
+  let appearanceDialog: AppearanceDialog | null = null;
+  let importReportDialog: ImportReportDialog | null = null;
   let reportProjectId = projectDetail?.project.meta.id ?? null;
+
+  export function canAutoNavigate(): boolean {
+    return !importReportDialog?.isChoosingExportDestination();
+  }
+
+  export function unsavedDraftMessage(): string | null {
+    return appearanceDialog?.hasUnsavedTheme() ? 'Save or cancel your theme changes before closing.' : null;
+  }
+
+  export function focusUnsavedDraft(): void {
+    appearanceDialog?.focusThemeDraft();
+  }
 
   $: meta = projectDetail?.project.meta;
   $: if ((meta?.id ?? null) !== reportProjectId) {
@@ -178,10 +192,10 @@
   </div>
 </header>
 
-{#if appearanceOpen}<AppearanceDialog on:close={() => { appearanceOpen = false; menuEl?.querySelector('summary')?.focus(); }} />{/if}
+{#if appearanceOpen}<AppearanceDialog bind:this={appearanceDialog} on:close={() => { appearanceOpen = false; menuEl?.querySelector('summary')?.focus(); }} />{/if}
 {#if importReportOpen && meta?.import_report}
   {#key meta.id}
-    <ImportReportDialog {backend} projectId={meta.id} report={meta.import_report} {fileName} format={meta.source_format} on:close={() => importReportOpen = false} />
+    <ImportReportDialog bind:this={importReportDialog} {backend} projectId={meta.id} report={meta.import_report} {fileName} format={meta.source_format} on:close={() => importReportOpen = false} />
   {/key}
 {/if}
 

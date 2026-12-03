@@ -25,7 +25,7 @@ def _valid_value_check(web, kind: str, op: str, value: str, checkpoint: int) -> 
         and ("result" in item or "error" in item)), None), bool, "the real input validator completes")
     assert "result" in entry and "error" not in entry, entry
     wait_for(lambda: web.script("""
-      const input=document.querySelector('input[aria-label="Value"]'),check=document.querySelector('.value-check');
+      const input=document.querySelector('.condition-value[aria-label="Value"]'),check=document.querySelector('.value-check');
       return input&&input.getAttribute('aria-busy')!=='true'&&input.getAttribute('aria-invalid')!=='true'
         &&check.textContent===''&&check.getBoundingClientRect().height===0;
     """), bool, "valid input keeps its helper available without a visible status row")
@@ -143,10 +143,10 @@ def _column_and_dates(web, data, report) -> None:
     assert web.script("return !!document.activeElement?.hasAttribute('data-condition-id');"), "The new rule's value is focused"
     web.choose('select[aria-label="Column"]', data["columns"]["timestamp"])
     web.choose('select[aria-label="Operator"]', "ge")
-    web.write('input[aria-label="Value"]', "not-a-timestamp")
-    wait_for(lambda: web.script("return document.querySelector('input[aria-label=\"Value\"]').getAttribute('aria-invalid');"), lambda x: x == "true", "invalid datetime is visibly marked")
+    web.write('.condition-value[aria-label="Value"]', "not-a-timestamp")
+    wait_for(lambda: web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').getAttribute('aria-invalid');"), lambda x: x == "true", "invalid datetime is visibly marked")
     invalid_feedback = web.script("""
-      const input=document.querySelector('input[aria-label="Value"]'),error=document.querySelector('.value-check.invalid');
+      const input=document.querySelector('.condition-value[aria-label="Value"]'),error=document.querySelector('.value-check.invalid');
       return {message:error.textContent,title:error.title,height:error.getBoundingClientRect().height,
         lineHeight:parseFloat(getComputedStyle(error).lineHeight),described:input.getAttribute('aria-describedby').split(' ').includes(error.id)};
     """)
@@ -159,10 +159,10 @@ def _column_and_dates(web, data, report) -> None:
     invalid = web.command("validate_condition_values", {"kind": "datetime", "op": "ge", "values": ["2026-13-42"]})
     assert not invalid["valid"] and invalid["values"][0]["error"], invalid
     checkpoint = web.checkpoint()
-    web.write('input[aria-label="Value"]', offset)
+    web.write('.condition-value[aria-label="Value"]', offset)
     _valid_value_check(web, "datetime", "ge", offset, checkpoint)
     compact_help = web.script("""
-      const input=document.querySelector('input[aria-label="Value"]'),check=document.querySelector('.value-check'),help=document.querySelector('.value-help'),rules=document.querySelector('.rules-help');
+      const input=document.querySelector('.condition-value[aria-label="Value"]'),check=document.querySelector('.value-check'),help=document.querySelector('.value-help'),rules=document.querySelector('.rules-help');
       return {checkHeight:check.getBoundingClientRect().height,lineHeight:parseFloat(getComputedStyle(check).lineHeight),
         helpWidth:help.getBoundingClientRect().width,helpHeight:help.getBoundingClientRect().height,
         described:input.getAttribute('aria-describedby').split(' ').includes(help.id),title:input.title,description:help.textContent,
@@ -173,10 +173,10 @@ def _column_and_dates(web, data, report) -> None:
     assert "9 fractional digits" in compact_help["title"] and compact_help["title"] == compact_help["description"], compact_help
     assert compact_help["rulesHeight"] <= compact_help["rulesLineHeight"] + 1, compact_help
     web.named("Choose UTC date and time")
-    assert web.script("return document.querySelector('input[aria-label=\"Value\"]').value;") == offset
+    assert web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').value;") == offset
     web.script("for(const [label,value] of [['UTC date','2026-11-12'],['UTC time','13:14:15']]){const e=document.querySelector('input[aria-label=\"'+label+'\"]');e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));}")
     web.named("Insert UTC")
-    wait_for(lambda: web.script("return document.querySelector('input[aria-label=\"Value\"]').value;"), lambda s: s == "2026-11-12T13:14:15Z", "explicit picker insertion uses UTC")
+    wait_for(lambda: web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').value;"), lambda s: s == "2026-11-12T13:14:15Z", "explicit picker insertion uses UTC")
     # The footer must remain usable while its associated Rules panel is open,
     # including when an earlier invalid-input notification is still visible.
     web.named("Clear all filters")

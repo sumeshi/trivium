@@ -104,13 +104,26 @@
   const handleBackdropClick = (event: MouseEvent) => {
     if (event.target === event.currentTarget) closeCell();
   };
-  const handleDialogKey = (event: KeyboardEvent) => {
-    if (!$expandedCell) return;
-    event.stopPropagation();
-    if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      event.preventDefault();
-      return;
+  const moveRow = async (direction: -1 | 1, event: MouseEvent) => {
+    const trigger = event.currentTarget as HTMLButtonElement;
+    const fallback = document.activeElement === trigger ? scrollEl : null;
+    // Loading disables both navigation buttons, which can otherwise drop focus to the page.
+    fallback?.focus({ preventScroll: true });
+    await navigation.move(direction);
+    await tick();
+    if (fallback?.isConnected && document.activeElement === fallback && trigger.isConnected && !trigger.disabled) {
+      trigger.focus({ preventScroll: true });
     }
+  };
+  const blockHistoryShortcut = (event: KeyboardEvent) => {
+    if (!$expandedCell || !event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  };
+  const handleDialogKey = (event: KeyboardEvent) => {
+    if (!$expandedCell || blockHistoryShortcut(event)) return;
+    event.stopPropagation();
     if (event.key === 'Escape') {
       event.preventDefault();
       closeCell();
@@ -283,6 +296,8 @@
   };
 </script>
 
+<svelte:window on:keydown|capture={blockHistoryShortcut} />
+
 {#if $expandedCell}
   <div class="cell-dialog-backdrop" role="presentation" on:click={handleBackdropClick}>
     <div class="cell-dialog row-detail-dialog" role="dialog" aria-modal="true"
@@ -294,7 +309,7 @@
         <div class="row-detail-navigation">
           <button type="button" class="ghost dialog-close" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
-            on:click={() => navigation.move(-1)}>
+            on:click={(event) => moveRow(-1, event)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
           </button>
           <span class="row-detail-position" role="status" aria-label="Position in current results" title="Position in current results">
@@ -302,7 +317,7 @@
           </span>
           <button type="button" class="ghost dialog-close" aria-label="Next row" title="Next row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position >= navigationState.total - 1}
-            on:click={() => navigation.move(1)}>
+            on:click={(event) => moveRow(1, event)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg>
           </button>
           <button type="button" class="ghost dialog-close" aria-label="Copy all fields" title="Copy all fields"

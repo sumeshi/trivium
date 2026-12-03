@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
+mod json;
 mod text;
 
 use polars::prelude::*;
@@ -27,6 +28,7 @@ pub struct PreparedQuery {
     join_columns: Vec<String>,
     needs_joined_text: bool,
     reads_tags: bool,
+    reads_json_formats: bool,
 }
 
 impl PreparedQuery {
@@ -102,6 +104,7 @@ impl PreparedQuery {
             },
             needs_joined_text,
             reads_tags,
+            reads_json_formats: false,
         })
     }
 
@@ -171,6 +174,9 @@ impl PreparedQuery {
             if !columns.contains(column) {
                 columns.push(column.clone());
             }
+        }
+        if self.reads_json_formats {
+            columns.push(crate::project_io::INTERNAL_ORIGINAL.to_owned());
         }
         columns
     }
@@ -251,6 +257,7 @@ impl PreparedQuery {
                 })
                 .expect("validated query column")
         });
+        let original = self.original_json(df)?;
         let row_count = df.height();
         let mut mask = vec![false; row_count];
         let mut cells = Vec::with_capacity(required_series.len());
@@ -295,11 +302,14 @@ impl PreparedQuery {
                     } else {
                         &[]
                     };
-                    mask[row_idx] = bound.eval_with_tags_and_check(
+                    mask[row_idx] = bound.eval_with_source(
                         &cells,
                         &unscoped_cells,
                         self.needs_joined_text.then_some(joined.as_str()),
                         tags,
+                        original.and_then(|column| {
+                            column.get(row_idx).map(|text| (text, row_offset + row_idx))
+                        }),
                         &mut || job.check_cancelled(),
                     )?;
                 }

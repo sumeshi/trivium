@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
+from column_pin_checks import _key
 from feedback_checks import _clear, _settle
 from fixture_cleanup import delete_fixture_project
 from refinement_checks import _scope
@@ -154,12 +155,15 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
         press_menu_key(key)
         wait_for(focused_item, lambda text: text == label, "menu navigation skips disabled actions")
     _copy_audit(web)
+    selector = f'.data-row[data-row-index="2"] button[data-column-id="{column_id}"]'
     try:
         press_menu_key("\ue007")
         _copy_notice(web, "Copied cell value.")
         copied = web.script("return window.__detailCopyAudit.values;")
         assert copied and all(value == "null" for value in copied), "Enter copies the exact explicit null spelling"
-        assert not web.script("return !!document.querySelector('.cell-context-menu');"), "Keyboard copy closes its menu"
+        wait_for(lambda: web.script("""
+          return !document.querySelector('.cell-context-menu') && document.activeElement===document.querySelector(arguments[0]);
+        """, selector), bool, "Keyboard copy closes its menu and restores its source cell")
         assert web.query() == before, "Keyboard copy must not change the investigation query"
     finally:
         web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
@@ -167,7 +171,6 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
     web.drawer("Groups")
     context(2)
     press_menu_key("\ue00c")
-    selector = f'.data-row[data-row-index="2"] button[data-column-id="{column_id}"]'
     wait_for(lambda: web.script("""
       return !document.querySelector('.cell-context-menu')
         && !!document.querySelector('#analysis-drawer')
@@ -267,6 +270,23 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     web.named("Filter out", '[aria-label="Cell actions"]')
     web.applied(projectId=project_id, condition=filter_out)
     web.results(total - 1)
+    _open_detail(web)
+    _detail_position(web, filename, 1, total - 1, 2)
+    web.named("Next row", ".row-detail-navigation")
+    _detail_position(web, filename, 2, total - 1, 3)
+    web.script("document.querySelector('.row-detail-dialog [aria-label=\"Previous row\"]').focus();")
+    _key(web, "\ue007")
+    _detail_position(web, filename, 1, total - 1, 2)
+    assert web.script("return document.querySelector('.row-detail-dialog').contains(document.activeElement);")
+    back = web.node('[aria-label="Back"][title="Previous rules (Alt+Left)"]')
+    assert not web.script("return arguments[0].disabled;", back)
+    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "detail-history-key", "actions": [
+        {"type": "keyDown", "value": "\ue00a"}, {"type": "keyDown", "value": "\ue012"},
+        {"type": "keyUp", "value": "\ue012"}, {"type": "keyUp", "value": "\ue00a"}]}]})
+    _settle(web)
+    assert not web.script("return arguments[0].disabled;", back), "The modal blocks the background history shortcut"
+    assert web.query()["condition"] == filter_out
+    web.named("Close", ".row-detail-dialog")
     _settle(web)
     # WebKit on Xvfb can miss successive native right clicks. The
     # trusted click above covers pointer routing and the menu's scroll behavior.

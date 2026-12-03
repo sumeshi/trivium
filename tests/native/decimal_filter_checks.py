@@ -26,7 +26,7 @@ def verify_decimal_filters(web, data: dict, root: Path, report: dict) -> None:
         assert detail["column_kinds"][column] == "float"
         web.drawer("Conditions")
         web.named("Add condition", "#analysis-drawer")
-        web.script("const e=document.querySelector('input[aria-label=\"Value\"]');e.value='1.5';e.dispatchEvent(new Event('input',{bubbles:true}));")
+        web.script("const e=document.querySelector('.condition-value[aria-label=\"Value\"]');e.value='1.5';e.dispatchEvent(new Event('input',{bubbles:true}));")
         checked = []
         for op, expected in [("ge", [1, 2]), ("gt", [2]), ("lt", [0]), ("le", [0, 1])]:
             checkpoint = web.checkpoint()
@@ -35,7 +35,7 @@ def verify_decimal_filters(web, data: dict, root: Path, report: dict) -> None:
             web.applied(projectId=owner, condition=rule)
             web.results(len(expected))
             _valid_value_check(web, "float", op, "1.5", checkpoint)
-            assert not web.script("return document.querySelector('input[aria-label=\"Value\"]').getAttribute('aria-invalid')==='true';")
+            assert not web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').getAttribute('aria-invalid')==='true';")
             rows = web.command("query_project_rows", {**web.query(), "offset": 0, "limit": 10})["rows"]
             assert [row["row_index"] for row in rows] == expected, (op, rows)
             assert [row["cells"][column]["text"] for row in rows] == [

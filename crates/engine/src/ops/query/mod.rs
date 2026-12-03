@@ -310,7 +310,7 @@ pub fn query_project_rows_with_selection(
 
     let target = project_target::resolve_project_target_with_metadata(
         store,
-        payload.project_id,
+        &meta,
         &payload.spec,
         columns,
         total_rows,
