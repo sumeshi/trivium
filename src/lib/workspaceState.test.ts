@@ -189,8 +189,9 @@ test("a failed save after a filter change adjusts project counts without subtrac
 
 for (const success of [true, false]) {
   for (const change of ["dispose", "project", "reload"] as const) {
-    test(`a late ${success ? "success" : "failure"} cannot update ${change} state or notify another screen`, async () => {
+    test(`a late flag ${success ? "success" : "failure"} leaves ${change} state intact`, async () => {
       const state = setup(`flag-late-${change}-${success}`);
+      get(state.workspace.projectDetail)!.project.meta.source_file_name = "origin.csv";
       const saving = state.workspace.setFlag(get(state.workspace.rowsCache).get(2)!, "critical");
       if (change === "dispose") state.workspace.dispose();
       else {
@@ -209,7 +210,8 @@ for (const success of [true, false]) {
         assert.equal(get(state.workspace.rowsCache).get(2)?.flag, "suspicious");
         assert.equal(get(state.workspace.flaggedCount), 42);
       }
-      assert.deepEqual(state.errors, []);
+      assert.deepEqual(state.errors, success ? [] : ["Failed to save flag for origin.csv."]);
+      assert.equal(state.entries.get(2)?.flag, success ? "critical" : "");
       state.workspace.dispose();
     });
   }

@@ -3,6 +3,7 @@ import type { ViewState } from "./types";
 import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
 import type { ExtractPanelState } from "./extractTypes";
+import type { TimeAnalysisInputs } from "./timeAnalysisInputs";
 
 export interface WorkspaceViewport {
   top: number;
@@ -23,6 +24,7 @@ export interface WorkspaceSession {
   writable: boolean;
   retryViewLoad?: boolean;
   extractPanel?: ExtractPanelState;
+  timeAnalysis?: TimeAnalysisInputs;
 }
 
 /** Explicit projection prevents a future caller from retaining page payloads. */
@@ -38,6 +40,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
     ...(session.retryViewLoad ? { retryViewLoad: true } : {}),
     ...(session.viewport ? { viewport: { ...session.viewport } } : {}),
     ...(session.extractPanel ? { extractPanel: structuredClone(session.extractPanel) } : {}),
+    ...(session.timeAnalysis ? { timeAnalysis: { ...session.timeAnalysis } } : {}),
   };
 }
 

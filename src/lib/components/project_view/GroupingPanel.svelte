@@ -93,20 +93,25 @@
     await tick();
   }
 
-  async function moveColumn(index: number, delta: -1 | 1, event: MouseEvent) {
-    const next = index + delta;
-    if (next < 0 || next >= groupColumns.length) return;
+  async function restoreGroupingFocus(event: MouseEvent | undefined, index: number, keepTrigger = false) {
+    if (event?.detail !== 0) return;
     const trigger = event.currentTarget as HTMLButtonElement;
-    const keepFocus = event.detail === 0 && document.activeElement === trigger;
-    const copy = [...groupColumns];
-    [copy[index], copy[next]] = [copy[next], copy[index]];
-    groupColumns = copy;
-    if (!keepFocus) return;
+    if (document.activeElement !== trigger) return;
     await tick();
     const active = document.activeElement;
     if (!panel?.isConnected || (active && active !== trigger && active !== document.body)) return;
-    const target = trigger.isConnected && !trigger.disabled ? trigger : panel.querySelector<HTMLElement>(`#group-level-${next}`);
+    const level = index < 0 ? nextLevelSelect : panel.querySelector<HTMLElement>(`#group-level-${index}`);
+    const target = keepTrigger && trigger.isConnected && !trigger.disabled ? trigger : level;
     target?.focus();
+  }
+
+  function moveColumn(index: number, delta: -1 | 1, event: MouseEvent) {
+    const next = index + delta;
+    if (next < 0 || next >= groupColumns.length) return;
+    const copy = [...groupColumns];
+    [copy[index], copy[next]] = [copy[next], copy[index]];
+    groupColumns = copy;
+    void restoreGroupingFocus(event, next, true);
   }
 
   async function replaceColumn(index: number, column: string) {
@@ -127,17 +132,20 @@
     nextFocus?.focus({ preventScroll: true });
   }
 
-  function removeLevel(column: string) {
+  function removeLevel(column: string, event?: MouseEvent) {
+    const index = groupColumns.indexOf(column);
     groupColumns = groupColumns.filter(name => name !== column);
     const next = { ...granularities };
     delete next[column];
     granularities = next;
+    void restoreGroupingFocus(event, Math.min(index, groupColumns.length - 1));
   }
 
-  function ungroupAll() {
+  function ungroupAll(event?: MouseEvent) {
     groupColumns = [];
     granularities = {};
     clearGroupFilter();
+    void restoreGroupingFocus(event, -1);
   }
 
   async function changeGranularity(name: string, index: number, value: GroupGranularity, control: HTMLElement) {
@@ -281,7 +289,7 @@
             aria-label={`Move group ${$columnLabels.get(name) ?? name} up`} title="Move level up">↑</button>
           <button type="button" class="icon-button" on:click={(event) => moveColumn(index, 1, event)} disabled={index === groupColumns.length - 1}
             aria-label={`Move group ${$columnLabels.get(name) ?? name} down`} title="Move level down">↓</button>
-          <button type="button" class="icon-button" on:click={() => removeLevel(name)}
+          <button type="button" class="icon-button" on:click={(event) => removeLevel(name, event)}
             aria-label={`Remove group ${$columnLabels.get(name) ?? name}`} title="Remove group level">×</button>
         </li>
       {/each}

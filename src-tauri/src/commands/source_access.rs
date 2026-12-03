@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
-use tauri::Manager;
+use tauri::{DragDropEvent, Emitter, Manager, Window};
 use tauri_plugin_fs::FsExt;
 use trivium_engine::error::AppError;
 
@@ -22,22 +22,67 @@ pub enum ImportFailure {
 #[derive(Default)]
 pub(crate) struct DroppedSources(Mutex<HashSet<PathBuf>>);
 
+#[derive(Clone, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum FileDropEvent {
+    Enter { supported: usize, ignored: usize },
+    Over,
+    Drop { paths: Vec<String>, ignored: usize },
+    Leave,
+}
+
+fn eligible_drop_file(path: &Path) -> Option<(String, PathBuf)> {
+    let extension = path.extension()?.to_str()?;
+    if !["csv", "json", "jsonl", "ndjson"]
+        .iter()
+        .any(|allowed| extension.eq_ignore_ascii_case(allowed))
+    {
+        return None;
+    }
+    let original = path.to_str()?;
+    let canonical = path.canonicalize().ok()?;
+    canonical
+        .is_file()
+        .then(|| (original.to_owned(), canonical))
+}
+
+fn classify_dragged_files(paths: &[PathBuf]) -> (Vec<(String, PathBuf)>, usize) {
+    let mut seen = HashSet::new();
+    let files: Vec<_> = paths
+        .iter()
+        .filter(|path| seen.insert(path.as_os_str()))
+        .filter_map(|path| eligible_drop_file(path))
+        .collect();
+    let ignored = seen.len() - files.len();
+    (files, ignored)
+}
+
 impl DroppedSources {
-    pub(crate) fn grant(&self, paths: &[PathBuf]) {
-        let files = paths
-            .iter()
-            .filter(|path| {
-                path.extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|ext| {
-                        ["csv", "json", "jsonl", "ndjson"]
-                            .iter()
-                            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-                    })
-            })
-            .filter_map(|path| path.canonicalize().ok())
-            .filter(|path| path.is_file());
-        self.0.lock().extend(files);
+    fn event(&self, event: &DragDropEvent) -> Option<FileDropEvent> {
+        Some(match event {
+            DragDropEvent::Enter { paths, .. } => {
+                let (files, ignored) = classify_dragged_files(paths);
+                FileDropEvent::Enter {
+                    supported: files.len(),
+                    ignored,
+                }
+            }
+            DragDropEvent::Drop { paths, .. } => {
+                let (files, ignored) = classify_dragged_files(paths);
+                let (paths, canonical): (Vec<_>, Vec<_>) = files.into_iter().unzip();
+                self.0.lock().extend(canonical);
+                FileDropEvent::Drop { paths, ignored }
+            }
+            DragDropEvent::Over { .. } => FileDropEvent::Over,
+            DragDropEvent::Leave => FileDropEvent::Leave,
+            _ => return None,
+        })
+    }
+}
+
+pub(crate) fn dispatch_file_drop(window: &Window, event: &DragDropEvent) {
+    if let Some(payload) = window.state::<DroppedSources>().event(event) {
+        let _ = window.emit_to(window.label(), "trivium:file-drop", payload);
     }
 }
 
@@ -75,17 +120,43 @@ mod tests {
         let sibling = root.join("sibling.csv");
         let ignored = root.join("other.txt");
         let directory = root.join("folder.csv");
-        for path in [&file, &sibling, &ignored] {
+        let dotfile = root.join(".csv");
+        let removed = root.join("removed.csv");
+        for path in [&file, &sibling, &ignored, &dotfile, &removed] {
             std::fs::write(path, "id\n1\n").unwrap();
         }
         std::fs::create_dir(&directory).unwrap();
         let drops = DroppedSources::default();
-        drops.grant(&[file.clone(), directory.clone(), ignored.clone()]);
+        let paths = vec![
+            file.clone(),
+            directory.clone(),
+            ignored.clone(),
+            dotfile.clone(),
+            removed.clone(),
+            file.clone(),
+        ];
+        let position = tauri::PhysicalPosition::new(0., 0.);
+        let hover = drops.event(&DragDropEvent::Enter {
+            paths: paths.clone(),
+            position,
+        });
+        assert_eq!(
+            serde_json::to_value(hover).unwrap(),
+            serde_json::json!({ "type": "enter", "supported": 2, "ignored": 3 })
+        );
+        assert!(drops.0.lock().is_empty(), "Hover must not grant access");
+        std::fs::remove_file(&removed).unwrap();
+        let drop = drops.event(&DragDropEvent::Drop { paths, position });
+        assert_eq!(
+            serde_json::to_value(drop).unwrap(),
+            serde_json::json!({ "type": "drop", "paths": [file], "ignored": 4 })
+        );
         for (path, allowed) in [
             (&file, true),
             (&sibling, false),
             (&directory, false),
             (&ignored, false),
+            (&dotfile, false),
         ] {
             assert_eq!(
                 selected_input(path.to_str().unwrap(), |p| drops.0.lock().contains(p)).is_ok(),

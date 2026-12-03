@@ -9,6 +9,7 @@ use std::{
 };
 use trivium_engine::{
     error::AppError,
+    import::options::ImportOptions,
     jobs::{self, JobContext, JobKind, PROGRESS_INTERVAL},
     ops::projects::{create_project_with_job, CreateProjectPayload},
     storage,
@@ -115,7 +116,7 @@ fn cancellation_before_publication_removes_staged_database_and_keeps_evidence() 
 fn malformed_input_is_distinct_from_a_failure_to_create_import_storage() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-    let import = |file: &str| {
+    let import = |file: &str, recover| {
         create_project_with_job(
             &store,
             CreateProjectPayload {
@@ -123,20 +124,58 @@ fn malformed_input_is_distinct_from_a_failure_to_create_import_storage() {
                 description: None,
                 delimiter: None,
                 restore_annotations: None,
-                import_options: None,
+                import_options: Some(ImportOptions {
+                    recover,
+                    ..Default::default()
+                }),
             },
             &JobContext::none(),
         )
     };
-    for (file, input, location) in [
-        ("broken.csv", "name,value\nvalid,a\nshort\n", "line 3"),
-        ("broken.json", r#"[{"name":"valid"},{"name":}]"#, "record 2"),
-        ("broken.jsonl", "{\"name\":\"valid\"}\nnot-json\n", "line 2"),
+    for (file, input, recover, diagnostic) in [
+        (
+            "broken.csv",
+            "name,value\nvalid,a\nshort\n",
+            false,
+            "line 3",
+        ),
+        (
+            "unclosed.csv",
+            "name,value\nvalid,a\nbad,\"unfinished\n",
+            false,
+            "Unterminated quoted CSV field starting on line 3",
+        ),
+        (
+            "broken.json",
+            r#"[{"name":"valid"},{"name":}]"#,
+            false,
+            "record 2",
+        ),
+        (
+            "broken.jsonl",
+            "{\"name\":\"valid\"}\nnot-json\n",
+            false,
+            "line 2",
+        ),
+        ("no-objects.json", "[42]", true, "No readable JSON records"),
+        (
+            "unclosed-array.json",
+            r#"[{"name":"unfinished"#,
+            true,
+            "unreadable JSON tail",
+        ),
+        (
+            "unreadable-object.json",
+            r#"{"name":}"#,
+            true,
+            "expected value",
+        ),
+        ("not-an-object.json", "42", true, "must contain an object"),
     ] {
         fs::write(root.path().join(file), input).unwrap();
-        let error = import(file).unwrap_err();
+        let error = import(file, recover).unwrap_err();
         assert!(
-            matches!(&error, AppError::InvalidImportSource(message) if message.contains(location)),
+            matches!(&error, AppError::InvalidImportSource(message) if message.contains(diagnostic)),
             "{file}: {error:?}"
         );
         assert!(store.try_all().unwrap().is_empty());
@@ -150,7 +189,7 @@ fn malformed_input_is_distinct_from_a_failure_to_create_import_storage() {
     )
     .unwrap();
     fs::write(root.path().join("valid.csv"), "name,value\nvalid,a\n").unwrap();
-    let error = import("valid.csv").unwrap_err();
+    let error = import("valid.csv", false).unwrap_err();
     assert!(
         !matches!(&error, AppError::InvalidImportSource(_)),
         "{error:?}"

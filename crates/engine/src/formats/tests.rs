@@ -8,6 +8,16 @@ fn definition(pattern: &str, capture: Option<&str>) -> FormatDefinition {
     .unwrap()
 }
 
+fn ip_pattern_before_sentence_periods(definition: &FormatDefinition) -> String {
+    definition
+        .pattern
+        .replace(r#"|\.(?:\z|[\s"')\]}>;,!?])"#, "")
+        .replace(
+            r"|[0-9A-Fa-f]{0,4}:(?:[0-9A-Fa-f:.]*[0-9A-Fa-f:])?",
+            r"|[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:.]*",
+        )
+}
+
 #[test]
 fn captured_values_reuse_delimiters_and_retain_utf8_cell_offsets() {
     let matcher = CompiledFormat::new(&definition(
@@ -110,10 +120,11 @@ fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes
     let current: FormatDefinition =
         serde_json::from_str(include_str!("../../../../definitions/formats/ipv6.json")).unwrap();
     let mut previous = current.clone();
-    previous.pattern =
-        previous
-            .pattern
-            .replacen(r"[^\p{L}\p{N}_.%/\[\]]", r"[^\p{L}\p{N}_:.%/\[\]]", 1);
+    previous.pattern = ip_pattern_before_sentence_periods(&current).replacen(
+        r"[^\p{L}\p{N}_.%/\[\]]",
+        r"[^\p{L}\p{N}_:.%/\[\]]",
+        1,
+    );
     previous.examples = None;
     for definition in [current, previous] {
         let matcher = CompiledFormat::new(&definition).unwrap();
@@ -141,6 +152,45 @@ fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes
     custom.validation = Some(FormatValidation::Ipv6Like);
     let matcher = CompiledFormat::new(&custom).unwrap();
     assert!(matcher.has_match("dst:2001:db8::1", Some("2001:db8::1")));
+}
+
+#[test]
+fn builtin_ip_periods_keep_sentence_boundaries_without_rescuing_malformed_suffixes() {
+    for (source, text, expected) in [
+        (
+            include_str!("../../../../definitions/formats/ipv4.json"),
+            "宛先 192.0.2.1. dst (192.0.2.1:443.) CIDR 192[.]0[.]2[.]0/24.",
+            ["192.0.2.1", "192.0.2.1:443", "192[.]0[.]2[.]0/24"],
+        ),
+        (
+            include_str!("../../../../definitions/formats/ipv6.json"),
+            "宛先 2001:db8::1. dst ([fe80::1%eth0]:443.) CIDR 2001:db8::/32.",
+            ["2001:db8::1", "[fe80::1%eth0]:443", "2001:db8::/32"],
+        ),
+    ] {
+        let current: FormatDefinition = serde_json::from_str(source).unwrap();
+        let previous = FormatDefinition {
+            pattern: ip_pattern_before_sentence_periods(&current),
+            examples: None,
+            ..current.clone()
+        };
+        for definition in [current, previous] {
+            let matcher = CompiledFormat::new(&definition).unwrap();
+            let found = matcher.occurrences(text).collect::<Vec<_>>();
+            assert_eq!(
+                found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+                expected
+            );
+            for hit in found {
+                assert_eq!(&text[hit.start..hit.end], hit.value);
+                assert_eq!(&text[hit.end..hit.end + 1], ".");
+                for suffix in [".9", "..", "./24", ".:80", ".local", ".[.]5"] {
+                    let malformed = format!("value={}{suffix}", hit.value);
+                    assert!(!matcher.has_match(&malformed, None), "{malformed}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

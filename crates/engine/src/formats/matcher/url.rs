@@ -6,9 +6,6 @@ use regex::Regex;
 use crate::formats::FormatDefinition;
 
 pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static str> {
-    if definition.id != "url" {
-        return None;
-    }
     static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../../../../../definitions/formats/url.json"))
             .expect("valid built-in URL definition")

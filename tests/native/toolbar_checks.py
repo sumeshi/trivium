@@ -30,8 +30,37 @@ def _geometry(web) -> dict:
     """)
 
 
+def _verify_projects_drawer_keyboard(web) -> None:
+    opener = '[aria-label="Open project menu"]'
+    web.script("document.querySelector(arguments[0]).focus();", opener)
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("""
+      const drawer=document.querySelector('.workspace-drawer');
+      return drawer?.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label')==='Close workspace menu';
+    """), bool, "opening Projects puts focus on its close button")
+
+    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "projects-drawer", "actions": [
+        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
+        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
+    ]}]})
+    assert web.script("""
+      const drawer=document.querySelector('.workspace-drawer');
+      return drawer.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label')!=='Close workspace menu';
+    """), "Shift+Tab wraps within Projects"
+    _key(web, "\ue004")
+    assert web.script("""
+      const drawer=document.querySelector('.workspace-drawer');
+      return drawer.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label')==='Close workspace menu';
+    """), "Tab from the last Projects control wraps to its first"
+    _key(web, "\ue00c")
+    wait_for(lambda: web.script("""
+      return !document.querySelector('.workspace-drawer')&&document.activeElement===document.querySelector(arguments[0]);
+    """, opener), bool, "Escape dismisses Projects and restores focus to its opener")
+
+
 def verify_toolbar(web, data, evidence: Path, report: dict) -> None:
     web.close_drawer()
+    _verify_projects_drawer_keyboard(web)
     checks = []
     try:
         for width in [1280, 800, 320]:

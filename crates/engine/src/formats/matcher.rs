@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use super::{catalog::validate_format_id, FormatDefinition, FormatExample};
 use crate::error::AppError;
 
+mod ipv4;
 mod ipv6;
 mod mac;
 mod paths;
@@ -65,9 +66,11 @@ impl CompiledFormat {
             return Err(AppError::Message("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
         }
         let builtin_url = url::builtin_pattern(definition);
+        let builtin_ipv4 = ipv4::builtin_pattern(definition);
         let builtin_ipv6 = ipv6::builtin_pattern(definition);
         let builtin_mac = mac::builtin_pattern(definition);
         let pattern = builtin_url
+            .or(builtin_ipv4)
             .or(builtin_ipv6)
             .or(builtin_mac)
             .unwrap_or(&definition.pattern);
@@ -271,21 +274,22 @@ impl<'a> FormatOccurrences<'a> {
     }
 }
 
-/// Match exact shipped definitions, including snapshots embedded in older presets.
+/// Match the pattern, capture and validation in shipped definitions. A copy's
+/// display name and ID do not affect its results.
 fn builtin_pattern(
     definition: &FormatDefinition,
     current: &'static FormatDefinition,
     previous_patterns: &[&str],
 ) -> Option<&'static str> {
-    if definition.id != current.id
-        || definition.validation != current.validation
-        || definition.value_group != current.value_group
+    if definition.validation != current.validation || definition.value_group != current.value_group
     {
         return None;
     }
     let matches = definition.pattern == current.pattern
-        || previous_patterns
-            .contains(&format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str());
+        || (!previous_patterns.is_empty()
+            && previous_patterns.contains(
+                &format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str(),
+            ));
     matches.then_some(current.pattern.as_str())
 }
 

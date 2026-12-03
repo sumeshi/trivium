@@ -62,7 +62,7 @@ pub use rows::{locate_project_row, query_project_rows};
 pub use rules::{color_rules, save_color_rules};
 pub(crate) use save_destination::SaveDestinations;
 pub use save_destination::{choose_save_destination, export_definition_file};
-pub(crate) use source_access::DroppedSources;
+pub(crate) use source_access::{dispatch_file_drop, DroppedSources};
 pub use stats::column_stats;
 pub use surround::surrounding_rows;
 pub use tags::list_project_tags;

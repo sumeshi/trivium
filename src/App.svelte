@@ -24,6 +24,7 @@
   import type { NearbyIntent } from './lib/nearbyEvents';
   import type { ProjectSummary } from './lib/types';
   import { createFileDrop, DATA_FILE_TYPES, DATA_PICKER_EXTENSIONS } from './lib/fileDrop';
+  import type { FileDropEvent } from './lib/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/saveDrain';
   import { showToast } from './lib/utils/toast';
@@ -67,6 +68,7 @@
   });
 
   let sidebarOpen = true;
+  let sidebar: Sidebar | null = null;
   let deleteCandidate: { id: string; name: string } | null = null;
   let header: Header | null = null;
   let activeView: ProjectView | null = null;
@@ -103,7 +105,15 @@
   });
   const closeState = close.state;
   $: closing = $closeState.phase !== 'idle';
+  $: workspaceBlocked = !closeReady || closing || tabCloseBusy || Boolean(deleteCandidate);
   const editsBlocked = () => !closeReady || close.isBlocked() || tabCloseBusy;
+  const closeSidebar = () => {
+    if (!sidebarOpen) return;
+    sidebarOpen = false;
+    void tick().then(() => {
+      if (!sidebarOpen && !workspaceBlocked) header?.focusProjectMenu();
+    });
+  };
   const fileDrop = createFileDrop({
     blocked: () => !closeReady ? 'Wait for the app to be ready.'
       : close.isBlocked() ? 'Finish the close request before adding files.'
@@ -119,11 +129,13 @@
   });
   const fileDropState = fileDrop.state;
   const handleWindowKeydown = (event: KeyboardEvent) => {
-    if (tabCloseBusy && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-      // Global history shortcuts can bypass the inert workspace while it saves.
+    if (event.key === 'Escape') fileDrop.clear();
+    if (sidebarOpen && !workspaceBlocked && sidebar?.handleKeyboard(event)) return;
+    if ((tabCloseBusy || sidebarOpen) && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+      // Global history shortcuts can otherwise bypass the inert workspace.
       event.preventDefault();
       event.stopImmediatePropagation();
-    } else if (event.key === 'Escape') fileDrop.clear();
+    }
   };
   $: if (closing) fileDrop.clear();
   $: if (closing) deleteCandidate = null;
@@ -209,7 +221,7 @@
         else {
           showToast(result.imported.length === 1
             ? `Imported ${result.imported[0].meta.name}` : `Imported ${result.imported.length} files`);
-          sidebarOpen = false;
+          closeSidebar();
         }
         await tick();
       });
@@ -322,7 +334,7 @@
       await acceptSave(async () => {
         captureActive();
         if (await readProject(() => projectController.selectProject(projectId), 'Failed to load project data.')) {
-          sidebarOpen = false;
+          closeSidebar();
         }
         await tick();
       });
@@ -535,7 +547,7 @@
     void listenToJobEvents({ onStarted: extractions.started, onProgress: extractions.progress, onFinished: extractions.finished })
       .then(stop => { if (appDestroyed) stop(); else stopExtractJobs = stop; })
       .catch(() => { if (!appDestroyed) showToast('Could not track extraction progress.', 'error'); });
-    void getCurrentWebview().onDragDropEvent(event => fileDrop.handle(event.payload))
+    void getCurrentWebview().listen<FileDropEvent>('trivium:file-drop', event => fileDrop.handle(event.payload))
       .then(stop => { if (appDestroyed) stop(); else stopFileDropListener = stop; })
       .catch(() => { if (!appDestroyed) showToast('Could not enable file drops. Use Choose data files.', 'error'); });
   });
@@ -543,17 +555,12 @@
 
 <svelte:window on:blur={() => fileDrop.clear()} on:keydown|capture={handleWindowKeydown} />
 
-<div class="app-shell" inert={!closeReady || $closeState.phase !== 'idle' || tabCloseBusy || Boolean(deleteCandidate)}>
-  <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = !sidebarOpen; }} on:refreshClick={handleRefreshRequest} />
-  <ProjectTabs projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
-    temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
-    on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
-    on:closeOthers={(event) => void handleCloseTabs(event.detail)}
-    on:closeRight={(event) => void handleCloseTabs(event.detail, true)} on:closeAll={() => void handleCloseTabs(null)} />
-
+<div class="app-shell" inert={workspaceBlocked}>
   {#if sidebarOpen}
     <Sidebar
+      bind:this={sidebar}
       {backend}
+      active={!workspaceBlocked}
       projects={$projectState.projects.filter(project => !$projectState.temporaryProjectIds.includes(project.meta.id))}
       selectedProjectId={$projectState.selectedProjectId}
       isLoadingProjects={$projectState.isLoadingProjects}
@@ -579,59 +586,68 @@
       on:createProject={createProject}
       on:cancelImport={cancelImport}
       on:loadProjects={refreshRecent}
-      on:close={() => (sidebarOpen = false)}
+      on:close={closeSidebar}
     />
   {/if}
 
-  <main class="app-main">
-    {#if $projectState.selectedProjectId}
-      {#if $projectState.isLoadingDetail}
-        <div class="flex flex-1 items-center justify-center text-muted">
-          Loading project…
+  <div class="workspace-surface" inert={sidebarOpen}>
+    <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest} />
+    <ProjectTabs projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
+      temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
+      on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
+      on:closeOthers={(event) => void handleCloseTabs(event.detail)}
+      on:closeRight={(event) => void handleCloseTabs(event.detail, true)} on:closeAll={() => void handleCloseTabs(null)} />
+
+    <main class="app-main">
+      {#if $projectState.selectedProjectId}
+        {#if $projectState.isLoadingDetail}
+          <div class="flex flex-1 items-center justify-center text-muted">
+            Loading project…
+          </div>
+        {:else if $projectState.detailError}
+          <div class="project-load-error" role="alert">
+            <h2>Could not open project</h2>
+            <p>{$projectState.detailError}</p>
+            <button type="button" aria-label="Retry loading project" on:click={() => {
+              const projectId = $projectState.selectedProjectId;
+              if (projectId) void handleSelectProject(projectId);
+            }}>Retry</button>
+          </div>
+        {:else if $projectState.projectDetail}
+          {#key $projectState.selectedProjectId}
+          <div class="flex-1 min-h-0" id={`project-panel-${$projectState.selectedProjectId}`} role="tabpanel" aria-labelledby={`project-tab-${$projectState.selectedProjectId}`}>
+            <ProjectView
+              bind:this={activeView}
+              {backend}
+              closing={closing || !closeReady}
+              temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}
+              projectDetail={$projectState.projectDetail}
+              session={sessions.get($projectState.selectedProjectId) ?? null}
+              extractPending={$extractState.pending}
+              openingGroupResults={pendingAnalysisTab !== null}
+              exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
+              runProjectExport={projectExports.start}
+              extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
+              onSessionSnapshot={retainUnmountedSession}
+              on:refresh={handleRefreshRequest}
+              on:summary={handleSummaryUpdate}
+              on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}
+              on:notify={handleNotify}
+              on:extract={(event) => void startExtraction(event.detail)}
+              on:openGroupResults={(event) => void startGroupResults(event.detail)}
+              on:openNearbyResults={(event) => void startNearbyResults(event.detail)}
+            />
+          </div>
+          {/key}
+        {/if}
+      {:else}
+        <div class="empty-workspace">
+          <h2>Select a project</h2>
+          <p>Open the project menu or import a CSV, JSON, or JSONL file to begin.</p>
         </div>
-      {:else if $projectState.detailError}
-        <div class="project-load-error" role="alert">
-          <h2>Could not open project</h2>
-          <p>{$projectState.detailError}</p>
-          <button type="button" aria-label="Retry loading project" on:click={() => {
-            const projectId = $projectState.selectedProjectId;
-            if (projectId) void handleSelectProject(projectId);
-          }}>Retry</button>
-        </div>
-      {:else if $projectState.projectDetail}
-        {#key $projectState.selectedProjectId}
-        <div class="flex-1 min-h-0" id={`project-panel-${$projectState.selectedProjectId}`} role="tabpanel" aria-labelledby={`project-tab-${$projectState.selectedProjectId}`}>
-          <ProjectView
-            bind:this={activeView}
-            {backend}
-            closing={closing || !closeReady}
-            temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}
-            projectDetail={$projectState.projectDetail}
-            session={sessions.get($projectState.selectedProjectId) ?? null}
-            extractPending={$extractState.pending}
-            openingGroupResults={pendingAnalysisTab !== null}
-            exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
-            runProjectExport={projectExports.start}
-            extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
-            onSessionSnapshot={retainUnmountedSession}
-            on:refresh={handleRefreshRequest}
-            on:summary={handleSummaryUpdate}
-            on:iocsSaved={event => projectController.updateIocs(event.detail.projectId, event.detail.entries)}
-            on:notify={handleNotify}
-            on:extract={(event) => void startExtraction(event.detail)}
-            on:openGroupResults={(event) => void startGroupResults(event.detail)}
-            on:openNearbyResults={(event) => void startNearbyResults(event.detail)}
-          />
-        </div>
-        {/key}
       {/if}
-    {:else}
-      <div class="empty-workspace">
-        <h2>Select a project</h2>
-        <p>Open the project menu or import a CSV, JSON, or JSONL file to begin.</p>
-      </div>
-    {/if}
-  </main>
+    </main>
+  </div>
 </div>
 
 {#if deleteCandidate}
@@ -667,6 +683,7 @@
   </div>
 
 <style>
+  .workspace-surface { display: flex; flex: 1; flex-direction: column; min-height: 0; }
   .background-notices { position: fixed; right: 20px; bottom: 44px; z-index: 300; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: min(420px, calc(100vw - 40px)); pointer-events: none; }
   .background-progress { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-strong); font-size: 11px; pointer-events: auto; }
   .background-progress span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

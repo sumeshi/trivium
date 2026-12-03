@@ -5,6 +5,7 @@ use rusqlite::{params, OptionalExtension, TransactionBehavior};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
+    error::BulkUndoRejection,
     jobs::JobContext,
     models::FlagEntry,
 };
@@ -130,7 +131,7 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<usize> {
         )
         .optional()?;
     if exists.is_none() {
-        bail!("No bulk operation to undo.");
+        return Err(BulkUndoRejection::NoOperation.into());
     }
     let mut statement =
         tx.prepare("SELECT row_id,previous_entry,applied_entry FROM bulk_undo ORDER BY row_id")?;
@@ -149,7 +150,7 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<usize> {
             .map(|text| serde_json::from_str(&text))
             .transpose()?;
         if read_entry(&tx, index)? != applied {
-            bail!("Annotation changed since the bulk operation; undo would overwrite it.");
+            return Err(BulkUndoRejection::AnnotationChanged.into());
         }
         delta += flagged_count_delta(applied.as_ref(), previous.as_ref());
         write_entry(&tx, index, previous.as_ref())?;

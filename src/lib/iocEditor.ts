@@ -2,7 +2,7 @@ import { get, writable } from 'svelte/store';
 import type { Backend } from './backend';
 import type { IocEntry, LoadProjectResponse } from './types';
 import { createCellIocEntry, iocEntryError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
-import { errorMessage } from './errors.ts';
+import { errorMessage, isBulkUndoRejected } from './errors.ts';
 import { acceptSave } from './saveDrain.ts';
 
 export interface IocEditorState {
@@ -65,7 +65,10 @@ export function createIocEditor(options: EditorOptions) {
     catch (error) { report(error); return null; }
   };
 
-  async function run(work: (api: Backend, projectId: string, current: () => boolean) => Promise<void>): Promise<boolean> {
+  async function run(
+    work: (api: Backend, projectId: string, current: () => boolean) => Promise<void>,
+    expectedFailure = isIocRuleSourceError,
+  ): Promise<boolean> {
     if (!editable()) return false;
     const api = options.backend(), projectId = owner;
     if (!api || !projectId || options.project()?.project.meta.id !== projectId) {
@@ -77,7 +80,7 @@ export function createIocEditor(options: EditorOptions) {
     state.update(value => ({ ...value, busy: true, error: '', notice: '' }));
     try {
       // The complete accepted flow survives hiding or disposing its panel.
-      await acceptSave(() => work(api, projectId, current), isIocRuleSourceError);
+      await acceptSave(() => work(api, projectId, current), expectedFailure);
       return true;
     } catch (error) {
       if (current()) report(error);
@@ -199,7 +202,7 @@ export function createIocEditor(options: EditorOptions) {
           notice(`${result.updated.toLocaleString()} rows restored.`);
           if (result.updated > 0) options.annotationsChanged();
         }
-      });
+      }, isBulkUndoRejected);
     },
     dispose() {
       disposed = true;

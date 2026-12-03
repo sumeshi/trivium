@@ -327,7 +327,9 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   }
 
   /** Reconcile every save against confirmed storage, then replay pending fields. */
-  async function saveAnnotation(projectId: string, row: CachedRow, patch: AnnotationPatch): Promise<boolean> {
+  async function saveAnnotation(
+    projectId: string, row: CachedRow, patch: AnnotationPatch, onDetachedFailure?: () => void,
+  ): Promise<boolean> {
     if (disposed || get(projectDetail)?.project.meta.id !== projectId) return false;
     const rowIndex = row.row_index;
     const generation = get(viewGeneration);
@@ -373,7 +375,10 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       if (state.scopeKey !== annotationScopeKey() || updated.revision < lastAnnotationRevision) needsAnnotationRefresh = true;
       return true;
     } catch (error) {
-      if (!isCurrent()) return false;
+      if (!isCurrent()) {
+        onDetachedFailure?.();
+        return false;
+      }
       state.patches.delete(sequence);
       publishAnnotation(rowIndex, state);
       throw error;
@@ -429,12 +434,13 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   const setFlag = async (row: CachedRow, flag: FlagSymbol) => {
     if (disposed) return;
-    const projectId = get(projectDetail)?.project.meta.id;
-    if (!projectId) return;
+    const meta = get(projectDetail)?.project.meta;
+    if (!meta?.id) return;
+    const sourceName = meta.source_file_name || meta.name || meta.id;
     const currentRow = get(rowsCache).get(row.row_index) ?? row;
     const nextFlag = normalizeFlag(currentRow.flag) === flag ? "" : flag;
     try {
-      await saveAnnotation(projectId, row, { flag: nextFlag });
+      await saveAnnotation(meta.id, row, { flag: nextFlag }, () => notifyError(`Failed to save flag for ${sourceName}.`));
     } catch {
       notifyError("Failed to save flag.");
     }

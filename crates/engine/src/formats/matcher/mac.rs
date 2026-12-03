@@ -3,9 +3,6 @@ use std::sync::LazyLock;
 use crate::formats::FormatDefinition;
 
 pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static str> {
-    if definition.id != "mac" {
-        return None;
-    }
     static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../../../../../definitions/formats/mac.json"))
             .expect("valid built-in MAC definition")

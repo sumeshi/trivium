@@ -126,7 +126,12 @@ impl PhysicalPositions {
     pub(crate) fn parse_error(&self, location: &str, error: &csv::Error) -> AppError {
         let message = format!("Failed to parse the {location}: {}", self.error(error));
         match error.kind() {
-            csv::ErrorKind::Io(error) if error.kind() != std::io::ErrorKind::InvalidData => {
+            // The quote scanner marks a true EOF inside a quoted field. An
+            // UnexpectedEof from the source reader itself is still a read failure.
+            csv::ErrorKind::Io(io_error)
+                if io_error.kind() != std::io::ErrorKind::InvalidData
+                    && super::quotes::unreadable_tail(error).is_none() =>
+            {
                 AppError::Message(message)
             }
             _ => AppError::InvalidImportSource(message),
@@ -163,6 +168,36 @@ fn missing() -> AppError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{self, Read};
+
+    #[test]
+    fn a_read_failure_inside_a_quoted_field_is_not_a_malformed_source() {
+        struct FailedRead;
+        impl Read for FailedRead {
+            fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "read interrupted",
+                ))
+            }
+        }
+
+        let starts = PhysicalPositions::default();
+        let input = super::super::quotes::QuoteCheckedReader::new(
+            b"\"unfinished".as_slice().chain(FailedRead),
+            b',',
+            None,
+            starts.clone(),
+        );
+        let mut reader = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .from_reader(input);
+        let error = reader.records().next().unwrap().unwrap_err();
+        assert!(matches!(
+            starts.parse_error("CSV data", &error),
+            AppError::Message(message) if message.ends_with("read interrupted")
+        ));
+    }
 
     #[test]
     fn consumed_starts_are_discarded_and_only_the_pending_record_is_cached() {

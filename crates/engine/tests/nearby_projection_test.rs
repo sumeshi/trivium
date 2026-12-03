@@ -13,15 +13,37 @@ use trivium_engine::{
 // These read counters are process-wide. Keep this measurement independent of
 // the Nearby integration cases that open other projects concurrently.
 #[test]
-fn newest_first_nearby_reads_projected_batches_and_keeps_source_order_for_ties() {
-    let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("newest-first.csv");
-    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+fn nearly_ordered_nearby_reuses_projected_batches_and_keeps_source_order_for_ties() {
     let rows = PROJECT_BATCH_ROWS * 5;
+    let tied = (0..rows)
+        .map(|index| (rows - index) / 2)
+        .collect::<Vec<_>>();
+    check_batch_reads("newest-first with ties", &tied);
+    for reverse in [false, true] {
+        let mut ordered = (0..rows)
+            .map(|index| if reverse { rows - 1 - index } else { index })
+            .collect::<Vec<_>>();
+        let boundary = PROJECT_BATCH_ROWS * 4;
+        ordered.swap(boundary - 1, boundary);
+        check_batch_reads(
+            if reverse {
+                "newest first with one swap"
+            } else {
+                "oldest first with one swap"
+            },
+            &ordered,
+        );
+    }
+}
+
+fn check_batch_reads(case_name: &str, timestamps: &[usize]) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.csv");
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let rows = timestamps.len();
     let mut source = BufWriter::new(File::create(&path).unwrap());
     writeln!(source, "time,evidence").unwrap();
-    for index in 0..rows {
-        let nanos = (rows - index) / 2;
+    for (index, nanos) in timestamps.iter().enumerate() {
         writeln!(
             source,
             "2026-12-03T00:00:00.{nanos:09}Z,event {}",
@@ -56,8 +78,11 @@ fn newest_first_nearby_reads_projected_batches_and_keeps_source_order_for_ties()
     )
     .unwrap();
     let stats = project_read_stats();
-    assert!(stats.decoded_row_groups <= 16, "{stats:?}");
-    assert!(stats.decoded_rows <= (rows * 4) as u64, "{stats:?}");
+    assert!(stats.decoded_row_groups <= 16, "{case_name}: {stats:?}");
+    assert!(
+        stats.decoded_rows <= (rows * 4) as u64,
+        "{case_name}: {stats:?}"
+    );
     assert!(
         stats.max_batch_rows <= PROJECT_BATCH_ROWS as u64,
         "{stats:?}"
@@ -70,7 +95,7 @@ fn newest_first_nearby_reads_projected_batches_and_keeps_source_order_for_ties()
         let record = result.unwrap();
         let original: usize = record[0].parse().unwrap();
         assert!((1..=rows).contains(&original));
-        let nanos = (rows + 1 - original) / 2;
+        let nanos = timestamps[original - 1];
         assert_eq!(&record[1], format!("2026-12-03T00:00:00.{nanos:09}Z"));
         assert_eq!(&record[2], format!("event {original}"));
         let key = (nanos, original);

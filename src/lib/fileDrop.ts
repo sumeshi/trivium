@@ -2,12 +2,12 @@ import { writable } from 'svelte/store';
 import { caseInsensitivePickerExtensions } from './pickerExtensions.ts';
 
 export type FileDropEvent =
-  | { type: 'enter' | 'drop'; paths: readonly string[] }
+  | { type: 'enter'; supported: number; ignored: number }
+  | { type: 'drop'; paths: string[]; ignored: number }
   | { type: 'over' }
   | { type: 'leave' };
 export type FileDropState = { supported: number; ignored: number; blocked: string | null };
 const dataExtensions = ['csv', 'json', 'jsonl', 'ndjson'];
-const dataFilePattern = new RegExp(`\\.(${dataExtensions.join('|')})$`, 'i');
 export const DATA_FILE_TYPES = dataExtensions.map(extension => extension.toUpperCase()).join(' / ');
 export const DATA_PICKER_EXTENSIONS = caseInsensitivePickerExtensions(dataExtensions);
 export const UNSUPPORTED_DROP = `Only ${DATA_FILE_TYPES} files are supported.`;
@@ -22,11 +22,6 @@ export function createFileDrop(options: {
   let hover: FileDropState | null = null;
   let disposed = false;
   const clear = () => { if (hover) { hover = null; state.set(null); } };
-  const files = (paths: readonly string[]) => {
-    const unique = [...new Set(paths)];
-    const accepted = unique.filter(path => dataFilePattern.test(path));
-    return { accepted, ignored: unique.length - accepted.length };
-  };
   return {
     state: { subscribe: state.subscribe },
     clear,
@@ -39,18 +34,19 @@ export function createFileDrop(options: {
         if (blocked !== hover.blocked) { hover = { ...hover, blocked }; state.set(hover); }
         return;
       }
-      const { accepted, ignored } = files(event.paths);
       if (event.type === 'enter') {
-        if (!event.paths.length) { clear(); return; }
-        hover = { supported: accepted.length, ignored, blocked: options.blocked() };
+        const { supported, ignored } = event;
+        if (!supported && !ignored) { clear(); return; }
+        hover = { supported, ignored, blocked: options.blocked() };
         state.set(hover);
         return;
       }
       clear();
       const blocked = options.blocked();
       if (blocked) { options.notify(blocked); return; }
-      if (accepted.length) options.select(accepted);
-      if (ignored) options.notify(accepted.length
+      const { paths, ignored } = event;
+      if (paths.length) options.select(paths);
+      if (ignored) options.notify(paths.length
         ? `${ignored} unsupported item${ignored === 1 ? '' : 's'} skipped. ${UNSUPPORTED_DROP}`
         : UNSUPPORTED_DROP);
     },

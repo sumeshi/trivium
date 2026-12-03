@@ -12,7 +12,7 @@ import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVer
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
-import { importSourceErrorMessage, isJobCancelled } from "./errors.ts";
+import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
 import type {
   CellKind,
@@ -692,10 +692,16 @@ class NativeBackend implements Backend {
         payload: {
           projectId: snapshot.projectId,
         },
-      }, snapshot);
+      }, snapshot).catch((error: unknown) => {
+        if (typeof error === "object" && error !== null && "undoRejection" in error
+          && typeof error.undoRejection === "string") {
+          throw new BulkUndoRejectedError(error.undoRejection);
+        }
+        throw error;
+      });
       if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId);
       return result;
-    });
+    }, isBulkUndoRejected);
   }
 
   saveIocs(args: SaveIocsArgs): Promise<void> {

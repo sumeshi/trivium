@@ -642,3 +642,39 @@ try {
   assert.deepEqual(focus, Array.from({length: 2}, () => ['#group-calendar-1', {preventScroll: true}]));
 } finally { panel.$destroy(); }
 `));
+
+test('keyboard removal hands focus to the adjacent level or the add-level selector', () => runSvelteTest(String.raw`
+const columns=['first','middle','last'];
+globalThis.document={body:{},activeElement:null};
+globalThis.__annotations=writable({});
+globalThis.__workspace={backend:writable(null),columnFormats:writable({}),columnLabels:writable(new Map()),
+ projectDetail:writable({project:{meta:{id:'case'}},columns}),groupSelection:writable(null),clearGroupFilter(){},
+ appliedFilters:writable({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null}),
+ createReadScope:()=>({cancelAll(){},dispose(){}})};
+const Panel=await compileHeadless('GroupingPanel');
+const cases=[
+ {levels:columns,removing:'first',expected:['middle','last'],focus:'#group-level-0'},
+ {levels:columns,removing:'middle',expected:['first','last'],focus:'#group-level-1'},
+ {levels:columns,removing:'last',expected:['first','middle'],focus:'#group-level-1'},
+ {levels:['first'],removing:'first',expected:[],focus:'#group-next-column'},
+ {levels:columns,removing:null,expected:[],focus:'#group-next-column'},
+ {levels:columns,removing:'first',expected:['middle','last'],focus:null,detail:1},
+ {levels:columns,removing:'first',expected:['middle','last'],focus:null,changedFocus:true},
+];
+for(const item of cases){
+ const component=await mountHeadless(Panel,{groupColumns:item.levels});
+ const changes=[];
+ component.$inject_state({panel:{isConnected:true,querySelector:selector=>({focus:()=>changes.push(selector)})},
+  nextLevelSelect:{focus:()=>changes.push('#group-next-column')}});
+ const trigger={};
+ document.activeElement=trigger;
+ const event={detail:item.detail??0,currentTarget:trigger};
+ if(item.removing)component.$capture_state().removeLevel(item.removing,event);
+ else component.$capture_state().ungroupAll(event);
+ document.activeElement=item.changedFocus?{}:document.body;
+ for(let step=0;step<4;step++)await tick();
+ assert.deepEqual(component.$capture_state().groupColumns,item.expected);
+ assert.deepEqual(changes,item.focus===null?[]:[item.focus]);
+ component.$destroy();
+}
+`));

@@ -51,6 +51,14 @@ def _verify_keyboard_group_move(web, column_label: str, direction: str, destinat
             lambda value: value == f"group-calendar-{destination}", "Tab continues from the moved group's column control")
 
 
+def _verify_keyboard_group_removal(web, selector: str, focus_id: str) -> None:
+    button = web.node(selector)
+    web.script("arguments[0].focus({preventScroll:true});", button)
+    _key(web, "\ue007")
+    wait_for(lambda: web.script("return document.activeElement.id;"), lambda value: value == focus_id,
+        "keyboard removal focuses the adjacent grouping level or Add level")
+
+
 def _check_drawer_footer(web, label: str) -> None:
     layout = web.script("""
       const footer=document.querySelector(arguments[0]),body=document.querySelector('.analysis-body');
@@ -244,7 +252,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
             _settle(web)
         assert web.query() == selected_query, "Repeated clicks must not duplicate a group filter"
         assert not [entry for entry in web.trace(after=checkpoint) if entry["name"] in {"query_project_rows", "group_tree"}], "Repeated selection must not reload the same results"
-        web.named("Ungroup all", ".grouping-panel")
+        _verify_keyboard_group_removal(web, '.grouping-panel button[title="Remove all grouping levels and their filters"]', "group-next-column")
         web.applied(projectId=project_id, condition=None)
         web.results(len(records))
         assert _levels(web) == [], "Ungroup all removes the only configured level and its filter"
@@ -318,7 +326,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 2 and sum(row["count"] for row in rows) == 10, "reordered root counts")
         _verify_keyboard_group_move(web, "level2", "down", 1, boundary=False)
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "restored root order")
-        web.named("Remove group level3", ".grouping-panel")
+        _verify_keyboard_group_removal(web, '[aria-label="Remove group level3"]', "group-level-1")
         wait_for(lambda: _rows(web), lambda rows: len(rows) == 5 and sum(row["count"] for row in rows) == 10, "removed level aggregation completes")
         web.choose('select[aria-label="Group column"]', columns["large"])
         wait_for(lambda: web.script("return [...document.querySelectorAll('[aria-label=\"Group levels\"] li')].map(e=>e.dataset.groupColumn);"),

@@ -4,6 +4,8 @@
   import { createLatestRequest } from "../../latestRequest";
   import type { Backend } from "../../backend";
   import type { TimeAnalysis } from "../../types";
+  import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../timeAnalysisInputs";
+  import type { TimeAnalysisInputs } from "../../timeAnalysisInputs";
   import { shouldRequestPanel } from "../../panelRequest";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
@@ -14,12 +16,7 @@
   const reads = createReadScope();
 
   export let open = false;
-
-  export let column = "";
-  let gapSeconds: number | null = 60;
-  let sessionMinutes: number | null = 30;
-  let burstWindowSeconds: number | null = 60;
-  let burstMin: number | null = 10;
+  export let inputs: TimeAnalysisInputs = { ...DEFAULT_TIME_ANALYSIS_INPUTS };
   let analysis: TimeAnalysis | null = null;
   let error = "";
   let loading = false;
@@ -35,27 +32,26 @@
   });
 
   $: timeColumns = $projectDetail?.columns ?? [];
+  $: column = inputs.column;
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: annotationRevision = $annotationVersions[projectId] ?? 0;
   $: scope = { projectId, annotationRevision };
 
-  const ready = (value: number | null) => Number.isSafeInteger(value) && (value ?? 0) >= 0;
+  const ready = (value: number | null): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
   const loadAnalysis = async (
     api: Backend,
     activeScope: { projectId: string; annotationRevision: number },
-    activeColumn: string,
-    activeGap: number | null,
-    activeSession: number | null,
-    activeWindow: number | null,
-    activeBurstMin: number | null,
+    activeInputs: TimeAnalysisInputs,
     spec: AppliedFilters
   ) => {
+    const { column, gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } = activeInputs;
     reads.cancelAll();
     const ticket = requests.next();
     analysis = null;
     error = "";
-    if (!ready(activeGap) || !ready(activeSession) || !ready(activeWindow) || !ready(activeBurstMin)) {
+    if (!ready(gapSeconds) || !ready(sessionMinutes) || !ready(burstWindowSeconds) || !ready(burstMin)) {
       loading = false;
       error = "Time analysis settings must be non-negative whole numbers.";
       return;
@@ -65,12 +61,12 @@
       const next = await reads.run("analysis", api, (requestId) => api.timeAnalysis({
         requestId,
         projectId: activeScope.projectId,
-        column: activeColumn,
+        column,
         asDatetime: true,
-        gapSeconds: activeGap ?? 60,
-        sessionMinutes: activeSession ?? 30,
-        burstWindowSeconds: activeWindow ?? 60,
-        burstMin: activeBurstMin ?? 10,
+        gapSeconds,
+        sessionMinutes,
+        burstWindowSeconds,
+        burstMin,
         search: spec.search.trim() || undefined,
         searchColumns: [...spec.searchColumns],
         flagFilter: spec.flag,
@@ -101,17 +97,13 @@
     lastAnalysisKey = "";
   }
 
-  $: analysisKey = JSON.stringify([scope, column, gapSeconds, sessionMinutes, burstWindowSeconds, burstMin, $appliedFilters]);
+  $: analysisKey = JSON.stringify([scope, inputs, $appliedFilters]);
   $: if ($backend && shouldRequestPanel({ open, projectId, column }) && analysisKey !== lastAnalysisKey) {
     lastAnalysisKey = analysisKey;
     void loadAnalysis(
       $backend,
       scope,
-      column,
-      gapSeconds,
-      sessionMinutes,
-      burstWindowSeconds,
-      burstMin,
+      inputs,
       $appliedFilters
     );
   }
@@ -119,23 +111,23 @@
 
 <div class="stats-panel time-panel">
   {#if timeColumns.length > 0}
-    <TimeColumnSelect bind:column label="Time column" />
+    <TimeColumnSelect bind:column={inputs.column} label="Time column" />
     <div class="time-settings">
       <label class="condition-count">
         Gap seconds
-        <input type="number" min="0" step="1" bind:value={gapSeconds} aria-label="Gap seconds" />
+        <input type="number" min="0" step="1" bind:value={inputs.gapSeconds} aria-label="Gap seconds" />
       </label>
       <label class="condition-count">
         Session minutes
-        <input type="number" min="0" step="1" bind:value={sessionMinutes} aria-label="Session minutes" />
+        <input type="number" min="0" step="1" bind:value={inputs.sessionMinutes} aria-label="Session minutes" />
       </label>
       <label class="condition-count">
         Burst window
-        <input type="number" min="0" step="1" bind:value={burstWindowSeconds} aria-label="Burst window seconds" />
+        <input type="number" min="0" step="1" bind:value={inputs.burstWindowSeconds} aria-label="Burst window seconds" />
       </label>
       <label class="condition-count">
         Burst over
-        <input type="number" min="0" step="1" bind:value={burstMin} aria-label="Burst minimum count" />
+        <input type="number" min="0" step="1" bind:value={inputs.burstMin} aria-label="Burst minimum count" />
       </label>
     </div>
     {#if error}

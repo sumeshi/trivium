@@ -29,8 +29,8 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                window.state::<DroppedSources>().grant(paths);
+            if let tauri::WindowEvent::DragDrop(event) = event {
+                dispatch_file_drop(window, event);
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !window.state::<CloseState>().approved() {

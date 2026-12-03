@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::{value::RawValue, Deserializer, Value};
 
-use super::{starts_with_array, strip_utf8_bom};
+use super::{json_parse_error, starts_with_array, strip_utf8_bom};
 use crate::error::AppError;
 use crate::import::strict_json;
 use crate::import::{
@@ -180,10 +180,9 @@ where
         // from which another source record could be recovered.
         let value = strict_json::from_reader(RecordBudget::new(job).reader(reader));
         job.check_cancelled()?;
-        let value =
-            value.map_err(|error| AppError::Message(format!("Failed to parse JSON: {error}")))?;
+        let value = value.map_err(|error| json_parse_error(error, None))?;
         if !value.is_object() {
-            return Err(AppError::Message(
+            return Err(AppError::InvalidImportSource(
                 "The JSON file must contain an object or an array of objects.".into(),
             ));
         }
@@ -201,7 +200,7 @@ where
             .source_record
             .map(|record| format!(" at source record {record}"))
             .unwrap_or_default();
-        return Err(AppError::Message(format!(
+        return Err(AppError::InvalidImportSource(format!(
             "No readable JSON records were found. No project was created. First issue{position}: {}",
             first.reason
         )));
@@ -274,7 +273,10 @@ mod tests {
         impl Read for Broken {
             fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
                 match self.prefix.read(buffer)? {
-                    0 => Err(std::io::Error::other("disk failure")),
+                    0 => Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "disk failure",
+                    )),
                     count => Ok(count),
                 }
             }
@@ -290,6 +292,6 @@ mod tests {
             &RecordBudget::with_limit(&job, 64),
         )
         .unwrap_err();
-        assert!(error.to_string().contains("disk failure"));
+        assert!(matches!(error, AppError::Message(message) if message.contains("disk failure")));
     }
 }

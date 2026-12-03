@@ -144,8 +144,10 @@ def _cancel(web, source: GtkFileSource, pointer: NativePointer, screenshot: Path
     source.wait("drag-end", checkpoint)
 
 
-def _drop(web, source: GtkFileSource, pointer: NativePointer, title: str = "Drop files here") -> None:
+def _drop(web, source: GtkFileSource, pointer: NativePointer, title: str = "Drop files here", *, ignored_hint: str = "") -> None:
     checkpoint = _enter(web, source, pointer, title)
+    if ignored_hint:
+        assert ignored_hint in _overlay(web)["text"], "The hover must describe the same excluded paths as the drop"
     pointer.release()
     source.wait("drag-end", checkpoint)
     sent = source.wait("selection-sent", checkpoint)
@@ -265,17 +267,21 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         report["unverified"].append("Windows OS file drag and drop")
         return
     token = uuid.uuid4().hex[:8]
-    csv = root / f"drop space {token}.csv"
+    csv = root / f"drop space {token}.CsV"
     jsonl = root / f"ドロップ調査 {token}.jsonl"
     note_import = root / f"drop-note-{token}.csv"
     saving_import = root / f"drop-saving-note-{token}.csv"
     unsupported = root / f"drop unsupported {token}.txt"
+    directory = root / f"archive-{token}.csv"
+    dotfile = root / ".csv"
     csv.write_text("host\tmessage\nalpha\tone\nbeta\ttwo\n", encoding="utf-8")
     jsonl.write_text('{"host":"gamma","message":"three"}\n{"host":"delta","message":"four"}\n', encoding="utf-8")
     note_import.write_text("host,message\nnew,one\nnew,two\n", encoding="utf-8")
     saving_import.write_bytes(note_import.read_bytes())
     unsupported.write_text("Not a supported data file", encoding="utf-8")
-    originals = {path: path.read_bytes() for path in [csv, jsonl, note_import, saving_import, unsupported]}
+    directory.mkdir()
+    dotfile.write_bytes(csv.read_bytes())
+    originals = {path: path.read_bytes() for path in [csv, jsonl, note_import, saving_import, unsupported, dotfile]}
     created: list[dict] = []
     pointer = source = None
     web.close_drawer()
@@ -297,8 +303,8 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         _cancel(web, source, pointer, evidence / "native-file-drop-overlay.png")
         assert not web.script("return !!document.querySelector('.workspace-drawer');")
         source.close()
-        source = GtkFileSource([csv, jsonl], evidence, f"{token}-drop")
-        _drop(web, source, pointer)
+        source = GtkFileSource([csv, directory, dotfile, jsonl], evidence, f"{token}-drop")
+        _drop(web, source, pointer, ignored_hint="2 unsupported items will be skipped")
         source.close()
         source = None
         expected = [str(csv), str(jsonl)]
@@ -353,7 +359,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         note_guard = _import_preserves_note(web, note_import, pointer, evidence, created)
         saving_guard = _import_preserves_note(web, saving_import, pointer, evidence, created, saving=True)
         unsupported_start = web.checkpoint()
-        source = GtkFileSource([unsupported], evidence, f"{token}-unsupported")
+        source = GtkFileSource([unsupported, directory, dotfile], evidence, f"{token}-unsupported")
         _drop(web, source, pointer, "Unsupported file type")
         wait_for(lambda: web.view().get("toast", ""),
             lambda value: value == "Only CSV / JSON / JSONL / NDJSON files are supported.", "unsupported dropped files show a format notice", timeout=8)
@@ -366,7 +372,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
             "overlay_before_release": True, "leave_clears_overlay": True, "cancel_preserves_tab_delimiter": True,
             "space_and_unicode_paths": True, "manual_import_only": True, "actual_imported_tabs": 2,
             "csv_tab_and_jsonl_rows_verified": True, "source_bytes_unchanged": True,
-            "unsupported_file_rejected": True, "native_picker_calls": 0,
+            "unsupported_file_rejected": True, "directory_and_bare_extension_rejected": True, "native_picker_calls": 0,
             "nearby_modal_rejects_drop": True, "nearby_cancel_preserves_horizontal_scroll": True}
         report["file_drop"]["overlay_screenshot"] = "native-file-drop-overlay.png"
         report["file_drop"]["import_preserves_note"] = note_guard

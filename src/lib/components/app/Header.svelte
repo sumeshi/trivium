@@ -20,6 +20,7 @@
   let menuOpen = false;
   let appearanceOpen = false;
   let importReportOpen = false;
+  let projectMenuButton: HTMLButtonElement;
   let appearanceDialog: AppearanceDialog | null = null;
   let importReportDialog: ImportReportDialog | null = null;
   let reportProjectId = projectDetail?.project.meta.id ?? null;
@@ -34,6 +35,10 @@
 
   export function focusUnsavedDraft(): void {
     appearanceDialog?.focusThemeDraft();
+  }
+
+  export function focusProjectMenu(): void {
+    projectMenuButton?.focus({ preventScroll: true });
   }
 
   $: meta = projectDetail?.project.meta;
@@ -78,6 +83,7 @@
 <header class="app-header">
   <div class="header-left">
     <button
+      bind:this={projectMenuButton}
       type="button"
       class="icon-button"
       on:click={(event) => { event.stopPropagation(); dispatch('menuClick'); }}

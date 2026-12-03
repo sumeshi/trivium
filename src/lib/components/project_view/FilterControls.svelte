@@ -23,6 +23,8 @@
   import ExtractPanel from './ExtractPanel.svelte';
   import IocRulesPanel from './IocRulesPanel.svelte';
   import type { ExtractPanelState, ExtractPending } from '../../extractTypes';
+  import { DEFAULT_TIME_ANALYSIS_INPUTS } from '../../timeAnalysisInputs';
+  import type { TimeAnalysisInputs } from '../../timeAnalysisInputs';
   import { useWorkspace } from "../../workspaceContext";
   const workspace = useWorkspace();
   const {
@@ -35,6 +37,7 @@
   export let extractPending: ExtractPending | null = null;
   export let extractError: string | null = null;
   export let extractSession: ExtractPanelState | null = null;
+  export let timeAnalysisSession: TimeAnalysisInputs | null = null;
   export let groupSession: GroupPanelSettings | null = null;
   export let groupReady = true;
   export let openingGroupResults = false;
@@ -88,7 +91,7 @@
   // and request scopes remain owned by the mounted panel.
   let timelineColumn = "";
   let timelineView: "flags" | "tags" = "flags";
-  let timeColumn = "";
+  let timeAnalysisInputs = { ...DEFAULT_TIME_ANALYSIS_INPUTS };
   let statsColumn = "";
   let statsHistogramMode: "auto" | "datetime" = "auto";
   let analysisProjectId = "";
@@ -97,8 +100,9 @@
   $: if (($projectDetail?.project.meta.id ?? "") !== analysisProjectId) {
     analysisProjectId = $projectDetail?.project.meta.id ?? "";
     bookmarkMenuOpen = false;
-    timelineColumn = timeColumn = statsColumn = "";
+    timelineColumn = statsColumn = "";
     timelineView = "flags";
+    timeAnalysisInputs = { ...(timeAnalysisSession ?? DEFAULT_TIME_ANALYSIS_INPUTS) };
     extractColumns = extractSession?.selectedColumns ? [...extractSession.selectedColumns] : null;
     extractScope = extractSession?.scope ?? 'filtered';
     if (extractSession?.open) {
@@ -125,6 +129,9 @@
     timeColumn: groupTimeColumn || undefined, sortBy: groupSortBy, sortDirection: groupSortDirection } satisfies GroupPanelSettings);
   export function snapshotExtraction(): ExtractPanelState {
     return { open: activeTool === 'extract', selectedColumns: extractColumns === null ? null : [...extractColumns], scope: extractScope };
+  }
+  export function snapshotTimeAnalysis(): TimeAnalysisInputs {
+    return { ...timeAnalysisInputs };
   }
   export function blocksToolNavigation(): boolean {
     return presetControls?.blocksProjectNavigation() === true || iocPanel?.blocksProjectNavigation() === true
@@ -558,7 +565,7 @@
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
             openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:openResults on:jumpOccurrence />
         {:else if activeTool === 'time'}
-          <TimePanel open={true} bind:column={timeColumn} />
+          <TimePanel open={true} bind:inputs={timeAnalysisInputs} />
         {:else if activeTool === 'timeline'}
           <TimelinePanel open={true} bind:column={timelineColumn} bind:view={timelineView} />
         {:else if activeTool === 'presets'}

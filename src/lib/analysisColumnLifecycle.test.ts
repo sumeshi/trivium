@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
 test('clearing a datetime column retires results, pending responses and queued timeline scans', () => runSvelteTest(String.raw`
+const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/timeAnalysisInputs.ts');
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 const delay=()=>new Promise(done=>setTimeout(done,150));
 for(const name of ['TimePanel','TimelinePanel']){
@@ -16,19 +17,20 @@ for(const name of ['TimePanel','TimelinePanel']){
   filterByRange(){throw Error('Retiring analysis must not change filters.');},
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
  const Panel=await compileHeadless(name);
- const panel=await mountHeadless(Panel,{open:true,column:'timestamp'});
+ const timeInputs=column=>name==='TimePanel'?{inputs:{...DEFAULT_TIME_ANALYSIS_INPUTS,column}}:{column};
+ const panel=await mountHeadless(Panel,{open:true,...timeInputs('timestamp')});
  const state=()=>panel.$capture_state();
  const field=name==='TimePanel'?'analysis':'histogram';
  const result=name==='TimePanel'
   ? {column:'timestamp',gaps:[],sessions:[],bursts:[],missing:0,invalid:0}
   : {column:'timestamp',buckets:[{start:'2026-11-18T00:00:00Z',end:'2026-11-19T00:00:00Z',count:1}],full_range:null,outside:0,missing:0,invalid:0};
  if(name==='TimelinePanel'){
-  panel.$set({column:''});await flush();await delay();
+  panel.$set(timeInputs(''));await flush();await delay();
   assert.equal(pending.length,0,'A cleared selection must not start the previously queued scan.');
-  panel.$set({column:'timestamp'});await flush();await delay();
+  panel.$set(timeInputs('timestamp'));await flush();await delay();
  }
  assert.equal(pending.length,1);
- panel.$set({column:''});await flush();
+ panel.$set(timeInputs(''));await flush();
  const cancelledAtClear=cancelled;
  pending[0].resolve(result);await flush();
  assert.equal(state()[field],null,'An old response cannot repopulate an unselected column.');
@@ -36,22 +38,62 @@ for(const name of ['TimePanel','TimelinePanel']){
  assert.equal(state().error,'');
  assert.ok(cancelledAtClear>0);
  // Reselecting the same column is a new request, not an already-loaded key.
- panel.$set({column:'timestamp'});await flush();if(name==='TimelinePanel')await delay();
+ panel.$set(timeInputs('timestamp'));await flush();if(name==='TimelinePanel')await delay();
  assert.equal(pending.length,2);
  pending[1].resolve(result);await flush();
  assert.deepEqual(state()[field],result);
- panel.$set({column:''});await flush();
+ panel.$set(timeInputs(''));await flush();
  assert.equal(state()[field],null,'Already displayed results must also clear.');
- panel.$set({column:'timestamp'});await flush();if(name==='TimelinePanel')await delay();
+ panel.$set(timeInputs('timestamp'));await flush();if(name==='TimelinePanel')await delay();
  assert.equal(pending.length,3);
  panel.$set({column:''});await flush();
  pending[2].reject(Error('Old scan failed'));await flush();
  assert.equal(state()[field],null);
- assert.equal(state().error,'','An old failure must not appear under the unselected column.');
+ assert.equal(state().error,'',name+': an old failure must not appear under the unselected column.');
  assert.equal(state().loading,false);
  panel.$destroy();
 }
 `, 15_000));
+
+test('Time analysis inputs survive tool and project tab transitions without sharing settings', () => runSvelteTest(String.raw`
+const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
+const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/timeAnalysisInputs.ts');
+document.addEventListener=()=>{};document.removeEventListener=()=>{};
+const workspace=createWorkspaceController();
+const detail=id=>({project:{meta:{id,name:id,total_records:2,hidden_columns:[]}},columns:['recorded','received'],
+ columns_meta:[],column_kinds:{recorded:'datetime',received:'datetime'},column_max_chars:{},color_rules:[],iocs:[],hidden_columns:[]});
+const edited={column:'received',gapSeconds:5,sessionMinutes:0,burstWindowSeconds:10,burstMin:2};
+workspace.projectDetail.set(detail('source'));
+globalThis.__workspace=workspace;
+globalThis.__annotations=writable({});
+const Controls=await compileHeadless('FilterControls');
+const source=await mountHeadless(Controls);
+await source.$capture_state().selectTool('time');
+source.$inject_state({timeAnalysisInputs:{...edited}});
+await source.$capture_state().selectTool('timeline');
+await source.$capture_state().selectTool('time');
+assert.deepEqual(source.snapshotTimeAnalysis(),edited);
+const retained=source.snapshotTimeAnalysis();
+source.$destroy();
+
+workspace.projectDetail.set(detail('other'));
+const other=await mountHeadless(Controls);
+assert.deepEqual(other.snapshotTimeAnalysis(),DEFAULT_TIME_ANALYSIS_INPUTS);
+other.$destroy();
+
+workspace.projectDetail.set(detail('source'));
+const restored=await mountHeadless(Controls,{timeAnalysisSession:retained});
+retained.gapSeconds=99;
+assert.deepEqual(restored.snapshotTimeAnalysis(),edited,'restored inputs are detached from the session snapshot');
+const requests=[];
+workspace.backend.set({timeAnalysis:async args=>{requests.push(args);return {column:args.column,gaps:[],sessions:[],bursts:[],missing:0,invalid:0};}});
+const Panel=await compileHeadless('TimePanel');
+const panel=await mountHeadless(Panel,{open:true,inputs:restored.snapshotTimeAnalysis()});
+for(let i=0;i<6;i++){await Promise.resolve();await tick();}
+const {column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin}=requests.at(-1);
+assert.deepEqual({column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin},edited);
+panel.$destroy();restored.$destroy();workspace.dispose();
+`));
 
 test('column stats reloads a numeric histogram after visiting a text column', () => runSvelteTest(String.raw`
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};

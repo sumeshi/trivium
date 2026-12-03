@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     fs::File,
     io::{Cursor, Read, Seek, SeekFrom},
+    ops::Range,
     path::Path,
 };
 
@@ -191,14 +192,8 @@ impl ProjectBatchReader {
     /// compressed group when the caller moves between batches within it.
     pub(crate) fn batch_at_row(&mut self, row: usize, job: &JobContext) -> Result<ProjectBatch> {
         job.check_cancelled()?;
-        let index = self.groups.partition_point(|group| group.end <= row);
-        let group = self
-            .groups
-            .get(index)
-            .filter(|group| (group.start..group.start + group.decode_rows).contains(&row))
-            .context("Requested row is outside the projected Parquet groups")?;
-        let start = (row - group.start) / PROJECT_BATCH_ROWS * PROJECT_BATCH_ROWS;
-        let offset = group.start + start;
+        let (index, range) = self.batch_location(row)?;
+        let start = range.start - self.groups[index].start;
         if self.active.is_none() || self.group_index != index + 1 {
             self.active = None;
             self.group_index = index;
@@ -209,9 +204,48 @@ impl ProjectBatchReader {
             .as_mut()
             .context("Missing projected Parquet group")?;
         active.next_row = start;
-        self.offset = offset;
+        self.offset = range.start;
         self.read_next(Some(job))?
             .context("Missing projected Parquet batch")
+    }
+
+    /// Test whether one retained batch can serve the requested order within
+    /// the caller's read budget, without decoding or loading any column data.
+    pub(crate) fn batch_visits_at_most(
+        &self,
+        rows: &[usize],
+        limit: usize,
+        job: &JobContext,
+    ) -> Result<bool> {
+        let mut range = 0..0;
+        let mut visits = 0;
+        for (position, &row) in rows.iter().enumerate() {
+            if position.is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            if !range.contains(&row) {
+                visits += 1;
+                if visits > limit {
+                    return Ok(false);
+                }
+                (_, range) = self.batch_location(row)?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn batch_location(&self, row: usize) -> Result<(usize, Range<usize>)> {
+        let index = self.groups.partition_point(|group| group.end <= row);
+        let group = self
+            .groups
+            .get(index)
+            .filter(|group| (group.start..group.start + group.decode_rows).contains(&row))
+            .context("Requested row is outside the projected Parquet groups")?;
+        let start = (row - group.start) / PROJECT_BATCH_ROWS * PROJECT_BATCH_ROWS;
+        let end = start
+            .saturating_add(PROJECT_BATCH_ROWS)
+            .min(group.decode_rows);
+        Ok((index, group.start + start..group.start + end))
     }
 
     /// Checks cancellation before every row-group I/O and decoded batch.

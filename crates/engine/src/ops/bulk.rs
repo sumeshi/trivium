@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     annotation::AnnotationPatch,
-    error::AppError,
+    error::{AppError, BulkUndoRejection},
     jobs::JobContext,
     storage::{apply_bulk_patch, project_revision, undo_bulk_patch},
     store::ProjectsStore,
@@ -245,7 +245,11 @@ pub fn bulk_undo_with_job(
     {
         return Err(AppError::Message("Project not found.".into()));
     }
-    let updated =
-        undo_bulk_patch(&store.database_path(&payload.project_id), job).map_err(AppError::from)?;
+    let updated = undo_bulk_patch(&store.database_path(&payload.project_id), job).map_err(
+        |error| match error.downcast::<BulkUndoRejection>() {
+            Ok(rejection) => AppError::from(rejection),
+            Err(error) => AppError::from(error),
+        },
+    )?;
     Ok(BulkApplied { updated })
 }

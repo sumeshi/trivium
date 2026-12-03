@@ -26,8 +26,8 @@ def main() -> None:
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     for path in args.files:
-        if not path.resolve().is_file():
-            raise ValueError("The drag source requires an existing fixture file")
+        if not path.exists():
+            raise ValueError("The drag source requires an existing fixture path")
 
     gtk, gdk = CDLL("libgtk-3.so.0"), CDLL("libgdk-3.so.0")
     gobject, glib = CDLL("libgobject-2.0.so.0"), CDLL("libglib-2.0.so.0")

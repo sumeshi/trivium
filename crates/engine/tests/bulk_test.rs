@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::error::{AppError, BulkUndoRejection};
 use trivium_engine::jobs::JobContext;
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
@@ -611,6 +612,10 @@ fn undo_is_independent_per_project() {
 fn undo_refuses_to_overwrite_a_later_update() {
     let (root, store, id, _ids) = setup(false);
 
+    assert!(matches!(
+        bulk_undo(&store, BulkUndoPayload { project_id: id }),
+        Err(AppError::BulkUndoRejected(BulkUndoRejection::NoOperation))
+    ));
     bulk_update(
         &store,
         previewed(&store, payload(id, "all", None, None, "safe", None)),
@@ -630,6 +635,10 @@ fn undo_refuses_to_overwrite_a_later_update() {
 
     let error = bulk_undo(&store, BulkUndoPayload { project_id: id })
         .expect_err("undo must not overwrite a later update");
+    assert!(matches!(
+        error,
+        AppError::BulkUndoRejected(BulkUndoRejection::AnnotationChanged)
+    ));
     assert!(
         error
             .to_string()

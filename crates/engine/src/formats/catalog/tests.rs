@@ -112,6 +112,103 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
 }
 
 #[test]
+fn copies_keep_the_builtin_capture_semantics_after_saving_and_reading_back() {
+    let directory = Directory::new();
+    let builtins = list_formats(&directory.0).unwrap();
+    for (id, text, expected) in [
+        (
+            "mac",
+            "srcmac:00:1A:2b:3C:4d:5E srcmac:00:11:22:33:44:55:66",
+            vec!["00:1A:2b:3C:4d:5E"],
+        ),
+        (
+            "url",
+            "https://example.org/one?next=/owners'/reports;https://other.example.org/two",
+            vec![
+                "https://example.org/one?next=/owners'/reports",
+                "https://other.example.org/two",
+            ],
+        ),
+        (
+            "windows-path",
+            r#"Opened "C:\Program Files\Vendor\Logs""#,
+            vec![r"C:\Program Files\Vendor\Logs"],
+        ),
+        (
+            "unc-path",
+            r#"Copied "\\fileserver\shared reports\archive""#,
+            vec![r"\\fileserver\shared reports\archive"],
+        ),
+        (
+            "posix-path",
+            r#"Wrote "/home/alice/case notes/report.txt""#,
+            vec!["/home/alice/case notes/report.txt"],
+        ),
+        (
+            "ipv6",
+            "dest:[2001:db8::1]:443. Invalid=2001:db8::[::1]",
+            vec!["[2001:db8::1]:443"],
+        ),
+    ] {
+        let original = &builtins
+            .iter()
+            .find(|entry| entry.definition.id == id)
+            .unwrap()
+            .definition;
+        let mut copy = original.clone();
+        copy.id = format!("review-{id}-copy");
+        copy.name.push_str(" copy");
+        assert!(!save_format(&directory.0, &copy).unwrap().builtin);
+        let saved = list_formats(&directory.0)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.definition.id == copy.id)
+            .unwrap();
+        assert!(!saved.builtin);
+        assert_eq!(saved.definition, copy);
+        let builtin_matcher = CompiledFormat::new(original).unwrap();
+        let copy_matcher = CompiledFormat::new(&saved.definition).unwrap();
+        let occurrences = copy_matcher.occurrences(text).collect::<Vec<_>>();
+        assert!(
+            occurrences
+                .iter()
+                .copied()
+                .eq(builtin_matcher.occurrences(text)),
+            "{id}"
+        );
+        assert_eq!(
+            occurrences.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn changing_a_copied_regex_uses_the_edited_definition() {
+    let directory = Directory::new();
+    let original = list_formats(&directory.0)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.definition.id == "windows-path")
+        .unwrap()
+        .definition;
+    let mut edited = original.clone();
+    edited.id = "edited-windows-path".into();
+    edited.name.push_str(" copy");
+    edited.pattern = format!("(?:{})", original.pattern);
+    let matcher =
+        CompiledFormat::new(&save_format(&directory.0, &edited).unwrap().definition).unwrap();
+    assert_eq!(
+        matcher
+            .occurrences(r#"Opened "C:\Program Files\Vendor\Logs""#)
+            .next()
+            .unwrap()
+            .value,
+        r"C:\Program"
+    );
+}
+
+#[test]
 fn invalid_replacement_preserves_a_saved_user_definition() {
     let directory = Directory::new();
     let definition = custom("preserved");

@@ -7,15 +7,17 @@ pub(super) const QUOTED_CAPTURES: [&str; 2] = ["path_in_double_quotes", "path_in
 /// Balanced quotes establish the path boundaries independently of whitespace
 /// and file extensions. Keep the usual pattern for unquoted paths.
 pub(super) fn quoted_pattern(definition: &FormatDefinition) -> Option<String> {
-    let (builtin, prefix) = match definition.id.as_str() {
-        "windows-path" => (&*WINDOWS, r"[A-Za-z]:\\"),
-        "unc-path" => (&*UNC, r"\\\\[^\\\s\x22\x27<>|:/]+\\"),
-        "posix-path" => (&*POSIX, "/"),
-        _ => return None,
-    };
-    super::builtin_pattern(definition, builtin, &[])?;
+    let (prefix, posix) = [
+        (&*WINDOWS, r"[A-Za-z]:\\", false),
+        (&*UNC, r"\\\\[^\\\s\x22\x27<>|:/]+\\", false),
+        (&*POSIX, "/", true),
+    ]
+    .into_iter()
+    .find_map(|(builtin, prefix, posix)| {
+        super::builtin_pattern(definition, builtin, &[]).map(|_| (prefix, posix))
+    })?;
     let quoted = |name, quote| {
-        let body = if definition.id == "posix-path" {
+        let body = if posix {
             let component = format!(r"[^\x00\r\n/{quote}]+");
             format!("{component}(?:/{component})*/?")
         } else {

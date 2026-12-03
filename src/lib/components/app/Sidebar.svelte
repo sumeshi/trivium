@@ -1,17 +1,19 @@
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import type { ImportOptions as ImportOptionsData, ProjectSummary } from '../../types';
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
   import { defaultImportOptions, isCsvSource } from '../../importOptions';
+  import { createCompositionGuard, isTabKey } from '../../keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
   const dispatch = createEventDispatcher();
 
   export let projects: ProjectSummary[];
   export let backend: Backend;
+  export let active = true;
   export let selectedProjectId: string | null;
   export let isLoadingProjects: boolean;
   export let deletingProjectIds: string[] = [];
@@ -27,6 +29,9 @@
   export let importFailures: ProjectImportFailure[] = [];
   export let canCreateProject: boolean;
 
+  let panel: HTMLElement;
+  let closeButton: HTMLButtonElement;
+  const composition = createCompositionGuard();
   let selectedFile = '';
   $: pendingFileName = pendingFilePaths[0]?.split(/[/\\]/).at(-1) ?? '';
   $: reviewPath = pendingFilePaths.includes(selectedFile) ? selectedFile : pendingFilePaths[0] ?? '';
@@ -53,6 +58,31 @@
   const changeDelimiter = (delimiter: string) => {
     if (isCsvSource(reviewPath)) dispatch('delimiterChange', { path: reviewPath, delimiter });
   };
+
+  const focusDrawer = async (drawer: HTMLElement) => {
+    await tick();
+    if (active && drawer.isConnected && !drawer.contains(document.activeElement)) closeButton?.focus({ preventScroll: true });
+  };
+  $: if (active && panel) void focusDrawer(panel);
+
+  export function handleKeyboard(event: KeyboardEvent): boolean {
+    if (!panel || (!isTabKey(event) && event.key !== 'Escape')) return false;
+    event.stopImmediatePropagation();
+    if (composition.blocksShortcut(event)) return true;
+    event.preventDefault();
+    if (event.key === 'Escape') {
+      dispatch('close');
+      return true;
+    }
+
+    const controls = [...panel.querySelectorAll<HTMLElement>('button,input,select,textarea,summary,[tabindex]')]
+      .filter(control => control.tabIndex >= 0 && !control.matches(':disabled') && control.getClientRects().length > 0);
+    const index = controls.findIndex(control => control === document.activeElement);
+    const next = index < 0 ? (event.shiftKey ? controls.length - 1 : 0)
+      : (index + (event.shiftKey ? controls.length - 1 : 1)) % controls.length;
+    (controls[next] ?? panel).focus();
+    return true;
+  }
 </script>
 
 <div
@@ -63,20 +93,27 @@
     type="button"
     class="drawer-scrim"
     aria-label="Close workspace menu"
+    tabindex="-1"
     on:click={() => dispatch('close')}
   ></button>
   <div
     class="workspace-drawer"
+    bind:this={panel}
     role="dialog"
     aria-modal="true"
+    aria-labelledby="workspace-projects-title"
+    tabindex="-1"
+    on:compositionstart={composition.start}
+    on:compositionend={composition.end}
     transition:fly={{ x: -24, duration: 160 }}
   >
     <header class="drawer-header">
       <div>
         <p class="eyebrow">Workspace</p>
-        <h2>Projects</h2>
+        <h2 id="workspace-projects-title">Projects</h2>
       </div>
       <button
+        bind:this={closeButton}
         type="button"
         class="icon-button"
         on:click={() => dispatch('close')}

@@ -160,6 +160,69 @@ test("an invalid IOC query can be corrected without poisoning export or close", 
   });
 });
 
+for (const undoRejection of [
+  "No bulk operation to undo.",
+  "Annotation changed since the bulk operation; undo would overwrite it.",
+]) {
+  test(`Bulk and IOC Undo keep export and close available after: ${undoRejection}`, async () => {
+    const projectId = undoRejection;
+    const gate = deferred();
+    const order: string[] = [];
+    await withBackend(async command => {
+      order.push(command);
+      if (command === "bulk_undo") {
+        await gate.promise;
+        throw { undoRejection };
+      }
+      assert.equal(command, "export_project");
+      return { rows: 2 };
+    }, async backend => {
+      const project = { project: { meta: { id: projectId } } } as LoadProjectResponse;
+      const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
+      editor.initialize(projectId, []);
+      const direct = assert.rejects(backend.bulkUndo({ projectId }), { message: undoRejection });
+      const fromIoc = editor.undo();
+      const exporting = backend.exportProject({ projectId, destination: "/synthetic/rows.csv" });
+      sealSaveAdmission();
+      let flushed = false;
+      const closing = flushAllSaves().then(() => { flushed = true; });
+      try {
+        await turn();
+        assert.deepEqual(order, ["bulk_undo"]);
+        assert.equal(flushed, false);
+      } finally {
+        gate.resolve();
+      }
+
+      const [, undone, exported] = await Promise.all([direct, fromIoc, exporting, closing]);
+      assert.equal(undone, false);
+      assert.equal(get(editor.state).error, undoRejection);
+      assert.equal(exported.rows, 2);
+      assert.deepEqual(order, ["bulk_undo", "bulk_undo", "export_project"]);
+      editor.dispose();
+    });
+  });
+}
+
+test("a Bulk Undo storage failure remains visible to close and export", async () => {
+  const projectId = "undo-storage-failure";
+  const order: string[] = [];
+  await withBackend(command => {
+    order.push(command);
+    if (command === "bulk_undo") throw "disk full";
+    assert.equal(command, "export_project");
+    return { rows: 2 };
+  }, async backend => {
+    await assert.rejects(backend.bulkUndo({ projectId }), /disk full/);
+    await assert.rejects(flushAllSaves(), /save or export failed/);
+    const args = { projectId, destination: "/synthetic/rows.csv" };
+    await assert.rejects(backend.exportProject(args), /annotation could not be saved/);
+    assert.deepEqual(order, ["bulk_undo"]);
+    assert.equal((await backend.exportProject(args)).rows, 2);
+    assert.deepEqual(order, ["bulk_undo", "export_project"]);
+  });
+});
+
 test("Save & apply reserves the case before the first IOC write and drains before later annotations or exports", async () => {
   const firstSave = deferred(), statusSave = deferred();
   const order: string[] = [];

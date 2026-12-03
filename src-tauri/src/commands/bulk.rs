@@ -1,7 +1,9 @@
+use serde::Serialize;
 use tauri::State;
 
 use crate::commands::job::run_job_with_request;
 use crate::state::AppState;
+use trivium_engine::error::AppError;
 use trivium_engine::jobs::JobKind;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{BulkAnnotatePayload, BulkApplied, BulkCount, BulkUndoPayload};
@@ -38,6 +40,16 @@ pub async fn bulk_update(
     .await
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum BulkUndoFailure {
+    Rejected {
+        #[serde(rename = "undoRejection")]
+        message: String,
+    },
+    Other(String),
+}
+
 /// Restores the rows touched by the last bulk update.
 #[tauri::command]
 pub async fn bulk_undo(
@@ -45,11 +57,17 @@ pub async fn bulk_undo(
     state: State<'_, AppState>,
     payload: BulkUndoPayload,
     request_id: Option<String>,
-) -> Result<BulkApplied, String> {
+) -> Result<BulkApplied, BulkUndoFailure> {
     let store = state.projects.clone();
     let project_id = Some(payload.project_id);
     run_job_with_request(app, JobKind::Mutation, project_id, request_id, move |job| {
-        ops::bulk::bulk_undo_with_job(&store, payload, &job)
+        match ops::bulk::bulk_undo_with_job(&store, payload, &job) {
+            Err(AppError::BulkUndoRejected(rejection)) => Ok(Err(BulkUndoFailure::Rejected {
+                message: rejection.to_string(),
+            })),
+            result => result.map(Ok),
+        }
     })
     .await
+    .map_err(BulkUndoFailure::Other)?
 }
