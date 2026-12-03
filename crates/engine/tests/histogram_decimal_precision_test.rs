@@ -85,8 +85,8 @@ impl Fixture {
         }
     }
 
-    fn histogram(&self, range: Option<(&str, &str)>) -> Result<Histogram, String> {
-        let mut payload = json!({"projectId":self.id,"column":self.column,"buckets":3});
+    fn histogram(&self, buckets: usize, range: Option<(&str, &str)>) -> Result<Histogram, String> {
+        let mut payload = json!({"projectId":self.id,"column":self.column,"buckets":buckets});
         if let Some((min, max)) = range {
             payload["range"] = json!({"min":min,"max":max});
         }
@@ -147,11 +147,15 @@ impl Fixture {
         assert_eq!(fs::read(&self.data).unwrap(), self.data_bytes);
     }
 
-    fn all_histograms(&self, range: Option<(&str, &str)>) -> Vec<(Histogram, bool)> {
+    fn all_histograms(
+        &self,
+        buckets: usize,
+        range: Option<(&str, &str)>,
+    ) -> Vec<(Histogram, bool)> {
         let rows = (0..self.series.len()).collect::<Vec<_>>();
         vec![
             (
-                histogram_series_ranged(&self.column, &self.series, &rows, 3, range).unwrap(),
+                histogram_series_ranged(&self.column, &self.series, &rows, buckets, range).unwrap(),
                 false,
             ),
             (
@@ -159,7 +163,7 @@ impl Fixture {
                     &self.column,
                     &self.series,
                     &rows,
-                    3,
+                    buckets,
                     range,
                     &self.flags,
                     false,
@@ -167,7 +171,7 @@ impl Fixture {
                 .unwrap(),
                 true,
             ),
-            (self.histogram(range).unwrap(), true),
+            (self.histogram(buckets, range).unwrap(), true),
         ]
     }
 }
@@ -182,7 +186,7 @@ fn explicit_decimal_ranges_keep_distinct_values_that_round_to_the_same_float() {
     ] {
         let fixture = Fixture::new(&values);
         for bound in values {
-            for (histogram, annotated) in fixture.all_histograms(Some((bound, bound))) {
+            for (histogram, annotated) in fixture.all_histograms(3, Some((bound, bound))) {
                 assert_eq!(histogram.outside, 1, "{bound}: {histogram:?}");
                 fixture.assert_intervals(&histogram, annotated);
             }
@@ -205,7 +209,7 @@ fn reversed_exact_decimal_ranges_are_rejected_before_float_rounding() {
         false,
     )
     .is_err());
-    assert!(fixture.histogram(range).is_err());
+    assert!(fixture.histogram(3, range).is_err());
     assert_eq!(fs::read(&fixture.source).unwrap(), fixture.source_bytes);
     assert_eq!(fs::read(&fixture.data).unwrap(), fixture.data_bytes);
 }
@@ -219,7 +223,7 @@ fn automatic_decimal_bucket_labels_preserve_exact_source_extents_and_query_count
         ["1e-400", "2e-400"],
     ] {
         let fixture = Fixture::new(&values);
-        for (histogram, annotated) in fixture.all_histograms(None) {
+        for (histogram, annotated) in fixture.all_histograms(3, None) {
             assert_eq!(histogram.outside, 0);
             assert_eq!(histogram.buckets.first().unwrap().start, values[0]);
             assert_eq!(histogram.buckets.last().unwrap().end, values[1]);
@@ -232,7 +236,7 @@ fn automatic_decimal_bucket_labels_preserve_exact_source_extents_and_query_count
 fn finite_extrema_that_overflow_the_float_span_keep_exact_bucket_membership() {
     let fixture = Fixture::new(&["-1e308", "0", "1e308"]);
     for range in [None, Some(("-1e308", "1e308"))] {
-        for (histogram, annotated) in fixture.all_histograms(range) {
+        for (histogram, annotated) in fixture.all_histograms(3, range) {
             assert_eq!(histogram.buckets.first().unwrap().start, "-1e308");
             assert_eq!(histogram.buckets.last().unwrap().end, "1e308");
             assert_eq!(
@@ -247,4 +251,44 @@ fn finite_extrema_that_overflow_the_float_span_keep_exact_bucket_membership() {
             fixture.assert_intervals(&histogram, annotated);
         }
     }
+}
+
+#[test]
+fn collapsed_float_axes_keep_distinct_equal_width_decimal_intervals() {
+    for values in [
+        [
+            "9007199254740992.1",
+            "9007199254740992.2",
+            "9007199254740992.3",
+        ],
+        ["1e-400", "2e-400", "3e-400"],
+        ["-3e-400", "-2e-400", "-1e-400"],
+        ["-1e-400", "0", "1e-400"],
+    ] {
+        let fixture = Fixture::new(&values);
+        for range in [None, Some((values[0], values[2]))] {
+            for (histogram, annotated) in fixture.all_histograms(2, range) {
+                assert_eq!(histogram.buckets[0].start, values[0]);
+                assert_eq!(histogram.buckets[0].end, values[1]);
+                assert_eq!(histogram.buckets[1].start, values[1]);
+                assert_eq!(histogram.buckets[1].end, values[2]);
+                assert_eq!(
+                    (histogram.buckets[0].count, histogram.buckets[1].count),
+                    (1, 2)
+                );
+                fixture.assert_intervals(&histogram, annotated);
+            }
+            for (histogram, annotated) in fixture.all_histograms(3, range) {
+                assert!(histogram.buckets.iter().all(|bucket| bucket.count == 1));
+                fixture.assert_intervals(&histogram, annotated);
+            }
+        }
+    }
+}
+
+#[test]
+fn collapsed_float_axes_reject_exponent_alignment_above_the_boundary_budget() {
+    let fixture = Fixture::new(&["1e-400", "1e-1000000000"]);
+    let error = fixture.histogram(2, None).unwrap_err();
+    assert!(error.contains("32 MiB exact boundary budget"), "{error}");
 }

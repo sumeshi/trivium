@@ -93,3 +93,61 @@ fn explicit_projection_reveals_saved_hidden_columns_without_changing_query_or_st
     }
     assert_eq!(std::fs::read(source).unwrap(), bytes);
 }
+
+#[test]
+fn selection_membership_uses_the_full_current_annotation_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.csv");
+    std::fs::write(&source, b"host\nalpha\nbeta\ngamma\n").unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let meta = ops::projects::create_project(
+        &store,
+        serde_json::from_value(json!({"path": source})).unwrap(),
+    )
+    .unwrap()
+    .meta;
+    let set_flag = |row, flag: &str| {
+        ops::flags::update_flag(
+            &store,
+            serde_json::from_value(json!({"projectId": meta.id,"row_index": row,"flag": flag}))
+                .unwrap(),
+        )
+        .unwrap();
+    };
+    set_flag(0, "critical");
+    set_flag(2, "critical");
+
+    let payload = || {
+        serde_json::from_value(json!({
+            "projectId": meta.id, "flagFilter": "critical",
+            "offset": 1, "limit": 1, "sortKey": meta.columns[0].id, "sortDirection": "desc"
+        }))
+        .unwrap()
+    };
+    let query = || {
+        ops::rows::query_project_rows_with_selection(
+            &store,
+            payload(),
+            Some(&[]),
+            Some(&[0, 1, 2]),
+            &JobContext::none(),
+        )
+        .unwrap()
+    };
+    // Repeat against the result cache. Row 2 matches even though only row 0 is on the page.
+    for _ in 0..2 {
+        let page = query();
+        assert_eq!(page.rows[0].row_index, 0);
+        assert_eq!(page.matching_selected_row_ids.as_deref(), Some(&[2, 0][..]));
+    }
+    set_flag(0, "");
+    let page = query();
+    assert!(page.rows.is_empty());
+    assert_eq!(page.matching_selected_row_ids.as_deref(), Some(&[2][..]));
+    let cli = ops::rows::query_project_rows(&store, payload()).unwrap();
+    assert!(!serde_json::to_value(cli)
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .contains_key("matching_selected_row_ids"));
+}

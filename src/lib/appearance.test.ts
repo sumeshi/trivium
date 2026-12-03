@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { get } from "svelte/store";
+import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 import { EDITABLE_THEME_COLORS, exportTheme, getUserTheme, parseSavedTheme, parseUserTheme,
   registerUserTheme, THEME_OPTIONS, themeBase, themeTokens } from "./themeModel.ts";
 import type { UserTheme } from "./themeModel.ts";
@@ -231,7 +232,7 @@ test("failed custom theme writes never replace the active palette or register un
   });
 });
 
-test("theme imports use the bounded native reader and a rejected source leaves the palette and catalog unchanged", async () => {
+test("theme imports use the bounded native reader and a rejected source allows close", async () => {
   await environment(async f => {
     await setTheme("dark");
     const source = "/source/rejected.json", before = f.writes.length;
@@ -241,9 +242,62 @@ test("theme imports use the bounded native reader and a rejected source leaves t
     assert.equal(f.writes.length, before);
     assert.ok(f.calls.includes("read_import_text"));
     assert.ok(!f.calls.includes("plugin:fs|stat") && !f.calls.includes("plugin:fs|read_text_file"));
-    await assert.rejects(flushAllSaves(), /save or export failed/);
+    await flushAllSaves();
   });
 });
+
+test("an invalid theme selected in Appearance reports its error and allows close", () => runSvelteTest(String.raw`
+globalThis.window={};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {flushAllSaves}=await import('./src/lib/saveDrain.ts');
+const commands=[];
+let finishRead, startRead;
+const reading=new Promise(resolve=>{startRead=resolve;});
+mockIPC(command=>{
+ commands.push(command);
+ if(command==='plugin:dialog|open') return '/source/invalid.json';
+ if(command==='read_import_text') return new Promise(resolve=>{finishRead=resolve;startRead();});
+ throw new Error('Unexpected IPC '+command);
+});
+const Appearance=await compileHeadless('../app/AppearanceDialog');
+const dialog=await mountHeadless(Appearance);
+const importing=dialog.$capture_state().importTheme();
+await reading;
+let closed=false;
+const closing=flushAllSaves().then(()=>{closed=true;});
+await tick();
+assert.equal(closed,false,'closing waits for the accepted theme read');
+finishRead('{ broken json');
+await Promise.all([importing,closing]);
+assert.equal(closed,true);
+assert.equal(dialog.$capture_state().failed,true);
+assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
+dialog.$destroy();clearMocks();
+`));
+
+test("an accepted appearance export writes after its picker resolves and close sees write failures", () => runSvelteTest(String.raw`
+globalThis.window={};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {flushAllSaves,sealSaveAdmission}=await import('./src/lib/saveDrain.ts');
+let choose, rejectWrite, startWrite;
+const writing=new Promise(resolve=>{startWrite=resolve;});
+mockIPC(command=>{
+ if(command==='choose_save_destination') return new Promise(resolve=>{choose=resolve;});
+ if(command==='export_definition_file') return new Promise((_resolve,reject)=>{rejectWrite=reject;startWrite();});
+ throw new Error('Unexpected IPC '+command);
+});
+const Appearance=await compileHeadless('../app/AppearanceDialog');
+const dialog=await mountHeadless(Appearance);
+const exporting=dialog.$capture_state().exportCurrent();
+sealSaveAdmission();
+const closing=assert.rejects(flushAllSaves(),/A save or export failed/);
+choose('/output/theme.json');
+await writing;
+rejectWrite('Disk is full');
+await Promise.all([exporting,closing]);
+assert.equal(dialog.$capture_state().message,'Disk is full');
+dialog.$destroy();clearMocks();
+`));
 
 test("wallpaper slider coalesces file writes and normal close drains the last accepted setting", async () => {
   await environment(async f => {
@@ -315,7 +369,7 @@ test("pending image imports merge later settings and a failed second import reta
     f.imageHandler(async (command, args) => {
       if (command !== "import_wallpaper") return managed;
       imports += 1;
-      if ((args as { path: string }).path === "/source/second") throw new Error("Image decode failed");
+      if ((args as { path: string }).path === "/source/second") throw { sourceError: "Image decode failed" };
       await gate.promise; managed = nextImage; return managed;
     });
     const first = importWallpaper("/source/first");
@@ -327,6 +381,14 @@ test("pending image imports merge later settings and a failed second import reta
     assert.equal(get(wallpaper).settings.strength, 85);
     assert.deepEqual(get(wallpaper).settings, { version: 2, enabled: true, strength: 85 });
     assert.equal(imports, 2);
+    await flushAllSaves();
+  });
+});
+
+test("managed wallpaper write failures still block normal close", async () => {
+  await environment(async f => {
+    f.imageHandler(async () => { throw "Could not save the background copy"; });
+    await assert.rejects(importWallpaper("/source/image.png"), reason => reason === "Could not save the background copy");
     await assert.rejects(flushAllSaves(), /save or export failed/);
   });
 });
@@ -379,7 +441,7 @@ test("a full theme catalog rejects a new ID without changing the palette but per
     assert.equal(get(theme), "dark");
     assert.equal(getUserTheme("user:catalog-overflow"), null);
     assert.equal(f.files.has("/managed/themes/catalog-overflow.json"), false);
-    await assert.rejects(flushAllSaves(), /save or export failed/);
+    await flushAllSaves();
     registerUserTheme(custom("catalog-slot-0"));
     const replacement = { ...custom("catalog-slot-0"), name: "Replacement", colors: { accent: "#665544" } };
     f.files.set("/source/replacement.json", JSON.stringify(replacement));
@@ -437,6 +499,6 @@ test("concurrent unique theme imports cannot both take the last remaining catalo
     assert.equal(f.files.has("/managed/themes/last-slot-b.json"), false);
     assert.equal(getUserTheme("user:last-slot-b"), null);
     assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, 128);
-    await assert.rejects(flushAllSaves(), /save or export failed/);
+    await flushAllSaves();
   });
 });

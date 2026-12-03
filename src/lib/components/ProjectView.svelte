@@ -39,7 +39,7 @@
   import { createWorkspaceView } from "../workspaceView";
   import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
   import type { ColumnDisplayFormat } from "../dateDisplay";
-  import { acceptSave } from '../saveDrain';
+  import { acceptSavePreparation } from '../saveDrain';
   import type { NearbyIntent } from '../nearbyEvents';
 
   export let projectDetail: LoadProjectResponse;
@@ -64,7 +64,7 @@
     totalRows, totalFilteredRows, appliedResultLoading, queryCountKnown, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft,
     bodyScrollEl, headerScrollEl, currentProjectId, lastHiddenColumnsRef,
-    viewGeneration, invalidateViewRequests, selectedRowIds, appliedFilters, sortRevision,
+    viewGeneration, invalidateViewRequests, selectedRowIds, selectionNeedsValidation, appliedFilters, sortRevision,
     conditionPayload, conditionTree,
   } = workspace;
 
@@ -329,6 +329,7 @@
 
   const queueAnnotationRefresh = () => {
     if (closing) return;
+    queries.invalidateSelection();
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
     annotationRefreshTimer = setTimeout(() => {
       annotationRefreshTimer = null;
@@ -447,6 +448,7 @@
     pendingTabViewport = null;
     if (tabSession?.selectionSignature === queries.signature) {
       selectedRowIds.set(new Set(tabSession.selectedRowIds));
+      if (tabSession.selectedRowIds.length > 0) queries.invalidateSelection();
       if (tabSession.viewport) pendingTabViewport = { signature: queries.signature, viewport: tabSession.viewport };
     }
     lastSearchValue = filters.search;
@@ -708,9 +710,10 @@
     // the new result returns. Do not open a dialog whose counts and export
     // target disagree. This covers a scrolled position too, where the first
     // request is not page 0.
-    if ($appliedResultLoading || !$queryCountKnown) {
+    if ($appliedResultLoading || !$queryCountKnown || (get(selectionNeedsValidation) && get(selectedRowIds).size > 0)) {
+      const pending = $appliedResultLoading || (get(selectionNeedsValidation) && !get(queryError));
       dispatch('notify', {
-        message: $appliedResultLoading ? 'Wait for the current query to finish before exporting.' : 'Retry the failed query before exporting.',
+        message: pending ? 'Wait for the current query to finish before exporting.' : 'Retry the failed query before exporting.',
         tone: 'error'
       });
       return;
@@ -747,7 +750,7 @@
       && projectId === get(currentProjectId);
     exportInFlight = true;
     try {
-      await acceptSave(async () => {
+      await acceptSavePreparation(async () => {
         const suggested = exportFileName(sourceName);
         const selected = await chooseSaveDestination('project', suggested, projectId);
         if (!selected || !isCurrent()) {

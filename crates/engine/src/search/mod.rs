@@ -9,4 +9,4 @@ pub(crate) use tags::{
 };
 pub use tokenize::{tokenize_search_query, SearchToken};
 pub use validate::validate_search_query;
-pub(crate) use validate::{checked_tokens, parse_search_query};
+pub(crate) use validate::{checked_tokens, parse_search_query, MAX_QUERY_BYTES};

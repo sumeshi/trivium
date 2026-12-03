@@ -26,6 +26,27 @@ test("context menus prefer the clicked timestamp column and retain the other cho
   }), ["User", "Time", "Received"]);
 });
 
+test("row number actions follow available timestamp metadata in mixed and inferred columns", () => runSvelteTest(String.raw`
+globalThis.HTMLElement = class {};
+globalThis.__workspace = {columnFormats: writable({})};
+const Row = await compileHeadless('TableRow');
+const row = await mountHeadless(Row, {row: null, projectId: 'case', position: 0});
+const recognized = {kind: 'string', text: '2015-03-22T14:33:53.237Z', datetime_nanos: '1427034833237000000'};
+const malformed = {kind: 'string', text: 'not a timestamp'};
+for (const [rowValue, hasDatetimeColumn, expected] of [
+  [null, true, false],
+  [{row_index: 0, cells: {}}, false, false],
+  [{row_index: 0, cells: {c1: recognized}}, false, true],
+  [{row_index: 1, cells: {c1: malformed}}, false, false],
+  [{row_index: 1, cells: {}}, true, true],
+]) {
+  row.$set({row: rowValue, hasDatetimeColumn});
+  await tick();
+  assert.equal(Boolean(row.$capture_state().hasNearbyTime), expected);
+}
+row.$destroy();
+`));
+
 test("returning focus from the context menu or Nearby preserves the scroll of a partially visible source cell", () => runSvelteTest(String.raw`
 import { get } from 'svelte/store';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';

@@ -31,6 +31,22 @@ pub struct WallpaperImage {
     pub height: u32,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum WallpaperImportError {
+    Source {
+        #[serde(rename = "sourceError")]
+        message: String,
+    },
+    Other(String),
+}
+
+impl From<String> for WallpaperImportError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
 struct PreparedImage {
     bytes: Vec<u8>,
     mime: &'static str,
@@ -55,10 +71,11 @@ fn managed_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| format!("Could not locate appearance storage: {error}"))
 }
 
-async fn image_task<T, F>(work: F) -> Result<T, String>
+async fn image_task<T, E, F>(work: F) -> Result<T, E>
 where
     T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
+    E: From<String> + Send + 'static,
+    F: FnOnce() -> Result<T, E> + Send + 'static,
 {
     // Waiters occupy no blocking-pool threads. The worker owns the permit so a
     // dropped IPC future cannot admit another decoder before this one finishes.
@@ -78,7 +95,7 @@ where
 pub async fn import_wallpaper(
     app: tauri::AppHandle,
     path: String,
-) -> Result<WallpaperImage, String> {
+) -> Result<WallpaperImage, WallpaperImportError> {
     let destination = managed_path(&app)?;
     let scope = app.fs_scope();
     image_task(move || {
@@ -376,8 +393,10 @@ fn ensure_managed_directory(destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, String> {
-    let prepared = prepare(&read_bounded(source)?)?;
+fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, WallpaperImportError> {
+    let prepared = read_bounded(source)
+        .and_then(|bytes| prepare(&bytes))
+        .map_err(|message| WallpaperImportError::Source { message })?;
     ensure_managed_directory(destination)?;
     let temporary = destination.with_file_name(format!(".wallpaper-{}.tmp", Uuid::new_v4()));
     let result = (|| -> io::Result<()> {
@@ -392,7 +411,7 @@ fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, Stri
     })();
     if let Err(error) = result {
         let _ = fs::remove_file(&temporary);
-        return Err(format!("Could not save the background copy: {error}"));
+        return Err(format!("Could not save the background copy: {error}").into());
     }
     Ok(prepared.response())
 }

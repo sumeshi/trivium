@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::jobs::JobContext;
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{
-    bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload,
+    bulk_preview, bulk_preview_in_result, bulk_undo, bulk_update, bulk_update_in_result,
+    BulkAnnotatePayload, BulkUndoPayload,
 };
 use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
 use trivium_engine::ops::iocs::SaveIocsPayload;
@@ -366,6 +368,33 @@ fn bulk_selection_dedupes_and_rejects_out_of_range() {
     assert_eq!(preview_all.count, 12);
     assert_eq!(flagged(&store, id), before, "preview must not change state");
 
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_ids() {
+    let (root, store, id, _ids) = setup(false);
+    let job = JobContext::none();
+    update_single(&store, id, 0, Some("critical"), None, None, None);
+    let mut selected = payload(id, "selection", None, Some(vec![0]), "safe", None);
+    selected.spec.flag_filter = Some("critical".into());
+    let preview = bulk_preview_in_result(&store, selected.clone(), &job).unwrap();
+    assert_eq!(preview.count, 1);
+    selected.preview_token = Some(preview.preview_token);
+
+    update_single(&store, id, 0, Some(""), None, None, None);
+    for error in [
+        bulk_preview_in_result(&store, selected.clone(), &job).unwrap_err(),
+        bulk_update_in_result(&store, selected.clone(), &job).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("no longer in the current result"));
+    }
+    assert_eq!(query_flags(&store, id)[0].0, "");
+
+    // The CLI's explicitly supplied source row ID remains valid.
+    selected.preview_token = Some(bulk_preview(&store, selected.clone()).unwrap().preview_token);
+    assert_eq!(bulk_update(&store, selected).unwrap().updated, 1);
+    assert_eq!(query_flags(&store, id)[0].0, "safe");
     let _ = fs::remove_dir_all(root);
 }
 

@@ -13,6 +13,16 @@ let pendingImage = Promise.resolve();
 let scheduled: { settings: WallpaperSettings; timer: ReturnType<typeof setTimeout>; release: () => void; operation: Promise<void> } | null = null;
 export const wallpaper = writable<{ settings: WallpaperSettings; image: WallpaperImage | null }>({ settings: { ...DEFAULT_WALLPAPER }, image: null });
 export const wallpaperWarning = writable("");
+class WallpaperSourceError extends Error {}
+
+function rethrowWallpaperImportError(error: unknown): never {
+  if (typeof error === "object" && error !== null && "sourceError" in error &&
+    typeof error.sourceError === "string") {
+    throw new WallpaperSourceError(error.sourceError);
+  }
+  throw error;
+}
+
 function cacheSettings(settings: WallpaperSettings) {
   try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch {}
 }
@@ -99,7 +109,7 @@ export function importWallpaper(path: string): Promise<void> {
     // Commit each managed-file response in request order, including an earlier
     // successful import followed by a failed one. Settings edits stay independent.
     const operation = pendingImage.then(async () => {
-      const image = parseWallpaperImage(await invoke("import_wallpaper", { path }));
+      const image = parseWallpaperImage(await invoke("import_wallpaper", { path }).catch(rethrowWallpaperImportError));
       const current = get(wallpaper).settings;
       const settings = { ...current, enabled: enabledAtStart === enabledRevision ? true : current.enabled };
       wallpaper.set({ settings, image }); wallpaperWarning.set("");
@@ -107,7 +117,7 @@ export function importWallpaper(path: string): Promise<void> {
     });
     pendingImage = operation.catch(() => {});
     return operation;
-  });
+  }, error => error instanceof WallpaperSourceError);
 }
 export function clearWallpaper(): Promise<void> {
   return acceptSave(() => {

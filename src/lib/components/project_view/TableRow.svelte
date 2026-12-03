@@ -21,8 +21,9 @@
   export let position: number;
   export let projectId: string;
   export let selected = false;
+  export let selectionDisabled = false;
   export let bookmarkTarget = false;
-  export let nearbyAvailable = false;
+  export let hasDatetimeColumn = false;
   export let largePage = false;
   export let showLargeNotice = false;
   export let columns: readonly TableColumn[];
@@ -37,6 +38,7 @@
   export let focusColumn: (index: number) => void;
   export let openCellMenu: (event: MouseEvent | KeyboardEvent, row: CachedRow, column?: string) => void;
   export let columnTab: (event: KeyboardEvent, index: number, position: number) => void;
+  $: hasNearbyTime = row && (hasDatetimeColumn || Object.values(row.cells).some(cell => cell.datetime_nanos != null));
   const activationIdentity = (target: EventTarget | null) => ({
     projectId, rowIndex: row?.row_index ?? null,
     columnId: target instanceof Element ? target.closest<HTMLElement>('[data-column-id]')?.dataset.columnId ?? null : null,
@@ -123,6 +125,7 @@
         <input
           type="checkbox"
           checked={selected}
+          disabled={selectionDisabled}
           on:keydown={(event) => {
             if (isTabKey(event) && event.shiftKey) columnTab(event, columnCount, position - 1);
           }}
@@ -131,7 +134,7 @@
         />
       {/if}
     </div>
-    {#if row && nearbyAvailable}
+    {#if row && hasNearbyTime}
       <button type="button" class="cell index sticky-index" class:sticky={pinControls}
         aria-current={bookmarkTarget ? 'location' : undefined}
         aria-label={`Nearby events for row ${row.row_index + 1}`} aria-haspopup="menu"

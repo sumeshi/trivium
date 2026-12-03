@@ -69,6 +69,7 @@ pub fn anyvalue_to_json(value: &AnyValue) -> Value {
         AnyValue::Float32(v) => Value::from(f64::from(*v)),
         AnyValue::Float64(v) => Value::from(*v),
         AnyValue::String(v) => Value::String(v.to_string()),
+        AnyValue::StringOwned(v) => Value::String(v.to_string()),
         AnyValue::Date(v) => Value::String(v.to_string()),
         AnyValue::Datetime(v, _, _) | AnyValue::DatetimeOwned(v, _, _) => {
             Value::String(v.to_string())

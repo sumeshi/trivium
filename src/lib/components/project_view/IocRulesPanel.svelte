@@ -6,7 +6,7 @@
   import { iocEntryError } from '../../iocRules';
   import { SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { errorMessage } from '../../errors';
-  import { acceptSave } from '../../saveDrain';
+  import { acceptSavePreparation } from '../../saveDrain';
   import { useWorkspace } from '../../workspaceContext';
   import { FLAG_OPTIONS } from './state';
   import type { IocEntry } from '../../types';
@@ -71,7 +71,7 @@
     const stem = ($projectDetail?.project.meta.source_file_name ?? $projectDetail?.project.meta.name ?? 'rules').replace(/\.[^.]+$/, '');
     picking = true; pickerError = '';
     try {
-      await acceptSave(async () => {
+      await acceptSavePreparation(async () => {
         const filters = [{ name: 'IOC rules', extensions: ['csv'] }];
         const path = operation === 'import' ? await open({ multiple: false, filters })
           : await chooseSaveDestination('iocs', `trivium-iocs-${stem}.csv`, owner);

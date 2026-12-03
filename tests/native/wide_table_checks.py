@@ -178,6 +178,15 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
             lambda count: count == 0, "wide keyboard checks use no frozen data prefix")
         _clipped_header_context_menu(web)
 
+        web.named(f"Actions for column {names[0]}")
+        wait_for(lambda: web.script("return !!document.activeElement.closest('.column-context-menu');"),
+                 bool, "column actions receive focus")
+        _shift_tabs(web, 1)
+        wait_for(lambda: web.script("""
+          return !document.querySelector('.column-context-menu')
+            && document.activeElement.getAttribute('aria-label')==='Scroll table horizontally';
+        """), bool, "Shift+Tab closes column actions and keeps focus on the newly reached scrollbar")
+
         web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus();")
         _keys(web, "\ue004", 1)
         assert web.script("return document.activeElement.getAttribute('aria-label');") == "Resize column Note"

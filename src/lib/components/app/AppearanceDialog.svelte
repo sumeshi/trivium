@@ -8,7 +8,7 @@
   import { BASIC_THEME_FIELDS, ADVANCED_THEME_FIELDS, createThemeDraft, validThemeDraft, withPreviewColor, themeContrastWarning } from '../../themeEditor';
   import ThemeColorField from './ThemeColorField.svelte';
   import { wallpaper, wallpaperWarning, importWallpaper, clearWallpaper, setWallpaperSettings } from '../../appearance';
-  import { acceptSave } from '../../saveDrain';
+  import { acceptSavePreparation } from '../../saveDrain';
   import { errorMessage } from '../../errors';
   import type { WallpaperSettings } from '../../appearanceModel';
   import { createCompositionGuard } from '../../keyboard';
@@ -75,20 +75,20 @@
     const next = parseTheme((event.currentTarget as HTMLSelectElement).value);
     if (next) void run(() => setTheme(next));
   };
-  const importTheme = () => run(() => acceptSave(async () => {
+  const importTheme = () => run(() => acceptSavePreparation(async () => {
     const selected = await open({ multiple: false, filters: [{ name: 'Trivium theme JSON', extensions: ['json', 'JSON'] }] });
     if (typeof selected !== 'string') return;
     const imported = await importThemeFile(selected, name => confirm(`Replace the existing theme “${name}”?`));
     if (imported) message = 'Theme imported.';
   }));
-  const exportCurrent = () => run(() => acceptSave(async () => {
+  const exportCurrent = () => run(() => acceptSavePreparation(async () => {
     const definition = exportTheme($theme, `${themeBase($theme)}-copy-${crypto.randomUUID().slice(0, 8)}`);
     const selected = await chooseSaveDestination('theme', `trivium-theme-${definition.id}.json`);
     if (!selected) return;
     await exportDefinitionFile('theme', selected, JSON.stringify(definition, null, 2));
     message = 'Theme JSON exported.';
   }));
-  const chooseWallpaper = () => run(() => acceptSave(async () => {
+  const chooseWallpaper = () => run(() => acceptSavePreparation(async () => {
     const selected = await open({ multiple: false, filters: [{ name: 'Background image', extensions: ['png', 'PNG', 'jpg', 'JPG', 'jpeg', 'JPEG', 'webp', 'WEBP'] }] });
     if (typeof selected === 'string') await importWallpaper(selected);
   }));

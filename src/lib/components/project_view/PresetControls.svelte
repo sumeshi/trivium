@@ -6,7 +6,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { applyPresetAndSaveColumns, changedPresetLayout } from '../../presetView';
   import { presetFileName } from '../../presetFileName';
-  import { acceptSave } from '../../saveDrain';
+  import { acceptSave, acceptSavePreparation } from '../../saveDrain';
   import { useWorkspace } from "../../workspaceContext";
   const workspace = useWorkspace();
   const {
@@ -53,7 +53,7 @@
     clearMessages();
     busy = true;
     try {
-      await acceptSave(async () => {
+      await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('preset', presetFileName(sourceName), projectId);
         if (!destination || !isCurrent()) {
           return;

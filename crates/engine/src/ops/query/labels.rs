@@ -67,10 +67,18 @@ pub(crate) fn resolve_search_column<'a>(
     Ok(Some(first))
 }
 
-/// Replace only a field prefix at the beginning of an unquoted operand.
-/// Values, whitespace, negation, quotes and OR carry remain byte-for-byte as
-/// entered, so the existing tokenizer remains the single syntax definition.
 fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppError> {
+    rewrite_search_scopes(input, |scope| {
+        resolve_search_column(scope, columns).map(|column| column.map(|column| column.id.as_str()))
+    })
+}
+
+/// Replace only a field prefix at the beginning of an unquoted operand.
+/// Values, whitespace, negation, quotes and OR carry remain byte-for-byte as entered.
+pub(in crate::ops) fn rewrite_search_scopes<'a>(
+    input: &str,
+    mut rewrite: impl FnMut(&str) -> Result<Option<&'a str>, AppError>,
+) -> Result<String, AppError> {
     let mut output = String::with_capacity(input.len());
     let mut copied = 0;
     let mut offset = 0;
@@ -92,9 +100,9 @@ fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppErro
             for (relative, next) in input[start..].char_indices() {
                 if next == ':' {
                     let end = start + relative;
-                    if let Some(column) = resolve_search_column(&input[start..end], columns)? {
+                    if let Some(scope) = rewrite(&input[start..end])? {
                         output.push_str(&input[copied..start]);
-                        output.push_str(&column.id);
+                        output.push_str(scope);
                         copied = end;
                     }
                     break;

@@ -164,13 +164,16 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
     finally:
         web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
 
+    web.drawer("Groups")
     context(2)
     press_menu_key("\ue00c")
     selector = f'.data-row[data-row-index="2"] button[data-column-id="{column_id}"]'
     wait_for(lambda: web.script("""
       return !document.querySelector('.cell-context-menu')
+        && !!document.querySelector('#analysis-drawer')
         && document.activeElement === document.querySelector(arguments[0]);
-    """, selector), bool, "Escape closes the cell menu and restores its source cell")
+    """, selector), bool, "Escape closes the cell menu and restores its source cell while Groups stays open")
+    web.close_drawer()
 
     context(2)
     web.click(web.node(f'.data-row[data-row-index="1"] button[data-column-id="{column_id}"]'))

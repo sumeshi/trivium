@@ -12,8 +12,8 @@ import { markAnnotationsChanged, forgetAnnotationVersion } from "./annotationVer
 const TOTAL = PAGE_SIZE * 100;
 async function settle() { for (let step = 0; step < 16; step += 1) await Promise.resolve(); }
 
-function setup() {
-  const calls: Array<{ page: number; resolve: () => void }> = [];
+function setup(columns = ["c1"]) {
+  const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[]) => void }> = [];
   const notices: string[] = [], cancelled: string[] = [];
   let active = 0, maximumActive = 0;
   const backend = {
@@ -23,13 +23,14 @@ function setup() {
       maximumActive = Math.max(maximumActive, active);
       return new Promise<QueryProjectRowsResponse>((resolve) => {
         let resolved = false;
-        calls.push({ page: offset / PAGE_SIZE, resolve: () => {
+        calls.push({ page: offset / PAGE_SIZE, args, resolve: (matching) => {
           if (resolved) return;
           resolved = true;
           active -= 1;
           resolve({ offset, rows: [{ color: null,  row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
             flag: "", memo: "", tags: [], bookmarked: false }], total_rows: TOTAL,
-            total_filtered_rows: TOTAL, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0 });
+            total_filtered_rows: TOTAL, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
+            ...(matching ? { matching_selected_row_ids: matching } : {}) });
         } });
       });
     },
@@ -38,7 +39,7 @@ function setup() {
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("queue-test");
   workspace.projectDetail.set({ project: { meta: { id: "queue-test", total_records: TOTAL } },
-    columns: ["c1"], columns_meta: [], hidden_columns: [],  } as unknown as LoadProjectResponse);
+    columns, columns_meta: [], hidden_columns: [],  } as unknown as LoadProjectResponse);
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
     restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {},
     notify: (message) => notices.push(message) });
@@ -57,6 +58,64 @@ function setup() {
   };
   return { workspace, queries, calls, cancelled, show, pages, finish };
 }
+
+test("annotation refresh keeps only current result selections, including other pages", async () => {
+  const { workspace, queries, calls, finish } = setup();
+  const retained = PAGE_SIZE + 2;
+  workspace.toggleRowSelection(12);
+  workspace.toggleRowSelection(retained);
+  queries.invalidateSelection();
+  const pending = queries.requestPage(0, true);
+  await settle();
+  assert.deepEqual(calls[0].args.selectedRowIds, [12, retained]);
+  assert.equal(get(workspace.selectionNeedsValidation), true);
+  workspace.toggleRowSelection(22);
+  assert.deepEqual([...get(workspace.selectedRowIds)], [12, retained]);
+
+  // A second commit races the first check. It must recheck the current IDs,
+  // not trust the first snapshot or clear the pending membership guard.
+  markAnnotationsChanged("queue-test");
+  queries.invalidateSelection();
+  calls[0].resolve([12]);
+  await settle();
+  assert.deepEqual(calls[1].args.selectedRowIds, [12, retained]);
+  assert.deepEqual([...get(workspace.selectedRowIds)], [12, retained]);
+  assert.equal(get(workspace.selectionNeedsValidation), true);
+  calls[1].resolve([retained]);
+  await pending;
+  assert.deepEqual([...get(workspace.selectedRowIds)], [retained]);
+  assert.equal(get(workspace.selectionNeedsValidation), false);
+
+  const page = queries.requestPage(3);
+  await settle();
+  assert.equal(calls[2].args.selectedRowIds, undefined);
+  calls[2].resolve();
+  await page;
+  assert.deepEqual([...get(workspace.selectedRowIds)], [retained]);
+  await finish();
+  forgetAnnotationVersion("queue-test");
+});
+
+test("Search in checkbox order and display order do not change the applied query", async () => {
+  const { workspace, queries, calls, finish } = setup(["z", "a"]);
+  workspace.columnOrder.set(["a", "z"]);
+  workspace.searchColumns.set(["a", "z"]);
+  assert.deepEqual(get(workspace.searchColumns), ["z", "a"]);
+  const filters = {
+    ...get(workspace.appliedFilters),
+    searchColumns: ["a", "z"],
+    condition: { column: "", op: "regex" as const, values: ["^one two$"], negated: false },
+  };
+  const pending = queries.applyFilters(filters, true, false);
+  await settle();
+  assert.deepEqual(calls[0].args.searchColumns, ["z", "a"]);
+  calls[0].resolve();
+  await pending;
+  await queries.applyFilters({ ...filters, searchColumns: ["z", "a"] }, true, false);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(get(workspace.appliedFilters).searchColumns, ["z", "a"]);
+  await finish();
+});
 
 test("visible rows load before prefetch, with the next page following scroll direction", async () => {
   const { show, calls, pages, finish } = setup();

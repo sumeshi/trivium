@@ -2,7 +2,7 @@ use super::{
     prepare_tag_tokens, tokenize_search_query, SearchToken, TAG_ANY_COLUMN, TAG_EXACT_COLUMN,
 };
 
-const MAX_QUERY_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_QUERY_BYTES: usize = 64 * 1024;
 const MAX_TERMS: usize = 64;
 const MAX_TOKENS: usize = MAX_TERMS * 3;
 

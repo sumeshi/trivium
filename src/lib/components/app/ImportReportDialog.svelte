@@ -2,7 +2,7 @@
   import { chooseSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { isTabKey } from '../../keyboard';
-  import { acceptSave } from '../../saveDrain';
+  import { acceptSavePreparation } from '../../saveDrain';
   import { errorMessage } from '../../errors';
   import { createOwnedRequests } from '../../workspaceRequests';
   import type { Backend } from '../../backend';
@@ -107,7 +107,7 @@
     const stem = (fileName.split(/[/\\]/).at(-1) ?? 'data').replace(/\.[^.]*$/, '') || 'data';
     exporting = true; error = ''; notice = '';
     try {
-      await acceptSave(async () => {
+      await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('importReport', `trivium-import-report-${stem}.jsonl`, owner);
         if (!destination || !isCurrent()) return;
         // Native Save confirms replacing an existing destination.

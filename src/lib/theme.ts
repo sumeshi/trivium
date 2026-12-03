@@ -6,7 +6,7 @@ import { get, writable } from "svelte/store";
 import { createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserTheme, parseSavedTheme,
   parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, themeBase } from "./themeModel.ts";
 import type { Theme, UserTheme } from "./themeModel";
-import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
+import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "./saveDrain.ts";
 import { readImportText } from "./boundedText.ts";
 
 const THEME_KEY = "trivium:theme";
@@ -40,9 +40,9 @@ function addCatalogTheme(definition: UserTheme, readAt?: number) {
   themeOptions.update(options => [...options.filter(option => option.value !== value), { value, label: definition.name }]);
   return value;
 }
-function queueWrite(work: () => Promise<void>) {
+function queueWrite(work: () => Promise<void>, expectedFailure?: (error: unknown) => boolean) {
   const write = pendingWrite.then(work);
-  trackAcceptedSave(write);
+  trackAcceptedSave(write, expectedFailure);
   pendingWrite = write.catch(() => {});
   return write;
 }
@@ -110,7 +110,7 @@ export function setTheme(next: Theme): Promise<void> {
 type ConfirmThemeReplacement = (name: string) => boolean | Promise<boolean>;
 
 export function importThemeFile(path: string, confirmReplace: ConfirmThemeReplacement = () => false): Promise<Theme | null> {
-  return acceptSave(async () => {
+  return acceptSavePreparation(async () => {
     const selectionRevision = explicitSelectionRevision, intent = ++writeIntent;
     const definition = await readThemeFile(path);
     const saved = await storeUserTheme(definition, selectionRevision, intent, confirmReplace);
@@ -124,6 +124,7 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
   const preference = JSON.stringify(createThemePreference(value), null, 2);
   let saved = false;
   let selected = false;
+  let writingProfile = false;
   const maySelect = () => selectionRevision === explicitSelectionRevision && intent >= lastSelectedWrite;
   await queueWrite(async () => {
     const directory = await themeDirectory();
@@ -136,6 +137,7 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
     if (!exists && files.length >= MAX_USER_THEMES) {
       throw new Error(`The theme folder already contains ${MAX_USER_THEMES} theme files. Replace an existing theme to import another.`);
     }
+    writingProfile = true;
     await invoke("save_theme_profile", { id: definition.id, text: JSON.stringify(definition, null, 2) });
     saved = true;
     // The profile is committed even if storing its selection later fails.
@@ -151,7 +153,7 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
       }
       selected = maySelect();
     }
-  });
+  }, () => !writingProfile);
   if (selected && maySelect()) {
     themeRevision += 1;
     lastSelectedWrite = intent;
@@ -186,7 +188,7 @@ export function beginThemePreview() {
       if (saving) return Promise.reject(new Error("The theme is already being saved."));
       const definition = parseUserTheme(input);
       saving = true;
-      return acceptSave(() => storeUserTheme(definition, selectionRevision, ++writeIntent))
+      return acceptSavePreparation(() => storeUserTheme(definition, selectionRevision, ++writeIntent))
         .then(() => { ended = true; return `user:${definition.id}` as Theme; }).finally(() => { saving = false; });
     },
   };

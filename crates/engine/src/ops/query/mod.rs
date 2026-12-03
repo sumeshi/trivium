@@ -10,7 +10,7 @@ mod sort;
 mod stream;
 mod target;
 
-pub(super) use labels::resolve_search_column;
+pub(super) use labels::{resolve_search_column, rewrite_search_scopes};
 pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
@@ -38,7 +38,8 @@ use crate::{
     store::ProjectsStore,
 };
 
-use self::page_read::{apply_page_colors, is_unconditional_page, load_page_color_rules};
+pub(super) use self::page_read::is_unconditional_page;
+use self::page_read::{apply_page_colors, load_page_color_rules};
 use super::util::DEFAULT_PAGE_SIZE;
 
 /// QuerySpec fields (shared contract) plus project selection and paging.
@@ -74,6 +75,10 @@ pub struct QueryRowsResponse {
     /// Rows matching the current QuerySpec.
     pub total_filtered_rows: usize,
     pub offset: usize,
+    /// Requested selection IDs that still belong to this result, across all pages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub matching_selected_row_ids: Option<Vec<usize>>,
 }
 
 /// Streams project rows with filtering, sorting, user annotations, and pagination.
@@ -101,8 +106,19 @@ pub fn query_project_rows_with_job(
 /// explicit projection, including an empty list when all columns are hidden.
 pub fn query_project_rows_with_projection(
     store: &ProjectsStore,
+    payload: QueryRowsPayload,
+    page_columns: Option<&[String]>,
+    job: &JobContext,
+) -> Result<QueryRowsResponse, AppError> {
+    query_project_rows_with_selection(store, payload, page_columns, None, job)
+}
+
+/// Include the intersection with an existing table selection in the same result snapshot.
+pub fn query_project_rows_with_selection(
+    store: &ProjectsStore,
     mut payload: QueryRowsPayload,
     page_columns: Option<&[String]>,
+    selected_row_ids: Option<&[usize]>,
     job: &JobContext,
 ) -> Result<QueryRowsResponse, AppError> {
     job.check_cancelled()?;
@@ -224,6 +240,8 @@ pub fn query_project_rows_with_projection(
             total_rows,
             total_filtered_rows: total_rows,
             offset,
+            matching_selected_row_ids: selected_row_ids
+                .map(|ids| ids.iter().copied().filter(|&id| id < total_rows).collect()),
         });
     }
 
@@ -283,6 +301,9 @@ pub fn query_project_rows_with_projection(
                 total_rows,
                 total_filtered_rows: cached.ids.len(),
                 offset,
+                matching_selected_row_ids: selected_row_ids
+                    .map(|ids| selected_in_result(ids, &cached.ids, job))
+                    .transpose()?,
             });
         }
     }
@@ -323,5 +344,29 @@ pub fn query_project_rows_with_projection(
         total_rows,
         total_filtered_rows: filtered_ids.len(),
         offset,
+        matching_selected_row_ids: selected_row_ids
+            .map(|ids| selected_in_result(ids, &filtered_ids, job))
+            .transpose()?,
     })
+}
+
+pub(super) fn selected_in_result(
+    selected: &[usize],
+    result: &[usize],
+    job: &JobContext,
+) -> Result<Vec<usize>, AppError> {
+    let mut unchecked: std::collections::HashSet<_> = selected.iter().copied().collect();
+    let mut matching = Vec::new();
+    for (position, &id) in result.iter().enumerate() {
+        if unchecked.is_empty() {
+            break;
+        }
+        if position.is_multiple_of(4096) {
+            job.check_cancelled()?;
+        }
+        if unchecked.remove(&id) {
+            matching.push(id);
+        }
+    }
+    Ok(matching)
 }

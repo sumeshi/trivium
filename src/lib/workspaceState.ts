@@ -9,7 +9,7 @@ import type { ColumnDisplayFormat } from "./dateDisplay";
 import { logicalRowAt } from "./virtualScroll.ts";
 import { tableRowHeight } from "./tableTextSize.ts";
 import { showToast } from "./utils/toast.ts";
-import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
+import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "./searchScope.ts";
 import { PAGE_SIZE, normalizeFlag, applyAnnotationEntry } from "./components/project_view/state.ts";
 import type { AppliedFilters, CachedRow, MemoEditorTarget } from "./components/project_view/state";
 
@@ -59,7 +59,19 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   }, [] as string[]);
 
   const search = writable("");
-  const searchColumns = writable<string[]>([]);
+  const storedSearchColumns = writable<string[]>([]);
+  const setSearchColumns = (columns: readonly string[]) => {
+    const next = orderSearchColumns(columns, get(projectDetail)?.columns ?? []);
+    const previous = get(storedSearchColumns);
+    if (next.length !== previous.length || next.some((column, index) => column !== previous[index])) {
+      storedSearchColumns.set(next);
+    }
+  };
+  const searchColumns = {
+    subscribe: storedSearchColumns.subscribe,
+    set: setSearchColumns,
+    update: (update: (current: string[]) => string[]) => setSearchColumns(update(get(storedSearchColumns))),
+  };
   const flagFilter = writable<FlagFilterValue>("all");
   const bookmarkedOnly = writable(false);
   /**
@@ -148,9 +160,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
    */
   const selectedRowIds = writable<Set<number>>(new Set());
   const selectedCount = derived(selectedRowIds, (ids) => ids.size);
+  const selectionNeedsValidation = writable(false);
   let selectionScope: SelectionScope | null = null;
 
   function toggleRowSelection(rowIndex: number): void {
+    if (get(selectionNeedsValidation)) return;
     selectedRowIds.update((selected) => toggleRowId(selected, rowIndex));
   }
 
@@ -159,6 +173,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     rowIndices: readonly number[],
     isSelected = true
   ): void {
+    if (get(selectionNeedsValidation)) return;
     selectedRowIds.update((selected) =>
       setRowsSelected(selected, rowIndices, isSelected)
     );
@@ -166,6 +181,13 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   function clearSelection(): void {
     selectedRowIds.set(emptySelection());
+  }
+
+  function reconcileSelection(matchingIds: readonly number[]): void {
+    const matching = new Set(matchingIds);
+    const current = get(selectedRowIds);
+    const selected = new Set([...current].filter(id => matching.has(id)));
+    if (selected.size !== current.size) selectedRowIds.set(selected);
   }
 
   /**
@@ -431,6 +453,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     pendingPages.set(new Set());
     resetPageCache();
     selectedRowIds.set(new Set());
+    selectionNeedsValidation.set(false);
     selectionScope = null;
     expandedCell.set(null);
     memoEditor.set(null);
@@ -474,6 +497,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     positionToRowIndex,
     selectedRowIds,
     selectedCount,
+    selectionNeedsValidation,
+    reconcileSelection,
     toggleRowSelection,
     selectVisibleRows,
     clearSelection,

@@ -21,7 +21,7 @@ use super::page::is_unrestricted_flag_filter;
 use super::search::{append_searchable, borrow_text};
 use super::target::QuerySpec;
 
-pub(super) fn is_unconditional_page(spec: &QuerySpec) -> bool {
+pub(in crate::ops) fn is_unconditional_page(spec: &QuerySpec) -> bool {
     is_source_order_unsearched(spec)
         && is_unrestricted_flag_filter(spec.flag_filter.as_deref())
         && spec.bookmarked_only != Some(true)

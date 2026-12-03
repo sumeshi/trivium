@@ -12,7 +12,9 @@ use crate::{
     store::ProjectsStore,
 };
 
-use super::query::{resolve_project_target, spec_token_json, QuerySpec};
+use super::query::{
+    is_unconditional_page, resolve_project_target, selected_in_result, spec_token_json, QuerySpec,
+};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BulkAnnotatePayload {
@@ -62,6 +64,7 @@ struct BulkTarget {
 fn resolve_bulk_target(
     store: &ProjectsStore,
     payload: &BulkAnnotatePayload,
+    require_selection_in_result: bool,
     job: &JobContext,
 ) -> Result<BulkTarget, AppError> {
     job.check_cancelled()?;
@@ -99,8 +102,26 @@ fn resolve_bulk_target(
                 }
                 ids
             };
-            let revision = project_revision(&store.project_dir(&payload.project_id))
-                .map_err(AppError::from)?;
+            // A table selection still has to belong to the investigation.
+            // Its membership is independent of display order. The CLI's
+            // explicit row IDs retain their separate source-row semantics.
+            let mut membership = spec.clone();
+            membership.sort_key = None;
+            let revision = if require_selection_in_result
+                && payload.target == "selection"
+                && !ids.is_empty()
+                && !is_unconditional_page(&membership)
+            {
+                let resolved = resolve_project_target(store, payload.project_id, &membership, job)?;
+                if selected_in_result(&ids, &resolved.ids, job)?.len() != ids.len() {
+                    return Err(AppError::Message(
+                        "Selected rows are no longer in the current result. Select again.".into(),
+                    ));
+                }
+                resolved.annotation_revision
+            } else {
+                project_revision(&store.project_dir(&payload.project_id)).map_err(AppError::from)?
+            };
             (Arc::new(ids), revision)
         }
         _ => return Err(AppError::Message("Unknown bulk target.".into())),
@@ -136,7 +157,25 @@ pub fn bulk_preview_with_job(
     payload: BulkAnnotatePayload,
     job: &JobContext,
 ) -> Result<BulkCount, AppError> {
-    let target = resolve_bulk_target(store, &payload, job)?;
+    preview(store, payload, false, job)
+}
+
+/// Preview a GUI selection against its current filtered result.
+pub fn bulk_preview_in_result(
+    store: &ProjectsStore,
+    payload: BulkAnnotatePayload,
+    job: &JobContext,
+) -> Result<BulkCount, AppError> {
+    preview(store, payload, true, job)
+}
+
+fn preview(
+    store: &ProjectsStore,
+    payload: BulkAnnotatePayload,
+    require_selection_in_result: bool,
+    job: &JobContext,
+) -> Result<BulkCount, AppError> {
+    let target = resolve_bulk_target(store, &payload, require_selection_in_result, job)?;
     Ok(BulkCount {
         count: target.ids.len(),
         preview_token: target.token,
@@ -155,7 +194,25 @@ pub fn bulk_update_with_job(
     payload: BulkAnnotatePayload,
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
-    let target = resolve_bulk_target(store, &payload, job)?;
+    update(store, payload, false, job)
+}
+
+/// Require a GUI selection to belong to the same result at update time.
+pub fn bulk_update_in_result(
+    store: &ProjectsStore,
+    payload: BulkAnnotatePayload,
+    job: &JobContext,
+) -> Result<BulkApplied, AppError> {
+    update(store, payload, true, job)
+}
+
+fn update(
+    store: &ProjectsStore,
+    payload: BulkAnnotatePayload,
+    require_selection_in_result: bool,
+    job: &JobContext,
+) -> Result<BulkApplied, AppError> {
+    let target = resolve_bulk_target(store, &payload, require_selection_in_result, job)?;
     if payload.preview_token.as_deref() != Some(target.token.as_str()) {
         return Err(AppError::Message("Target changed; preview again.".into()));
     }

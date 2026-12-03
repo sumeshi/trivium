@@ -354,6 +354,10 @@
         if (!result) return;
         if (!closeReady || close.isBlocked()) { await backend.deleteProject(result.meta.id); return; }
         await projectController.adoptTemporaryProject(result, false);
+        const resultId = result.meta.id;
+        if (!close.isBlocked() && !tabCloseBusy && !$projectState.selectedProjectId &&
+          $projectState.openProjectIds.includes(resultId) &&
+          !await readProject(() => projectController.selectProject(resultId), 'Failed to open the extracted CSV.')) return;
         showToast(`Extracted CSV ready: ${result.meta.source_file_name || result.meta.name}`);
       });
     } catch (error) { showToast(errorMessage(error, 'Could not start extraction.'), 'error'); }

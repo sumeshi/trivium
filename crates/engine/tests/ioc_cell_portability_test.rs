@@ -15,6 +15,7 @@ use trivium_engine::{
             SaveIocsPayload,
         },
         projects::{create_project, CreateProjectPayload},
+        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
     storage::{load_flags, load_setting_bytes, project_revision},
     store::ProjectsStore,
@@ -286,5 +287,123 @@ fn ambiguous_and_unnamed_sources_never_replace_rules_exports_or_annotations() {
         write_cell_csv(&input, source, "literal");
         assert!(fixture.import(meta.id, &input).is_err());
         assert_eq!(fixture.snapshot(meta.id), before);
+    }
+}
+
+fn query_rule(query: &str) -> IocEntry {
+    IocEntry {
+        flag: "critical".into(),
+        tag: "review".into(),
+        query: query.into(),
+        cell: None,
+        pending_apply: false,
+    }
+}
+
+#[test]
+fn query_ioc_csv_keeps_the_original_column_across_reordered_sources() {
+    let fixture = Fixture::new();
+    let first = fixture.case(
+        "first.csv",
+        "host,message\nalpha beta,clear\ngamma,clear\nclear,alpha beta\nclear,gamma\n",
+    );
+    let next = fixture.case(
+        "next.csv",
+        "message,host\nclear,alpha beta\nclear,gamma\nalpha beta,clear\ngamma,clear\n",
+    );
+    let rule = query_rule(r#"C000001:"alpha beta"|gamma -c000002:"blocked phrase""#);
+    let output = fixture.root.join("queries.csv");
+    fixture
+        .export(first.id, &output, vec![rule.clone()])
+        .unwrap();
+    let imported = fixture.import(next.id, &output).unwrap();
+    assert_eq!(
+        imported[0].query,
+        r#"host:"alpha beta"|gamma -message:"blocked phrase""#
+    );
+    for (project_id, query) in [(first.id, rule.query), (next.id, imported[0].query.clone())] {
+        let page = query_project_rows(
+            &fixture.store,
+            QueryRowsPayload {
+                project_id,
+                spec: QuerySpec {
+                    search: Some(query),
+                    ..Default::default()
+                },
+                offset: None,
+                limit: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            page.rows
+                .iter()
+                .map(|row| row.row_index)
+                .collect::<Vec<_>>(),
+            [0, 1]
+        );
+    }
+    let exported_again = fixture.root.join("queries-again.csv");
+    fixture.export(next.id, &exported_again, imported).unwrap();
+    assert_eq!(fs::read(output).unwrap(), fs::read(exported_again).unwrap());
+}
+
+#[test]
+fn query_ioc_csv_rejects_legacy_positional_scopes_without_replacing_saved_rules() {
+    let fixture = Fixture::new();
+    let meta = fixture.case(
+        "target.csv",
+        "host,c000000,c12345,c0000001,c000001_service\nalpha,clear,clear,clear,clear\n",
+    );
+    let source = fixture.root.join("legacy.csv");
+    let before = fixture.snapshot(meta.id);
+    for query in ["-C000001:alpha", "\u{feff} C000001:alpha"] {
+        fs::write(
+            &source,
+            format!("flag,tag,query,column,value\ncritical,a,host:alpha,,\ncritical,z,{query},,\n"),
+        )
+        .unwrap();
+        let error = fixture.import(meta.id, &source).unwrap_err().to_string();
+        assert!(
+            error.contains("project-specific ID") && error.contains("C000001"),
+            "{error}"
+        );
+        assert_eq!(fixture.snapshot(meta.id), before);
+    }
+
+    let portable = r#"host:alpha c000000:clear c12345:clear c0000001:clear c000001_service:clear "c000001:literal" @tag:review"#;
+    let mut writer = csv::Writer::from_path(&source).unwrap();
+    writer
+        .write_record(["flag", "tag", "query", "column", "value"])
+        .unwrap();
+    writer
+        .write_record(["critical", "review", portable, "", ""])
+        .unwrap();
+    writer.flush().unwrap();
+    assert_eq!(fixture.import(meta.id, &source).unwrap()[0].query, portable);
+}
+
+#[test]
+fn query_ioc_csv_rejects_unshareable_sources_before_overwriting() {
+    for header in [
+        "host,host",
+        "host name,other",
+        "@tag,other",
+        "c000002,other",
+        ",other",
+    ] {
+        let fixture = Fixture::new();
+        let meta = fixture.case("source.csv", &format!("{header}\nalpha,clear\n"));
+        let output = fixture.root.join("existing.csv");
+        fs::write(&output, "existing output\n").unwrap();
+        let error = fixture
+            .export(meta.id, &output, vec![query_rule("c000001:alpha")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cannot be shared") && error.contains("c000001"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(output).unwrap(), "existing output\n");
     }
 }

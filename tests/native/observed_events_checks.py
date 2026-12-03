@@ -328,6 +328,50 @@ def _nearby(web, project_id, original, columns, evidence):
     open_window(5, columns["ReceivedAt"], [9, 2, 12])
 
 
+def _mixed_nearby_from_row(web, root: Path) -> None:
+    source = root / f"mixed-nearby-{uuid.uuid4().hex[:8]}.csv"
+    source.write_text("timestamp\n2015-03-22T14:33:53.237Z\nnot a timestamp\n", encoding="utf-8")
+    case = web.command("create_project", {"path": str(source)})
+    project_id = case["meta"]["id"]
+    generated = None
+    try:
+        detail = web.command("load_project", {"projectId": project_id}, request=True)
+        [column] = detail["columns"]
+        assert detail["column_kinds"][column] == "string", detail["column_kinds"]
+        web.command("set_hidden_columns", {"projectId": project_id, "hidden_columns": [column]})
+        open_project(web, case["meta"]["name"])
+        web.results(2)
+        assert not web.script("return !!document.querySelector('.data-row button[aria-label^=\"Nearby events for row\"]');")
+        web.named("Choose visible columns")
+        web.tap(web.node(f'#column-{column}'))
+        web.named("Done", "#visible-column-menu")
+        web.named("Nearby events for row 1")
+        assert not web.script("return !!document.querySelector('.data-row[data-row-index=\"1\"] button.index');")
+        web.named("Show nearby events…", ".cell-context-menu")
+        dialog = ".nearby-events-dialog[open]"
+        assert web.script("""
+          const select=document.querySelector('.nearby-events-dialog select[aria-label="Time column"]');
+          return select?.value===arguments[0] && select.options.length===1;
+        """, column)
+        start = web.checkpoint()
+        web.named("Open new tab", dialog)
+        result_tab = wait_for(lambda: web.state()["active"],
+            lambda tab: tab.startswith("project-tab-") and tab != f"project-tab-{project_id}",
+            "the mixed row number opens a temporary Nearby results tab")
+        result_id = result_tab.removeprefix("project-tab-")
+        result = web.command("load_project", {"projectId": result_id}, request=True)
+        generated = {"id": result_id, "meta": result["project"]["meta"]}
+        request = next(item["request"] for item in web.trace(after=start) if item["name"] == "open_nearby_csv")
+        assert request == {"projectId": project_id, "columnId": column, "rowIndex": 0, "minutes": 5}, request
+        web.results(1)
+    finally:
+        if generated:
+            _close_generated(web, generated)
+        if web.script("return !!document.getElementById(arguments[0]);", f"project-tab-{project_id}"):
+            web.named(f"Close {source.name}")
+        delete_fixture_project(web, project_id)
+
+
 def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) -> None:
     source = root / f"event-observations-{uuid.uuid4().hex[:8]}.csv"
     records = _records()
@@ -362,11 +406,12 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
         _groups(web, project_id, columns, evidence)
         _timezone(web, case["meta"], source, timestamp, query, root)
         _nearby(web, project_id, query, columns, evidence)
+        _mixed_nearby_from_row(web, root)
         assert source.read_bytes() == source_bytes
         report["observed_events"] = {"groups_include_first_last": True, "temporary_nested_group_rows": 5,
             "group_endpoint_navigates": True, "utc_offset": "+05:30", "raw_timestamp_exported": True,
             "nearby_windows": [5, 30, 60], "nearby_selected_timestamp_and_new_tab": True,
-            "nearby_preserves_source_view": True}
+            "nearby_preserves_source_view": True, "mixed_timestamp_row_number_opens_nearby": True}
     finally:
         web.close_drawer()
         open_project(web, data["name"])

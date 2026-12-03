@@ -5,7 +5,7 @@ import { PAGE_SIZE, PREFETCH_PAGES, normalizeRow } from "./components/project_vi
 import { errorMessage } from "./errors.ts";
 import { isJobLimitError } from "./jobTracking.ts";
 import { logicalRowAt } from "./virtualScroll.ts";
-import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
+import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "./searchScope.ts";
 import { beginPageTiming } from "./renderPerformance.ts";
 import { annotationVersions } from "./annotationVersions.ts";
 import type { WorkspaceController } from "./workspaceController";
@@ -42,6 +42,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   // Membership changes invalidate navigation; presentation changes retire pages only.
   let revision = 0;
   let pageEpoch = 0;
+  let selectionRevision = 0;
   let signature = "";
   let projectionProject: string | null = null;
   let projectedColumns = new Set<string>();
@@ -95,9 +96,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       const next = new Set(pending); next.delete(request.key); return next;
     });
   };
+  const searchScope = (filters: AppliedFilters) => effectiveSearchColumns(
+    filters.search,
+    orderSearchColumns(filters.searchColumns, get(workspace.projectDetail)?.columns ?? []),
+    filters.condition,
+  );
   const signatureFor = (filters: AppliedFilters) =>
     JSON.stringify([normalizeSearchText(filters.search), filters.flag, filters.bookmarkedOnly,
-      effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition),
+      searchScope(filters),
       get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
   const clearPages = () => {
     workspace.pendingPages.set(new Set());
@@ -115,7 +121,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const normalize = (filters: AppliedFilters): AppliedFilters => ({
     ...filters,
     search: normalizeSearchText(filters.search),
-    searchColumns: effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition),
+    searchColumns: searchScope(filters),
     condition: structuredClone(filters.condition),
   });
   const retirePageReads = () => {
@@ -140,6 +146,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     resetCache();
     workspace.appliedFilters.set(applied);
     workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
+    if (get(workspace.selectedRowIds).size === 0) workspace.selectionNeedsValidation.set(false);
+  };
+
+  const invalidateSelection = () => {
+    selectionRevision += 1;
+    workspace.selectionNeedsValidation.set(true);
   };
 
   const loadPage = async (pageIndex: number, force = false, explicit = true): Promise<void> => {
@@ -184,9 +196,15 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               (request.explicit || wantedPages.has(page)), async () => {
               request.running = true;
               const annotationVersion = get(annotationVersions)[projectId] ?? 0;
+              const selectionToCheck = get(workspace.selectionNeedsValidation)
+                ? { revision: selectionRevision, ids: [...get(workspace.selectedRowIds)] }
+                : null;
               timing?.mark("dispatched");
               const response = await reads.run(key, options.backend, (requestId) =>
-                options.backend.queryProjectRows({ ...payload, ...{ requestId } }));
+                options.backend.queryProjectRows({
+                  ...payload, requestId,
+                  ...(selectionToCheck ? { selectedRowIds: selectionToCheck.ids } : {}),
+                }));
               timing?.mark("responded");
               const isFresh = () => isCurrent() && annotationVersion === (get(annotationVersions)[projectId] ?? 0)
                 && workspace.isAnnotationRevisionCurrent(response.annotation_revision);
@@ -197,6 +215,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               await options.restoreViewport(response, isFresh);
               if (!isCurrent()) return true;
               if (!isFresh()) return false;
+              if (selectionToCheck && selectionToCheck.revision === selectionRevision
+                && get(workspace.selectionNeedsValidation)) {
+                const matching = response.matching_selected_row_ids;
+                if (!matching) throw new Error("Could not check selected rows. Retry the query.");
+                workspace.reconcileSelection(matching);
+                workspace.selectionNeedsValidation.set(false);
+              }
               workspace.queryCountKnown.set(true);
               workspace.appliedResultLoading.set(false);
               failedPages.delete(page);
@@ -293,7 +318,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const applyFilters = (filters: AppliedFilters, resetScroll: boolean, force: boolean, restoredRow?: number): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
     const normalized = normalize(filters);
-    if (!force && signatureFor(normalized) === signature) return Promise.resolve();
+    const sameScope = signatureFor(normalized) === signature;
+    if (!force && sameScope) return Promise.resolve();
+    if (sameScope && get(workspace.selectedRowIds).size > 0 && !get(workspace.selectionNeedsValidation)) {
+      invalidateSelection();
+    }
     const body = get(workspace.bodyScrollEl);
     const row = resetScroll ? 0 : restoredRow ?? logicalRowAt(
       body?.isConnected ? body.scrollTop : get(workspace.scrollTop),
@@ -369,7 +398,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   return {
     get revision() { return revision; },
     get signature() { return signature; },
-    signatureFor, initialize, resetCache, requestPage, ensureRangeLoaded, applyFilters,
+    signatureFor, initialize, invalidateSelection, resetCache, requestPage, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
       if (error?.cancelled) cancelledPage = null;

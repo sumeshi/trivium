@@ -245,6 +245,8 @@ export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned {
   limit?: number;
   /** Materialized cells only; independent of search scope and saved visibility. */
   pageColumns?: string[];
+  /** Check these IDs against the whole result independently of the requested page. */
+  selectedRowIds?: number[];
 }
 
 export interface LocateProjectRowArgs extends QuerySpec, RequestOwned {
@@ -563,6 +565,7 @@ class NativeBackend implements Backend {
   ): Promise<QueryProjectRowsResponse> {
     return invokeOwned("query_project_rows", {
       pageColumns: args.pageColumns,
+      selectedRowIds: args.selectedRowIds,
       payload: {
         projectId: args.projectId,
         search: args.search,

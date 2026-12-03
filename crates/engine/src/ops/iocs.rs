@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use super::query::{resolve_search_column, rewrite_search_scopes};
 use crate::{
     error::AppError,
     export::atomic::{validate_destination, write_atomically},
@@ -11,7 +12,8 @@ use crate::{
         validate_cell_columns, write_ioc_csv_to_writer,
     },
     jobs::JobContext,
-    models::{IocEntry, ProjectMeta},
+    models::{ColumnMeta, IocEntry, ProjectMeta},
+    search::{is_tag_scope, validate_search_query, MAX_QUERY_BYTES},
     store::ProjectsStore,
 };
 
@@ -133,12 +135,10 @@ fn prepare_csv_entries(
     direction: CsvColumns,
 ) -> Result<Vec<IocEntry>, AppError> {
     let mut entries = prepare_ioc_entries(entries).map_err(AppError::from)?;
-    if !entries.iter().any(|entry| entry.cell.is_some()) {
-        return Ok(entries);
-    }
     let columns = &meta.columns;
     for (index, entry) in entries.iter_mut().enumerate() {
         let Some(cell) = &mut entry.cell else {
+            entry.query = prepare_csv_query(&entry.query, columns, &direction, index + 1)?;
             continue;
         };
         let source = match direction {
@@ -181,4 +181,73 @@ fn prepare_csv_entries(
         };
     }
     Ok(entries)
+}
+
+fn prepare_csv_query(
+    query: &str,
+    columns: &[ColumnMeta],
+    direction: &CsvColumns,
+    rule: usize,
+) -> Result<String, AppError> {
+    // The IOC editor also accepts a BOM as padding around the query.
+    let query = query.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}');
+    let mut query_size = query.len();
+    let rewritten = rewrite_search_scopes(query, |scope| {
+        if !is_positional_query_scope(scope) {
+            return Ok(None);
+        }
+        let unshareable = || {
+            AppError::Message(format!(
+                "IOC rule {rule}: query column {scope:?} is a project-specific ID and cannot be shared through CSV. Use a unique source column name."
+            ))
+        };
+        if matches!(direction, CsvColumns::Import) {
+            return Err(unshareable());
+        }
+        let column = columns
+            .iter()
+            .find(|column| column.id.eq_ignore_ascii_case(scope))
+            .ok_or_else(unshareable)?;
+        let source = &column.source;
+        if !is_portable_query_scope(source)
+            || !resolve_search_column(source, columns)
+                .ok()
+                .flatten()
+                .is_some_and(|resolved| resolved.id == column.id)
+        {
+            return Err(unshareable());
+        }
+        query_size = query_size - scope.len() + source.len();
+        if query_size > MAX_QUERY_BYTES {
+            return Err(AppError::Message(format!(
+                "IOC rule {rule}: the portable query exceeds the 64 KiB query limit."
+            )));
+        }
+        Ok(Some(source.as_str()))
+    })?;
+    validate_search_query(&rewritten)
+        .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?;
+    Ok(rewritten)
+}
+
+fn is_positional_query_scope(scope: &str) -> bool {
+    let [b'c' | b'C', digits @ ..] = scope.as_bytes() else {
+        return false;
+    };
+    // IDs are one-based and padded to six digits. Other c-prefixed names
+    // remain ordinary source names.
+    digits.len() >= 6
+        && (digits.len() == 6 || digits[0] != b'0')
+        && digits.iter().all(u8::is_ascii_digit)
+        && digits.iter().any(|&digit| digit != b'0')
+}
+
+fn is_portable_query_scope(scope: &str) -> bool {
+    !scope.is_empty()
+        && !scope.starts_with('-')
+        && !is_tag_scope(scope)
+        && !is_positional_query_scope(scope)
+        && !scope
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, ':' | '"' | '|' | '\u{feff}'))
 }

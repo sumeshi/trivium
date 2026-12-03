@@ -43,7 +43,7 @@
     orderedColumns, columnOrder, columnFormats,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
-    positionToRowIndex, largePages, selectedRowIds, selectedCount,
+    positionToRowIndex, largePages, selectedRowIds, selectedCount, selectionNeedsValidation,
     selectVisibleRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough, backend,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
@@ -110,7 +110,7 @@
     const next = $projectDetail?.column_kinds ?? emptyColumnKinds;
     if (next !== columnKinds) columnKinds = next;
   }
-  $: nearbyAvailable = Object.values(columnKinds).includes('datetime');
+  $: hasDatetimeColumn = Object.values(columnKinds).includes('datetime');
 
   const resizeRows = async (height: number) => {
     const previous = previousRowHeight;
@@ -862,7 +862,7 @@
               type="checkbox"
               bind:this={selectAllEl}
               checked={headerState === 'all'}
-              disabled={visibleRowIds.length === 0}
+              disabled={visibleRowIds.length === 0 || $selectionNeedsValidation}
               on:change={toggleVisibleRows}
               aria-label="Select visible rows"
               title="Select or clear the rows currently on screen"
@@ -964,8 +964,9 @@
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}
-                {nearbyAvailable}
+                {hasDatetimeColumn}
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
+                selectionDisabled={$selectionNeedsValidation}
                 {largePage} showLargeNotice={item.position === startIndex}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}
                 pinControls={annotationLayout.pinControls} pinNote={annotationLayout.pinNote}

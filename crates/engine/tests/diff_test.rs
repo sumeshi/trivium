@@ -187,6 +187,41 @@ fn diff_writes_csv_in_status_order() {
 }
 
 #[test]
+fn singleton_diff_preserves_raw_text_keys_in_result_and_csv() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path_a = root.path().join("a.csv");
+    let path_b = root.path().join("b.csv");
+    fs::write(&path_a, "key,message\nalpha0,A\n").unwrap();
+    fs::write(&path_b, "key,message\nalpha0,B\n").unwrap();
+    let a = create_project(&store, &path_a);
+    let b = create_project(&store, &path_b);
+    let key = common::id(&common::column_ids(&store, a), "key");
+    let destination = root.path().join("diff.csv");
+
+    let result = diff_projects(
+        &store,
+        DiffProjectsPayload {
+            project_id_a: a,
+            project_id_b: b,
+            key_columns: vec![key.clone()],
+            destination: Some(destination.to_string_lossy().into()),
+            allow_overwrite: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].key[&key].as_str(), Some("alpha0"));
+    let rows: Vec<(String, usize, usize, String)> = csv::Reader::from_path(destination)
+        .unwrap()
+        .deserialize()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows, [("same".into(), 1, 1, "alpha0".into())]);
+}
+
+#[test]
 fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();

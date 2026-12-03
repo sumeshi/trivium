@@ -153,7 +153,7 @@
           aria-selected={selectedProjectId === project.meta.id}
           aria-controls={`project-panel-${project.meta.id}`}
           aria-haspopup="menu" aria-expanded={menuState?.projectId === project.meta.id}
-          tabindex={selectedProjectId === project.meta.id ? 0 : -1}
+          tabindex={selectedProjectId === project.meta.id || (!selectedProjectId && index === 0) ? 0 : -1}
           disabled={busy}
           title={label(project)}
           on:click={() => selectProject(project.meta.id)}

@@ -10,6 +10,9 @@ use crate::{
 
 use super::{annotated::add_flag, Histogram, HistogramBucket, HistogramFlags};
 
+mod decimal;
+use decimal::DecimalAxis;
+
 const MAX_BOUNDARY_BYTES: usize = 32 * 1024 * 1024;
 
 fn budget_error() -> String {
@@ -116,22 +119,36 @@ impl ExactBins {
         }
         let axis = FloatBins::new(min.axis, max.axis, buckets)?;
         let constant = min.exact.cmp(&max.exact).is_eq();
+        let decimal_axis =
+            (!constant && buckets > 1 && axis.edges.windows(2).any(|edge| edge[0] >= edge[1]))
+                .then(|| DecimalAxis::new(&min.exact, &max.exact))
+                .transpose()?;
         let mut edges = Vec::with_capacity(buckets + 1);
         let mut retained = fixed;
         for index in 0..=buckets {
-            let approximate = axis.edges[index].to_string();
-            let number = ExactNumber::parse(&approximate).expect("finite axis edge");
-            let label = if index == buckets {
-                max.label.as_str()
-            } else if index == 0 || number.cmp(&min.exact).is_lt() {
-                min.label.as_str()
-            } else if number.cmp(&max.exact).is_gt() {
-                max.label.as_str()
-            } else {
-                approximate.as_str()
-            };
             let available = MAX_BOUNDARY_BYTES.saturating_sub(retained + bounds_bytes);
-            let point = Point::parse(label, available)?.expect("finite exact boundary");
+            let point = if index == 0 {
+                Point::parse(&min.label, available)?
+            } else if index == buckets {
+                Point::parse(&max.label, available)?
+            } else if let Some(decimal) = &decimal_axis {
+                let label = decimal.edge(index, buckets, available)?;
+                Point::parse(&label, available.saturating_sub(label.capacity() + 32))?
+            } else {
+                let approximate = axis.edges[index].to_string();
+                let number = ExactNumber::parse(&approximate).expect("finite axis edge");
+                let label = if number.cmp(&min.exact).is_lt() {
+                    &min.label
+                } else if number.cmp(&max.exact).is_gt() {
+                    &max.label
+                } else {
+                    &approximate
+                };
+                Point::parse(label, available)?
+            }
+            .ok_or_else(|| {
+                "Invalid range: a histogram boundary could not be represented.".to_string()
+            })?;
             retained += point.bytes();
             edges.push(point);
         }

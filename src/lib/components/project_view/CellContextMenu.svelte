@@ -76,7 +76,11 @@
     if (!menuEl || event.defaultPrevented) return;
     const inside = event.target instanceof Node && menuEl.contains(event.target);
     if (event.key === 'Escape') {
-      event.preventDefault();
+      if (inside) {
+        // Handle the top menu before document listeners can close the drawer underneath it.
+        event.preventDefault();
+        event.stopPropagation();
+      }
       close(inside);
       return;
     }
@@ -218,7 +222,7 @@
 
 <svelte:window
   on:mousedown={handleWindowMouseDown}
-  on:keydown={handleWindowKeydown}
+  on:keydown|capture={handleWindowKeydown}
   on:focusin={handleWindowFocus}
   on:scroll|capture={handleWindowScroll}
   on:resize={handleWindowResize}

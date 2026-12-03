@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { trackAcceptedSave } from "./saveDrain.ts";
 
 type CaseExport = "project" | "importReport" | "iocs" | "preset";
 type DefinitionExport = "theme" | "pattern";
@@ -10,5 +11,5 @@ export function chooseSaveDestination(kind: CaseExport | DefinitionExport, sugge
 }
 
 export function exportDefinitionFile(kind: DefinitionExport, destination: string, contents: string): Promise<void> {
-  return invoke("export_definition_file", { kind, destination, contents });
+  return trackAcceptedSave(invoke("export_definition_file", { kind, destination, contents }));
 }

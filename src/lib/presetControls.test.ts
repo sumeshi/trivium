@@ -37,6 +37,70 @@ assert.equal(get(workspace.search),'later edit','saving never reapplies the capt
 panel.$destroy(); workspace.dispose(); clearMocks();
 `));
 
+test('close waits for a preset save picker and reports failures only after a write starts', () => runSvelteTest(String.raw`
+globalThis.window={};
+console.error=()=>{};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {get}=await import('svelte/store');
+const {createBackend}=await import('./src/lib/backend.ts');
+const {createAppClose}=await import('./src/lib/appClose.ts');
+const {flushAllSaves,reopenSaveAdmission,sealSaveAdmission}=await import('./src/lib/saveDrain.ts');
+const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
+const workspace=createWorkspaceController();
+workspace.backend.set(createBackend());
+workspace.currentProjectId.set('case');
+workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a']});
+globalThis.__workspace=workspace;
+const Presets=await compileHeadless('PresetControls');
+const panel=await mountHeadless(Presets);
+for (const stage of ['picker','write']) {
+ const commands=[];
+ let finished=false;
+ const close=createAppClose({
+  unsavedDraft:()=>null,notifyDraft:()=>{},freeze:()=>{},drain:flushAllSaves,
+  flushActive:async()=>{},seal:sealSaveAdmission,finish:async()=>{finished=true;},
+  cancelNative:async()=>{},resume:reopenSaveAdmission,
+ });
+ let completePicker, rejectWrite, startWrite;
+ const writeStarted=new Promise(resolve=>{startWrite=resolve;});
+ mockIPC(command=>{
+  commands.push(command);
+  if(command==='choose_save_destination') return new Promise((resolve,reject)=>{
+   completePicker=()=>stage==='picker'
+    ? reject(new Error('Could not inspect the selected output file'))
+    : resolve('/chosen/preset.json');
+  });
+  if(command==='save_preset') return new Promise((_resolve,reject)=>{rejectWrite=reject;startWrite();});
+  throw new Error('Unexpected IPC '+command);
+ });
+ const saving=panel.$capture_state().savePreset();
+ const closing=close.request();
+ await tick();
+ assert.equal(get(close.state).phase,'waiting','closing waits until the picker settles');
+ completePicker();
+ if(stage==='write') {
+  await writeStarted;
+  assert.equal(get(close.state).phase,'waiting','closing also waits for the accepted write');
+  rejectWrite(new Error('Disk failure'));
+ }
+ await saving;
+ await closing;
+ if(stage==='picker') {
+  assert.deepEqual(commands,['choose_save_destination']);
+  assert.match(panel.$capture_state().error,/Could not inspect the selected output file/);
+  assert.equal(finished,true);
+ } else {
+  assert.deepEqual(commands,['choose_save_destination','save_preset']);
+  assert.match(panel.$capture_state().error,/Disk failure/);
+  assert.equal(finished,false);
+  assert.equal(get(close.state).phase,'failed');
+  assert.match(get(close.state).message,/A save or export failed/);
+ }
+ reopenSaveAdmission();
+}
+panel.$destroy();workspace.dispose();clearMocks();
+`));
+
 test('closing waits for a pending preset, and only a failed save blocks it', () => runSvelteTest(String.raw`
 globalThis.window={};
 console.error=()=>{};

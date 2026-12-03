@@ -35,6 +35,11 @@ export function acceptSave<T>(start: () => Promise<T>, expectedFailure?: (error:
   }
 }
 
+/** Wait for an accepted picker or validation, and track its actual writes separately. */
+export function acceptSavePreparation<T>(start: () => Promise<T>): Promise<T> {
+  return acceptSave(start, () => true);
+}
+
 /** Wait every accepted save/export, including work owned by closed tabs. */
 export function flushAllSaves(): Promise<void> {
   if (draining) return draining;

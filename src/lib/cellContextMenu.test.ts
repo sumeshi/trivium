@@ -40,17 +40,17 @@ const {handleWindowKeydown, handleWindowFocus} = menu.$capture_state();
 const events = [];
 menu.$on('close', event => events.push(event.detail));
 const press = (key, target = document.activeElement) => {
-  let prevented = false;
-  handleWindowKeydown({key, target, preventDefault(){ prevented = true; }});
-  return prevented;
+  let prevented = false, stopped = false;
+  handleWindowKeydown({key, target, preventDefault(){ prevented = true; }, stopPropagation(){ stopped = true; }});
+  return {prevented, stopped};
 };
 buttons[0].focus();
-assert.equal(press('ArrowDown', outside), false);
+assert.deepEqual(press('ArrowDown', outside), {prevented: false, stopped: false});
 for (const [key, index] of [['ArrowUp', 1], ['ArrowDown', 0], ['End', 1], ['Home', 0]]) {
-  assert.equal(press(key), true);
+  assert.deepEqual(press(key), {prevented: true, stopped: false});
   assert.equal(document.activeElement, buttons[index]);
 }
-assert.equal(press('Escape'), true);
+assert.deepEqual(press('Escape'), {prevented: true, stopped: true});
 handleWindowFocus({target: outside});
 assert.deepEqual(events, [{restoreFocus: true}]);
 menu.$destroy();
@@ -59,8 +59,30 @@ const tabbed = await mountHeadless(Menu, props);
 tabbed.$inject_state({menuEl});
 tabbed.$on('close', event => events.push(event.detail));
 tabbed.$capture_state().handleWindowFocus({target: outside});
+tabbed.$capture_state().handleWindowKeydown({
+  key: 'Escape', target: outside,
+  preventDefault(){ assert.fail('Escape outside the menu must remain available'); },
+  stopPropagation(){ assert.fail('Escape outside the menu must propagate'); },
+});
 assert.deepEqual(events, [{restoreFocus: true}, {restoreFocus: false}]);
 tabbed.$destroy();
+`));
+
+test('a column menu dismisses when focus leaves without reclaiming focus', () => runSvelteTest(String.raw`
+globalThis.Node = class {};
+const Menu = await compileHeadless('ColumnContextMenu');
+const first = new Node(), other = new Node();
+const menu = await mountHeadless(Menu, {columnId: 'c1', label: 'Evidence', x: 0, y: 0});
+menu.$inject_state({menu: { contains: target => target === first }});
+const events = [];
+menu.$on('close', event => events.push(event.detail));
+const {outside} = menu.$capture_state();
+outside({target: first});
+assert.deepEqual(events, []);
+outside({target: other});
+outside({target: other});
+assert.deepEqual(events, [{restoreFocus: false}]);
+menu.$destroy();
 `));
 
 test('a completed copy notifies and closes only its still-mounted context menu', () => runSvelteTest(String.raw`

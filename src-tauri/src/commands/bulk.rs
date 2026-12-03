@@ -17,7 +17,7 @@ pub async fn bulk_preview(
     let store = state.projects.clone();
     let project_id = Some(payload.project_id);
     run_job_with_request(app, JobKind::Analysis, project_id, request_id, move |job| {
-        ops::bulk::bulk_preview_with_job(&store, payload, &job)
+        ops::bulk::bulk_preview_in_result(&store, payload, &job)
     })
     .await
 }
@@ -33,7 +33,7 @@ pub async fn bulk_update(
     let store = state.projects.clone();
     let project_id = Some(payload.project_id);
     run_job_with_request(app, JobKind::Mutation, project_id, request_id, move |job| {
-        ops::bulk::bulk_update_with_job(&store, payload, &job)
+        ops::bulk::bulk_update_in_result(&store, payload, &job)
     })
     .await
 }

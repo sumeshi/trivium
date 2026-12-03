@@ -14,6 +14,14 @@ function ruleUsesSearchScope(rule: ConditionNode): boolean {
   return "column" in rule && rule.column === "";
 }
 
+/** Search in is a set. Join selected cells in the case's source-column order. */
+export function orderSearchColumns(selected: readonly string[], sourceColumns: readonly string[]): string[] {
+  const pending = new Set(selected);
+  const ordered = sourceColumns.filter(column => pending.delete(column));
+  // Preserve invalid IDs for normal validation rather than broadening the search.
+  return [...ordered, ...pending];
+}
+
 /** The search box and unscoped Rules share the Search in selection. */
 export function effectiveSearchColumns(search: string, columns: readonly string[], condition?: ConditionNode | null): string[] {
   const usesScope = normalizeSearchText(search).length > 0 || (condition != null && ruleUsesSearchScope(condition));

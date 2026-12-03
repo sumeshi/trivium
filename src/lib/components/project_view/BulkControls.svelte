@@ -8,7 +8,7 @@
   import { useWorkspace } from "../../workspaceContext";
 
   const workspace = useWorkspace();
-  const { appliedResultLoading, queryCountKnown, backend, projectDetail, selectedCount, totalFilteredRows } = workspace;
+  const { appliedResultLoading, queryCountKnown, backend, projectDetail, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;
   const dispatch = createEventDispatcher<{ refresh: void }>();
   let target: BulkTarget = "filtered";
   let flag: BulkFlag = "keep";
@@ -47,6 +47,7 @@
 
   $: allRowCount = $projectDetail?.project.meta.total_records ?? 0;
   $: selectedTargetEmpty = target === "selection" && $selectedCount === 0;
+  $: selectionUnavailable = target === "selection" && $selectionNeedsValidation;
   $: filteredResultUnavailable = target === "filtered" && ($appliedResultLoading || !$queryCountKnown);
   $: targetEmpty = selectedTargetEmpty || (target === "filtered" && $totalFilteredRows === 0) || (target === "all" && allRowCount === 0);
   $: patch = buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation });
@@ -70,10 +71,12 @@
   const run = async (operation: "apply" | "undo") => {
     const api = get(backend), owner = get(workspace.currentProjectId);
     if (!api || !owner || busy) return;
-    if (operation === "apply" && (filteredResultUnavailable || !hasPatch || targetEmpty)) return;
+    if (operation === "apply" && (filteredResultUnavailable || selectionUnavailable || !hasPatch || targetEmpty)) return;
     const ticket = generation;
     const owned = () => alive && get(workspace.currentProjectId) === owner;
-    const current = () => owned() && generation === ticket && !(target === "filtered" && (get(workspace.appliedResultLoading) || !get(workspace.queryCountKnown)));
+    const current = () => owned() && generation === ticket
+      && !(target === "selection" && get(selectionNeedsValidation))
+      && !(target === "filtered" && (get(appliedResultLoading) || !get(queryCountKnown)));
     busy = true; error = ""; count = null;
     try {
       // Closing the panel preserves an accepted Apply. Changing its form or
@@ -138,7 +141,8 @@
     </div>
   </div>
   <div class="bulk-actions bulk-wide">
-    <button type="button" class="primary compact-action" on:click={() => void run("apply")} disabled={busy || !hasPatch || targetEmpty || filteredResultUnavailable}>Apply</button>
+    <button type="button" class="primary compact-action" on:click={() => void run("apply")}
+      disabled={busy || !hasPatch || targetEmpty || filteredResultUnavailable || selectionUnavailable}>Apply</button>
     <button type="button" class="ghost compact-action" on:click={() => void run("undo")} disabled={busy} title="Undo the last bulk annotation">Undo</button>
     {#if count !== null}<span class="condition-count" role="status">{count.toLocaleString()} rows {resultKind}</span>{/if}
     {#if selectedTargetEmpty}<span class="condition-count">No rows selected</span>{/if}

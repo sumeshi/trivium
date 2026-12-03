@@ -228,7 +228,11 @@ total_rows: number,
 /**
  * Rows matching the current QuerySpec.
  */
-total_filtered_rows: number, offset: number, };
+total_filtered_rows: number, offset: number,
+/**
+ * Requested selection IDs that still belong to this result, across all pages.
+ */
+matching_selected_row_ids?: Array<number>, };
 export type LocateRowPayload = { projectId: string,
 /**
  * Zero-based original row id, matching the table's one-based `#` minus 1.

@@ -273,7 +273,9 @@ fn failed_import_keeps_the_previous_copy_and_never_changes_the_source() {
     let saved = fs::read(&path).unwrap();
     let wrong = directory.0.join("other.json");
     fs::write(&wrong, b"{}").unwrap();
-    assert!(import_file(&path, &wrong).is_err());
+    let invalid = import_file(&path, &wrong).unwrap_err();
+    assert!(matches!(invalid, WallpaperImportError::Source { .. }));
+    assert!(serde_json::to_value(invalid).unwrap()["sourceError"].is_string());
     assert_eq!(fs::read(&path).unwrap(), saved);
     let loaded = load_file(&path).unwrap().unwrap();
     assert_eq!(loaded.data_url, response.data_url);
@@ -283,6 +285,13 @@ fn failed_import_keeps_the_previous_copy_and_never_changes_the_source() {
     assert!(load_file(&path).unwrap().is_none());
     assert_eq!(fs::read(&unrelated).unwrap(), b"{}");
     assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn unsupported_picker_paths_keep_the_native_error_string() {
+    let message = "Choose the import file in the file picker first.";
+    let error = WallpaperImportError::from(message.to_owned());
+    assert_eq!(serde_json::to_value(error).unwrap(), message);
 }
 
 #[test]
@@ -327,7 +336,10 @@ fn managed_directory_cannot_redirect_reads_or_deletion_outside_the_profile() {
     std::os::unix::fs::symlink(&elsewhere.0, profile.0.join("appearance")).unwrap();
     assert!(load_file(&profile.managed()).is_err());
     assert!(clear_file(&profile.managed()).is_err());
-    assert!(import_file(&profile.managed(), &source).is_err());
+    assert!(matches!(
+        import_file(&profile.managed(), &source),
+        Err(WallpaperImportError::Other(_))
+    ));
     assert_eq!(fs::read(external).unwrap(), original);
     assert_eq!(fs::read(source).unwrap(), original);
 }
@@ -349,7 +361,7 @@ fn worker_is_off_the_caller_thread_and_serializes_decodes() {
         started.send(()).unwrap();
         gate.recv().unwrap();
         shared.fetch_sub(1, Ordering::SeqCst);
-        Ok(())
+        Ok::<_, String>(())
     }));
     ready
         .recv_timeout(std::time::Duration::from_secs(30))
@@ -362,7 +374,7 @@ fn worker_is_off_the_caller_thread_and_serializes_decodes() {
     let second = tauri::async_runtime::spawn(image_task(move || {
         assert_eq!(active.fetch_add(1, Ordering::SeqCst), 0);
         active.fetch_sub(1, Ordering::SeqCst);
-        Ok(())
+        Ok::<_, String>(())
     }));
     release.send(()).unwrap();
     tauri::async_runtime::block_on(async {

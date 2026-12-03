@@ -70,6 +70,12 @@ impl ExactNumber {
         self.cmp_parts(other.negative, &other.digits, other.position)
     }
 
+    /// The magnitude is the decimal coefficient multiplied by ten to the exponent.
+    pub(crate) fn decimal_parts(&self) -> Option<(bool, &[u8], i128)> {
+        let exponent = self.position.checked_sub(self.digits.len() as i128)?;
+        Some((self.negative, self.digits.as_bytes(), exponent))
+    }
+
     /// The common integer key stays inline. A mixed integer/decimal comparison
     /// needs only a stack buffer, never a temporary allocation or a float.
     pub(crate) fn cmp_integer(&self, integer: i128) -> Ordering {

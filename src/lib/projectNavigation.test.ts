@@ -258,7 +258,42 @@ assert.deepEqual(get(state.projectState).openProjectIds,['a','b','late-result'])
 assert.deepEqual(loaded,['a','b']);
 app.$destroy();
 clearMocks();
-`));
+`,20_000));
+
+test('an extraction finishing after its last source tab closes opens its result', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const operation=extract();
+await new Promise(resolve=>setImmediate(resolve));
+await state.handleCloseTab('a');
+assert.deepEqual(get(state.projectState).openProjectIds,[]);
+assert.equal(get(state.projectState).selectedProjectId,null);
+extractionJobs[0].resolve(summary('late-result'));
+await operation;
+assert.deepEqual(get(state.projectState).openProjectIds,['late-result']);
+assert.deepEqual(get(state.projectState).temporaryProjectIds,['late-result']);
+assert.equal(get(state.projectState).selectedProjectId,'late-result');
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'late-result');
+assert.deepEqual(loaded,['a','late-result']);
+app.$destroy();
+clearMocks();
+`,20_000));
+
+test('the first read of a late extraction can fail without blocking close', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const operation=extract();
+await new Promise(resolve=>setImmediate(resolve));
+await state.handleCloseTab('a');
+failReads.add('late-result');
+extractionJobs[0].resolve(summary('late-result'));
+await operation;
+assert.equal(get(state.projectState).selectedProjectId,'late-result');
+assert.match(get(state.projectState).detailError,/file missing/);
+await state.close.request();
+assert.equal(finished,1);
+assert.deepEqual(deleted,['late-result']);
+app.$destroy();
+clearMocks();
+`,20_000));
 
 test('Close others keeps the target workspace and never deletes saved cases or loads closing tabs', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');

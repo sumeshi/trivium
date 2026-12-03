@@ -26,10 +26,15 @@
   let left = x;
   let top = y;
   let showingOffsets = false;
+  let closed = false;
   $: displayedOffset = displayFormat === 'original' || displayFormat === 'iso' ? null : displayFormat;
   $: offsets = displayedOffset && !UTC_OFFSETS.includes(displayedOffset)
     ? [...UTC_OFFSETS, displayedOffset] : UTC_OFFSETS;
-  const close = (restoreFocus = false) => dispatch('close', { restoreFocus });
+  const close = (restoreFocus = false) => {
+    if (closed) return;
+    closed = true;
+    dispatch('close', { restoreFocus });
+  };
   const toggleDisplayFormat = () => {
     if (columnKind !== 'datetime') return;
     dispatch('format', { columnId, format: displayFormat === 'original' ? 'iso' : 'original' });
@@ -38,7 +43,7 @@
     if (columnKind === 'datetime') dispatch('format', { columnId, format });
   };
   const placeMenu = (focus: string) => {
-    if (!menu?.isConnected) return;
+    if (closed || !menu?.isConnected) return;
     const rect = menu.getBoundingClientRect();
     left = Math.max(8, Math.min(x, innerWidth - rect.width - 8));
     top = Math.max(8, Math.min(y, innerHeight - rect.height - 8));
@@ -50,8 +55,8 @@
     await tick();
     placeMenu(show ? '[role=menuitemradio][aria-checked=true], .offset-default' : '.show-utc-offsets');
   };
-  const outside = (event: MouseEvent) => {
-    if (!menu?.contains(event.target as Node)) close();
+  const outside = (event: Event) => {
+    if (menu && event.target instanceof Node && !menu.contains(event.target)) close();
   };
   const scrolling = (event: Event) => {
     if (!(event.target instanceof Node) || !menu?.contains(event.target)) close();
@@ -79,7 +84,7 @@
   });
 </script>
 
-<svelte:window on:mousedown={outside} on:scroll|capture={scrolling} on:resize={() => close()} />
+<svelte:window on:mousedown={outside} on:focusin={outside} on:scroll|capture={scrolling} on:resize={() => close()} />
 
 <div class="cell-context-menu column-context-menu" bind:this={menu}
   style={`left: ${left}px; top: ${top}px;`} role="menu" aria-label={`${showingOffsets ? 'UTC offset' : 'Column actions'}: ${label}`}

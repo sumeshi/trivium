@@ -7,7 +7,7 @@
   import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patternCatalog';
   import { formatFileName, parseFormatDefinition } from '../../formats';
   import type { FormatCatalogEntry, FormatDefinition } from '../../formats';
-  import { acceptSave } from '../../saveDrain';
+  import { acceptSavePreparation } from '../../saveDrain';
   import { errorMessage } from '../../errors';
   import { readImportText } from '../../boundedText';
   import PatternLabel from './PatternLabel.svelte';
@@ -67,7 +67,7 @@
     if (!service || busy) return;
     busy = true; error = '';
     try {
-      await acceptSave(async () => {
+      await acceptSavePreparation(async () => {
         const source = await open({ multiple: false, filters: [{ name: 'Trivium pattern', extensions: ['json'] }] });
         if (!source || destroyed) return;
         const path = Array.isArray(source) ? source[0] : source;
@@ -80,7 +80,7 @@
         }
         // Inspect imported IDs and examples before saving.
         original = null; json = JSON.stringify(definition, null, 2); editing = 'json';
-      }, () => true); // Importing only opens a draft. Saving it is a separate operation.
+      });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not read pattern file.'); }
     finally { if (!destroyed) busy = false; }
   }
@@ -89,7 +89,7 @@
     const snapshot = structuredClone(definition);
     busy = true; error = '';
     try {
-      await acceptSave(async () => {
+      await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('pattern', formatFileName(snapshot));
         if (!destination || destroyed) return;
         await exportDefinitionFile('pattern', destination, JSON.stringify(snapshot, null, 2) + '\n');
