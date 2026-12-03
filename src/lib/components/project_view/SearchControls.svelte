@@ -4,6 +4,7 @@
   import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { createCompositionGuard } from '../../keyboard';
   import { filterColumnLabels } from '../../columnLabelFilter';
+  import { editedTextareaText, pastedTextareaText, textForTextarea } from '../../textareaText';
   import PatternPicker from './PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();
@@ -18,7 +19,7 @@
   let scopeTrigger: HTMLButtonElement | null = null;
   let helpTrigger: HTMLButtonElement | null = null;
   let patternsTrigger: HTMLButtonElement | null = null;
-  let searchInput: HTMLInputElement | null = null;
+  let searchInput: HTMLTextAreaElement | null = null;
   $: scopeColumns = filterColumnLabels($projectDetail?.columns ?? [], $columnLabels, scopeSearch);
   $: selectedNames = $searchColumns.map((column) => $columnLabels.get(column) ?? column);
   $: scopeLabel = selectedNames.length === 0 ? 'All columns' : selectedNames.length === 1
@@ -67,25 +68,41 @@
     // as internal even after its target has been detached by Svelte.
     if ((scopeOpen || helpOpen || patternsOpen) && searchToolsEl && !event.composedPath().includes(searchToolsEl)) close();
   };
+  const handleFocusout = (event: FocusEvent) => {
+    if (event.relatedTarget instanceof Node && !searchToolsEl?.contains(event.relatedTarget)) close();
+  };
   const handleSearchKeydown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || searchComposition.blocksShortcut(event)) return;
+    if (event.key !== 'Enter' || event.shiftKey || searchComposition.blocksShortcut(event)) return;
     event.preventDefault();
     dispatch('submit');
   };
+  const editSearch = (input: HTMLTextAreaElement) => {
+    $search = editedTextareaText($search, input.value, input.selectionStart);
+  };
+  const pasteSearch = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
+    const value = pastedTextareaText($search, event);
+    if (value !== undefined) $search = value;
+  };
+  const clearSearch = () => { $search = ''; focusInput(); };
 </script>
 
 <svelte:document on:click={outside} />
 
-<div class="search-controls" bind:this={searchToolsEl}>
+<div class="search-controls" bind:this={searchToolsEl} on:focusout={handleFocusout}>
   <div class="search-field" role="search" aria-label="Search table rows">
     <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
       <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
     </svg>
-    <input placeholder='Search: error timeout · error | warning · -noise' aria-label="Search rows"
+    <textarea rows="1" wrap="off" role="searchbox" placeholder='Search: error timeout · error | warning · -noise' aria-label="Search rows"
       title={SEARCH_SYNTAX_HELP}
-      bind:this={searchInput} bind:value={$search} type="search"
+      bind:this={searchInput} value={textForTextarea($search)}
+      on:input={event => editSearch(event.currentTarget)}
+      on:paste={pasteSearch}
       on:compositionstart={searchComposition.start} on:compositionend={searchComposition.end}
-      on:keydown={handleSearchKeydown} />
+      on:keydown={handleSearchKeydown}></textarea>
+    {#if $search}
+      <button type="button" class="search-clear" aria-label="Clear search" title="Clear search" on:click={clearSearch}>×</button>
+    {/if}
     {#if $patternSnippets.length}
       <div class="pattern-chips" aria-label="Active search patterns">
         {#each $patternSnippets as snippet (snippet.id)}
@@ -153,6 +170,8 @@
 <style>
   .search-controls { position: relative; flex: 1 1 240px; min-width: 240px; }
   .search-field { width: 100%; }
+  .search-clear { border: 0; background: transparent; color: var(--muted); padding: 0 2px; font-size: 15px; cursor: pointer; }
+  .search-clear:hover { color: var(--fg); }
   .scope-trigger { display: inline-flex; align-items: center; gap: 5px; border: 0; cursor: pointer; color: var(--muted); white-space: nowrap; }
   .scope-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .scope-trigger > span:last-child { flex-shrink: 0; }

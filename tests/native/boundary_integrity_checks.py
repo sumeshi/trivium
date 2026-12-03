@@ -69,11 +69,11 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
     _open_iocs(web)
     for query in ["|", "||", '""', "\u0085"]:
         web.named("Add rule", ".ioc-panel")
-        web.write('.ioc-editor input[aria-label^="Rule query"]', query)
+        web.write('.ioc-editor [aria-label^="Rule query"]', query)
         invalid = web.script("""
           const save=[...document.querySelectorAll('.ioc-footer button')]
             .find(button=>button.textContent.trim()==='Save & apply');
-          return {disabled:save?.disabled,invalid:document.querySelector('.ioc-editor input[aria-label^="Rule query"]').getAttribute('aria-invalid'),
+          return {disabled:save?.disabled,invalid:document.querySelector('.ioc-editor [aria-label^="Rule query"]').getAttribute('aria-invalid'),
             message:document.querySelector('.ioc-editor .ioc-query-error')?.textContent??''};
         """)
         assert invalid["disabled"] and invalid["invalid"] == "true" and invalid["message"], invalid

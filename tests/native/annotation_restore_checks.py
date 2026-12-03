@@ -244,7 +244,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         # import response. Keep a filtered, sorted, one-column view, close it,
         # and reopen from Recent before exporting either result scope.
         search = "r-0000001|r-0000003"
-        web.write('input[aria-label="Search rows"]', search)
+        web.write('[aria-label="Search rows"]', search)
         web.applied(projectId=second_id, search=search)
         web.results(2)
         sort_column = data_columns[0]["id"]

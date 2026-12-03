@@ -12,7 +12,7 @@ const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv',created_at:'2026
   total_records:1,flagged_records:0,hidden_columns:[]}});
 const detail=id=>({project:summary(id),columns:['c1'],columns_meta:[],column_max_chars:{},
   column_kinds:{},color_rules:[],iocs:[],hidden_columns:[],});
-const failReads=new Set();
+const failReads=new Set(),heldReads=new Map();
 const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],deleteJobs=[],cancelledRequests=[];
 let failDelete=false,holdDeletes=false,finished=0;
 mockIPC((command,args)=>{
@@ -21,6 +21,7 @@ mockIPC((command,args)=>{
     const id=args.request.projectId;
     loaded.push(id);
     if(failReads.delete(id)) throw new Error('Project data file missing.');
+    if(heldReads.has(id)) return heldReads.get(id)();
     return detail(id);
   }
   if(command==='delete_project') {
@@ -334,6 +335,37 @@ assert.deepEqual(get(state.projectState).temporaryProjectIds,['nearby-results'])
 assert.equal(get(state.projectState).selectedProjectId,'nearby-results');
 await state.handleSelectProject('a');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
+app.$destroy();
+clearMocks();
+`));
+
+test('published Group and Nearby tabs retire generation cancellation before reading their detail', () => runSvelteTest(appFixture + String.raw`
+const nearby=()=>state.startNearbyResults({projectId:'a',rowIndex:0,columnId:'c1',minutes:5});
+for(const [kind,start,jobs] of [['group',groups,groupJobs],['nearby',nearby,nearbyJobs]]){
+ await state.handleSelectProject('a');
+ const result=kind+'-results';
+ let entered,release;
+ const requested=new Promise(resolve=>{entered=resolve;});
+ const response=new Promise(resolve=>{release=()=>resolve(detail(result));});
+ heldReads.set(result,()=>{entered();return response;});
+
+ const operation=start();
+ await new Promise(resolve=>setImmediate(resolve));
+ const generation=jobs.at(-1);
+ assert.equal(app.$capture_state().pendingAnalysisTab?.requestId,generation.requestId);
+ generation.resolve(summary(result));
+ await requested;
+ const opening=get(state.projectState);
+ assert.equal(opening.selectedProjectId,result);
+ assert.equal(opening.isLoadingDetail,true);
+ assert.ok(opening.temporaryProjectIds.includes(result));
+ assert.equal(app.$capture_state().pendingAnalysisTab,null);
+ state.cancelAnalysisTab();
+ assert.deepEqual(cancelledRequests,[],'the old generation ID must not receive a cancellation');
+
+ release();await operation;
+ assert.equal(get(state.projectState).projectDetail.project.meta.id,result);
+}
 app.$destroy();
 clearMocks();
 `));

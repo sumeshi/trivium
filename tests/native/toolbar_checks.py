@@ -174,6 +174,7 @@ def _verify_toolbar_popup_tab_exit(web) -> None:
     for trigger, popup, last, following in (
         (".flag-trigger", "#flag-filter-menu", ".clear-flag-filter", '.row-jump input[type="number"]'),
         (".column-picker>button", "#visible-column-menu", 'input[type="checkbox"]', ".export-button"),
+        (".scope-trigger", "#search-column-menu", 'input[type="checkbox"]', ".column-picker>button"),
     ):
         web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", trigger)
         _key(web, "\ue007")
@@ -315,9 +316,9 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
             blanks.append({"selector": selector, **_tap_blank(web, selector)})
 
         web.named("Open Filter")
-        web.tap(web.node('input[aria-label="Search rows"]'))
+        web.tap(web.node('[aria-label="Search rows"]'))
         assert web.script("return !!document.querySelector('#analysis-drawer');"), "Search focus is meaningful, not a blank dismissal"
-        web.write('input[aria-label="Search rows"]', "keep")
+        web.write('[aria-label="Search rows"]', "keep")
         web.applied(search="keep"); web.results(data["total"] - data["total"] // 5)
         web.named("Clear all filters")
         web.applied(search="", searchColumns=[], flagFilter="all", bookmarkedOnly=False, condition=None)

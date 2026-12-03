@@ -230,7 +230,7 @@ def verify_table_text(app, data, root: Path, evidence: Path, report: dict) -> No
     second = web.command("create_project", {"path": str(other)})
     try:
         open_project(web, case["meta"]["name"]); web.results(600)
-        web.write('input[aria-label="Search rows"]', "cohort:keep")
+        web.write('[aria-label="Search rows"]', "cohort:keep")
         web.applied(search="cohort:keep"); web.results(300)
         web.button("First"); web.result(300, 2, 2); _settle(web)
         reset = not web.script("return document.querySelector('[aria-label=\"Reset table text size\"]').disabled;")

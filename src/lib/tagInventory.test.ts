@@ -38,6 +38,7 @@ await revision(1);
 assert.equal(pending[3].offset, 200);
 await complete(3, 100, 199);
 assert.equal(state().offset, 100, 'Accept the page the engine actually returned.');
+assert.equal(state().loading, false, 'The clamped response completes loading.');
 assert.equal(pending.length, 4, 'Clamping already delivered the new page.');
 
 await revision(2);

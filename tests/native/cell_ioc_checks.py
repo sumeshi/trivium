@@ -91,7 +91,7 @@ def _editor_layout(web) -> dict:
     return web.script("""
       const editor=document.querySelector('.ioc-editor'),list=document.querySelector('.ioc-table'),
         status=editor.querySelector('.ioc-editor-status').getBoundingClientRect(),
-        field=editor.querySelector('.ioc-cell-value,.ioc-query input'),e=editor.getBoundingClientRect(),f=field.getBoundingClientRect();
+        field=editor.querySelector('.ioc-cell-value,.ioc-query textarea'),e=editor.getBoundingClientRect(),f=field.getBoundingClientRect();
       return {top:e.top,height:e.height,left:f.left,width:f.width,listTop:list.getBoundingClientRect().top,
         statusHeight:status.height,overflow:editor.scrollWidth>editor.clientWidth};
     """)
@@ -403,7 +403,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         web.results(4)
         original = rows()
         assert original[0]["cells"][ids["message"]]["truncated"], "The source action must resolve a truncated preview"
-        web.write('input[aria-label="Search rows"]', "cohort:keep")
+        web.write('[aria-label="Search rows"]', "cohort:keep")
         web.applied(search="cohort:keep")
         web.results(3)
         _context(web, ids["source_id"])
@@ -464,7 +464,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         assert rows() == original
         _assert_rule_saved(web, 0)
         web.named("Add rule", ".ioc-panel")
-        wait_for(lambda: web.script("return !!document.querySelector('.ioc-query input');"), bool,
+        wait_for(lambda: web.script("return !!document.querySelector('.ioc-query textarea');"), bool,
                  "adding a query rule selects the shared editor")
         query_layout = _editor_layout(web)
         _assert_editor_layout(cell_layout, query_layout)

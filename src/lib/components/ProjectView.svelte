@@ -465,12 +465,14 @@
       filterTimeout = null;
     }
     pendingFilters = null;
-    queries.initialize(filters);
+    const savedResult = tabSession?.selectionSignature === queries.signatureFor(filters) ? tabSession : null;
+    const cancelledSearchPage = savedResult?.cancelledSearchPage;
+    queries.initialize(filters, cancelledSearchPage);
     pendingTabViewport = null;
-    if (tabSession?.selectionSignature === queries.signature) {
-      selectedRowIds.set(new Set(tabSession.selectedRowIds));
-      if (tabSession.selectedRowIds.length > 0) queries.invalidateSelection();
-      if (tabSession.viewport) pendingTabViewport = { signature: queries.signature, viewport: tabSession.viewport };
+    if (savedResult) {
+      selectedRowIds.set(new Set(savedResult.selectedRowIds));
+      if (savedResult.selectedRowIds.length > 0) queries.invalidateSelection();
+      if (savedResult.viewport) pendingTabViewport = { signature: queries.signature, viewport: savedResult.viewport };
     }
     lastSearchValue = filters.search;
     lastFlagFilter = filters.flag;
@@ -488,10 +490,9 @@
       if (groupFilter) recordAppliedCondition(savedRow, get(conditionTree), savedRow, groupFilter);
     }
 
-    // Always fetch fresh data from backend to ensure flags and memos are current
     totalRows.set(detail.project.meta.total_records);
     totalFilteredRows.set(0);
-    appliedResultLoading.set(true);
+    appliedResultLoading.set(cancelledSearchPage === undefined);
     flaggedCount.set(detail.project.meta.flagged_records);
     // The saved logical row is authoritative; the pixel offset derived from the
     // project total is only an estimate until the first page returns the
@@ -510,9 +511,8 @@
     initialized = true;
     schedulePersist();
     applyingProjectId = null;
-    // Always request first page to ensure flags and memos are reflected after project reload
-    // Wait for the first page to load before marking as ready to render
-    if (!closing) requestPage(0, true).catch((error) => {
+    // Wait for the first fresh page, or for the user to retry a canceled search.
+    if (!closing && cancelledSearchPage === undefined) requestPage(0, true).catch((error) => {
       console.error('[debug] applyProjectDetail first page failed:', error);
     });
   };

@@ -424,7 +424,7 @@ def _timeline_tags(web, project_id: str) -> dict:
     inspected = wait_for(detail, lambda value: value and value["tags"] == overlap,
                          "one timeline bucket shows both tags on its single source event")
     assert inspected["total"] == "Total 1", inspected
-    web.write('input[aria-label="Search rows"]', '@tag:"priority"')
+    web.write('[aria-label="Search rows"]', '@tag:"priority"')
     web.applied(projectId=project_id, search='@tag:"priority"')
     web.results(1)
     wait_for(counts, lambda value: value == overlap, "Tag histogram follows the current row query")

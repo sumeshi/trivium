@@ -76,7 +76,7 @@
       return;
     }
     search.set(tagSearch(tag));
-    document.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')?.focus();
+    document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
   };
   let renderedRowIndex = row?.row_index ?? null;
   let renderedProjectId = projectId;

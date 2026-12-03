@@ -85,10 +85,12 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     const projectId = get(workspace.currentProjectId);
     if (disposed || !options.isReady() || !projectId) return null;
     const viewport = viewportSnapshot();
+    const queryError = get(workspace.queryError);
     workspace.rememberOffset(viewport.logicalRow);
     return {
       projectId, view: buildViewState(), selectedRowIds: [...get(workspace.selectedRowIds)],
       selectionSignature: options.signature(), history: workspace.snapshotHistory(),
+      ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable,
       ...(retryViewLoad ? { retryViewLoad: true } : {}),
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),

@@ -405,7 +405,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         # This scenario tests layout against an applied query. One input event
         # avoids debounce requests for unfinished operators on slower runners.
         web.script("""
-          const search = document.querySelector('input[aria-label="Search rows"]');
+          const search = document.querySelector('[aria-label="Search rows"]');
           search.value = arguments[0];
           search.dispatchEvent(new Event("input", { bubbles: true }));
         """, "alpha | beta")

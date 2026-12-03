@@ -140,3 +140,40 @@ try{
  assert.deepEqual(calls[1][1].condition,{column:'message',op:'eq',values:[expected],negated:false});
 }finally{panel.$destroy();editor.dispose();}
 `,15_000));
+
+test('editing an imported multiline IOC query uses its original term and phrase boundaries', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const {createIocEditor}=await import('./src/lib/iocEditor.ts');
+const {persistAndApplyIocRule}=await import('./src/lib/iocRules.ts');
+const raw='host:alpha\nmessage:"first\r\nsecond"';
+const rules=[{flag:'critical',tag:'review',query:raw,pendingApply:true}];
+const detail={project:{meta:{id:'case-a'}},columns:['host','message'],iocs:rules};
+const calls=[];
+const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
+ bulkApply:async args=>{calls.push(['apply',structuredClone(args)]);return {updated:1};},
+ applyIocRule:(args,progress)=>persistAndApplyIocRule(api,args,progress)};
+const editor=createIocEditor({backend:()=>api,project:()=>detail,annotationsChanged(){},saved(){}});
+editor.initialize('case-a',rules);
+globalThis.__workspace={iocEditor:editor,projectDetail:writable(detail),currentProjectId:writable('case-a'),columnLabels:writable(new Map())};
+const Panel=await compileHeadless('IocRulesPanel');
+const panel=await mountHeadless(Panel);
+try {
+ const id=get(editor.state).entries[0].id;
+ const {editQuery,pasteQuery}=panel.$capture_state();
+ const edited='host:alpha\nmessage:"first\nsecondx"';
+ editQuery(id,raw,{value:edited,selectionStart:edited.length-1});
+ const current=get(editor.state).entries[0].query;
+ assert.equal(current,'host:alpha\nmessage:"first\r\nsecondx"');
+ const ranges=[];
+ pasteQuery(id,current,{
+  clipboardData:{getData:()=> '\r\nrefinement'},preventDefault(){},
+  currentTarget:{selectionStart:edited.length,selectionEnd:edited.length,setRangeText:(...range)=>ranges.push(range)},
+ });
+ assert.deepEqual(ranges,[['\nrefinement',edited.length,edited.length,'end']]);
+ editor.selectForApply(id,true);
+ assert.equal(await editor.save(),true);
+ const expected=current+'\r\nrefinement';
+ assert.equal(calls[0][1].entries[0].query,expected);
+ assert.equal(calls[1][1].search,expected);
+}finally{panel.$destroy();editor.dispose();}
+`,15_000));

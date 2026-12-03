@@ -39,7 +39,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
     open_project(web, case["meta"]["name"])
     web.results(3)
     try:
-        web.write('input[aria-label="Search rows"]', "match")
+        web.write('[aria-label="Search rows"]', "match")
         web.applied(search="match"); web.results(2)
         web.drawer("Bulk annotation")
         purpose = web.script("return document.querySelector('.bulk-form')?.firstElementChild.textContent.trim();")
@@ -147,7 +147,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.named("Apply", ".bulk-form")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the direct Apply's actual internal preview response is held")
         web.close_drawer()
-        web.write('input[aria-label="Search rows"]', "other")
+        web.write('[aria-label="Search rows"]', "other")
         web.applied(search="other"); web.results(1)
         web.tab(data["id"]); web.results(data["total"])
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
@@ -167,7 +167,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         start = web.checkpoint()
         web.named("Apply", ".bulk-form")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "a second direct preview is held while the panel remains open")
-        web.write('input[aria-label="Search rows"]', "match")
+        web.write('[aria-label="Search rows"]', "match")
         web.applied(search="match"); web.results(2)
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
         wait_for(lambda: web.script("return document.querySelector('.bulk-form [role=alert]')?.textContent;"),

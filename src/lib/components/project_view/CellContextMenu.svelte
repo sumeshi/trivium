@@ -216,7 +216,7 @@
         return;
       }
       search.set(query);
-      document.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')?.focus();
+      document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
     });
   };
 

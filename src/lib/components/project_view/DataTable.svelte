@@ -348,7 +348,7 @@
   const searchColumn = (columnId: string) => {
     searchColumns.set([columnId]);
     columnMenu = null;
-    document.querySelector<HTMLInputElement>('input[aria-label="Search rows"]')?.focus();
+    document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
   };
 
   const hideColumn = async (columnId: string) => {

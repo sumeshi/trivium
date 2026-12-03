@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { createEventDispatcher, onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { annotationVersions } from '../../annotationVersions';
   import type { Backend } from '../../backend';
@@ -17,6 +17,8 @@
   let offset = 0;
   let loading = false;
   let error = '';
+  let previousPage: HTMLButtonElement;
+  let nextPage: HTMLButtonElement;
 
   $: if ($backend && $currentProjectId) {
     reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId] ?? 0);
@@ -43,14 +45,34 @@
         api.listProjectTags({ projectId, offset: requestedOffset, requestId }));
       if (!isCurrent()) return;
       inventory = result;
+      loading = false;
       // The response already contains the page the engine clamped to.
       lastKey = pageKey(projectId, result.offset, revision);
       offset = result.offset;
+      void keepPageFocus(result);
     } catch (cause) {
       if (isCurrent()) error = errorMessage(cause, 'Could not load tags.');
     } finally {
       if (requests.isCurrent(ticket)) loading = false;
     }
+  }
+
+  function movePage(direction: -1 | 1) {
+    if (loading || !inventory) return;
+    const next = inventory.offset + direction * inventory.pageSize;
+    if (next >= 0 && next < inventory.total) offset = next;
+  }
+
+  async function keepPageFocus(page: TagInventory) {
+    if (!previousPage || !nextPage) return;
+    const active = document.activeElement;
+    if (active !== previousPage && active !== nextPage) return;
+    await tick();
+    if (inventory !== page || document.activeElement !== active || !active.isConnected) return;
+    const target = active === previousPage ? (page.offset === 0 ? nextPage : previousPage)
+      : page.offset + page.tags.length >= page.total ? previousPage : nextPage;
+    if (target !== active) target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   onDestroy(() => {
@@ -59,8 +81,8 @@
   });
 </script>
 
-<section class="tags-panel" aria-label="Case tags">
-  {#if loading}
+<section class="tags-panel" aria-label="Case tags" aria-busy={loading}>
+  {#if loading && !inventory}
     <p role="status">Loading tags…</p>
   {:else if error}
     <p class="panel-error" role="alert">{error}</p>
@@ -95,11 +117,11 @@
     </table>
     {#if inventory.total > inventory.pageSize}
       <nav aria-label="Tag pages">
-        <button type="button" class="ghost compact-action" disabled={inventory.offset === 0}
-          on:click={() => { if (inventory) offset = Math.max(0, inventory.offset - inventory.pageSize); }}>Previous</button>
+        <button type="button" class="ghost compact-action" bind:this={previousPage}
+          aria-disabled={loading || inventory.offset === 0} on:click={() => movePage(-1)}>Previous</button>
         <span>{(inventory.offset + 1).toLocaleString()}–{(inventory.offset + inventory.tags.length).toLocaleString()} of {inventory.total.toLocaleString()}</span>
-        <button type="button" class="ghost compact-action" disabled={inventory.offset + inventory.tags.length >= inventory.total}
-          on:click={() => { if (inventory) offset = inventory.offset + inventory.pageSize; }}>Next</button>
+        <button type="button" class="ghost compact-action" bind:this={nextPage}
+          aria-disabled={loading || inventory.offset + inventory.tags.length >= inventory.total} on:click={() => movePage(1)}>Next</button>
       </nav>
     {/if}
   {:else}
@@ -127,4 +149,5 @@
   .tag-search:hover, .tag-filter:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--fg); }
   .tag-search:focus-visible, .tag-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   nav { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 7px; color: var(--muted); }
+  nav button[aria-disabled='true'] { opacity: .5; cursor: default; }
 </style>

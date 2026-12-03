@@ -52,6 +52,13 @@
     const value = pastedTextareaText(cell.value, event);
     if (value !== undefined) iocEditor.updateCell(id, cell.column, value);
   };
+  const editQuery = (id: string, query: string, input: HTMLTextAreaElement) => {
+    iocEditor.update(id, 'query', editedTextareaText(query, input.value, input.selectionStart));
+  };
+  const pasteQuery = (id: string, query: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
+    const value = pastedTextareaText(query, event);
+    if (value !== undefined) iocEditor.update(id, 'query', value);
+  };
 
   export async function focusRule(id: string): Promise<void> {
     const index = get(editorState).entries.findIndex(entry => entry.id === id);
@@ -64,7 +71,7 @@
     const row = [...(panel?.querySelectorAll<HTMLElement>('[data-rule-id]') ?? [])]
       .find(element => element.dataset.ruleId === id);
     row?.scrollIntoView({ block: 'nearest' });
-    panel?.querySelector<HTMLElement>('.ioc-editor .ioc-query input, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
+    panel?.querySelector<HTMLTextAreaElement>('.ioc-editor .ioc-query textarea, .ioc-editor .ioc-cell-value')?.focus({ preventScroll: true });
   }
   const add = () => { const id = iocEditor.add(); if (id) void focusRule(id); };
   const remove = (id: string) => {
@@ -150,9 +157,10 @@
             on:paste={event => pasteCellValue(id, cell, event)} disabled={busy}></textarea>
         {:else}
           <div class="ioc-query">
-            <input value={entry.query} placeholder="Search query" aria-label={`Rule query ${activeIndex + 1}`} title={SEARCH_SYNTAX_HELP}
+            <textarea rows="1" wrap="off" value={textForTextarea(entry.query)} placeholder="Search query" aria-label={`Rule query ${activeIndex + 1}`} title={SEARCH_SYNTAX_HELP}
               aria-invalid={activeProblem ? 'true' : undefined} aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
-              on:input={event => iocEditor.update(id, 'query', event.currentTarget.value)} disabled={busy} />
+              on:input={event => editQuery(id, entry.query, event.currentTarget)}
+              on:paste={event => pasteQuery(id, entry.query, event)} disabled={busy}></textarea>
           </div>
         {/if}
         </div>
@@ -254,6 +262,7 @@
   .ioc-editor input, .ioc-editor textarea, .ioc-editor select { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
   .ioc-editor input:focus-visible, .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: 2px solid var(--accent-border); outline-offset: -2px; }
   .ioc-query { display: flex; align-items: flex-start; flex: 1; min-width: 0; }
+  .ioc-query textarea { font-family: inherit; line-height: 14px; resize: none; scrollbar-width: none; }
   .ioc-cell-value { flex: 1; min-height: 40px; resize: none; font-family: var(--font-mono); }
   .ioc-rule-actions { flex: 0 0 auto; gap: 3px; padding-right: 3px; }
   .ioc-rule-actions .icon-button { width: 25px; height: 25px; padding: 4px; }

@@ -245,10 +245,10 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.close_drawer()
         open_project(web, case["meta"]["name"]); web.results(3)
         search = '"network variants":"192.0.2.1:443"'
-        web.write('input[aria-label="Search rows"]', search)
+        web.write('[aria-label="Search rows"]', search)
         web.applied(search=search); web.results(1)
         assert web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(e=>Number(e.dataset.rowIndex));") == [0]
-        web.write('input[aria-label="Search rows"]', "")
+        web.write('[aria-label="Search rows"]', "")
         web.applied(search=""); web.results(3)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {item["label"]: item["id"] for item in detail["columns_meta"]}

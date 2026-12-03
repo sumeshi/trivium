@@ -17,7 +17,7 @@ def _ids(web) -> list[int]:
 
 
 def _search(web, query: str, expected: list[int]) -> None:
-    web.write('input[aria-label="Search rows"]', query)
+    web.write('[aria-label="Search rows"]', query)
     _key(web, "\ue007")
     web.applied(search=query)
     web.results(len(expected))
@@ -26,7 +26,7 @@ def _search(web, query: str, expected: list[int]) -> None:
 
 def _query_failure(web, project_id: str, report: dict) -> None:
     checkpoint = web.checkpoint()
-    web.write('input[aria-label="Search rows"]', "|")
+    web.write('[aria-label="Search rows"]', "|")
     _key(web, "\ue007")
 
     def failed():
@@ -67,13 +67,13 @@ def _query_failure(web, project_id: str, report: dict) -> None:
         "no_false_zero_or_stale_rows": True, "recovered": True}
 
 
-def _cancel_search(web, project_id: str, report: dict) -> None:
+def _cancel_search(web, project_id: str, other_project_id: str, report: dict) -> None:
     query = "cohort:keep"
     checkpoint = web.checkpoint()
     web.script("""window.__workspaceHold={name:'query_project_rows',
       projectId:arguments[0],search:arguments[1],ready:false,release:null};""", project_id, query)
     try:
-        web.write('input[aria-label="Search rows"]', query)
+        web.write('[aria-label="Search rows"]', query)
         _key(web, "\ue007")
         wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "hold the native search response")
         search = next(entry for entry in web.trace(after=checkpoint)
@@ -87,12 +87,20 @@ def _cancel_search(web, project_id: str, report: dict) -> None:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
     assert _ids(web) == []
     assert web.script("return !document.querySelector('.empty-rows');")
+    web.tab(other_project_id)
+    web.tab(project_id)
+    wait_for(lambda: web.script("return document.querySelector('.table-query-state p')?.textContent;"),
+             lambda text: text == "Search canceled.", "switching tabs preserves the canceled search")
     assert web.script("return document.querySelector('[aria-label=\"Search rows\"]').value;") == query
+    attempts = [entry for entry in web.trace(after=checkpoint) if entry["name"] == "query_project_rows"
+                and entry["request"].get("projectId") == project_id and entry["request"].get("search") == query]
+    assert len(attempts) == 1, attempts
     web.named("Retry", ".table-query-state")
     web.applied(search=query)
     web.results(4)
     wait_for(lambda: _ids(web), lambda value: value == [0, 2, 4, 6], "retry publishes the same query")
-    report["review_query_cancel"] = {"owned_request": True, "late_result_ignored": True, "same_query_retry": True}
+    report["review_query_cancel"] = {"owned_request": True, "late_result_ignored": True,
+        "stays_canceled_across_tabs": True, "same_query_retry": True}
 
 
 def _note_geometry(web) -> dict:
@@ -204,8 +212,22 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]
     try:
+        multiline = "command:notepad\ndetail:powershel"
+        web.command("save_view_state", {"projectId": project_id, "state": {"version": 1, "search": multiline}})
         open_project(web, case["meta"]["name"])
-        web.results(8)
+        web.applied(projectId=project_id, search=multiline)
+        web.results(1)
+        web.script("""
+          const search=document.querySelector('[aria-label="Search rows"]');
+          search.focus();
+          search.setSelectionRange(search.value.length,search.value.length);
+        """)
+        _key(web, "l")
+        _key(web, "\ue007")
+        web.applied(projectId=project_id, search=multiline + "l")
+        web.results(1)
+        wait_for(lambda: _ids(web), lambda value: value == [2], "editing a restored multiline query keeps the two terms")
+        report["review_multiline_search_edit"] = True
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
         for query, expected in [('-"powershell -enc"', [1, 3, 4, 5, 7]),
@@ -216,7 +238,7 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         report["review_negated_phrases"] = {"unscoped": True, "quoted_minus_is_literal": True,
             "column_scope_preserved": True, "or_column_carry": True}
         _query_failure(web, project_id, report)
-        _cancel_search(web, project_id, report)
+        _cancel_search(web, project_id, data["id"], report)
         _resize_note(web, case, source, report)
         _detail_navigation(web, source.name, columns, report)
         assert source.read_bytes() == original

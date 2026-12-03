@@ -326,7 +326,7 @@ class WorkspaceView(WebView):
             tabs:document.querySelectorAll('[role=tab]').length};
         """))
         if not state.get("ready"):
-            state.update(self.script("return {total:Number(document.querySelector('.table-meta-left strong')?.textContent.replaceAll(',','')??-1),search:document.querySelector('input[aria-label=\"Search rows\"]')?.value??''};"))
+            state.update(self.script("return {total:Number(document.querySelector('.table-meta-left strong')?.textContent.replaceAll(',','')??-1),search:document.querySelector('[aria-label=\"Search rows\"]')?.value??''};"))
         return state
 
     def horizontal(self, delta: int) -> dict[str, int]:
@@ -587,7 +587,7 @@ def flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, report: d
 
 
 def columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Path, report: dict[str, Any]) -> None:
-    web.write('input[aria-label="Search rows"]', "cohort:keep")
+    web.write('[aria-label="Search rows"]', "cohort:keep")
     expected = sum(i % 5 != 0 for i in range(1, data["total"] + 1))
     web.applied(search="cohort:keep")
     web.results(expected)
@@ -651,7 +651,7 @@ def columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Path, rep
     web.horizontal(-web.state()["scrollLeft"])
     assert not any(entry["name"] == "create_project" for entry in web.trace(after=checkpoint)), "Reload must not reimport the source"
     assert data["sha"] in web.script("return document.querySelector('[aria-label=\"Copy full SHA-256\"]').title;")
-    web.write('input[aria-label="Search rows"]', "")
+    web.write('[aria-label="Search rows"]', "")
     web.applied(search="")
     web.results(data["total"])
     for label in ["source_id", "score", "cohort", "timestamp"]:
@@ -736,16 +736,16 @@ def analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, report: d
     web.screenshot(evidence / "timeline-all-flags.png")
     web.close_drawer()
     before = web.checkpoint()
-    web.write('input[aria-label="Search rows"]', "keep")
+    web.write('[aria-label="Search rows"]', "keep")
     web.applied(search="keep")
     web.results(sum(i % 5 != 0 for i in range(1, data["total"] + 1)))
     time.sleep(.4)
     assert not any(entry["name"] in HEAVY for entry in web.trace(after=before)), "Closed panels must not run heavy analysis"
-    web.write('input[aria-label="Search rows"]', "")
+    web.write('[aria-label="Search rows"]', "")
     web.applied(search="")
     web.results(data["total"])
     web.flags(["safe", "critical"])
-    web.write('input[aria-label="Search rows"]', "keep")
+    web.write('[aria-label="Search rows"]', "keep")
     web.applied(search="keep", flagFilter="safe|critical")
     filtered = sum(i % 4 in [0, 2] and i % 5 != 0 for i in range(1, data["total"] + 1))
     web.results(filtered)
@@ -757,7 +757,7 @@ def analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, report: d
     wait_for(flag_totals, lambda value: value == expected_flags, "timeline shares search and flag selections")
     web.close_drawer()
     web.flags([])
-    web.write('input[aria-label="Search rows"]', "")
+    web.write('[aria-label="Search rows"]', "")
     web.applied(search="", flagFilter="all")
     web.results(data["total"])
     report["analysis"] = {"top_values": values, "only_active_drawer": True, "height_preserved": True,
@@ -865,7 +865,7 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     web.screenshot(evidence / "last-row-flags.png")
     web.button("First")
     web.results(data["total"])
-    web.write('input[aria-label="Search rows"]', "keep")
+    web.write('[aria-label="Search rows"]', "keep")
     web.applied(search="keep")
     web.drawer("Conditions")
     web.named("Add condition", ".condition-editor")
@@ -937,7 +937,7 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     open_project(web, second["meta"]["name"])
     web.results(256)
     assert web.state()["tabs"] == 2 and web.state()["views"] == 1
-    web.write('input[aria-label="Search rows"]', "secondary")
+    web.write('[aria-label="Search rows"]', "secondary")
     web.applied(projectId=second_id, search="secondary")
     web.results(256)
     web.tab(data["id"])
@@ -983,7 +983,7 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     web.results(expected)
     web.script("window.__workspaceHold={name:'query_project_rows',projectId:arguments[0],search:'never-present',total:0,ready:false,release:null};", data["id"])
     try:
-        web.write('input[aria-label="Search rows"]', "never-present")
+        web.write('[aria-label="Search rows"]', "never-present")
         wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "real old-tab query response held")
         held = web.script("return {request:window.__workspaceHold.request,result:window.__workspaceHold.result};")
         assert held["request"]["search"] == "never-present" and held["result"]["total_filtered_rows"] == 0, held

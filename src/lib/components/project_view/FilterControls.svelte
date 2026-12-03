@@ -139,9 +139,12 @@
   $: categoryTools = tools.filter((tool) => tool.group === activeGroup);
   $: categoryLabel = groups.find((group) => group.id === activeGroup)?.label ?? 'Tools';
 
+  const presetOwnsDrawer = () => activeTool === 'presets' && presetControls?.blocksDrawerNavigation() === true;
   const closeTool = (restoreFocus = true) => {
+    if (presetOwnsDrawer()) return false;
     activeTool = null;
     if (restoreFocus && drawerTrigger?.isConnected) drawerTrigger.focus({ preventScroll: true });
+    return true;
   };
   export function closeAfterGroupJump(): void {
     if (activeTool === 'groups') closeTool();
@@ -162,6 +165,7 @@
     drawerEl?.focus({ preventScroll: true });
   };
   const selectTool = async (tool: Tool, focusPanel = false) => {
+    if (tool !== activeTool && presetOwnsDrawer()) return false;
     activeTool = tool;
     const group = tools.find((entry) => entry.id === tool)!.group;
     rememberedTools[group] = tool;
@@ -171,9 +175,11 @@
       await tick();
       drawerEl?.querySelector<HTMLButtonElement>('[aria-label="Close analysis panel"]')?.focus();
     }
+    return true;
   };
   const openGroup = (group: typeof groups[number], event: MouseEvent) => {
     if (activeGroup === group.id) { closeTool(); return; }
+    if (presetOwnsDrawer()) return;
     drawerTrigger = event.currentTarget as HTMLButtonElement;
     void selectTool(rememberedTools[group.id] ?? group.first, true);
   };
@@ -185,13 +191,13 @@
     const target = event.key === 'Home' ? 0 : event.key === 'End' ? categoryTools.length - 1
       : (index + delta + categoryTools.length) % categoryTools.length;
     const tool = categoryTools[target];
-    await selectTool(tool.id);
+    if (!await selectTool(tool.id)) return;
     await tick();
     document.getElementById(`tool-tab-${tool.id}`)?.focus();
   };
 
   export async function openRuleForColumn(columnId: string): Promise<void> {
-    if (!$projectDetail?.columns.includes(columnId)) return;
+    if (presetOwnsDrawer() || !$projectDetail?.columns.includes(columnId)) return;
     let ruleId = "";
     conditionTree.update((root) => {
       const result = appendEmptyColumnRule(root, columnId);
@@ -204,7 +210,7 @@
     drawerEl?.querySelector<HTMLTextAreaElement>(`[data-condition-id="${ruleId}"]`)?.focus();
   }
   export async function openGroupingForColumn(columnId: string, keyboard = false): Promise<void> {
-    if (!$projectDetail?.columns.includes(columnId)) return;
+    if (presetOwnsDrawer() || !$projectDetail?.columns.includes(columnId)) return;
     // Set the requested levels before mounting, so reopening the panel does
     // not start an aggregation for its old levels followed by a second one.
     if (!groupColumns.includes(columnId) && groupColumns.length < MAX_GROUP_LEVELS) {
@@ -222,10 +228,11 @@
   const openRelatedTool = async (tool: 'conditions' | 'groups') => {
     const category = tool === 'groups' ? 'analysis' : 'filters';
     drawerTrigger = document.getElementById(`tool-group-${category}`) as HTMLButtonElement | null;
-    await selectTool(tool, true);
+    if (!await selectTool(tool, true)) return;
     if (drawerContentEl) drawerContentEl.scrollTop = 0;
   };
   export async function openIocEditor(ruleId?: string): Promise<void> {
+    if (presetOwnsDrawer()) return;
     drawerTrigger = document.getElementById('tool-group-annotations') as HTMLButtonElement | null;
     await selectTool('iocs');
     await tick();
@@ -332,8 +339,7 @@
     } else if (columnsOpen) {
       finishChoosingColumns();
     } else if (!searchControls?.dismissPopover()) {
-      if (activeTool) closeTool();
-      return;
+      if (!activeTool || closeTool()) return;
     }
     event.preventDefault();
     event.stopPropagation();

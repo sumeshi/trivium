@@ -68,9 +68,11 @@
   });
 
   let sidebarOpen = true;
+  let sidebarRevision = 0;
   let sidebar: Sidebar | null = null;
   let deleteCandidate: { id: string; name: string } | null = null;
   let header: Header | null = null;
+  let projectTabs: ProjectTabs | null = null;
   let activeView: ProjectView | null = null;
   let closeReady = false;
   let closeListenerError = '';
@@ -107,11 +109,12 @@
   $: closing = $closeState.phase !== 'idle';
   $: workspaceBlocked = !closeReady || closing || tabCloseBusy || Boolean(deleteCandidate);
   const editsBlocked = () => !closeReady || close.isBlocked() || tabCloseBusy;
-  const closeSidebar = () => {
-    if (!sidebarOpen) return;
+  const closeSidebar = (owner = sidebarRevision) => {
+    if (!sidebarOpen || owner !== sidebarRevision) return;
     sidebarOpen = false;
+    const closed = ++sidebarRevision;
     void tick().then(() => {
-      if (!sidebarOpen && !workspaceBlocked) header?.focusProjectMenu();
+      if (sidebarRevision === closed && !sidebarOpen && !workspaceBlocked) header?.focusProjectMenu();
     });
   };
   const fileDrop = createFileDrop({
@@ -123,7 +126,12 @@
     select: (paths) => {
       projectController.setPendingFiles(paths);
       sidebarOpen = true;
-      void tick().then(() => document.querySelector<HTMLElement>('.workspace-drawer [aria-label="CSV delimiter"], .workspace-drawer .button.primary')?.focus());
+      const owner = sidebarRevision;
+      void tick().then(() => {
+        if (sidebarOpen && owner === sidebarRevision && !workspaceBlocked) {
+          document.querySelector<HTMLElement>('.workspace-drawer [aria-label="CSV delimiter"], .workspace-drawer .button.primary')?.focus();
+        }
+      });
     },
     notify: message => showToast(message, 'error'),
   });
@@ -206,6 +214,7 @@
 
   const createProject = async () => {
     if (editsBlocked()) return;
+    const owner = sidebarOpen ? sidebarRevision : null;
     try {
       await acceptSave(async () => {
         captureActive();
@@ -218,7 +227,7 @@
         else {
           showToast(result.imported.length === 1
             ? `Imported ${result.imported[0].meta.name}` : `Imported ${result.imported.length} files`);
-          closeSidebar();
+          if (owner !== null) closeSidebar(owner);
         }
         await tick();
       });
@@ -325,11 +334,12 @@
 
   const handleSelectProject = async (projectId: string) => {
     if (editsBlocked() || (projectId !== $projectState.selectedProjectId && !canLeaveProject())) return;
+    const owner = sidebarOpen ? sidebarRevision : null;
     try {
       await acceptSave(async () => {
         captureActive();
-        if (await readProject(() => projectController.selectProject(projectId), 'Failed to load project data.')) {
-          closeSidebar();
+        if (await readProject(() => projectController.selectProject(projectId), 'Failed to load project data.') && owner !== null) {
+          closeSidebar(owner);
         }
         await tick();
       });
@@ -376,7 +386,7 @@
     await tick();
   };
 
-  const handleCloseTab = async (projectId: string) => {
+  const handleCloseTab = async (projectId: string, restoreFocus = false) => {
     if (editsBlocked() || (projectId === $projectState.selectedProjectId && !canLeaveProject())) return;
     tabCloseBusy = true;
     try {
@@ -388,6 +398,11 @@
     } catch (error) {
       showToast(errorMessage(error, 'Failed to load the next project.'), 'error');
     } finally { tabCloseBusy = false; }
+    if (restoreFocus) {
+      await tick();
+      if (!workspaceBlocked && !sidebarOpen && document.activeElement === document.body
+        && !projectTabs?.focusCurrentTab()) header?.focusProjectMenu();
+    }
   };
 
   const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false) => {
@@ -485,8 +500,10 @@
           await backend.deleteProject(result.meta.id);
           return;
         }
+        // From publication onward, the result tab owns its own detail read.
+        pendingAnalysisTab = null;
         await projectController.adoptTemporaryProject(result, false);
-        if (!current() || appDestroyed || close.isBlocked()) return;
+        if (appDestroyed || close.isBlocked()) return;
         const activate = $projectState.selectedProjectId === projectId
           && !activeView?.unsavedDraftMessage() && canAutoNavigate();
         if (activate) {
@@ -581,15 +598,16 @@
       on:createProject={createProject}
       on:cancelImport={cancelImport}
       on:loadProjects={refreshRecent}
-      on:close={closeSidebar}
+      on:close={() => closeSidebar()}
     />
   {/if}
 
   <div class="workspace-surface" inert={sidebarOpen}>
     <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest} />
-    <ProjectTabs projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
+    <ProjectTabs bind:this={projectTabs} projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
       temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
+      on:keyboardClose={(event) => handleCloseTab(event.detail, true)}
       on:closeOthers={(event) => void handleCloseTabs(event.detail)}
       on:closeRight={(event) => void handleCloseTabs(event.detail, true)} on:closeAll={() => void handleCloseTabs(null)} />
 

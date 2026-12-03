@@ -102,11 +102,11 @@ def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, r
               error=>probe.definitions[name]={error:String(error)});
           }
         """, owner)
-        web.write('input[aria-label="Search rows"]', "first")
+        web.write('[aria-label="Search rows"]', "first")
         web.applied(projectId=owner, search="first"); web.results(1)
         wait_for(lambda: writes("save_view_state", "first"), bool,
                  "the UI's first debounced view save is dispatched while the flag write waits")
-        web.write('input[aria-label="Search rows"]', "last")
+        web.write('[aria-label="Search rows"]', "last")
         web.applied(projectId=owner, search="last"); web.results(1)
         # Native pointer input must still reach the window while DB writes wait.
         web.named("Workspace options")

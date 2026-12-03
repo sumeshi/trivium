@@ -133,7 +133,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     previousStart = null;
     direction = 1;
   };
-  const initialize = (filters: AppliedFilters) => {
+  const initialize = (filters: AppliedFilters, cancelledSearchPage?: number) => {
     revision += 1;
     reads.cancelAll();
     retirePageReads();
@@ -142,7 +142,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     projectedColumns = new Set(get(workspace.visibleColumns));
     const applied = normalize(filters);
     signature = signatureFor(applied);
-    cancelledPage = null;
+    cancelledPage = cancelledSearchPage ?? null;
     resetCache();
     workspace.appliedFilters.set(applied);
     workspace.syncSelectionScope(get(workspace.currentProjectId), signature);

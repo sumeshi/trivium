@@ -99,7 +99,7 @@ def _groups(web, project_id, columns, evidence):
                      "first observation reflects only the current search")
     last = wait_for(lambda: bound("last"), lambda value: bool(value and ANCHOR in value["title"]),
                     "last observation preserves the exact duplicate instant")
-    assert "#10" in first["label"] and "#3" in last["label"], (first, last)
+    assert first["label"].endswith("row #10") and last["label"].endswith("row #8"), (first, last)
     assert first["title"] == first["label"] and last["title"] == last["label"], "Full timestamp precision is available on hover and to assistive technology"
     assert (first["display"], last["display"]) == ("26-11-14 23:50", "26-11-15 00:00"), (first, last)
     layout = web.script("""
@@ -312,10 +312,29 @@ def _nearby(web, project_id, original, columns, evidence):
         web.choose(f'{popup} select[aria-label="Range"]', str(minutes))
         checkpoint = web.checkpoint()
         tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
-        web.named("Open new tab", popup)
-        tab = wait_for(lambda: web.state()["active"], lambda active: bool(active and active not in tabs),
-                       "nearby events open in an ordinary new tab")
-        derived_id = tab.removeprefix("project-tab-")
+        if check_menu:
+            web.script("""
+              const [checkpoint,sourceId]=arguments;
+              window.__workspaceHold={name:'load_project',get projectId(){
+                return window.__workspaceIpc.findLast(entry=>entry.sequence>checkpoint&&entry.name==='load_project'
+                  &&entry.request.projectId!==sourceId)?.request.projectId;
+              }};
+            """, checkpoint, project_id)
+        try:
+            web.named("Open new tab", popup)
+            tab = wait_for(lambda: web.state()["active"], lambda active: bool(active and active not in tabs),
+                           "nearby events open in an ordinary new tab")
+            derived_id = tab.removeprefix("project-tab-")
+            if check_menu:
+                wait_for(lambda: web.script("return window.__workspaceHold?.request?.projectId;"),
+                         lambda held: held == derived_id, "the published Nearby tab has a pending detail read")
+                assert web.script("""
+                  return document.querySelector('.app-main')?.textContent.includes('Loading project…')
+                    && !document.querySelector('[aria-label="Cancel opening nearby events"]');
+                """), "The result tab finishes its own read after the generation Cancel action is retired"
+        finally:
+            if check_menu:
+                web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
         entry = next(item for item in web.trace(after=checkpoint) if item["name"] == "open_nearby_csv")
         assert entry["request"] == {"projectId": project_id, "columnId": timestamp, "rowIndex": ANCHOR_ID,
                                     "minutes": minutes}, entry
@@ -407,7 +426,7 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
         timestamp = columns["Timestamp"]
         assert detail["column_kinds"][timestamp] == "datetime"
-        web.input('input[aria-label="Search rows"]', "powershell", enter=True)
+        web.input('[aria-label="Search rows"]', "powershell", enter=True)
         web.applied(projectId=project_id, search="powershell")
         web.results(MATCHES)
         header = web.node(f'.data-header [data-column-id="{timestamp}"] .column-sort')

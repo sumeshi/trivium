@@ -24,14 +24,17 @@
   let error = '';
   let notice = '';
   let warning = '';
-  let busy = false;
-  let choosingDestination = false;
-  let applyingPreset = false;
+  let phase: 'choosing-destination' | 'writing-preset' | 'reading-preset' | 'writing-columns' | null = null;
   let destroyed = false;
   onDestroy(() => { destroyed = true; });
+  $: busy = phase !== null;
+  const writeStarted = () => phase === 'writing-preset' || phase === 'writing-columns';
 
+  export function blocksDrawerNavigation(): boolean {
+    return phase === 'choosing-destination' || phase === 'reading-preset';
+  }
   export function blocksProjectNavigation(): boolean {
-    return choosingDestination || applyingPreset;
+    return blocksDrawerNavigation() || phase === 'writing-columns';
   }
 
   const clearMessages = () => {
@@ -41,7 +44,7 @@
   };
 
   const savePreset = async () => {
-    if (!ready || !$backend || !$projectDetail || busy) {
+    if (!ready || !$backend || !$projectDetail || phase) {
       return;
     }
     const service = $backend, projectId = $projectDetail.project.meta.id;
@@ -59,15 +62,14 @@
     });
     const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;
     clearMessages();
-    busy = true;
-    choosingDestination = true;
+    phase = 'choosing-destination';
     try {
       await acceptSavePreparation(async () => {
         const destination = await chooseSaveDestination('preset', presetFileName(sourceName), projectId);
         if (!destination || !isCurrent()) {
           return;
         }
-        choosingDestination = false;
+        phase = 'writing-preset';
         const fileName = destination.split(/[\\/]/).pop() ?? '';
         // The native Save dialog confirms replacing an existing destination.
         await service.savePreset({
@@ -84,23 +86,21 @@
       console.error(err);
       const message = errorMessage(err, 'Failed to save preset.');
       if (isCurrent()) error = message;
-      else if (!blocksProjectNavigation()) showToast(message, 'error');
+      else if (writeStarted()) showToast(`Could not save preset for ${sourceName}. ${message}`, 'error');
     } finally {
-      choosingDestination = false;
-      busy = false;
+      phase = null;
     }
   };
 
   const applyPreset = async () => {
-    if (!ready || !$backend || !$projectDetail || busy) {
+    if (!ready || !$backend || !$projectDetail || phase) {
       return;
     }
     const service = $backend, projectId = $projectDetail.project.meta.id;
+    const sourceName = $projectDetail.project.meta.source_file_name || $projectDetail.project.meta.name;
     const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;
     clearMessages();
-    busy = true;
-    applyingPreset = true;
-    let applied = false;
+    phase = 'reading-preset';
     try {
       await acceptSave(async () => {
         const selected = await open({
@@ -120,21 +120,22 @@
           warning = `Unknown columns: ${preset.unknown_columns.join(', ')}`;
           return;
         }
-        applied = true;
+        phase = 'writing-columns';
         await applyPresetAndSaveColumns(workspace, preset, {
           setColumnWidths: widths => dispatch('columnWidths', widths),
           saveHiddenColumns: hiddenColumns => service.setHiddenColumns({ projectId, hiddenColumns }),
         });
         if (isCurrent()) notice = 'Preset applied.';
-      }, () => !applied); // Picker and preset read failures precede any changes.
+      }, () => !writeStarted());
     } catch (err) {
       console.error(err);
-      if (isCurrent()) error = applied
-        ? `Preset applied. ${errorMessage(err, 'Could not save visible columns.')}`
-        : errorMessage(err, 'Failed to apply preset.');
+      if (writeStarted()) {
+        const message = errorMessage(err, 'Could not save visible columns.');
+        if (isCurrent()) error = `Preset applied. ${message}`;
+        else showToast(`Preset applied for ${sourceName}. ${message}`, 'error');
+      } else if (isCurrent()) error = errorMessage(err, 'Failed to apply preset.');
     } finally {
-      applyingPreset = false;
-      busy = false;
+      phase = null;
     }
   };
 </script>

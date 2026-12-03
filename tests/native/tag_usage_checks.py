@@ -18,6 +18,29 @@ def _badge(web, row: int):
     return web.node(f'.data-row[data-row-index="{row}"] .row-tags-button')
 
 
+def _verify_tag_page_focus(web, total: int) -> None:
+    web.named("Open Mark")
+    web.click(web.node("#tool-tab-tags"))
+
+    def expect_page(first: int, last: int, focus: str | None = None):
+        wait_for(lambda: web.script("""
+          const nav=document.querySelector('.tags-panel nav'),button=document.activeElement;
+          if(nav?.querySelector('span')?.textContent.trim()!==arguments[0])return false;
+          if(!arguments[1])return true;
+          const rect=button.getBoundingClientRect(),body=document.querySelector('.analysis-body').getBoundingClientRect();
+          return nav.contains(button)&&button.textContent.trim()===arguments[1]
+            &&rect.top>=body.top-1&&rect.bottom<=body.bottom+1;
+        """, f"{first}–{last} of {total}", focus), bool, "tag page and its focused navigation button are visible")
+
+    expect_page(1, 100)
+    web.script("document.querySelector('.tags-panel nav button:last-child').focus();")
+    for first, last, focus in ((101, 200, "Next"), (201, total, "Previous"),
+                               (101, 200, "Previous"), (1, 100, "Next")):
+        _key(web, "\ue007")
+        expect_page(first, last, focus)
+    web.close_drawer()
+
+
 def _case_tags(web, project_id: str, *, close: bool = True) -> list[dict]:
     checkpoint = web.checkpoint()
     web.named("Open Mark")
@@ -72,7 +95,7 @@ def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query:
 
     _scope(web, "id")
     _scope(web, "message")
-    web.write('input[aria-label="Search rows"]', "beacon")
+    web.write('[aria-label="Search rows"]', "beacon")
     web.applied(search="beacon", searchColumns=[columns["message"]])
     web.results(2)
     source_rule()
@@ -85,7 +108,7 @@ def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query:
     web.applied(search="", condition=None)
     web.results(100)
     _scope(web, "message")
-    web.write('input[aria-label="Search rows"]', "beacon")
+    web.write('[aria-label="Search rows"]', "beacon")
     web.applied(search="beacon", searchColumns=[columns["message"]])
     web.results(2)
     source_rule()
@@ -101,7 +124,7 @@ def _tag_panel_actions(web, owner: str, columns: dict[str, str], original_query:
     web.results(100)
     web.close_drawer()
     _scope(web, "id")
-    web.write('input[aria-label="Search rows"]', original_query["search"])
+    web.write('[aria-label="Search rows"]', original_query["search"])
     web.applied(search=original_query["search"], searchColumns=original_query["searchColumns"])
     web.results(2)
     assert web.query() == original_query, "The case-list action checks leave the remaining tag investigation unchanged"
@@ -208,13 +231,13 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
 
         _scope(web, "id")
         web.applied(search='@tag:"review"', searchColumns=[])
-        web.write('input[aria-label="Search rows"]', "tag:review")
+        web.write('[aria-label="Search rows"]', "tag:review")
         web.applied(search="tag:review")
         web.results(2)
         ordinary = web.command("query_project_rows", {**web.query(), "offset": 0, "limit": 10})
         assert [row["row_index"] for row in ordinary["rows"]] == [1, 2], ordinary
 
-        web.write('input[aria-label="Search rows"]', "")
+        web.write('[aria-label="Search rows"]', "")
         web.applied(search="")
         web.results(100)
         web.tap(_badge(web, 2))
@@ -228,7 +251,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.named("Clear all filters")
         web.applied(search="", condition=None)
         web.results(100)
-        web.write('input[aria-label="Search rows"]', "@tag:*")
+        web.write('[aria-label="Search rows"]', "@tag:*")
         web.applied(search="@tag:*")
         web.results(3)
         web.drawer("Bulk annotation")
@@ -238,13 +261,13 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         wait_for(lambda: web.script("return document.querySelector('.bulk-form [role=status]')?.textContent;"),
                  lambda text: bool(text and "applied" in text), "direct tag removal completes")
         web.results(2)
-        web.write('input[aria-label="Search rows"]', '@tag:"review"')
+        web.write('[aria-label="Search rows"]', '@tag:"review"')
         web.applied(search='@tag:"review"')
         web.results(0)
         web.named("Undo", ".bulk-form")
         web.results(2)
         web.close_drawer()
-        web.write('input[aria-label="Search rows"]', "")
+        web.write('[aria-label="Search rows"]', "")
         web.applied(search="")
         web.results(100)
         web.tap(_badge(web, 0))
@@ -252,6 +275,9 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         _settle(web)
         assert not web.script("return !!document.querySelector('.row-tags-menu');"), "Scrolling/recycling must close the old row's tags"
         assert web.query()["search"] == ""
+        web.command("update_flag", {"projectId": owner, "row_index": 3,
+                                    "tags": [f"keyboard tag {index:03}" for index in range(205)]})
+        _verify_tag_page_focus(web, 205 + len(inventory))
         assert source.read_bytes() == original
         report["tag_usage"] = {"tag_only_row": first, "sticky": sticky, "metadata_rows": [0, 1],
                               "ordinary_tag_column_rows": [1, 2], "analysis": groups, "ordered_case_tags": inventory,

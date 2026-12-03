@@ -334,20 +334,20 @@ button.compact-action {
   color: var(--muted);
 }
 
-.search-field input {
+.search-field textarea {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  height: 18px;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--fg);
+  font: inherit;
   font-size: 12.5px;
+  line-height: 18px;
   outline: none;
-}
-
-.search-field input::-webkit-search-cancel-button {
-  opacity: 0.5;
+  resize: none;
+  scrollbar-width: none;
 }
 
 .flag-picker {

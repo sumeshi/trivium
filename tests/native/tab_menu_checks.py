@@ -19,6 +19,14 @@ def _active(web) -> str:
     return web.script("return document.querySelector('.project-tabs [role=tab][aria-selected=true]')?.id?.replace('project-tab-','')??'';")
 
 
+def _delete_tab_with_keyboard(web, owner: str, next_control: str) -> None:
+    web.script("document.getElementById(arguments[0]).focus({preventScroll:true});", f"project-tab-{owner}")
+    _key(web, "\ue017")
+    wait_for_tab_closed(web, owner)
+    wait_for(lambda: web.script("return document.activeElement===document.querySelector(arguments[0]);", next_control),
+             bool, "deleting a tab focuses the selected neighbor or the Projects button")
+
+
 def _menu(web, owner: str, keyboard: bool = False) -> str:
     tab = web.node(f"#project-tab-{owner}")
     if keyboard:
@@ -54,7 +62,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         # The tab state needs an applied query. Dispatch the complete value so
         # a slower runner never submits the unfinished scope prefix.
         web.script("""
-          const search=document.querySelector('input[aria-label="Search rows"]');
+          const search=document.querySelector('[aria-label="Search rows"]');
           search.value=arguments[0];
           search.dispatchEvent(new Event('input', {bubbles: true}));
         """, "source_id:r-0000001")
@@ -106,6 +114,10 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         assert not any(item["name"] == "load_project" for item in web.trace(after=checkpoint)), "Closing inactive right-hand tabs does not load another case"
         open_project(web, c["name"])
         web.results(2)
+        _delete_tab_with_keyboard(web, c["id"], f'#project-tab-{b["id"]}')
+        assert _active(web) == b["id"]
+        open_project(web, c["name"])
+        web.results(2)
 
         _menu(web, base)
         assert _active(web) == c["id"]
@@ -132,6 +144,9 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         open_project(web, data["name"])
         web.applied(**outer_query); web.results(outer_total)
         assert web.query() == outer_query and annotation() == original_annotation
+        _delete_tab_with_keyboard(web, base, '[aria-label="Open project menu"]')
+        open_project(web, data["name"])
+        web.applied(**outer_query); web.results(outer_total)
         report["tab_close_menu"] = {"pointer": pointer_mode, "keyboard": keyboard_mode,
             "inactive_context_keeps_selection": True, "escape_restores_context_focus": True,
             "dirty_active_draft_blocks_entire_batch": True, "close_right_preserves_left_active_tab": True,
@@ -149,7 +164,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
             open_project(web, data["name"])
         web.applied(projectId=base)
         if web.query()["search"] != restore_query["search"]:
-            web.write('input[aria-label="Search rows"]', restore_query["search"])
+            web.write('[aria-label="Search rows"]', restore_query["search"])
         web.applied(**restore_query); web.results(restore_total)
         for case in cases:
             if case["id"] in _tabs(web):

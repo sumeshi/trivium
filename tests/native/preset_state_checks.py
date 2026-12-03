@@ -43,7 +43,7 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
 
     project_id = case["meta"]["id"]
     web.close_drawer()
-    web.write('input[aria-label="Search rows"]', "beacon")
+    web.write('[aria-label="Search rows"]', "beacon")
     web.named("Choose search columns")
     web.click(web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='message').querySelector('input');"))
     web.named("Done", "#search-column-menu")

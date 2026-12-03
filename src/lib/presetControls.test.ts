@@ -28,11 +28,13 @@ const panel=await mountHeadless(Presets,{columnWidths:widths,defaultColumnWidths
 const pending=panel.$capture_state().savePreset();
 assert.equal(typeof finishPicker,'function');
 assert.equal(panel.blocksProjectNavigation(),true);
+assert.equal(panel.blocksDrawerNavigation(),true);
 workspace.search.set('later edit'); workspace.searchColumns.set(['a']);
 workspace.flagFilter.set('none'); workspace.bookmarkedOnly.set(false);
 workspace.columnOrder.set(['b','a']); widths.set('a',400);
 finishPicker('/chosen/preset.json'); await saveStarted;
 assert.equal(panel.blocksProjectNavigation(),false,'the origin only owns navigation during the picker');
+assert.equal(panel.blocksDrawerNavigation(),false);
 assert.deepEqual(saved.filters,{search:'beacon',searchColumns:['b'],flagFilter:'safe|critical',bookmarkedOnly:true});
 assert.deepEqual(saved.columnOrder,[],'a newly saved default order explicitly restores source order');
 assert.deepEqual(saved.columnWidths,{},'default widths explicitly reset a destination with custom widths');
@@ -108,7 +110,7 @@ for (const stage of ['picker','write']) {
 panel.$destroy();workspace.dispose();clearMocks();
 `));
 
-test('closing waits for a pending preset, and only a failed save blocks it', () => runSvelteTest(String.raw`
+test('closing waits for a pending preset and write failures remain visible after drawer dismissal', () => runSvelteTest(String.raw`
 globalThis.window={};
 console.error=()=>{};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
@@ -116,12 +118,13 @@ const {get}=await import('svelte/store');
 const {createBackend}=await import('./src/lib/backend.ts');
 const {flushAllSaves}=await import('./src/lib/saveDrain.ts');
 const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
+const {toast}=await import('./src/lib/utils/toast.ts');
 const Presets=await compileHeadless('PresetControls');
-for (const failure of ['read','write']) {
+for (const failure of ['read','write','detached-write']) {
  const workspace=createWorkspaceController();
  workspace.backend.set(createBackend());
  workspace.currentProjectId.set('case');
- workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a']});
+ workspace.projectDetail.set({project:{meta:{id:'case',name:'case',source_file_name:'case.csv'}},columns:['a']});
  workspace.search.set('original search');
  globalThis.__workspace=workspace;
  let completeLoad, rejectSave, enteredLoad, enteredSave;
@@ -149,9 +152,10 @@ for (const failure of ['read','write']) {
  await tick();
  assert.equal(drained,false,'closing must wait for the accepted preset operation');
  completeLoad();
- if(failure==='write') {
+ if(failure!=='read') {
   await saveStarted;
   assert.equal(drained,false,'closing must also wait for the follow-up write');
+  if(failure==='detached-write') panel.$destroy();
   rejectSave(new Error('Could not save visible columns.'));
  }
  await applying;
@@ -163,16 +167,21 @@ for (const failure of ['read','write']) {
   assert.equal(closeError,null);
  } else {
   assert.deepEqual(commands,['plugin:dialog|open','load_preset','set_hidden_columns']);
-  assert.equal(panel.$capture_state().error,'Preset applied. Could not save visible columns.');
+  if(failure==='write') {
+   assert.equal(panel.$capture_state().error,'Preset applied. Could not save visible columns.');
+  } else {
+   assert.deepEqual(get(toast),{message:'Preset applied for case.csv. Could not save visible columns.',tone:'error'});
+  }
   assert.equal(get(workspace.search),'preset search');
   assert.match(closeError?.message??'',/A save or export failed/);
  }
- panel.$destroy();workspace.dispose();clearMocks();
+ if(failure!=='detached-write') panel.$destroy();
+ workspace.dispose();clearMocks();
 }
-`));
+`,20_000));
 
 test('presets wait for saved-view restoration and retain the source through Load', () => runSvelteTest(String.raw`
-globalThis.window={dispatchEvent(){}};
+globalThis.window={dispatchEvent(){},getSelection(){return null;}};
 globalThis.document={dispatchEvent(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const fs=(await import('node:fs/promises')).default;
@@ -218,7 +227,7 @@ const Presets=await compileHeadless('PresetControls');
 const panel=await mountHeadless(Presets,{ready:project.$capture_state().initialized});
 const Filters=await compileHeadless('FilterControls');
 const controls=await mountHeadless(Filters);
-controls.$inject_state({presetControls:panel});project.$inject_state({filterControls:controls});
+controls.$inject_state({presetControls:panel,activeTool:'presets'});project.$inject_state({filterControls:controls});
 await panel.$capture_state().savePreset();
 await panel.$capture_state().applyPreset();
 assert.equal(pickers,0,'an uninitialized view cannot open a preset picker');
@@ -231,10 +240,22 @@ panel.$set({ready:project.$capture_state().initialized});await tick();
 const loadingPreset=panel.$capture_state().applyPreset();
 await pickerStarted;
 assert.equal(project.canAutoNavigate(),false,'an automatic result must not displace the pending Open dialog');
+assert.equal(controls.$capture_state().closeTool(false),false,'the owning tool stays mounted while its picker is active');
 choosePreset('/chosen/preset.json');await readStarted;
 assert.equal(project.canAutoNavigate(),false,'the original view owns the pending preset read');
+const outside=new Element();
+outside.closest=()=>null;
+controls.$capture_state().handleClickOutside({button:0,detail:1,target:outside,defaultPrevented:false});
+assert.equal(controls.$capture_state().activeTool,'presets','outside click cannot discard the approved preset');
+assert.equal(await controls.$capture_state().selectTool('conditions'),false);
+let escapeConsumed=false;
+controls.$capture_state().handleEscape({key:'Escape',defaultPrevented:false,
+ preventDefault(){escapeConsumed=true;},stopPropagation(){}});
+assert.equal(escapeConsumed,true);
+assert.equal(controls.$capture_state().activeTool,'presets');
 readPreset();await applicationStarted;
 assert.equal(project.canAutoNavigate(),false,'the original view owns the ongoing application');
+assert.equal(controls.$capture_state().closeTool(false),true,'the active write outlives its drawer');
 finishApplication();await loadingPreset;await settle();
 assert.equal(project.canAutoNavigate(),true);
 assert.equal(pickers,1);assert.equal(loads,1);

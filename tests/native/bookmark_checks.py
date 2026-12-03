@@ -76,7 +76,7 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
     try:
         open_project(web, case["name"])
         web.results(512)
-        web.input('input[aria-label="Search rows"]', "keep", enter=True)
+        web.input('[aria-label="Search rows"]', "keep", enter=True)
         web.applied(search="keep", bookmarkedOnly=False)
         web.results(256)
         for direction in ("asc", "desc"):
@@ -122,7 +122,7 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
         wait_for(entries, bool, "bookmark controls are ready for Tab navigation")
         _verify_bookmarks_tab_exit(web, '.bookmark-pages button:last-child')
         open_menu()
-        web.tap(web.node('input[aria-label="Search rows"]'))
+        web.tap(web.node('[aria-label="Search rows"]'))
         wait_for(closed, bool, "pointer action outside dismisses bookmarks")
 
         report["bookmark_menu"] = {"rows": len(result_bookmarks), "paging": True, "notes_visible": True, "jump_row": 180,

@@ -223,7 +223,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         web.close_drawer()
         web.named("Clear all filters")
         web.results(3)
-        web.write('input[aria-label="Search rows"]', "clear")
+        web.write('[aria-label="Search rows"]', "clear")
         web.applied(search="clear")
         web.results(1)
         original = _rows(web, project_id)
@@ -231,13 +231,13 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         _open_iocs(web)
         web.named("Add rule", ".ioc-panel")
         web.write('input[aria-label="Rule tag 1"]', "IOC")
-        web.write('input[aria-label="Rule query 1"]', "message:beacon")
+        web.write('[aria-label="Rule query 1"]', "message:beacon")
         assert _rule_selected(web, 0), "A new rule is selected for application on save"
         _assert_rule_switch(web, 0, True)
         assert not web.script("return [...document.querySelectorAll('.ioc-panel button')].some(e=>e.textContent.trim()==='Preview');")
         help_text = web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').title;")
         assert all(term in help_text for term in ["AND", "OR", "-noise", '"failed login"', "column:value", "@tag:review", "@tag:*"]), help_text
-        assert help_text == web.script("return document.querySelector('input[aria-label=\"Search rows\"]').title;"), "IOC queries share the main search's full help"
+        assert help_text == web.script("return document.querySelector('[aria-label=\"Search rows\"]').title;"), "IOC queries share the main search's full help"
         start = web.checkpoint()
         web.named("Save & apply", ".ioc-panel")
         _notice(web, "2 rows annotated.", exact=False)
@@ -289,7 +289,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         assert _rows(web, project_id) == original
         assert _rule_can_apply(web, 0) and not _rule_selected(web, 0), "Choose an imported rule before applying it"
         _assert_rule_switch(web, 0, False)
-        web.write('input[aria-label="Rule query 1"]', "")
+        web.write('[aria-label="Rule query 1"]', "")
         assert not _rule_can_apply(web, 0), "A blank rule cannot apply"
         web.named("Discard", ".ioc-panel")
         assert source.read_bytes() == original_source

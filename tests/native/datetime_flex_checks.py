@@ -106,7 +106,7 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         web.named("Clear all filters")
         web.results(len(values))
 
-        web.write('input[aria-label="Search rows"]', "record-6")
+        web.write('[aria-label="Search rows"]', "record-6")
         web.applied(search="record-6")
         web.results(1)
         web.drawer("Timeline")

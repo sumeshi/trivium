@@ -32,7 +32,7 @@ def _scope_without_search(web, data, report) -> None:
     assert sorted(before["selectedIds"]) == [242, 243], before
     start = web.checkpoint()
     _scope(web, "cohort")
-    web.write('input[aria-label="Search rows"]', "   ")
+    web.write('[aria-label="Search rows"]', "   ")
     _scope(web, "cohort")
     _scope(web, "source_id")
     time.sleep(.4)  # Wait beyond the real search debounce; no reads should start.
@@ -42,7 +42,7 @@ def _scope_without_search(web, data, report) -> None:
     assert not reads, reads
     assert abs(after["scrollTop"] - before["scrollTop"]) <= 1 and after["scrollLeft"] == before["scrollLeft"], (before, after)
     assert after["selectedIds"] == before["selectedIds"] and after["selectionTotal"] == 2, (before, after)
-    web.write('input[aria-label="Search rows"]', "keep")
+    web.write('[aria-label="Search rows"]', "keep")
     web.applied(search="keep", searchColumns=[data["columns"]["source_id"]])
     web.results(0)
     _scope(web, "cohort")

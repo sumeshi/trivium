@@ -115,7 +115,7 @@ def _header_and_search(web, data, evidence, report) -> None:
     checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='cohort')?.querySelector('input');")
     web.click(checkbox)
     web.named("Done", "#search-column-menu")
-    web.write('input[aria-label="Search rows"]', "keep")
+    web.write('[aria-label="Search rows"]', "keep")
     web.applied(search="keep", searchColumns=[data["columns"]["cohort"]])
     web.results(data["total"] - data["total"] // 5)
     assert web.state()["headers"] == before, "Search scope must not change visible columns"
@@ -252,7 +252,7 @@ def _sticky_feedback(web, data, evidence, report) -> None:
             web.screenshot(evidence / f"feedback-sticky-{name}.png")
         _theme(web, "trivium")
         web.script("window.__workspaceHold={name:'query_project_rows',projectId:arguments[0],search:'keep',ready:false,release:null};", data["id"])
-        web.write('input[aria-label="Search rows"]', "keep")
+        web.write('[aria-label="Search rows"]', "keep")
         wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "real native query response held for initial-result check")
         wait_for(lambda: web.script("return document.querySelectorAll('.data-row').length;"), lambda n: n == 0,
                  "an unknown result does not mount placeholder or stale rows")

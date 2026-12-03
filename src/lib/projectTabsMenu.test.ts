@@ -7,7 +7,7 @@ const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv'}});
 const Tabs=await compileHeadless('../app/ProjectTabs');
 const tabs=await mountHeadless(Tabs,{projects:['a','b','c'].map(summary),selectedProjectId:'a'});
 const emitted=[];
-for(const name of ['select','close','closeOthers','closeRight','closeAll'])tabs.$on(name,event=>{
+for(const name of ['select','close','keyboardClose','closeOthers','closeRight','closeAll'])tabs.$on(name,event=>{
  if(name!=='select')assert.equal(tabs.$capture_state().menuState,null,'dismiss before starting a close operation');
  emitted.push([name,event.detail]);
 });
@@ -66,7 +66,7 @@ busy.navigate(key('Delete'),0);busy.navigate(key('ArrowRight'),0);
 assert.equal(tabs.$capture_state().menuState,null);assert.deepEqual(emitted,[]);
 tabs.$set({busy:false});await tick();
 tabs.$capture_state().navigate(key('Delete'),0);
-assert.deepEqual(emitted,[['close','a']],'the existing Delete shortcut stays available after the batch');
+assert.deepEqual(emitted,[['keyboardClose','a']],'Delete requests keyboard focus restoration after the batch');
 tabs.$destroy();
 `));
 

@@ -417,7 +417,7 @@ def stale_lookup(web: WebView, query: str, target: int) -> None:
         web.input('.row-jump input[type="number"]', str(target))
         web.button("Go")
         wait_for(lambda: web.script("return window.__navigationHold.ready;"), bool, "held native lookup response")
-        web.input('input[aria-label="Search rows"]', query)
+        web.input('[aria-label="Search rows"]', query)
         web.result(1, 1)
         web.script("window.__navigationHold.release();delete window.__navigationHold;")
         web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
@@ -475,7 +475,7 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
     web.result(total, total)
 
     stage("search keep")
-    web.input('input[aria-label="Search rows"]', "keep")
+    web.input('[aria-label="Search rows"]', "keep")
     filtered = total // 2
     web.result(filtered, stride=2)
     web.button("First")

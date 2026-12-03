@@ -7,7 +7,9 @@
   export let selectedProjectId: string | null = null;
   export let temporaryProjectIds: string[] = [];
   export let busy = false;
-  const dispatch = createEventDispatcher<{ select: string; close: string; closeOthers: string; closeRight: string; closeAll: void }>();
+  const dispatch = createEventDispatcher<{
+    select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
+  }>();
   const label = (project: ProjectSummary) => project.meta.source_file_name || project.meta.name;
   let tabList: HTMLDivElement;
   let stripEl: HTMLDivElement;
@@ -70,6 +72,14 @@
     updateScrollEdges();
   };
 
+  export function focusCurrentTab(): boolean {
+    const tab = tabList?.querySelector<HTMLButtonElement>('[role="tab"][tabindex="0"]:not(:disabled)');
+    if (!tab) return false;
+    revealSelected();
+    tab.focus({ preventScroll: true });
+    return true;
+  }
+
   const refreshLayout = async (_key: string) => {
     const version = ++layoutVersion;
     await tick();
@@ -119,7 +129,7 @@
     if (busy || !project || contextKey(event, project.meta.id)) return;
     if (event.key === 'Delete') {
       event.preventDefault();
-      closeProject(project.meta.id);
+      dispatch('keyboardClose', project.meta.id);
       return;
     }
     const next = event.key === 'ArrowRight' ? (index + 1) % projects.length

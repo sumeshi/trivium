@@ -92,6 +92,40 @@ state.searchComposition.end({timeStamp:100});key({timeStamp:101});
 assert.equal(submitted,0);assert.equal(prevented,0,'the confirming Enter stays available to the IME');
 key({timeStamp:151});
 assert.equal(submitted,1);assert.equal(prevented,1,'a subsequent intentional Enter submits immediately');
+key({shiftKey:true,timeStamp:180});
+assert.equal(submitted,1);assert.equal(prevented,1,'Shift+Enter can insert a query line break');
 key({key:'Escape',timeStamp:200});assert.equal(submitted,1);
 search.$destroy();workspace.dispose();
+`));
+
+test('editing or pasting into table search preserves multiline query text', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
+const {textForTextarea}=await import('./src/lib/textareaText.ts');
+const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+const Search=await compileHeadless('SearchControls');
+const field=await mountHeadless(Search);
+try {
+ const raw='host:alpha\r\nmessage:"first\nsecond"';
+ const display=textForTextarea(raw);
+ assert.equal(display,'host:alpha\nmessage:"first\nsecond"');
+ workspace.search.set(raw);await tick();
+ const {editSearch,pasteSearch,clearSearch}=field.$capture_state();
+ const appended=display.replace('second','secondx');
+ editSearch({value:appended,selectionStart:appended.length-1});
+ assert.equal(get(workspace.search),'host:alpha\r\nmessage:"first\nsecondx"');
+
+ const length=appended.length;
+ const ranges=[];
+ let prevented=0;
+ pasteSearch({clipboardData:{getData:()=> ' | host:beta\rmessage:flag\n'},
+  currentTarget:{selectionStart:length,selectionEnd:length,setRangeText:(...fields)=>ranges.push(fields)},
+  preventDefault:()=>prevented++,
+ });
+ assert.deepEqual(ranges,[[' | host:beta\nmessage:flag\n',length,length,'end']]);
+ assert.equal(get(workspace.search),'host:alpha\r\nmessage:"first\nsecondx" | host:beta\rmessage:flag\n');
+ assert.equal(prevented,1);
+ clearSearch();
+ assert.equal(get(workspace.search),'');
+}finally{field.$destroy();workspace.dispose();}
 `));
