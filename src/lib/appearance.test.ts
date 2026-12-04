@@ -281,16 +281,19 @@ const {createThemeDraft}=await import('./src/lib/themeEditor.ts');
 const Appearance=await compileHeadless('../app/AppearanceDialog');
 const dialog=await mountHeadless(Appearance);
 const initial=createThemeDraft('dark','appearance-draft-test');
-let rejectSave,focussed=0;
+let rejectSave,focused=0,revealed=0;
 const preview={cancel(){},save:()=>new Promise((_resolve,reject)=>{rejectSave=reject;})};
 dialog.$inject_state({draft:structuredClone(initial),initialDraft:initial,paintedDraft:structuredClone(initial),preview,
- dialog:{focus(){},querySelector:()=>({focus(){focussed++;}})}});
+ dialog:{focus(){}},themeNameInput:{
+  focus(){focused++;},scrollIntoView(options){assert.equal(options.block,'nearest');revealed++;},
+ }});
 await tick();
 assert.equal(dialog.hasUnsavedTheme(),false,'an untouched editor can close');
 dialog.$inject_state({draft:{...initial,name:'Unsaved palette'}});await tick();
 assert.equal(dialog.hasUnsavedTheme(),true);
 dialog.focusThemeDraft();
-assert.equal(focussed,1);
+assert.equal(focused,1);
+assert.equal(revealed,1);
 dialog.$capture_state().saveColors();
 assert.equal(dialog.hasUnsavedTheme(),false,'the accepted save can drain during close');
 rejectSave(new Error('Theme storage failed'));
