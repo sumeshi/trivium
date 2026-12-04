@@ -194,6 +194,26 @@ assert.equal(recent(),0,'an outstanding edit completing with Recent open must up
 app.$destroy();clearMocks();
 `));
 
+test('refreshing Recent selects an existing tab when the selected case has disappeared', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+await state.handleSelectProject('b');
+mockIPC((command,args)=>{
+ if(command==='list_projects') return [summary('a')];
+ if(command==='load_project') {
+  const id=args.request.projectId;
+  loaded.push(id);
+  return detail(id);
+ }
+ throw new Error('Unexpected IPC '+command);
+});
+await state.refreshRecent();
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
+assert.deepEqual(loaded,['a','b','a']);
+app.$destroy();clearMocks();
+`,20_000));
+
 test('recovered project reads do not report a failed save on normal close', () => runSvelteTest(appFixture + String.raw`
 failReads.add('a');
 await state.handleSelectProject('a');
@@ -728,7 +748,7 @@ app.$destroy();
 clearMocks();
 `,20_000));
 
-test('an extraction finishing after its source closes leaves Import and open in control', () => runSvelteTest(appFixture + String.raw`
+test('refreshing Recent does not activate a background extraction during Import and open', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const extracting=extract();
 await new Promise(resolve=>setImmediate(resolve));
@@ -736,6 +756,7 @@ await state.handleCloseTab('a');
 assert.equal(get(state.projectState).selectedProjectId,null);
 
 let startImport,finishImport;
+let importedOnDisk=false;
 const importStarted=new Promise(resolve=>{startImport=resolve;});
 const imported=new Promise(resolve=>{finishImport=resolve;});
 mockIPC((command,args)=>{
@@ -745,9 +766,11 @@ mockIPC((command,args)=>{
   loaded.push(id);
   return detail(id);
  }
- if(command==='list_projects') return [summary('a'),summary('b'),summary('imported')];
+ if(command==='list_projects') return [summary('a'),summary('b'),...(importedOnDisk?[summary('imported')]:[])];
  throw new Error('Unexpected IPC '+command);
 });
+app.$inject_state({sidebarOpen:true});
+await tick();
 state.projectController.setPendingFiles(['imported.csv']);
 const importing=state.createProject();
 await importStarted;
@@ -756,12 +779,16 @@ await extracting;
 
 assert.equal(get(state.projectState).selectedProjectId,null);
 assert.deepEqual(get(state.projectState).temporaryProjectIds,['extracted']);
+await state.refreshRecent();
+assert.equal(get(state.projectState).selectedProjectId,null);
 assert.deepEqual(loaded,['a']);
+importedOnDisk=true;
 finishImport(summary('imported'));
 await importing;
 assert.equal(get(state.projectState).selectedProjectId,'imported');
 assert.deepEqual(get(state.projectState).openProjectIds,['extracted','imported']);
 assert.deepEqual(loaded,['a','imported']);
+assert.equal(app.$capture_state().sidebarOpen,false);
 app.$destroy();clearMocks();
 `,20_000));
 

@@ -2,6 +2,7 @@ import type { LocateProjectRowResponse, QueryProjectRowsResponse } from "../../b
 import type { ProjectRow, QuerySpec } from "../../types";
 import type { DetailTarget } from "./rowDetails";
 import { errorMessage } from "../../errors.ts";
+import { annotationChangeAffectsResult } from "../../workspaceAnnotations.ts";
 
 export interface DetailResultScope {
   /** Includes project, result generation, filters, sort and annotation version. */
@@ -21,7 +22,7 @@ export interface DetailNavigationState {
 interface NavigationOptions {
   current: () => { scope: string; projectId: string; rowIndex: number } | null;
   locate: (scope: DetailResultScope, rowIndex: number) => Promise<LocateProjectRowResponse>;
-  read: (scope: DetailResultScope, position: number) => Promise<QueryProjectRowsResponse>;
+  read: (scope: DetailResultScope, offset: number, limit: number) => Promise<QueryProjectRowsResponse>;
   cancel: () => void;
   changed: (state: DetailNavigationState) => void;
   open: (row: ProjectRow) => void;
@@ -77,29 +78,51 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
     },
     async move(direction: -1 | 1) {
       if (!scope || !target || state.busy || state.position === null || !isCurrent(generation)) return;
-      const position = state.position + direction;
-      if (position < 0 || position >= state.total) return;
+      let anchor = state.position;
+      if (anchor + direction < 0 || anchor + direction >= state.total) return;
+      const anchorRow = target.rowIndex;
       const ticket = generation;
       const activeScope = scope;
+      const verifyAnchor = annotationChangeAffectsResult(activeScope.query);
       state.busy = true;
       state.error = "";
       publish();
       try {
-        const response = await options.read(activeScope, position);
-        if (!isCurrent(ticket)) return;
-        state.total = response.total_filtered_rows;
-        // A one-row read must describe the requested result position. Never
-        // substitute its result position for its original source row id.
-        if (response.offset !== position || response.rows.length !== 1) {
-          throw new Error("The result changed. Reopen the row to continue.");
+        const limit = verifyAnchor ? 2 : 1;
+        for (let attempt = 0; attempt < (verifyAnchor ? 2 : 1); attempt += 1) {
+          const position = anchor + direction;
+          if (position < 0 || position >= state.total) return;
+          const offset = verifyAnchor ? Math.min(anchor, position) : position;
+          const response = await options.read(activeScope, offset, limit);
+          if (!isCurrent(ticket)) return;
+          if (response.offset !== offset || response.rows.length > limit) break;
+          state.total = response.total_filtered_rows;
+          if (verifyAnchor && response.rows[anchor - offset]?.row_index !== anchorRow) {
+            if (attempt > 0) break;
+            const located = await options.locate(activeScope, anchorRow);
+            if (!isCurrent(ticket)) return;
+            state.position = located.position;
+            state.total = located.total_filtered_rows;
+            if (located.position === null) {
+              state.error = "This row is not in the current results.";
+              return;
+            }
+            anchor = located.position;
+            continue;
+          }
+          const row = response.rows[position - offset];
+          if (!row) {
+            if (verifyAnchor && position >= state.total) return;
+            break;
+          }
+          target = { ...target, rowIndex: row.row_index };
+          state.position = position;
+          state.busy = false;
+          options.open(row);
+          publish();
+          return;
         }
-        const row = response.rows[0];
-        if (!isCurrent(ticket)) return;
-        target = { ...target, rowIndex: row.row_index };
-        state.position = position;
-        state.busy = false;
-        options.open(row);
-        publish();
+        state.error = "The result changed. Reopen the row to continue.";
       } catch (error) {
         if (!isCurrent(ticket)) return;
         state.error = errorMessage(error, "Failed to load the adjacent row.");

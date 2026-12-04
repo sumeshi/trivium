@@ -56,11 +56,11 @@
         projectId: scope.projectId, ...scope.query, rowIndex, requestId,
       }));
     },
-    read: (scope, position) => {
+    read: (scope, offset, limit) => {
       const api = $backend;
       if (!api) return Promise.reject(new Error('Row is unavailable.'));
       return navigationReads.run('adjacent', api, (requestId) => api.queryProjectRows({
-        projectId: scope.projectId, ...scope.query, offset: position, limit: 1, requestId,
+        projectId: scope.projectId, ...scope.query, offset, limit, requestId,
       }));
     },
     cancel: () => navigationReads.cancelAll(),

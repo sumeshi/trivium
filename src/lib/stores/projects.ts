@@ -143,8 +143,9 @@ export function createProjectController(backend: Backend) {
     });
     const existing = new Set(projects.map((project) => project.meta.id));
     const openProjectIds = current.openProjectIds.filter((id) => existing.has(id));
-    const selectedExists = !!current.selectedProjectId && existing.has(current.selectedProjectId);
-    const nextId = selectedExists ? current.selectedProjectId : openProjectIds[0] ?? null;
+    let nextId = current.selectedProjectId;
+    const selectedExists = nextId !== null && existing.has(nextId);
+    if (nextId !== null && !selectedExists) nextId = openProjectIds[0] ?? null;
     if (nextId !== current.selectedProjectId) {
       detailGeneration += 1;
       reads.cancelAll();
