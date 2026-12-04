@@ -156,7 +156,7 @@ fn source_start_middle_last_read_only_intersected_groups_without_row_id_or_stati
         assert_rows(&page, &(offset..offset + 10).collect::<Vec<_>>());
         let stats = project_read_stats();
         assert_eq!(stats.decoded_row_groups, 1, "{stats:?}");
-        assert!(stats.decoded_rows <= 128, "{stats:?}");
+        assert_eq!(stats.decoded_rows, 10, "{stats:?}");
         assert!(
             stats.column_bytes > 0
                 && stats.io_bytes >= stats.column_bytes
@@ -387,28 +387,49 @@ fn two_million_row_first_middle_last_pages_have_constant_group_io() {
         }
         let stats = project_read_stats();
         assert_eq!(stats.decoded_row_groups, 1, "{stats:?}");
-        assert!(stats.decoded_rows <= group_rows as u64, "{stats:?}");
-        assert!(
-            stats.max_batch_rows <= PROJECT_BATCH_ROWS as u64,
-            "{stats:?}"
-        );
+        assert_eq!(stats.decoded_rows, 250, "{stats:?}");
+        assert_eq!(stats.max_batch_rows, 250, "{stats:?}");
         assert!(stats.column_bytes < file_bytes / 10, "{stats:?}");
         assert!(stats.io_bytes < file_bytes / 4, "{stats:?}");
     }
 }
 
 #[test]
-fn range_limit_is_relative_to_first_selected_group_and_stops_at_requested_end() {
+fn contiguous_pages_decode_exactly_the_rows_requested_within_or_across_groups() {
     let _lock = guard();
     let fixture = Fixture::new(40_000, 12_000);
-    for (offset, limit, expected_decoded) in [(0, 10, 10), (24_030, 7, 37), (23_995, 10, 12_005)] {
+    for (offset, limit, expected) in [
+        (0, 10, 10),
+        (24_030, 7, 7),
+        (23_995, 10, 10),
+        (39_998, usize::MAX, 2),
+    ] {
         reset_project_read_counters();
         let page = read_page_dataframe(&fixture.path, &columns(), offset, limit).unwrap();
-        assert_rows(&page, &(offset..offset + limit).collect::<Vec<_>>());
+        assert_rows(&page, &(offset..offset + expected).collect::<Vec<_>>());
         let stats = project_read_stats();
-        assert_eq!(stats.decoded_rows, expected_decoded, "{stats:?}");
+        assert_eq!(stats.decoded_rows, expected as u64, "{stats:?}");
         assert!(stats.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
     }
+
+    reset_project_read_counters();
+    let mut reader =
+        ProjectBatchReader::for_range(&fixture.path, &["seq".into()], 24_030, 36_007).unwrap();
+    for (offset, height) in [(24_030, 8192), (32_222, 3778), (36_000, 7)] {
+        let batch = reader.next().unwrap().unwrap();
+        assert_eq!((batch.offset, batch.frame.height()), (offset, height));
+        assert!(batch
+            .frame
+            .column("seq")
+            .unwrap()
+            .u64()
+            .unwrap()
+            .no_null_iter()
+            .eq((offset..offset + height).map(|row| row as u64)));
+    }
+    assert!(reader.next().is_none());
+    assert_eq!(project_read_stats().decoded_rows, 36_007 - 24_030);
+
     reset_project_read_counters();
     let expected = [39_999, 3, 24_001, 3];
     let sparse = read_page_rows_dataframe(&fixture.path, &columns(), &expected).unwrap();

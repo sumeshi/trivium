@@ -112,20 +112,45 @@ pub(super) fn resolve_target_prepared(
     spec: &QuerySpec,
     flags: &HashMap<usize, FlagEntry>,
     prepared: &PreparedQuery,
-    candidates: Option<&[bool]>,
+    ordered_candidates: Option<(&[usize], Vec<bool>)>,
     job: &JobContext,
 ) -> Result<ResolvedTarget, AppError> {
     record_resolution();
     let mut filtered = Vec::new();
+    let candidates = ordered_candidates.as_ref().map(|(_, mask)| mask.as_slice());
     let annotated_filtered =
         append_matching_rows(df, 0, spec, prepared, flags, candidates, &mut filtered, job)?;
-    let filtered = sort_row_indices(
-        df,
-        filtered,
-        spec.sort_key.as_deref(),
-        spec.sort_direction.as_deref(),
-        job,
-    )?;
+    if let Some((order, mut matching)) = ordered_candidates {
+        // The cache certified the same sort and data revision. Filter its
+        // order to keep the comparator's existing source-order ties.
+        if !filtered.is_empty() {
+            matching.fill(false);
+            for (position, &id) in filtered.iter().enumerate() {
+                if position.is_multiple_of(4096) {
+                    job.check_cancelled()?;
+                }
+                matching[id] = true;
+            }
+            filtered.clear();
+            for (position, &id) in order.iter().enumerate() {
+                if position.is_multiple_of(4096) {
+                    job.check_cancelled()?;
+                }
+                if matching[id] {
+                    filtered.push(id);
+                }
+            }
+        }
+        job.check_cancelled()?;
+    } else {
+        filtered = sort_row_indices(
+            df,
+            filtered,
+            spec.sort_key.as_deref(),
+            spec.sort_direction.as_deref(),
+            job,
+        )?;
+    }
     let annotated_total = flags
         .iter()
         .filter(|(index, entry)| **index < df.height() && flag_population(&entry.flag) != 8)

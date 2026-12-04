@@ -50,24 +50,11 @@ pub fn read_page_dataframe_with_job(
     }
     PROJECT_PAGE_READS.fetch_add(1, Ordering::Relaxed);
     record_projection(last_page_projection_store(), columns);
-    let end = offset.saturating_add(limit);
-    let mut reader = ProjectBatchReader::for_range(path, columns, offset, end)?;
+    let mut reader =
+        ProjectBatchReader::for_range(path, columns, offset, offset.saturating_add(limit))?;
     let mut output = reader.empty_frame()?;
     while let Some(batch) = reader.next_with_job(job) {
-        let batch = batch?;
-        let start = offset
-            .saturating_sub(batch.offset)
-            .min(batch.frame.height());
-        let stop = end.saturating_sub(batch.offset).min(batch.frame.height());
-        if start < stop {
-            let indices =
-                UInt32Chunked::from_iter_values("take".into(), (start..stop).map(|row| row as u32));
-            let selected = compact_page_strings(batch.frame.take(&indices)?)?;
-            output.vstack_mut(&selected)?;
-        }
-        if batch.offset.saturating_add(batch.frame.height()) >= end {
-            break;
-        }
+        output.vstack_mut(&batch?.frame)?;
     }
     job.check_cancelled()?;
     Ok(output)

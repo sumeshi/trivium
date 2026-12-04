@@ -160,8 +160,8 @@ export function createProjectController(backend: Backend) {
     if (!selectedExists && nextId) await loadProjectDetail(nextId);
   }
 
-  async function loadProjectDetail(projectId: string, retrySavedView = false) {
-    if (disposed) return;
+  async function loadProjectDetail(projectId: string, retrySavedView = false): Promise<boolean> {
+    if (disposed) return false;
     const generation = ++detailGeneration;
     state.update((value) => ({
       ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "", retrySavedView,
@@ -171,21 +171,25 @@ export function createProjectController(backend: Backend) {
     const isCurrent = () => !disposed && generation === detailGeneration && get(state).selectedProjectId === projectId;
     try {
       const loaded = await reads.run("detail", backend, (requestId) => backend.loadProject(projectId, requestId));
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       state.update((value) => ({ ...value, projectDetail: loaded, isLoadingDetail: false, detailError: "" }));
+      return true;
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return false;
       state.update((value) => ({ ...value, projectDetail: null, isLoadingDetail: false,
         detailError: errorMessage(error, "Could not open the saved project.") }));
       throw error;
     }
   }
 
-  async function selectProject(projectId: string) {
+  /** Reports whether this selection has published a ready case. */
+  async function selectProject(projectId: string): Promise<boolean> {
     if (deletingProjects.has(projectId)) throw new Error("This project is being deleted. Wait for it to finish.");
     const current = get(state);
-    if (current.selectedProjectId === projectId && (current.projectDetail || current.isLoadingDetail)) return;
-    await loadProjectDetail(projectId);
+    if (current.selectedProjectId === projectId && (current.projectDetail || current.isLoadingDetail)) {
+      return current.projectDetail !== null;
+    }
+    return loadProjectDetail(projectId);
   }
 
   /** A generated CSV is already imported; opening it needs no second import. */

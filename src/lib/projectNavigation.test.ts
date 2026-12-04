@@ -95,6 +95,62 @@ assertDraft('/input/chosen.csv',[]);
 app.$destroy();clearMocks();
 `));
 
+test('a superseded case read cannot dismiss Recent while the newer case is loading', () => runSvelteTest(appFixture + String.raw`
+let readA,readB,resolveA,rejectB;
+const startedA=new Promise(resolve=>{readA=resolve;});
+const startedB=new Promise(resolve=>{readB=resolve;});
+const replyA=new Promise(resolve=>{resolveA=resolve;});
+const replyB=new Promise((_,reject)=>{rejectB=reject;});
+heldReads.set('a',()=>{readA();return replyA;});
+heldReads.set('b',()=>{readB();return replyB;});
+
+const first=state.handleSelectProject('a');
+await startedA;
+const second=state.handleSelectProject('b');
+await startedB;
+resolveA(detail('a'));
+await first;
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(get(state.projectState).isLoadingDetail,true);
+assert.equal(app.$capture_state().sidebarOpen,true,'only a ready selection may dismiss Recent');
+
+rejectB(Error('B could not be opened.'));
+await second;
+assert.equal(get(state.projectState).detailError,'B could not be opened.');
+assert.equal(app.$capture_state().sidebarOpen,true,'a failed selection leaves Recent available');
+heldReads.delete('b');
+await state.handleSelectProject('b');
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'b');
+assert.equal(app.$capture_state().sidebarOpen,false,'the successful retry dismisses its drawer');
+app.$destroy();clearMocks();
+`));
+
+test('selecting a still-loading case again keeps its Recent drawer open', () => runSvelteTest(appFixture + String.raw`
+let read,resolveRead;
+const started=new Promise(resolve=>{read=resolve;});
+const reply=new Promise(resolve=>{resolveRead=resolve;});
+heldReads.set('a',()=>{read();return reply;});
+
+const selecting=state.handleSelectProject('a');
+await started;
+await state.handleSelectProject('a');
+assert.deepEqual(loaded,['a'],'a repeated selection does not start another read');
+assert.equal(get(state.projectState).isLoadingDetail,true);
+assert.equal(app.$capture_state().sidebarOpen,true);
+
+state.closeSidebar();
+await tick();
+app.$inject_state({sidebarOpen:true});
+resolveRead(detail('a'));
+await selecting;
+assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
+assert.equal(app.$capture_state().sidebarOpen,true,'the first selection does not own the reopened drawer');
+await state.handleSelectProject('a');
+assert.deepEqual(loaded,['a'],'the already-ready case needs no reload');
+assert.equal(app.$capture_state().sidebarOpen,false);
+app.$destroy();clearMocks();
+`));
+
 test('Recent shows committed flag counts after tab changes without requerying a hidden project list', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const counts={a:0,b:0};

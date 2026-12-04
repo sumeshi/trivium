@@ -34,6 +34,7 @@ type SlotWaiter = {
   isCurrent: () => boolean;
   resolve: (ready: boolean) => void;
 };
+type JumpViewport = { first: number; last: number; start: number; end: number };
 
 /** Paging, result generations and read-job ownership for one investigation. */
 export function createWorkspaceQuery(workspace: WorkspaceController, options: QueryOptions) {
@@ -50,6 +51,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const waiters: SlotWaiter[] = [];
   const pageRequests = new Map<string, PageRequest>();
   let wantedPages = new Set<number>();
+  let jumpPrefetch: { page: number; viewport?: JumpViewport } | null = null;
   let previousStart: number | null = null;
   let direction = 1;
   const failedPages = new Map<number, string>();
@@ -130,6 +132,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     discardStaleWaiters();
     pageRequests.clear();
     wantedPages.clear();
+    jumpPrefetch = null;
     previousStart = null;
     direction = 1;
   };
@@ -271,6 +274,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     return request.promise;
   };
   const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, force);
+  const requestJumpPage = (page: number) => {
+    // A jump within the current prefetch window can use the ordinary queue.
+    if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) jumpPrefetch = { page };
+    return requestPage(page);
+  };
 
   const ensureRangeLoaded = (start: number, end: number) => {
     if (disposed || !options.isReady() || end <= start || cancelledPage !== null
@@ -281,8 +289,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (previousStart !== null && start !== previousStart) direction = Math.sign(start - previousStart);
     previousStart = start;
     const visible = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    if (jumpPrefetch && (jumpPrefetch.page < first || jumpPrefetch.page > last)) jumpPrefetch = null;
+    const jump = jumpPrefetch;
     const prefetch: number[] = [];
-    for (let distance = 1; distance <= PREFETCH_PAGES; distance += 1) {
+    for (let distance = 1; !jump && distance <= PREFETCH_PAGES; distance += 1) {
       const ahead = last + distance, behind = first - distance;
       for (const page of direction > 0 ? [ahead, behind] : [behind, ahead]) {
         if (page >= 0 && page <= maximum) prefetch.push(page);
@@ -313,6 +323,37 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       }
     }
     for (const page of visible) workspace.touchPage(page);
+
+    if (jump) {
+      const previous = jump.viewport;
+      if (previous && previous.first === first && previous.last === last) {
+        previous.start = start;
+        previous.end = end;
+        return;
+      }
+      const viewport = { first, last, start, end };
+      jump.viewport = viewport;
+      const isCurrent = () => jumpPrefetch === jump && jump.viewport === viewport
+        && generation === get(workspace.viewGeneration);
+      const resumePrefetch = () => {
+        if (!isCurrent()) return;
+        jumpPrefetch = null;
+        ensureRangeLoaded(viewport.start, viewport.end);
+      };
+      // Leave both slots available for the viewport until it has been published
+      // and the browser has had a chance to paint. A newer range can load its
+      // own visible pages immediately while this prefetch is waiting.
+      const viewportRequests = visible.map(page => {
+        const key = workspace.pendingPageKey(generation, pageEpoch, page);
+        return pageRequests.get(key)?.promise;
+      });
+      void Promise.all(viewportRequests).then(() => {
+        if (!isCurrent()) return;
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => requestAnimationFrame(resumePrefetch));
+        } else resumePrefetch();
+      });
+    }
   };
 
   const applyFilters = (filters: AppliedFilters, resetScroll: boolean, force: boolean, restoredRow?: number): Promise<void> => {
@@ -392,13 +433,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
     pageRequests.clear();
     wantedPages.clear();
+    jumpPrefetch = null;
     failedPages.clear();
   };
   workspace.onDispose(dispose);
   return {
     get revision() { return revision; },
     get signature() { return signature; },
-    signatureFor, initialize, invalidateSelection, resetCache, requestPage, ensureRangeLoaded, applyFilters,
+    signatureFor, initialize, invalidateSelection, resetCache, requestPage, requestJumpPage, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
       if (error?.cancelled) cancelledPage = null;

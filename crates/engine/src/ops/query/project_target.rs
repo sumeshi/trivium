@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
+use polars::prelude::DataFrame;
 use uuid::Uuid;
 
 use super::{
@@ -133,7 +134,7 @@ pub(super) fn resolve_project_target_with_metadata(
             }
             _ => None,
         };
-        let candidates = candidates.as_deref().filter(|ids| ids.len() < total_rows);
+        let candidates = candidates.as_deref();
         prepared.configure_json_formats(meta)?;
         let mut projection = prepared.projection();
         job.report_progress(1, Some(3), Some("Evaluating query".into()));
@@ -149,21 +150,24 @@ pub(super) fn resolve_project_target_with_metadata(
             .as_deref()
             .filter(|key| !key.trim().is_empty())
         {
-            // Sorting retains the materialized path until sorted keys can be
-            // bounded too. Validate the physical schema as well as metadata.
+            // Validate the physical schema as well as metadata. Only a fresh
+            // sort needs to project the sort key: refinement keeps cached order.
             let key = columns
                 .iter()
                 .find(|column| column.eq_ignore_ascii_case(sort_key))
                 .ok_or_else(|| unknown_sort_column(sort_key))?;
-            if !projection.contains(key) {
+            if candidates.is_none() && !projection.contains(key) {
                 projection.push(key.clone());
             }
-            let frame =
-                read_project_columns_with_job(&path, &projection, job).map_err(AppError::from)?;
-            // User-sorted cached IDs are not in source order. Mark source
-            // positions, then retain the existing exact/stable sort path.
-            let eligible = candidates.map(|rows| candidate_mask(rows, 0, total_rows));
-            resolve_target_prepared(&frame, spec, &flags, &prepared, eligible.as_deref(), job)?
+            let frame = if projection.is_empty() {
+                record_column_read_projection(&projection);
+                DataFrame::empty_with_height(total_rows)
+            } else {
+                read_project_columns_with_job(&path, &projection, job).map_err(AppError::from)?
+            };
+            let ordered_candidates =
+                candidates.map(|rows| (rows.as_slice(), candidate_mask(rows, 0, total_rows)));
+            resolve_target_prepared(&frame, spec, &flags, &prepared, ordered_candidates, job)?
         } else {
             record_column_read_projection(&projection);
             resolve_source_order(
@@ -173,7 +177,9 @@ pub(super) fn resolve_project_target_with_metadata(
                 spec,
                 &prepared,
                 &flags,
-                candidates.map(Vec::as_slice),
+                candidates
+                    .filter(|ids| ids.len() < total_rows)
+                    .map(Vec::as_slice),
                 job,
             )?
         };

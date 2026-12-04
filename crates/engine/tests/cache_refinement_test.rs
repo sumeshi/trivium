@@ -486,7 +486,7 @@ fn scope_flag_bookmark_and_sort_changes_require_a_new_population() {
 }
 
 #[test]
-fn descending_refinement_reads_sort_keys_and_keeps_source_order_for_ties() {
+fn descending_refinement_keeps_source_order_for_ties_without_reading_sort_keys() {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     clear_result_cache();
     let f = Fixture::csv();
@@ -499,8 +499,34 @@ fn descending_refinement_reads_sort_keys_and_keeps_source_order_for_ties() {
     spec.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
     reset_project_read_counters();
     assert_eq!(f.locate(0, &spec).position, Some(2));
-    assert_projection(&[f.col("status"), f.col("rank")]);
+    assert_projection(&[f.col("status")]);
     assert_contracts(&f, &spec, &[5, 7, 0, 1]);
+}
+
+#[test]
+fn annotation_only_refinement_keeps_a_full_cached_order_without_decoding_values() {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_result_cache();
+    let f = Fixture::csv();
+    let mut spec = QuerySpec {
+        search: Some("label:r".into()),
+        sort_key: Some(f.col("rank")),
+        sort_direction: Some("desc".into()),
+        ..Default::default()
+    };
+    assert_eq!(f.locate(0, &spec).total_filtered_rows, 8);
+    f.annotate(0, "triage", true);
+    f.annotate(2, "other", true);
+    f.annotate(5, "triage", false);
+    f.annotate(7, "triage", false);
+    spec.search = Some("label:r @tag:triage".into());
+    reset_project_read_counters();
+    assert_eq!(f.locate(0, &spec).position, Some(2));
+    assert_projection(&[]);
+    assert_eq!(project_read_stats().decoded_rows, 0);
+    let page = f.query(&spec);
+    assert_eq!((page.annotated_total, page.annotated_filtered), (4, 3));
+    assert_contracts(&f, &spec, &[5, 7, 0]);
 }
 
 #[test]

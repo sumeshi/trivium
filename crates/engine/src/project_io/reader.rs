@@ -47,7 +47,8 @@ pub struct ProjectBatch {
 struct SelectedGroup {
     start: usize,
     end: usize,
-    decode_rows: usize,
+    // Half-open row bounds relative to the start of the physical row group.
+    decode: Range<usize>,
     metadata: RowGroupMetadata,
 }
 
@@ -60,7 +61,7 @@ struct ActiveGroup {
     /// One entry per projected Arrow field, including all leaves of nested fields.
     columns: Vec<Vec<CompressedColumn>>,
     next_row: usize,
-    decode_rows: usize,
+    decode_end: usize,
     total_rows: usize,
 }
 
@@ -84,14 +85,12 @@ pub struct ProjectBatchReader {
 
 impl ProjectBatchReader {
     pub fn open(path: &Path, columns: &[String]) -> Result<Self> {
-        Self::select(path, columns, None, |_| true)
+        Self::select(path, columns, 0..usize::MAX, |_| true)
     }
 
-    /// Select groups intersecting the half-open original row range.
+    /// Decode only the overlap with the half-open original row range.
     pub fn for_range(path: &Path, columns: &[String], start: usize, end: usize) -> Result<Self> {
-        Self::select(path, columns, Some(end), |range| {
-            start < end && range.0 < end && start < range.1
-        })
+        Self::select(path, columns, start..end, |_| true)
     }
 
     /// Select groups containing requested original IDs; ordering and duplicates
@@ -104,8 +103,8 @@ impl ProjectBatchReader {
             sorted.sort_unstable();
             sorted.dedup();
         }
-        let end = sorted.last().map(|row| row.saturating_add(1));
-        Self::select(path, columns, end, |range| {
+        let end = sorted.last().map_or(0, |row| row.saturating_add(1));
+        Self::select(path, columns, 0..end, |range| {
             let index = sorted.partition_point(|row| *row < range.0);
             sorted.get(index).is_some_and(|row| *row < range.1)
         })
@@ -114,7 +113,7 @@ impl ProjectBatchReader {
     fn select(
         path: &Path,
         columns: &[String],
-        range_end: Option<usize>,
+        range: Range<usize>,
         mut include: impl FnMut((usize, usize)) -> bool,
     ) -> Result<Self> {
         let mut file = TrackedFile(File::open(path)?);
@@ -134,13 +133,13 @@ impl ProjectBatchReader {
         let mut offset = 0;
         for group in &metadata.row_groups {
             let end = offset + group.num_rows();
-            if !schema.is_empty() && include((offset, end)) {
+            let decode_start = offset.max(range.start);
+            let decode_end = end.min(range.end);
+            if decode_start < decode_end && !schema.is_empty() && include((offset, end)) {
                 groups.push(SelectedGroup {
                     start: offset,
                     end,
-                    decode_rows: range_end.map_or(group.num_rows(), |limit| {
-                        limit.min(end).saturating_sub(offset)
-                    }),
+                    decode: decode_start - offset..decode_end - offset,
                     metadata: group.clone(),
                 });
             }
@@ -239,12 +238,15 @@ impl ProjectBatchReader {
         let group = self
             .groups
             .get(index)
-            .filter(|group| (group.start..group.start + group.decode_rows).contains(&row))
+            .filter(|group| {
+                (group.start + group.decode.start..group.start + group.decode.end).contains(&row)
+            })
             .context("Requested row is outside the projected Parquet groups")?;
-        let start = (row - group.start) / PROJECT_BATCH_ROWS * PROJECT_BATCH_ROWS;
+        let relative_row = row - group.start - group.decode.start;
+        let start = group.decode.start + relative_row / PROJECT_BATCH_ROWS * PROJECT_BATCH_ROWS;
         let end = start
             .saturating_add(PROJECT_BATCH_ROWS)
-            .min(group.decode_rows);
+            .min(group.decode.end);
         Ok((index, group.start + start..group.start + end))
     }
 
@@ -276,11 +278,11 @@ impl ProjectBatchReader {
                 job.check_cancelled()?;
             }
             if let Some(active) = &mut self.active {
-                if active.next_row < active.decode_rows {
+                if active.next_row < active.decode_end {
                     let start = active.next_row;
                     let end = start
                         .saturating_add(PROJECT_BATCH_ROWS)
-                        .min(active.decode_rows);
+                        .min(active.decode_end);
                     let columns = self
                         .schema
                         .iter_values()
@@ -384,11 +386,11 @@ impl ProjectBatchReader {
             .collect::<Result<Vec<_>>>()?;
         self.group_index += 1;
         record_group(bytes_read);
-        self.offset = group.start;
+        self.offset = group.start + group.decode.start;
         self.active = Some(ActiveGroup {
             columns,
-            next_row: 0,
-            decode_rows: group.decode_rows,
+            next_row: group.decode.start,
+            decode_end: group.decode.end,
             total_rows: group.end - group.start,
         });
         Ok(true)

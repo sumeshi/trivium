@@ -300,7 +300,7 @@
     }
   };
 
-  const readProject = async (read: () => Promise<void>, fallback: string) => {
+  const readProject = async (read: () => Promise<unknown>, fallback: string) => {
     try { await read(); return true; }
     catch (error) {
       // Navigation still drains before close; a recoverable read is not a failed save.
@@ -347,9 +347,10 @@
     try {
       await acceptSave(async () => {
         captureActive();
-        if (await readProject(() => projectController.selectProject(projectId), 'Failed to load project data.') && owner !== null) {
-          closeSidebar(owner);
-        }
+        await readProject(async () => {
+          const ready = await projectController.selectProject(projectId);
+          if (ready && owner !== null) closeSidebar(owner);
+        }, 'Failed to load project data.');
         await tick();
       });
     } catch (error) {

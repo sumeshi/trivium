@@ -8,6 +8,7 @@ use super::{QueryCacheKey, QuerySpec, ResultCache};
 
 #[derive(Debug)]
 pub(crate) struct CachedRefinement {
+    /// Original row IDs in the requested sort order, before applying new clauses.
     pub ids: Arc<Vec<usize>>,
     pub search_prefix: usize,
     pub condition_prefix: usize,

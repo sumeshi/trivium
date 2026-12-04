@@ -160,6 +160,60 @@ test("visible rows load before prefetch, with the next page following scroll dir
   await finish();
 });
 
+test("a direct jump leaves both slots for its viewport until the rows can paint", async (t) => {
+  const frames: FrameRequestCallback[] = [];
+  const originalFrame = Object.getOwnPropertyDescriptor(globalThis, "requestAnimationFrame");
+  Object.defineProperty(globalThis, "requestAnimationFrame", {
+    configurable: true, value: (callback: FrameRequestCallback) => frames.push(callback),
+  });
+  t.after(() => {
+    if (originalFrame) Object.defineProperty(globalThis, "requestAnimationFrame", originalFrame);
+    else Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+  });
+  const { workspace, queries, calls, pages, finish } = setup();
+  void queries.requestJumpPage(50);
+  queries.ensureRangeLoaded(51 * PAGE_SIZE - 20, 51 * PAGE_SIZE + 20);
+  await settle();
+  assert.deepEqual(pages(), [50, 51]);
+  calls[1].resolve();
+  await settle();
+  assert.deepEqual(pages(), [50, 51], "The spare slot stays idle while the target page is loading");
+  assert.equal(frames.length, 0);
+  calls[0].resolve();
+  await settle();
+  assert.deepEqual([...get(workspace.loadedPages)].sort(), [50, 51]);
+  assert.deepEqual(pages(), [50, 51]);
+  assert.equal(frames.length, 1);
+  frames.shift()?.(0);
+  await settle();
+  assert.deepEqual(pages(), [50, 51], "Allow a paint before starting speculative work");
+  assert.equal(frames.length, 1);
+  frames.shift()?.(0);
+  await settle();
+  assert.deepEqual(pages(), [50, 51, 52, 49]);
+  await finish();
+});
+
+test("a jump reads the new viewport immediately when a deferred neighbor becomes visible", async () => {
+  const { queries, calls, pages, finish } = setup();
+  void queries.requestJumpPage(50);
+  queries.ensureRangeLoaded(51 * PAGE_SIZE - 20, 51 * PAGE_SIZE + 20);
+  await settle();
+  calls[0].resolve();
+  await settle();
+  assert.deepEqual(pages(), [50, 51]);
+  queries.ensureRangeLoaded(50 * PAGE_SIZE - 20, 50 * PAGE_SIZE + 20);
+  await settle();
+  assert.deepEqual(pages(), [50, 51, 49], "Scrolling promotes page 49 into the free slot");
+  calls[1].resolve();
+  await settle();
+  assert.deepEqual(pages(), [50, 51, 49], "The previous viewport cannot release prefetch for the new one");
+  calls[2].resolve();
+  await settle();
+  assert.deepEqual(pages(), [50, 51, 49, 48]);
+  await finish();
+});
+
 test("viewport page checks read each page-status store once", async () => {
   const { workspace, show, calls, finish } = setup();
   workspace.queryCountKnown.set(true);
