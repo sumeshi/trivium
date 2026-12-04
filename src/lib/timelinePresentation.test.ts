@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HistogramBucket } from "./types";
-import { initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "./timelinePresentation.ts";
+import { initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineFlagMarkers, timelineTagCounts, timelineTagLabel } from "./components/project_view/timelinePresentation.ts";
 import { parseTimelineNanos } from "./timelineRange.ts";
 
 function bucket(flags: HistogramBucket["flags"]): HistogramBucket {

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { queueAfterAnnotationWrites, queueAnnotationWrite } from "./annotationWrites.ts";
-import { queueHiddenColumnWrite } from "./hiddenColumnWrites.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./workspaceSession.ts";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createBackend } from "./backend.ts";
@@ -25,17 +24,16 @@ afterEach(async () => {
   await flushAllSaves().catch(() => {});
 });
 
-test("global close waits annotation, columns, view, and export work from every case", async () => {
-  const annotation = deferred(), columns = deferred(), workspace = deferred(), exporting = deferred();
+test("global close waits annotation, view, and export work from every case", async () => {
+  const annotation = deferred(), workspace = deferred(), exporting = deferred();
   const saves = [
     queueAnnotationWrite("close-tab-a", () => annotation.promise),
-    queueHiddenColumnWrite("close-tab-a", ["c1"], () => columns.promise),
     saveWorkspaceView({ saveViewState: () => workspace.promise }, "closed-tab-b", view("new")),
     queueAfterAnnotationWrites("closed-tab-c", () => exporting.promise),
   ];
   let ready = false;
   const closing = flushAllSaves().then(() => { ready = true; });
-  annotation.resolve(); columns.resolve(); workspace.resolve();
+  annotation.resolve(); workspace.resolve();
   await turn();
   assert.equal(ready, false, "an export owned by an inactive/closed case still matters");
   exporting.resolve();
@@ -49,23 +47,20 @@ test("sealing rejects new producers while already queued saves finish in order",
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => { calls.push(state.search); } };
   const first = queueAnnotationWrite("close-accepted-a", () => held.promise);
   const second = queueAnnotationWrite("close-accepted-a", async () => { calls.push("annotation"); });
-  const hidden = queueHiddenColumnWrite("close-accepted-a", [], async () => { calls.push("columns"); });
   const workspace = saveWorkspaceView(backend, "close-accepted-a", view("view"));
   sealSaveAdmission();
   const rejected = [
     queueAnnotationWrite("close-blocked", async () => assert.fail("new flag must not start")),
     queueAfterAnnotationWrites("close-blocked", async () => assert.fail("new export must not start")),
-    queueHiddenColumnWrite("close-blocked", [], async () => assert.fail("new column save must not start")),
     saveWorkspaceView(backend, "close-blocked", view("blocked")),
   ].map(promise => assert.rejects(promise, /app is closing/));
   held.resolve();
-  await Promise.all([first, second, hidden, workspace, ...rejected, flushAllSaves()]);
-  assert.deepEqual(calls.sort(), ["annotation", "columns", "view"]);
+  await Promise.all([first, second, workspace, ...rejected, flushAllSaves()]);
+  assert.deepEqual(calls.sort(), ["annotation", "view"]);
 });
 
 test("settled failures survive caller catches and queue cleanup until a close warns", async () => {
   await assert.rejects(queueAnnotationWrite("close-old-failure", async () => { throw new Error("flag failed"); }));
-  await assert.rejects(queueHiddenColumnWrite("close-old-failure", [], async () => { throw new Error("columns failed"); }));
   await assert.rejects(saveWorkspaceView({ saveViewState: async () => { throw new Error("view failed"); } },
     "close-old-failure", view("unsaved")));
   await assert.rejects(queueAfterAnnotationWrites("close-output-failure", async () => { throw new Error("disk full"); }));
@@ -80,9 +75,9 @@ test("settled failures survive caller catches and queue cleanup until a close wa
 
 test("a failed draining save is never silently skipped by a later successful one", async () => {
   const held = deferred();
-  const failed = queueHiddenColumnWrite("close-inflight-failure", [], () => held.promise);
+  const failed = saveWorkspaceView({ saveViewState: () => held.promise }, "close-inflight-failure", view("failed"));
   const rejected = assert.rejects(failed, /storage failed/);
-  const later = queueHiddenColumnWrite("close-inflight-failure", ["c2"], async () => {});
+  const later = saveWorkspaceView({ saveViewState: async () => {} }, "close-inflight-failure", view("later"));
   const closing = assert.rejects(flushAllSaves(), /Check your changes before closing again/);
   held.reject(new Error("storage failed"));
   await Promise.all([rejected, later, closing]);

@@ -1,6 +1,7 @@
 //! Unscoped conditions keep the original selected text for exact and regex ops.
 
 use std::fs;
+use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
     annotation::AnnotationPatch,
@@ -55,13 +56,16 @@ fn regex_empty_matches_only_present_empty_text_even_when_joining_columns() {
         (String::new(), true, vec![1, 3, 4]),
     ] {
         let spec = QuerySpec {
-            search_columns: Some(vec![value.clone(), other.clone()]),
-            condition: Some(Node::Condition(Condition {
-                column,
-                op: Op::Regex,
-                values: vec!["^$".into()],
-                negated,
-            })),
+            filters: QueryFilters {
+                search_columns: Some(vec![value.clone(), other.clone()]),
+                condition: Some(Node::Condition(Condition {
+                    column,
+                    op: Op::Regex,
+                    values: vec!["^$".into()],
+                    negated,
+                })),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let page = query_project_rows(
@@ -141,13 +145,16 @@ fn unscoped_exact_and_regex_conditions_preserve_case_across_query_export_and_bul
     .enumerate()
     {
         let spec = QuerySpec {
-            search_columns: Some(vec![value.clone()]),
-            condition: Some(Node::Condition(Condition {
-                column: String::new(),
-                op,
-                values: vec![text.into()],
-                negated,
-            })),
+            filters: QueryFilters {
+                search_columns: Some(vec![value.clone()]),
+                condition: Some(Node::Condition(Condition {
+                    column: String::new(),
+                    op,
+                    values: vec![text.into()],
+                    negated,
+                })),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let query = query_project_rows(
@@ -255,13 +262,16 @@ fn joined_unicode_text_keeps_case_and_empty_cells_keep_existing_boundaries() {
             QueryRowsPayload {
                 project_id: project,
                 spec: QuerySpec {
-                    search_columns: Some(scope.clone()),
-                    condition: Some(Node::Condition(Condition {
-                        column: String::new(),
-                        op,
-                        values: vec![text.into()],
-                        negated: false,
-                    })),
+                    filters: QueryFilters {
+                        search_columns: Some(scope.clone()),
+                        condition: Some(Node::Condition(Condition {
+                            column: String::new(),
+                            op,
+                            values: vec![text.into()],
+                            negated: false,
+                        })),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,

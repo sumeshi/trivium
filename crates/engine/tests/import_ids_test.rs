@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -230,7 +231,10 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
         &store,
         id,
         QuerySpec {
-            condition: Some(condition(&second_msg, "beta")),
+            filters: QueryFilters {
+                condition: Some(condition(&second_msg, "beta")),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -248,8 +252,11 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
         &store,
         id,
         QuerySpec {
-            search: Some("second".to_string()),
-            search_columns: Some(vec![first_msg.clone()]),
+            filters: QueryFilters {
+                search: Some("second".to_string()),
+                search_columns: Some(vec![first_msg.clone()]),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -261,8 +268,11 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
         &store,
         id,
         QuerySpec {
-            search: Some("second".to_string()),
-            search_columns: Some(vec![second_msg.clone()]),
+            filters: QueryFilters {
+                search: Some("second".to_string()),
+                search_columns: Some(vec![second_msg.clone()]),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -483,7 +493,10 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
         &store,
         id,
         QuerySpec {
-            condition: Some(condition(&literal, "3")),
+            filters: QueryFilters {
+                condition: Some(condition(&literal, "3")),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );

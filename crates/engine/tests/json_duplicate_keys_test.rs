@@ -1,15 +1,15 @@
 //! Duplicate JSON keys must fail import before either value can be discarded.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
 use trivium_engine::import::jsonl::{BatchLimits, JsonImporter, RecordFormat};
-use trivium_engine::import::{json, jsonl};
 use trivium_engine::jobs::JobContext;
 use trivium_engine::ops::cell::{get_cell, GetCellPayload};
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{read_original_records, read_project_dataframe};
@@ -35,6 +35,7 @@ fn payload(path: &Path) -> CreateProjectPayload {
 #[test]
 fn duplicate_keys_report_the_source_record_and_decoded_key() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.join("cases")).expect("store");
     for (name, source, location, pointer) in [
         (
             "object.json",
@@ -63,13 +64,9 @@ fn duplicate_keys_report_the_source_record_and_decoded_key() {
     ] {
         let path = root.join(name);
         fs::write(&path, source).expect("write source");
-        let error = if name.ends_with(".json") {
-            json::load(&path).err()
-        } else {
-            jsonl::load(&path).err()
-        }
-        .expect("duplicate keys must fail")
-        .to_string();
+        let error = create_project(&store, payload(&path))
+            .expect_err("duplicate keys must fail")
+            .to_string();
         assert!(error.contains(location), "{name}: {error}");
         assert!(
             error.contains("Duplicate JSON key \"user\""),
@@ -84,6 +81,7 @@ fn duplicate_keys_report_the_source_record_and_decoded_key() {
 #[test]
 fn nested_objects_and_objects_inside_arrays_reject_duplicates() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.join("cases")).expect("store");
     for (source, pointer) in [
         (r#"{"outer":{"id":1,"id":2}}"#, "/outer/id"),
         (r#"{"items":[{"id":1,"id":2}]}"#, "/items/0/id"),
@@ -94,9 +92,8 @@ fn nested_objects_and_objects_inside_arrays_reject_duplicates() {
     ] {
         let path = root.join("nested.json");
         fs::write(&path, source).expect("write source");
-        let error = json::load(&path)
-            .err()
-            .expect("nested duplicate")
+        let error = create_project(&store, payload(&path))
+            .expect_err("nested duplicate")
             .to_string();
         assert!(error.contains("Duplicate JSON key"), "{error}");
         assert!(error.contains(pointer), "{error}");
@@ -151,15 +148,18 @@ fn failed_duplicate_import_preserves_existing_case_and_removes_staging() {
     let existing_source = root.join("existing.json");
     fs::write(&existing_source, r#"{"user":"existing"}"#).expect("existing source");
     let existing = create_project(&store, payload(&existing_source)).expect("existing project");
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: existing.meta.id,
             row_index: 0,
-            flag: Some("critical".to_owned()),
-            memo: Some(Some("Existing investigation note".to_owned())),
-            tags: Some(vec!["review".to_owned()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("critical".to_owned()),
+                memo: Some(Some("Existing investigation note".to_owned())),
+                tags: Some(vec!["review".to_owned()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .expect("annotate existing case");

@@ -24,10 +24,7 @@
 
   $: spec = $currentProjectId ? {
     projectId: $currentProjectId,
-    search: $appliedFilters.search,
-    searchColumns: $appliedFilters.searchColumns,
-    condition: $appliedFilters.condition,
-    flagFilter: $appliedFilters.flag,
+    ...$appliedFilters,
     bookmarkedOnly: true,
     sortKey: $sortKey,
     sortDirection: $sortDirection,

@@ -1,6 +1,7 @@
 //! Sorting changes comparison keys, never the evidence displayed or exported.
 
 use std::fs;
+use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
@@ -94,12 +95,15 @@ fn source_numeric_spelling_is_shared_by_sort_and_ordered_conditions() {
                 QueryRowsPayload {
                     project_id: project,
                     spec: QuerySpec {
-                        condition: Some(Node::Condition(Condition {
-                            column: column.clone(),
-                            op,
-                            values: vec![bound.into()],
-                            negated: false,
-                        })),
+                        filters: QueryFilters {
+                            condition: Some(Node::Condition(Condition {
+                                column: column.clone(),
+                                op,
+                                values: vec![bound.into()],
+                                negated: false,
+                            })),
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
                     offset: None,

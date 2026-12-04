@@ -1,31 +1,40 @@
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::models::ProjectMeta;
 
 use super::sqlite::{connect_existing, open_for_registration, project_database_path, revision};
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
+    Ok(open_project_meta(project_dir)?.map(|(meta, _)| meta))
+}
+
+pub(crate) fn open_project_meta(project_dir: &Path) -> Result<Option<(ProjectMeta, Connection)>> {
     if !project_database_path(project_dir).try_exists()? {
         return Ok(None);
     }
     let db = connect_existing(project_dir)?;
-    let text: Option<String> = db
+    Ok(read_metadata(&db)?.map(|meta| (meta, db)))
+}
+
+fn read_metadata(db: &Connection) -> Result<Option<ProjectMeta>> {
+    let saved: Option<(Option<String>, i64)> = db
         .query_row(
-            "SELECT metadata FROM project_state WHERE singleton=1 AND deleted=0",
+            "SELECT metadata,flagged_count FROM project_state WHERE singleton=1 AND deleted=0",
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()?
-        .flatten();
-    text.map(|value| {
-        let meta = serde_json::from_str(&value).context("invalid SQLite project metadata")?;
-        crate::project_io::validate_project_storage(&meta)?;
-        Ok(meta)
-    })
-    .transpose()
+        .optional()?;
+    let Some((Some(text), count)) = saved else {
+        return Ok(None);
+    };
+    let mut meta: ProjectMeta =
+        serde_json::from_str(&text).context("invalid SQLite project metadata")?;
+    crate::project_io::validate_project_storage(&meta)?;
+    meta.flagged_records = usize::try_from(count)?;
+    Ok(Some(meta))
 }
 
 pub fn project_was_registered(project_dir: &Path) -> Result<bool> {
@@ -57,14 +66,10 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
         [],
         |row| row.get(0),
     )?;
-    let mut meta = meta.clone();
-    meta.flagged_records = usize::try_from(count)?;
     tx.execute(
-        "UPDATE project_state SET metadata=?1,flagged_count=?2,deleted=0 WHERE singleton=1",
-        rusqlite::params![
-            serde_json::to_string(&meta)?,
-            i64::try_from(meta.flagged_records)?
-        ],
+        "UPDATE project_state SET metadata=json_remove(?1,'$.flagged_records'),
+         flagged_count=?2,deleted=0 WHERE singleton=1",
+        rusqlite::params![serde_json::to_string(meta)?, count],
     )?;
     tx.commit()?;
     Ok(())
@@ -76,27 +81,14 @@ pub fn update_project_meta(
 ) -> Result<()> {
     let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let text: Option<String> = tx
-        .query_row(
-            "SELECT metadata FROM project_state WHERE singleton=1 AND deleted=0",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    let Some(text) = text else {
+    let Some(mut meta) = read_metadata(&tx)? else {
         return Ok(());
     };
-    let mut meta: ProjectMeta = serde_json::from_str(&text)?;
-    crate::project_io::validate_project_storage(&meta)?;
     update(&mut meta);
     crate::project_io::validate_project_storage(&meta)?;
     tx.execute(
-        "UPDATE project_state SET metadata=?1,flagged_count=?2 WHERE singleton=1",
-        rusqlite::params![
-            serde_json::to_string(&meta)?,
-            i64::try_from(meta.flagged_records)?
-        ],
+        "UPDATE project_state SET metadata=json_remove(?1,'$.flagged_records') WHERE singleton=1",
+        [serde_json::to_string(&meta)?],
     )?;
     tx.commit()?;
     Ok(())

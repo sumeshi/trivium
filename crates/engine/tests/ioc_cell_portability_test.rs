@@ -1,7 +1,9 @@
+use trivium_engine::annotation::AnnotationPatch;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::Value;
 use trivium_engine::{
@@ -10,7 +12,7 @@ use trivium_engine::{
     models::{IocCellMatch, IocEntry, ProjectMeta},
     ops::{
         export::{export_project, ExportProjectPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
@@ -63,15 +65,18 @@ impl Fixture {
             },
         )
         .unwrap();
-        update_flag(
+        update_annotation(
             &self.store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: meta.id,
                 row_index: 0,
-                flag: Some("safe".into()),
-                memo: Some(Some("manual note".into())),
-                tags: Some(vec!["manual".into()]),
-                bookmarked: Some(true),
+                patch: AnnotationPatch {
+                    flag: Some("safe".into()),
+                    memo: Some(Some("manual note".into())),
+                    tags: Some(vec!["manual".into()]),
+                    bookmarked: Some(true),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -397,7 +402,10 @@ fn query_ioc_csv_keeps_the_original_column_across_reordered_sources() {
             QueryRowsPayload {
                 project_id,
                 spec: QuerySpec {
-                    search: Some(query),
+                    filters: QueryFilters {
+                        search: Some(query),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,
@@ -459,14 +467,22 @@ fn query_ioc_import_checks_every_named_scope_before_replacing_existing_rules() {
     let meta = fixture.case("target.csv", "host,host,service\nleft,right,clear\n");
     let source = fixture.root.join("queries.csv");
     let before = fixture.snapshot(meta.id);
-    for (query, expected) in [("hostname:needle", "unknown query column"), ("host:left", "Ambiguous search column")] {
+    for (query, expected) in [
+        ("hostname:needle", "unknown query column"),
+        ("host:left", "Ambiguous search column"),
+    ] {
         fs::write(
             &source,
-            format!("flag,tag,query,column,value\ncritical,a,service:clear,,\ncritical,b,{query},,\n"),
+            format!(
+                "flag,tag,query,column,value\ncritical,a,service:clear,,\ncritical,b,{query},,\n"
+            ),
         )
         .unwrap();
         let error = fixture.import(meta.id, &source).unwrap_err().to_string();
-        assert!(error.contains("IOC rule 2") && error.contains(expected), "{error}");
+        assert!(
+            error.contains("IOC rule 2") && error.contains(expected),
+            "{error}"
+        );
         assert_eq!(fixture.snapshot(meta.id), before);
     }
 }
@@ -516,7 +532,10 @@ fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
             QueryRowsPayload {
                 project_id,
                 spec: QuerySpec {
-                    search: Some(search.into()),
+                    filters: QueryFilters {
+                        search: Some(search.into()),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,
@@ -603,7 +622,10 @@ fn query_ioc_csv_exports_json_display_names_as_source_pointers() {
             QueryRowsPayload {
                 project_id,
                 spec: QuerySpec {
-                    search: Some(search.into()),
+                    filters: QueryFilters {
+                        search: Some(search.into()),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,

@@ -7,7 +7,7 @@
   export let minWidth = MIN_DATA_WIDTH;
   export let maxWidth = MAX_DATA_WIDTH;
   export let tabIndex = -1;
-  const dispatch = createEventDispatcher<{ resize: { width: number }; fit: void }>();
+  const dispatch = createEventDispatcher<{ resize: { width: number }; fit: void; resizing: boolean }>();
   let start: { x: number; width: number } | null = null;
   let pendingWidth = width;
   let frame: number | null = null;
@@ -21,7 +21,10 @@
     window.removeEventListener('trivium-pause-gestures', finish);
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
-    start = null;
+    if (start) {
+      start = null;
+      dispatch('resizing', false);
+    }
   };
   const move = (event: MouseEvent) => {
     if (!start) return;
@@ -48,6 +51,7 @@
     cleanup();
     start = { x: event.clientX, width };
     pendingWidth = width;
+    dispatch('resizing', true);
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', finish);
     window.addEventListener('keydown', cancel);
@@ -96,6 +100,6 @@
     content: ''; position: absolute; top: 6px; bottom: 6px; right: 2px; width: 1px;
     background: var(--border); opacity: 0;
   }
-  .column-resize-handle:hover::after, .column-resize-handle:focus-visible::after { opacity: 1; background: var(--accent); }
+  .column-resize-handle:hover::after, .column-resize-handle:focus-visible::after { opacity: 1; background: var(--accent-fill-border); }
   .column-resize-handle:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
 </style>

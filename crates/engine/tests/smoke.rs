@@ -3,26 +3,28 @@
 //!
 //! Most fixtures are inline. Gap and duplicate checks also call python3.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
-use trivium_engine::models::IocEntry;
+use trivium_engine::models::{IocEntry, ViewState};
 use trivium_engine::ops;
+use trivium_engine::ops::cross::CrossSearchPayload;
+use trivium_engine::ops::dupes::{DupeMode, DupesPayload};
 use trivium_engine::ops::export::ExportProjectPayload;
-use trivium_engine::ops::flags::{HiddenColumnsPayload, UpdateFlagPayload};
-use trivium_engine::ops::surround::{SurroundMode, SurroundingRowsPayload};
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
+use trivium_engine::ops::group::GroupTreePayload;
+use trivium_engine::ops::histogram::{HistogramPayload, HistogramRange};
 use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
-use trivium_engine::ops::cross::CrossSearchPayload;
-use trivium_engine::ops::dupes::{DupeMode, DupesPayload};
-use trivium_engine::ops::group::GroupTreePayload;
-use trivium_engine::ops::histogram::{HistogramPayload, HistogramRange};
 use trivium_engine::ops::stats::ColumnStatsPayload;
+use trivium_engine::ops::surround::{SurroundMode, SurroundingRowsPayload};
 use trivium_engine::ops::time::TimeAnalysisPayload;
 use trivium_engine::store::ProjectsStore;
 
@@ -80,7 +82,12 @@ fn write_fixture_csv(root: &std::path::Path) -> PathBuf {
     path
 }
 
-fn setup_project() -> (PathBuf, ProjectsStore, uuid::Uuid, std::collections::HashMap<String, String>) {
+fn setup_project() -> (
+    PathBuf,
+    ProjectsStore,
+    uuid::Uuid,
+    std::collections::HashMap<String, String>,
+) {
     let root = temp_root();
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let csv = write_fixture_csv(&root);
@@ -105,13 +112,9 @@ fn query(store: &ProjectsStore, id: uuid::Uuid) -> ops::rows::QueryRowsResponse 
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -123,19 +126,17 @@ fn query(store: &ProjectsStore, id: uuid::Uuid) -> ops::rows::QueryRowsResponse 
 #[test]
 fn create_and_load_project() {
     let (root, store, id, ids) = setup_project();
-    let response = ops::projects::load_project(
-        &store,
-        ProjectRequest {
-            project_id: id,
-        },
-    )
-    .expect("load failed");
+    let response = ops::projects::load_project(&store, ProjectRequest { project_id: id })
+        .expect("load failed");
 
     let response_rows = common::rows(&store, response.project.meta.id);
     assert_eq!(response.project.meta.total_records, 20);
     assert_eq!(response.project.meta.name, "smoke");
     let source_names = ["ts", "EventID", "host", "user", "proc", "path", "msg"];
-    let expected_ids: Vec<String> = source_names.iter().map(|name| common::id(&ids, name)).collect();
+    let expected_ids: Vec<String> = source_names
+        .iter()
+        .map(|name| common::id(&ids, name))
+        .collect();
     assert_eq!(response.columns, expected_ids);
     assert_eq!(
         response
@@ -145,19 +146,27 @@ fn create_and_load_project() {
             .collect::<Vec<_>>(),
         source_names
     );
-    assert!(response.hidden_columns.is_empty());
     assert!(response.iocs.is_empty());
     assert_eq!(response_rows.len(), 20);
     assert_eq!(
-        response.column_kinds.get(&common::id(&ids, "ts")).map(String::as_str),
+        response
+            .column_kinds
+            .get(&common::id(&ids, "ts"))
+            .map(String::as_str),
         Some("datetime")
     );
     assert_eq!(
-        response.column_kinds.get(&common::id(&ids, "EventID")).map(String::as_str),
+        response
+            .column_kinds
+            .get(&common::id(&ids, "EventID"))
+            .map(String::as_str),
         Some("int")
     );
     assert_eq!(
-        response.column_kinds.get(&common::id(&ids, "user")).map(String::as_str),
+        response
+            .column_kinds
+            .get(&common::id(&ids, "user"))
+            .map(String::as_str),
         Some("string")
     );
 
@@ -176,13 +185,13 @@ fn search_scoping_and_operators() {
             QueryRowsPayload {
                 project_id: id,
                 spec: QuerySpec {
-                    search,
-                    search_columns,
-                    flag_filter: None,
+                    filters: QueryFilters {
+                        search,
+                        search_columns,
+                        ..Default::default()
+                    },
                     sort_key: None,
                     sort_direction: None,
-                    condition: None,
-                    bookmarked_only: None,
                 },
                 offset: None,
                 limit: None,
@@ -278,13 +287,12 @@ fn nested_condition_matches_either_group() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters {
+                    condition: Some(condition),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: Some(condition),
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -329,13 +337,16 @@ fn nanosecond_integer_is_not_rounded() {
     let ids = common::column_ids(&store, id);
     let n_id = common::id(&ids, "n");
     let ts_id = common::id(&ids, "ts");
-    let loaded = ops::projects::load_project(
-        &store,
-        ProjectRequest { project_id: id },
-    )
-    .expect("load failed");
-    assert_eq!(loaded.column_kinds.get(&n_id).map(String::as_str), Some("int"));
-    assert_eq!(loaded.column_kinds.get(&ts_id).map(String::as_str), Some("datetime"));
+    let loaded = ops::projects::load_project(&store, ProjectRequest { project_id: id })
+        .expect("load failed");
+    assert_eq!(
+        loaded.column_kinds.get(&n_id).map(String::as_str),
+        Some("int")
+    );
+    assert_eq!(
+        loaded.column_kinds.get(&ts_id).map(String::as_str),
+        Some("datetime")
+    );
 
     let exact = "1700000000123456789";
     let response = ops::rows::query_project_rows(
@@ -343,13 +354,12 @@ fn nanosecond_integer_is_not_rounded() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters {
+                    condition: Some(eq_condition(&n_id, exact)),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: Some(eq_condition(&n_id, exact)),
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -514,7 +524,10 @@ fn column_stats_match_python_counts() {
     assert_eq!(token.top.len(), 20);
     assert_eq!(token.top[0].value, "dup");
     assert_eq!(token.top[0].count, 2);
-    assert!(token.top.windows(2).all(|pair| pair[0].count >= pair[1].count));
+    assert!(token
+        .top
+        .windows(2)
+        .all(|pair| pair[0].count >= pair[1].count));
     assert!(token.rare.iter().all(|item| item.count == 1));
     // The UI list is bounded even when many values are rare.
     assert_eq!(token.rare.len(), 20);
@@ -549,7 +562,11 @@ fn column_stats_match_python_counts() {
 fn duplicate_rows_keep_every_occurrence() {
     let root = temp_root();
     let csv = root.join("dupes.csv");
-    fs::write(&csv, "user,proc\nalice,cmd\nalice,cmd\nalice,cmd\nbob,cmd\n").expect("write");
+    fs::write(
+        &csv,
+        "user,proc\nalice,cmd\nalice,cmd\nalice,cmd\nbob,cmd\n",
+    )
+    .expect("write");
     let store = ProjectsStore::new(root.clone()).expect("store");
     let id = ops::projects::create_project(
         &store,
@@ -578,7 +595,11 @@ fn duplicate_rows_keep_every_occurrence() {
     )
     .expect("duplicates");
     assert_eq!(
-        duplicates.rows.iter().map(|row| row.row_index).collect::<Vec<_>>(),
+        duplicates
+            .rows
+            .iter()
+            .map(|row| row.row_index)
+            .collect::<Vec<_>>(),
         vec![0, 1, 2]
     );
 
@@ -592,7 +613,11 @@ fn duplicate_rows_keep_every_occurrence() {
     )
     .expect("unique");
     assert_eq!(
-        unique.rows.iter().map(|row| row.row_index).collect::<Vec<_>>(),
+        unique
+            .rows
+            .iter()
+            .map(|row| row.row_index)
+            .collect::<Vec<_>>(),
         vec![3]
     );
     assert!(ops::dupes::duplicate_rows(
@@ -653,7 +678,10 @@ fn duplicate_rows_match_fixture_duplicates() {
     let expected_dupes = expected["duplicates"].as_u64().expect("duplicates");
     let expected_unique = expected["unique"].as_u64().expect("unique");
     assert_eq!(expected_rows, 1000);
-    assert!(expected_dupes > 0, "fixture produced no duplicate user/proc keys");
+    assert!(
+        expected_dupes > 0,
+        "fixture produced no duplicate user/proc keys"
+    );
     assert_eq!(expected_dupes + expected_unique, expected_rows);
 
     let store = ProjectsStore::new(root.clone()).expect("store");
@@ -713,13 +741,12 @@ fn histogram_bucket_sum_matches_filtered_rows() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters {
+                    condition: condition.clone(),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: condition.clone(),
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -734,11 +761,10 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition,
+            filters: QueryFilters {
+                condition,
+                ..Default::default()
+            },
             focus: false,
             range: None,
         },
@@ -746,20 +772,22 @@ fn histogram_bucket_sum_matches_filtered_rows() {
     .expect("histogram");
     assert_eq!(hist.missing, 0);
     assert_eq!(hist.buckets.len(), 4);
-    assert_eq!(bucket_sum(&hist.buckets), queried.total_filtered_rows as u64);
+    assert_eq!(
+        bucket_sum(&hist.buckets),
+        queried.total_filtered_rows as u64
+    );
 
     let searched = ops::rows::query_project_rows(
         &store,
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: Some("WS01".to_string()),
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters {
+                    search: Some("WS01".to_string()),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -774,11 +802,10 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: event_id.clone(),
             buckets: 4,
-            search: Some("WS01".to_string()),
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters {
+                search: Some("WS01".to_string()),
+                ..Default::default()
+            },
             focus: false,
             range: None,
         },
@@ -806,11 +833,7 @@ fn histogram_bucket_sum_matches_filtered_rows() {
             project_id: id,
             column: user_id.clone(),
             buckets: 4,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: None,
         },
@@ -850,11 +873,7 @@ fn histogram_places_values_in_equal_width_buckets() {
             project_id: id,
             column: n_id,
             buckets: 2,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: None,
         },
@@ -877,11 +896,7 @@ fn histogram_places_values_in_equal_width_buckets() {
             project_id: id,
             column: x_id,
             buckets: 2,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: None,
         },
@@ -908,11 +923,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: event_id.clone(),
             buckets: 2,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "4624".to_string(),
@@ -935,11 +946,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: ts_id.clone(),
             buckets: 2,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "2024-01-01T00:00:01".to_string(),
@@ -953,7 +960,10 @@ fn histogram_range_counts_outside_values() {
     assert_eq!(times.outside, 9);
     assert_eq!(times.buckets.len(), 2);
     assert_eq!(bucket_sum(&times.buckets), 11);
-    assert_eq!(bucket_sum(&times.buckets) + times.outside + times.missing, 20);
+    assert_eq!(
+        bucket_sum(&times.buckets) + times.outside + times.missing,
+        20
+    );
     assert!(times.buckets[0].start.starts_with("2024-01-01T00:00:01"));
     assert!(times.buckets[1].end.starts_with("2024-01-01T00:00:11"));
 
@@ -971,11 +981,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: ts_id.clone(),
             buckets: 2,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "not-a-date".to_string(),
@@ -993,11 +999,7 @@ fn histogram_range_counts_outside_values() {
             project_id: id,
             column: event_id.clone(),
             buckets: 2,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: Some(HistogramRange {
                 min: "4625".to_string(),
@@ -1091,15 +1093,14 @@ fn time_analysis_finds_fixture_gaps() {
             session_minutes: 1,
             burst_window_seconds: 60,
             burst_min: 10,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
         },
     )
     .expect("time analysis");
-    assert_eq!(analysis.gaps.len() as u64, expected["gaps"].as_u64().expect("gaps"));
+    assert_eq!(
+        analysis.gaps.len() as u64,
+        expected["gaps"].as_u64().expect("gaps")
+    );
     assert!(analysis.gaps.len() >= 2);
     assert!(analysis.gaps.iter().all(|gap| gap.count >= 37 * 60));
     assert_eq!(
@@ -1149,11 +1150,7 @@ fn time_analysis_gap_range_matches_bounds() {
             session_minutes: 1,
             burst_window_seconds: 10,
             burst_min: 2,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
         },
     )
     .expect("time analysis");
@@ -1189,13 +1186,12 @@ fn time_analysis_gap_range_matches_bounds() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters {
+                    condition: Some(condition),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: Some(condition),
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -1216,13 +1212,9 @@ fn sort_and_pagination() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters::default(),
                 sort_key: Some(event_id.clone()),
                 sort_direction: Some("desc".to_string()),
-                condition: None,
-                bookmarked_only: None,
             },
             offset: None,
             limit: Some(5),
@@ -1242,13 +1234,9 @@ fn sort_and_pagination() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters::default(),
                 sort_key: Some(event_id.clone()),
                 sort_direction: Some("desc".to_string()),
-                condition: None,
-                bookmarked_only: None,
             },
             offset: Some(5),
             limit: Some(5),
@@ -1264,15 +1252,16 @@ fn sort_and_pagination() {
 fn flag_update_and_flag_filter() {
     let (root, store, id, _ids) = setup_project();
 
-    let updated = ops::flags::update_flag(
+    let updated = ops::flags::update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("suspicious".to_string()),
-            memo: Some(Some("manual note".to_string())),
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some("suspicious".to_string()),
+                memo: Some(Some("manual note".to_string())),
+                ..Default::default()
+            },
         },
     )
     .expect("update failed");
@@ -1287,13 +1276,12 @@ fn flag_update_and_flag_filter() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: Some("suspicious".to_string()),
+                filters: QueryFilters {
+                    flag_filter: Some("suspicious".to_string()),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -1313,27 +1301,27 @@ fn saving_iocs_does_not_flag_rows() {
     let (root, store, id, ids) = setup_project();
 
     // User flag on an alice/4624 row (no IOC match) and on a 4625 row.
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("safe".to_string()),
-            memo: None,
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some("safe".to_string()),
+                ..Default::default()
+            },
         },
     )
     .expect("update failed");
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 7,
-            flag: Some("safe".to_string()),
-            memo: None,
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some("safe".to_string()),
+                ..Default::default()
+            },
         },
     )
     .expect("update failed");
@@ -1382,15 +1370,16 @@ fn saving_iocs_does_not_flag_rows() {
 fn export_and_reimport_roundtrip() {
     let (root, store, id, ids) = setup_project();
 
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("suspicious".to_string()),
-            memo: Some(Some("manual note".to_string())),
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some("suspicious".to_string()),
+                memo: Some(Some("manual note".to_string())),
+                ..Default::default()
+            },
         },
     )
     .expect("update failed");
@@ -1418,11 +1407,9 @@ fn export_and_reimport_roundtrip() {
             destination: destination.to_string_lossy().to_string(),
             scope: None,
             spec: QuerySpec {
-                search: None,
-                condition: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: None,
             row_indices: None,
@@ -1486,13 +1473,8 @@ fn delete_project_removes_files_and_meta() {
     let project_dir = store.project_dir(&id);
     assert!(project_dir.exists());
 
-    ops::projects::delete_project(
-        &store,
-        ProjectRequest {
-            project_id: id,
-        },
-    )
-    .expect("delete failed");
+    ops::projects::delete_project(&store, ProjectRequest { project_id: id })
+        .expect("delete failed");
 
     assert!(!project_dir.exists());
     let listed = ops::projects::list_projects(&store).expect("list failed");
@@ -1535,11 +1517,14 @@ ts,note,secret
     let ts_id = common::id(&ids, "ts");
     let note_id = common::id(&ids, "note");
     let secret_id = common::id(&ids, "secret");
-    ops::flags::set_hidden_columns(
+    ops::view::save_view_state(
         &store,
-        HiddenColumnsPayload {
+        ops::view::SaveViewStatePayload {
             project_id: id,
-            hidden_columns: vec![secret_id.clone()],
+            state: ViewState {
+                hidden_columns: vec![secret_id.clone()],
+                ..ViewState::default()
+            },
         },
     )
     .expect("failed to hide secret");
@@ -1655,9 +1640,12 @@ ts,EventID,host,user,proc,path,msg
         CrossSearchPayload {
             project_ids: vec![first, second],
             spec: QuerySpec {
-                search: Some("alice".into()),
-                search_columns: Some(vec![user_column.clone()]),
-                condition: Some(condition.clone()),
+                filters: QueryFilters {
+                    search: Some("alice".into()),
+                    search_columns: Some(vec![user_column.clone()]),
+                    condition: Some(condition.clone()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             offset: None,
@@ -1672,13 +1660,14 @@ ts,EventID,host,user,proc,path,msg
             QueryRowsPayload {
                 project_id: hit.project_id,
                 spec: QuerySpec {
-                    search: Some("alice".into()),
-                    search_columns: Some(vec![user_column.clone()]),
-                    flag_filter: None,
+                    filters: QueryFilters {
+                        search: Some("alice".into()),
+                        search_columns: Some(vec![user_column.clone()]),
+                        condition: Some(condition.clone()),
+                        ..Default::default()
+                    },
                     sort_key: None,
                     sort_direction: None,
-                    condition: Some(condition.clone()),
-                    bookmarked_only: None,
                 },
                 offset: None,
                 limit: Some(1),
@@ -1702,7 +1691,7 @@ ts,EventID,host,user,proc,path,msg
     )
     .unwrap();
     assert!(excluded.iter().all(|hit| hit.total_filtered_rows == 0));
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         &store,
         serde_json::from_value(serde_json::json!({
             "projectId": second, "row_index": 2, "bookmarked": true
@@ -1731,11 +1720,7 @@ fn grouping_counts_match_the_query_path() {
         &store,
         GroupTreePayload {
             project_id: id,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             group_columns: vec![common::id(&ids, "EventID")],
             group_granularities: Vec::new(),
             time_column: None,

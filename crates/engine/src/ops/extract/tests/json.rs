@@ -1,4 +1,5 @@
 use super::*;
+use crate::ops::rows::QueryFilters;
 
 fn all_columns(case: &Case, pattern: Option<&str>) -> ExtractPayload {
     ExtractPayload {
@@ -93,7 +94,7 @@ fn json_column_subtrees_form_a_union_without_deduplicating_real_occurrences() {
     let result = extract_values(&case.store, payload.clone(), &JobContext::none()).unwrap();
     assert_eq!(case.values(&result), vec![record("10.0.0.1", "4", "3")]);
     payload.scope = ExtractScope::Filtered;
-    payload.spec.condition = Some(Node::Condition(Condition {
+    payload.spec.filters.condition = Some(Node::Condition(Condition {
         column: source_column(&case, "/other"),
         op: Op::Eq,
         values: vec!["10.0.0.1".into()],
@@ -172,7 +173,10 @@ fn json_format_filters_and_extraction_agree_on_decoded_array_values() {
             QueryRowsPayload {
                 project_id: case.id,
                 spec: QuerySpec {
-                    condition: Some(condition(value.to_string(), negated)),
+                    filters: QueryFilters {
+                        condition: Some(condition(value.to_string(), negated)),
+                        ..Default::default()
+                    },
                     sort_key: sort,
                     ..QuerySpec::default()
                 },
@@ -192,7 +196,10 @@ fn json_format_filters_and_extraction_agree_on_decoded_array_values() {
             format: format.clone(),
             scope: ExtractScope::Filtered,
             spec: QuerySpec {
-                condition: Some(condition(url.to_string(), false)),
+                filters: QueryFilters {
+                    condition: Some(condition(url.to_string(), false)),
+                    ..Default::default()
+                },
                 ..QuerySpec::default()
             },
         },

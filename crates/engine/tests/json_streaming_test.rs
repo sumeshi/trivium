@@ -6,14 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use polars::prelude::AnyValue;
 use serde_json::json;
 use uuid::Uuid;
 
 use trivium_engine::import::jsonl::{
     BatchLimits, JsonImporter, RecordFormat,
 };
-use trivium_engine::import::{json, jsonl};
 use trivium_engine::jobs::{
     queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
 };
@@ -175,6 +173,7 @@ fn fifty_thousand_element_json_array_imports_every_record() {
 #[test]
 fn json_and_jsonl_produce_the_same_columns_and_values() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.clone()).expect("create store");
     let json_path = write_file(
         &root,
         "same.json",
@@ -187,37 +186,21 @@ fn json_and_jsonl_produce_the_same_columns_and_values() {
          {\"ts\":\"t2\",\"host\":{\"name\":\"b\"},\"n\":2}\n",
     );
 
-    let from_json = json::load(&json_path).expect("json load");
-    let from_jsonl = jsonl::load(&jsonl_path).expect("jsonl load");
-    let sources = |imported: &trivium_engine::models::ImportedData| {
-        imported
-            .columns
-            .iter()
-            .map(|column| column.source.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(sources(&from_json), sources(&from_jsonl));
-    assert_eq!(from_json.frame.height(), from_jsonl.frame.height());
-
-    for (column, other) in from_json.columns.iter().zip(from_jsonl.columns.iter()) {
-        for row in 0..from_json.frame.height() {
-            let left = from_json
-                .frame
-                .column(&column.id)
-                .expect("json column")
-                .get(row)
-                .expect("json value");
-            let right = from_jsonl
-                .frame
-                .column(&other.id)
-                .expect("jsonl column")
-                .get(row)
-                .expect("jsonl value");
-            let text = |value: AnyValue| match value {
-                AnyValue::Null => None,
-                other => other.get_str().map(str::to_string),
-            };
-            assert_eq!(text(left), text(right), "row {} column {}", row, column.source);
+    let from_json = create(&store, &json_path);
+    let from_jsonl = create(&store, &jsonl_path);
+    assert_eq!(from_json.meta.columns, from_jsonl.meta.columns);
+    let json_page = query_page(&store, &from_json, 0, 2);
+    let jsonl_page = query_page(&store, &from_jsonl, 0, 2);
+    assert_eq!(json_page.rows.len(), 2);
+    assert_eq!(jsonl_page.rows.len(), 2);
+    for column in &from_json.meta.columns {
+        for row in 0..2 {
+            assert_eq!(
+                cell_text(&json_page, row, &column.id),
+                cell_text(&jsonl_page, row, &column.id),
+                "row {row} column {}",
+                column.source
+            );
         }
     }
 
@@ -420,9 +403,8 @@ fn broken_inputs_report_element_or_line_numbers() {
         "broken.jsonl",
         "{\"a\":1}\n\n{\"a\":2,\n{\"a\":3}\n",
     );
-    let error = jsonl::load(&broken_lines)
-        .err()
-        .expect("broken JSONL must fail");
+    let error = ops::projects::create_project(&store, payload(&broken_lines))
+        .expect_err("broken JSONL must fail");
     assert!(
         error.to_string().contains("line 3"),
         "a blank line is skipped but the error must name line 3: {}",
@@ -430,9 +412,8 @@ fn broken_inputs_report_element_or_line_numbers() {
     );
 
     let non_object_line = write_file(&root, "bad_line.jsonl", "{\"a\":1}\n2\n");
-    let error = jsonl::load(&non_object_line)
-        .err()
-        .expect("a non-object line must fail");
+    let error = ops::projects::create_project(&store, payload(&non_object_line))
+        .expect_err("a non-object line must fail");
     assert!(
         error.to_string().contains("JSONL line 2 is not a JSON object."),
         "unexpected error: {}",

@@ -1,15 +1,13 @@
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::Path;
 
 use polars::prelude::*;
 
 use crate::error::AppError;
 use crate::import::diagnostics::{self, IssueSink};
-use crate::import::empty_frame;
-use crate::import::options::{ImportIssueAction, ImportOptions, ImportReport};
+use crate::import::options::{ImportIssueAction, ImportReport};
 use crate::jobs::JobContext;
-use crate::models::{ColumnMeta, FlagEntry, ImportedData};
+use crate::models::{ColumnMeta, FlagEntry};
 use crate::project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD};
 
 mod annotations;
@@ -33,9 +31,7 @@ pub const DEFAULT_BATCH_ROWS: usize = 50_000;
 pub const DEFAULT_BATCH_BYTES: usize = 8 * 1024 * 1024;
 /// Source columns, excluding up to 16 recognized leading Trivium annotation blocks.
 pub const MAX_CSV_COLUMNS: usize = 4_096;
-/// Read buffer for the UTF-16 adapter and the CSV reader. The UTF-16 adapter
-/// reads through `BufReader`, so surrogate pairs and CRLF can cross `read`
-/// calls without changing record boundaries.
+/// Read buffer for the CSV reader.
 pub const DEFAULT_READ_BUFFER_BYTES: usize = 64 * 1024;
 
 /// Batch and buffer sizing for one CSV import.
@@ -113,10 +109,9 @@ pub struct CsvImporter {
     positions: reader::PhysicalPositions,
     pending: Option<csv::StringRecord>,
     columns: Vec<ColumnMeta>,
-    flag_columns: Result<FlagColumns, String>,
+    flag_columns: FlagColumns,
     recover: bool,
     strict_min_fields: usize,
-    annotation_input: Option<open::AnnotationInput>,
     header_line: Option<usize>,
     report: ImportReport,
     diagnostics: Option<IssueSink>,
@@ -143,7 +138,6 @@ impl CsvImporter {
         if self.finished {
             return Ok(None);
         }
-        self.annotation_input = None;
         self.record_generated_columns();
 
         let Self {
@@ -165,10 +159,6 @@ impl CsvImporter {
             ..
         } = self;
 
-        // Report ambiguous restore headers even when there are no data rows.
-        let flag_columns = flag_columns
-            .as_ref()
-            .map_err(|message| AppError::InvalidImportSource(message.clone()))?;
         let flag_columns = flag_columns.any().then_some(*flag_columns);
         let mut cells: Vec<Vec<Option<String>>> = vec![Vec::new(); column_meta.len()];
         let mut originals: Vec<String> = Vec::new();
@@ -391,56 +381,4 @@ impl CsvImporter {
             );
         }
     }
-}
-
-/// Reads a whole CSV into one frame.
-///
-/// The production import uses [`CsvImporter`] and writes each batch, so this
-/// convenience path exists for direct callers and tests that need a frame.
-/// It still parses incrementally; only the accumulated frame remains.
-pub fn load(
-    path: &Path,
-    delimiter: Option<u8>,
-    restore_annotations: bool,
-) -> Result<ImportedData, AppError> {
-    let job = JobContext::none();
-    let mut importer = CsvImporter::open_with_column_limit(
-        path,
-        delimiter,
-        BatchLimits::default(),
-        &ImportOptions::default(),
-        &job,
-        None,
-        ColumnOptions {
-            max_columns: MAX_CSV_COLUMNS,
-            restore_annotations,
-            allow_short_rows: false,
-        },
-    )?;
-    let columns = importer.columns().to_vec();
-    let mut frame: Option<DataFrame> = None;
-    while let Some(batch) = importer.next_batch(&job)? {
-        frame = Some(match frame {
-            None => batch,
-            Some(mut accumulated) => {
-                accumulated.vstack_mut(&batch).map_err(|_| {
-                    AppError::Message(
-                        "The CSV row count changed while building the dataset.".into(),
-                    )
-                })?;
-                accumulated
-            }
-        });
-    }
-    let summary = importer.into_summary();
-    let frame = match frame {
-        Some(frame) => frame,
-        None => empty_frame(&columns)?,
-    };
-
-    Ok(ImportedData {
-        frame,
-        columns: summary.columns,
-        flags: summary.flags,
-    })
 }

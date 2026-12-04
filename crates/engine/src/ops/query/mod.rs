@@ -15,12 +15,14 @@ pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
 pub(crate) use page::materialize_page_rows;
+pub(super) use project_target::resolve_project_target_and_meta;
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::cache_remove_project;
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
 pub(crate) use sort::cancellable_order;
 pub use target::{
-    reset_resolve_count, resolve_count, resolve_target, spec_token_json, QuerySpec, ResolvedTarget,
+    reset_resolve_count, resolve_count, resolve_target, spec_token_json, QueryFilters, QuerySpec,
+    ResolvedTarget,
 };
 
 use serde::{Deserialize, Serialize};
@@ -34,7 +36,7 @@ use crate::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
         read_project_schema_and_row_count, ProjectColumns, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
     },
-    storage::load_page_flag_snapshot,
+    storage::{load_flag_snapshot_on, load_page_flag_snapshot_on, project_revision_on},
     store::ProjectsStore,
 };
 
@@ -102,8 +104,8 @@ pub fn query_project_rows_with_job(
 }
 
 /// Page materialization is independent of the query population and persisted
-/// view preferences. `None` uses stored visibility; `Some` is the current UI's
-/// explicit projection, including an empty list when all columns are hidden.
+/// view preferences. `None` returns all data columns. `Some` is an explicit
+/// projection, including an empty list when every column is hidden in the UI.
 pub fn query_project_rows_with_projection(
     store: &ProjectsStore,
     payload: QueryRowsPayload,
@@ -122,8 +124,9 @@ pub fn query_project_rows_with_selection(
     job: &JobContext,
 ) -> Result<QueryRowsResponse, AppError> {
     job.check_cancelled()?;
-    let meta = store
-        .try_find(&payload.project_id)
+    job.report_progress(0, Some(3), Some("Reading project metadata".into()));
+    let (meta, mut db) = store
+        .open_project(&payload.project_id)
         .map_err(AppError::from)?
         .ok_or_else(|| AppError::Message("Project not found.".into()))?;
     payload.spec.resolve_search_labels(&meta.columns)?;
@@ -133,7 +136,6 @@ pub fn query_project_rows_with_selection(
         return Err(AppError::Message("Project data file missing.".into()));
     }
 
-    job.report_progress(0, Some(3), Some("Reading project metadata".into()));
     let (schema_columns, total_rows) =
         read_project_schema_and_row_count(&parquet_path).map_err(AppError::from)?;
     let columns: Vec<String> = schema_columns
@@ -173,21 +175,14 @@ pub fn query_project_rows_with_selection(
         .iter()
         .filter(|column| known_columns.contains(column.id.as_str()))
         .filter(|column| {
-            requested.as_ref().map_or_else(
-                || {
-                    !meta
-                        .hidden_columns
-                        .iter()
-                        .any(|hidden| hidden == &column.id)
-                },
-                |requested| requested.contains(column.id.as_str()),
-            )
+            requested
+                .as_ref()
+                .is_none_or(|ids| ids.contains(column.id.as_str()))
         })
         .cloned()
         .collect();
 
-    let database_path = store.database_path(&meta.id);
-    let color_rules = load_page_color_rules(&project_dir, &columns);
+    let color_rules = load_page_color_rules(&db, &project_dir, &columns);
     let mut page_projection: Vec<String> = visible_columns
         .iter()
         .map(|column| column.id.clone())
@@ -214,18 +209,28 @@ pub fn query_project_rows_with_selection(
     // An unconditional, unsorted table has a known order: original row ids.
     // It needs neither search/sort resolution nor a full frame read.
     if is_unconditional_page(&payload.spec) {
-        job.report_progress(1, Some(3), Some("Reading page".into()));
+        job.check_cancelled()?;
         let start = offset.min(total_rows);
         let end = start.saturating_add(limit).min(total_rows);
         let row_ids: Vec<usize> = (start..end).collect();
+        let (page_flags, annotated_total, page_revision) =
+            load_page_flag_snapshot_on(&mut db, &row_ids).map_err(AppError::from)?;
+        // Close SQLite before decoding evidence. An open handle can block a
+        // concurrent case directory rename on Windows even after commit.
+        drop(db);
+        job.report_progress(1, Some(3), Some("Reading page".into()));
         let page_df =
             read_page_dataframe_with_job(&parquet_path, &page_projection, start, limit, job)
                 .map_err(AppError::from)?;
 
-        let (page_flags, annotated_total, page_revision) =
-            load_page_flag_snapshot(&database_path, &row_ids).map_err(AppError::from)?;
-
         job.check_cancelled()?;
+        if !store
+            .database_path(&meta.id)
+            .try_exists()
+            .map_err(anyhow::Error::from)?
+        {
+            return Err(AppError::Message("Project not found.".into()));
+        }
         job.report_progress(2, Some(3), Some("Building page".into()));
         let mut rows =
             page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags)?;
@@ -249,7 +254,7 @@ pub fn query_project_rows_with_selection(
     // depend on annotations. Data-only results keep their ids but compare the
     // revision on a hit to refresh the result-internal annotated count.
     let annotation_revision = result_cache::spec_depends_on_annotations(&payload.spec)
-        .then(|| crate::storage::project_revision(&project_dir))
+        .then(|| project_revision_on(&db))
         .transpose()
         .map_err(AppError::from)?;
     let annotation_token = annotation_revision.map(|revision| revision.to_string());
@@ -260,16 +265,10 @@ pub fn query_project_rows_with_selection(
         .as_ref()
         .and_then(result_cache::cache_lookup_if_present)
     {
-        job.report_progress(1, Some(3), Some("Reusing query result".into()));
-        let row_ids: Vec<usize> = cached
-            .ids
-            .iter()
-            .skip(offset)
-            .take(limit)
-            .copied()
-            .collect();
+        job.check_cancelled()?;
+        let row_ids = page_row_ids(&cached.ids, offset, limit);
         let (page_flags, annotated_total, page_revision) =
-            load_page_flag_snapshot(&database_path, &row_ids).map_err(AppError::from)?;
+            load_page_flag_snapshot_on(&mut db, row_ids).map_err(AppError::from)?;
         // A concurrent annotation edit must not combine old membership/counts
         // with new page flags. The shared snapshot resolver handles that case.
         let membership_current =
@@ -277,13 +276,15 @@ pub fn query_project_rows_with_selection(
         if membership_current
             && (cached.ids.len() == total_rows || cached.annotation_revision == page_revision)
         {
+            drop(db);
+            job.report_progress(1, Some(3), Some("Reusing query result".into()));
             let page_df =
-                read_page_rows_dataframe_with_job(&parquet_path, &page_projection, &row_ids, job)
+                read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
                     .map_err(AppError::from)?;
             job.check_cancelled()?;
             job.report_progress(2, Some(3), Some("Building page".into()));
             let mut rows =
-                page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags)?;
+                page::materialize_page_rows(&page_df, row_ids, &visible_columns, &page_flags)?;
             apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
 
             let annotated_filtered = if cached.ids.len() == total_rows {
@@ -308,12 +309,16 @@ pub fn query_project_rows_with_selection(
         }
     }
 
+    job.check_cancelled()?;
+    let snapshot = load_flag_snapshot_on(&mut db).map_err(AppError::from)?;
+    drop(db);
     let target = project_target::resolve_project_target_with_metadata(
         store,
         &meta,
         &payload.spec,
         columns,
         total_rows,
+        snapshot,
         job,
     )?;
     job.check_cancelled()?;
@@ -321,17 +326,11 @@ pub fn query_project_rows_with_selection(
     let annotated_filtered = target.annotated_filtered;
     let annotated_total = target.annotated_total;
 
-    let row_ids: Vec<usize> = filtered_ids
-        .iter()
-        .skip(offset)
-        .take(limit)
-        .copied()
-        .collect();
+    let row_ids = page_row_ids(&filtered_ids, offset, limit);
     job.report_progress(2, Some(3), Some("Building page".into()));
-    let page_df = read_page_rows_dataframe_with_job(&parquet_path, &page_projection, &row_ids, job)
+    let page_df = read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
         .map_err(AppError::from)?;
-    let mut rows =
-        page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &target.flags)?;
+    let mut rows = page::materialize_page_rows(&page_df, row_ids, &visible_columns, &target.flags)?;
     apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
 
     job.report_progress(3, Some(3), Some("Rows ready".into()));
@@ -348,6 +347,12 @@ pub fn query_project_rows_with_selection(
             .map(|ids| selected_in_result(ids, &filtered_ids, job))
             .transpose()?,
     })
+}
+
+fn page_row_ids(ids: &[usize], offset: usize, limit: usize) -> &[usize] {
+    let start = offset.min(ids.len());
+    let end = start.saturating_add(limit).min(ids.len());
+    &ids[start..end]
 }
 
 pub(super) fn selected_in_result(

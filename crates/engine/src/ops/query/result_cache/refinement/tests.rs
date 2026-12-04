@@ -1,6 +1,7 @@
 use super::super::{normalized_spec_json, CachedResult, DataRevision, MAX_RESULT_BYTES};
 use super::*;
 use crate::condition::{Condition, Group, GroupKind, Node, Op};
+use crate::ops::rows::QueryFilters;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -19,7 +20,10 @@ fn key(spec: &QuerySpec) -> QueryCacheKey {
 
 fn search(text: &str) -> QuerySpec {
     QuerySpec {
-        search: Some(text.into()),
+        filters: QueryFilters {
+            search: Some(text.into()),
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -39,7 +43,7 @@ fn group(kind: GroupKind, children: Vec<Node>) -> Node {
 
 fn cache(spec: &QuerySpec, ids: Vec<usize>) -> ResultCache {
     let mut cache = ResultCache::new(8, MAX_RESULT_BYTES);
-    cache.insert(key(spec), CachedResult::new(ids, 0, 0, 0));
+    cache.insert(key(spec), CachedResult::new(ids, 0, 0));
     cache
 }
 
@@ -116,36 +120,45 @@ fn quoted_operators_and_or_precedence_are_not_treated_as_and_prefixes() {
 fn structured_and_groups_flatten_but_or_subtrees_remain_opaque() {
     let disjunction = group(GroupKind::Or, vec![condition("beta"), condition("gamma")]);
     let old = QuerySpec {
-        condition: Some(group(
-            GroupKind::And,
-            vec![condition("alpha"), disjunction.clone()],
-        )),
+        filters: QueryFilters {
+            condition: Some(group(
+                GroupKind::And,
+                vec![condition("alpha"), disjunction.clone()],
+            )),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut cache = cache(&old, vec![3]);
     let new = QuerySpec {
-        condition: Some(group(
-            GroupKind::And,
-            vec![
-                group(GroupKind::And, vec![condition("alpha"), disjunction]),
-                condition("delta"),
-            ],
-        )),
+        filters: QueryFilters {
+            condition: Some(group(
+                GroupKind::And,
+                vec![
+                    group(GroupKind::And, vec![condition("alpha"), disjunction]),
+                    condition("delta"),
+                ],
+            )),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let found = cache.refinement(&key(&new), 100).unwrap();
     assert_eq!((found.condition_prefix, found.condition_terms), (2, 3));
     let changed_or = QuerySpec {
-        condition: Some(group(
-            GroupKind::And,
-            vec![
-                condition("alpha"),
-                group(
-                    GroupKind::Or,
-                    vec![condition("beta"), condition("gamma"), condition("delta")],
-                ),
-            ],
-        )),
+        filters: QueryFilters {
+            condition: Some(group(
+                GroupKind::And,
+                vec![
+                    condition("alpha"),
+                    group(
+                        GroupKind::Or,
+                        vec![condition("beta"), condition("gamma"), condition("delta")],
+                    ),
+                ],
+            )),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert!(cache.refinement(&key(&changed_or), 100).is_none());
@@ -154,14 +167,20 @@ fn structured_and_groups_flatten_but_or_subtrees_remain_opaque() {
 #[test]
 fn search_and_structured_conditions_keep_separate_origins() {
     let old = QuerySpec {
-        condition: Some(condition("alpha")),
+        filters: QueryFilters {
+            condition: Some(condition("alpha")),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut cache = cache(&old, vec![3]);
     assert!(cache.refinement(&key(&search("alpha beta")), 100).is_none());
     let new = QuerySpec {
-        search: Some("beta".into()),
-        condition: old.condition,
+        filters: QueryFilters {
+            search: Some("beta".into()),
+            condition: old.filters.condition,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let found = cache.refinement(&key(&new), 100).unwrap();
@@ -225,22 +244,24 @@ fn project_data_and_annotation_revisions_must_be_compatible() {
 #[test]
 fn scope_order_flags_bookmarks_and_sort_must_match() {
     let old = QuerySpec {
-        search: Some("alpha".into()),
-        search_columns: Some(vec!["c000001".into(), "c000002".into()]),
-        flag_filter: Some("critical".into()),
-        bookmarked_only: Some(true),
+        filters: QueryFilters {
+            search: Some("alpha".into()),
+            search_columns: Some(vec!["c000001".into(), "c000002".into()]),
+            flag_filter: Some("critical".into()),
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
         sort_key: Some("c000001".into()),
         sort_direction: Some("desc".into()),
-        condition: None,
     };
     for change in 0..5 {
         let mut cache = cache(&old, vec![3]);
         let mut new = old.clone();
-        new.search = Some("alpha beta".into());
+        new.filters.search = Some("alpha beta".into());
         match change {
-            0 => new.search_columns.as_mut().unwrap().reverse(),
-            1 => new.flag_filter = None,
-            2 => new.bookmarked_only = None,
+            0 => new.filters.search_columns.as_mut().unwrap().reverse(),
+            1 => new.filters.flag_filter = None,
+            2 => new.filters.bookmarked_only = None,
             3 => new.sort_key = Some("c000002".into()),
             _ => new.sort_direction = Some("asc".into()),
         }
@@ -251,7 +272,7 @@ fn scope_order_flags_bookmarks_and_sort_must_match() {
     }
     let mut cache = cache(&old, vec![17, 3]);
     let mut new = old;
-    new.search = Some("alpha beta".into());
+    new.filters.search = Some("alpha beta".into());
     assert_eq!(
         cache.refinement(&key(&new), 100).unwrap().ids.as_slice(),
         &[17, 3]
@@ -263,12 +284,18 @@ fn an_unrestricted_empty_base_is_useless_but_selective_flags_and_empty_ids_are_v
     let mut full = cache(&QuerySpec::default(), vec![0, 1, 2]);
     assert!(full.refinement(&key(&search("alpha")), 3).is_none());
     let old = QuerySpec {
-        flag_filter: Some("critical".into()),
+        filters: QueryFilters {
+            flag_filter: Some("critical".into()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut selective = cache(&old, vec![1]);
     let new = QuerySpec {
-        search: Some("alpha".into()),
+        filters: QueryFilters {
+            search: Some("alpha".into()),
+            ..old.filters
+        },
         ..old
     };
     let found = selective.refinement(&key(&new), 3).unwrap();
@@ -284,19 +311,16 @@ fn an_unrestricted_empty_base_is_useless_but_selective_flags_and_empty_ids_are_v
 #[test]
 fn the_smallest_candidate_wins_then_the_longest_prefix_breaks_ties() {
     let mut cache = cache(&search("alpha"), vec![1, 2, 3]);
-    cache.insert(
-        key(&search("alpha beta")),
-        CachedResult::new(vec![1], 0, 0, 0),
-    );
+    cache.insert(key(&search("alpha beta")), CachedResult::new(vec![1], 0, 0));
     cache.insert(
         key(&search("alpha beta gamma")),
-        CachedResult::new(vec![1, 2], 0, 0, 0),
+        CachedResult::new(vec![1, 2], 0, 0),
     );
     let new = key(&search("alpha beta gamma delta"));
     assert_eq!(cache.refinement(&new, 100).unwrap().search_prefix, 2);
     cache.insert(
         key(&search("alpha beta gamma")),
-        CachedResult::new(vec![1], 0, 0, 0),
+        CachedResult::new(vec![1], 0, 0),
     );
     assert_eq!(cache.refinement(&new, 100).unwrap().search_prefix, 3);
 }
@@ -306,10 +330,10 @@ fn refinement_hits_promote_the_base_before_lru_eviction() {
     let mut cache = ResultCache::new(2, MAX_RESULT_BYTES);
     let oldest = key(&search("alpha"));
     let other = key(&search("unrelated"));
-    cache.insert(oldest.clone(), CachedResult::new(vec![1], 0, 0, 0));
-    cache.insert(other.clone(), CachedResult::new(vec![2], 0, 0, 0));
+    cache.insert(oldest.clone(), CachedResult::new(vec![1], 0, 0));
+    cache.insert(other.clone(), CachedResult::new(vec![2], 0, 0));
     assert!(cache.refinement(&key(&search("alpha beta")), 100).is_some());
-    cache.insert(key(&search("third")), CachedResult::new(vec![3], 0, 0, 0));
+    cache.insert(key(&search("third")), CachedResult::new(vec![3], 0, 0));
     assert!(cache.get(&oldest).is_some());
     assert!(cache.get(&other).is_none());
 }

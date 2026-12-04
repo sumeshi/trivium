@@ -56,7 +56,15 @@ export async function compileHeadless(name: string) {
   // Expose the component's own reactive state while omitting the browser template.
   let script = source.slice(ast.instance.content.start, ast.instance.content.end);
   for (const statement of [...ast.instance.content.body].reverse()) {
-    if (statement.type !== 'ImportDeclaration' || statement.source.value !== 'svelte') continue;
+    if (statement.type !== 'ImportDeclaration') continue;
+    const start = statement.start - ast.instance.content.start;
+    const end = statement.end - ast.instance.content.start;
+    // Bare stylesheet imports belong to the omitted browser rendering path.
+    if (!statement.specifiers.length && statement.source.value.endsWith('.css')) {
+      script = script.slice(0, start) + script.slice(end);
+      continue;
+    }
+    if (statement.source.value !== 'svelte') continue;
     const onMount = statement.specifiers.find((item: any) => item.imported?.name === 'onMount');
     if (!onMount) continue;
     const retained = statement.specifiers.filter((item: any) => item !== onMount)
@@ -64,8 +72,6 @@ export async function compileHeadless(name: string) {
     // Defer browser setup while real onDestroy hooks and reactive work still execute.
     const replacement = `${retained.length ? `import { ${retained.join(',')} } from 'svelte';` : ''}
       const ${onMount.local.name} = () => {};`;
-    const start = statement.start - ast.instance.content.start;
-    const end = statement.end - ast.instance.content.start;
     script = script.slice(0, start) + replacement + script.slice(end);
   }
   const instrumented = `${ast.module ? source.slice(ast.module.start, ast.module.end) : ''}<script lang="ts">

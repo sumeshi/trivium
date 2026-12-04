@@ -16,11 +16,11 @@ function deferred<T = void>() {
 }
 function summary(id: string): ProjectSummary {
   return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, source_file_name: id, created_at: "2026-11-15",
-    total_records: 2, flagged_records: 0, hidden_columns: [] } };
+    total_records: 2, flagged_records: 0 } };
 }
 function detail(project: ProjectSummary): LoadProjectResponse {
   return { project, columns: [], columns_meta: [], column_max_chars: {}, column_kinds: {},
-    color_rules: [], iocs: [], hidden_columns: [],  };
+    color_rules: [], iocs: [] };
 }
 function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () => {}) {
   const projects: ProjectSummary[] = [];

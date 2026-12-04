@@ -4,6 +4,7 @@
 //! whole-project count by the difference for that row, and returns the entry
 //! plus a durable revision.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +12,7 @@ use uuid::Uuid;
 
 use trivium_engine::models::{AnnotationChange, UpdateFlagResponse};
 use trivium_engine::ops;
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::storage::{load_flag, project_database_path};
 use trivium_engine::store::ProjectsStore;
@@ -54,15 +55,18 @@ fn update(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) -> Result<UpdateFlagResponse, trivium_engine::error::AppError> {
-    update_flag(
+    update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: flag.map(str::to_string),
-            memo: memo.map(|value| value.map(str::to_string)),
-            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-            bookmarked,
+            patch: AnnotationPatch {
+                flag: flag.map(str::to_string),
+                memo: memo.map(|value| value.map(str::to_string)),
+                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+                bookmarked,
+                ..Default::default()
+            },
         },
     )
 }
@@ -238,17 +242,17 @@ fn update_before_project_load_preserves_saved_sqlite_annotations() {
 }
 
 #[test]
-fn metadata_write_failure_rolls_back_annotation_count_and_revision() {
+fn count_write_failure_rolls_back_annotation_count_and_revision() {
     let (root, store, id) = setup(5);
     let revision = store.current_revision(&id);
     let connection = rusqlite::Connection::open(project_database_path(&store.project_dir(&id)))
         .expect("open canonical database");
     connection
         .execute_batch(
-            "CREATE TRIGGER reject_metadata BEFORE UPDATE OF metadata ON project_state
-         BEGIN SELECT RAISE(ABORT, 'injected metadata write failure'); END;",
+            "CREATE TRIGGER reject_count BEFORE UPDATE OF flagged_count ON project_state
+         BEGIN SELECT RAISE(ABORT, 'injected annotation count write failure'); END;",
         )
-        .expect("inject metadata failure");
+        .expect("inject count failure");
 
     let result = update(&store, id, 0, Some("safe"), None, None, None);
     result.expect_err("an annotation must not claim success if its count transaction fails");
@@ -260,7 +264,7 @@ fn metadata_write_failure_rolls_back_annotation_count_and_revision() {
     assert_eq!(store.current_revision(&id), revision);
 
     connection
-        .execute_batch("DROP TRIGGER reject_metadata")
+        .execute_batch("DROP TRIGGER reject_count")
         .expect("remove failure injection");
     drop(connection);
     let saved = update(&store, id, 0, Some("safe"), None, None, None)

@@ -38,7 +38,7 @@ test("only canonical flag selections are accepted", () => {
 
 test("export and bulk keep the same composite flag query unchanged", () => {
   const flag = "safe|critical|none" as const;
-  const filters = { search: "needle", searchColumns: ["hidden"], flag,
+  const filters = { search: "needle", searchColumns: ["hidden"], flagFilter: flag,
     bookmarkedOnly: true, condition: null };
   const bulk = buildBulkAnnotateArgs({ projectId: "project", target: "filtered", selectedRowIds: [],
     filters, sortKey: "rank", sortDirection: "desc", patch: { memo: "checked" } });

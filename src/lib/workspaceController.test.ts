@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import type { Backend, QueryProjectRowsArgs, QueryProjectRowsResponse, UpdateFlagResult } from "./backend.ts";
-import type { LoadProjectResponse, ProjectRow } from "./types.ts";
-import type { AppliedFilters } from "./components/project_view/state.ts";
+import type { LoadProjectResponse, ProjectRow, QueryFilters } from "./types.ts";
 import { normalizeRow, PAGE_SIZE } from "./components/project_view/state.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { createWorkspaceQuery } from "./workspaceQuery.ts";
@@ -22,13 +21,12 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
-const filters = (search = ""): AppliedFilters => ({ search, flag: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
+const filters = (search = ""): QueryFilters => ({ search, flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
 function detail(id: string, total = 5199): LoadProjectResponse {
   return {
-    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026-11-11", total_records: total, flagged_records: 0,
-      hidden_columns: [] } },
+    project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026-11-11", total_records: total, flagged_records: 0 } },
     columns: ["c1"], columns_meta: [], column_max_chars: {}, column_kinds: {},
-    color_rules: [], iocs: [], hidden_columns: [],
+    color_rules: [], iocs: [],
   };
 }
 function row(id: number, text = String(id)): ProjectRow {
@@ -241,7 +239,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
     restoredTop = top;
     workspace.bookmarkedOnly.set(false);
     return queries.applyFilters({
-      ...filters("needle"), flag: "critical", searchColumns: ["c1"], condition: get(workspace.conditionPayload),
+      ...filters("needle"), flagFilter: "critical", searchColumns: ["c1"], condition: get(workspace.conditionPayload),
     }, false, false, top);
   });
 
@@ -479,9 +477,9 @@ test("history restores logical rows against the arriving result count, including
       ...response(args.offset ?? 0, [], nextTotal), total_rows: total,
     }) }, `history-${total}`, total, {
       scopeChanged: (row) => { pendingRow = row; },
-      restoreViewport: async (result, isCurrent) => {
+      restoreViewport: async (filteredRowCount, isCurrent) => {
         await Promise.resolve();
-        if (isCurrent() && pendingRow !== null) { restore(pendingRow, result.total_filtered_rows); pendingRow = null; }
+        if (isCurrent() && pendingRow !== null) { restore(pendingRow, filteredRowCount); pendingRow = null; }
       },
     });
     const navigation = createWorkspaceNavigation(workspace, queries, {

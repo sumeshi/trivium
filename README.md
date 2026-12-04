@@ -79,7 +79,7 @@ Built-in patterns cover IP addresses, CIDRs, URLs, email addresses, hashes, path
 
 **IPv4-like** and **IPv6-like** patterns match complete address, CIDR, or endpoint tokens. For complete URLs, use the URL pattern; IP-like patterns do not extract an address from the middle of a URL that contains a path. Supported network patterns recognize defanged spellings and preserve the original text in extracted results. The Base64 pattern identifies candidates, so unrelated identifiers and hashes may also match its syntax.
 
-Built-in pattern definitions live in `definitions/formats/`. Adding a valid JSON file registers it in the next build. Custom pattern JSON files can also be imported through the pattern picker.
+Custom pattern JSON files can be imported through the pattern picker.
 
 <img src="assets/screenshots/search-pattern.png" alt="Search pattern picker with built-in patterns" width="720">
 
@@ -151,8 +151,6 @@ Choose from a variety of color themes to suit your preferences.
 
 Use **⋮ → Appearance → Edit colors** to enter hexadecimal colors, preview changes, and save a custom theme. You can also import and export themes as JSON.
 
-Built-in theme definitions live in `definitions/themes/`. Adding a valid JSON file registers it in the next build.
-
 <img src="assets/screenshots/themes-light-dark.png" alt="Light and Dark themes" width="720">
 
 <img src="assets/screenshots/themes-toki-sakura-kohaku-yukari.png" alt="Toki, Sakura, Kohaku, and Yukari themes" width="720">
@@ -191,6 +189,12 @@ Prebuilt binaries are available for **Windows (x64)** and **Linux (x64)**:
 Download the latest version for your platform from [GitHub Releases](https://github.com/sumeshi/trivium/releases).
 
 The Windows version requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). Install it first if it is not already available.
+
+### Upgrading to 0.5
+
+Use the 0.5 desktop and CLI together. Before opening an existing workspace with 0.5, keep a backup if you plan to use an earlier version again. Earlier versions can fail to read a workspace written by 0.5 or overwrite its annotation count.
+
+If Trivium reports that a saved Groups filter is obsolete, rebuild the affected rule in **Filter → Rules**. If a saved pattern uses an obsolete built-in definition, select the current built-in separately and review the matches before saving it.
 
 ## Feedback
 

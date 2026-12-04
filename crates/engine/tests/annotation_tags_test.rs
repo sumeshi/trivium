@@ -12,7 +12,7 @@ use trivium_engine::annotation::{apply_annotation_patch, AnnotationPatch};
 use trivium_engine::models::FlagEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::storage::load_flags;
@@ -60,15 +60,15 @@ fn entry(tags: &[&str]) -> FlagEntry {
 }
 
 fn set_tags(store: &ProjectsStore, id: Uuid, row_index: usize, tags: &[&str]) {
-    let result = update_flag(
+    let result = update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: None,
-            memo: None,
-            tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
-            bookmarked: None,
+            patch: AnnotationPatch {
+                tags: Some(tags.iter().map(|tag| tag.to_string()).collect()),
+                ..Default::default()
+            },
         },
     )
     .expect("failed to update tags");

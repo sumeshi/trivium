@@ -4,6 +4,7 @@ import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
 import type { ExtractPanelState } from "./extractTypes";
 import type { AnalysisInputs } from "./analysisInputs";
+import type { EditorCondition } from "./stores/condition";
 
 export interface WorkspaceViewport {
   top: number;
@@ -23,6 +24,7 @@ export interface WorkspaceSession {
   scrollLeft: number;
   viewport?: WorkspaceViewport;
   writable: boolean;
+  obsoleteGroups?: { rules: EditorCondition[]; writable: boolean };
   retryViewLoad?: boolean;
   extractPanel?: ExtractPanelState;
   analysisInputs?: AnalysisInputs;
@@ -39,6 +41,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
     history: structuredClone(session.history),
     scrollLeft: session.scrollLeft,
     writable: session.writable,
+    ...(session.obsoleteGroups ? { obsoleteGroups: structuredClone(session.obsoleteGroups) } : {}),
     ...(session.retryViewLoad ? { retryViewLoad: true } : {}),
     ...(session.viewport ? { viewport: { ...session.viewport } } : {}),
     ...(session.extractPanel ? { extractPanel: structuredClone(session.extractPanel) } : {}),

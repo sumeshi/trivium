@@ -1,7 +1,7 @@
-import type { LocateProjectRowResponse, QueryProjectRowsResponse } from "./backend";
-import type { ProjectRow, QuerySpec } from "./types";
+import type { LocateProjectRowResponse, QueryProjectRowsResponse } from "../../backend";
+import type { ProjectRow, QuerySpec } from "../../types";
 import type { DetailTarget } from "./rowDetails";
-import { errorMessage } from "./errors.ts";
+import { errorMessage } from "../../errors.ts";
 
 export interface DetailResultScope {
   /** Includes project, result generation, filters, sort and annotation version. */

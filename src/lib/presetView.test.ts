@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { applyPresetAndSaveColumns, applyPresetView, changedPresetLayout } from "./presetView.ts";
+import { applyPresetView, changedPresetLayout } from "./presetView.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
-import { queueHiddenColumnWrite } from "./hiddenColumnWrites.ts";
 
 function setup() {
   const workspace = createWorkspaceController();
@@ -49,84 +48,6 @@ test("a filter snapshot restores search scope, flags and bookmarks, including ex
   assert.equal(get(workspace.flagFilter), "all");
   assert.equal(get(workspace.bookmarkedOnly), false);
   workspace.dispose(); other.dispose();
-});
-
-test("a slow preset metadata save cannot overwrite subsequent investigation and column edits", async () => {
-  const workspace = setup();
-  const preset = { condition: { column: "c2", op: "in" as const, values: ["alice,bob", " carol "], negated: false },
-    hiddenColumns: ["c1"], sortKey: "c2", sortDirection: "asc" as const,
-    filters: { search: "beacon", searchColumns: ["c2"], flagFilter: "safe" as const, bookmarkedOnly: true },
-    columnOrder: ["c2", "c1"], columnWidths: { c2: 347 }, unknown_columns: [] };
-  let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  let widths: Record<string, number> = {}, persisted: string[] = [];
-  const writes: string[][] = [];
-  const pending = applyPresetAndSaveColumns(workspace, preset, {
-    setColumnWidths: next => { widths = next; },
-    saveHiddenColumns: columns => {
-      assert.deepEqual(get(workspace.conditionPayload), preset.condition);
-      assert.deepEqual([...get(workspace.hiddenColumns)], ["c1"]);
-      assert.deepEqual(get(workspace.columnOrder), ["c2", "c1"]);
-      assert.equal(get(workspace.search), "beacon");
-      assert.deepEqual(get(workspace.searchColumns), ["c2"]);
-      assert.equal(get(workspace.flagFilter), "safe");
-      assert.equal(get(workspace.bookmarkedOnly), true);
-      assert.deepEqual(widths, { c2: 347 }, "all view fields must publish before metadata is queued");
-      return queueHiddenColumnWrite("preset-latest-edit", columns, async snapshot => {
-        writes.push(snapshot); await held; persisted = snapshot;
-      });
-    },
-  });
-  workspace.filterByValue("c1", "later rule");
-  workspace.hiddenColumns.set(new Set(["c2"]));
-  workspace.sortKey.set("c1"); workspace.sortDirection.set("desc");
-  workspace.columnOrder.set(["c1", "c2"]); widths = { c1: 400 };
-  workspace.search.set("later search"); workspace.searchColumns.set(["c1"]);
-  workspace.flagFilter.set("critical"); workspace.bookmarkedOnly.set(false);
-  const latest = queueHiddenColumnWrite("preset-latest-edit", ["c2"], async snapshot => {
-    writes.push(snapshot); persisted = snapshot;
-  });
-  release();
-  await Promise.all([pending, latest]);
-  assert.deepEqual(writes, [["c1"], ["c2"]]);
-  assert.deepEqual([...get(workspace.hiddenColumns)], persisted);
-  assert.deepEqual(persisted, ["c2"]);
-  assert.deepEqual(get(workspace.conditionPayload), { kind: "and", children: [preset.condition,
-    { column: "c1", op: "in", values: ["later rule"], negated: false }] });
-  assert.equal(get(workspace.sortKey), "c1"); assert.equal(get(workspace.sortDirection), "desc");
-  assert.deepEqual(get(workspace.columnOrder), ["c1", "c2"]);
-  assert.deepEqual(widths, { c1: 400 });
-  assert.equal(get(workspace.search), "later search");
-  assert.deepEqual(get(workspace.searchColumns), ["c1"]);
-  assert.equal(get(workspace.flagFilter), "critical");
-  assert.equal(get(workspace.bookmarkedOnly), false);
-  workspace.dispose();
-});
-
-test("preset application is complete before a panel can close and failure never rolls back newer edits", async () => {
-  const workspace = setup();
-  let reject!: (error: Error) => void;
-  const held = new Promise<void>((_, fail) => { reject = fail; });
-  const preset = { condition: null, hiddenColumns: ["c3"], sortKey: null,
-    sortDirection: null, columnWidths: { c1: 160 }, unknown_columns: [] };
-  let callbacks = 0;
-  const pending = applyPresetAndSaveColumns(workspace, preset, {
-    setColumnWidths: () => { callbacks += 1; },
-    saveHiddenColumns: () => held,
-  });
-  assert.equal(get(workspace.conditionPayload), null);
-  assert.deepEqual([...get(workspace.hiddenColumns)], ["c3"]);
-  assert.equal(get(workspace.sortKey), null);
-  assert.equal(callbacks, 1, "closing the panel after this call cannot leave only metadata applied");
-  workspace.hiddenColumns.set(new Set(["later-column"]));
-  workspace.filterByValue("c2", "later rule");
-  const failed = assert.rejects(pending, /disk unavailable/);
-  reject(new Error("disk unavailable"));
-  await failed;
-  assert.deepEqual([...get(workspace.hiddenColumns)], ["later-column"]);
-  assert.equal(get(workspace.conditionTree).children[0].type, "condition");
-  assert.equal(callbacks, 1, "neither success nor failure may publish the old layout again");
-  workspace.dispose();
 });
 
 test("loading an empty-rule preset clears old rules and restores source-order sorting", () => {

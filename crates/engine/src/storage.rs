@@ -9,6 +9,8 @@ pub use annotations::{
     apply_flag_batch, count_flagged, load_flag, load_flag_snapshot, load_flags,
     load_page_flag_snapshot, patch_flag_atomic, save_flags, upsert_flag,
 };
+pub(crate) use annotations::{load_flag_snapshot_on, load_page_flag_snapshot_on};
+pub(crate) use metadata::open_project_meta;
 pub use metadata::{
     insert_project_meta, project_revision, project_was_registered, read_project_meta,
     remove_project_meta, update_project_meta,
@@ -17,6 +19,7 @@ pub use settings::{
     load_setting, load_setting_bytes, remove_setting, save_setting, save_setting_bytes,
     save_setting_bytes_checked,
 };
+pub(crate) use sqlite::revision as project_revision_on;
 pub use sqlite::{project_database_path, PROJECT_DATABASE};
 pub use undo::{apply_bulk_patch, undo_bulk_patch};
 
@@ -24,6 +27,7 @@ use std::{collections::HashMap, fs, path::Path};
 
 use anyhow::{Context, Result};
 use polars::prelude::DataFrame;
+use rusqlite::Connection;
 
 use crate::{
     models::ColorRule,
@@ -44,7 +48,11 @@ pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
 }
 
 pub fn load_color_rules(project_dir: &Path) -> Result<Option<Vec<ColorRule>>> {
-    let Some(bytes) = load_setting_bytes(project_dir, "colors")? else {
+    load_color_rules_on(&sqlite::connect_existing(project_dir)?)
+}
+
+pub(crate) fn load_color_rules_on(db: &Connection) -> Result<Option<Vec<ColorRule>>> {
+    let Some(bytes) = settings::load_setting_bytes_on(db, "colors")? else {
         return Ok(None);
     };
     let mut rules: Vec<ColorRule> =

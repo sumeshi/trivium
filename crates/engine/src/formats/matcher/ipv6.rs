@@ -1,13 +1,13 @@
 use std::sync::LazyLock;
 
-use crate::formats::FormatDefinition;
+use crate::{error::AppError, formats::FormatDefinition};
 
-pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static str> {
+pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError> {
     static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../../../../../definitions/formats/ipv6.json"))
             .expect("valid built-in IPv6 definition")
     });
-    super::builtin_pattern(
+    super::is_builtin(
         definition,
         &BUILTIN,
         &[

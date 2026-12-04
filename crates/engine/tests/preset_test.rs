@@ -1,7 +1,9 @@
 //! Portable preset files: save and load across projects.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -183,8 +185,11 @@ fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
         ops::rows::QueryRowsPayload {
             project_id: target,
             spec: ops::rows::QuerySpec {
-                condition: loaded.condition,
-                search_columns: Some(loaded.filters.unwrap().search_columns),
+                filters: QueryFilters {
+                    condition: loaded.condition,
+                    search_columns: Some(loaded.filters.unwrap().search_columns),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             offset: None,
@@ -253,8 +258,11 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
             ops::rows::QueryRowsPayload {
                 project_id: target,
                 spec: ops::rows::QuerySpec {
-                    condition: loaded.condition,
-                    search_columns: Some(scope),
+                    filters: QueryFilters {
+                        condition: loaded.condition,
+                        search_columns: Some(scope),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,
@@ -634,15 +642,18 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
             (6, "suspicious", true),
             (8, "", true),
         ] {
-            ops::flags::update_flag(
+            ops::flags::update_annotation(
                 &store,
-                ops::flags::UpdateFlagPayload {
+                ops::flags::UpdateAnnotationPayload {
                     project_id,
                     row_index,
-                    flag: Some(flag.into()),
-                    memo: Some(Some("<XML>調査, \"quoted\"</XML>\r\n".into())),
-                    tags: Some(vec!["review".into()]),
-                    bookmarked: Some(bookmarked),
+                    patch: AnnotationPatch {
+                        flag: Some(flag.into()),
+                        memo: Some(Some("<XML>調査, \"quoted\"</XML>\r\n".into())),
+                        tags: Some(vec!["review".into()]),
+                        bookmarked: Some(bookmarked),
+                        ..Default::default()
+                    },
                 },
             )
             .unwrap();
@@ -680,11 +691,13 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
         ops::rows::QueryRowsPayload {
             project_id: target,
             spec: ops::rows::QuerySpec {
-                search: Some(restored.search),
-                search_columns: Some(restored.search_columns),
-                flag_filter: Some(restored.flag_filter),
-                bookmarked_only: Some(restored.bookmarked_only),
-                condition: loaded.condition,
+                filters: QueryFilters {
+                    search: Some(restored.search),
+                    search_columns: Some(restored.search_columns),
+                    flag_filter: Some(restored.flag_filter),
+                    bookmarked_only: Some(restored.bookmarked_only),
+                    condition: loaded.condition,
+                },
                 sort_key: loaded.sort_key,
                 sort_direction: loaded.sort_direction,
             },
@@ -1034,7 +1047,10 @@ fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() 
         ops::rows::QueryRowsPayload {
             project_id: target,
             spec: ops::rows::QuerySpec {
-                search: Some(filters.search),
+                filters: QueryFilters {
+                    search: Some(filters.search),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             offset: Some(0),
@@ -1083,7 +1099,10 @@ fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering()
         ops::rows::QueryRowsPayload {
             project_id: target,
             spec: ops::rows::QuerySpec {
-                search: Some(filters.search),
+                filters: QueryFilters {
+                    search: Some(filters.search),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             offset: Some(0),
@@ -1181,7 +1200,10 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
                 ops::rows::QueryRowsPayload {
                     project_id,
                     spec: ops::rows::QuerySpec {
-                        search: Some(search.into()),
+                        filters: QueryFilters {
+                            search: Some(search.into()),
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
                     offset: None,
@@ -1257,7 +1279,10 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
                 ops::rows::QueryRowsPayload {
                     project_id,
                     spec: ops::rows::QuerySpec {
-                        search: Some(search.into()),
+                        filters: QueryFilters {
+                            search: Some(search.into()),
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
                     offset: None,
@@ -1344,7 +1369,10 @@ fn named_preset_search_preserves_matching_csv_and_json_fields() {
             ops::rows::QueryRowsPayload {
                 project_id: target,
                 spec: ops::rows::QuerySpec {
-                    search: Some(filters.search),
+                    filters: QueryFilters {
+                        search: Some(filters.search),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,

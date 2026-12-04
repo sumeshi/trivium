@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
-import type { Backend, QueryProjectRowsResponse } from "./backend";
-import type { AppliedFilters } from "./components/project_view/state";
+import type { Backend } from "./backend";
+import type { QueryFilters } from "./types";
 import { PAGE_SIZE, PREFETCH_PAGES, normalizeRow } from "./components/project_view/state.ts";
 import { errorMessage } from "./errors.ts";
 import { isJobLimitError } from "./jobTracking.ts";
@@ -13,7 +13,8 @@ import type { WorkspaceController } from "./workspaceController";
 interface QueryOptions {
   backend: Backend;
   isReady: () => boolean;
-  restoreViewport: (result: QueryProjectRowsResponse, isCurrent: () => boolean) => Promise<void>;
+  blockReason?: () => string | null;
+  restoreViewport: (filteredRowCount: number, isCurrent: () => boolean) => Promise<void>;
   scopeChanged: (logicalRow: number) => void;
   summary: (committedFlagged: number) => void;
   notify: (message: string) => void;
@@ -34,7 +35,7 @@ type SlotWaiter = {
   isCurrent: () => boolean;
   resolve: (ready: boolean) => void;
 };
-type JumpViewport = { first: number; last: number; start: number; end: number };
+type PrefetchViewport = { first: number; last: number; start: number; end: number };
 
 /** Paging, result generations and read-job ownership for one investigation. */
 export function createWorkspaceQuery(workspace: WorkspaceController, options: QueryOptions) {
@@ -51,12 +52,18 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const waiters: SlotWaiter[] = [];
   const pageRequests = new Map<string, PageRequest>();
   let wantedPages = new Set<number>();
-  let jumpPrefetch: { page: number; viewport?: JumpViewport } | null = null;
+  let deferredPrefetch: { page: number; viewport?: PrefetchViewport } | null = null;
   let previousStart: number | null = null;
   let direction = 1;
   const failedPages = new Map<number, string>();
   let cancelledPage: number | null = null;
+  let blockedQuery: string | null = null;
+  const pageReadsPaused = () => cancelledPage !== null || blockedQuery !== null;
   const publishError = () => {
+    if (blockedQuery !== null) {
+      workspace.queryError.set({ page: 0, message: blockedQuery, blocked: true });
+      return;
+    }
     if (cancelledPage !== null) {
       workspace.queryError.set({ page: cancelledPage, message: "Search canceled.", cancelled: true });
       return;
@@ -98,13 +105,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       const next = new Set(pending); next.delete(request.key); return next;
     });
   };
-  const searchScope = (filters: AppliedFilters) => effectiveSearchColumns(
+  const searchScope = (filters: QueryFilters) => effectiveSearchColumns(
     filters.search,
     workspace.searchColumns.order(filters.searchColumns),
     filters.condition,
   );
-  const signatureFor = (filters: AppliedFilters) =>
-    JSON.stringify([normalizeSearchText(filters.search), filters.flag, filters.bookmarkedOnly,
+  const signatureFor = (filters: QueryFilters) =>
+    JSON.stringify([normalizeSearchText(filters.search), filters.flagFilter, filters.bookmarkedOnly,
       searchScope(filters),
       get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
   const clearPages = () => {
@@ -120,7 +127,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     workspace.flaggedCount.set(0);
     workspace.filteredFlaggedCount.set(0);
   };
-  const normalize = (filters: AppliedFilters): AppliedFilters => ({
+  const normalize = (filters: QueryFilters): QueryFilters => ({
     ...filters,
     search: normalizeSearchText(filters.search),
     searchColumns: searchScope(filters),
@@ -132,11 +139,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     discardStaleWaiters();
     pageRequests.clear();
     wantedPages.clear();
-    jumpPrefetch = null;
+    deferredPrefetch = null;
     previousStart = null;
     direction = 1;
   };
-  const initialize = (filters: AppliedFilters, cancelledSearchPage?: number) => {
+  const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
     revision += 1;
     reads.cancelAll();
     retirePageReads();
@@ -146,10 +153,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const applied = normalize(filters);
     signature = signatureFor(applied);
     cancelledPage = cancelledSearchPage ?? null;
+    blockedQuery = options.blockReason?.() ?? null;
     resetCache();
     workspace.appliedFilters.set(applied);
     workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
     if (get(workspace.selectedRowIds).size === 0) workspace.selectionNeedsValidation.set(false);
+    return !pageReadsPaused();
   };
 
   const invalidateSelection = () => {
@@ -159,7 +168,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
 
   const loadPage = async (pageIndex: number, force = false, explicit = true): Promise<void> => {
     const detail = get(workspace.projectDetail);
-    if (disposed || !detail || cancelledPage !== null) return;
+    if (disposed || !detail || pageReadsPaused()) return;
     const page = Math.max(0, Math.floor(pageIndex));
     const projectId = detail.project.meta.id;
     const generation = get(workspace.viewGeneration);
@@ -185,8 +194,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     pageRequests.set(key, request);
     const filters = get(workspace.appliedFilters);
     const payload = {
-      projectId, search: filters.search, searchColumns: [...filters.searchColumns],
-      flagFilter: filters.flag, bookmarkedOnly: filters.bookmarkedOnly,
+      projectId, ...filters, searchColumns: [...filters.searchColumns],
       condition: structuredClone(filters.condition), offset: page * PAGE_SIZE, limit: PAGE_SIZE,
       sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
       pageColumns,
@@ -215,7 +223,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               if (!isFresh()) return false;
               workspace.totalRows.set(response.total_rows);
               workspace.totalFilteredRows.set(response.total_filtered_rows);
-              await options.restoreViewport(response, isFresh);
+              await options.restoreViewport(response.total_filtered_rows, isFresh);
               if (!isCurrent()) return true;
               if (!isFresh()) return false;
               if (selectionToCheck && selectionToCheck.revision === selectionRevision
@@ -274,14 +282,15 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     return request.promise;
   };
   const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, force);
-  const requestJumpPage = (page: number) => {
-    // A jump within the current prefetch window can use the ordinary queue.
-    if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) jumpPrefetch = { page };
+  const requestViewportPage = (page: number) => {
+    // A new viewport outside the loaded or scheduled pages gets the slots
+    // before speculative neighbors, both on open and after navigation.
+    if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) deferredPrefetch = { page };
     return requestPage(page);
   };
 
   const ensureRangeLoaded = (start: number, end: number) => {
-    if (disposed || !options.isReady() || end <= start || cancelledPage !== null
+    if (disposed || !options.isReady() || end <= start || pageReadsPaused()
       || (!get(workspace.queryCountKnown) && failedPages.size > 0)) return;
     const maximum = Math.floor(Math.max(get(workspace.totalFilteredRows) - 1, 0) / PAGE_SIZE);
     const first = Math.min(maximum, Math.max(0, Math.floor(start / PAGE_SIZE)));
@@ -289,10 +298,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (previousStart !== null && start !== previousStart) direction = Math.sign(start - previousStart);
     previousStart = start;
     const visible = Array.from({ length: last - first + 1 }, (_, index) => first + index);
-    if (jumpPrefetch && (jumpPrefetch.page < first || jumpPrefetch.page > last)) jumpPrefetch = null;
-    const jump = jumpPrefetch;
+    if (deferredPrefetch && (deferredPrefetch.page < first || deferredPrefetch.page > last)) deferredPrefetch = null;
+    const deferred = deferredPrefetch;
     const prefetch: number[] = [];
-    for (let distance = 1; !jump && distance <= PREFETCH_PAGES; distance += 1) {
+    for (let distance = 1; !deferred && distance <= PREFETCH_PAGES; distance += 1) {
       const ahead = last + distance, behind = first - distance;
       for (const page of direction > 0 ? [ahead, behind] : [behind, ahead]) {
         if (page >= 0 && page <= maximum) prefetch.push(page);
@@ -324,20 +333,20 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     }
     for (const page of visible) workspace.touchPage(page);
 
-    if (jump) {
-      const previous = jump.viewport;
+    if (deferred) {
+      const previous = deferred.viewport;
       if (previous && previous.first === first && previous.last === last) {
         previous.start = start;
         previous.end = end;
         return;
       }
       const viewport = { first, last, start, end };
-      jump.viewport = viewport;
-      const isCurrent = () => jumpPrefetch === jump && jump.viewport === viewport
+      deferred.viewport = viewport;
+      const isCurrent = () => deferredPrefetch === deferred && deferred.viewport === viewport
         && generation === get(workspace.viewGeneration);
       const resumePrefetch = () => {
         if (!isCurrent()) return;
-        jumpPrefetch = null;
+        deferredPrefetch = null;
         ensureRangeLoaded(viewport.start, viewport.end);
       };
       // Leave both slots available for the viewport until it has been published
@@ -356,7 +365,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     }
   };
 
-  const applyFilters = (filters: AppliedFilters, resetScroll: boolean, force: boolean, restoredRow?: number): Promise<void> => {
+  const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
     const normalized = normalize(filters);
     const sameScope = signatureFor(normalized) === signature;
@@ -368,8 +377,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const row = resetScroll ? 0 : restoredRow ?? logicalRowAt(
       body?.isConnected ? body.scrollTop : get(workspace.scrollTop),
       get(workspace.totalFilteredRows), get(workspace.viewportHeight), get(workspace.rowHeight));
-    initialize(normalized);
-    workspace.appliedResultLoading.set(true);
+    const canLoadRows = initialize(normalized);
+    workspace.appliedResultLoading.set(canLoadRows);
     options.scopeChanged(row);
     if (resetScroll) {
       workspace.scrollTop.set(0);
@@ -391,7 +400,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const previous = projectedColumns;
     if (columns.length === previous.size && columns.every(column => previous.has(column))) return;
     projectedColumns = new Set(columns);
-    if (!options.isReady() || cancelledPage !== null) return;
+    if (!options.isReady() || pageReadsPaused()) return;
     // Hiding columns, or revealing cells retained from an earlier projection,
     // does not change any delivered evidence. Future pages capture the new set.
     const cachedComplete = [...get(workspace.rowsCache).values()]
@@ -433,14 +442,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
     pageRequests.clear();
     wantedPages.clear();
-    jumpPrefetch = null;
+    deferredPrefetch = null;
     failedPages.clear();
   };
   workspace.onDispose(dispose);
   return {
     get revision() { return revision; },
     get signature() { return signature; },
-    signatureFor, initialize, invalidateSelection, resetCache, requestPage, requestJumpPage, ensureRangeLoaded, applyFilters,
+    signatureFor, initialize, invalidateSelection, requestPage, requestViewportPage, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
       if (error?.cancelled) cancelledPage = null;
@@ -450,8 +459,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     cancel: () => reads.cancelAll(),
     cancelLookup: () => { reads.cancel("locate"); discardStaleWaiters(); },
     runLookup: <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>
-      withSlot(isCurrent, () => reads.run("locate", options.backend, run)),
-    dispose,
+      withSlot(() => blockedQuery === null && isCurrent(), () => reads.run("locate", options.backend, run)),
   };
 }
 

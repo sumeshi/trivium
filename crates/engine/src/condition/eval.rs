@@ -1,11 +1,8 @@
-use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use regex::{Regex, RegexBuilder};
-use serde_json::Value;
 
 use crate::error::AppError;
 use crate::search::{fold_case, TAG_ANY_COLUMN, TAG_EXACT_COLUMN};
@@ -240,33 +237,6 @@ impl PreparedNode {
         }
     }
 
-    /// Evaluates the prepared tree against one row. No regex is compiled here.
-    pub fn eval(&self, row: &HashMap<String, Value>) -> Result<bool, EvalError> {
-        match self {
-            Self::Condition(condition) => condition.eval(row),
-            Self::Tag(condition) => Ok(condition.eval(&[])),
-            Self::Format(condition) => Ok(condition.eval(row)),
-            Self::Group(group) => match group.kind {
-                GroupKind::And => {
-                    for child in &group.children {
-                        if !child.eval(row)? {
-                            return Ok(false);
-                        }
-                    }
-                    Ok(true)
-                }
-                GroupKind::Or => {
-                    for child in &group.children {
-                        if child.eval(row)? {
-                            return Ok(true);
-                        }
-                    }
-                    Ok(false)
-                }
-            },
-        }
-    }
-
     /// Column names referenced by this tree. An empty name is the selected
     /// search scope: Contains matches one cell, other operations use joined text.
     pub fn columns(&self) -> Vec<&str> {
@@ -337,54 +307,7 @@ impl From<EvalError> for AppError {
     }
 }
 
-/// Evaluates a condition tree against one row.
-///
-/// This entry point prepares the tree for each call, so hot
-/// query paths use [`PreparedNode`] instead. Column names match
-/// case-insensitively. An empty Contains column searches the supplied data
-/// cells without crossing their boundaries. Other empty-column predicates read
-/// the `""` joined-text entry.
-/// Equality and text operators use the original cell string. Ordered comparisons use exact
-/// base-ten numbers or parsed datetimes according to each bound. Empty/null,
-/// missing and unparseable source values do not match an ordered predicate;
-/// NOT inverts that result as for any other predicate. Source text is unchanged.
-/// Invalid bounds and regex patterns are rejected during preparation.
-pub fn eval(node: &Node, row: &HashMap<String, Value>) -> Result<bool, EvalError> {
-    PreparedNode::prepare(node)?.eval(row)
-}
-
 impl PreparedCondition {
-    fn eval(&self, row: &HashMap<String, Value>) -> Result<bool, EvalError> {
-        if self.is_unscoped_contains() {
-            let matched = row.iter().any(|(column, value)| {
-                if column.is_empty() {
-                    return false;
-                }
-                match value {
-                    Value::Null => false,
-                    Value::String(value) => self.contains_text(Some(value)),
-                    other => self.contains_text(Some(&other.to_string())),
-                }
-            });
-            return Ok(self.negated ^ matched);
-        }
-        let cell = lookup(row, &self.column).and_then(|value| match value {
-            Value::Null => None,
-            Value::String(value) => Some(Cow::Borrowed(value.as_str())),
-            other => Some(Cow::Owned(other.to_string())),
-        });
-        if self.column.is_empty()
-            && self.op == Op::Regex
-            && cell.as_deref() == Some("")
-            && !row
-                .iter()
-                .any(|(column, value)| !column.is_empty() && !value.is_null())
-        {
-            return self.eval_text(None);
-        }
-        self.eval_text(cell.as_deref())
-    }
-
     pub(super) fn is_unscoped_contains(&self) -> bool {
         self.column.is_empty() && self.op == Op::Contains
     }
@@ -479,15 +402,6 @@ fn ascii_contains(hay: &[u8], needle: &[u8]) -> bool {
         candidates,
     )
     .any(|start| hay[start..start + needle.len()].eq_ignore_ascii_case(needle))
-}
-
-fn lookup<'a>(row: &'a HashMap<String, Value>, column: &str) -> Option<&'a Value> {
-    if let Some(value) = row.get(column) {
-        return Some(value);
-    }
-    row.iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(column))
-        .map(|(_, value)| value)
 }
 
 fn compile_regex(pattern: &str) -> Result<Regex, EvalError> {

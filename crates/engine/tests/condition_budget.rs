@@ -1,15 +1,18 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
+use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::json;
 use trivium_engine::condition::eval::{regex_compile_count, reset_regex_compile_count};
-use trivium_engine::condition::{
-    search_to_node, search_tokens_to_node, Condition, Group, GroupKind, Node, Op, PreparedNode,
-};
+use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, PreparedNode};
 use trivium_engine::ops::value_validation::{
     validate_condition_values, ValidateConditionValuesPayload,
 };
-use trivium_engine::search::{tokenize_search_query, validate_search_query, SearchToken};
+use trivium_engine::search::validate_search_query;
+
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::{eval_prepared, search_to_node};
 
 // Every test in this integration binary shares the process-wide compile hook.
 static HOOK_LOCK: Mutex<()> = Mutex::new(());
@@ -118,35 +121,10 @@ fn normal_complex_rules_keep_their_membership_and_source_patterns() {
         ("value".into(), json!("keep-31")),
         ("cohort".into(), json!("keep")),
     ]);
-    assert!(prepared.eval(&row).unwrap());
+    assert!(eval_prepared(&prepared, &row).unwrap());
     row.insert("cohort".into(), json!("drop"));
-    assert!(!prepared.eval(&row).unwrap());
+    assert!(!eval_prepared(&prepared, &row).unwrap());
     assert_eq!(serde_json::to_value(&node).unwrap(), original);
-}
-
-#[test]
-fn source_rule_conversion_cannot_silently_compare_tag_searches_to_a_data_column() {
-    for query in [
-        "@tag:review",
-        "-@tag:*",
-        "keep|@TaG:red%20team",
-        "@tag:\"qa:1\"",
-    ] {
-        validate_search_query(query).unwrap();
-        let text_error = search_to_node(query).unwrap_err();
-        assert!(text_error.contains("@tag"), "{text_error}");
-        assert_eq!(
-            search_tokens_to_node(&tokenize_search_query(query)).unwrap_err(),
-            text_error
-        );
-    }
-    for query in ["\"@tag:review\"", "value:@tag:review"] {
-        assert!(search_to_node(query).unwrap().is_some());
-    }
-    let reserved = tokenize_search_query("\0trivium-tag:review");
-    assert!(search_tokens_to_node(&reserved)
-        .unwrap_err()
-        .contains("reserved"));
 }
 
 #[test]
@@ -156,12 +134,11 @@ fn search_limits_apply_before_ast_construction_and_keep_boundary_queries() {
     let error = validate_search_query(&too_many).unwrap_err();
     assert!(error.contains("64 terms"), "{error}");
     assert_eq!(search_to_node(&too_many).unwrap_err(), error);
-    assert_eq!(
-        search_tokens_to_node(&tokenize_search_query(&too_many)).unwrap_err(),
-        error
-    );
     let spec = trivium_engine::ops::rows::QuerySpec {
-        search: Some(too_many.clone()),
+        filters: QueryFilters {
+            search: Some(too_many.clone()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(spec.validate_filter().unwrap_err().to_string(), error);
@@ -177,22 +154,17 @@ fn search_limits_apply_before_ast_construction_and_keep_boundary_queries() {
         .to_string()
         .contains(&error));
 
+    let too_many_tokens = vec!["-drop"; 65].join(" ");
+    let error = validate_search_query(&too_many_tokens).unwrap_err();
+    assert!(error.contains("192 tokens"), "{error}");
+
     let too_long = "x".repeat(64 * 1024 + 1);
     let error = validate_search_query(&too_long).unwrap_err();
     assert!(error.contains("64 KiB"), "{error}");
     assert_eq!(search_to_node(&too_long).unwrap_err(), error);
-    let mut tokens = vec![SearchToken::Not; 193];
-    tokens.push(SearchToken::Term {
-        col: None,
-        text: "keep".into(),
-    });
-    assert!(search_tokens_to_node(&tokens)
-        .unwrap_err()
-        .contains("192 tokens"));
     assert!(search_to_node("|").is_err());
     assert!(search_to_node("\"\"").is_err());
     assert!(search_to_node("@tag:%GG").is_err());
-    assert!(search_tokens_to_node(&tokenize_search_query("@tag:%GG")).is_err());
     assert!(search_to_node(" \t ").unwrap().is_none());
 
     for query in [vec!["keep"; 64].join(" "), "x".repeat(64 * 1024)] {
@@ -200,6 +172,6 @@ fn search_limits_apply_before_ast_construction_and_keep_boundary_queries() {
         let node = search_to_node(&query).unwrap().expect("bounded condition");
         let prepared = PreparedNode::prepare(&node).unwrap();
         let row = HashMap::from([("c000001".into(), json!(query))]);
-        assert!(prepared.eval(&row).unwrap());
+        assert!(eval_prepared(&prepared, &row).unwrap());
     }
 }

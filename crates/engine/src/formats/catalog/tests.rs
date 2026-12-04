@@ -232,7 +232,7 @@ fn invalid_replacement_preserves_a_saved_user_definition() {
 }
 
 #[test]
-fn earlier_capture_examples_keep_their_behavior_and_the_catalog_available() {
+fn obsolete_capture_examples_remain_editable_when_the_catalog_loads() {
     let directory = Directory::new();
     let legacy: FormatDefinition = serde_json::from_value(json!({
         "schemaVersion": 1,
@@ -255,8 +255,15 @@ fn earlier_capture_examples_keep_their_behavior_and_the_catalog_available() {
         .iter()
         .find(|entry| entry.definition == legacy)
         .unwrap();
-    let matcher = CompiledFormat::new(&entry.definition).unwrap();
-    assert!(matcher.has_match("alpha beta gamma", Some("beta")));
+    let error = CompiledFormat::new(&entry.definition)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Legacy word pair"));
+    assert!(error.contains("Update the pattern and examples"));
+    assert!(matches!(
+        save_format(&directory.0, &entry.definition),
+        Err(AppError::InvalidFormatDefinition(_))
+    ));
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
 

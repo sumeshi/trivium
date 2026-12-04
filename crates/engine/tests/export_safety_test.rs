@@ -1,4 +1,5 @@
 //! Output transactions protect evidence and all active case storage, including aliases.
+use trivium_engine::annotation::AnnotationPatch;
 use std::{fs, path::PathBuf};
 use trivium_engine::{
     ops::{self, export::ExportProjectPayload, projects::CreateProjectPayload, rows::QuerySpec},
@@ -48,15 +49,15 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
     )
     .unwrap();
     for (row_index, value) in values.iter().enumerate() {
-        ops::flags::update_flag(
+        ops::flags::update_annotation(
             &store,
-            ops::flags::UpdateFlagPayload {
+            ops::flags::UpdateAnnotationPayload {
                 project_id: project.meta.id,
                 row_index,
-                flag: None,
-                memo: Some(Some((*value).into())),
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    memo: Some(Some((*value).into())),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();

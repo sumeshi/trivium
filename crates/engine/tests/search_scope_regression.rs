@@ -1,10 +1,13 @@
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::search_to_node;
+
 use std::collections::HashMap;
 
 use polars::prelude::*;
 use trivium_engine::{
-    condition::search_to_node,
     jobs::JobContext,
-    ops::rows::{resolve_target, QuerySpec},
+    ops::rows::{resolve_target, QueryFilters, QuerySpec},
     search::{tokenize_search_query, SearchToken},
 };
 
@@ -124,11 +127,17 @@ fn mixed_or_scopes_find_expected_rows_in_search_and_converted_conditions() {
     ] {
         for spec in [
             QuerySpec {
-                search: Some(query.into()),
+                filters: QueryFilters {
+                    search: Some(query.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             QuerySpec {
-                condition: Some(search_to_node(query).unwrap().expect("condition tree")),
+                filters: QueryFilters {
+                    condition: Some(search_to_node(query).unwrap().expect("condition tree")),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ] {
@@ -165,10 +174,13 @@ fn unscoped_conditions_use_the_selected_search_columns() {
     ] {
         for converted in [false, true] {
             let spec = QuerySpec {
-                search: (!converted).then(|| query.into()),
-                search_columns: scope.clone(),
-                condition: converted
-                    .then(|| search_to_node(query).unwrap().expect("condition tree")),
+                filters: QueryFilters {
+                    search: (!converted).then(|| query.into()),
+                    search_columns: scope.clone(),
+                    condition: converted
+                        .then(|| search_to_node(query).unwrap().expect("condition tree")),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let actual = resolve_target(
@@ -186,9 +198,12 @@ fn unscoped_conditions_use_the_selected_search_columns() {
     // A scoped search must not prevent an unscoped structured condition from
     // requesting the same joined text as an unscoped search-bar term.
     let spec = QuerySpec {
-        search: Some("user:bob".into()),
-        search_columns: Some(vec!["command".into()]),
-        condition: search_to_node("powershell").unwrap(),
+        filters: QueryFilters {
+            search: Some("user:bob".into()),
+            search_columns: Some(vec!["command".into()]),
+            condition: search_to_node("powershell").unwrap(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let actual = resolve_target(

@@ -1,8 +1,9 @@
-//! F19: user tags and bookmarks across storage, update_flag, bulk, query,
+//! F19: user tags and bookmarks across storage, update_annotation, bulk, query,
 //! export, and annotation storage.
 
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -11,11 +12,13 @@ use trivium_engine::ops;
 use trivium_engine::ops::bulk::{
     bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload,
 };
-use trivium_engine::ops::flags::UpdateFlagPayload;
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::group::GroupTreePayload;
 use trivium_engine::ops::histogram::HistogramPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec};
+use trivium_engine::ops::rows::{
+    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
+};
 use trivium_engine::ops::time::TimeAnalysisPayload;
 use trivium_engine::store::ProjectsStore;
 
@@ -41,7 +44,12 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
     path
 }
 
-fn setup() -> (PathBuf, ProjectsStore, Uuid, std::collections::HashMap<String, String>) {
+fn setup() -> (
+    PathBuf,
+    ProjectsStore,
+    Uuid,
+    std::collections::HashMap<String, String>,
+) {
     let root = std::env::temp_dir().join(format!("trivium-tags-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).expect("failed to create temp dir");
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");
@@ -61,23 +69,18 @@ fn setup() -> (PathBuf, ProjectsStore, Uuid, std::collections::HashMap<String, S
     (root, store, summary.meta.id, ids)
 }
 
-fn query(
-    store: &ProjectsStore,
-    id: Uuid,
-    bookmarked_only: Option<bool>,
-) -> QueryRowsResponse {
+fn query(store: &ProjectsStore, id: Uuid, bookmarked_only: Option<bool>) -> QueryRowsResponse {
     query_project_rows(
         store,
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
-                bookmarked_only,
+                filters: QueryFilters {
+                    bookmarked_only,
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
             },
             offset: None,
             limit: None,
@@ -95,18 +98,21 @@ fn update(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) -> trivium_engine::models::UpdateFlagResponse {
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: Some(flag.to_string()),
-            memo: memo.map(|value| Some(value.to_string())),
-            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-            bookmarked,
+            patch: AnnotationPatch {
+                flag: Some(flag.to_string()),
+                memo: memo.map(|value| Some(value.to_string())),
+                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+                bookmarked,
+                ..Default::default()
+            },
         },
     )
-    .expect("update_flag failed")
+    .expect("update_annotation failed")
 }
 
 #[test]
@@ -204,10 +210,7 @@ fn bulk_update_keeps_tags_and_bookmarks_and_undo_restores_them() {
         row_indices: None,
         preview_token: None,
         spec: QuerySpec {
-            search: None,
-            search_columns: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             ..Default::default()
         },
         patch: AnnotationPatch {
@@ -266,11 +269,7 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
         &store,
         GroupTreePayload {
             project_id: id,
-            search: None,
-            search_columns: None,
-            bookmarked_only: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             group_columns: vec![event_id.clone()],
             group_granularities: Vec::new(),
             time_column: None,
@@ -287,18 +286,18 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
             project_id: id,
             column: event_id,
             buckets: 4,
-            search: None,
-            search_columns: None,
-            flag_filter: None,
-            bookmarked_only: None,
-            condition: None,
+            filters: QueryFilters::default(),
             focus: false,
             range: None,
         },
     )
     .expect("histogram failed");
     assert_eq!(
-        histogram.buckets.iter().map(|bucket| bucket.count).sum::<u64>(),
+        histogram
+            .buckets
+            .iter()
+            .map(|bucket| bucket.count)
+            .sum::<u64>(),
         12
     );
 
@@ -312,11 +311,7 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
             session_minutes: 30,
             burst_window_seconds: 60,
             burst_min: 10,
-            search: None,
-            search_columns: None,
-            flag_filter: None,
-            bookmarked_only: None,
-            condition: None,
+            filters: QueryFilters::default(),
         },
     )
     .expect("time analysis failed");
@@ -348,11 +343,9 @@ fn export_writes_user_tags_as_a_separate_column_and_reimport_restores_them() {
             destination: destination.to_string_lossy().to_string(),
             scope: None,
             spec: QuerySpec {
-                search: None,
-                condition: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: None,
             row_indices: None,

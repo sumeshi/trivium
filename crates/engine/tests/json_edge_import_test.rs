@@ -1,6 +1,7 @@
 //! JSON structure and layout must not silently remove fields or valid records.
 
 use std::{collections::HashMap, fs, path::PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::{json, Value};
 use trivium_engine::{
@@ -129,7 +130,10 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
             QueryRowsPayload {
                 project_id: meta.id,
                 spec: QuerySpec {
-                    search: Some(format!("{context}:{{}}")),
+                    filters: QueryFilters {
+                        search: Some(format!("{context}:{{}}")),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,
@@ -192,10 +196,7 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
         .unwrap();
 
         let loaded_rows = common::rows(&reopened, loaded.project.meta.id);
-        assert_eq!(
-            loaded_rows[0].cells[context].text.as_deref(),
-            Some("{}")
-        );
+        assert_eq!(loaded_rows[0].cells[context].text.as_deref(), Some("{}"));
     }
 }
 

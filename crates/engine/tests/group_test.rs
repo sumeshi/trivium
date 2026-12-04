@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -35,7 +36,12 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
     path
 }
 
-fn setup() -> (PathBuf, ProjectsStore, Uuid, std::collections::HashMap<String, String>) {
+fn setup() -> (
+    PathBuf,
+    ProjectsStore,
+    Uuid,
+    std::collections::HashMap<String, String>,
+) {
     let root = std::env::temp_dir().join(format!("trivium-group-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).expect("failed to create temp dir");
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");
@@ -58,11 +64,10 @@ fn setup() -> (PathBuf, ProjectsStore, Uuid, std::collections::HashMap<String, S
 fn payload(id: Uuid, group_columns: Vec<&str>, search: Option<&str>) -> GroupTreePayload {
     GroupTreePayload {
         project_id: id,
-        search: search.map(|value| value.to_string()),
-        search_columns: None,
-        bookmarked_only: None,
-        flag_filter: None,
-        condition: None,
+        filters: QueryFilters {
+            search: search.map(|value| value.to_string()),
+            ..Default::default()
+        },
         group_columns: group_columns
             .into_iter()
             .map(|name| name.to_string())
@@ -101,13 +106,12 @@ fn query_total(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> usize {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: search.map(|value| value.to_string()),
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters {
+                    search: search.map(|value| value.to_string()),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -220,7 +224,10 @@ fn grouping_orders_children_by_label() {
     let nested = run(
         &store,
         id,
-        vec![common::id(&ids, "user").as_str(), common::id(&ids, "proc").as_str()],
+        vec![
+            common::id(&ids, "user").as_str(),
+            common::id(&ids, "proc").as_str(),
+        ],
         None,
     );
     let alice = find(&nested.nodes, "alice");

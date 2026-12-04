@@ -1,3 +1,4 @@
+use crate::ops::rows::QueryFilters;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -397,8 +398,11 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
     let filters = preset.filters.as_ref();
     QuerySpec {
         sort_direction: preset.sort_direction.clone(),
-        search: filters.map(|filters| filters.search.clone()),
-        flag_filter: filters.map(|filters| filters.flag_filter.clone()),
+        filters: QueryFilters {
+            search: filters.map(|filters| filters.search.clone()),
+            flag_filter: filters.map(|filters| filters.flag_filter.clone()),
+            ..Default::default()
+        },
         ..QuerySpec::default()
     }
     .validate_filter()?;

@@ -7,7 +7,7 @@ use trivium_engine::{
     models::FlagEntry,
     ops::{
         bulk::{bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
@@ -49,14 +49,17 @@ impl Fixture {
         }
     }
 
-    fn update(&self, flag: Option<&str>) -> UpdateFlagPayload {
-        UpdateFlagPayload {
+    fn update(&self, flag: Option<&str>) -> UpdateAnnotationPayload {
+        UpdateAnnotationPayload {
             project_id: self.project,
             row_index: 0,
-            flag: flag.map(str::to_owned),
-            memo: Some(Some("saved note".into())),
-            tags: Some(vec!["review".into()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: flag.map(str::to_owned),
+                memo: Some(Some("saved note".into())),
+                tags: Some(vec!["review".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         }
     }
 
@@ -84,7 +87,7 @@ impl Drop for Fixture {
 #[test]
 fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact() {
     let fixture = Fixture::new();
-    update_flag(&fixture.store, fixture.update(Some("critical"))).unwrap();
+    update_annotation(&fixture.store, fixture.update(Some("critical"))).unwrap();
     let mut prior = fixture.bulk("suspicious");
     prior.preview_token = Some(
         bulk_preview(&fixture.store, prior.clone())
@@ -104,8 +107,8 @@ fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact
         "critcal", "none", "safe|critical", "future", "SAFE", " critical ", "◯", "?", "✗",
     ] {
         let mut single = fixture.update(Some(invalid));
-        single.memo = Some(Some("must not be saved".into()));
-        let error = update_flag(&fixture.store, single).unwrap_err().to_string();
+        single.patch.memo = Some(Some("must not be saved".into()));
+        let error = update_annotation(&fixture.store, single).unwrap_err().to_string();
         assert!(error.contains("Invalid flag value"), "{error}");
         assert!(error.contains(invalid), "{error}");
 
@@ -145,7 +148,7 @@ fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact
 fn canonical_flags_and_explicit_clear_remain_writable() {
     let fixture = Fixture::new();
     for flag in ["safe", "suspicious", "critical", ""] {
-        update_flag(&fixture.store, fixture.update(Some(flag))).unwrap();
+        update_annotation(&fixture.store, fixture.update(Some(flag))).unwrap();
         let mut bulk = fixture.bulk(flag);
         bulk.preview_token = Some(
             bulk_preview(&fixture.store, bulk.clone())
@@ -176,7 +179,7 @@ fn updating_a_note_preserves_an_unknown_stored_flag_without_accepting_new_unknow
         },
     )
     .unwrap();
-    update_flag(&fixture.store, fixture.update(None)).unwrap();
+    update_annotation(&fixture.store, fixture.update(None)).unwrap();
     let entries = load_flags(&fixture.store.database_path(&fixture.project)).unwrap();
     assert_eq!(entries[&0].flag, "unknown-custom");
     assert_eq!(entries[&0].memo.as_deref(), Some("saved note"));

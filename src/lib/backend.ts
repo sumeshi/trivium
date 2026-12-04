@@ -2,7 +2,6 @@ import type * as Wire from "./generated/engine";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { queueHiddenColumnWrite, waitForHiddenColumnWrites } from "./hiddenColumnWrites.ts";
 import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotationWrites.ts";
 import type { AnnotationReadLabel } from "./annotationWrites";
 import type { FormatDefinition, FormatCatalogEntry } from "./formats";
@@ -17,8 +16,6 @@ import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type 
 import type {
   CellKind,
   ColorRule,
-  ConditionNode,
-  FlagFilterValue,
   IocEntry,
   BulkApplied,
   BulkCount,
@@ -31,6 +28,7 @@ import type {
   LoadViewStateResult,
   PresetData,
   PresetFilters,
+  QueryFilters,
   QuerySpec,
   TimeAnalysis,
   SurroundingRows,
@@ -112,11 +110,6 @@ export interface UpdateFlagArgs extends AnnotationPatch {
 
 export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "change"> & { changed: boolean };
 
-export interface HiddenColumnsArgs {
-  projectId: string;
-  hiddenColumns: string[];
-}
-
 export interface LoadViewStateArgs {
   projectId: string;
 }
@@ -128,20 +121,13 @@ export interface SaveViewStateArgs {
 
 export type ExportScope = "all" | "filtered" | "selected";
 
-export interface ExportProjectArgs extends RequestOwned {
+export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
   projectId: string;
   destination?: string;
   /** Explicit approval to replace an existing output file. */
   allowOverwrite?: boolean;
   /** `"filtered"` (default) uses the query fields; `"selected"` intersects `rowIndices`. */
   scope?: ExportScope;
-  search?: string;
-  searchColumns?: string[];
-  condition?: ConditionNode | null;
-  flagFilter?: FlagFilterValue;
-  bookmarkedOnly?: boolean;
-  sortKey?: string | null;
-  sortDirection?: "asc" | "desc";
   /** Output columns only; search scope is `searchColumns`. */
   columns?: string[];
   /** Required for the `"selected"` scope. Ids keep the query result order. */
@@ -214,22 +200,9 @@ export interface ColumnStatsArgs extends QuerySpec, RequestOwned {
   rareMax?: number;
 }
 
-export interface HistogramArgs extends RequestOwned {
-  /** Analyze source values as datetime even when the import type is string. */
-  asDatetime?: boolean;
-  projectId: string;
-  column: string;
-  buckets?: number;
-  search?: string;
-  searchColumns?: string[];
-  flagFilter?: FlagFilterValue;
-  bookmarkedOnly?: boolean;
-  condition?: ConditionNode | null;
-  range?: { min: string; max: string } | null;
-  /** Focus the initial datetime histogram on its main populated interval. */
-  focus?: boolean;
-  tagBreakdown?: boolean;
-}
+type FilteredRequest<T> = Omit<T, keyof QueryFilters> & Partial<QueryFilters> & RequestOwned;
+
+export type HistogramArgs = FilteredRequest<Wire.HistogramPayload>;
 
 export interface SurroundingRowsArgs extends RequestOwned {
   projectId: string;
@@ -239,21 +212,7 @@ export interface SurroundingRowsArgs extends RequestOwned {
   count: number;
 }
 
-export interface TimeAnalysisArgs extends RequestOwned {
-  /** Analyze source values as datetime even when the import type is string. */
-  asDatetime?: boolean;
-  projectId: string;
-  column: string;
-  gapSeconds?: number;
-  sessionMinutes?: number;
-  burstWindowSeconds?: number;
-  burstMin?: number;
-  search?: string;
-  searchColumns?: string[];
-  flagFilter?: FlagFilterValue;
-  bookmarkedOnly?: boolean;
-  condition?: ConditionNode | null;
-}
+export type TimeAnalysisArgs = FilteredRequest<Wire.TimeAnalysisPayload>;
 
 export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned {
   projectId: string;
@@ -286,34 +245,17 @@ export type GetCellResult = Omit<Wire.Cell, "kind"> & { kind: CellKind };
 export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
 export type GetRowCellsResult = Record<string, GetCellResult>;
 
-export interface GroupTreeArgs extends RequestOwned {
-  projectId: string;
-  groupColumns: string[];
-  groupGranularities?: Wire.GroupGranularity[];
-  timeColumn?: string;
-  search?: string;
-  searchColumns?: string[];
-  flagFilter?: FlagFilterValue;
-  bookmarkedOnly?: boolean;
-  condition?: ConditionNode | null;
-}
+export type GroupTreeArgs = FilteredRequest<Wire.GroupTreePayload>;
 
 export interface OpenGroupCsvArgs extends GroupTreeArgs {
   groupSortBy: "name" | "count";
   groupSortDirection: "asc" | "desc";
 }
 
-export interface BulkAnnotateArgs extends AnnotationPatch, RequestOwned {
+export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, RequestOwned {
   projectId: string;
   target: "selection" | "filtered" | "all";
   rowIndices?: number[];
-  search?: string;
-  searchColumns?: string[];
-  condition?: ConditionNode | null;
-  flagFilter?: FlagFilterValue;
-  bookmarkedOnly?: boolean;
-  sortKey?: string | null;
-  sortDirection?: "asc" | "desc";
   /** Token returned by `bulkPreview`; required by `bulkUpdate`. */
   previewToken?: string;
 }
@@ -362,7 +304,6 @@ export interface Backend extends ExtractBackend {
   colorRules(args: ColorRuleArgs): Promise<ColorRulesResponse>;
   saveColorRules(args: SaveColorRulesArgs): Promise<ColorRulesResponse>;
   updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult>;
-  setHiddenColumns(args: HiddenColumnsArgs): Promise<void>;
   /** Rebuildable per-project view state; null when the project has none yet. */
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult>;
   saveViewState(args: SaveViewStateArgs): Promise<void>;
@@ -403,6 +344,22 @@ function annotationFields(
     fields.bookmarked = args.bookmarked;
   }
   return fields;
+}
+
+function filterFields(args: Partial<QueryFilters>, missing?: null): Wire.QueryFilters {
+  const {
+    search = missing,
+    searchColumns = missing,
+    condition = missing,
+    flagFilter = missing,
+    bookmarkedOnly = missing,
+  } = args;
+  return { search, searchColumns, condition, flagFilter, bookmarkedOnly };
+}
+
+function queryFields(args: Partial<QuerySpec>, missing?: null): Wire.QuerySpec {
+  const { sortKey = missing, sortDirection = missing } = args;
+  return { ...filterFields(args, missing), sortKey, sortDirection };
 }
 
 function invokeOwned<T>(command: string, wire: Record<string, unknown>, owner: RequestOwned): Promise<T> {
@@ -490,9 +447,7 @@ class NativeBackend implements Backend {
   deleteProject(projectId: string): Promise<void> {
     return acceptSave(async () => {
       // A closed tab can still own accepted writes, including its teardown view.
-      // Delete only after all three project queues have settled.
-      await Promise.all([waitForWorkspaceSave(projectId),
-        waitForAnnotationWrites(projectId), waitForHiddenColumnWrites(projectId)]);
+      await Promise.all([waitForWorkspaceSave(projectId), waitForAnnotationWrites(projectId)]);
       const request = { projectId };
       try {
         await invoke("delete_project", { request });
@@ -512,7 +467,7 @@ class NativeBackend implements Backend {
   }
 
   async loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse> {
-    await Promise.all([waitForHiddenColumnWrites(projectId), waitForAnnotationWrites(projectId)]);
+    await waitForAnnotationWrites(projectId);
     return invoke("load_project", {
       request: { projectId: projectId },
       requestId,
@@ -529,13 +484,7 @@ class NativeBackend implements Backend {
         projectId: args.projectId,
         column: args.column,
         rareMax: args.rareMax ?? 1,
-        search: args.search,
-        searchColumns: args.searchColumns,
-        flagFilter: args.flagFilter,
-        bookmarkedOnly: args.bookmarkedOnly,
-        condition: args.condition,
-        sortKey: args.sortKey,
-        sortDirection: args.sortDirection,
+        ...queryFields(args),
       },
     }, args);
   }
@@ -553,11 +502,7 @@ class NativeBackend implements Backend {
         projectId: args.projectId,
         column: args.column,
         buckets: args.buckets ?? 50,
-        search: args.search ?? null,
-        searchColumns: args.searchColumns ?? null,
-        flagFilter: args.flagFilter ?? null,
-        bookmarkedOnly: args.bookmarkedOnly ?? null,
-        condition: args.condition ?? null,
+        ...filterFields(args, null),
         range: args.range ?? null,
         focus: args.focus ?? false,
         ...(args.tagBreakdown ? { tagBreakdown: true } : {}),
@@ -575,11 +520,7 @@ class NativeBackend implements Backend {
         sessionMinutes: args.sessionMinutes ?? 30,
         burstWindowSeconds: args.burstWindowSeconds ?? 60,
         burstMin: args.burstMin ?? 10,
-        search: args.search ?? null,
-        searchColumns: args.searchColumns ?? null,
-        flagFilter: args.flagFilter ?? null,
-        bookmarkedOnly: args.bookmarkedOnly ?? null,
-        condition: args.condition ?? null,
+        ...filterFields(args, null),
       },
     }, args);
   }
@@ -604,15 +545,9 @@ class NativeBackend implements Backend {
       selectedRowIds: args.selectedRowIds,
       payload: {
         projectId: args.projectId,
-        search: args.search,
-        searchColumns: args.searchColumns,
-        flagFilter: args.flagFilter,
-        bookmarkedOnly: args.bookmarkedOnly,
         offset: args.offset ?? null,
         limit: args.limit ?? null,
-        sortKey: args.sortKey,
-        sortDirection: args.sortDirection,
-        condition: args.condition,
+        ...queryFields(args),
       },
     }, args);
   }
@@ -656,13 +591,7 @@ class NativeBackend implements Backend {
         projectId: args.projectId,
         target: args.target,
         rowIndices: args.rowIndices ?? null,
-        search: args.search ?? null,
-        searchColumns: args.searchColumns ?? null,
-        flagFilter: args.flagFilter ?? null,
-        bookmarkedOnly: args.bookmarkedOnly ?? null,
-        sortKey: args.sortKey ?? null,
-        sortDirection: args.sortDirection ?? null,
-        condition: args.condition ?? null,
+        ...queryFields(args, null),
         previewToken: args.previewToken ?? null,
         ...annotationFields(args),
       },
@@ -695,13 +624,7 @@ class NativeBackend implements Backend {
         projectId: args.projectId,
         target: args.target,
         rowIndices: args.rowIndices ?? null,
-        search: args.search ?? null,
-        searchColumns: args.searchColumns ?? null,
-        flagFilter: args.flagFilter ?? null,
-        bookmarkedOnly: args.bookmarkedOnly ?? null,
-        sortKey: args.sortKey ?? null,
-        sortDirection: args.sortDirection ?? null,
-        condition: args.condition ?? null,
+        ...queryFields(args, null),
         previewToken: args.previewToken ?? null,
         ...annotationFields(args),
       },
@@ -827,15 +750,6 @@ class NativeBackend implements Backend {
     });
   }
 
-  setHiddenColumns(args: HiddenColumnsArgs): Promise<void> {
-    const projectId = args.projectId;
-    return queueHiddenColumnWrite(projectId, args.hiddenColumns, (hiddenColumns) =>
-      invoke("set_hidden_columns", {
-        payload: { projectId, hidden_columns: hiddenColumns },
-      })
-    );
-  }
-
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult> {
     return invoke("load_view_state", {
       request: { projectId: args.projectId },
@@ -869,13 +783,7 @@ class NativeBackend implements Backend {
         destination: snapshot.destination,
         allowOverwrite: snapshot.allowOverwrite ?? false,
         scope: snapshot.scope ?? "filtered",
-        search: snapshot.search ?? null,
-        searchColumns: snapshot.searchColumns ?? null,
-        condition: snapshot.condition ?? null,
-        flagFilter: snapshot.flagFilter ?? null,
-        bookmarkedOnly: snapshot.bookmarkedOnly ?? null,
-        sortKey: snapshot.sortKey ?? null,
-        sortDirection: snapshot.sortDirection ?? null,
+        ...queryFields(snapshot, null),
         columns: snapshot.columns ?? null,
         rowIndices: snapshot.rowIndices ?? null,
         includeAnnotations: snapshot.includeAnnotations ?? true,

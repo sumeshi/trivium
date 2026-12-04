@@ -6,6 +6,7 @@
   import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patternCatalog';
   import type { FormatDefinition } from '../../formats';
   import type { ExtractIntent, ExtractPending } from '../../extractTypes';
+  import type { QueryFilters } from '../../types';
   import PatternLabel from './PatternLabel.svelte';
   const { backend, projectDetail, columnLabels, appliedFilters, queryCountKnown, totalFilteredRows } = useWorkspace();
   export let open = false;
@@ -59,15 +60,14 @@
   const run = (format: FormatDefinition) => {
     const detail = get(projectDetail);
     if (!detail || cannotRun) return;
-    const filters = get(appliedFilters);
-    const all = scope === 'all';
+    const filters: QueryFilters = scope === 'all'
+      ? { search: '', searchColumns: [], flagFilter: 'all', bookmarkedOnly: false, condition: null }
+      : get(appliedFilters);
     closeColumns();
     dispatch('extract', structuredClone({
       sourceName: detail.project.meta.source_file_name || detail.project.meta.name,
       request: { projectId: detail.project.meta.id, columns: selected, format, scope,
-        search: all ? '' : filters.search, searchColumns: all ? [] : filters.searchColumns,
-        flagFilter: all ? 'all' : filters.flag, bookmarkedOnly: !all && filters.bookmarkedOnly,
-        condition: all ? null : filters.condition, sortKey: null, sortDirection: 'asc' },
+        ...filters, sortKey: null, sortDirection: 'asc' },
     }));
   };
 </script>
@@ -150,7 +150,7 @@
   button:disabled { cursor: default; opacity: .5; }
   input[type=search] { width: 100%; min-width: 0; }
   .column-picker { flex: 1; min-width: 0; }
-  .column-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; max-width: 100%; }
+  .column-trigger { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
   .column-trigger > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .column-count { margin-left: 4px; color: var(--muted); }
   .column-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 10; width: min(320px, 100%); display: flex; flex-direction: column; gap: 6px; padding: 7px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); box-shadow: var(--shadow-soft); }

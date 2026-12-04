@@ -1,6 +1,8 @@
+use trivium_engine::annotation::AnnotationPatch;
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Mutex;
+use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::*;
 use uuid::Uuid;
@@ -8,7 +10,7 @@ use uuid::Uuid;
 use trivium_engine::analysis::histogram::{histogram_series_annotated, Histogram};
 use trivium_engine::models::FlagEntry;
 use trivium_engine::ops::{
-    flags::{update_flag, UpdateFlagPayload},
+    flags::{update_annotation, UpdateAnnotationPayload},
     histogram::{histogram, HistogramPayload, HistogramRange},
     projects::{create_project, CreateProjectPayload},
     time::{time_analysis, TimeAnalysisPayload},
@@ -305,15 +307,16 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
         (2, "critical"),
         (3, "critical"),
     ] {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index,
-                flag: Some(value.into()),
-                memo: None,
-                tags: None,
-                bookmarked: Some(row_index != 0),
+                patch: AnnotationPatch {
+                    flag: Some(value.into()),
+                    bookmarked: Some(row_index != 0),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -328,11 +331,12 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
             project_id: id,
             column: common::id(&ids, "ts"),
             buckets: 2,
-            search: Some("keep".into()),
-            search_columns: None,
-            flag_filter: Some("safe|critical".into()),
-            bookmarked_only: Some(true),
-            condition: None,
+            filters: QueryFilters {
+                search: Some("keep".into()),
+                flag_filter: Some("safe|critical".into()),
+                bookmarked_only: Some(true),
+                ..Default::default()
+            },
             range: None,
             focus: true,
         },
@@ -405,15 +409,17 @@ fn sparse_analysis_skips_unselected_groups_and_keeps_original_annotations() {
         (1, "suspicious", "not selected", false),
         (90_000, "critical", "later", true),
     ] {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id,
                 row_index,
-                flag: Some(name.into()),
-                memo: None,
-                tags: Some(vec![tag.into()]),
-                bookmarked: Some(bookmarked),
+                patch: AnnotationPatch {
+                    flag: Some(name.into()),
+                    tags: Some(vec![tag.into()]),
+                    bookmarked: Some(bookmarked),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -533,15 +539,15 @@ fn tag_counts_follow_the_same_filtered_nanosecond_intervals_as_total_events() {
         (5, &["invalid"]),
         (6, &["missing"]),
     ] {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id,
                 row_index,
-                flag: None,
-                memo: None,
-                tags: Some(tags.iter().map(|tag| (*tag).to_owned()).collect()),
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    tags: Some(tags.iter().map(|tag| (*tag).to_owned()).collect()),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -555,11 +561,11 @@ fn tag_counts_follow_the_same_filtered_nanosecond_intervals_as_total_events() {
             project_id,
             column: common::id(&ids, "ts"),
             buckets: 2,
-            search: Some("keep".into()),
-            search_columns: Some(vec![common::id(&ids, "cohort")]),
-            flag_filter: None,
-            bookmarked_only: None,
-            condition: None,
+            filters: QueryFilters {
+                search: Some("keep".into()),
+                search_columns: Some(vec![common::id(&ids, "cohort")]),
+                ..Default::default()
+            },
             range: Some(HistogramRange {
                 min: "2024-01-01T00:00:00.000000001".into(),
                 max: "2024-01-01T00:00:00.000000004".into(),

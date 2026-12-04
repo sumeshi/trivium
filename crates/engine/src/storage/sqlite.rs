@@ -110,12 +110,6 @@ pub(crate) fn advance_revision(db: &Connection, delta: i64) -> Result<(u64, usiz
         "UPDATE project_state SET flagged_count=MAX(0,flagged_count+?1), revision=revision+1 WHERE singleton=1",
         [delta],
     )?;
-    // Keep the serialized metadata and indexed count in the same transaction.
-    db.execute(
-        "UPDATE project_state SET metadata=json_set(metadata,'$.flagged_records',flagged_count)
-         WHERE singleton=1 AND metadata IS NOT NULL",
-        [],
-    )?;
     revision_and_flagged_count(db)
 }
 

@@ -1,4 +1,5 @@
 use std::{collections::HashMap, fs};
+use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::*;
 use serde_json::json;
@@ -78,12 +79,15 @@ fn assert_histogram_intervals(series: Series, buckets: usize, range: Option<(&st
         );
         for bucket in histogram.buckets {
             let spec = QuerySpec {
-                condition: Some(bounds(
-                    series.name(),
-                    &bucket.start,
-                    &bucket.end,
-                    bucket.end_inclusive,
-                )),
+                filters: QueryFilters {
+                    condition: Some(bounds(
+                        series.name(),
+                        &bucket.start,
+                        &bucket.end,
+                        bucket.end_inclusive,
+                    )),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let target = resolve_target(

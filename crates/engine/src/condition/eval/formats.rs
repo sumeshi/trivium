@@ -1,7 +1,4 @@
-use serde_json::Value;
-use std::{borrow::Cow, collections::HashMap};
-
-use super::{lookup, EvalError, PreparedNode};
+use super::{EvalError, PreparedNode};
 use crate::{
     condition::model::FormatCondition,
     error::AppError,
@@ -40,28 +37,6 @@ impl PreparedFormat {
             negated: condition.negated,
             json: None,
         })
-    }
-
-    pub(super) fn eval(&self, row: &HashMap<String, Value>) -> bool {
-        let values: Vec<_> = self
-            .columns
-            .iter()
-            .map(|column| {
-                lookup(row, column).and_then(|value| match value {
-                    Value::Null => None,
-                    Value::String(text) => Some(Cow::Borrowed(text.as_str())),
-                    other => Some(Cow::Owned(other.to_string())),
-                })
-            })
-            .collect();
-        self.eval_cells(values.iter().map(|value| value.as_deref()))
-    }
-
-    pub(super) fn eval_cells<'a>(&self, cells: impl Iterator<Item = Option<&'a str>>) -> bool {
-        let matched = cells
-            .flatten()
-            .any(|cell| self.matcher.has_match(cell, self.equals.as_deref()));
-        matched ^ self.negated
     }
 
     pub(super) fn eval_cells_with_check<'a>(

@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use polars::prelude::DataFrame;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
@@ -22,15 +21,6 @@ pub struct ColumnMeta {
     pub order: usize,
 }
 
-/// Result of reading one source file. The frame uses internal column ids, the
-/// metadata records the source header or JSON Pointer, and imported flags are
-/// separate from the data columns.
-pub struct ImportedData {
-    pub frame: DataFrame,
-    pub columns: Vec<ColumnMeta>,
-    pub flags: HashMap<usize, FlagEntry>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct ProjectMeta {
     pub id: Uuid,
@@ -38,6 +28,8 @@ pub struct ProjectMeta {
     pub description: Option<String>,
     pub created_at: DateTime<Utc>,
     pub total_records: usize,
+    // Saved metadata omits this derived field; the store fills it from SQLite.
+    #[serde(default)]
     pub flagged_records: usize,
     pub source_sha256: Option<String>,
     /// Original file name as selected by the user.
@@ -54,7 +46,6 @@ pub struct ProjectMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub import_report: Option<crate::import::options::ImportReport>,
-    pub hidden_columns: Vec<String>,
     /// Version 2 stores internal column ids and the original record.
     pub storage_version: u32,
     pub columns: Vec<ColumnMeta>,
@@ -270,7 +261,6 @@ pub struct LoadProjectResponse {
     pub columns: Vec<String>,
     /// Display and source metadata for `columns`.
     pub columns_meta: Vec<ColumnMeta>,
-    pub hidden_columns: Vec<String>,
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,

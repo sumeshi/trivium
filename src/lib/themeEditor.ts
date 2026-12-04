@@ -1,22 +1,19 @@
-import { exportTheme, normalizeThemeHex, parseUserTheme } from "./themeModel.ts";
+import { exportTheme, getUserTheme, normalizeThemeHex, parseUserTheme } from "./themeModel.ts";
 import type { Theme, ThemeColor, UserTheme } from "./themeModel";
 
-export const BASIC_THEME_FIELDS: ReadonlyArray<{ key: ThemeColor; label: string }> = [
-  { key: "bg", label: "App background" }, { key: "surface", label: "Table background" },
-  { key: "fg", label: "Text" }, { key: "muted", label: "Muted text" },
-  { key: "accent", label: "Accent" }, { key: "border", label: "Border" },
-];
-export const ADVANCED_THEME_FIELDS: ReadonlyArray<{ key: ThemeColor; label: string }> = [
-  { key: "surface-weak", label: "Headers" }, { key: "surface-soft", label: "Alternate rows" },
-  { key: "surface-strong", label: "Strong surface" }, { key: "border-strong", label: "Strong border" },
-  { key: "accent-contrast", label: "Accent text" }, { key: "accent-border", label: "Focus border" },
+export const THEME_FIELDS: ReadonlyArray<{ key: ThemeColor; label: string }> = [
+  { key: "bg", label: "Window background" }, { key: "surface", label: "Table background" },
+  { key: "fg", label: "Main text" }, { key: "muted", label: "Secondary text" },
+  { key: "accent", label: "Accent" }, { key: "border", label: "Borders" },
 ];
 
 /** Resolve inherited colors once; the draft never changes its base profile. */
 export function createThemeDraft(source: Theme, newId: string): UserTheme {
   const definition = exportTheme(source, newId);
   const inherited = exportTheme(definition.base, newId);
-  return { ...definition, colors: { ...inherited.colors, ...definition.colors } };
+  const colors = { ...inherited.colors, ...definition.colors };
+  if (getUserTheme(source)?.colors["accent-border"] === undefined) delete colors["accent-border"];
+  return { ...definition, colors };
 }
 
 export function validThemeDraft(draft: UserTheme): UserTheme | null {
@@ -40,10 +37,11 @@ export function themeContrastWarning(definition: UserTheme): string {
     return .2126 * channel(1) + .7152 * channel(3) + .0722 * channel(5);
   };
   for (const [key, backgroundKey, label, backgroundLabel] of [
-    ["fg", "surface", "Text", "the table background"],
-    ["muted", "surface", "Muted text", "the table background"],
+    ["fg", "surface", "Main text", "the table background"],
+    ["muted", "surface", "Secondary text", "the table background"],
     ["accent-contrast", "accent", "Accent text", "its background"],
   ] as const) {
+    if (key === "accent-contrast" && definition.base === "trivium") continue;
     const foreground = luminance(definition.colors[key] ?? ""), background = luminance(definition.colors[backgroundKey] ?? "");
     if (foreground !== null && background !== null
       && (Math.max(background, foreground) + .05) / (Math.min(background, foreground) + .05) < 4.5) {

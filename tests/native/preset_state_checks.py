@@ -22,10 +22,6 @@ def _end_native_select(web) -> None:
     web.drawer("Conditions")
 
 
-def _hidden(web, project_id: str) -> set[str]:
-    return set(web.command("load_project", {"projectId": project_id}, request=True)["hidden_columns"])
-
-
 def _view_hidden(web, project_id: str) -> set[str] | None:
     state = web.command("load_view_state", {"projectId": project_id}, request=True)["state"]
     return set(state["hiddenColumns"]) if state else None
@@ -202,12 +198,13 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         baseline_query = web.query()
         delayed_path = root / "delayed-column-preset.json"
         delayed_path.write_text(json.dumps({**base, "hiddenColumns": [ids["score"]]}), encoding="utf-8")
-        web.script("window.__workspaceHold={name:'set_hidden_columns',projectId:arguments[0],ready:false};", project_id)
+        web.script("window.__workspaceHold={name:'save_view_state',projectId:arguments[0],hiddenColumns:[arguments[1]],ready:false};",
+                   project_id, ids["score"])
         _picker(web, delayed_path)
         web.named("Load preset file", "#analysis-drawer")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool,
-                 "the native preset metadata response is held after commit")
-        assert web.visible_column_count() == 2, "the entire preset must apply before waiting for metadata"
+                 "the saved view response for the applied preset is held")
+        assert web.visible_column_count() == 2, "the preset applies before the saved view response"
         actual_query = web.query()
         assert actual_query == baseline_query, {"actual": actual_query, "baseline": baseline_query}
         web.named("Choose visible columns")
@@ -216,25 +213,21 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         assert web.visible_column_count() == 1
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
         latest_hidden = {ids["score"], ids["host"]}
-        wait_for(lambda: _hidden(web, project_id), lambda value: value == latest_hidden,
-                 "the subsequent user column choice wins the native write queue")
         wait_for(lambda: _view_hidden(web, project_id), lambda value: value == latest_hidden,
-                 "the same latest choice is stored in the saved view")
+                 "the subsequent user column choice wins the saved view queue")
         assert web.visible_column_count() == 1
         actual_query = web.query()
         assert actual_query == baseline_query, {"actual": actual_query, "baseline": baseline_query}
 
-        # Closing the panel during another save must not leave only the durable
-        # hidden-column metadata updated while the visible investigation stays old.
-        web.script("window.__workspaceHold={name:'set_hidden_columns',projectId:arguments[0],ready:false};", project_id)
+        # The panel can close while the applied view is still saving.
+        web.script("window.__workspaceHold={name:'save_view_state',projectId:arguments[0],hiddenColumns:[arguments[1]],ready:false};",
+                   project_id, ids["score"])
         _picker(web, delayed_path)
         web.named("Load preset file", "#analysis-drawer")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "another preset save is held")
         assert web.visible_column_count() == 2
         web.close_drawer()
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
-        wait_for(lambda: _hidden(web, project_id), lambda value: value == {ids["score"]},
-                 "metadata matches the already applied view after its panel closes")
         wait_for(lambda: _view_hidden(web, project_id), lambda value: value == {ids["score"]},
                  "saved view remains consistent after closing the preset panel")
         assert web.visible_column_count() == 2

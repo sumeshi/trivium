@@ -5,7 +5,7 @@
   import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning } from '../../theme';
   import { exportTheme, parseTheme, themeBase } from '../../themeModel';
   import type { ThemeColor, UserTheme } from '../../themeModel';
-  import { BASIC_THEME_FIELDS, ADVANCED_THEME_FIELDS, createThemeDraft, validThemeDraft, withPreviewColor, themeContrastWarning } from '../../themeEditor';
+  import { THEME_FIELDS, createThemeDraft, validThemeDraft, withPreviewColor, themeContrastWarning } from '../../themeEditor';
   import ThemeColorField from './ThemeColorField.svelte';
   import { wallpaper, wallpaperWarning, importWallpaper, clearWallpaper, setWallpaperSettings } from '../../appearance';
   import { acceptSavePreparation } from '../../saveDrain';
@@ -64,7 +64,7 @@
     preview?.apply(paintedDraft);
   };
   const focusableControls = () => [...dialog.querySelectorAll<HTMLElement>(
-    'button:not(:disabled),select:not(:disabled),input:not(:disabled),summary',
+    'button:not(:disabled),select:not(:disabled),input:not(:disabled)',
   )].filter(control => control.getClientRects().length > 0);
   const run = async (operation: () => Promise<unknown>) => {
     if (busy) return;
@@ -163,21 +163,14 @@
             <label class="theme-name">Name<input aria-label="Theme name" bind:value={draft.name} aria-invalid={!draft.name.trim()} disabled={busy} maxlength="64" autocomplete="off" /></label>
             <fieldset disabled={busy}>
               <legend class="visually-hidden">Theme colors</legend>
-              {#each BASIC_THEME_FIELDS as field}
+              {#each THEME_FIELDS as field}
                 <ThemeColorField name={field.key} label={field.label} value={draft.colors[field.key] ?? ''}
                   fallback={paintedDraft.colors[field.key] ?? '#000000'} on:change={event => changeColor(field.key, event.detail)} />
               {/each}
-              <details class="advanced-colors"><summary>More colors</summary>
-                {#each ADVANCED_THEME_FIELDS as field}
-                  <ThemeColorField name={field.key} label={field.label} value={draft.colors[field.key] ?? ''}
-                    fallback={paintedDraft.colors[field.key] ?? '#000000'} on:change={event => changeColor(field.key, event.detail)} />
-                {/each}
-              </details>
             </fieldset>
             {#if contrastWarning}<p class="contrast-warning" role="status">{contrastWarning}</p>{/if}
             <div class="editor-actions dialog-actions">
-              <button disabled={busy} title="Restore the colors from when editing started" on:click={resetColors}>Reset colors</button>
-              <span></span>
+              <button class="reset-colors" disabled={busy} title="Restore the colors from when editing started" on:click={resetColors}>Reset colors</button>
               <button disabled={busy} on:click={cancelEditing}>Cancel editing</button>
               <button class="primary" disabled={busy || !validDraft} on:click={saveColors}>Save theme</button>
             </div>
@@ -213,17 +206,16 @@
   select, button { border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); color: var(--fg); padding: 5px 8px; font-size: 12px; }
   select { min-width: 100px; }
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .actions button { flex: 1 1 0; min-width: max-content; }
   .theme-editor { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
   .theme-name { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 7px; font-size: 11px; }
   .theme-name input { width: 100%; min-width: 0; height: 28px; padding: 4px 7px; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
   .theme-name input[aria-invalid=true] { border-color: var(--danger); }
   .theme-name input:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
   fieldset { display: grid; gap: 3px; min-width: 0; margin: 0; padding: 0; border: 0; }
-  .advanced-colors summary { margin-top: 4px; padding: 3px 0; color: var(--muted); font-size: 11px; cursor: pointer; }
-  .advanced-colors[open] summary { margin-bottom: 3px; }
   .editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-  .editor-actions span { flex: 1; }
-  .editor-actions .primary { color: var(--accent-contrast); background: var(--accent); border-color: var(--accent); }
+  .editor-actions .reset-colors { margin-inline-end: auto; }
+  .editor-actions .primary { color: var(--accent-fill-text); background: var(--accent-fill); border-color: var(--accent-fill-border); }
   .contrast-warning { color: var(--warning); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   .setting { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }

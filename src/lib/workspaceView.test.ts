@@ -5,6 +5,7 @@ import type { Backend } from "./backend.ts";
 import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "./types.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { createWorkspaceView } from "./workspaceView.ts";
+import { createWorkspaceQuery } from "./workspaceQuery.ts";
 import { normalizeRow } from "./components/project_view/state.ts";
 import { flushAllSaves } from "./saveDrain.ts";
 import type { GroupPanelState } from "./grouping.ts";
@@ -15,9 +16,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 function detail(id: string): LoadProjectResponse {
-  return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0,
-    hidden_columns: [] } }, columns: ["c1"], columns_meta: [], column_max_chars: {},
-    column_kinds: {}, color_rules: [], iocs: [], hidden_columns: [],  };
+  return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], columns_meta: [], column_max_chars: {},
+    column_kinds: {}, color_rules: [], iocs: [] };
 }
 function saved(search = "restored"): ViewState {
   return { version: 1, search, searchColumns: ["c1"], flagFilter: "critical", bookmarkedOnly: true,
@@ -104,6 +104,71 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
   assert.deepEqual(get(reopened.workspace.groupRuleIds), ownership.ids);
   reopened.workspace.clearGroupFilter();
   assert.deepEqual(get(reopened.workspace.conditionPayload), manual);
+  reopened.workspace.dispose();
+});
+
+test("a retired Groups filter pauses rows and keeps the saved view across tab restores", async () => {
+  const projectId = "old-groups";
+  const state = saved("retain this query");
+  state.condition = { type: "group", id: "root", kind: "and", collapsed: false, children: [
+    { type: "condition", id: "not-empty", column: "c1", op: "ne", value: "", exact: true, negated: false },
+    { type: "condition", id: "old-null", column: "c1", op: "regex", value: "\\A\\z", exact: true, negated: false },
+    { type: "condition", id: "manual", column: "c1", op: "eq", value: "keep", exact: true, negated: false },
+  ] };
+  state.groupPanel = { open: true, columns: ["c1"], granularities: {}, sortBy: "name", sortDirection: "asc",
+    filter: { ids: ["not-empty", "old-null"], selection: {
+      columns: ["c1"], path: [{ value: null, label: "", count: 1, children: [] }],
+    } } };
+  const original = setup({ loadViewState: async () => ({ state, status: "ok" }) }, projectId);
+  const restored = await original.view.loadSavedView(detail(projectId), null, () => true);
+  assert.ok(restored);
+  original.workspace.restoreViewConditions(restored.condition);
+  original.workspace.restoreGroupFilter(restored.groupPanel?.filter);
+  assert.match(original.notices[0], /older missing-value rules/);
+  assert.deepEqual(get(original.workspace.conditionTree), state.condition);
+  assert.equal(get(original.workspace.groupSelection), null);
+  original.workspace.removeNode("not-empty");
+  assert.ok(original.view.obsoleteGroupWarning(), "one remaining old rule keeps the view blocked");
+  await original.view.flushPersist(projectId);
+  assert.deepEqual(original.writes, []);
+  const session = original.view.snapshotSession()!;
+  assert.equal(session.writable, false);
+  assert.deepEqual(session.obsoleteGroups?.rules.map(rule => rule.id), ["not-empty", "old-null"]);
+  original.workspace.dispose();
+
+  let requests = 0;
+  const reopened = setup({ queryProjectRows: async () => {
+    requests++;
+    return { offset: 0, rows: [], total_rows: 5199, total_filtered_rows: 0, annotated_total: 0,
+      annotated_filtered: 0, annotation_revision: 0 };
+  } }, projectId);
+  const next = await reopened.view.loadSavedView(detail(projectId), session, () => true);
+  assert.ok(next);
+  reopened.workspace.restoreViewConditions(next.condition);
+  const queries = createWorkspaceQuery(reopened.workspace, {
+    backend: reopened.backend, isReady: () => true, blockReason: reopened.view.obsoleteGroupWarning,
+    restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {}, notify: () => {},
+  });
+  const filters = () => ({ search: next.search, flagFilter: next.flagFilter, bookmarkedOnly: next.bookmarkedOnly,
+    searchColumns: next.searchColumns, condition: get(reopened.workspace.conditionPayload) });
+  assert.equal(queries.initialize(filters()), false);
+  assert.match(get(reopened.workspace.queryError)?.message ?? "", /recreate the filter in Groups/);
+  queries.ensureRangeLoaded(0, 20);
+  await queries.requestPage(0, true);
+  await queries.retryFailedPage();
+  await queries.applyFilters({ ...filters(), search: "another query" }, false, true);
+  assert.equal(await queries.runLookup(() => true, async () => true), undefined);
+  assert.equal(requests, 0);
+  assert.equal(get(reopened.workspace.queryCountKnown), false);
+
+  reopened.workspace.removeNode("old-null");
+  await queries.applyFilters(filters(), false, false);
+  assert.equal(requests, 1);
+  assert.equal(get(reopened.workspace.queryError), null);
+  assert.deepEqual(get(reopened.workspace.conditionPayload), { column: "c1", op: "eq", values: ["keep"], negated: false });
+  await reopened.view.flushPersist(projectId);
+  assert.equal(reopened.writes.length, 1, "an explicit repair makes the supported view writable");
+  assert.deepEqual(reopened.writes[0].condition, get(reopened.workspace.conditionTree));
   reopened.workspace.dispose();
 });
 

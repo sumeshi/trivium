@@ -8,6 +8,10 @@ import { cloneTree } from "./viewState.ts";
 import { saveWorkspaceView, waitForWorkspaceSave } from "./workspaceSession.ts";
 import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
 import type { GroupPanelState } from "./grouping";
+import type { EditorCondition } from "./stores/condition";
+
+const obsoleteGroupMessage =
+  "This saved Groups filter uses older missing-value rules. Remove its old rules in Rules and recreate the filter in Groups. The saved view is kept until the old rules are removed.";
 
 interface ViewOptions {
   backend: Backend;
@@ -26,6 +30,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   let writable = true;
   let retryViewLoad = false;
   let disposed = false;
+  let obsoleteGroupRules: EditorCondition[] = [];
   let watching = false;
   let suspended = false;
   const subscriptions: Array<() => void> = [];
@@ -54,7 +59,9 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (connected) lastViewport = current;
     return current;
   };
-  const buildViewState = (): ViewState => {
+  const hasObsoleteGroupRules = () => workspace.hasObsoleteGroupRules(get(workspace.conditionTree), obsoleteGroupRules);
+  const obsoleteGroupWarning = () => hasObsoleteGroupRules() ? obsoleteGroupMessage : null;
+  const buildViewState = (logicalRow = viewportSnapshot().logicalRow): ViewState => {
     const panel = options.groupPanel?.();
     const groupPanel = panel && (panel.open || panel.columns.length > 0 || panel.filter) ? {
       ...panel,
@@ -78,7 +85,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       columnOrder: [...get(workspace.columnOrder)],
       columnFormats: { ...get(workspace.columnFormats) },
       ...(groupPanel ? { groupPanel } : {}),
-      logicalRow: viewportSnapshot().logicalRow,
+      logicalRow,
     };
   };
   const snapshotSession = (): WorkspaceSession | null => {
@@ -86,18 +93,20 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (disposed || !options.isReady() || !projectId) return null;
     const viewport = viewportSnapshot();
     const queryError = get(workspace.queryError);
+    const obsolete = hasObsoleteGroupRules();
     workspace.rememberOffset(viewport.logicalRow);
     return {
-      projectId, view: buildViewState(), selectedRowIds: [...get(workspace.selectedRowIds)],
-      selectionSignature: options.signature(), history: workspace.snapshotHistory(),
+      projectId, view: buildViewState(viewport.logicalRow), selectedRowIds: [...get(workspace.selectedRowIds)],
+      selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
-      scrollLeft: viewport.scrollLeft, writable,
+      scrollLeft: viewport.scrollLeft, writable: writable && !obsolete,
+      ...(obsolete ? { obsoleteGroups: { rules: structuredClone(obsoleteGroupRules), writable } } : {}),
       ...(retryViewLoad ? { retryViewLoad: true } : {}),
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
   const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
-    if (disposed || !projectId || !writable || !options.isReady() || projectId !== get(workspace.currentProjectId)) return;
+    if (disposed || !projectId || !writable || hasObsoleteGroupRules() || !options.isReady() || projectId !== get(workspace.currentProjectId)) return;
     const state = buildViewState();
     try { await saveWorkspaceView(options.backend, projectId, state); }
     catch (error) {
@@ -107,7 +116,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     }
   };
   const schedulePersist = () => {
-    if (disposed || suspended || !writable || !options.isReady()) return;
+    if (disposed || suspended || !writable || hasObsoleteGroupRules() || !options.isReady()) return;
     cancelScheduled();
     timer = setTimeout(() => { timer = null; void flushPersist(get(workspace.currentProjectId)); }, 250);
   };
@@ -138,7 +147,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     isCurrent: () => boolean,
   ): Promise<SavedView | null | undefined> => {
     cancelScheduled();
-    writable = session?.writable ?? true;
+    writable = session?.obsoleteGroups?.writable ?? session?.writable ?? true;
+    obsoleteGroupRules = [];
     retryViewLoad = session?.retryViewLoad ?? false;
     const projectId = detail.project.meta.id;
     let state: ViewState | null = session?.view ?? null;
@@ -169,6 +179,9 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
         writable = false;
         notify("Saved view settings could not be restored. The file is kept; changes in this session will not overwrite it.");
       } else {
+        obsoleteGroupRules = session?.obsoleteGroups?.rules ??
+          workspace.obsoleteGroupRules(saved.condition, saved.groupPanel?.filter);
+        if (workspace.hasObsoleteGroupRules(saved.condition, obsoleteGroupRules)) notify(obsoleteGroupMessage);
         const warnings = viewStateWarnings(state, detail.columns);
         if (warnings.length > 0) {
           writable = false;
@@ -189,5 +202,5 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (value) cancelScheduled();
   };
   return { buildViewState, snapshotSession, flushPersist, schedulePersist, watch, cancelScheduled,
-    suspendPersistence, loadSavedView };
+    suspendPersistence, loadSavedView, obsoleteGroupWarning };
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { displayColumnOrder, moveDisplayColumn } from "./columnLayoutActions.ts";
-import { frozenColumnLayout } from "./frozenColumns.ts";
+import { tableColumnLayout } from "./columnWindow.ts";
 
 test('restoring an order drops removed and duplicate IDs and appends new columns', () => {
   assert.deepEqual(displayColumnOrder(['a', 'b', 'c'], ['c', 'removed', 'c']), ['c', 'a', 'b']);
@@ -32,7 +32,8 @@ test("invalid, self and already adjacent drops leave the existing layout untouch
 test("frozen prefixes follow the new display order while hidden IDs retain the boundary", () => {
   const order = moveDisplayColumn(["record", "hidden", "time", "message"], "time", "record");
   const visible = order.filter((id) => id !== "hidden");
-  const frozen = frozenColumnLayout(order, visible, [180, 100, 240], "record", 450);
-  assert.deepEqual([...frozen.offsets], [["time", 450], ["record", 630]]);
-  assert.equal(frozen.width, 730);
+  const layout = tableColumnLayout(order, visible, [180, 100, 240], "record", 450);
+  const frozen = layout.columns.filter(({ frozen }) => frozen);
+  assert.deepEqual(frozen.map(({ id, left }) => [id, left]), [["time", 450], ["record", 630]]);
+  assert.equal(frozen[1].left + frozen[1].width, 730);
 });

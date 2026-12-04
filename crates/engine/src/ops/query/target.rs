@@ -30,13 +30,13 @@ pub fn reset_resolve_count() {
     RESOLVE_COUNT.store(0, Ordering::Relaxed);
 }
 
-/// Shared query contract for investigation operations.
+/// Filter criteria shared by table queries and population analyses.
 ///
 /// `search_columns` is the search scope, not the visible or output columns.
 /// `None` or an empty list means every data column.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, ts_rs::TS)]
 #[ts(optional_fields = nullable)]
-pub struct QuerySpec {
+pub struct QueryFilters {
     #[serde(default)]
     pub search: Option<String>,
     #[serde(default, rename = "searchColumns")]
@@ -47,10 +47,26 @@ pub struct QuerySpec {
     pub flag_filter: Option<String>,
     #[serde(default, rename = "bookmarkedOnly")]
     pub bookmarked_only: Option<bool>,
+}
+
+/// Filters and row order for operations whose output follows table order.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
+pub struct QuerySpec {
+    #[serde(flatten)]
+    pub filters: QueryFilters,
     #[serde(default, rename = "sortKey")]
     pub sort_key: Option<String>,
     #[serde(default, rename = "sortDirection")]
     pub sort_direction: Option<String>,
+}
+
+impl QueryFilters {
+    fn validate(&self) -> Result<(), AppError> {
+        FlagFilterMask::parse(self.flag_filter.as_deref())?;
+        crate::search::validate_search_query(self.search.as_deref().unwrap_or_default())
+            .map_err(AppError::Message)
+    }
 }
 
 impl QuerySpec {
@@ -63,9 +79,7 @@ impl QuerySpec {
                 )));
             }
         }
-        FlagFilterMask::parse(self.flag_filter.as_deref())?;
-        crate::search::validate_search_query(self.search.as_deref().unwrap_or_default())
-            .map_err(AppError::Message)
+        self.filters.validate()
     }
 }
 
@@ -95,18 +109,33 @@ pub fn resolve_target(
     spec.validate_filter()?;
     // An empty search scope is the same as "every data column".
     let search_columns = spec
+        .filters
         .search_columns
         .as_deref()
         .filter(|requested| !requested.is_empty());
     let prepared = PreparedQuery::prepare(
         all_columns,
         search_columns,
-        spec.search.as_deref(),
-        spec.condition.as_ref(),
+        spec.filters.search.as_deref(),
+        spec.filters.condition.as_ref(),
     )?;
-    resolve_target_prepared(df, spec, flags, &prepared, None, job)
+    let (filtered, annotated_filtered) =
+        resolve_target_prepared(df, spec, flags, &prepared, None, job)?;
+    Ok(ResolvedTarget {
+        filtered,
+        annotated_filtered,
+        annotated_total: count_flagged_rows(flags, df.height()),
+    })
 }
 
+pub(super) fn count_flagged_rows(flags: &HashMap<usize, FlagEntry>, total_rows: usize) -> usize {
+    flags
+        .iter()
+        .filter(|(index, entry)| **index < total_rows && entry.is_flagged())
+        .count()
+}
+
+/// Resolve display-ordered IDs and their filtered annotation count.
 pub(super) fn resolve_target_prepared(
     df: &DataFrame,
     spec: &QuerySpec,
@@ -114,7 +143,7 @@ pub(super) fn resolve_target_prepared(
     prepared: &PreparedQuery,
     ordered_candidates: Option<(&[usize], Vec<bool>)>,
     job: &JobContext,
-) -> Result<ResolvedTarget, AppError> {
+) -> Result<(Vec<usize>, usize), AppError> {
     record_resolution();
     let mut filtered = Vec::new();
     let candidates = ordered_candidates.as_ref().map(|(_, mask)| mask.as_slice());
@@ -151,16 +180,7 @@ pub(super) fn resolve_target_prepared(
             job,
         )?;
     }
-    let annotated_total = flags
-        .iter()
-        .filter(|(index, entry)| **index < df.height() && flag_population(&entry.flag) != 8)
-        .count();
-
-    Ok(ResolvedTarget {
-        filtered,
-        annotated_filtered,
-        annotated_total,
-    })
+    Ok((filtered, annotated_filtered))
 }
 
 pub(super) fn record_resolution() {
@@ -180,11 +200,11 @@ pub(super) fn append_matching_rows(
     output: &mut Vec<usize>,
     job: &JobContext,
 ) -> Result<usize, AppError> {
-    let flag_filter = FlagFilterMask::parse(spec.flag_filter.as_deref())?;
+    let flag_filter = FlagFilterMask::parse(spec.filters.flag_filter.as_deref())?;
     // Unflagged selections commonly include most rows. Keep their late filter
     // rather than adding an annotation lookup for every nonmatching text row.
     let annotation_eligible = if prepared.has_predicate()
-        && (spec.bookmarked_only == Some(true) || !flag_filter.matches_population(8))
+        && (spec.filters.bookmarked_only == Some(true) || !flag_filter.matches_population(8))
     {
         let mut eligible = Vec::with_capacity(frame.height());
         for index in 0..frame.height() {
@@ -199,7 +219,7 @@ pub(super) fn append_matching_rows(
             eligible.push(
                 flag_filter
                     .matches_population(entry.map_or(8, |entry| flag_population(&entry.flag)))
-                    && (spec.bookmarked_only != Some(true)
+                    && (spec.filters.bookmarked_only != Some(true)
                         || entry.is_some_and(|entry| entry.bookmarked)),
             );
         }
@@ -223,7 +243,8 @@ pub(super) fn append_matching_rows(
         let entry = flags.get(&row_id);
         let population = entry.map_or(8, |entry| flag_population(&entry.flag));
         if !flag_filter.matches_population(population)
-            || (spec.bookmarked_only == Some(true) && !entry.is_some_and(|entry| entry.bookmarked))
+            || (spec.filters.bookmarked_only == Some(true)
+                && !entry.is_some_and(|entry| entry.bookmarked))
         {
             continue;
         }

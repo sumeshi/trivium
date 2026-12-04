@@ -4,10 +4,10 @@
   import { get } from 'svelte/store';
   import { open } from '@tauri-apps/plugin-dialog';
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import { applyPresetAndSaveColumns, changedPresetLayout } from '../../presetView';
+  import { applyPresetView, changedPresetLayout } from '../../presetView';
   import { presetFileName } from '../../presetFileName';
   import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
-  import { acceptSave, acceptSavePreparation } from '../../saveDrain';
+  import { acceptSavePreparation } from '../../saveDrain';
   import { showToast } from '../../utils/toast';
   import { useWorkspace } from "../../workspaceContext";
   const workspace = useWorkspace();
@@ -24,19 +24,15 @@
   let error = '';
   let notice = '';
   let warning = '';
-  let phase: 'choosing-destination' | 'writing-preset' | 'reading-preset' | 'writing-columns' | null = null;
+  let phase: 'choosing-destination' | 'writing-preset' | 'reading-preset' | null = null;
   let destroyed = false;
   onDestroy(() => { destroyed = true; });
   $: busy = phase !== null;
-  const writeStarted = () => phase === 'writing-preset' || phase === 'writing-columns';
+  const writeStarted = () => phase === 'writing-preset';
 
   export function blocksDrawerNavigation(): boolean {
     return phase === 'choosing-destination' || phase === 'reading-preset';
   }
-  export function blocksProjectNavigation(): boolean {
-    return blocksDrawerNavigation() || phase === 'writing-columns';
-  }
-
   const clearMessages = () => {
     error = '';
     notice = '';
@@ -97,12 +93,11 @@
       return;
     }
     const service = $backend, projectId = $projectDetail.project.meta.id;
-    const sourceName = $projectDetail.project.meta.source_file_name || $projectDetail.project.meta.name;
     const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;
     clearMessages();
     phase = 'reading-preset';
     try {
-      await acceptSave(async () => {
+      await acceptSavePreparation(async () => {
         const selected = await open({
           multiple: false,
           filters: [{ name: 'Trivium preset', extensions: caseInsensitivePickerExtensions(['json']) }],
@@ -120,20 +115,13 @@
           warning = `Unknown columns: ${preset.unknown_columns.join(', ')}`;
           return;
         }
-        phase = 'writing-columns';
-        await applyPresetAndSaveColumns(workspace, preset, {
-          setColumnWidths: widths => dispatch('columnWidths', widths),
-          saveHiddenColumns: hiddenColumns => service.setHiddenColumns({ projectId, hiddenColumns }),
-        });
-        if (isCurrent()) notice = 'Preset applied.';
-      }, () => !writeStarted());
+        applyPresetView(workspace, preset);
+        if (preset.columnWidths !== undefined) dispatch('columnWidths', { ...preset.columnWidths });
+        notice = 'Preset applied.';
+      });
     } catch (err) {
       console.error(err);
-      if (writeStarted()) {
-        const message = errorMessage(err, 'Could not save visible columns.');
-        if (isCurrent()) error = `Preset applied. ${message}`;
-        else showToast(`Preset applied for ${sourceName}. ${message}`, 'error');
-      } else if (isCurrent()) error = errorMessage(err, 'Failed to apply preset.');
+      if (isCurrent()) error = errorMessage(err, 'Failed to apply preset.');
     } finally {
       phase = null;
     }
@@ -142,8 +130,7 @@
 
 <div class="stats-panel">
   <p class="condition-count preset-description">Saves search, flag / bookmark filters, rules, hidden columns, sort and column layout.</p>
-  <div class="condition-toolbar">
-    <span class="filter-label">Preset</span>
+  <div class="preset-actions">
     <button type="button" class="ghost compact-action" on:click={savePreset} disabled={busy || !ready}>
       Save preset file
     </button>
@@ -159,3 +146,8 @@
     <p class="condition-count">{notice}</p>
   {/if}
 </div>
+
+<style>
+  .preset-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+  .preset-actions button { flex: 1 1 8rem; min-width: 0; height: auto; min-height: 27px; padding-block: 4px; }
+</style>

@@ -71,7 +71,6 @@ pub fn load_project_with_job(
         project: ProjectSummary { meta: meta.clone() },
         columns: columns.ids(),
         columns_meta: columns.columns().to_vec(),
-        hidden_columns: meta.hidden_columns,
         column_max_chars: profile.widths,
         column_kinds: profile.kinds,
         iocs,

@@ -2,7 +2,11 @@
 use std::{fs, path::Path};
 
 use trivium_engine::{
-    import::csv::{build_delimiter, BatchLimits, CsvImporter},
+    import::{
+        csv::{build_delimiter, BatchLimits, CsvImporter},
+        options::TextEncoding,
+        text_encoding::prepare_source,
+    },
     jobs::JobContext,
     ops::export::{export_project, ExportProjectPayload},
     ops::projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
@@ -168,14 +172,25 @@ fn unicode_boms_import_exact_values_and_invalid_utf32_leaves_no_partial_case() {
 fn short_utf8_bom_and_utf16_inputs_still_decode_through_tiny_buffers() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("short.csv");
-    for bytes in [
+    let job = JobContext::none();
+    for (index, bytes) in [
         vec![0xEF, 0xBB, 0xBF, b'x'],
         vec![0xFF, 0xFE, b'x', 0],
         vec![0xFE, 0xFF, 0, b'x'],
-    ] {
-        fs::write(&path, bytes).unwrap();
-        let mut importer = CsvImporter::open(
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        fs::write(&path, &bytes).unwrap();
+        let source = prepare_source(
             &path,
+            &root.path().join(format!("decoded-{index}.csv")),
+            TextEncoding::Auto,
+            &job,
+        )
+        .unwrap();
+        let mut importer = CsvImporter::open(
+            &source.path,
             None,
             BatchLimits {
                 max_rows: 1,
@@ -185,7 +200,8 @@ fn short_utf8_bom_and_utf16_inputs_still_decode_through_tiny_buffers() {
         )
         .unwrap();
         assert_eq!(importer.columns()[0].source, "x");
-        assert!(importer.next_batch(&JobContext::none()).unwrap().is_none());
+        assert!(importer.next_batch(&job).unwrap().is_none());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }
 

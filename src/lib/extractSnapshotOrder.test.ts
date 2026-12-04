@@ -38,7 +38,7 @@ test('extraction freezes its request after earlier annotations and before later 
     assert.equal(payload.requestId, undefined);
     order.push('scan'); await scanning.promise; return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id: 'snapshot', name: 'Extract Test',
       source_file_name: 'Extract Test.csv', created_at: '2026-11-16', total_records: 1,
-      flagged_records: 0, hidden_columns: [] } };
+      flagged_records: 0 } };
   }, async backend => {
     const first = backend.updateFlag({ projectId: 'extract-snapshot', rowIndex: 0, flag: 'safe' });
     const args = { ...request('extract-snapshot'), requestId: 'scan-owner' };

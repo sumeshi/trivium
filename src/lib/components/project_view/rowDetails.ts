@@ -1,6 +1,6 @@
-import type { GetCellResult, GetRowCellsResult } from "./backend";
-import type { Cell } from "./types";
-import { errorMessage } from "./errors.ts";
+import type { GetCellResult, GetRowCellsResult } from "../../backend";
+import type { Cell } from "../../types";
+import { errorMessage } from "../../errors.ts";
 
 export type DetailTarget = { projectId: string; rowIndex: number; columnId: string };
 export type DetailField =

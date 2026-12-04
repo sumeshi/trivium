@@ -1,9 +1,9 @@
 import { get } from "svelte/store";
 import { annotationChanges } from "./annotationVersions.ts";
 import type { AnnotationChange } from "./generated/engine";
-import type { ConditionNode } from "./types";
+import type { ConditionNode, QueryFilters } from "./types";
 import { parseFlagFilter } from "./flagFilters.ts";
-import { normalizeFlag, type AppliedFilters } from "./components/project_view/state.ts";
+import { normalizeFlag } from "./components/project_view/state.ts";
 import type { WorkspaceController } from "./workspaceController";
 
 interface AnnotationCallbacks {
@@ -16,8 +16,8 @@ function conditionReadsTags(node: ConditionNode | null): boolean {
   return "tag" in node || ("children" in node && node.children.some(conditionReadsTags));
 }
 
-export function annotationChangeAffectsResult(filters: AppliedFilters, change?: AnnotationChange): boolean {
-  const selected = parseFlagFilter(filters.flag) ?? [];
+export function annotationChangeAffectsResult(filters: QueryFilters, change?: AnnotationChange): boolean {
+  const selected = parseFlagFilter(filters.flagFilter) ?? [];
   const readsTags = /@tag"?:/i.test(filters.search) || conditionReadsTags(filters.condition);
   if (!change) return filters.bookmarkedOnly || readsTags || (selected.length > 0 && selected.length < 4);
 

@@ -5,13 +5,13 @@ use uuid::Uuid;
 
 use super::{
     labels::unknown_sort_column,
-    page::{flag_population, is_unrestricted_flag_filter},
+    page::is_unrestricted_flag_filter,
     page_read::is_unconditional_page,
     result_cache::{self, CachedResult},
     search::PreparedQuery,
     singleflight,
     stream::{candidate_mask, resolve_source_order},
-    target::{record_resolution, resolve_target_prepared, QuerySpec, ResolvedTarget},
+    target::{count_flagged_rows, record_resolution, resolve_target_prepared, QuerySpec},
 };
 use crate::{
     error::AppError,
@@ -43,14 +43,25 @@ pub fn resolve_project_target(
     spec: &QuerySpec,
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
+    resolve_project_target_and_meta(store, project_id, spec, job).map(|(_, target)| target)
+}
+
+pub(in crate::ops) fn resolve_project_target_and_meta(
+    store: &ProjectsStore,
+    project_id: Uuid,
+    spec: &QuerySpec,
+    job: &JobContext,
+) -> Result<(ProjectMeta, ResolvedProjectTarget), AppError> {
     job.check_cancelled()?;
     let meta = store
         .try_find(&project_id)
         .map_err(AppError::from)?
         .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    job.check_cancelled()?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
-    resolve_project_target_with_resolved_labels(store, &meta, &spec, job)
+    let target = resolve_project_target_with_resolved_labels(store, &meta, &spec, job)?;
+    Ok((meta, target))
 }
 
 /// Resolve a search whose original input was checked before replacing its labels.
@@ -70,29 +81,27 @@ pub(super) fn resolve_project_target_with_resolved_labels(
         .filter(|name| !is_internal_column(name))
         .cloned()
         .collect();
-    resolve_project_target_with_metadata(store, meta, spec, columns, total_rows, job)
+    job.check_cancelled()?;
+    let snapshot = load_flag_snapshot(&store.database_path(&meta.id)).map_err(AppError::from)?;
+    resolve_project_target_with_metadata(store, meta, spec, columns, total_rows, snapshot, job)
 }
 
-/// Reuse the caller's validated columns, row count and resolved search labels
-/// within this operation. Nothing is retained across requests.
+/// Reuse the caller's validated columns, row count, resolved search labels and annotation snapshot.
 pub(super) fn resolve_project_target_with_metadata(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     spec: &QuerySpec,
     columns: Vec<String>,
     total_rows: usize,
+    snapshot: (HashMap<usize, FlagEntry>, u64),
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
     job.check_cancelled()?;
     let project_id = meta.id;
     let path = store.project_dir(&project_id).join("data.parquet");
-    let (flags, revision) =
-        load_flag_snapshot(&store.database_path(&project_id)).map_err(AppError::from)?;
+    let (flags, revision) = snapshot;
     let flags = Arc::new(flags);
-    let annotated_total = flags
-        .iter()
-        .filter(|(index, entry)| **index < total_rows && flag_population(&entry.flag) != 8)
-        .count();
+    let annotated_total = count_flagged_rows(&flags, total_rows);
     if is_unconditional_page(spec) {
         job.check_cancelled()?;
         return Ok(ResolvedProjectTarget {
@@ -110,9 +119,9 @@ pub(super) fn resolve_project_target_with_metadata(
     let result = singleflight::resolve_once(key.clone(), job, || {
         let mut prepared = PreparedQuery::prepare(
             &columns,
-            spec.search_columns.as_deref(),
-            spec.search.as_deref(),
-            spec.condition.as_ref(),
+            spec.filters.search_columns.as_deref(),
+            spec.filters.search.as_deref(),
+            spec.filters.condition.as_ref(),
         )?;
         // Validate the complete new query before reusing a narrower cached
         // population. Even an empty cached result must not hide invalid rules.
@@ -123,7 +132,7 @@ pub(super) fn resolve_project_target_with_metadata(
             Some(refinement)
                 if prepared.refine(
                     &columns,
-                    spec.search_columns.as_deref(),
+                    spec.filters.search_columns.as_deref(),
                     refinement.search_prefix,
                     refinement.condition_prefix,
                     refinement.search_terms,
@@ -138,13 +147,9 @@ pub(super) fn resolve_project_target_with_metadata(
         prepared.configure_json_formats(meta)?;
         let mut projection = prepared.projection();
         job.report_progress(1, Some(3), Some("Evaluating query".into()));
-        let target = if candidates.is_some_and(Vec::is_empty) {
+        let (filtered, annotated_filtered) = if candidates.is_some_and(Vec::is_empty) {
             record_resolution();
-            ResolvedTarget {
-                filtered: Vec::new(),
-                annotated_filtered: 0,
-                annotated_total,
-            }
+            (Vec::new(), 0)
         } else if let Some(sort_key) = spec
             .sort_key
             .as_deref()
@@ -191,15 +196,10 @@ pub(super) fn resolve_project_target_with_metadata(
         {
             return Err(AppError::Message("Project not found.".into()));
         }
-        Ok(CachedResult::new(
-            target.filtered,
-            target.annotated_filtered,
-            target.annotated_total,
-            revision,
-        ))
+        Ok(CachedResult::new(filtered, annotated_filtered, revision))
     })?;
     let annotated_filtered = if result.ids.len() == total_rows
-        && is_unrestricted_flag_filter(spec.flag_filter.as_deref())
+        && is_unrestricted_flag_filter(spec.filters.flag_filter.as_deref())
     {
         annotated_total
     } else if result.annotation_revision == revision {
@@ -208,16 +208,12 @@ pub(super) fn resolve_project_target_with_metadata(
         result
             .ids
             .iter()
-            .filter(|index| {
-                flags
-                    .get(index)
-                    .is_some_and(|entry| flag_population(&entry.flag) != 8)
-            })
+            .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
             .count()
     };
     if result.annotation_revision != revision {
         if let Some(key) = key.as_ref() {
-            result_cache::cache_refresh_counts(key, revision, annotated_total, annotated_filtered);
+            result_cache::cache_refresh_filtered_count(key, revision, annotated_filtered);
         }
     }
     Ok(ResolvedProjectTarget {

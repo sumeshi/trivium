@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 import { beginThemePreview, importThemeFile, setTheme, theme } from "./theme.ts";
-import { createThemeDraft, themeContrastWarning, validThemeDraft, withPreviewColor } from "./themeEditor.ts";
+import { createThemeDraft, THEME_FIELDS, themeContrastWarning, validThemeDraft, withPreviewColor } from "./themeEditor.ts";
 import { EDITABLE_THEME_COLORS, getUserTheme, normalizeThemeHex, themeTokens } from "./themeModel.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./saveDrain.ts";
 
@@ -66,10 +66,11 @@ async function environment(run: (f: {
   }
 }
 
-test("theme drafts expose inherited editable colors without changing builtin or semantic values", () => {
+test("six theme controls retain inherited colors without changing built-in or semantic values", () => {
   const original = themeTokens("dark");
   const draft = createThemeDraft("dark", "editor-model-copy");
-  assert.deepEqual(Object.keys(draft.colors).sort(), [...EDITABLE_THEME_COLORS].sort());
+  assert.deepEqual(THEME_FIELDS.map(field => field.key), ["bg", "surface", "fg", "muted", "accent", "border"]);
+  assert.deepEqual(Object.keys(draft.colors).sort(), EDITABLE_THEME_COLORS.filter(key => key !== "accent-border").sort());
   const painted = withPreviewColor(draft, "surface", "#AbC");
   assert.equal(painted.colors.surface, "#aabbcc");
   assert.equal(draft.colors.surface, original.surface);
@@ -80,7 +81,7 @@ test("theme drafts expose inherited editable colors without changing builtin or 
   assert.equal(validThemeDraft({ ...draft, colors: { ...draft.colors, fg: "#1" } }), null);
   assert.equal(validThemeDraft({ ...draft, name: " " }), null);
   assert.equal(themeContrastWarning(draft), "");
-  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, fg: draft.colors.surface } }), /Text.*low contrast/);
+  assert.match(themeContrastWarning({ ...draft, colors: { ...draft.colors, fg: draft.colors.surface } }), /Main text.*low contrast/);
 });
 
 test("editing previews paint only and cancel restores the selected theme without writing preferences", async () => {
@@ -90,6 +91,7 @@ test("editing previews paint only and cancel restores the selected theme without
     const preview = beginThemePreview(), draft = createThemeDraft("dark", "editor-cancel-copy");
     preview.apply(withPreviewColor(draft, "accent", "#123456"));
     assert.equal(f.styles.get("--accent"), "#123456");
+    assert.equal(f.styles.has("--accent-border"), false);
     assert.equal(get(theme), "dark");
     await turn();
     assert.deepEqual([...f.files], files); assert.deepEqual([...f.cache], cache);
@@ -114,6 +116,7 @@ test("saving a builtin copy and editing the saved profile retain its ID and pers
     assert.equal(JSON.parse(f.cache.get("trivium:theme")!).theme, get(theme));
     const saved = JSON.parse(f.files.get("/managed/themes/editor-roundtrip-copy.json")!);
     assert.equal(saved.name, draft.name); assert.equal(saved.colors.accent, "#345678");
+    assert.equal(Object.hasOwn(saved.colors, "accent-border"), false);
     const editing = createThemeDraft(get(theme), "unused-new-id");
     assert.equal(editing.id, draft.id);
     editing.colors.accent = "#654321";
@@ -121,6 +124,29 @@ test("saving a builtin copy and editing the saved profile retain its ID and pers
     assert.equal(get(theme), "user:editor-roundtrip-copy");
     assert.equal(getUserTheme(get(theme))?.colors.accent, "#654321");
     assert.equal([...f.files.keys()].filter(path => path.startsWith("/managed/themes/")).length, 1);
+  });
+});
+
+test("accent edits inherit focus color unless the imported profile specifies one", async () => {
+  await environment(async f => {
+    for (const [id, border] of [["editor-auto-focus", undefined], ["editor-fixed-focus", "#729ace"]]) {
+      const path = `/source/${id}.json`;
+      f.files.set(path, JSON.stringify({ type: "trivium-theme", version: 1, id, name: id, base: "trivium",
+        colors: { accent: "#123456", "accent-border": border, "surface-weak": "#223344" } }));
+      const imported = await importThemeFile(path);
+      assert.ok(imported);
+      const draft = createThemeDraft(imported, "unused-new-id");
+      assert.equal(Object.hasOwn(draft.colors, "accent-border"), border !== undefined);
+      const preview = beginThemePreview();
+      const edited = withPreviewColor(draft, "accent", "#abcdef");
+      assert.ok(preview.apply(edited));
+      assert.equal(f.styles.get("--accent"), "#abcdef");
+      assert.equal(f.styles.get("--accent-border"), border);
+      await preview.save(edited);
+      const stored = getUserTheme(imported)!;
+      assert.equal(stored.colors["accent-border"], border);
+      assert.equal(stored.colors["surface-weak"], "#223344");
+    }
   });
 });
 

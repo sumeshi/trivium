@@ -1,5 +1,6 @@
 //! Flexible spellings change comparison keys, never stored or exported evidence.
 use std::fs;
+use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::json;
 use trivium_engine::{
@@ -79,7 +80,10 @@ fn flexible_dates_share_sort_filter_analysis_bulk_and_export_instants() {
         negated: false,
     });
     let filtered = QuerySpec {
-        condition: Some(condition.clone()),
+        filters: QueryFilters {
+            condition: Some(condition.clone()),
+            ..spec.filters
+        },
         ..spec
     };
     let matched = ops::rows::query_project_rows(
@@ -118,12 +122,15 @@ fn flexible_dates_share_sort_filter_analysis_bulk_and_export_instants() {
             offset: None,
             limit: None,
             spec: QuerySpec {
-                condition: Some(Node::Condition(Condition {
-                    column: column.clone(),
-                    op: Op::Eq,
-                    values: vec![values[1].into()],
-                    negated: false,
-                })),
+                filters: QueryFilters {
+                    condition: Some(Node::Condition(Condition {
+                        column: column.clone(),
+                        op: Op::Eq,
+                        values: vec![values[1].into()],
+                        negated: false,
+                    })),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         },

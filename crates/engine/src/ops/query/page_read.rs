@@ -8,13 +8,14 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use polars::prelude::DataFrame;
+use rusqlite::Connection;
 
 use crate::{
     condition::PreparedNode,
     error::AppError,
     jobs::JobContext,
     models::{ColorRule, ProjectRow},
-    storage::load_color_rules,
+    storage::load_color_rules_on,
 };
 
 use super::page::is_unrestricted_flag_filter;
@@ -23,12 +24,13 @@ use super::target::QuerySpec;
 
 pub(in crate::ops) fn is_unconditional_page(spec: &QuerySpec) -> bool {
     is_source_order_unsearched(spec)
-        && is_unrestricted_flag_filter(spec.flag_filter.as_deref())
-        && spec.bookmarked_only != Some(true)
+        && is_unrestricted_flag_filter(spec.filters.flag_filter.as_deref())
+        && spec.filters.bookmarked_only != Some(true)
 }
 
 pub(super) fn is_source_order_unsearched(spec: &QuerySpec) -> bool {
     let search_empty = spec
+        .filters
         .search
         .as_deref()
         .map(str::trim)
@@ -38,7 +40,7 @@ pub(super) fn is_source_order_unsearched(spec: &QuerySpec) -> bool {
         .as_deref()
         .map(str::trim)
         .is_none_or(str::is_empty);
-    search_empty && spec.condition.is_none() && sort_empty
+    search_empty && spec.filters.condition.is_none() && sort_empty
 }
 
 pub(super) struct PageColorRule {
@@ -47,12 +49,13 @@ pub(super) struct PageColorRule {
 }
 
 pub(super) fn load_page_color_rules(
+    db: &Connection,
     project_dir: &Path,
     data_columns: &[String],
 ) -> Vec<PageColorRule> {
     // Colors are decorative: a missing or malformed colors setting must never
     // fail a query, so fall back to "no rules" instead of propagating.
-    match load_color_rules(project_dir) {
+    match load_color_rules_on(db) {
         Ok(rules) => rules
             .unwrap_or_default()
             .into_iter()

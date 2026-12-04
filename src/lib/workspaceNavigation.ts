@@ -58,7 +58,7 @@ export function createWorkspaceNavigation(
     options.beforeScroll();
     applyScrollOffset(center ? centeredTop(target) : target, total);
     workspace.rememberOffset(rowOffset());
-    void queries.requestJumpPage(Math.floor(target / PAGE_SIZE));
+    void queries.requestViewportPage(Math.floor(target / PAGE_SIZE));
   };
 
   const navigationQuery = () => {

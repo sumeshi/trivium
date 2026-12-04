@@ -4,10 +4,10 @@ import { get } from "svelte/store";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "./workspaceAnnotations.ts";
 import { forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged } from "./annotationVersions.ts";
-import type { AppliedFilters } from "./components/project_view/state.ts";
+import type { QueryFilters } from "./types.ts";
 import type { AnnotationChange } from "./generated/engine.ts";
 
-const filters: AppliedFilters = { search: "", flag: "all", bookmarkedOnly: false, searchColumns: [], condition: null };
+const filters: QueryFilters = { search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null };
 const flagChange = (previousFlag: string, flag: string, bookmarked = false): AnnotationChange => ({
   previousFlag, flag, bookmarked, bookmarkChanged: false, tagsChanged: false,
 });
@@ -65,7 +65,7 @@ test("active observers receive only their own case's changes, with one notificat
 });
 
 test("a flag or bookmark edit refreshes only when it changes the combined eligibility", () => {
-  const multiFlag: AppliedFilters = { ...filters, flag: "safe|suspicious" };
+  const multiFlag: QueryFilters = { ...filters, flagFilter: "safe|suspicious" };
   const bookmarkOnly = { ...filters, bookmarkedOnly: true };
   const combined = { ...multiFlag, bookmarkedOnly: true };
   const addBookmark = { ...flagChange("safe", "safe", true), bookmarkChanged: true };
@@ -73,7 +73,7 @@ test("a flag or bookmark edit refreshes only when it changes the combined eligib
   assert.equal(annotationChangeAffectsResult(filters, flagChange("", "safe")), false);
   assert.equal(annotationChangeAffectsResult(multiFlag, flagChange("safe", "suspicious")), false);
   assert.equal(annotationChangeAffectsResult(multiFlag, flagChange("safe", "")), true);
-  assert.equal(annotationChangeAffectsResult({ ...filters, flag: "none" }, flagChange("safe", "")), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flagFilter: "none" }, flagChange("safe", "")), true);
   assert.equal(annotationChangeAffectsResult(multiFlag, addBookmark), false);
   assert.equal(annotationChangeAffectsResult(bookmarkOnly, flagChange("safe", "", true)), false);
   assert.equal(annotationChangeAffectsResult(bookmarkOnly, removeBookmark), true);
@@ -93,7 +93,7 @@ test("tag search refreshes for changed tags and ignores unrelated edits", () => 
 });
 
 test("structured tag rules refresh for tag membership edits in nested and negated expressions", () => {
-  const condition: AppliedFilters["condition"] = { kind: "or", children: [
+  const condition: QueryFilters["condition"] = { kind: "or", children: [
     { column: "c1", op: "eq", values: ["WS01"], negated: false },
     { kind: "and", children: [{ tag: "review", negated: true }, { tag: 'quoted:"a|b"', negated: false }] },
   ] };
@@ -104,7 +104,7 @@ test("structured tag rules refresh for tag membership edits in nested and negate
   assert.equal(annotationChangeAffectsResult(tagFilter, noteEdit), false);
   assert.equal(annotationChangeAffectsResult(tagFilter, flagChange("safe", "critical")), false);
   assert.equal(annotationChangeAffectsResult(tagFilter, undefined), true);
-  assert.equal(annotationChangeAffectsResult({ ...tagFilter, flag: "critical" }, tagEdit), false,
+  assert.equal(annotationChangeAffectsResult({ ...tagFilter, flagFilter: "critical" }, tagEdit), false,
     "a row excluded by the independent flag gate cannot enter by changing tags");
   assert.equal(annotationChangeAffectsResult({ ...tagFilter, bookmarkedOnly: true }, tagEdit), false);
   assert.equal(annotationChangeAffectsResult({ ...tagFilter, bookmarkedOnly: true }, { ...tagEdit, bookmarked: true }), true);
@@ -112,8 +112,8 @@ test("structured tag rules refresh for tag membership edits in nested and negate
 
 test("an unknown annotation update only refreshes annotation-dependent results", () => {
   assert.equal(annotationChangeAffectsResult(filters, undefined), false);
-  assert.equal(annotationChangeAffectsResult({ ...filters, flag: "safe|suspicious|critical|none" }, undefined), false);
-  assert.equal(annotationChangeAffectsResult({ ...filters, flag: "none" }, undefined), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flagFilter: "safe|suspicious|critical|none" }, undefined), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flagFilter: "none" }, undefined), true);
   assert.equal(annotationChangeAffectsResult({ ...filters, bookmarkedOnly: true }, undefined), true);
   assert.equal(annotationChangeAffectsResult({ ...filters, search: "-@tag:*" }, undefined), true);
 });

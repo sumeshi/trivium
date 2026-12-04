@@ -13,8 +13,7 @@
   import type { ColumnDisplayFormat } from '../../dateDisplay';
   import TableRow from './TableRow.svelte';
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
-  import { annotationColumnLayout, frozenColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../frozenColumns';
-  import { errorMessage } from '../../errors';
+  import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../frozenColumns';
   import {
     ROW_HEIGHT, PAGE_SIZE, SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH, MEMO_COL_WIDTH,
     MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
@@ -44,7 +43,7 @@
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, selectedRowIds, selectedCount, selectionNeedsValidation,
-    selectVisibleRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough, backend,
+    selectVisibleRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
 
@@ -92,10 +91,10 @@
   let resizeFrame: number | null = null;
   let horizontalScrollEl: HTMLDivElement | null = null;
   let selectAllEl: HTMLInputElement | null = null;
-  let focusedScrollingWidth: number | undefined;
   let renderedColumns: readonly TableColumn[] = [];
   let rowSlots: readonly RenderSlot<VirtualRow>[] = [];
   let focusedColumnId: string | null = null;
+  let resizingColumnId: string | null = null;
   let scrollFrame: number | null = null;
   let pendingScrollEl: HTMLDivElement | null = null;
   let draggedColumnId: string | null = null;
@@ -153,22 +152,21 @@
     return Math.round(Math.min(MAX_DATA_WIDTH, Math.max(MIN_DATA_WIDTH, width)));
   };
 
-  $: dataWidths = $visibleColumns.map((column) => resolveColumnWidth(column, columnWidths));
   $: annotationLayout = annotationColumnLayout(noteColumnWidth, $tableWidth, $visibleColumns.length > 0);
   $: stickyWidth = annotationLayout.pinnedWidth;
-  $: frozenLayout = frozenColumnLayout($orderedColumns, $visibleColumns, dataWidths, $frozenThrough, stickyWidth, annotationLayout.dataStart);
-  $: focusedScrollingWidth = focusedColumnId && !frozenLayout.offsets.has(focusedColumnId)
-    ? dataWidths[$visibleColumns.indexOf(focusedColumnId)] : undefined;
-  $: frozenViewport = frozenColumnViewport(frozenLayout, $visibleColumns.length, stickyWidth,
-    $tableWidth, $scrollLeft, focusedScrollingWidth);
-  $: columnLayout = tableColumnLayout($visibleColumns, dataWidths, frozenLayout.offsets, annotationLayout.dataStart);
+  $: columnLayout = tableColumnLayout($orderedColumns, $visibleColumns,
+    $visibleColumns.map((column) => resolveColumnWidth(column, columnWidths)), $frozenThrough, annotationLayout.dataStart);
+  $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
+  $: focusedColumn = focusedColumnId ? columnLayout.columns.find(column => column.id === focusedColumnId) : undefined;
+  $: frozenViewport = frozenColumnViewport(columnLayout, stickyWidth, $tableWidth, $scrollLeft,
+    focusedColumn?.frozen ? undefined : focusedColumn?.width);
   $: {
-    const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth, frozenViewport.edge, renderedColumns, 2, draggedColumnId ?? focusedColumnId);
+    const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth,
+      { ...frozenViewport, pinnedWidth: stickyWidth }, renderedColumns, 2,
+      [focusedColumnId, columnDrag?.columnId ?? null, resizingColumnId]);
     if (next !== renderedColumns) renderedColumns = next;
   }
-  $: totalDataWidth = dataWidths.reduce((sum, width) => sum + width, 0);
-  $: totalTableWidth = annotationLayout.dataStart + totalDataWidth;
-  $: effectiveTableWidth = Math.max(totalTableWidth, $tableWidth);
+  $: effectiveTableWidth = Math.max(columnLayout.width, $tableWidth);
   $: horizontalMaximum = Math.max(0, effectiveTableWidth - $tableWidth);
   // Until rAF publishes the body's latest offset, the store is intentionally
   // older. Feeding it through the external scrollbar would undo that gesture.
@@ -181,7 +179,7 @@
     `${INDEX_COL_WIDTH}px`,
     `${FLAG_COL_WIDTH}px`,
     `${annotationLayout.noteWidth}px`,
-    ...dataWidths.map((width) => `${width}px`)
+    ...columnLayout.columns.map(({ width }) => `${width}px`)
   ].join(' ');
 
   // Set CSS variables to specify sticky column positions
@@ -287,7 +285,7 @@
     event.stopPropagation();
     if (!projectId) return;
     const cell = row.cells[column];
-    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], columnKinds, column, row.cells);
+    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], columnKinds, column, row.cells, $hiddenColumns);
     focusedColumnId = column || null;
     columnMenu = null;
     if ((!cell || cell.kind === 'missing') && !timeColumns.length) {
@@ -351,14 +349,13 @@
   };
 
   const hideColumn = async (columnId: string) => {
-    const service = get(backend), detail = get(projectDetail);
-    if (!service || !detail?.columns.includes(columnId)) return;
+    const detail = get(projectDetail);
+    if (!detail?.columns.includes(columnId)) return;
     const previousIndex = get(visibleColumns).indexOf(columnId);
     const nextHidden = new Set(get(hiddenColumns));
     nextHidden.add(columnId);
     hiddenColumns.set(nextHidden);
     columnMenu = null;
-    const pending = service.setHiddenColumns({ projectId: detail.project.meta.id, hiddenColumns: [...nextHidden] });
     await tick();
     if (get(projectDetail)?.project.meta.id === detail.project.meta.id) {
       const remaining = get(visibleColumns);
@@ -366,8 +363,6 @@
       if (next) await focusHeaderColumn(next);
       else document.querySelector<HTMLButtonElement>('[aria-label="Choose visible columns"]')?.focus();
     }
-    try { await pending; }
-    catch (error) { dispatch('notify', { message: errorMessage(error, 'Failed to save visible columns.'), tone: 'error' }); }
   };
   const freezeColumn = async (columnId: string) => {
     if (!$projectDetail?.columns.includes(columnId)) return;
@@ -406,6 +401,9 @@
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); void focusHeaderColumn(columnId);
     } else columnTab(event, index);
+  };
+  const trackColumnResize = (columnId: string, active: boolean) => {
+    if (active || resizingColumnId === columnId) resizingColumnId = active ? columnId : null;
   };
   const fitColumn = (columnId: string | null) => {
     const body = get(bodyScrollEl), header = get(headerScrollEl);
@@ -655,15 +653,15 @@
     if (!$bodyScrollEl) return;
     focusedColumnId = $visibleColumns[index] ?? null;
     if (restoringTableFocus) return;
-    $bodyScrollEl.scrollLeft = horizontalScrollForColumn(index, $visibleColumns, dataWidths,
-      frozenLayout, stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth);
+    $bodyScrollEl.scrollLeft = horizontalScrollForColumn(index, columnLayout,
+      stickyWidth, $bodyScrollEl.scrollLeft, $bodyScrollEl.clientWidth);
     syncHeader($bodyScrollEl.scrollLeft);
   };
 
   const revealResizeHandle = (handle: HTMLElement, columnId: string | null) => {
     const body = get(bodyScrollEl), header = get(headerScrollEl);
     if ((columnId === null && annotationLayout.pinNote) || !body || !header) return;
-    const frozen = columnId !== null && frozenLayout.offsets.has(columnId);
+    const frozen = columnLayout.columns.some(column => column.id === columnId && column.frozen);
     const viewportStart = body.getBoundingClientRect().left + body.clientLeft;
     const pinned = columnId !== null && !frozen ? Math.max(stickyWidth, frozenViewport.edge) : stickyWidth;
     const left = viewportStart + pinned;
@@ -936,7 +934,7 @@
           <div class="header-cell sticky-index" class:sticky={annotationLayout.pinControls}>#</div>
           <div class="header-cell sticky-flag" class:sticky={annotationLayout.pinControls}>Flag</div>
           <div class="header-cell sticky-memo note-heading" class:sticky={annotationLayout.pinNote}
-            class:frozenDataEdge={frozenLayout.offsets.size === 0}>
+            class:frozenDataEdge={lastFrozen === null}>
             <span class="note-label">Note</span>
             <ColumnResizeHandle label="Note" width={annotationLayout.noteWidth} minWidth={MIN_MEMO_WIDTH} maxWidth={annotationLayout.maxNoteWidth}
               tabIndex={0} on:focusin={(event) => revealResizeHandle(event.target as HTMLElement, null)}
@@ -951,14 +949,14 @@
               aria-label={`Column ${$columnLabels.get(column.id) ?? column.id}`}
               class:sticky={column.frozen}
               class:stickyData={column.frozen}
-              class:lastFrozenData={frozenLayout.lastColumn === column.id}
+              class:lastFrozenData={lastFrozen === column.id}
               data-column-id={column.id}
               data-frozen={column.frozen}
               class:dragging={draggedColumnId === column.id}
               class:dropBefore={dropTarget?.id === column.id && !dropTarget.after}
               class:dropAfter={dropTarget?.id === column.id && dropTarget.after}
               on:pointerdown={(event) => beginColumnDrag(event, column.id)}
-              style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${(frozenLayout.offsets.get(column.id) ?? 0) - frozenViewport.pan}px;` : ''}`}
+              style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${column.left - frozenViewport.pan}px;` : ''}`}
               class:sorted={$sortKey === column.id}
             >
               <button type="button" class="column-sort"
@@ -993,6 +991,7 @@
               <ColumnResizeHandle label={$columnLabels.get(column.id) ?? column.id} width={column.width}
                 on:keydown={(event) => resizeKeydown(event, column.id, column.index)}
                 on:fit={() => fitColumn(column.id)}
+                on:resizing={(event) => trackColumnResize(column.id, event.detail)}
                 on:resize={(event) => dispatch('columnWidth', { columnId: column.id, width: event.detail.width })} />
             </div>
           {/each}
@@ -1006,7 +1005,7 @@
           {:else}
             <p>Loading rows…</p>
           {/if}
-          {#if $queryError || $appliedResultLoading}
+          {#if !$queryError?.blocked && ($queryError || $appliedResultLoading)}
             <button type="button" on:click={() => $queryError ? dispatch('retry') : dispatch('cancelSearch')}>
               {$queryError ? 'Retry' : 'Cancel search'}
             </button>
@@ -1029,13 +1028,13 @@
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}
-                {hasDatetimeColumn}
+                {hasDatetimeColumn} hiddenColumns={$hiddenColumns}
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
                 selectionDisabled={$selectionNeedsValidation}
-                {largePage} showLargeNotice={item.position === startIndex}
+                {largePage} showLargeNotice={largePage && item.position === startIndex}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}
                 pinControls={annotationLayout.pinControls} pinNote={annotationLayout.pinNote}
-                frozenOffsets={frozenLayout.offsets} frozenPan={frozenViewport.pan} lastFrozen={frozenLayout.lastColumn}
+                frozenPan={frozenViewport.pan} {lastFrozen}
                 {focusColumn} {openCellMenu} {columnTab}
               />
             {/each}
@@ -1091,7 +1090,7 @@
   {#key columnMenu}
     <ColumnContextMenu columnId={columnMenu.columnId}
       label={$columnLabels.get(columnMenu.columnId) ?? columnMenu.columnId}
-      frozen={frozenLayout.offsets.has(columnMenu.columnId)}
+      frozen={columnLayout.columns.some(column => column.id === columnMenu?.columnId && column.frozen)}
       displayFormat={$columnFormats[columnMenu.columnId] ?? 'original'}
       columnKind={columnKinds[columnMenu.columnId]}
       x={columnMenu.x} y={columnMenu.y}

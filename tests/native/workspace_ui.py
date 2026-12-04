@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import time
 import traceback
 from typing import Any
@@ -74,7 +73,7 @@ IPC_COMMANDS = frozenset({
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
     "list_projects", "create_project", "delete_project", "project_exists", "load_project", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "cancel_job", "cancel_request_jobs", "active_jobs",
-    "save_iocs", "import_iocs", "export_iocs", "update_flag", "set_hidden_columns", "export_project",
+    "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project",
     "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree", "open_group_csv", "open_nearby_csv",
     "time_analysis", "surrounding_rows", "bulk_preview", "bulk_update", "bulk_undo",
     "save_color_rules", "color_rules", "save_preset", "load_preset", "validate_condition_values",
@@ -271,6 +270,7 @@ class WorkspaceView(WebView):
                   if(hold&&!hold.ready&&entry.result&&hold.name===name&&hold.projectId===request.projectId
                     &&(!('search' in hold)||hold.search===request.search)
                     &&(!('offset' in hold)||hold.offset===request.offset)
+                    &&(!('hiddenColumns' in hold)||JSON.stringify(hold.hiddenColumns)===JSON.stringify(request.state?.hiddenColumns))
                     &&(!('total' in hold)||hold.total===entry.result.total_filtered_rows)){
                     hold.request=structuredClone(request);hold.result=entry.result;hold.ready=true;
                     return new Promise(resolve=>{hold.release=()=>resolve(value);});
@@ -1079,43 +1079,119 @@ def pending_annotation_reopen(web: WorkspaceView, data: dict[str, Any], root: Pa
 
 
 def themes(app: NativeApp, root: Path, evidence: Path, report: dict[str, Any]) -> None:
-    restored = []
-    app.web.named("Workspace options")
-    available = app.web.script("return [...document.querySelectorAll('select[aria-label=\"Theme\"] option')].map(e=>e.value);")
-    app.web.named("Workspace options")
-    assert available == ["trivium", "light", "dark", "toki", "sakura", "kohaku", "hisui", "nagi",
-        "sora", "yukari", "sumire", "yozora", "shion", "kasumi"], available
-    for theme in available:
-        web = app.web
-        web.named("Workspace options")
+    definitions = Path(__file__).resolve().parents[2] / "definitions"
+    theme_definitions = [json.loads(path.read_text(encoding="utf-8")) for path in (definitions / "themes").glob("*.json")]
+    catalog = {definition["id"]: definition for definition in theme_definitions}
+    base_tokens = json.loads((definitions / "theme-base.json").read_text(encoding="utf-8"))
+    web = app.web
+    selector = 'select[aria-label="Theme"]'
+    web.named("Workspace options")
+    available = web.script("return Array.from(document.querySelector(arguments[0]).options, option => option.value);", selector)
+    assert len(available) == len(catalog) and set(available) == catalog.keys(), available
+    orders = [catalog[theme]["order"] for theme in available]
+    assert orders == sorted(orders), available
+    # Use a non-default theme for the one restart so fallback cannot pass it.
+    representative = next(theme for theme in reversed(available) if theme != "light")
+
+    def saved_themes() -> list[str | None]:
+        try:
+            return [json.loads(path.read_text(encoding="utf-8")).get("theme") for path in root.rglob("theme.json")]
+        except (OSError, json.JSONDecodeError):
+            return []
+
+    def apply(theme: str) -> None:
         if web.script("return document.documentElement.dataset.theme;") == theme:
-            web.choose('select[aria-label="Theme"]', "dark" if theme != "dark" else "light")
-        web.choose('select[aria-label="Theme"]', theme)
-        wait_for(lambda: web.script("return document.documentElement.dataset.theme;"), lambda value: value == theme, f"{theme} CSS variables applied")
-        def saved_themes() -> list[str]:
-            try:
-                return [json.loads(path.read_text()).get("theme") for path in root.rglob("theme.json")]
-            except (OSError, json.JSONDecodeError):
-                return []
+            web.choose(selector, "light" if theme != "light" else representative)
+        web.choose(selector, theme)
+        wait_for(lambda: web.script("return document.documentElement.dataset.theme;"),
+                 lambda value: value == theme, f"{theme} CSS variables applied")
         wait_for(saved_themes, lambda value: theme in value, f"{theme} written to native settings")
-        if theme in {"light", "sakura", "sora", "kohaku", "hisui", "toki", "nagi"}:
-            surfaces = web.script("const c=document.createElement('canvas').getContext('2d'),s=getComputedStyle(document.documentElement);return ['--bg','--surface'].map(name=>{c.clearRect(0,0,1,1);c.fillStyle=s.getPropertyValue(name);c.fillRect(0,0,1,1);return [...c.getImageData(0,0,1,1).data];});")
-            assert all(colour == [255, 255, 255, 255] for colour in surfaces), (theme, surfaces)
+
+    for theme in available:
+        apply(theme)
+        surfaces = web.script("""
+          const canvas = document.createElement('canvas').getContext('2d');
+          const style = getComputedStyle(document.documentElement);
+          return ['--bg', '--surface'].map(name => {
+            canvas.clearRect(0, 0, 1, 1);
+            canvas.fillStyle = 'transparent';
+            canvas.fillStyle = style.getPropertyValue(name);
+            canvas.fillRect(0, 0, 1, 1);
+            return [...canvas.getImageData(0, 0, 1, 1).data];
+          });
+        """)
+        tokens = base_tokens | catalog[theme]["tokens"]
+        expected = [[*bytes.fromhex(tokens[name][1:]), 255] for name in ("bg", "surface")]
+        assert surfaces == expected, (theme, surfaces, expected)
         web.screenshot(evidence / f"theme-{theme}.png")
-        app.end_session()
-        web = app.start()
-        wait_for(lambda: web.script("return document.documentElement.dataset.theme;"), lambda value: value == theme, f"{theme} survives actual native restart")
-        restored.append(theme)
-    report["themes"] = {"applied_and_restored_after_native_restart": restored}
+    if available[-1] != representative:
+        apply(representative)
+    app.end_session()
+    web = app.start()
+    wait_for(lambda: web.script("return document.documentElement.dataset.theme;"),
+             lambda value: value == representative, f"{representative} survives actual native restart")
+    report["themes"] = {"applied_and_rendered": available, "restored_after_native_restart": representative}
 
 
 def main() -> None:
+    stages = [
+        ("native external file drop and manual import", lambda: verify_file_drop(web, data, root, evidence, report)),
+        ("review query feedback, note width and row navigation", lambda: verify_review_fixes(web, data, root, evidence, report)),
+        ("normal close drains saves before exit", lambda: verify_graceful_close(app, data, root, evidence, report)),
+        ("IOC validation and ordered annotation export", lambda: verify_boundary_integrity(web, data, root, evidence, report)),
+        ("explicit GUI annotation restore", lambda: verify_annotation_restore(web, data, root, evidence, report)),
+        ("explicit import recovery and persisted diagnostics", lambda: verify_import_recovery(web, data, root, evidence, report)),
+        ("opt-in preview, complete diagnostics and encoded recovery", lambda: verify_import_refinements(web, data, root, evidence, report)),
+        ("flexible datetime display and exact comparisons", lambda: verify_datetime_flex(web, data, root, evidence, report)),
+        ("review source positions and report ownership", lambda: verify_review_integrity(web, data, root, evidence, report)),
+        ("Recent deletion confirmation and committed rows", lambda: verify_recent_delete(web, data, root, evidence, report)),
+        ("responsive storage writes under SQLite lock", lambda: verify_storage_responsiveness(web, data, root, evidence, report)),
+        ("native content security policy", lambda: verify_content_policy(web, report)),
+        ("scoped native filesystem access", lambda: verify_fs_scope(web, root, report)),
+        ("failed annotation reconciliation", lambda: verify_annotation_failures(web, data, root, report)),
+        ("annotation edits preserve unchanged table rows", lambda: verify_annotation_rendering(web, data, root, report)),
+        ("analysis preserves investigation rules", lambda: verify_investigation_filters(web, data, root, evidence, report)),
+        ("compact responsive toolbar", lambda: verify_toolbar(web, data, evidence, report)),
+        ("bookmark menu and surrounding rows", lambda: verify_bookmarks(web, data, root, report)),
+        ("drawer switching and blank-area dismissal", lambda: verify_drawer_interaction(web, data, evidence, report)),
+        ("condition add button affordance", lambda: verify_condition_buttons(web, evidence, report)),
+        ("feedback usability and sticky cells", lambda: verify_feedback(web, data, root, evidence, report)),
+        ("refined imports, scope, grouping and styling", lambda: verify_refinements(web, data, root, evidence, report)),
+        ("stable stripes while scrolling", lambda: verify_scroll_rendering(web, data, evidence, report)),
+        ("virtualized wide table and unchanged rows", lambda: verify_wide_table(web, data, root, evidence, report)),
+        ("saved arbitrary column pinning", lambda: verify_column_pinning(web, data, root, evidence, report)),
+        ("column ordering, widths and ISO display", lambda: verify_column_presentation(web, data, root, evidence, report)),
+        ("compact scrollable row detail", lambda: verify_compact_detail(web, data, root, evidence, report)),
+        ("full row detail and sparse flagged timeline", lambda: verify_detail_timeline(web, data, root, evidence, report)),
+        ("flag filters and bulk/export", lambda: flag_filters(web, data, root, report)),
+        ("deep rule history scroll restoration", lambda: verify_history_scroll(web, data, root, report)),
+        ("decimal rule comparisons and format checks", lambda: verify_decimal_filters(web, data, root, report)),
+        ("unified bulk annotation form", lambda: verify_bulk_form(web, data, root, evidence, report)),
+        ("visible tags and annotation search", lambda: verify_tag_usage(web, data, root, evidence, report)),
+        ("columns and header", lambda: columns_and_header(web, data, root, report)),
+        ("analysis drawers and timeline", lambda: analysis(web, data, evidence, report)),
+        ("UTC datetime grouping", lambda: verify_datetime_groups(web, data, root, evidence, report)),
+        ("observation ranges, nearby events and UTC offsets", lambda: verify_observed_events(web, data, root, evidence, report)),
+        ("portable presets and explicit IOC application", lambda: verify_presets_iocs(web, data, root, evidence, report)),
+        ("timeline wheel/pan/drag", lambda: timeline_gestures(web, data, report)),
+        ("project tab close menu", lambda: verify_tab_close_menu(web, data, root, evidence, report)),
+        ("multiple project tabs", lambda: tab_workspace(web, data, root, evidence, report)),
+        ("pending annotation close and reopen", lambda: pending_annotation_reopen(web, data, root, report)),
+        ("table text size without layout changes", lambda: verify_table_text(app, data, root, evidence, report)),
+        ("note text and composition confirmation", lambda: verify_memo_ime(app, data, root, evidence, report)),
+        ("all available themes and builtin theme restart", lambda: themes(app, root, evidence, report)),
+        ("shared patterns and extraction result tabs", lambda: verify_extract(app, data, root, evidence, report)),
+        ("custom themes and managed wallpaper", lambda: verify_appearance(app, data, root, evidence, report)),
+    ]
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--driver", default=shutil.which("tauri-driver") or "/workspace/.trivium-tools/bin/tauri-driver")
+    parser.add_argument("--binary", type=Path, help="Embedded desktop binary required to run checks")
+    parser.add_argument("--driver", default="tauri-driver")
     parser.add_argument("--native-driver", default=native_driver_default())
     parser.add_argument("--output", type=Path, default=Path("target/native-workspace-ui"))
     selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--stage", metavar="NAME", action="append",
+                           help="Run an exact stage name. Repeat to select stages in suite order.")
+    selection.add_argument("--list-stages", action="store_true", help="Print stage names and exit")
     selection.add_argument("--table-presentation-only", action="store_true")
     selection.add_argument("--memo-ime-only", action="store_true")
     selection.add_argument("--integrity-only", action="store_true")
@@ -1127,6 +1203,16 @@ def main() -> None:
     selection.add_argument("--grouping-only", action="store_true")
     selection.add_argument("--import-recovery-only", action="store_true")
     args = parser.parse_args()
+    stage_names = [name for name, _ in stages]
+    if args.list_stages:
+        print("\n".join(stage_names))
+        return
+    selected_stages = set(args.stage or [])
+    unknown = selected_stages.difference(stage_names)
+    if unknown:
+        parser.error(f"unknown stage {min(unknown)!r}; use --list-stages")
+    if args.binary is None:
+        parser.error("the following arguments are required: --binary")
     args.binary.resolve(strict=True)
     evidence = args.output.resolve() / uuid.uuid4().hex[:12]
     evidence.mkdir(parents=True)
@@ -1144,61 +1230,15 @@ def main() -> None:
             web.results(data["total"])
             report["default_viewport"] = {"window": [1280, 827], "table_height": web.view()["viewportHeight"]}
             web.screenshot(evidence / "default-table.png")
-            for stage, run in [
-                ("native external file drop and manual import", lambda: verify_file_drop(web, data, root, evidence, report)),
-                ("review query feedback, note width and row navigation", lambda: verify_review_fixes(web, data, root, evidence, report)),
-                ("normal close drains saves before exit", lambda: verify_graceful_close(app, data, root, evidence, report)),
-                ("IOC validation and ordered annotation export", lambda: verify_boundary_integrity(web, data, root, evidence, report)),
-                ("explicit GUI annotation restore", lambda: verify_annotation_restore(web, data, root, evidence, report)),
-                ("explicit import recovery and persisted diagnostics", lambda: verify_import_recovery(web, data, root, evidence, report)),
-                ("opt-in preview, complete diagnostics and encoded recovery", lambda: verify_import_refinements(web, data, root, evidence, report)),
-                ("flexible datetime display and exact comparisons", lambda: verify_datetime_flex(web, data, root, evidence, report)),
-                ("review source positions and report ownership", lambda: verify_review_integrity(web, data, root, evidence, report)),
-                ("Recent deletion confirmation and committed rows", lambda: verify_recent_delete(web, data, root, evidence, report)),
-                ("responsive storage writes under SQLite lock", lambda: verify_storage_responsiveness(web, data, root, evidence, report)),
-                ("native content security policy", lambda: verify_content_policy(web, report)),
-                ("scoped native filesystem access", lambda: verify_fs_scope(web, root, report)),
-                ("failed annotation reconciliation", lambda: verify_annotation_failures(web, data, root, report)),
-                ("annotation edits preserve unchanged table rows", lambda: verify_annotation_rendering(web, data, root, report)),
-                ("analysis preserves investigation rules", lambda: verify_investigation_filters(web, data, root, evidence, report)),
-                ("compact responsive toolbar", lambda: verify_toolbar(web, data, evidence, report)),
-                ("bookmark menu and surrounding rows", lambda: verify_bookmarks(web, data, root, report)),
-                ("drawer switching and blank-area dismissal", lambda: verify_drawer_interaction(web, data, evidence, report)),
-                ("condition add button affordance", lambda: verify_condition_buttons(web, evidence, report)),
-                ("feedback usability and sticky cells", lambda: verify_feedback(web, data, root, evidence, report)),
-                ("refined imports, scope, grouping and styling", lambda: verify_refinements(web, data, root, evidence, report)),
-                ("stable stripes while scrolling", lambda: verify_scroll_rendering(web, data, evidence, report)),
-                ("virtualized wide table and unchanged rows", lambda: verify_wide_table(web, data, root, evidence, report)),
-                ("saved arbitrary column pinning", lambda: verify_column_pinning(web, data, root, evidence, report)),
-                ("column ordering, widths and ISO display", lambda: verify_column_presentation(web, data, root, evidence, report)),
-                ("compact scrollable row detail", lambda: verify_compact_detail(web, data, root, evidence, report)),
-                ("full row detail and sparse flagged timeline", lambda: verify_detail_timeline(web, data, root, evidence, report)),
-                ("flag filters and bulk/export", lambda: flag_filters(web, data, root, report)),
-                ("deep rule history scroll restoration", lambda: verify_history_scroll(web, data, root, report)),
-                ("decimal rule comparisons and format checks", lambda: verify_decimal_filters(web, data, root, report)),
-                ("unified bulk annotation form", lambda: verify_bulk_form(web, data, root, evidence, report)),
-                ("visible tags and annotation search", lambda: verify_tag_usage(web, data, root, evidence, report)),
-                ("columns and header", lambda: columns_and_header(web, data, root, report)),
-                ("analysis drawers and timeline", lambda: analysis(web, data, evidence, report)),
-                ("UTC datetime grouping", lambda: verify_datetime_groups(web, data, root, evidence, report)),
-                ("observation ranges, nearby events and UTC offsets", lambda: verify_observed_events(web, data, root, evidence, report)),
-                ("portable presets and explicit IOC application", lambda: verify_presets_iocs(web, data, root, evidence, report)),
-                ("timeline wheel/pan/drag", lambda: timeline_gestures(web, data, report)),
-                ("project tab close menu", lambda: verify_tab_close_menu(web, data, root, evidence, report)),
-                ("multiple project tabs", lambda: tab_workspace(web, data, root, evidence, report)),
-                ("pending annotation close and reopen", lambda: pending_annotation_reopen(web, data, root, report)),
-                ("table text size without layout changes", lambda: verify_table_text(app, data, root, evidence, report)),
-                ("note text and composition confirmation", lambda: verify_memo_ime(app, data, root, evidence, report)),
-                ("all available themes and actual restarts", lambda: themes(app, root, evidence, report)),
-                ("shared patterns and extraction result tabs", lambda: verify_extract(app, data, root, evidence, report)),
-                ("custom themes and managed wallpaper", lambda: verify_appearance(app, data, root, evidence, report)),
-            ]:
-                if args.import_recovery_only and stage not in {"explicit import recovery and persisted diagnostics", "explicit GUI annotation restore", "opt-in preview, complete diagnostics and encoded recovery", "flexible datetime display and exact comparisons", "review source positions and report ownership"}:
+            for stage, run in stages:
+                if selected_stages and stage not in selected_stages:
+                    continue
+                if args.import_recovery_only and stage not in {"explicit import recovery and persisted diagnostics", "opt-in preview, complete diagnostics and encoded recovery", "flexible datetime display and exact comparisons", "review source positions and report ownership"}:
                     continue
                 if args.grouping_only and stage not in {"refined imports, scope, grouping and styling", "UTC datetime grouping",
                         "deep rule history scroll restoration", "observation ranges, nearby events and UTC offsets"}:
                     continue
-                if args.extensions_only and stage not in {"project tab close menu", "shared patterns and extraction result tabs", "custom themes and managed wallpaper", "scoped native filesystem access"}:
+                if args.extensions_only and stage not in {"project tab close menu", "shared patterns and extraction result tabs", "custom themes and managed wallpaper"}:
                     continue
                 if args.file_drop_only and stage not in {"native external file drop and manual import", "column ordering, widths and ISO display"}:
                     continue

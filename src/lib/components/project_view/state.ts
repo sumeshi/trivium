@@ -1,4 +1,4 @@
-import type { ConditionNode, FlagEntry, FlagFilterValue, FlagFilterSelection, FlagSymbol, ProjectRow } from "../../types";
+import type { FlagEntry, FlagFilterSelection, FlagSymbol, ProjectRow, QueryFilters } from "../../types";
 import { buildCellCaches } from "../../ipcValues.ts";
 import { FLAG_HINTS } from "../../skin.ts";
 import { ROW_HEIGHT } from "../../virtualScroll.ts";
@@ -62,25 +62,11 @@ export type CachedRow = ProjectRow & {
 
 export type VirtualRow = { position: number; row: CachedRow | null };
 
-export type AppliedFilters = {
-  search: string;
-  flag: FlagFilterValue;
-  bookmarkedOnly: boolean;
-  /** Empty means every data column. Independent from visible columns. */
-  searchColumns: string[];
-  condition: ConditionNode | null;
-};
-
 /**
  * Frozen output target captured when the export dialog opens. Background
  * search edits must not change what the dialog is about to write.
  */
-export type ExportSnapshot = {
-  search: string;
-  searchColumns: string[];
-  condition: ConditionNode | null;
-  flagFilter: FlagFilterValue;
-  bookmarkedOnly: boolean;
+export type ExportSnapshot = QueryFilters & {
   sortKey: string | null;
   sortDirection: "asc" | "desc";
   /** Original row ids of the explicit selection at dialog open. */

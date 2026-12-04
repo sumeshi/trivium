@@ -5,14 +5,16 @@
 
 use std::fs;
 use std::sync::{Mutex, MutexGuard};
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
+use trivium_engine::jobs::JobContext;
 use trivium_engine::ops;
-use trivium_engine::ops::flags::HiddenColumnsPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
-    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
+    clear_result_cache, query_project_rows, query_project_rows_with_projection,
+    reset_resolve_count, resolve_count, QueryRowsPayload, QueryRowsResponse, QuerySpec,
 };
 use trivium_engine::project_io::{
     last_column_read_projection, last_page_projection, project_full_reads, project_page_reads,
@@ -91,6 +93,43 @@ fn query(
 
 fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
     response.rows.iter().map(|row| row.row_index).collect()
+}
+
+#[test]
+fn filtered_pages_clamp_large_offsets_and_limits_on_misses_and_hits() {
+    let _guard = page_test_guard();
+    let (root, store, id, columns) = setup_project();
+    let spec = QuerySpec {
+        filters: QueryFilters {
+            search: Some(common::search(&columns, "note", "needle")),
+            ..Default::default()
+        },
+        sort_key: Some(common::id(&columns, "id")),
+        sort_direction: Some("desc".into()),
+    };
+    for (offset, limit, expected) in [
+        (0, 0, &[77][..]),
+        (1, usize::MAX, &[42, 7]),
+        (3, 1, &[]),
+        (4, 1, &[]),
+        (usize::MAX, usize::MAX, &[]),
+    ] {
+        clear_result_cache();
+        reset_resolve_count();
+        for _ in 0..2 {
+            let result = query(&store, id, spec.clone(), offset, limit);
+            assert_eq!(row_ids(&result), expected, "offset={offset}, limit={limit}");
+            assert_eq!(result.offset, offset);
+            assert_eq!(result.total_filtered_rows, 3);
+        }
+        assert_eq!(
+            resolve_count(),
+            1,
+            "second page request should reuse the result"
+        );
+    }
+
+    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -206,17 +245,19 @@ fn hidden_columns_are_not_in_the_page_projection_or_rows() {
     let id_column = common::id(&ids, "id");
     let hidden_column = common::id(&ids, "note");
 
-    ops::flags::set_hidden_columns(
-        &store,
-        HiddenColumnsPayload {
-            project_id: id,
-            hidden_columns: vec![hidden_column.clone()],
-        },
-    )
-    .expect("failed to hide column");
-
     reset_project_read_counters();
-    let response = query(&store, id, QuerySpec::default(), 0, PAGE);
+    let response = query_project_rows_with_projection(
+        &store,
+        QueryRowsPayload {
+            project_id: id,
+            spec: QuerySpec::default(),
+            offset: Some(0),
+            limit: Some(PAGE),
+        },
+        Some(std::slice::from_ref(&id_column)),
+        &JobContext::none(),
+    )
+    .unwrap();
     assert_eq!(response.rows.len(), PAGE);
     assert_eq!(project_full_reads(), 0);
     assert!(project_page_reads() >= 1);
@@ -228,7 +269,6 @@ fn hidden_columns_are_not_in_the_page_projection_or_rows() {
     );
     assert!(projection.iter().any(|column| column == &id_column));
     for row in &response.rows {
-        assert!(!row.cells.contains_key(&hidden_column));
         assert!(!row.cells.contains_key(&hidden_column));
         assert!(row.cells.contains_key(&id_column));
     }
@@ -248,8 +288,11 @@ fn scoped_search_resolves_with_only_the_search_columns() {
         &store,
         id,
         QuerySpec {
-            search: Some("needle".to_string()),
-            search_columns: Some(vec![note_column.clone()]),
+            filters: QueryFilters {
+                search: Some("needle".to_string()),
+                search_columns: Some(vec![note_column.clone()]),
+                ..Default::default()
+            },
             ..Default::default()
         },
         0,

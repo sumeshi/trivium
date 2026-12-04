@@ -6,7 +6,7 @@ import { applyBulkAnnotation, buildBulkAnnotateArgs, buildBulkPatch } from "./bu
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 
 const filters = {
-  search: "alpha", flag: "suspicious|critical" as const, bookmarkedOnly: true,
+  search: "alpha", flagFilter: "suspicious|critical" as const, bookmarkedOnly: true,
   searchColumns: ["c000002"], condition: null,
 };
 const blank = { flag: "keep" as const, memo: "", clearMemo: false, tag: "", tagOperation: "add" as const };
@@ -276,7 +276,7 @@ for(const [target,changeProject] of [['all',false],['all',true],['filtered',fals
  else {
   workspace.search.set('new search');workspace.searchColumns.set([]);
   workspace.flagFilter.set('critical');workspace.bookmarkedOnly.set(true);
-  workspace.appliedFilters.update(filters=>({...filters,search:'new search',searchColumns:[],flag:'critical',bookmarkedOnly:true}));
+  workspace.appliedFilters.update(filters=>({...filters,search:'new search',searchColumns:[],flagFilter:'critical',bookmarkedOnly:true}));
   workspace.sortKey.set('c1');workspace.sortDirection.set('desc');
   workspace.selectedRowIds.set(new Set([1]));workspace.totalFilteredRows.set(1);
  }

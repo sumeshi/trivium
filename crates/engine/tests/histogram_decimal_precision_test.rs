@@ -52,7 +52,7 @@ impl Fixture {
             .into_iter()
             .enumerate()
             .map(|(row, flag)| {
-                ops::flags::update_flag(
+                ops::flags::update_annotation(
                     &store,
                     serde_json::from_value(json!({"projectId":id,"row_index":row,"flag":flag}))
                         .unwrap(),

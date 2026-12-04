@@ -33,12 +33,19 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     expected_id = f"user:{definition['id']}"
     web.named("Edit colors", ".appearance-dialog")
     wait_for(lambda: web.script("return !!document.querySelector('.theme-editor');"), bool, "theme color editor opens")
+    fields = web.script("""
+      return [...document.querySelectorAll('.theme-editor input[aria-label$=" color code"]')]
+        .map(input => input.getAttribute('aria-label'));
+    """)
+    assert fields == [f"{label} color code" for label in
+                      ["Window background", "Table background", "Main text", "Secondary text", "Accent", "Borders"]], fields
     action_sizes = web.script("return [...document.querySelectorAll('.theme-editor .dialog-actions > button')].map(e=>({label:e.textContent.trim(),height:e.getBoundingClientRect().height,font:getComputedStyle(e).fontSize,lineHeight:getComputedStyle(e).lineHeight}));")
     assert [item["label"] for item in action_sizes] == ["Reset colors", "Cancel editing", "Save theme"], action_sizes
     assert all(abs(item["height"] - 30) < .5 for item in action_sizes), action_sizes
     assert len({(item["font"], item["lineHeight"]) for item in action_sizes}) == 1, action_sizes
     web.write('[aria-label="Accent color code"]', "#88bbcc")
     wait_for(lambda: _accent(web), lambda value: value == "#88bbcc", "valid hex previews on the real application")
+    assert web.script("return getComputedStyle(document.documentElement).getPropertyValue('--accent-border').trim();") == "#88bbcc"
     assert _read(managed) == original, "Preview must not overwrite the saved theme"
     web.write('[aria-label="Accent color code"]', "#ab")
     assert web.script("return document.querySelector('[aria-label=\"Accent color code\"]').getAttribute('aria-invalid');") == "true"
@@ -71,6 +78,7 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
         "hex colors reach the actual managed profile")
     assert edited["id"] == original["id"] and edited["base"] == original["base"]
     assert edited["colors"]["bg"] == original["colors"]["bg"]
+    assert "accent-border" not in edited["colors"], "The inherited focus color follows the saved accent"
     assert web.script("return document.querySelector('[aria-label=\"Appearance theme\"]').value;") == expected_id
 
     _choose_theme(web, "light")

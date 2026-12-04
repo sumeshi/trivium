@@ -17,12 +17,11 @@ function deferred<T>() {
 
 function summary(id: string): ProjectSummary {
   return { meta: { description: null, source_sha256: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, source_file_name: `${id}.csv`, created_at: "2026-11-11",
-    total_records: 100, flagged_records: 0, hidden_columns: [] } };
+    total_records: 100, flagged_records: 0 } };
 }
 
 function detail(id: string): LoadProjectResponse {
-  return { project: summary(id), columns: ["c1"], columns_meta: [], column_max_chars: {}, column_kinds: {}, color_rules: [], iocs: [],
-    hidden_columns: [],  };
+  return { project: summary(id), columns: ["c1"], columns_meta: [], column_max_chars: {}, column_kinds: {}, color_rules: [], iocs: [] };
 }
 
 function fixture(overrides: Partial<Backend> = {}) {
@@ -220,9 +219,8 @@ test("an import finishing after a user switches tabs does not steal the active t
 test("a stale summary cannot rewrite the new tab metadata", async () => {
   const { controller } = fixture();
   await controller.selectProject("b");
-  controller.updateSummary({ projectId: "a", flagged: 99, hiddenColumns: ["c1"] });
+  controller.updateSummary({ projectId: "a", flagged: 99 });
   assert.equal(get(controller.state).projectDetail?.project.meta.flagged_records, 0);
-  assert.deepEqual(get(controller.state).projectDetail?.hidden_columns, []);
 });
 
 function view(search = "keep"): ViewState {

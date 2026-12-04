@@ -7,46 +7,63 @@ export interface TableColumn {
   frozen: boolean;
 }
 
+/**
+ * The boundary follows display order, including hidden columns. Undefined
+ * freezes the first visible column; an empty boundary releases all data.
+ */
 export function tableColumnLayout(
-  columns: readonly string[], widths: readonly number[], frozen: ReadonlyMap<string, number>, annotationWidth: number,
-): TableColumn[] {
-  let left = annotationWidth;
-  return columns.map((id, index) => {
+  ordered: readonly string[], visible: readonly string[], widths: readonly number[],
+  frozenThrough: string | undefined, dataStart: number,
+) {
+  const boundary = frozenThrough === undefined ? visible[0] : frozenThrough || undefined;
+  const boundaryIndex = boundary === undefined ? -1 : ordered.indexOf(boundary);
+  const frozenIds = new Set(ordered.slice(0, boundaryIndex + 1));
+  let left = dataStart;
+  let frozenCount = 0;
+  const columns = visible.map((id, index): TableColumn => {
     const width = Number.isFinite(widths[index]) ? Math.max(0, widths[index]) : 0;
-    const column = { id, index, left, width, frozen: frozen.has(id) };
+    const frozen = frozenIds.has(id);
+    const column = { id, index, left, width, frozen };
+    if (frozen) frozenCount += 1;
     left += width;
     return column;
   });
+  return { columns, width: left, frozenCount };
 }
 
-/**
- * Keep fixed columns and only the scrolling columns intersecting the uncovered
- * viewport, with a small column overscan. Their original grid indexes remain
- * authoritative: omitted cells never change widths or the frozen boundary.
- * Returning the previous array for the same window keeps immutable row props
- * stable during vertical scrolling and small horizontal movements.
- */
+export type TableColumnLayout = ReturnType<typeof tableColumnLayout>;
+
+function columnRange(
+  layout: readonly TableColumn[], from: number, to: number, left: number, right: number, buffer: number,
+): [number, number] {
+  let start = from;
+  while (start < to && layout[start].left + layout[start].width <= left) start += 1;
+  let end = start;
+  while (end < to && layout[end].left < right) end += 1;
+  return [Math.max(from, start - buffer), Math.min(to, end + buffer)];
+}
+
+/** Window the frozen prefix and scrolling suffix in their own coordinate systems. */
 export function visibleTableColumns(
-  layout: readonly TableColumn[], scrollLeft: number, viewportWidth: number, frozenEdge: number,
-  previous: readonly TableColumn[] = [], overscan = 2, focusedId: string | null = null,
+  layout: TableColumnLayout, scrollLeft: number, viewportWidth: number,
+  frozen: { edge: number; pan: number; pinnedWidth: number },
+  previous: readonly TableColumn[] = [], overscan = 2, retainedIds: readonly (string | null)[] = [],
 ): readonly TableColumn[] {
-  const scrolling = layout.filter((column) => !column.frozen);
   const viewport = Math.max(0, viewportWidth);
-  const last = layout[layout.length - 1];
+  const { columns, frozenCount } = layout;
   // Visibility can shrink while the body is unmounted. Match the browser's
   // physical scroll range before using its still-saved offset for virtualization.
-  const maximum = Math.max(0, (last ? last.left + last.width : 0) - viewport);
+  const maximum = Math.max(0, layout.width - viewport);
   const offset = Math.min(Math.max(0, scrollLeft), maximum);
-  const left = offset + Math.min(viewport, Math.max(0, frozenEdge));
-  const right = offset + viewport;
-  let start = 0;
-  while (start < scrolling.length && scrolling[start].left + scrolling[start].width <= left) start += 1;
-  let end = start;
-  while (end < scrolling.length && scrolling[end].left < right) end += 1;
   const buffer = Number.isFinite(overscan) ? Math.max(0, Math.floor(overscan)) : 0;
-  start = Math.max(0, start - buffer);
-  end = Math.min(scrolling.length, end + buffer);
-  const included = new Set(scrolling.slice(start, end));
-  const next = layout.filter((column) => column.frozen || included.has(column) || column.id === focusedId);
+  const [frozenStart, frozenEnd] = columnRange(columns, 0, frozenCount,
+    frozen.pan + Math.min(viewport, frozen.pinnedWidth), frozen.pan + viewport, buffer);
+  const [scrollingStart, scrollingEnd] = columnRange(columns, frozenCount, columns.length,
+    offset + Math.min(viewport, frozen.edge), offset + viewport, buffer);
+  // Preserve the original grid indexes, including individually retained columns.
+  const next = columns.filter((column, index) =>
+    (index >= frozenStart && index < frozenEnd) || (index >= scrollingStart && index < scrollingEnd)
+    || retainedIds.includes(column.id));
+  // Reuse row props while small horizontal movements keep the same window.
   return next.length === previous.length && next.every((column, index) => column === previous[index]) ? previous : next;
 }

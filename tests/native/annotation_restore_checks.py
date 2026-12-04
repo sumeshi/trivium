@@ -48,15 +48,28 @@ def _source_display(web, columns: list[dict], first_record: list[str], total: in
     web.named("Close", ".row-detail-dialog")
 
 
-def _export_gui(web, destination: Path, scope: str = "filtered") -> None:
-    approve_test_output(web, destination, "project", web.query()["projectId"])
+def _export_gui(web, destination: Path, scope: str = "filtered") -> dict:
+    project_id = web.query()["projectId"]
+    checkpoint = web.checkpoint()
+    approve_test_output(web, destination, "project", project_id)
     web.named("Export rows")
     assert web.script("return document.querySelector('.export-annotations input').checked;")
     web.tap(web.node(f'.export-section input[type="radio"][value="{scope}"]'))
     web.script("window.__annotationRestorePicker.path=arguments[0];", str(destination))
     web.named("Export…", ".export-dialog")
-    wait_for(destination.is_file, bool, "GUI export writes the annotated CSV")
-    wait_for(lambda: web.script("return !document.querySelector('.export-dialog');"), bool, "GUI export finishes")
+    # The modal closes on submit and the file can appear before the renderer
+    # receives the reply. Wait until the export operation releases its control.
+    wait_for(lambda: web.script("""
+        return !document.querySelector('.export-dialog')
+          && !!document.querySelector('button[aria-label="Export rows"]:not(:disabled)');
+    """), bool, "GUI export finishes and enables the export control")
+    calls = [entry for entry in web.trace(after=checkpoint) if entry["name"] == "export_project"]
+    assert len(calls) == 1 and "result" in calls[0], calls
+    call = calls[0]
+    request = call["request"]
+    assert request["projectId"] == project_id and request["scope"] == scope, request
+    assert Path(request["destination"]) == destination and destination.is_file(), request
+    return call
 
 
 def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
@@ -253,7 +266,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             web.applied(sortKey=sort_column, sortDirection=direction)
             web.results(2)
         saved_query = web.query()
-        hidden = web.command("load_project", {"projectId": second_id}, request=True)["hidden_columns"]
+        hidden = set(all_column_ids) - {sort_column}
         expected_order = [2, 0]
         wait_for(lambda: web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(e=>Number(e.dataset.rowIndex));"),
                  lambda indices: indices == expected_order, "restored CSV follows the filtered descending source order")
@@ -265,15 +278,11 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         reopened = web.command("load_project", {"projectId": second_id}, request=True)
         reopened_rows = web.command("query_project_rows", {"projectId": second_id, "offset": 0, "limit": 10})["rows"]
         assert reopened["columns_meta"] == loaded["columns_meta"]
-        assert reopened["hidden_columns"] == hidden and web.visible_column_count() == 1
-        # List pages intentionally omit hidden fields. Read each full cell via
-        # the detail API to check persistence without changing the saved view.
-        assert len(reopened_rows) == len(rows)
-        for before, after in zip(rows, reopened_rows):
-            assert set(after["cells"]) == {sort_column}, "Reopen preserves the visible-column projection"
-            full_cells = {column: web.command("get_cell", {"projectId": second_id,
-                "rowIndex": after["row_index"], "columnId": column}) for column in all_column_ids}
-            assert {**after, "cells": full_cells} == before, "Closing and reopening retains every annotation and full source cell"
+        saved = web.command("load_view_state", {"projectId": second_id}, request=True)["state"]
+        assert set(saved["hiddenColumns"]) == hidden and web.visible_column_count() == 1
+        rendered = web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(row=>[...row.querySelectorAll('[data-column-id]')].map(cell=>cell.dataset.columnId));")
+        assert rendered == [[sort_column], [sort_column]], "Reopen preserves the visible-column projection"
+        assert reopened_rows == rows, "Closing and reopening retains every annotation and full source cell"
         assert web.query() == saved_query
         wait_for(lambda: web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(e=>Number(e.dataset.rowIndex));"),
                  lambda indices: indices == expected_order, "the reopened investigation retains its filtered descending view")
@@ -285,12 +294,9 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
                 wait_for(lambda: web.state()["selectedIds"], lambda selected: selected == [1],
                          "the selected export contains only the explicit source row")
             destination = root / f"annotation-{scope}-{uuid.uuid4().hex[:8]}.csv"
-            checkpoint = web.checkpoint()
-            _export_gui(web, destination, scope)
-            calls = [entry for entry in web.trace(after=checkpoint) if entry["name"] == "export_project" and "result" in entry]
-            assert len(calls) == 1 and calls[0]["request"]["scope"] == scope
-            assert calls[0]["request"]["search"] == search and calls[0]["request"]["sortDirection"] == "desc"
-            assert calls[0]["result"]["rows"] == len(original_indices)
+            call = _export_gui(web, destination, scope)
+            assert call["request"]["search"] == search and call["request"]["sortDirection"] == "desc"
+            assert call["result"]["rows"] == len(original_indices)
             with destination.open(encoding="utf-8", newline="") as handle:
                 scoped_csv = list(csv.reader(handle))
             assert [row[-len(fields):] for row in scoped_csv[1:]] == [records[index] for index in original_indices], "CSV scope/order must match the applied query or explicit selection"

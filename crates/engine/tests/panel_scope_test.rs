@@ -3,13 +3,15 @@
 //! Column stats, histograms, and time analysis must not silently ignore the
 //! bookmark-only or explicit search-column scope shown by the table.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::ops;
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::histogram::HistogramPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::QuerySpec;
@@ -55,15 +57,15 @@ fn setup() -> (
 }
 
 fn bookmark(store: &ProjectsStore, id: Uuid, row_index: usize) {
-    update_flag(
+    update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: None,
-            memo: None,
-            tags: None,
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .expect("bookmark failed");
@@ -80,7 +82,10 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
     bookmark(&store, id, 4);
 
     let bookmarked = QuerySpec {
-        bookmarked_only: Some(true),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let stats = ops::stats::column_stats(
@@ -103,11 +108,10 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
             project_id: id,
             column: ts_column.clone(),
             buckets: 6,
-            search: None,
-            search_columns: None,
-            flag_filter: None,
-            bookmarked_only: Some(true),
-            condition: None,
+            filters: QueryFilters {
+                bookmarked_only: Some(true),
+                ..Default::default()
+            },
             focus: false,
             range: None,
         },
@@ -133,11 +137,10 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
             session_minutes: 30,
             burst_window_seconds: 60,
             burst_min: 10,
-            search: None,
-            search_columns: None,
-            flag_filter: None,
-            bookmarked_only: Some(true),
-            condition: None,
+            filters: QueryFilters {
+                bookmarked_only: Some(true),
+                ..Default::default()
+            },
         },
     )
     .expect("time analysis");
@@ -150,8 +153,11 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
     // A search scoped to a column that does not contain the term yields no
     // rows, rather than falling back to the visible-column list.
     let scoped = QuerySpec {
-        search: Some("alpha".to_string()),
-        search_columns: Some(vec![id_column.clone()]),
+        filters: QueryFilters {
+            search: Some("alpha".to_string()),
+            search_columns: Some(vec![id_column.clone()]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let scoped_stats = ops::stats::column_stats(

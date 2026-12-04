@@ -23,10 +23,11 @@ struct Clauses {
 
 impl Clauses {
     fn parse(spec: &QuerySpec) -> Option<Self> {
-        let search = parse_resolved_search_node(spec.search.as_deref().unwrap_or_default()).ok()?;
+        let search =
+            parse_resolved_search_node(spec.filters.search.as_deref().unwrap_or_default()).ok()?;
         Some(Self {
             search: conjunction(search),
-            condition: conjunction(spec.condition.clone()),
+            condition: conjunction(spec.filters.condition.clone()),
         })
     }
 
@@ -57,9 +58,9 @@ fn conjunction(node: Option<Node>) -> Vec<Node> {
 }
 
 fn same_options(base: &QuerySpec, requested: &QuerySpec) -> bool {
-    base.search_columns == requested.search_columns
-        && base.flag_filter == requested.flag_filter
-        && base.bookmarked_only == requested.bookmarked_only
+    base.filters.search_columns == requested.filters.search_columns
+        && base.filters.flag_filter == requested.filters.flag_filter
+        && base.filters.bookmarked_only == requested.filters.bookmarked_only
         && base.sort_key == requested.sort_key
         && base.sort_direction == requested.sort_direction
 }

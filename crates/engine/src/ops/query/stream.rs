@@ -11,9 +11,8 @@ use crate::{
 };
 
 use super::{
-    page::flag_population,
     search::PreparedQuery,
-    target::{append_matching_rows, record_resolution, QuerySpec, ResolvedTarget},
+    target::{append_matching_rows, record_resolution, QuerySpec},
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -26,7 +25,7 @@ pub(super) fn resolve_source_order(
     flags: &HashMap<usize, FlagEntry>,
     candidates: Option<&[usize]>,
     job: &JobContext,
-) -> Result<ResolvedTarget, AppError> {
+) -> Result<(Vec<usize>, usize), AppError> {
     record_resolution();
     let mut filtered = Vec::new();
     let mut annotated_filtered = 0;
@@ -93,15 +92,7 @@ pub(super) fn resolve_source_order(
         }
     }
     job.check_cancelled()?;
-    let annotated_total = flags
-        .iter()
-        .filter(|(row, entry)| **row < total_rows && flag_population(&entry.flag) != 8)
-        .count();
-    Ok(ResolvedTarget {
-        filtered,
-        annotated_filtered,
-        annotated_total,
-    })
+    Ok((filtered, annotated_filtered))
 }
 
 /// Source-order cached IDs are sorted. Select a batch without scanning the

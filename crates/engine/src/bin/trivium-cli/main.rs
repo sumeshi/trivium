@@ -1,3 +1,4 @@
+//! Stable JSON-lines adapter around the desktop application's Rust engine.
 mod dispatch;
 mod protocol;
 
@@ -47,7 +48,14 @@ fn options(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
         .context("--workspace DIRECTORY is required")
 }
 
-pub fn run() -> Result<()> {
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("trivium-cli: {error:#}");
+        std::process::exit(2);
+    }
+}
+
+fn run() -> Result<()> {
     let root = match options(std::env::args_os().skip(1))? {
         Options::Workspace(path) => path,
         Options::Help => {

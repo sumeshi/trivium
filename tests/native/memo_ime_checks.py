@@ -9,7 +9,6 @@ import argparse
 import csv
 import json
 from pathlib import Path
-import shutil
 import uuid
 
 from column_pin_checks import _key
@@ -285,7 +284,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--driver", default=shutil.which("tauri-driver") or "/workspace/.trivium-tools/bin/tauri-driver")
+    parser.add_argument("--driver", default="tauri-driver")
     parser.add_argument("--native-driver", default=native_driver_default())
     parser.add_argument("--output", type=Path, default=Path("target/native-memo-ime"))
     args = parser.parse_args()

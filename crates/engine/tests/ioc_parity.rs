@@ -3,8 +3,10 @@
 //! Saving IOC definitions must not change row flags or memos. Query, export,
 //! and project load all show saved annotations until a rule is explicitly applied.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use csv::ReaderBuilder;
 use uuid::Uuid;
@@ -12,7 +14,7 @@ use uuid::Uuid;
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::export::ExportProjectPayload;
-use trivium_engine::ops::flags::UpdateFlagPayload;
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
@@ -68,15 +70,16 @@ fn setup() -> (PathBuf, ProjectsStore, uuid::Uuid) {
         (5usize, "safe", None),
         (6usize, "", Some("memo only")),
     ] {
-        ops::flags::update_flag(
+        ops::flags::update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: summary.meta.id,
                 row_index,
-                flag: Some(flag.to_string()),
-                memo: memo.map(|m| Some(m.to_string())),
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    flag: Some(flag.to_string()),
+                    memo: memo.map(|m| Some(m.to_string())),
+                    ..Default::default()
+                },
             },
         )
         .expect("failed to set user flag");
@@ -106,13 +109,9 @@ fn query_flags(store: &ProjectsStore, id: uuid::Uuid) -> Vec<(String, Option<Str
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -202,11 +201,9 @@ fn query_export_and_load_show_user_annotations_only() {
             destination: destination.to_string_lossy().to_string(),
             scope: None,
             spec: QuerySpec {
-                search: None,
-                condition: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: None,
             row_indices: None,

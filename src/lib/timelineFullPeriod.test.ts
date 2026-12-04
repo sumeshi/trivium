@@ -17,7 +17,7 @@ const bucket=(min,max,count)=>({start:min,end:max,count,end_inclusive:true,
 const manual={kind:'or',children:[
  {column:'Host',op:'eq',values:['WS01'],negated:false},
  {column:'EventID',op:'eq',values:['4624'],negated:false}]};
-const scope={search:'review',searchColumns:['Host'],flag:'suspicious',bookmarkedOnly:true,condition:manual};
+const scope={search:'review',searchColumns:['Host'],flagFilter:'suspicious',bookmarkedOnly:true,condition:manual};
 const requests=[];
 let emptyNext=false,onHold;
 const holdRequest=()=>new Promise(started=>{onHold=started;});
@@ -33,7 +33,7 @@ workspace.backend.set({histogram:args=>{
  return Promise.resolve(resultFor(args));
 }});
 workspace.projectDetail.set({project:{meta:{id:'case-a'}},columns:['Timestamp','OtherTime','Host','EventID'],columns_meta:[],
- column_kinds:{Timestamp:'datetime',OtherTime:'datetime'},column_max_chars:{},hidden_columns:[],iocs:[],});
+ column_kinds:{Timestamp:'datetime',OtherTime:'datetime'},column_max_chars:{},iocs:[],});
 workspace.currentProjectId.set('case-a');
 workspace.conditionTree.set(presetCondition(manual));
 workspace.appliedFilters.set(structuredClone(scope));
@@ -70,7 +70,7 @@ try{
  assert.equal(full.range,null);
  assert.deepEqual(full.condition,manual);
  assert.equal(full.search,scope.search);assert.deepEqual(full.searchColumns,scope.searchColumns);
- assert.equal(full.flagFilter,scope.flag);assert.equal(full.bookmarkedOnly,scope.bookmarkedOnly);
+ assert.equal(full.flagFilter,scope.flagFilter);assert.equal(full.bookmarkedOnly,scope.bookmarkedOnly);
  assert.equal(state().histogram.outside,0);
  assert.deepEqual(state().histogram.full_range,{min:oldStart,max:end});
  assert.equal(state().histogram.buckets[0].start,oldStart);
@@ -145,7 +145,7 @@ workspace.backend.set({histogram:async({tagBreakdown})=>({column:'Timestamp',kin
  buckets,missing:1,invalid:1,outside:0,full_range:{min:timestamp,max:timestamp},auto_focused:false,
  ...(tagBreakdown?{tags}:{}),})});
 workspace.projectDetail.set({project:{meta:{id:'constant-case'}},columns:['Timestamp'],columns_meta:[],
- column_kinds:{Timestamp:'string'},column_max_chars:{},hidden_columns:[],iocs:[],});
+ column_kinds:{Timestamp:'string'},column_max_chars:{},iocs:[],});
 workspace.currentProjectId.set('constant-case');
 globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
@@ -205,16 +205,10 @@ test('reopening a project lets a new timeline selection replace its saved range 
 globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
-const fs=(await import('node:fs/promises')).default;
-const read=fs.readFile;
-fs.readFile=async(...args)=>{
- const source=await read(...args);
- return String(args[0]).endsWith('ProjectView.svelte') ? source.replace("import './project-view.css';",'') : source;
-};
 const {get}=await import('svelte/store');
 const Project=await compileHeadless('../ProjectView');
 const detail={project:{meta:{id:'saved-range',name:'two-times.csv',total_records:2,flagged_records:0}},
- columns:['Created','Modified'],columns_meta:[],column_kinds:{Created:'datetime',Modified:'datetime'},column_max_chars:{},hidden_columns:[],iocs:[],color_rules:[]};
+ columns:['Created','Modified'],columns_meta:[],column_kinds:{Created:'datetime',Modified:'datetime'},column_max_chars:{},iocs:[],color_rules:[]};
 let disk=null;
 const backend={loadViewState:async()=>({status:disk?'ok':'missing',state:disk}),
  saveViewState:async({state})=>{disk=JSON.parse(JSON.stringify(state));},cancelRequest:async()=>0,

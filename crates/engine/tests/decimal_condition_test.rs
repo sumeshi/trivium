@@ -1,5 +1,6 @@
 //! Exact decimal ordering is shared by filtering, histogram bounds and sort.
 use std::{collections::HashMap, fs};
+use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::*;
 use serde_json::json;
@@ -33,7 +34,10 @@ fn unparseable_numeric_sources_do_not_match_but_invalid_bounds_remain_errors() {
             let frame = DataFrame::new_infer_height(vec![Series::new("n".into(), [source]).into()])
                 .unwrap();
             let spec = QuerySpec {
-                condition: Some(predicate("n", Op::Ge, value)),
+                filters: QueryFilters {
+                    condition: Some(predicate("n", Op::Ge, value)),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             let result = resolve_target(
@@ -76,17 +80,20 @@ fn float_histograms_keep_single_values_inclusive_and_large_bounds_finite() {
                 for (index, bucket) in histogram.buckets.iter().enumerate() {
                     assert_eq!(bucket.end_inclusive, index == 0);
                     let spec = QuerySpec {
-                        condition: Some(Node::Group(trivium_engine::condition::Group {
-                            kind: trivium_engine::condition::GroupKind::And,
-                            children: vec![
-                                predicate("n", Op::Ge, &bucket.start),
-                                predicate(
-                                    "n",
-                                    if bucket.end_inclusive { Op::Le } else { Op::Lt },
-                                    &bucket.end,
-                                ),
-                            ],
-                        })),
+                        filters: QueryFilters {
+                            condition: Some(Node::Group(trivium_engine::condition::Group {
+                                kind: trivium_engine::condition::GroupKind::And,
+                                children: vec![
+                                    predicate("n", Op::Ge, &bucket.start),
+                                    predicate(
+                                        "n",
+                                        if bucket.end_inclusive { Op::Le } else { Op::Lt },
+                                        &bucket.end,
+                                    ),
+                                ],
+                            })),
+                            ..Default::default()
+                        },
                         ..Default::default()
                     };
                     let target = resolve_target(
@@ -158,7 +165,10 @@ fn decimal_ordering_keeps_digits_exponents_and_integer_boundaries_exact() {
         (Op::In, "1.50", vec![13]),
     ] {
         let spec = QuerySpec {
-            condition: Some(predicate("n", op, value)),
+            filters: QueryFilters {
+                condition: Some(predicate("n", op, value)),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let target = resolve_target(
@@ -179,7 +189,10 @@ fn decimal_ordering_keeps_digits_exponents_and_integer_boundaries_exact() {
     let target = resolve_target(
         &frame,
         &QuerySpec {
-            condition: Some(predicate("n", Op::Ge, "1.5")),
+            filters: QueryFilters {
+                condition: Some(predicate("n", Op::Ge, "1.5")),
+                ..Default::default()
+            },
             ..Default::default()
         },
         &["n".into()],

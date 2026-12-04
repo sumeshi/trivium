@@ -361,7 +361,6 @@ fn create_project_impl(
             .to_string(),
         ),
         import_report: Some(imported.report),
-        hidden_columns: Vec::new(),
         storage_version: crate::project_io::PROJECT_STORAGE_VERSION,
         columns: imported.columns,
     };

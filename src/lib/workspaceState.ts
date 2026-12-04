@@ -1,6 +1,6 @@
 import { derived, get, writable } from "svelte/store";
 import type { AnnotationPatch, Backend } from "./backend";
-import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse } from "./types";
+import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, QueryFilters } from "./types";
 import { createWorkspacePages } from "./workspacePages.ts";
 import { emptySelection, selectionAfterScopeChange, setRowsSelected, toggleRowId } from "./selection.ts";
 import type { SelectionScope } from "./selection";
@@ -11,7 +11,7 @@ import { tableRowHeight } from "./tableTextSize.ts";
 import { showToast } from "./utils/toast.ts";
 import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "./searchScope.ts";
 import { PAGE_SIZE, normalizeFlag, applyAnnotationEntry } from "./components/project_view/state.ts";
-import type { AppliedFilters, CachedRow, MemoEditorTarget } from "./components/project_view/state";
+import type { CachedRow, MemoEditorTarget } from "./components/project_view/state";
 
 /** Owns one active investigation's stores, bounded pages and row mutations. */
 export function createWorkspaceState(notifyError = (message: string) => showToast(message, "error")) {
@@ -43,7 +43,6 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   }, new Map<string, string>());
 
   const currentProjectId = writable<string | null>(null);
-  const lastHiddenColumnsRef = writable<string[] | null>(null);
   const hiddenColumns = writable(new Set<string>());
   /** Missing keeps the first-visible default; empty explicitly unfreezes data. */
   const frozenThrough = writable<string | undefined>(undefined);
@@ -92,9 +91,9 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
    * and export read this snapshot instead of the live inputs, which may still be
    * waiting for the debounce.
    */
-  const appliedFilters = writable<AppliedFilters>({
+  const appliedFilters = writable<QueryFilters>({
     search: "",
-    flag: "all",
+    flagFilter: "all",
     bookmarkedOnly: false,
     searchColumns: [],
     condition: null,
@@ -130,7 +129,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const appliedResultLoading = writable(false);
   /** A result count is available only after this query has returned successfully. */
   const queryCountKnown = writable(false);
-  const queryError = writable<{ message: string; page: number; cancelled?: true } | null>(null);
+  const queryError = writable<{ message: string; page: number; cancelled?: true; blocked?: true } | null>(null);
   /** Annotated rows in the whole project. */
   const flaggedCount = writable(0);
   /** Annotated rows inside the current result set. */
@@ -248,7 +247,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   function annotationScopeKey(): string {
     const filters = get(appliedFilters);
-    return JSON.stringify([normalizeSearchText(filters.search), filters.flag, filters.bookmarkedOnly,
+    return JSON.stringify([normalizeSearchText(filters.search), filters.flagFilter, filters.bookmarkedOnly,
       effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition), filters.condition]);
   }
 
@@ -502,7 +501,6 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     backend,
     columnLabels,
     currentProjectId,
-    lastHiddenColumnsRef,
     hiddenColumns,
     search,
     searchColumns,

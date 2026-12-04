@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use trivium_engine::import::{json, jsonl};
+use trivium_engine::error::AppError;
 use trivium_engine::models::{ProjectRow, ProjectSummary};
 use trivium_engine::ops;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
@@ -29,6 +29,10 @@ fn write_file(root: &Path, name: &str, body: &str) -> PathBuf {
 }
 
 fn create(store: &ProjectsStore, path: &Path) -> ProjectSummary {
+    import(store, path).expect("failed to create project")
+}
+
+fn import(store: &ProjectsStore, path: &Path) -> Result<ProjectSummary, AppError> {
     ops::projects::create_project(
         store,
         CreateProjectPayload {
@@ -39,7 +43,6 @@ fn create(store: &ProjectsStore, path: &Path) -> ProjectSummary {
             restore_annotations: None,
         },
     )
-    .expect("failed to create project")
 }
 
 fn load_rows(store: &ProjectsStore, summary: &ProjectSummary) -> Vec<ProjectRow> {
@@ -96,9 +99,10 @@ fn json_array_becomes_one_row_per_element_with_later_keys() {
 ]"#,
     );
 
-    let imported = json::load(&path).expect("json load failed");
+    let summary = create(&store, &path);
     assert_eq!(
-        imported
+        summary
+            .meta
             .columns
             .iter()
             .map(|column| column.source.as_str())
@@ -106,10 +110,7 @@ fn json_array_becomes_one_row_per_element_with_later_keys() {
         vec!["/ts", "/user", "/only_later"],
         "array elements share one column union"
     );
-    assert_eq!(imported.frame.height(), 3, "the array itself is not one cell");
-
-    let summary = create(&store, &path);
-    assert_eq!(summary.meta.total_records, 3);
+    assert_eq!(summary.meta.total_records, 3, "the array itself is not one cell");
     let ids = source_ids(&summary);
     let rows = load_rows(&store, &summary);
     assert_eq!(rows.len(), 3);
@@ -131,15 +132,17 @@ fn json_array_becomes_one_row_per_element_with_later_keys() {
 #[test]
 fn json_single_object_becomes_one_row() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let path = write_file(
         &root,
         "single.json",
         r#"{"ts": "t1", "host": {"name": "WS01", "ip": "10.0.0.1"}}"#,
     );
 
-    let imported = json::load(&path).expect("json load failed");
+    let summary = create(&store, &path);
     assert_eq!(
-        imported
+        summary
+            .meta
             .columns
             .iter()
             .map(|column| column.source.as_str())
@@ -147,7 +150,7 @@ fn json_single_object_becomes_one_row() {
         vec!["/ts", "/host/name", "/host/ip"],
         "nested objects use the shared JSON Pointer conversion"
     );
-    assert_eq!(imported.frame.height(), 1);
+    assert_eq!(load_rows(&store, &summary).len(), 1);
 
     let _ = fs::remove_dir_all(root);
 }
@@ -155,11 +158,10 @@ fn json_single_object_becomes_one_row() {
 #[test]
 fn non_object_array_element_reports_its_position() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let path = write_file(&root, "bad_element.json", r#"[{"a": 1}, 2]"#);
 
-    let err = json::load(&path)
-        .err()
-        .expect("a numeric array element must fail");
+    let err = import(&store, &path).expect_err("a numeric array element must fail");
     assert!(
         err.to_string()
             .contains("Record 2 in the JSON array is not an object."),
@@ -288,15 +290,14 @@ fn csv_json_and_jsonl_import_the_same_three_records() {
 #[test]
 fn jsonl_errors_keep_the_physical_line_number_across_blank_lines() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let path = write_file(
         &root,
         "broken.jsonl",
         "{\"a\": 1}\n\n{\"a\": 2,\n{\"a\": 3}\n",
     );
 
-    let err = jsonl::load(&path)
-        .err()
-        .expect("broken JSONL must fail");
+    let err = import(&store, &path).expect_err("broken JSONL must fail");
     assert!(
         err.to_string().contains("line 3"),
         "a blank line is skipped but the error must name line 3: {}",

@@ -1,8 +1,14 @@
+use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::ops::rows::QueryFilters;
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::search_to_node;
+
 use std::collections::HashMap;
 
 use polars::prelude::*;
 use trivium_engine::{
-    condition::{search_to_node, Condition, Group, GroupKind, Node, Op},
+    condition::{Condition, Group, GroupKind, Node, Op},
     jobs::{queue_job, request_cancel, JobContext, JobKind},
     models::FlagEntry,
     ops::rows::{resolve_target, QuerySpec},
@@ -99,10 +105,13 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
                     resolve_target(
                         &frame,
                         &QuerySpec {
-                            condition: Some(condition),
-                            search_columns: scope.clone(),
-                            flag_filter: flag_filter.map(ToString::to_string),
-                            bookmarked_only,
+                            filters: QueryFilters {
+                                condition: Some(condition),
+                                search_columns: scope.clone(),
+                                flag_filter: flag_filter.map(ToString::to_string),
+                                bookmarked_only,
+                                ..Default::default()
+                            },
                             ..Default::default()
                         },
                         &columns(&frame),
@@ -121,10 +130,13 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
                     let result = resolve_target(
                         &frame,
                         &QuerySpec {
-                            search: Some(search.into()),
-                            search_columns: scope.clone(),
-                            flag_filter: flag_filter.map(ToString::to_string),
-                            bookmarked_only,
+                            filters: QueryFilters {
+                                search: Some(search.into()),
+                                search_columns: scope.clone(),
+                                flag_filter: flag_filter.map(ToString::to_string),
+                                bookmarked_only,
+                                ..Default::default()
+                            },
                             ..Default::default()
                         },
                         &columns(&frame),
@@ -146,7 +158,10 @@ fn simple_and_or_matches_general_evaluation_with_scopes_and_null_chunks() {
             resolve_target(
                 &frame,
                 &QuerySpec {
-                    condition: Some(condition),
+                    filters: QueryFilters {
+                        condition: Some(condition),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 &columns(&frame),
@@ -177,7 +192,10 @@ fn typed_columns_keep_the_general_text_adapter() {
             resolve_target(
                 &frame,
                 &QuerySpec {
-                    condition: Some(condition),
+                    filters: QueryFilters {
+                        condition: Some(condition),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 &columns(&frame),
@@ -218,8 +236,11 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
         assert!(resolve_target(
             &frame,
             &QuerySpec {
-                condition: Some(node),
-                flag_filter: Some("critical".into()),
+                filters: QueryFilters {
+                    condition: Some(node),
+                    flag_filter: Some("critical".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             &columns(&frame),
@@ -233,8 +254,11 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
     let result = resolve_target(
         &frame,
         &QuerySpec {
-            search: Some("-missing event".into()),
-            flag_filter: Some("critical".into()),
+            filters: QueryFilters {
+                search: Some("-missing event".into()),
+                flag_filter: Some("critical".into()),
+                ..Default::default()
+            },
             ..Default::default()
         },
         &columns(&frame),
@@ -248,7 +272,7 @@ fn no_eligible_rows_still_validate_conditions_and_observe_cancellation() {
 fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
     use trivium_engine::{
         ops::{
-            flags::{update_flag, UpdateFlagPayload},
+            flags::{update_annotation, UpdateAnnotationPayload},
             projects::{create_project, CreateProjectPayload},
             rows::{query_project_rows, QueryRowsPayload},
         },
@@ -274,15 +298,17 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
     .id;
     let expected = vec![8191, 8192, 16_384];
     for index in &expected {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: *index,
-                flag: Some("critical".into()),
-                memo: None,
-                tags: Some(vec!["review".into()]),
-                bookmarked: Some(true),
+                patch: AnnotationPatch {
+                    flag: Some("critical".into()),
+                    tags: Some(vec!["review".into()]),
+                    bookmarked: Some(true),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -299,9 +325,12 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
                 QueryRowsPayload {
                     project_id: id,
                     spec: QuerySpec {
-                        search: search.map(ToString::to_string),
-                        flag_filter: flag_filter.map(ToString::to_string),
-                        bookmarked_only,
+                        filters: QueryFilters {
+                            search: search.map(ToString::to_string),
+                            flag_filter: flag_filter.map(ToString::to_string),
+                            bookmarked_only,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
                     offset: Some(0),

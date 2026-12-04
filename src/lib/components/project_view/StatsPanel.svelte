@@ -3,14 +3,13 @@
   import { onDestroy } from "svelte";
   import { createLatestRequest } from "../../latestRequest";
   import type { Backend } from "../../backend";
-  import type { ColumnStats, Histogram } from "../../types";
+  import type { ColumnStats, Histogram, QueryFilters } from "../../types";
   import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysisInputs";
   import type { ColumnStatsInputs } from "../../analysisInputs";
   import { shouldRequestPanel } from "../../panelRequest";
   import { shortTimelineLabel } from "../../timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
   import { annotationVersions } from './state';
-  import type { AppliedFilters } from "./state";
   import { useWorkspace } from "../../workspaceContext";
   const { appliedFilters, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
@@ -69,7 +68,7 @@
     activeScope: { projectId: string; annotationRevision: number },
     activeColumn: string,
     activeRareMax: number | null,
-    spec: AppliedFilters
+    spec: QueryFilters
   ) => {
     reads.cancel("stats");
     const ticket = statsRequests.next();
@@ -87,11 +86,9 @@
         projectId: activeScope.projectId,
         column: activeColumn,
         rareMax: activeRareMax ?? 1,
+        ...spec,
         search: spec.search.trim(),
         searchColumns: [...spec.searchColumns],
-        flagFilter: spec.flag,
-        bookmarkedOnly: spec.bookmarkedOnly,
-        condition: spec.condition,
         sortKey: null,
         sortDirection: "asc",
       }));
@@ -116,7 +113,7 @@
     activeColumn: string,
     activeBuckets: number | null,
     activeMode: "auto" | "datetime",
-    spec: AppliedFilters
+    spec: QueryFilters
   ) => {
     reads.cancel("histogram");
     const ticket = histogramRequests.next();
@@ -135,11 +132,9 @@
         column: activeColumn,
         buckets: activeBuckets ?? 50,
         asDatetime: activeMode === "datetime",
+        ...spec,
         search: spec.search.trim() || undefined,
         searchColumns: [...spec.searchColumns],
-        flagFilter: spec.flag,
-        bookmarkedOnly: spec.bookmarkedOnly,
-        condition: spec.condition,
       }));
       if (!histogramRequests.isCurrent(ticket)) {
         return;
@@ -198,13 +193,12 @@
         <option value={name}>{$columnLabels.get(name) ?? name}</option>
       {/each}
     </select>
-  </div>
-  <label class="histogram-mode">Histogram as
-    <select bind:value={histogramMode} aria-label="Histogram interpretation" title="Datetime analyzes original values without changing the column. Unparseable values are counted and skipped.">
+    <label for="stats-histogram-mode">Histogram as</label>
+    <select id="stats-histogram-mode" bind:value={histogramMode} aria-label="Histogram interpretation" title="Datetime analyzes original values without changing the column. Unparseable values are counted and skipped.">
       <option value="auto">Auto</option>
       <option value="datetime">Datetime</option>
     </select>
-  </label>
+  </div>
   {#if error}
     <p class="panel-error" role="alert">{error}</p>
   {:else if statsLoading}
@@ -256,10 +250,8 @@
 
 <style>
   .stats-panel { gap: 12px; min-width: 0; }
-  .stats-controls { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
-  .stats-controls select { flex: 1; min-width: 0; }
-  .histogram-mode { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
-  .histogram-mode select { flex: 1; min-width: 0; }
+  .stats-controls { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+  .stats-controls select { width: 100%; min-width: 0; }
   .stat-section { display: grid; gap: 7px; }
   h3 { font-size: 11px; font-weight: 600; color: var(--fg); margin: 0; }
   h3 small { font-size: 10px; font-weight: 400; margin-left: 7px; color: var(--muted); }

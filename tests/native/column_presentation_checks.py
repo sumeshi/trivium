@@ -240,7 +240,7 @@ def _blocked_restore_actions(web, project_id: str, first: str) -> dict:
             assert any(event["trusted"] and event["x"] == point["x"] and event["y"] == point["y"]
                        for event in events), (point, events)
         assert not [entry for entry in web.trace(after=checkpoint)
-                    if entry["name"] in {"set_hidden_columns", "save_view_state"}
+                    if entry["name"] == "save_view_state"
                     and entry["request"].get("projectId") == project_id], "Early input must not persist an unrestored view"
         assert web.script("return document.querySelector('.project-view').inert&&document.querySelector('.project-view').getAttribute('aria-busy')==='true';")
         return {"input": method, "trusted_inputs": events, "menus_and_writes_blocked": True}
@@ -264,15 +264,12 @@ def _hide_and_request_close(web, project_id: str, second: str) -> dict:
         return {x,y};});
     """, project_id, second)
     try:
-        # One native action stream has no polling, pause or driver round trip
-        # between the final checkbox change and tab close.
+        # Deliver both inputs with one native action stream. The driver can
+        # still yield to the app between the two clicks.
         _click_points(web, points)
         events = web.script("return window.__columnCloseEvents;")
         assert [event["kind"] for event in events] == ["hide", "close"] and all(event["trusted"] for event in events), events
-        assert not [entry for entry in web.trace(after=events[0]["sequence"])
-                    if entry["sequence"] <= events[1]["sequence"] and entry["name"] == "save_view_state"
-                    and entry["request"].get("projectId") == project_id], "Close must arrive before the final edit's view debounce fires"
-        return {"trusted_events": events, "same_zero_pause_action_stream": True, "close_requested_before_view_debounce": True}
+        return {"trusted_events": events, "same_action_stream": True}
     finally:
         web.script("for(const name of ['change','click'])document.removeEventListener(name,window.__columnCloseAudit,true);delete window.__columnCloseAudit;delete window.__columnCloseEvents;")
 
@@ -303,53 +300,46 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
         web.results(2)
         wait_for(lambda: web.script("return !document.querySelector('.project-view').inert;"), bool, "saved-view restoration enables the workspace")
 
-        checks = {}
         expected = {first, second}
-        for held_name in ("set_hidden_columns", "save_view_state"):
-            if held_name == "set_hidden_columns":
-                web.script("window.__workspaceHold={name:arguments[0],projectId:arguments[1],ready:false};", held_name, project_id)
-            _action(web, first, "Hide this column")
-            web.named("Choose visible columns")
-            if held_name == "save_view_state":
-                _saved(web, project_id, lambda state: set(state["hiddenColumns"]) == {first}, "the first hide finishes saving before holding the close-time view")
-                web.script("window.__workspaceHold={name:arguments[0],projectId:arguments[1],ready:false};", held_name, project_id)
-            else:
-                wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the first header hide's real metadata response is held")
-            closed = _hide_and_request_close(web, project_id, second)
-            wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the visibility fixture has a real save response pending")
-            held = web.script("return window.__workspaceHold.request;")
-            assert set(held["hidden_columns"] if held_name == "set_hidden_columns" else held["state"]["hiddenColumns"]) == ({first} if held_name == "set_hidden_columns" else expected), held
-            if held_name == "save_view_state":
-                assert web.script("""
-                  return document.querySelector('.app-shell').inert
-                    && !!document.getElementById('project-tab-'+arguments[0]);
-                """, project_id), "The tab stays open until its final view save completes"
-            else:
-                wait_for_tab_closed(web, project_id)
-            web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
-            wait_for_tab_closed(web, project_id)
+        _action(web, first, "Hide this column")
+        web.named("Choose visible columns")
+        _saved(web, project_id, lambda state: set(state["hiddenColumns"]) == {first},
+               "the first hide finishes saving before holding the close-time view")
+        web.script("window.__workspaceHold={name:'save_view_state',projectId:arguments[0],hiddenColumns:arguments[1],ready:false};",
+                   project_id, [first, second])
+        closed = _hide_and_request_close(web, project_id, second)
+        wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the final view save response is pending")
+        held = web.script("return window.__workspaceHold.request;")
+        assert set(held["state"]["hiddenColumns"]) == expected, held
+        assert web.script("""
+          return document.querySelector('.app-shell').inert
+            && !!document.getElementById('project-tab-'+arguments[0]);
+        """, project_id), "The tab stays open until its final view save completes"
+        web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
+        wait_for_tab_closed(web, project_id)
+        hidden, close = closed["trusted_events"]
+        final_save = next((entry for entry in web.trace(after=hidden["sequence"])
+                           if entry["name"] == "save_view_state" and "result" in entry
+                           and entry["request"].get("projectId") == project_id
+                           and set(entry["request"]["state"]["hiddenColumns"]) == expected), None)
+        assert final_save, "The final hidden-column set was saved before the tab closed"
 
-            open_project(web, case["meta"]["name"])
-            web.applied(projectId=project_id)
-            web.results(2)
-            mounted = web.script("""
-              return {headers:[...document.querySelectorAll('.data-header>[data-column-id]')].map(e=>e.dataset.columnId),
-                rows:[...document.querySelectorAll('.data-row')].map(row=>[...row.querySelectorAll('[data-column-id]')].map(e=>e.dataset.columnId))};
-            """)
-            assert mounted["headers"] == [following, last] and mounted["rows"] \
-                and all(row == [following, last] for row in mounted["rows"]), mounted
-            metadata = web.command("load_project", {"projectId": project_id}, request=True)["hidden_columns"]
-            saved = _saved(web, project_id, lambda state: set(state["hiddenColumns"]) == expected, "reopening Recent retains the same hidden-column set in the saved view")
-            assert set(metadata) == set(saved["hiddenColumns"]) == expected, (metadata, saved)
-            assert saved.get("frozenThrough") is None, saved
-            _prefix(web, [following], "the next visible data column retains the default sticky behavior")
-            checks[held_name] = {**closed, "hidden_columns": sorted(expected), "mounted_columns": mounted,
-                "metadata_matches_saved_view": True, "next_visible_column_sticky": following}
-            if held_name == "set_hidden_columns":
-                web.named("Choose visible columns")
-                web.named("Select all", "#visible-column-menu")
-                web.named("Done", "#visible-column-menu")
-                _saved(web, project_id, lambda state: not state["hiddenColumns"], "the second pending-save scenario starts with visible columns")
+        open_project(web, case["meta"]["name"])
+        web.applied(projectId=project_id)
+        web.results(2)
+        mounted = web.script("""
+          return {headers:[...document.querySelectorAll('.data-header>[data-column-id]')].map(e=>e.dataset.columnId),
+            rows:[...document.querySelectorAll('.data-row')].map(row=>[...row.querySelectorAll('[data-column-id]')].map(e=>e.dataset.columnId))};
+        """)
+        assert mounted["headers"] == [following, last] and mounted["rows"] \
+            and all(row == [following, last] for row in mounted["rows"]), mounted
+        saved = _saved(web, project_id, lambda state: set(state["hiddenColumns"]) == expected,
+                       "reopening Recent retains the hidden-column set from the final saved view")
+        assert saved.get("frozenThrough") is None, saved
+        _prefix(web, [following], "the next visible data column retains the default sticky behavior")
+        checks = {**closed, "autosave_before_close": final_save["sequence"] <= close["sequence"],
+            "hidden_columns": sorted(expected), "mounted_columns": mounted,
+            "next_visible_column_sticky": following}
         assert source.read_bytes() == original
         web.screenshot(evidence / "columns-hidden-existing-project-reopened.png")
         return {"restore_guard": blocked, "pending_save_reopen": checks, "source_unchanged": True}

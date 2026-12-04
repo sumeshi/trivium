@@ -1,4 +1,5 @@
 use super::*;
+use crate::ops::rows::QueryFilters;
 
 fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
     QueryCacheKey {
@@ -14,7 +15,7 @@ fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
 }
 
 fn result(rows: usize) -> CachedResult {
-    CachedResult::new((0..rows).collect(), 0, 0, 0)
+    CachedResult::new((0..rows).collect(), 0, 0)
 }
 
 #[test]
@@ -38,7 +39,7 @@ fn oversized_result_is_not_retained_or_reported_as_hit() {
     // A selective result may retain much more allocation than its length.
     let mut ids = Vec::with_capacity(1024);
     ids.push(0);
-    let large = CachedResult::new(ids, 0, 0, 0);
+    let large = CachedResult::new(ids, 0, 0);
     assert_eq!(large.ids.len(), 1);
     assert!(large.estimated_bytes > 1024);
     cache.insert(key(project, "large"), large);
@@ -135,11 +136,11 @@ fn retained_history_cannot_cross_data_or_annotation_revisions() {
     let mut cache = ResultCache::new(MAX_RESULTS, MAX_RESULT_BYTES);
     let mut first = key(Uuid::new_v4(), "annotation-dependent");
     first.annotation_token = Some("1".into());
-    cache.insert(first.clone(), CachedResult::new(vec![3], 1, 1, 1));
+    cache.insert(first.clone(), CachedResult::new(vec![3], 1, 1));
     let mut next = first.clone();
     next.annotation_token = Some("2".into());
     assert!(cache.get(&next).is_none());
-    cache.insert(next.clone(), CachedResult::new(vec![9], 1, 1, 2));
+    cache.insert(next.clone(), CachedResult::new(vec![9], 1, 2));
     assert_eq!(cache.get(&first).unwrap().ids.as_slice(), &[3]);
     assert_eq!(cache.get(&next).unwrap().ids.as_slice(), &[9]);
     next.data_revision.modified_nanos += 1;
@@ -152,7 +153,10 @@ fn retained_history_cannot_cross_data_or_annotation_revisions() {
 #[test]
 fn normalization_matches_equivalent_specs() {
     let empty_scope = QuerySpec {
-        search_columns: Some(Vec::new()),
+        filters: QueryFilters {
+            search_columns: Some(Vec::new()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let omitted_scope = QuerySpec::default();
@@ -162,8 +166,11 @@ fn normalization_matches_equivalent_specs() {
     );
 
     let defaults_spelled_out = QuerySpec {
-        flag_filter: Some("all".to_string()),
-        bookmarked_only: Some(false),
+        filters: QueryFilters {
+            flag_filter: Some("all".to_string()),
+            bookmarked_only: Some(false),
+            ..Default::default()
+        },
         sort_direction: Some("asc".to_string()),
         ..Default::default()
     };
@@ -173,7 +180,10 @@ fn normalization_matches_equivalent_specs() {
     );
     assert!(!spec_depends_on_annotations(&defaults_spelled_out));
     assert!(spec_depends_on_annotations(&QuerySpec {
-        bookmarked_only: Some(true),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     }));
 }
@@ -188,7 +198,10 @@ fn annotation_dependencies_follow_tag_operands_not_literal_source_text() {
     ] {
         assert!(
             spec_depends_on_annotations(&QuerySpec {
-                search: Some(search.into()),
+                filters: QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             }),
             "{search}"
@@ -197,7 +210,10 @@ fn annotation_dependencies_follow_tag_operands_not_literal_source_text() {
     for search in ["tag:review", "\"@tag:review\"", "message:@tag:review"] {
         assert!(
             !spec_depends_on_annotations(&QuerySpec {
-                search: Some(search.into()),
+                filters: QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             }),
             "{search}"
@@ -213,16 +229,12 @@ fn late_annotation_count_refresh_cannot_roll_back_a_newer_snapshot_or_copy_ids()
     let ids = entry.ids.clone();
     let bytes = entry_bytes(&key, &entry);
     cache.insert(key.clone(), entry);
-    cache.refresh_counts(&key, 3, 2, 1);
-    cache.refresh_counts(&key, 2, 99, 99);
+    cache.refresh_filtered_count(&key, 3, 1);
+    cache.refresh_filtered_count(&key, 2, 99);
     let refreshed = cache.get(&key).unwrap();
     assert_eq!(
-        (
-            refreshed.annotation_revision,
-            refreshed.annotated_total,
-            refreshed.annotated_filtered
-        ),
-        (3, 2, 1)
+        (refreshed.annotation_revision, refreshed.annotated_filtered),
+        (3, 1)
     );
     assert!(std::sync::Arc::ptr_eq(&ids, &refreshed.ids));
     assert_eq!(cache.stats().total_bytes, bytes);

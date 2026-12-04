@@ -322,9 +322,8 @@ fn recovery_schema_and_diagnostics_ignore_columns_only_on_skipped_annotation_row
 
     let job = JobContext::none();
     let mut importer =
-        CsvImporter::open_with_options(&path, None, BatchLimits::default(), &options, &job)
-            .unwrap()
-            .with_annotations(true);
+        CsvImporter::open_with_options(&path, None, BatchLimits::default(), &options, true, &job)
+            .unwrap();
     assert_eq!(importer.columns().len(), 2);
     assert_eq!(importer.next_batch(&job).unwrap().unwrap().height(), 2);
     assert!(importer.next_batch(&job).unwrap().is_none());

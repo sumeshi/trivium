@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::{AnyValue, TimeUnit};
 use uuid::Uuid;
@@ -59,13 +60,9 @@ fn sort_search_and_export_keep_i64_max_precision() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
-                bookmarked_only: None,
+                filters: QueryFilters::default(),
                 sort_key: Some(event_id.clone()),
                 sort_direction: Some("asc".to_string()),
-                condition: None,
             },
             offset: None,
             limit: None,
@@ -92,13 +89,12 @@ fn sort_search_and_export_keep_i64_max_precision() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: Some("9223372036854775807".to_string()),
-                search_columns: None,
-                flag_filter: None,
-                bookmarked_only: None,
+                filters: QueryFilters {
+                    search: Some("9223372036854775807".to_string()),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
             },
             offset: None,
             limit: None,
@@ -119,11 +115,9 @@ fn sort_search_and_export_keep_i64_max_precision() {
             destination: destination.to_string_lossy().to_string(),
             scope: None,
             spec: QuerySpec {
-                search: None,
-                condition: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: None,
             row_indices: None,

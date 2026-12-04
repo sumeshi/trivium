@@ -1,8 +1,12 @@
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::eval;
+
 use std::collections::HashMap;
 
 use serde_json::json;
 use trivium_engine::{
-    condition::{eval, Condition, Node, Op},
+    condition::{Condition, Node, Op},
     ops::value_validation::{
         validate_condition_values, ConditionValuesValidation, ValidateConditionValuesPayload,
     },

@@ -1,7 +1,9 @@
 //! T23: export scopes, annotation columns, and atomic destination handling.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -9,7 +11,7 @@ use trivium_engine::jobs::{queue_job, request_cancel, JobContext, JobKind};
 use trivium_engine::ops::export::{
     export_project, export_project_with_job, ExportProjectPayload, ExportResult,
 };
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::{self, CreateProjectPayload};
 use trivium_engine::ops::rows;
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
@@ -49,11 +51,10 @@ fn create(store: &ProjectsStore, root: &Path) -> Uuid {
 
 fn search_spec(id_column: String) -> QuerySpec {
     QuerySpec {
-        search: Some("alpha".to_string()),
-        search_columns: None,
-        condition: None,
-        flag_filter: None,
-        bookmarked_only: None,
+        filters: QueryFilters {
+            search: Some("alpha".to_string()),
+            ..Default::default()
+        },
         sort_key: Some(id_column),
         sort_direction: Some("desc".to_string()),
     }
@@ -212,7 +213,9 @@ fn selected_scope_rejects_rows_outside_the_applied_result() {
     )
     .expect_err("a selection outside the applied result must fail");
     assert!(
-        error.to_string().contains("no longer in the current result"),
+        error
+            .to_string()
+            .contains("no longer in the current result"),
         "unexpected error: {error}"
     );
     assert!(!destination.exists(), "no partial export may be written");
@@ -308,15 +311,18 @@ fn annotation_columns_are_independent_and_optional() {
     let root = temp_root();
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let id = create(&store, &root);
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("safe".to_string()),
-            memo: Some(Some("note".to_string())),
-            tags: Some(vec!["alpha".to_string(), "beta".to_string()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("safe".to_string()),
+                memo: Some(Some("note".to_string())),
+                tags: Some(vec!["alpha".to_string(), "beta".to_string()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .expect("annotation failed");
@@ -393,15 +399,15 @@ fn data_column_with_trivium_name_renames_the_annotation_column() {
     .expect("failed to create project")
     .meta
     .id;
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: None,
-            memo: None,
-            tags: Some(vec!["user-tag".to_string()]),
-            bookmarked: None,
+            patch: AnnotationPatch {
+                tags: Some(vec!["user-tag".to_string()]),
+                ..Default::default()
+            },
         },
     )
     .expect("annotation failed");
@@ -424,7 +430,10 @@ fn data_column_with_trivium_name_renames_the_annotation_column() {
     let source = column_index(&headers, "trivium-tags-json");
     let added = column_index(&headers, "trivium-tags-json_2");
     assert_eq!(exported[0][source], "source-a", "source data must survive");
-    assert_eq!(exported[0][added], r#"["user-tag"]"#, "annotation uses the alias");
+    assert_eq!(
+        exported[0][added], r#"["user-tag"]"#,
+        "annotation uses the alias"
+    );
     assert!(
         result
             .warnings
@@ -460,7 +469,9 @@ fn destination_equal_to_source_evidence_requires_confirmation() {
     )
     .expect_err("replacing the source requires explicit approval");
     assert!(
-        error.to_string().starts_with("Overwrite confirmation required:"),
+        error
+            .to_string()
+            .starts_with("Overwrite confirmation required:"),
         "unexpected error: {error}"
     );
     assert_eq!(
@@ -564,15 +575,18 @@ fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
     let root = temp_root();
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let id = create(&store, &root);
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 1,
-            flag: Some("critical".to_string()),
-            memo: Some(Some("triage".to_string())),
-            tags: Some(vec!["host".to_string(), "triage".to_string()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("critical".to_string()),
+                memo: Some(Some("triage".to_string())),
+                tags: Some(vec!["host".to_string(), "triage".to_string()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .expect("annotation failed");

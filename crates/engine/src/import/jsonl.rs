@@ -8,9 +8,9 @@ use crate::error::AppError;
 use crate::import::diagnostics::IssueSink;
 use crate::import::json_source::{for_each_record, value_to_cell, visit_fields, visit_leaves};
 use crate::import::options::{ImportOptions, ImportReport, TextEncoding};
-use crate::import::{column_id, empty_frame};
+use crate::import::column_id;
 use crate::jobs::JobContext;
-use crate::models::{ColumnMeta, FlagEntry, ImportedData};
+use crate::models::{ColumnMeta, FlagEntry};
 use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
 
 pub use crate::import::json_source::RecordFormat;
@@ -372,49 +372,6 @@ impl JsonImporter {
             report,
         })
     }
-}
-
-/// Reads a whole JSONL file into one frame.
-///
-/// Production import uses [`JsonImporter`] and writes each batch, so this
-/// convenience path exists for direct callers and tests.
-pub fn load(path: &Path) -> Result<ImportedData, AppError> {
-    load_with_format(path, RecordFormat::JsonLines)
-}
-
-/// Shared frame-loading wrapper for `json::load` and `jsonl::load`.
-pub(crate) fn load_with_format(
-    path: &Path,
-    format: RecordFormat,
-) -> Result<ImportedData, AppError> {
-    let job = JobContext::none();
-    let importer = JsonImporter::open(path, format, BatchLimits::default(), &job)?;
-    let mut frame: Option<DataFrame> = None;
-    let summary = importer.write_batches(&job, |batch| {
-        frame = Some(match frame.take() {
-            None => batch.clone(),
-            Some(mut accumulated) => {
-                accumulated.vstack_mut(batch).map_err(|_| {
-                    AppError::Message(
-                        "The JSON record count changed while building the dataset.".into(),
-                    )
-                })?;
-                accumulated
-            }
-        });
-        Ok(())
-    })?;
-
-    let frame = match frame {
-        Some(frame) => frame,
-        None => empty_frame(&summary.columns)?,
-    };
-
-    Ok(ImportedData {
-        frame,
-        columns: summary.columns,
-        flags: summary.flags,
-    })
 }
 
 #[cfg(test)]

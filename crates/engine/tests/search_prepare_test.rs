@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -92,9 +93,12 @@ fn spec(
     condition: Option<Node>,
 ) -> QuerySpec {
     QuerySpec {
-        search: search.map(str::to_string),
-        search_columns,
-        condition,
+        filters: QueryFilters {
+            search: search.map(str::to_string),
+            search_columns,
+            condition,
+            ..Default::default()
+        },
         ..Default::default()
     }
 }

@@ -1,5 +1,7 @@
 //! Original-row lookup must share the displayed query order and stay bounded.
 
+use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::ops::rows::QueryFilters;
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -16,7 +18,7 @@ use trivium_engine::{
     jobs::{queue_job, request_cancel, JobContext, JobKind, ProgressFn},
     models::{ColumnMeta, ProjectMeta},
     ops::{
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
         rows::{
             locate_project_row, locate_project_row_with_job, query_project_rows,
@@ -82,15 +84,16 @@ fn locate(store: &ProjectsStore, id: Uuid, original: usize, spec: QuerySpec) -> 
 }
 
 fn update(store: &ProjectsStore, id: Uuid, row: usize, flag: Option<&str>, bookmark: Option<bool>) {
-    update_flag(
+    update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: row,
-            flag: flag.map(str::to_owned),
-            memo: None,
-            tags: None,
-            bookmarked: bookmark,
+            patch: AnnotationPatch {
+                flag: flag.map(str::to_owned),
+                bookmarked: bookmark,
+                ..Default::default()
+            },
         },
     )
     .unwrap();
@@ -125,11 +128,13 @@ fn filtered_descending_lookup_matches_actual_pages_and_reuses_their_ids() {
     let group = common::id(&ids, "group");
     let note = common::id(&ids, "note");
     let spec = QuerySpec {
-        search: Some("keep".into()),
-        search_columns: Some(vec![group.clone()]),
+        filters: QueryFilters {
+            search: Some("keep".into()),
+            search_columns: Some(vec![group.clone()]),
+            ..Default::default()
+        },
         sort_key: Some(key.clone()),
         sort_direction: Some("desc".into()),
-        ..Default::default()
     };
     reset_project_read_counters();
     reset_resolve_count();
@@ -196,10 +201,12 @@ fn annotation_dependent_lookup_invalidates_flag_and_bookmark_results() {
     update(&store, id, 5, Some("critical"), None);
     update(&store, id, 50, Some("suspicious"), None);
     let spec = QuerySpec {
-        flag_filter: Some("suspicious|critical".into()),
+        filters: QueryFilters {
+            flag_filter: Some("suspicious|critical".into()),
+            ..Default::default()
+        },
         sort_key: Some(common::id(&ids, "key")),
         sort_direction: Some("desc".into()),
-        ..Default::default()
     };
     assert_eq!(locate(&store, id, 5, spec.clone()).position, Some(1));
     update(&store, id, 50, Some("safe"), None);
@@ -207,7 +214,10 @@ fn annotation_dependent_lookup_invalidates_flag_and_bookmark_results() {
     assert_eq!(locate(&store, id, 5, spec).position, Some(0));
 
     let bookmarked = QuerySpec {
-        bookmarked_only: Some(true),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -292,7 +302,6 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
             source_format: None,
             source_size: None,
             source_path: None,
-            hidden_columns: vec![],
             storage_version: 2,
             columns: vec![ColumnMeta {
                 id: "c000001".into(),

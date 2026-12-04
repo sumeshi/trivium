@@ -249,13 +249,15 @@
 
 <style>
   .app-header {
+    --header-height: 38px;
+    --header-inset: 12px;
     flex: 0 0 auto;
-    height: 38px;
+    height: var(--header-height);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 0 12px;
+    padding: 0 var(--header-inset);
     border-bottom: 1px solid var(--border);
     background: var(--surface);
     position: relative;
@@ -327,7 +329,10 @@
     position: absolute;
     right: 0;
     top: calc(100% + 5px);
-    width: 232px;
+    width: min(232px, calc(100vw - 2 * var(--header-inset)));
+    max-height: calc(100dvh - var(--header-height) - var(--header-inset));
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 6px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
@@ -335,16 +340,16 @@
     box-shadow: var(--shadow-soft);
   }
   .theme-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 5px 6px; font-size: 12px; }
-  .table-text-setting { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 5px 6px; font-size: 12px; }
+  .table-text-setting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 5px 6px; font-size: 12px; }
   .table-text-controls { display: inline-flex; gap: 2px; }
   .table-text-controls button { height: 25px; min-width: 28px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); color: var(--fg); font-size: 12px; }
   .table-text-controls .table-text-reset { min-width: 47px; font-variant-numeric: tabular-nums; }
   .table-text-controls button:hover:not(:disabled) { border-color: var(--accent-border); background: var(--accent-soft); }
   .table-text-controls button:disabled { color: var(--muted); opacity: .5; cursor: default; }
-  select { max-width: 132px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); color: var(--fg); }
+  select { min-width: 0; max-width: 132px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); color: var(--fg); }
   .menu-action { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 5px; border: 0; border-radius: 4px; background: transparent; color: var(--fg); text-align: left; font-size: 12px; }
   .menu-action:hover { background: var(--surface-weak); }
   .menu-action:disabled { opacity: .45; cursor: default; }
-  .project-description { margin: 5px 5px 2px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; overflow-wrap: anywhere; max-height: 96px; overflow-y: auto; }
+  .project-description { margin: 5px 5px 2px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
   .build-identity { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 5px 2px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--muted); font-size: 10.5px; }
 </style>

@@ -6,13 +6,6 @@ pub(crate) const MAX_QUERY_BYTES: usize = 64 * 1024;
 const MAX_TERMS: usize = 64;
 const MAX_TOKENS: usize = MAX_TERMS * 3;
 
-pub(crate) fn parse_search_query(input: &str) -> Result<Vec<SearchToken>, String> {
-    if input.len() > MAX_QUERY_BYTES {
-        return Err("Invalid search query: text exceeds the 64 KiB limit.".into());
-    }
-    parse_search_query_syntax(input)
-}
-
 /// Parse a query whose original input size was already checked. Resolving a
 /// short column label to its internal ID can increase the text length.
 pub(crate) fn parse_search_query_syntax(input: &str) -> Result<Vec<SearchToken>, String> {
@@ -26,11 +19,14 @@ pub(crate) fn parse_search_query_syntax(input: &str) -> Result<Vec<SearchToken>,
 /// Empty text intentionally means no filter. Nonempty text must describe an
 /// actual predicate, rather than silently falling back to that empty filter.
 pub fn validate_search_query(input: &str) -> Result<(), String> {
-    parse_search_query(input).map(drop)
+    if input.len() > MAX_QUERY_BYTES {
+        return Err("Invalid search query: text exceeds the 64 KiB limit.".into());
+    }
+    parse_search_query_syntax(input).map(drop)
 }
 
 /// Validate raw tokens before translating annotation predicates into internal scopes.
-pub(crate) fn checked_tokens(tokens: &[SearchToken]) -> Result<Vec<SearchToken>, String> {
+fn checked_tokens(tokens: &[SearchToken]) -> Result<Vec<SearchToken>, String> {
     if tokens.len() > MAX_TOKENS {
         return Err(format!(
             "Invalid search query: exceeds the limit of {MAX_TOKENS} tokens."

@@ -23,7 +23,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import socket
 import time
 import traceback
@@ -539,7 +538,7 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--driver", default=shutil.which("tauri-driver") or "/workspace/.trivium-tools/bin/tauri-driver")
+    parser.add_argument("--driver", default="tauri-driver")
     parser.add_argument("--native-driver", default=native_driver_default())
     parser.add_argument("--rows", nargs="+", type=int, default=[5199, 2_000_000])
     parser.add_argument("--output", type=Path, default=Path("target/native-row-navigation"))

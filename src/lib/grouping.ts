@@ -119,7 +119,6 @@ export function groupPathConditions(
   columns: string[],
   path: GroupTreeNode[],
   createId: () => string = () => crypto.randomUUID(),
-  legacyMissing = false,
 ): EditorCondition[] {
   const children: EditorCondition[] = [];
   path.forEach((node, index) => {
@@ -133,9 +132,8 @@ export function groupPathConditions(
       // them before the exact nanosecond comparisons; null also stays excluded.
       children.push(condition("regex", "\\S"), condition("ge", node.range.start), condition("lt", node.range.end));
     } else if (isMissingGroup(node)) {
-      if (legacyMissing) children.push(condition("ne", ""), condition("regex", "\\A\\z"));
       // Every present string, including an empty one, has a start.
-      else children.push({ ...condition("regex", "\\A"), negated: true });
+      children.push({ ...condition("regex", "\\A"), negated: true });
     } else {
       // The original text is exact even for integers beyond JS Number precision.
       children.push(condition("eq", node.label));

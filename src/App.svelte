@@ -480,7 +480,7 @@
     finally { tabCloseBusy = false; }
   };
 
-  const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number; hiddenColumns: string[] }>) => {
+  const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number }>) => {
     projectController.updateSummary(event.detail);
   };
 

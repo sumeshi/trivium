@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::time::{Duration, Instant};
+use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::error::AppError;
 use trivium_engine::jobs::{queue_job, request_cancel, JobContext, JobKind};
@@ -150,11 +151,10 @@ pub fn build_query(
     QueryRowsPayload {
         project_id,
         spec: QuerySpec {
-            search,
-            search_columns: None,
-            condition: None,
-            flag_filter: None,
-            bookmarked_only: None,
+            filters: QueryFilters {
+                search,
+                ..Default::default()
+            },
             sort_key: sort,
             sort_direction: Some("asc".to_string()),
         },

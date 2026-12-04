@@ -1,11 +1,13 @@
 //! Query-local metadata reuse must preserve saved annotations and row ordering.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::{
     fs,
     fs::File,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::*;
 use uuid::Uuid;
@@ -14,7 +16,7 @@ use trivium_engine::{
     jobs::{queue_job, request_cancel, JobContext, JobKind, ProgressFn},
     models::UpdateFlagResponse,
     ops::{
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
         rows::{
             locate_project_row, locate_project_row_with_job, query_project_rows,
@@ -98,15 +100,18 @@ impl Fixture {
         bookmarked: bool,
         tags: &[&str],
     ) -> UpdateFlagResponse {
-        update_flag(
+        update_annotation(
             &self.store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: self.id,
                 row_index: row,
-                flag: Some(flag.into()),
-                memo: Some(Some(format!("Note <row-{row}>"))),
-                tags: Some(tags.iter().map(|tag| (*tag).into()).collect()),
-                bookmarked: Some(bookmarked),
+                patch: AnnotationPatch {
+                    flag: Some(flag.into()),
+                    memo: Some(Some(format!("Note <row-{row}>"))),
+                    tags: Some(tags.iter().map(|tag| (*tag).into()).collect()),
+                    bookmarked: Some(bookmarked),
+                    ..Default::default()
+                },
             },
         )
         .unwrap()
@@ -145,12 +150,18 @@ fn portable_case_copies_keep_independent_cached_bookmarks() {
     let right = second.annotate(2, "safe", true, &[]);
     assert_eq!(left.revision, right.revision);
     let bookmarks = QuerySpec {
-        bookmarked_only: Some(true),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(row_ids(&first.query(bookmarks.clone())), [0]);
     let narrowed = QuerySpec {
-        search: Some("keep".into()),
+        filters: QueryFilters {
+            search: Some("keep".into()),
+            ..bookmarks.clone().filters
+        },
         ..bookmarks.clone()
     };
     assert_eq!(row_ids(&second.query(narrowed)), [2]);
@@ -163,7 +174,10 @@ fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
     let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new();
     let spec = QuerySpec {
-        search: Some("NAME:keep".into()),
+        filters: QueryFilters {
+            search: Some("NAME:keep".into()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     reset_resolve_count();
@@ -212,21 +226,30 @@ fn annotation_dependent_membership_changes_after_each_cached_snapshot() {
         (
             2,
             QuerySpec {
-                flag_filter: Some("critical".into()),
+                filters: QueryFilters {
+                    flag_filter: Some("critical".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ),
         (
             3,
             QuerySpec {
-                bookmarked_only: Some(true),
+                filters: QueryFilters {
+                    bookmarked_only: Some(true),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ),
         (
             4,
             QuerySpec {
-                search: Some("@tag:review".into()),
+                filters: QueryFilters {
+                    search: Some("@tag:review".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         ),
@@ -264,10 +287,12 @@ fn filtered_location_matches_source_and_user_sort_orders_and_observes_cancellati
         (Some(key), Some("desc".into()), vec![4, 0, 5, 2]),
     ] {
         let spec = QuerySpec {
-            search: Some("keep".into()),
+            filters: QueryFilters {
+                search: Some("keep".into()),
+                ..Default::default()
+            },
             sort_key,
             sort_direction: direction,
-            ..Default::default()
         };
         assert_eq!(row_ids(&fixture.query(spec.clone())), expected);
         for row in [0, 1, 2, 4, 5, 6, usize::MAX] {

@@ -57,7 +57,12 @@ pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntr
 }
 
 pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, u64)> {
-    let mut db = connection(path)?;
+    load_flag_snapshot_on(&mut connection(path)?)
+}
+
+pub(crate) fn load_flag_snapshot_on(
+    db: &mut Connection,
+) -> Result<(HashMap<usize, FlagEntry>, u64)> {
     let tx = db.transaction()?;
     let version = revision(&tx)?;
     let mut statement = tx.prepare("SELECT row_id,entry FROM annotations ORDER BY row_id")?;
@@ -83,7 +88,13 @@ pub fn load_page_flag_snapshot(
     path: &Path,
     rows: &[usize],
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
-    let mut db = connection(path)?;
+    load_page_flag_snapshot_on(&mut connection(path)?, rows)
+}
+
+pub(crate) fn load_page_flag_snapshot_on(
+    db: &mut Connection,
+    rows: &[usize],
+) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
     let tx = db.transaction()?;
     let (version, count) = revision_and_flagged_count(&tx)?;
     let mut statement = tx.prepare("SELECT entry FROM annotations WHERE row_id=?1")?;

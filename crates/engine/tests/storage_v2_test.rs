@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use chrono::Utc;
 use polars::prelude::{DataFrame, NamedFrom, Series};
@@ -91,7 +92,6 @@ fn create_project_fixture(root: &Path) -> (ProjectsStore, Uuid) {
         source_format: None,
         source_size: None,
         source_path: None,
-        hidden_columns: Vec::new(),
         storage_version: 2,
         columns: vec![
             column("c000001", "name", "name", 0),
@@ -173,7 +173,10 @@ fn same_label_columns_are_addressed_by_id() {
         &store,
         id,
         QuerySpec {
-            condition: Some(condition("c000001", "beta")),
+            filters: QueryFilters {
+                condition: Some(condition("c000001", "beta")),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -185,7 +188,10 @@ fn same_label_columns_are_addressed_by_id() {
         &store,
         id,
         QuerySpec {
-            condition: Some(condition("c000002", "x")),
+            filters: QueryFilters {
+                condition: Some(condition("c000002", "x")),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -197,8 +203,11 @@ fn same_label_columns_are_addressed_by_id() {
         &store,
         id,
         QuerySpec {
-            search: Some("z".to_string()),
-            search_columns: Some(vec!["c000002".to_string()]),
+            filters: QueryFilters {
+                search: Some("z".to_string()),
+                search_columns: Some(vec!["c000002".to_string()]),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -209,7 +218,10 @@ fn same_label_columns_are_addressed_by_id() {
         &store,
         id,
         QuerySpec {
-            condition: Some(condition("c000003", "reserved-b")),
+            filters: QueryFilters {
+                condition: Some(condition("c000003", "reserved-b")),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -224,7 +236,10 @@ fn same_label_columns_are_addressed_by_id() {
         &store,
         id,
         QuerySpec {
-            search: Some("original-only".to_string()),
+            filters: QueryFilters {
+                search: Some("original-only".to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );

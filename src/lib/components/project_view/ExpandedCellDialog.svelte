@@ -5,10 +5,10 @@
   import { isTabKey } from '../../keyboard';
   import { displayText } from '../../ipcValues';
   import { writeClipboard } from '../../clipboard';
-  import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../rowDetails';
-  import { createRowDetailsNavigation } from '../../rowDetailsNavigation';
-  import type { DetailNavigationState, DetailResultScope } from '../../rowDetailsNavigation';
-  import type { DetailField, DetailTarget } from '../../rowDetails';
+  import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from './rowDetails';
+  import { createRowDetailsNavigation } from './rowDetailsNavigation';
+  import type { DetailNavigationState, DetailResultScope } from './rowDetailsNavigation';
+  import type { DetailField, DetailTarget } from './rowDetails';
   import type { GetCellResult } from '../../backend';
   import { useWorkspace } from '../../workspaceContext';
   import { normalizeRow } from './state';
@@ -192,9 +192,7 @@
     key: JSON.stringify([$expandedCell.projectId, $viewGeneration, $appliedFilters, $sortKey, $sortDirection,
       $annotationVersions[$expandedCell.projectId] ?? 0]),
     total: $totalFilteredRows,
-    query: { search: $appliedFilters.search, searchColumns: [...$appliedFilters.searchColumns],
-      condition: structuredClone($appliedFilters.condition), flagFilter: $appliedFilters.flag,
-      bookmarkedOnly: $appliedFilters.bookmarkedOnly, sortKey: $sortKey, sortDirection: $sortDirection },
+    query: { ...structuredClone($appliedFilters), sortKey: $sortKey, sortDirection: $sortDirection },
   } : null;
   $: if ($expandedCell && navigationScope) void navigation.load($expandedCell, navigationScope);
   else navigation.clear();

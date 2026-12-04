@@ -13,7 +13,7 @@ const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 const columns = ['c1', 'c2'];
 workspace.projectDetail.set({project: {meta: {id: 'narrow', total_records: 1}},
-  columns, columns_meta: [], hidden_columns: [], column_max_chars: {}, column_kinds: {}, iocs: []});
+  columns, columns_meta: [], column_max_chars: {}, column_kinds: {}, iocs: []});
 workspace.tableWidth.set(302);
 workspace.scrollLeft.set(1200);
 const body = {isConnected: true, clientWidth: 302, clientLeft: 0, clientHeight: 320, scrollTop: 0,
@@ -97,8 +97,7 @@ const Table=await compileHeadless('DataTable');
 const fixture=async()=>{
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
  const columns=Array.from({length:120},(_,index)=>'c'+index);
- workspace.projectDetail.set({project:{meta:{id:'wide',total_records:8}},columns,columns_meta:[],
-  hidden_columns:[],column_max_chars:{},column_kinds:{},iocs:[]});
+ workspace.projectDetail.set({project:{meta:{id:'wide',total_records:8}},columns,columns_meta:[],column_max_chars:{},column_kinds:{},iocs:[]});
  workspace.currentProjectId.set('wide');workspace.totalRows.set(8);workspace.totalFilteredRows.set(8);
  workspace.queryCountKnown.set(true);workspace.scrollLeft.set(2000);
  const old=body(1000,20_000);old.scrollLeft=2000;

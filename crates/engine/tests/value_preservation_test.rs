@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::json;
 use uuid::Uuid;
@@ -142,7 +143,10 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
                 &store,
                 id,
                 QuerySpec {
-                    condition: Some(condition(reading, Op::Eq, number)),
+                    filters: QueryFilters {
+                        condition: Some(condition(reading, Op::Eq, number)),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
             );
@@ -362,7 +366,10 @@ fn adjacent_long_integers_compare_without_rounding() {
         &store,
         id,
         QuerySpec {
-            condition: Some(condition(n, Op::Gt, "9007199254740992")),
+            filters: QueryFilters {
+                condition: Some(condition(n, Op::Gt, "9007199254740992")),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -414,7 +421,10 @@ fn decimals_and_large_numeric_comparisons_preserve_exact_source_values() {
             QueryRowsPayload {
                 project_id: id,
                 spec: QuerySpec {
-                    condition: Some(condition(n, op, "1")),
+                    filters: QueryFilters {
+                        condition: Some(condition(n, op, "1")),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,
@@ -429,13 +439,16 @@ fn decimals_and_large_numeric_comparisons_preserve_exact_source_values() {
         &store,
         id,
         QuerySpec {
-            condition: Some(Node::Group(Group {
-                kind: GroupKind::Or,
-                children: vec![
-                    condition(n, Op::Eq, "1.5"),
-                    condition(n, Op::Eq, "170141183460469231731687303715884105728"),
-                ],
-            })),
+            filters: QueryFilters {
+                condition: Some(Node::Group(Group {
+                    kind: GroupKind::Or,
+                    children: vec![
+                        condition(n, Op::Eq, "1.5"),
+                        condition(n, Op::Eq, "170141183460469231731687303715884105728"),
+                    ],
+                })),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );

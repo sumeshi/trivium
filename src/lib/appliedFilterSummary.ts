@@ -1,6 +1,5 @@
 import { appendConditionsAnd } from "./conditionFilters.ts";
-import type { ConditionNode } from "./types";
-import type { AppliedFilters } from "./components/project_view/state";
+import type { ConditionNode, QueryFilters } from "./types";
 import type { WorkspaceController } from "./workspaceController";
 import { parseFlagFilter } from "./flagFilters.ts";
 
@@ -46,14 +45,14 @@ export interface AppliedFilterDescription {
 }
 
 /** Search scope alone does not hide rows; all four flag selections are unrestricted. */
-export function describeAppliedFilters(filters: AppliedFilters, labels: ReadonlyMap<string, string>): AppliedFilterDescription {
+export function describeAppliedFilters(filters: QueryFilters, labels: ReadonlyMap<string, string>): AppliedFilterDescription {
   const result: AppliedFilterDescription["filters"] = [];
   if (filters.search.trim()) {
     result.push({ label: "Search", value: filters.search });
     result.push({ label: "Search in", value: filters.searchColumns.length
       ? filters.searchColumns.map((id) => labels.get(id) ?? id).join(", ") : "All data columns" });
   }
-  const selectedFlags = parseFlagFilter(filters.flag);
+  const selectedFlags = parseFlagFilter(filters.flagFilter);
   if (selectedFlags && selectedFlags.length > 0 && selectedFlags.length < 4) {
     result.push({ label: "Flags", value: selectedFlags.map((flag) => flagNames[flag]).join(" + ") });
   }

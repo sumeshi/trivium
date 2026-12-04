@@ -274,7 +274,7 @@ fn stale_parser_profile_refreshes_once_without_changing_widths_or_investigation(
     old["widths"][message] = serde_json::json!(77);
     save_setting(&dir, "column_profile", &old).unwrap();
 
-    trivium_engine::ops::flags::update_flag(
+    trivium_engine::ops::flags::update_annotation(
         &store,
         serde_json::from_value(serde_json::json!({
             "projectId": meta.id, "row_index": 0, "flag": "critical",

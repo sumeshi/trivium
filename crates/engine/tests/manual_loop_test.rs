@@ -6,20 +6,21 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::condition::{Condition, Node, Op};
+use trivium_engine::jobs::JobContext;
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{
-    set_hidden_columns, update_flag, HiddenColumnsPayload, UpdateFlagPayload,
-};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
-    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
+    query_project_rows, query_project_rows_with_projection, QueryRowsPayload, QueryRowsResponse,
+    QuerySpec,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -37,10 +38,7 @@ fn temp_root() -> PathBuf {
     root
 }
 
-fn import(
-    store: &ProjectsStore,
-    name: &str,
-) -> (Uuid, HashMap<String, String>) {
+fn import(store: &ProjectsStore, name: &str) -> (Uuid, HashMap<String, String>) {
     let summary = ops::projects::create_project(
         store,
         CreateProjectPayload {
@@ -297,19 +295,28 @@ fn hidden_column_condition_and_search_match_without_returning_the_column() {
     let (id, ids) = import(&store, "t00_source.csv");
     let comma = common::id(&ids, "comma");
 
-    set_hidden_columns(
-        &store,
-        HiddenColumnsPayload {
-            project_id: id,
-            hidden_columns: vec![comma.clone()],
-        },
-    )
-    .expect("failed to hide comma column");
+    let displayed: Vec<_> = ids
+        .values()
+        .filter(|column| *column != &comma)
+        .cloned()
+        .collect();
+    let visible_page = |spec| {
+        query_project_rows_with_projection(
+            &store,
+            QueryRowsPayload {
+                project_id: id,
+                spec,
+                offset: Some(0),
+                limit: Some(100),
+            },
+            Some(&displayed),
+            &JobContext::none(),
+        )
+        .unwrap()
+    };
 
-    let by_condition = query_all(
-        &store,
-        id,
-        QuerySpec {
+    let by_condition = visible_page(QuerySpec {
+        filters: QueryFilters {
             condition: Some(Node::Condition(Condition {
                 column: comma.clone(),
                 op: Op::Eq,
@@ -318,23 +325,23 @@ fn hidden_column_condition_and_search_match_without_returning_the_column() {
             })),
             ..Default::default()
         },
-    );
+        ..Default::default()
+    });
     assert_eq!(by_condition.total_filtered_rows, 1);
     assert_eq!(row_ids(&by_condition), vec![0]);
 
-    let by_search = query_all(
-        &store,
-        id,
-        QuerySpec {
+    let by_search = visible_page(QuerySpec {
+        filters: QueryFilters {
             search: Some("p,q".to_string()),
             search_columns: Some(vec![comma.clone()]),
             ..Default::default()
         },
-    );
+        ..Default::default()
+    });
     assert_eq!(by_search.total_filtered_rows, 1);
     assert_eq!(row_ids(&by_search), vec![2]);
 
-    let all_rows = query_all(&store, id, QuerySpec::default());
+    let all_rows = visible_page(QuerySpec::default());
     assert_eq!(all_rows.total_rows, 3);
     for response in [&by_condition, &by_search, &all_rows] {
         for row in &response.rows {
@@ -428,7 +435,10 @@ fn sorted_pages_selection_bulk_and_selected_export_agree() {
     let (headers, exported) = read_csv(&destination);
     let zip_column = column_index(&headers, "zip");
     let critical_column = column_index(&headers, "trivium-critical");
-    let exported_zips: Vec<&str> = exported.iter().map(|row| row[zip_column].as_str()).collect();
+    let exported_zips: Vec<&str> = exported
+        .iter()
+        .map(|row| row[zip_column].as_str())
+        .collect();
     assert_eq!(
         exported_zips,
         vec!["00001", "00123"],
@@ -436,7 +446,9 @@ fn sorted_pages_selection_bulk_and_selected_export_agree() {
     );
     assert!(exported.iter().all(|row| row[critical_column] == "1"));
     let tags_column = column_index(&headers, "trivium-tags-json");
-    assert!(exported.iter().all(|row| row[tags_column] == r#"["reviewed"]"#));
+    assert!(exported
+        .iter()
+        .all(|row| row[tags_column] == r#"["reviewed"]"#));
 
     let _ = fs::remove_dir_all(root);
 }
@@ -451,22 +463,28 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
         &store,
         id,
         QuerySpec {
-            bookmarked_only: Some(true),
+            filters: QueryFilters {
+                bookmarked_only: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
     assert_eq!(empty.total_filtered_rows, 0);
     assert!(empty.rows.is_empty());
 
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 2,
-            flag: Some("suspicious".to_string()),
-            memo: Some(Some("line1\nline2".to_string())),
-            tags: Some(vec!["pc".to_string(), "triage".to_string()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("suspicious".to_string()),
+                memo: Some(Some("line1\nline2".to_string())),
+                tags: Some(vec!["pc".to_string(), "triage".to_string()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .expect("annotation failed");
@@ -490,7 +508,10 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
         &reopened,
         id,
         QuerySpec {
-            bookmarked_only: Some(true),
+            filters: QueryFilters {
+                bookmarked_only: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );
@@ -498,15 +519,15 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
     assert_eq!(row_ids(&bookmarked), vec![2]);
 
     // Clearing only the bookmark must keep the other annotation fields.
-    update_flag(
+    update_annotation(
         &reopened,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 2,
-            flag: None,
-            memo: None,
-            tags: None,
-            bookmarked: Some(false),
+            patch: AnnotationPatch {
+                bookmarked: Some(false),
+                ..Default::default()
+            },
         },
     )
     .expect("bookmark clear failed");
@@ -514,7 +535,10 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
         &reopened,
         id,
         QuerySpec {
-            bookmarked_only: Some(true),
+            filters: QueryFilters {
+                bookmarked_only: Some(true),
+                ..Default::default()
+            },
             ..Default::default()
         },
     );

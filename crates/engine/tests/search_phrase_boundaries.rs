@@ -1,4 +1,9 @@
 //! A phrase must occur in one source cell; row-wide AND may span cells.
+use trivium_engine::ops::rows::QueryFilters;
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::{eval, search_to_node};
+
 use std::{collections::HashMap, fs, path::PathBuf};
 
 use polars::prelude::*;
@@ -7,14 +12,13 @@ use uuid::Uuid;
 
 use trivium_engine::{
     annotation::AnnotationPatch,
-    condition::{eval, search_to_node, Condition, Node, Op},
+    condition::{Condition, Node, Op},
     jobs::JobContext,
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        flags::{set_hidden_columns, HiddenColumnsPayload},
         projects::{create_project, CreateProjectPayload},
-        rows::{query_project_rows, resolve_target, QueryRowsPayload, QuerySpec},
+        rows::{query_project_rows_with_projection, resolve_target, QueryRowsPayload, QuerySpec},
     },
     storage::load_flags,
     store::ProjectsStore,
@@ -97,11 +101,14 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
     ] {
         for converted in [false, true] {
             let spec = QuerySpec {
-                search: (!converted).then(|| query.into()),
-                condition: if converted {
-                    search_to_node(query).unwrap()
-                } else {
-                    None
+                filters: QueryFilters {
+                    search: (!converted).then(|| query.into()),
+                    condition: if converted {
+                        search_to_node(query).unwrap()
+                    } else {
+                        None
+                    },
+                    ..Default::default()
                 },
                 ..Default::default()
             };
@@ -124,8 +131,11 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         (Some(vec!["hidden".into()]), vec![4]),
     ] {
         let spec = QuerySpec {
-            condition: Some(unscoped(Op::Contains, "failed login", false)),
-            search_columns: scope,
+            filters: QueryFilters {
+                condition: Some(unscoped(Op::Contains, "failed login", false)),
+                search_columns: scope,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let target = resolve_target(
@@ -139,8 +149,11 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         assert_eq!(target.filtered, expected, "{spec:?}");
     }
     let explicit = QuerySpec {
-        search: Some("second:\"failed login\"".into()),
-        search_columns: Some(vec!["first".into()]),
+        filters: QueryFilters {
+            search: Some("second:\"failed login\"".into()),
+            search_columns: Some(vec!["first".into()]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -156,7 +169,10 @@ fn phrase_boundaries_negation_and_selected_scope_share_the_prepared_query() {
         [2]
     );
     let joined_regex = QuerySpec {
-        condition: Some(unscoped(Op::Regex, "^failed login", false)),
+        filters: QueryFilters {
+            condition: Some(unscoped(Op::Regex, "^failed login", false)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(
@@ -242,7 +258,8 @@ impl Fixture {
     }
 
     fn rows(&self, spec: QuerySpec) -> Vec<usize> {
-        query_project_rows(
+        let id = common::id(&self.columns, "id");
+        let page = query_project_rows_with_projection(
             &self.store,
             QueryRowsPayload {
                 project_id: self.id,
@@ -250,12 +267,18 @@ impl Fixture {
                 offset: Some(0),
                 limit: Some(100),
             },
+            Some(std::slice::from_ref(&id)),
+            &JobContext::none(),
         )
-        .unwrap()
-        .rows
-        .into_iter()
-        .map(|row| row.row_index)
-        .collect()
+        .unwrap();
+        page.rows
+            .into_iter()
+            .map(|row| {
+                assert_eq!(row.cells.len(), 1);
+                assert!(row.cells.contains_key(&id));
+                row.row_index
+            })
+            .collect()
     }
 }
 
@@ -269,35 +292,32 @@ impl Drop for Fixture {
 fn imported_phrase_membership_is_identical_in_hidden_projected_query_export_and_bulk() {
     let fixture = Fixture::new();
     let id_column = common::id(&fixture.columns, "id");
-    set_hidden_columns(
-        &fixture.store,
-        HiddenColumnsPayload {
-            project_id: fixture.id,
-            hidden_columns: ["first", "second", "hidden"]
-                .map(|name| common::id(&fixture.columns, name))
-                .into(),
-        },
-    )
-    .unwrap();
     let spec = QuerySpec {
-        search: Some("\"failed login\"".into()),
+        filters: QueryFilters {
+            search: Some("\"failed login\"".into()),
+            ..Default::default()
+        },
         sort_key: Some(id_column.clone()),
         sort_direction: Some("desc".into()),
-        ..Default::default()
     };
     assert_eq!(fixture.rows(spec.clone()), [4, 2, 1]);
     assert_eq!(
         fixture.rows(QuerySpec {
-            search: Some("SeCoNd:\"failed login\"".into()),
+            filters: QueryFilters {
+                search: Some("SeCoNd:\"failed login\"".into()),
+                ..Default::default()
+            },
             ..Default::default()
         }),
         [2]
     );
     assert_eq!(
         fixture.rows(QuerySpec {
-            search: None,
-            condition: search_to_node("\"failed login\"").unwrap(),
-            search_columns: Some(vec![common::id(&fixture.columns, "first")]),
+            filters: QueryFilters {
+                condition: search_to_node("\"failed login\"").unwrap(),
+                search_columns: Some(vec![common::id(&fixture.columns, "first")]),
+                ..Default::default()
+            },
             ..Default::default()
         }),
         [1]

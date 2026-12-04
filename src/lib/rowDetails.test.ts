@@ -3,8 +3,8 @@ import test from 'node:test';
 import { get } from 'svelte/store';
 import type { GetCellResult } from './backend';
 import type { Cell } from './types';
-import { createRowDetails, detailCopyValue, detailFilterValue } from './rowDetails.ts';
-import type { DetailField } from './rowDetails';
+import { createRowDetails, detailCopyValue, detailFilterValue } from './components/project_view/rowDetails.ts';
+import type { DetailField } from './components/project_view/rowDetails';
 import { createConditionState } from './stores/condition.ts';
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));

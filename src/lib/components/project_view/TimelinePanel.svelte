@@ -3,22 +3,21 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { createLatestRequest } from "../../latestRequest";
   import type { Backend } from "../../backend";
-  import type { Histogram, HistogramBucket } from "../../types";
+  import type { Histogram, HistogramBucket, QueryFilters } from "../../types";
   import {
     formatTimelineNanos, panTimelineRange, parseTimelineNanos, shortTimelineLabel,
     zoomTimelineRange,
   } from "../../timelineRange";
   import type { TimelineRange } from "../../timelineRange";
-  import { requestTimelineHistogram } from "../../timelineRequests";
+  import { requestTimelineHistogram } from "./timelineRequests";
   import {
     initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineDomain,
     timelineFlagMarkers, timelinePlotBuckets, timelineTagCounts, timelineTagLabel,
-  } from "../../timelinePresentation";
+  } from "./timelinePresentation";
 
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import { shouldRequestPanel } from "../../panelRequest";
   import { annotationVersions } from './state';
-  import type { AppliedFilters } from "./state";
   import { useWorkspace } from "../../workspaceContext";
   const {
     appliedFilters, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
@@ -228,7 +227,7 @@
     activeProjectId: string,
     activeColumn: string,
     activeRange: { min: string; max: string } | null,
-    spec: AppliedFilters,
+    spec: QueryFilters,
     focus: boolean,
     mode: typeof view
   ) => {
@@ -247,11 +246,9 @@
         buckets: BUCKET_COUNT,
         range: activeRange,
         focus,
+        ...spec,
         search: spec.search.trim() || undefined,
         searchColumns: [...spec.searchColumns],
-        flagFilter: spec.flag,
-        bookmarkedOnly: spec.bookmarkedOnly,
-        condition: spec.condition,
       })));
       if (!next || !requests.isCurrent(ticket)) {
         return;
@@ -295,9 +292,8 @@
     requests.invalidate();
     reads.cancelAll();
     if (requestTimer !== null) clearTimeout(requestTimer);
-    const spec = args[4];
     queued = [args[0], args[1], args[2], args[3] ? { ...args[3] } : null,
-      { ...spec, searchColumns: [...spec.searchColumns], condition: structuredClone(spec.condition) }, args[5], args[6]];
+      structuredClone(args[4]), args[5], args[6]];
     loading = true;
     requestTimer = setTimeout(() => {
       requestTimer = null;
@@ -320,7 +316,7 @@
     fullPeriodScope = `${projectId}::${column}`;
     fullPeriod = false;
   }
-  $: filtersKey = `${$appliedFilters.search}::${$appliedFilters.flag}::${$appliedFilters.searchColumns.join("|")}::${$appliedFilters.bookmarkedOnly}::${JSON.stringify($appliedFilters.condition)}`;
+  $: filtersKey = `${$appliedFilters.search}::${$appliedFilters.flagFilter}::${$appliedFilters.searchColumns.join("|")}::${$appliedFilters.bookmarkedOnly}::${JSON.stringify($appliedFilters.condition)}`;
   $: resetKey = `${projectId}::${column}::${filtersKey}`;
   $: if (resetKey !== lastResetKey) {
     lastResetKey = resetKey;
@@ -389,14 +385,14 @@
 
 {#if timeColumns.length > 0}
   <div class="stats-panel timeline-panel" aria-busy={loading}>
-    <div class="condition-toolbar">
+    <div class="timeline-toolbar">
       <TimeColumnSelect bind:column label="Timeline column" />
       <div class="timeline-actions">
         <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
         <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>
         <button type="button" class="ghost compact-action timeline-icon" bind:this={panLeftButton} disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
         <button type="button" class="ghost compact-action timeline-icon" bind:this={panRightButton} disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
-        <button type="button" class="ghost compact-action" disabled={!$backend || !projectId || !column} on:click={showAll}
+        <button type="button" class="ghost compact-action timeline-show-all" disabled={!$backend || !projectId || !column} on:click={showAll}
           title="Clear the timeline time filter and show the full period" aria-label="Show all events">Show all</button>
         <button type="button" class="ghost compact-action timeline-icon timeline-view-toggle"
           title={view === "flags" ? "Show tags" : "Show flags"}
@@ -569,9 +565,10 @@
 
 <style>
   .timeline-panel { padding: 0; min-width: 0; }
-  .timeline-actions { display: flex; align-items: center; gap: 4px; }
-  .timeline-actions button { flex: 0 0 auto; }
-  .timeline-icon { width: 27px; padding: 0; }
+  .timeline-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .timeline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  .timeline-icon { flex: 0 0 27px; width: 27px; padding: 0; }
+  .timeline-show-all { flex: 1 0 auto; white-space: nowrap; }
   .timeline-chart { width: 100%; min-width: 0; }
   .timeline-svg { width: 100%; height: 202px; background: var(--surface-weak); border: 1px solid var(--border); cursor: crosshair; touch-action: none; user-select: none; }
   .timeline-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; margin: 6px 0; }

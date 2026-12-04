@@ -9,10 +9,13 @@ test("context menus prefer the clicked timestamp column and retain the other cho
   assert.deepEqual(nearbyTimeColumns(columns, kinds, "Received"), ["Received", "Time"]);
   assert.deepEqual(nearbyTimeColumns(columns, kinds, "User"), ["Time", "Received"]);
   assert.deepEqual(nearbyTimeColumns(columns, {}), []);
-  assert.deepEqual(nearbyTimeColumns(columns, kinds, "User", {
+  const cells = {
     User: { kind: "string", text: "2026-12-02T12:00:00Z", datetime_nanos: "1796212800000000000",
       length: 20, truncated: false },
-  }), ["User", "Time", "Received"]);
+  } as const;
+  assert.deepEqual(nearbyTimeColumns(columns, kinds, "User", cells), ["User", "Time", "Received"]);
+  assert.deepEqual(nearbyTimeColumns(columns, kinds, "User", cells, new Set(["User", "Received"])),
+    ["Time", "Received"], "cached mixed evidence is excluded while declared datetime remains a choice");
 });
 
 test("nearby defaults to a valid row timestamp while retaining other inferred columns", () => {
@@ -38,7 +41,7 @@ globalThis.MouseEvent = class {};
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
-  columns: ['Created', 'Received'], columns_meta: [], hidden_columns: [], column_max_chars: {},
+  columns: ['Created', 'Received'], columns_meta: [], column_max_chars: {},
   column_kinds: {Created: 'datetime', Received: 'datetime'}, iocs: []});
 workspace.currentProjectId.set('case');
 const table = await mountHeadless(await compileHeadless('DataTable'));
@@ -85,8 +88,9 @@ workspace.backend.set({
 });
 workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
   columns: ['Created', 'Sent', 'Received', 'Message'], columns_meta: [],
-  hidden_columns: ['Sent', 'Received'], column_max_chars: {}, iocs: [],
+  column_max_chars: {}, iocs: [],
   column_kinds: {Created: 'datetime', Sent: 'datetime', Received: 'datetime', Message: 'string'}});
+workspace.hiddenColumns.set(new Set(['Sent', 'Received']));
 workspace.currentProjectId.set('case');
 const table = await mountHeadless(await compileHeadless('DataTable'));
 const Dialog = await compileHeadless('NearbyEventsDialog');
@@ -181,6 +185,18 @@ for (const [rowValue, hasDatetimeColumn, expected] of [
   await tick();
   assert.equal(Boolean(row.$capture_state().hasNearbyTime), expected);
 }
+row.$set({row: {row_index: 0, cells: {c1: recognized}}, hasDatetimeColumn: false});
+await tick();
+assert.equal(Boolean(row.$capture_state().hasNearbyTime), true, 'a timestamp outside the horizontal column window remains available');
+row.$set({hiddenColumns: new Set(['c1'])});
+await tick();
+assert.equal(Boolean(row.$capture_state().hasNearbyTime), false, 'retaining cached cells does not keep a hidden mixed timestamp available');
+row.$set({hasDatetimeColumn: true});
+await tick();
+assert.equal(Boolean(row.$capture_state().hasNearbyTime), true, 'declared datetime columns remain available when hidden');
+row.$set({hiddenColumns: new Set(), hasDatetimeColumn: false});
+await tick();
+assert.equal(Boolean(row.$capture_state().hasNearbyTime), true, 'showing the column restores the anchor on the same cached row');
 row.$destroy();
 `));
 
@@ -193,8 +209,7 @@ globalThis.HTMLElement = class extends Element {};
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 const columns = Array.from({length: 20}, (_, index) => 'c' + index);
-workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 8}}, columns, columns_meta: [],
-  hidden_columns: [], column_max_chars: {}, column_kinds: {c0: 'datetime'}, iocs: []});
+workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 8}}, columns, columns_meta: [], column_max_chars: {}, column_kinds: {c0: 'datetime'}, iocs: []});
 workspace.currentProjectId.set('wide');
 workspace.totalRows.set(8);
 workspace.totalFilteredRows.set(8);

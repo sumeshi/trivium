@@ -125,178 +125,180 @@
       </button>
     </header>
 
-    <section class="import-panel">
-      <button class="button choose-file full" disabled={creating}
-        on:click={() => dispatch('pickCsv')}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M3 7h7l2-3h9v16H3V7Z" />
-        </svg>
-        Choose files
-      </button>
-      {#if pendingFileName}
-        <div class="pending-file" title={pendingFilePaths.join('\n') || pendingFileName}>
-          <span class="pending-dot"></span>
-          <span>{pendingFilePaths.length > 1 ? `${pendingFilePaths.length} files selected` : pendingFileName}</span>
+    <div class="drawer-content">
+      <section class="import-panel">
+        <button class="button choose-file full" disabled={creating}
+          on:click={() => dispatch('pickCsv')}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7h7l2-3h9v16H3V7Z" />
+          </svg>
+          Choose files
+        </button>
+        {#if pendingFileName}
+          <div class="pending-file" title={pendingFilePaths.join('\n') || pendingFileName}>
+            <span class="pending-dot"></span>
+            <span>{pendingFilePaths.length > 1 ? `${pendingFilePaths.length} files selected` : pendingFileName}</span>
+          </div>
+          {#if pendingFilePaths.length > 1}
+            <ul class="pending-files" aria-label="Selected data files">
+              {#each pendingFilePaths as path (path)}
+                <li title={path}>
+                  <button type="button" aria-pressed={reviewPath === path} disabled={creating}
+                    on:click={() => { selectedFile = path; }}>{importFileName(path)}</button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
+
+        <div class="field-grid">
+          <label class="field">
+            <span>Description</span>
+            <input
+              type="text"
+              placeholder="Optional"
+              value={pendingDescription}
+              on:input={handleDescriptionInput}
+              disabled={creating}
+            />
+          </label>
+          {#if isCsvSource(reviewPath)}
+            <label class="field">
+              <span>CSV delimiter</span>
+              <select
+                aria-label="CSV delimiter"
+                value={reviewDelimiter === ',' ? '' : reviewDelimiter}
+                on:change={(event) => changeDelimiter(event.currentTarget.value)}
+                disabled={creating}
+              >
+                <option value="">Comma , (default)</option>
+                <option value={'\t'}>Tab</option>
+                <option value=";">Semicolon ;</option>
+                <option value="|">Pipe |</option>
+              </select>
+            </label>
+          {/if}
         </div>
-        {#if pendingFilePaths.length > 1}
-          <ul class="pending-files" aria-label="Selected data files">
-            {#each pendingFilePaths as path (path)}
-              <li title={path}>
-                <button type="button" aria-pressed={reviewPath === path} disabled={creating}
-                  on:click={() => { selectedFile = path; }}>{importFileName(path)}</button>
+
+        {#if csvSettingsRelevant}
+          <label class="restore-annotations" title="Read flags, notes, tags and bookmarks from Trivium's exported CSV columns. Leave off for ordinary source data.">
+            <input type="checkbox" aria-label="Restore Trivium annotations"
+              checked={pendingRestoreAnnotations} disabled={creating || !pendingImportOptions.hasHeaders}
+              on:change={(event) => dispatch('restoreAnnotationsChange', event.currentTarget.checked)} />
+            <span>Restore Trivium annotations</span>
+          </label>
+        {/if}
+
+        <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter}
+          options={pendingImportOptions} disabled={creating}
+          restoreAnnotations={pendingRestoreAnnotations && pendingImportOptions.hasHeaders && isCsvSource(reviewPath)}
+          on:delimiter={(event) => changeDelimiter(event.detail)} />
+
+        <ImportOptions options={pendingImportOptions} csv={csvSettingsRelevant} disabled={creating}
+          on:change={(event) => dispatch('importOptionsChange', event.detail)} />
+
+        <button
+          class="button primary full"
+          disabled={!canCreateProject || creating}
+          on:click={() => dispatch('createProject')}
+        >
+          {creating ? (cancellingImport ? 'Cancelling…' : importProgress ? `Importing ${importProgress.index} / ${importProgress.total}…` : 'Importing…') : 'Import and open'}
+        </button>
+        {#if creating && importProgress}
+          <div class="import-progress">
+            <p class="import-help" role="status" title={importProgress.fileName}>{importProgress.fileName}</p>
+            <button type="button" class="button cancel-import" aria-label="Cancel import" disabled={cancellingImport}
+              on:click={() => dispatch('cancelImport')}>Cancel</button>
+          </div>
+        {/if}
+        {#if importFailures.length}
+          <ul class="import-failures" aria-label="Files that could not be imported" role="status">
+            {#each importFailures as failure}
+              <li><strong title={failure.path}>{failure.fileName}</strong>: {failure.message}</li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
+      <section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}>
+        <div class="section-head">
+          <h3>Recent</h3>
+          {#if isLoadingProjects && projects.length > 0}<span class="project-refresh-state" role="status">Refreshing…</span>{/if}
+          <button
+            class="icon-button"
+            disabled={isLoadingProjects}
+            on:click={() => dispatch('loadProjects')}
+            aria-label="Refresh projects"
+            title="Refresh projects"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
+            </svg>
+          </button>
+        </div>
+
+        {#if projectsError}
+          <p class="project-load-error" role="alert">{projectsError}</p>
+        {/if}
+        {#if isLoadingProjects && projects.length === 0}
+          <p class="empty-list">Loading projects…</p>
+        {:else if projects.length === 0 && !projectsError}
+          <div class="empty-list">
+            <p>No projects yet.</p>
+          </div>
+        {:else if projects.length > 0}
+          <ul class="project-list">
+            {#each projects as project (project.meta.id)}
+              {@const deleting = deletingProjectIds.includes(project.meta.id)}
+              <li class="project-row" aria-busy={deleting}>
+                <button
+                  type="button"
+                  class="project-card"
+                  class:selected={project.meta.id === selectedProjectId}
+                  disabled={deleting}
+                  on:click={() => dispatch('selectProject', project.meta.id)}
+                >
+                  <div class="project-top">
+                    <span class="project-name" title={project.meta.source_path || project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
+                    <span class="project-date">
+                      {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
+                    </span>
+                  </div>
+                  {#if project.meta.source_sha256}
+                    <div class="project-hash" title={`SHA-256: ${project.meta.source_sha256}`}>
+                      <code>{shortSha(project.meta.source_sha256)}</code>
+                    </div>
+                  {/if}
+                  {#if project.meta.description}
+                    <p class="project-desc">{truncateText(project.meta.description, 70)}</p>
+                  {/if}
+                  <div class="project-stats">
+                    <span>{project.meta.total_records.toLocaleString()} rows</span>
+                    <span class="stat-dot">·</span>
+                    <span>{project.meta.flagged_records} flagged</span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  class="delete-button"
+                  disabled={deleting}
+                  on:click={(event) => {
+                    event.stopPropagation();
+                    dispatch('deleteProject', project.meta.id);
+                  }}
+                  aria-label={`Delete ${project.meta.name}`}
+                  title={`Delete ${project.meta.name}`}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                    <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" />
+                  </svg>
+                </button>
               </li>
             {/each}
           </ul>
         {/if}
-      {/if}
-
-      <div class="field-grid">
-        <label class="field">
-          <span>Description</span>
-          <input
-            type="text"
-            placeholder="Optional"
-            value={pendingDescription}
-            on:input={handleDescriptionInput}
-            disabled={creating}
-          />
-        </label>
-        {#if isCsvSource(reviewPath)}
-          <label class="field">
-            <span>CSV delimiter</span>
-            <select
-              aria-label="CSV delimiter"
-              value={reviewDelimiter === ',' ? '' : reviewDelimiter}
-              on:change={(event) => changeDelimiter(event.currentTarget.value)}
-              disabled={creating}
-            >
-              <option value="">Comma , (default)</option>
-              <option value={'\t'}>Tab</option>
-              <option value=";">Semicolon ;</option>
-              <option value="|">Pipe |</option>
-            </select>
-          </label>
-        {/if}
-      </div>
-
-      {#if csvSettingsRelevant}
-        <label class="restore-annotations" title="Read flags, notes, tags and bookmarks from Trivium's exported CSV columns. Leave off for ordinary source data.">
-          <input type="checkbox" aria-label="Restore Trivium annotations"
-            checked={pendingRestoreAnnotations} disabled={creating || !pendingImportOptions.hasHeaders}
-            on:change={(event) => dispatch('restoreAnnotationsChange', event.currentTarget.checked)} />
-          <span>Restore Trivium annotations</span>
-        </label>
-      {/if}
-
-      <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter}
-        options={pendingImportOptions} disabled={creating}
-        restoreAnnotations={pendingRestoreAnnotations && pendingImportOptions.hasHeaders && isCsvSource(reviewPath)}
-        on:delimiter={(event) => changeDelimiter(event.detail)} />
-
-      <ImportOptions options={pendingImportOptions} csv={csvSettingsRelevant} disabled={creating}
-        on:change={(event) => dispatch('importOptionsChange', event.detail)} />
-
-      <button
-        class="button primary full"
-        disabled={!canCreateProject || creating}
-        on:click={() => dispatch('createProject')}
-      >
-        {creating ? (cancellingImport ? 'Cancelling…' : importProgress ? `Importing ${importProgress.index} / ${importProgress.total}…` : 'Importing…') : 'Import and open'}
-      </button>
-      {#if creating && importProgress}
-        <div class="import-progress">
-          <p class="import-help" role="status" title={importProgress.fileName}>{importProgress.fileName}</p>
-          <button type="button" class="button cancel-import" aria-label="Cancel import" disabled={cancellingImport}
-            on:click={() => dispatch('cancelImport')}>Cancel</button>
-        </div>
-      {/if}
-      {#if importFailures.length}
-        <ul class="import-failures" aria-label="Files that could not be imported" role="status">
-          {#each importFailures as failure}
-            <li><strong title={failure.path}>{failure.fileName}</strong>: {failure.message}</li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
-
-    <section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}>
-      <div class="section-head">
-        <h3>Recent</h3>
-        {#if isLoadingProjects && projects.length > 0}<span class="project-refresh-state" role="status">Refreshing…</span>{/if}
-        <button
-          class="icon-button"
-          disabled={isLoadingProjects}
-          on:click={() => dispatch('loadProjects')}
-          aria-label="Refresh projects"
-          title="Refresh projects"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
-          </svg>
-        </button>
-      </div>
-
-      {#if projectsError}
-        <p class="project-load-error" role="alert">{projectsError}</p>
-      {/if}
-      {#if isLoadingProjects && projects.length === 0}
-        <p class="empty-list">Loading projects…</p>
-      {:else if projects.length === 0 && !projectsError}
-        <div class="empty-list">
-          <p>No projects yet.</p>
-        </div>
-      {:else if projects.length > 0}
-        <ul class="project-list">
-          {#each projects as project (project.meta.id)}
-            {@const deleting = deletingProjectIds.includes(project.meta.id)}
-            <li class="project-row" aria-busy={deleting}>
-              <button
-                type="button"
-                class="project-card"
-                class:selected={project.meta.id === selectedProjectId}
-                disabled={deleting}
-                on:click={() => dispatch('selectProject', project.meta.id)}
-              >
-                <div class="project-top">
-                  <span class="project-name" title={project.meta.source_path || project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
-                  <span class="project-date">
-                    {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
-                  </span>
-                </div>
-                {#if project.meta.source_sha256}
-                  <div class="project-hash" title={`SHA-256: ${project.meta.source_sha256}`}>
-                    <code>{shortSha(project.meta.source_sha256)}</code>
-                  </div>
-                {/if}
-                {#if project.meta.description}
-                  <p class="project-desc">{truncateText(project.meta.description, 70)}</p>
-                {/if}
-                <div class="project-stats">
-                  <span>{project.meta.total_records.toLocaleString()} rows</span>
-                  <span class="stat-dot">·</span>
-                  <span>{project.meta.flagged_records} flagged</span>
-                </div>
-              </button>
-              <button
-                type="button"
-                class="delete-button"
-                disabled={deleting}
-                on:click={(event) => {
-                  event.stopPropagation();
-                  dispatch('deleteProject', project.meta.id);
-                }}
-                aria-label={`Delete ${project.meta.name}`}
-                title={`Delete ${project.meta.name}`}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                  <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" />
-                </svg>
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
+      </section>
+    </div>
   </div>
 </div>
 
@@ -318,25 +320,36 @@
   }
 
   .workspace-drawer {
+    --drawer-inset: 22px;
     position: relative;
     z-index: 1;
     width: min(400px, 92vw);
     height: 100%;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding: 22px;
-    overflow-y: auto;
+    overflow: hidden;
     background: var(--surface);
     border-right: 1px solid var(--border);
     box-shadow: var(--shadow-strong);
   }
 
   .drawer-header {
+    flex: 0 0 auto;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 12px;
+    padding: var(--drawer-inset) var(--drawer-inset) 20px;
+  }
+
+  .drawer-content {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    gap: 20px;
+    padding: 0 var(--drawer-inset) var(--drawer-inset);
+    overflow-y: auto;
   }
 
   .eyebrow {
@@ -405,8 +418,9 @@
   }
 
   .button.primary {
-    background: var(--accent);
-    color: var(--accent-contrast);
+    background: var(--accent-fill);
+    color: var(--accent-fill-text);
+    border-color: var(--accent-fill-border);
   }
 
   .button.primary:hover {

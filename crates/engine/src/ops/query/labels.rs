@@ -25,8 +25,13 @@ impl QuerySpec {
                 return Err(unknown_sort_column(key));
             }
         }
-        if let Some(search) = self.search.as_deref().filter(|search| search.contains(':')) {
-            self.search = Some(rewrite_scopes(search, columns)?);
+        if let Some(search) = self
+            .filters
+            .search
+            .as_deref()
+            .filter(|search| search.contains(':'))
+        {
+            self.filters.search = Some(rewrite_scopes(search, columns)?);
         }
         Ok(())
     }
@@ -56,9 +61,9 @@ pub(crate) fn resolve_search_column<'a>(
         return Ok(Some(column));
     }
     let folded = fold_case(name);
-    let mut matches = columns.iter().filter(|column| {
-        fold_case(&column.label) == folded || fold_case(&column.source) == folded
-    });
+    let mut matches = columns
+        .iter()
+        .filter(|column| fold_case(&column.label) == folded || fold_case(&column.source) == folded);
     let Some(first) = matches.next() else {
         return Ok(None);
     };
@@ -154,7 +159,11 @@ mod tests {
             column("c000003", "İ", "/dotted"),
         ];
         assert_eq!(
-            rewrite_scopes("οσ:value ος:value /k:value İ:value i\u{307}:value", &columns).unwrap(),
+            rewrite_scopes(
+                "οσ:value ος:value /k:value İ:value i\u{307}:value",
+                &columns
+            )
+            .unwrap(),
             "c000001:value c000001:value c000002:value c000003:value i\u{307}:value"
         );
     }
@@ -165,7 +174,9 @@ mod tests {
             column("c000001", "ΟΣ", "/named"),
             column("c000002", "other", "οσ"),
         ];
-        let error = rewrite_scopes("ΟΣ:value", &columns).unwrap_err().to_string();
+        let error = rewrite_scopes("ΟΣ:value", &columns)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Ambiguous search column: ΟΣ"));
         assert!(error.contains("c000001 or c000002"));
     }

@@ -211,7 +211,10 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         _bulk_keyboard_action(web, project_id, "Apply", 1, enabled_after=False)
         web.results(0)
         assert web.script("return document.activeElement===document.querySelector('.bulk-actions .primary');")
-        _key(web, "\ue004")
+        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "bulk-keyboard", "actions": [
+            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
+            {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
+        ]}]})
         _bulk_keyboard_action(web, project_id, "Undo", 1)
         web.results(1)
         assert _rows(web, project_id) == original

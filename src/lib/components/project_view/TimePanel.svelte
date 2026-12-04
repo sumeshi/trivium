@@ -3,14 +3,13 @@
   import { onDestroy } from "svelte";
   import { createLatestRequest } from "../../latestRequest";
   import type { Backend } from "../../backend";
-  import type { TimeAnalysis } from "../../types";
+  import type { QueryFilters, TimeAnalysis } from "../../types";
   import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../analysisInputs";
   import type { TimeAnalysisInputs } from "../../analysisInputs";
   import { shouldRequestPanel } from "../../panelRequest";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
   import { annotationVersions } from './state';
-  import type { AppliedFilters } from "./state";
   import { useWorkspace } from "../../workspaceContext";
   const { appliedFilters, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
@@ -44,7 +43,7 @@
     api: Backend,
     activeScope: { projectId: string; annotationRevision: number },
     activeInputs: TimeAnalysisInputs,
-    spec: AppliedFilters
+    spec: QueryFilters
   ) => {
     const { column, gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } = activeInputs;
     if (column === null) return;
@@ -68,11 +67,9 @@
         sessionMinutes,
         burstWindowSeconds,
         burstMin,
+        ...spec,
         search: spec.search.trim() || undefined,
         searchColumns: [...spec.searchColumns],
-        flagFilter: spec.flag,
-        bookmarkedOnly: spec.bookmarkedOnly,
-        condition: spec.condition,
       }));
       if (!requests.isCurrent(ticket)) {
         return;

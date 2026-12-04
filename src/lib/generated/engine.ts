@@ -103,7 +103,7 @@ source_path: string | null,
 /**
  * Decoding choices and recovery diagnostics for imported data.
  */
-import_report?: ImportReport, hidden_columns: Array<string>,
+import_report?: ImportReport,
 /**
  * Version 2 stores internal column ids and the original record.
  */
@@ -175,7 +175,7 @@ columns: Array<string>,
 /**
  * Display and source metadata for `columns`.
  */
-columns_meta: Array<ColumnMeta>, hidden_columns: Array<string>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
+columns_meta: Array<ColumnMeta>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
 export type FlagEntry = { flag: string, memo: string | null,
 /**
  * User-defined tags.
@@ -206,8 +206,9 @@ change: AnnotationChange | null, };
 export type ViewStateLoad = { state: ViewState | null, status: string, };
 export type ViewStateRequest = { projectId: string, };
 export type SaveViewStatePayload = { projectId: string, state: ViewState, };
-export type QuerySpec = { search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, sortKey?: string | null, sortDirection?: string | null, };
-export type QueryRowsPayload = { projectId: string, offset?: number | null, limit?: number | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, sortKey?: string | null, sortDirection?: string | null, };
+export type QueryFilters = { search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type QuerySpec = { sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type QueryRowsPayload = { projectId: string, offset?: number | null, limit?: number | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QueryRowsResponse = { rows: Array<ProjectRow>,
 /**
  * Revision of the annotation snapshot used by these rows and counts.
@@ -237,7 +238,7 @@ export type LocateRowPayload = { projectId: string,
 /**
  * Zero-based original row id, matching the table's one-based `#` minus 1.
  */
-rowIndex: number, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, sortKey?: string | null, sortDirection?: string | null, };
+rowIndex: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type LocateRowResponse = {
 /**
  * Zero-based position inside the current filtered/sorted result, if any.
@@ -245,10 +246,22 @@ export type LocateRowResponse = {
 position: number | null, total_rows: number, total_filtered_rows: number, };
 export type ValueCount = { value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
+export type HistogramPayload = { projectId: string, column: string,
+/**
+ * Interpret the chosen column as datetime without changing source values.
+ */
+asDatetime?: boolean, buckets?: number, range?: HistogramRange | null, focus?: boolean, tagBreakdown?: boolean, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type HistogramRange = { min: string, max: string, };
+export type TimeAnalysisPayload = { projectId: string, column: string,
+/**
+ * Interpret the chosen column as datetime without changing source values.
+ */
+asDatetime?: boolean, gapSeconds?: number, sessionMinutes?: number, burstWindowSeconds?: number, burstMin?: number, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type GroupTreePayload = { projectId: string, groupColumns: Array<string>, groupGranularities?: Array<GroupGranularity>, timeColumn?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type TagCount = { tag: string, count: number, };
 export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
 export type ExtractScope = "all" | "filtered";
-export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, sortKey?: string | null, sortDirection?: string | null, };
+export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type OpenNearbyCsvPayload = { projectId: string,
 /**
  * Zero-based original row in the source case, never a result position.

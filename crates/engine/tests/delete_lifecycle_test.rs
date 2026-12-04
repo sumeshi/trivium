@@ -1,9 +1,12 @@
 //! Deletion publishes a directory move before touching case contents.
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::Arc, thread};
 use trivium_engine::{
+    annotation::AnnotationPatch,
+    jobs::{queue_job, JobContext, JobKind, ProgressFn, PROGRESS_INTERVAL},
     ops::{
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, delete_project, CreateProjectPayload, ProjectRequest},
+        rows::{query_project_rows_with_job, QueryRowsPayload, QuerySpec},
     },
     storage::project_database_path,
     store::ProjectsStore,
@@ -37,15 +40,17 @@ impl Fixture {
         .unwrap()
         .meta
         .id;
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: 0,
-                flag: Some("critical".into()),
-                memo: Some(Some("preserve".into())),
-                tags: None,
-                bookmarked: Some(true),
+                patch: AnnotationPatch {
+                    flag: Some("critical".into()),
+                    memo: Some(Some("preserve".into())),
+                    bookmarked: Some(true),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -83,6 +88,39 @@ fn successful_deletion_removes_only_the_saved_case_and_preserves_source() {
     assert_eq!(fs::read_dir(fixture.store.trash_root()).unwrap().count(), 0);
     let reopened = ProjectsStore::new(fixture.root.clone()).unwrap();
     assert!(reopened.try_find(&fixture.id).unwrap().is_none());
+    fixture.evidence_unchanged();
+}
+
+#[test]
+fn deletion_can_move_the_case_before_a_page_decodes_parquet() {
+    let fixture = Fixture::new();
+    let store = fixture.store.clone();
+    let id = fixture.id;
+    let guard = queue_job(JobKind::Query, Some(id)).unwrap();
+    let progress: ProgressFn = Arc::new(move |event| match event.message.as_deref() {
+        // Allow the next phase's callback through the progress throttle.
+        Some("Reading project metadata") => thread::sleep(PROGRESS_INTERVAL),
+        Some("Reading page") => {
+            let database = store.database_path(&id);
+            assert!(!database.with_extension("sqlite-wal").exists());
+            delete_project(&store, ProjectRequest { project_id: id }).unwrap();
+        }
+        _ => {}
+    });
+    let job = JobContext::with_job(guard, Some(progress));
+    let result = query_project_rows_with_job(
+        &fixture.store,
+        QueryRowsPayload {
+            project_id: id,
+            spec: QuerySpec::default(),
+            offset: None,
+            limit: None,
+        },
+        &job,
+    );
+    assert!(result.is_err());
+    assert!(fixture.store.try_find(&id).unwrap().is_none());
+    assert!(!fixture.store.project_dir(&id).exists());
     fixture.evidence_unchanged();
 }
 

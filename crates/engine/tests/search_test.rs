@@ -1,7 +1,10 @@
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::{eval, search_to_node};
+
 use std::collections::HashMap;
 
 use serde_json::Value;
-use trivium_engine::condition::{eval, search_to_node};
 use trivium_engine::search::{to_rpn, tokenize_search_query, SearchToken};
 
 fn term(text: &str) -> SearchToken {

@@ -4,43 +4,39 @@ use uuid::Uuid;
 use crate::analysis::histogram::{
     histogram_series_annotated_kind, validate_bucket_count, Histogram, DEFAULT_BUCKETS,
 };
-use crate::condition::Node;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
 use super::analysis_data::AnalysisSource;
-use super::query::QuerySpec;
+use super::query::{QueryFilters, QuerySpec};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct HistogramPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub column: String,
     /// Interpret the chosen column as datetime without changing source values.
     #[serde(default, rename = "asDatetime")]
+    #[ts(as = "Option<bool>", optional)]
     pub as_datetime: bool,
     #[serde(default = "default_buckets")]
+    #[ts(as = "Option<u32>", optional)]
     pub buckets: u32,
-    #[serde(default)]
-    pub search: Option<String>,
-    #[serde(default, rename = "searchColumns")]
-    pub search_columns: Option<Vec<String>>,
-    #[serde(default, rename = "flagFilter")]
-    pub flag_filter: Option<String>,
-    #[serde(default, rename = "bookmarkedOnly")]
-    pub bookmarked_only: Option<bool>,
-    #[serde(default)]
-    pub condition: Option<Node>,
+    #[serde(flatten)]
+    pub filters: QueryFilters,
     #[serde(default)]
     pub range: Option<HistogramRange>,
     #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
     pub focus: bool,
     #[serde(default, rename = "tagBreakdown")]
+    #[ts(as = "Option<bool>", optional)]
     pub tag_breakdown: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct HistogramRange {
     pub min: String,
     pub max: String,
@@ -67,13 +63,8 @@ pub fn histogram_with_job(
     };
     validate_bucket_count(bucket_count).map_err(AppError::Message)?;
     let spec = QuerySpec {
-        search: payload.search.clone(),
-        search_columns: payload.search_columns.clone(),
-        condition: payload.condition.clone(),
-        flag_filter: payload.flag_filter.clone(),
-        bookmarked_only: payload.bookmarked_only,
-        sort_key: None,
-        sort_direction: None,
+        filters: payload.filters,
+        ..Default::default()
     };
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
     let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;

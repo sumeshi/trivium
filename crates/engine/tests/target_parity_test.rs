@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -15,7 +16,7 @@ use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
     locate_project_row, query_project_rows, LocateRowPayload, QueryRowsPayload, QuerySpec,
@@ -67,15 +68,16 @@ fn setup() -> (
         (12, "safe", true),
         (18, "", false),
     ] {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: row,
-                flag: Some(flag.to_string()),
-                memo: None,
-                tags: None,
-                bookmarked: Some(bookmarked),
+                patch: AnnotationPatch {
+                    flag: Some(flag.to_string()),
+                    bookmarked: Some(bookmarked),
+                    ..Default::default()
+                },
             },
         )
         .expect("failed to annotate row");
@@ -87,17 +89,19 @@ fn setup() -> (
 
 fn spec(ids: &std::collections::HashMap<String, String>) -> QuerySpec {
     QuerySpec {
-        search: Some("needle".to_string()),
+        filters: QueryFilters {
+            search: Some("needle".to_string()),
+            search_columns: Some(vec![common::id(ids, "hidden")]),
+            condition: Some(Node::Condition(Condition {
+                column: common::id(ids, "cond"),
+                op: Op::Eq,
+                values: vec!["keep".to_string()],
+                negated: false,
+            })),
+            flag_filter: Some("suspicious|critical".to_string()),
+            bookmarked_only: Some(true),
+        },
         // The search column is deliberately absent from `columns` below.
-        search_columns: Some(vec![common::id(ids, "hidden")]),
-        condition: Some(Node::Condition(Condition {
-            column: common::id(ids, "cond"),
-            op: Op::Eq,
-            values: vec!["keep".to_string()],
-            negated: false,
-        })),
-        flag_filter: Some("suspicious|critical".to_string()),
-        bookmarked_only: Some(true),
         sort_key: Some(common::id(ids, "rank")),
         sort_direction: Some("desc".to_string()),
     }
@@ -247,7 +251,7 @@ fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
     // A changed condition must invalidate the token even when the target row
     // count happens to stay the same.
     let mut changed_spec = spec(&ids);
-    changed_spec.search = Some("other".to_string());
+    changed_spec.filters.search = Some("other".to_string());
     let mut changed = bulk_payload(id, changed_spec);
     changed.preview_token = Some(preview.preview_token.clone());
     let changed_error = bulk_update(&store, changed).expect_err("changed spec must fail");
@@ -283,8 +287,11 @@ fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
 fn bulk_preview_token_detects_annotation_changes_in_the_target() {
     let (root, store, id, ids) = setup();
     let open_spec = QuerySpec {
-        search: Some("needle".to_string()),
-        search_columns: Some(vec![common::id(&ids, "hidden")]),
+        filters: QueryFilters {
+            search: Some("needle".to_string()),
+            search_columns: Some(vec![common::id(&ids, "hidden")]),
+            ..Default::default()
+        },
         ..Default::default()
     };
 
@@ -294,15 +301,15 @@ fn bulk_preview_token_detects_annotation_changes_in_the_target() {
 
     // Clearing row 12's flag does not remove it from this target, but it does
     // change the annotated count in the target.
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 12,
-            flag: Some(String::new()),
-            memo: None,
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some(String::new()),
+                ..Default::default()
+            },
         },
     )
     .expect("failed to clear flag");
@@ -323,10 +330,12 @@ fn bulk_preview_token_detects_annotation_changes_in_the_target() {
 fn scope_all_applies_the_requested_sort_order() {
     let (root, store, id, ids) = setup();
     let all_spec = QuerySpec {
-        search: Some("does-not-match".to_string()),
+        filters: QueryFilters {
+            search: Some("does-not-match".to_string()),
+            ..Default::default()
+        },
         sort_key: Some(common::id(&ids, "rank")),
         sort_direction: Some("desc".to_string()),
-        ..Default::default()
     };
 
     let ids = export_column(
@@ -387,15 +396,15 @@ fn filtered_sort_ties_keep_source_order_across_targets_and_annotation_revisions(
 
     // A shared cached result must not outlive a membership-changing bookmark
     // edit, even though the search, sort key, and tie values stay unchanged.
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 6,
-            flag: None,
-            memo: None,
-            tags: None,
-            bookmarked: Some(false),
+            patch: AnnotationPatch {
+                bookmarked: Some(false),
+                ..Default::default()
+            },
         },
     )
     .expect("bookmark update failed");

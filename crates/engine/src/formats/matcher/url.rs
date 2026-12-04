@@ -5,7 +5,7 @@ use regex::Regex;
 
 use crate::{error::AppError, formats::FormatDefinition};
 
-pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static str> {
+pub(super) fn is_builtin(definition: &FormatDefinition) -> Result<bool, AppError> {
     static BUILTIN: LazyLock<FormatDefinition> = LazyLock::new(|| {
         serde_json::from_str(include_str!("../../../../../definitions/formats/url.json"))
             .expect("valid built-in URL definition")
@@ -16,7 +16,7 @@ pub(super) fn builtin_pattern(definition: &FormatDefinition) -> Option<&'static 
         "e31c684a6b1a2d0543880e82493b5b9e94851f1dbf4166658634af1715744471",
         "47378d6275edbc7f84f08d6b95d7023b463a2175c3eacd9685ab98b152854f74",
     ];
-    super::builtin_pattern(definition, &BUILTIN, &PREVIOUS_PATTERNS)
+    super::is_builtin(definition, &BUILTIN, &PREVIOUS_PATTERNS)
 }
 
 pub(super) struct Segments<'a> {

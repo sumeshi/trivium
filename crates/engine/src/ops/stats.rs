@@ -77,6 +77,7 @@ fn column_stats_with_limits(
 mod tests {
     use super::*;
     use crate::ops::projects::{create_project, CreateProjectPayload};
+    use crate::ops::rows::QueryFilters;
     #[test]
     fn exact_stats_fail_as_a_whole_and_narrowing_filters_recovers() {
         let root = std::env::temp_dir().join(format!("trivium-stats-budget-{}", Uuid::new_v4()));
@@ -115,8 +116,11 @@ mod tests {
             column: value.clone(),
             rare_max: 1,
             spec: QuerySpec {
-                search,
-                search_columns: Some(vec![scope.clone()]),
+                filters: QueryFilters {
+                    search,
+                    search_columns: Some(vec![scope.clone()]),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         };

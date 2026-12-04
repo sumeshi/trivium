@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRowDetailsNavigation } from './rowDetailsNavigation.ts';
-import type { DetailNavigationState, DetailResultScope } from './rowDetailsNavigation';
+import { createRowDetailsNavigation } from './components/project_view/rowDetailsNavigation.ts';
+import type { DetailNavigationState, DetailResultScope } from './components/project_view/rowDetailsNavigation';
 import type { LocateProjectRowResponse, QueryProjectRowsResponse } from './backend';
 import type { ProjectRow } from './types';
 

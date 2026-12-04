@@ -283,6 +283,12 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     tabs = web.script("return [...document.querySelectorAll('.analysis-tabs button')].map(e=>e.id);")
     assert tabs == ["tool-tab-timeline", "tool-tab-time", "tool-tab-stats", "tool-tab-groups"], tabs
     assert web.script("return document.querySelector('#tool-tab-timeline').getAttribute('aria-selected');") == "true", "Analyze initially opens Timeline"
+    timeline_actions = web.script("""
+      const widths = [...document.querySelectorAll('.timeline-actions button')].map(button => button.getBoundingClientRect().width);
+      const fullWidth = document.querySelector('[aria-label="Show all events"]').getBoundingClientRect().width;
+      return {widths, fullWidth};
+    """)
+    assert timeline_actions["fullWidth"] > min(timeline_actions["widths"]) + 50, timeline_actions
     web.click(web.element('#tool-tab-stats'))
     web.close_drawer()
     web.named("Open Analyze")
@@ -293,6 +299,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     _verify_toolbar_popup_tab_exit(web)
     _verify_workspace_options_keyboard(web)
     switches = []
+    tab_width = None
     try:
         for width in [1280, 800, 320]:
             web.request("POST", web.route("window/rect"), {"width": width, "height": 827})
@@ -305,7 +312,31 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
                 bounds = web.script("const d=document.querySelector('#analysis-drawer').getBoundingClientRect(),body=document.querySelector('.analysis-body').getBoundingClientRect(),buttons=[...document.querySelectorAll('.filter-row button,.row-jump input')].filter(e=>e.getClientRects().length);return {top:d.top,bottom:d.bottom,height:d.height,bodyBottom:body.bottom,toolbarBottom:Math.max(...buttons.map(e=>e.getBoundingClientRect().bottom)),label:document.querySelector('#analysis-tool-label').textContent};")
                 assert bounds["top"] >= bounds["toolbarBottom"] + 2 and bounds["height"] > 200, bounds
                 assert bounds["bodyBottom"] <= bounds["bottom"] + 1, bounds
-                switches.append({"width": width, "label": selected, **bounds})
+                tab_layout = web.script("""
+                  const tablist = document.querySelector('.analysis-tabs');
+                  const box = tablist.getBoundingClientRect(), style = getComputedStyle(tablist);
+                  const left = box.left + parseFloat(style.paddingLeft), right = box.right - parseFloat(style.paddingRight);
+                  const tabs = [...tablist.querySelectorAll('[role="tab"]')].map(tab => tab.getBoundingClientRect());
+                  return {widths: tabs.map(tab => tab.width),
+                    starts: tabs.filter((tab, index) => !index || tab.top !== tabs[index - 1].top).map(tab => tab.left - left),
+                    space: right - Math.max(...tabs.map(tab => tab.right))};
+                """)
+                if tab_width is None:
+                    tab_width = tab_layout["widths"][0]
+                assert all(abs(value - tab_width) <= 1 for value in tab_layout["widths"]), tab_layout
+                assert len(tab_layout["starts"]) == (2 if width == 320 else 1), tab_layout
+                assert all(abs(value) <= 1 for value in tab_layout["starts"]), tab_layout
+                assert tab_layout["space"] > 8, tab_layout
+                switches.append({"width": width, "label": selected, **bounds, "tab_layout": tab_layout})
+            if width == 320:
+                web.named("Choose visible columns")
+                popup = web.script("""
+                  const {left, top, right, bottom} = document.querySelector('#visible-column-menu').getBoundingClientRect();
+                  return {left, top, right, bottom, width: innerWidth, height: innerHeight};
+                """)
+                assert popup["left"] >= 0 and popup["right"] <= popup["width"], popup
+                assert popup["top"] >= 0 and popup["bottom"] <= popup["height"], popup
+                web.named("Done", "#visible-column-menu")
             _tap_blank(web, '.project-title')
         web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
         _settle(web)

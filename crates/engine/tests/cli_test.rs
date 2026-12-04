@@ -219,6 +219,10 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     assert!(!hello["methods"]
         .as_array()
         .unwrap()
+        .contains(&json!("set_hidden_columns")));
+    assert!(!hello["methods"]
+        .as_array()
+        .unwrap()
         .contains(&json!("report")));
     assert_eq!(cli.call("list", json!({})), json!([]));
     let imported = cli.call("import", json!({"path":source}));
@@ -245,7 +249,8 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     assert_eq!(cell["text"], "2026-11-08T01:02:03.000000001+09:00");
     let updated = cli.call("update_flag", json!({"projectId":id,"row_index":0,"flag":"critical","memo":"reviewed","tags":["manual"],"bookmarked":true}));
     assert_eq!(updated["entry"]["flag"], "critical");
-    assert_eq!(updated.as_object().unwrap().len(), 3);
+    assert_eq!(updated["flaggedRecords"], 1);
+    assert_eq!(updated["change"]["flag"], "critical");
     let stats = cli.call(
         "stats",
         json!({"projectId":id,"column":number,"flagFilter":"critical"}),
@@ -312,7 +317,10 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
         "update_flag",
         json!({"projectId":id,"row_index":0,"flag":"critical"}),
     );
-    assert_eq!(same_flag, updated);
+    assert_eq!(same_flag["entry"], updated["entry"]);
+    assert_eq!(same_flag["revision"], updated["revision"]);
+    assert_eq!(same_flag["flaggedRecords"], updated["flaggedRecords"]);
+    assert_eq!(same_flag["change"], Value::Null);
     let already_clear = cli.call(
         "update_flag",
         json!({"projectId":id,"row_index":1,"flag":"","memo":null}),
@@ -323,29 +331,43 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     bulk["previewToken"] = preview["previewToken"].clone();
     assert_eq!(cli.call("bulk_apply", bulk)["updated"], 1);
     assert_eq!(cli.call("bulk_undo", json!({"projectId":id}))["updated"], 1);
+    let retagged = cli.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"add_tags":["incident"],"remove_tags":["manual"]}),
+    );
+    assert_eq!(retagged["entry"]["tags"], json!(["incident"]));
+    assert_eq!(retagged["flaggedRecords"], 1);
     cli.call(
         "save_view",
-        json!({"projectId":id,"state":{"version":1,"search":"alpha","logicalRow":2}}),
+        json!({"projectId":id,"state":{"version":1,"search":"alpha","logicalRow":2,"hiddenColumns":[number]}}),
     );
     let saved_view = cli.call("load_view", json!({"projectId":id}));
     assert_eq!(saved_view["status"], "ok");
     assert_eq!(saved_view["state"]["search"], "alpha");
     assert_eq!(saved_view["state"]["flagFilter"], "all");
     assert_eq!(saved_view["state"]["condition"], Value::Null);
-    cli.call(
-        "set_hidden_columns",
-        json!({"projectId":id,"hidden_columns":[number]}),
+    assert_eq!(saved_view["state"]["hiddenColumns"], json!([number]));
+    let all_columns = cli.call("query", json!({"projectId":id,"condition":condition}));
+    assert!(all_columns["rows"][0]["cells"].get(&number).is_some());
+    let hidden = cli.call(
+        "query",
+        json!({"projectId":id,"condition":condition,"pageColumns":[name,time]}),
     );
-    let hidden = cli.call("query", json!({"projectId":id,"condition":condition}));
     assert!(hidden["rows"][0]["cells"].get(&number).is_none());
     assert_eq!(
         hidden["total_filtered_rows"], 1,
         "hidden columns changed query membership"
     );
-    cli.call(
-        "set_hidden_columns",
-        json!({"projectId":id,"hidden_columns":[]}),
-    );
+    let no_columns = cli.call("query", json!({"projectId":id,"pageColumns":[],"limit":1}));
+    assert_eq!(no_columns["rows"][0]["cells"], json!({}));
+    assert_eq!(no_columns["total_filtered_rows"], 5);
+    let typo = json!({"method":"query","params":{"projectId":id,"serach":"alpha"}});
+    let rejected = cli.raw(format!("{typo}\n").as_bytes());
+    assert_eq!(rejected["error"]["code"], "invalid_params");
+    assert!(rejected["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("serach"));
     let exported = root.join("selected.csv");
     assert_eq!(cli.call("export", json!({"projectId":id,"destination":exported,"scope":"selected","rowIndices":[0],"columns":[name,number,time]}))["rows"], 1);
     let mut csv = csv::Reader::from_path(exported).unwrap();
@@ -398,10 +420,12 @@ fn internal_tag_scopes_are_rejected_at_the_json_boundary_without_stale_cached_me
     );
     for expected_row in [0, 1] {
         for search in ["\0trivium-tag:triage", "\0trivium-any-tag:*"] {
-            for method in ["query", "locate"] {
+            for (method, params) in [
+                ("query", json!({"projectId":id,"search":search})),
+                ("locate", json!({"projectId":id,"search":search,"rowIndex":0})),
+            ] {
                 let mut request = serde_json::to_vec(&json!({
-                    "id":"reserved-scope", "method":method,
-                    "params":{"projectId":id,"search":search,"rowIndex":0}
+                    "id":"reserved-scope", "method":method, "params":params
                 }))
                 .unwrap();
                 assert!(request.windows(6).any(|bytes| bytes == b"\\u0000"));
@@ -490,6 +514,16 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
             "{\"id\":\"removed_report\",\"method\":\"report\"}\n",
             "unknown_method",
             json!("removed_report"),
+        ),
+        (
+            "{\"id\":\"removed_hidden\",\"method\":\"set_hidden_columns\"}\n",
+            "unknown_method",
+            json!("removed_hidden"),
+        ),
+        (
+            "{\"id\":\"unknown_hello_param\",\"method\":\"hello\",\"params\":{\"search\":\"x\"}}\n",
+            "invalid_params",
+            json!("unknown_hello_param"),
         ),
         (
             "{\"id\":2,\"version\":2,\"method\":\"hello\"}\n",

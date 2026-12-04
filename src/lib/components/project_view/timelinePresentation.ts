@@ -1,8 +1,8 @@
-import type { HistogramBucket } from "./types";
-import type { HistogramTagBreakdown } from "./generated/engine";
-import { formatTimelineNanos, parseTimelineNanos } from "./timelineRange.ts";
-import type { TimelineRange } from "./timelineRange";
-import { tagLabel } from "./tagSearch.ts";
+import type { HistogramBucket } from "../../types";
+import type { HistogramTagBreakdown } from "../../generated/engine";
+import { formatTimelineNanos, parseTimelineNanos } from "../../timelineRange.ts";
+import type { TimelineRange } from "../../timelineRange";
+import { tagLabel } from "../../tagSearch.ts";
 
 export const TIMELINE_MARKER_FLAGS = ["safe", "suspicious", "critical"] as const;
 

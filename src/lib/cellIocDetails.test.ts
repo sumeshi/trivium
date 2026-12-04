@@ -16,7 +16,7 @@ globalThis.__workspace={backend:writable({
  projectDetail,expandedCell,columnLabels:writable(new Map([['c1','duplicate'],['c2','duplicate']])),hiddenColumns:writable(new Set()),
  addFilterCondition(){throw Error('IOC creation must not filter or annotate');},
  createReadScope:()=>({run:(_key,api,request)=>request('detail-read'),cancelAll(){},dispose(){}}),
- appliedFilters:writable({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null}),
+ appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),totalFilteredRows:writable(1)};
 const Dialog=await compileHeadless('ExpandedCellDialog');
 for(const [kind,value] of [['string',''],['string','  -x:y|z "quoted" C:\\Temp\\  '],['array','["quoted","array"]'],['object','{"object":"value"}']]){

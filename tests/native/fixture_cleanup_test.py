@@ -51,7 +51,7 @@ class FixtureCleanupTests(unittest.TestCase):
 
     def test_waits_for_annotation_and_hidden_writes_but_not_other_projects_or_reads(self):
         unrelated = [write("save_view_state", owner="other"), write("query_project_rows")]
-        for name in ["update_flag", "bulk_update", "bulk_undo", "set_hidden_columns", "save_iocs", "import_iocs", "save_color_rules"]:
+        for name in ["update_flag", "bulk_update", "bulk_undo", "save_iocs", "import_iocs", "save_color_rules"]:
             with self.subTest(name=name):
                 web = FakeWeb([[*unrelated, write(name)], [*unrelated, write(name, result={})]])
                 delete_fixture_project(web, "fixture")

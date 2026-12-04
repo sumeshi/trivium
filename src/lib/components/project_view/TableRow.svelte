@@ -9,6 +9,7 @@
   import { isTabKey } from '../../keyboard';
   import { protectRecycledActivation } from '../../recycledActivation';
   import { formatIsoCell } from '../../dateDisplay';
+  import { isVisibleNearbyTimestamp } from '../../nearbyEvents';
   import { copyText } from '../../ipcValues';
   import { tagSearch } from '../../tagSearch';
   import RowTagsMenu from './RowTagsMenu.svelte';
@@ -24,6 +25,7 @@
   export let selectionDisabled = false;
   export let bookmarkTarget = false;
   export let hasDatetimeColumn = false;
+  export let hiddenColumns: ReadonlySet<string> | undefined = undefined;
   export let largePage = false;
   export let showLargeNotice = false;
   export let columns: readonly TableColumn[];
@@ -32,13 +34,18 @@
   export let gridTemplate: string;
   export let pinControls = true;
   export let pinNote = true;
-  export let frozenOffsets: ReadonlyMap<string, number>;
   export let frozenPan: number;
   export let lastFrozen: string | null;
   export let focusColumn: (index: number) => void;
   export let openCellMenu: (event: MouseEvent | KeyboardEvent, row: CachedRow, column?: string) => void;
   export let columnTab: (event: KeyboardEvent, index: number, position: number) => void;
-  $: hasNearbyTime = row && (hasDatetimeColumn || Object.values(row.cells).some(cell => cell.datetime_nanos != null));
+  const rowHasNearbyTimestamp = (cells: CachedRow['cells'], hidden: ReadonlySet<string> | undefined) => {
+    for (const column in cells) {
+      if (Object.hasOwn(cells, column) && isVisibleNearbyTimestamp(column, cells[column], hidden)) return true;
+    }
+    return false;
+  };
+  $: hasNearbyTime = row && (hasDatetimeColumn || rowHasNearbyTimestamp(row.cells, hiddenColumns));
   const activationIdentity = (target: EventTarget | null) => ({
     projectId, rowIndex: row?.row_index ?? null,
     columnId: target instanceof Element ? target.closest<HTMLElement>('[data-column-id]')?.dataset.columnId ?? null : null,
@@ -172,7 +179,7 @@
       {/if}
     </div>
     <div class="cell memo-cell sticky-memo" class:sticky={pinNote}
-      class:frozenDataEdge={frozenOffsets.size === 0}
+      class:frozenDataEdge={lastFrozen === null}
     >
     <button
       class="memo-button"
@@ -234,7 +241,7 @@
         class:datetime-error={Boolean(formatted?.error)}
         data-column-id={column.id}
         data-frozen={column.frozen}
-        style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${(frozenOffsets.get(column.id) ?? 0) - frozenPan}px;` : ''}`}
+        style={`grid-column: ${column.index + 5};${column.frozen ? ` --sticky-data-left: ${column.left - frozenPan}px;` : ''}`}
         on:focus={() => focusColumn(column.index)}
         on:mousedown={(event) => {
           // A right-click must not pan a partly visible column;

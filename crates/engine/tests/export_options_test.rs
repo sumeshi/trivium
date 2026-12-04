@@ -1,13 +1,15 @@
 //! F27 export options: filtered scope, visible columns, and sort reflection.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::path::{Path, PathBuf};
 use std::{fs, io::Write};
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::import::csv::MAX_CSV_COLUMNS;
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::ops::{projects, rows};
@@ -171,11 +173,9 @@ fn default_scope_exports_every_row() {
             destination: String::new(),
             scope: None,
             spec: QuerySpec {
-                search: None,
-                condition: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: None,
             row_indices: None,
@@ -200,13 +200,12 @@ fn filtered_scope_row_count_matches_query_total() {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: Some("max row".to_string()),
-                search_columns: None,
-                flag_filter: None,
-                bookmarked_only: None,
+                filters: QueryFilters {
+                    search: Some("max row".to_string()),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
             },
             offset: None,
             limit: None,
@@ -223,11 +222,12 @@ fn filtered_scope_row_count_matches_query_total() {
             destination: String::new(),
             scope: Some("filtered".to_string()),
             spec: QuerySpec {
-                search: Some("max row".to_string()),
-                condition: None,
+                filters: QueryFilters {
+                    search: Some("max row".to_string()),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: None,
             row_indices: None,
@@ -265,11 +265,9 @@ fn columns_option_limits_output_columns() {
             destination: String::new(),
             scope: None,
             spec: QuerySpec {
-                search: None,
-                condition: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: Some(vec![msg_id]),
             row_indices: None,
@@ -318,15 +316,17 @@ fn input_flag_and_memo_columns_survive_export_with_annotations() {
     .expect("failed to create project");
     let id = summary.meta.id;
 
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("safe".to_string()),
-            memo: Some(Some("investigated".to_string())),
-            tags: Some(vec!["alpha".to_string()]),
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some("safe".to_string()),
+                memo: Some(Some("investigated".to_string())),
+                tags: Some(vec!["alpha".to_string()]),
+                ..Default::default()
+            },
         },
     )
     .expect("failed to annotate row");
@@ -340,11 +340,9 @@ fn input_flag_and_memo_columns_survive_export_with_annotations() {
             destination: String::new(),
             scope: None,
             spec: QuerySpec {
-                search: None,
-                condition: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                ..Default::default()
             },
             columns: None,
             row_indices: None,
@@ -420,11 +418,9 @@ fn sort_options_reflect_exported_row_order() {
         destination: String::new(),
         scope: None,
         spec: QuerySpec {
-            search: None,
-            condition: None,
+            filters: QueryFilters::default(),
             sort_key: Some(event_id.clone()),
             sort_direction: Some(direction.to_string()),
-            ..Default::default()
         },
         columns: None,
         row_indices: None,
@@ -526,15 +522,15 @@ fn export_with_annotations_rejects_a_record_too_large_to_reimport() {
     )
     .unwrap()
     .meta;
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: project.id,
             row_index: 0,
-            flag: None,
-            memo: Some(Some("x".repeat(3 * 1024 * 1024))),
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                memo: Some(Some("x".repeat(3 * 1024 * 1024))),
+                ..Default::default()
+            },
         },
     )
     .unwrap();

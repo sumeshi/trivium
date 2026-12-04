@@ -41,7 +41,7 @@ def _key(web, value: str) -> None:
         {"type": "keyDown", "value": value}, {"type": "keyUp", "value": value}]}]})
 
 
-def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict, measure_only: bool = False) -> None:
+def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -> None:
     long_value = ('Original text with "quotes", commas, spaces and a newline\n' + 'x' * 220 + '\n') * 36
     last_value = "LAST-18446744073709551615"
     records = []
@@ -62,7 +62,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict, m
         web.results(2)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
-        for height in ((827,) if measure_only else (827, 620)):
+        for height in (827, 620):
             web.request("POST", web.route("window/rect"), {"width": 1280, "height": height})
             opened = web.checkpoint()
             clicked = web.script("return document.querySelector('.data-row .stickyData').closest('[data-column-id]').dataset.columnId;")
@@ -75,11 +75,6 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict, m
             before = _geometry(web, columns["last_field"])
             _wheel(web, 900)
             _settle(web)
-            first_wheel = _geometry(web, columns["last_field"])
-            if measure_only:
-                checks.append({"before": before, "after_first_wheel": first_wheel})
-                web.screenshot(evidence / "dense-detail-before-fix.png")
-                break
             assert before["dialog"]["top"] >= -1 and before["dialog"]["bottom"] <= before["window"][1] + 1, before
             assert before["heading"] == {"text": f"{source.name} - #1", "fullFileName": source.name,
                 "truncated": True, "actionsFit": True}, before["heading"]
@@ -131,29 +126,28 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict, m
                 wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
                     lambda label: label == first, "Tab returns from the last field action to the first enabled control")
                 web.named("Close", ".row-detail-dialog")
-        if not measure_only:
-            _copy_audit(web)
-            try:
-                web.named("Copy very_long", ".row-detail-dialog")
-                _copy_notice(web, "Copied very_long.")
-                values = web.script("return window.__detailCopyAudit.values;")
-                assert values and all(value == long_value for value in values), [len(value) for value in values]
-            finally:
-                web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
-            web.script("document.querySelector('[aria-label=\"Row fields\"]').focus();")
-            _key(web, "\ue010")
-            _settle(web)
-            wait_for(lambda: _geometry(web, columns["last_field"]),
-                lambda g: g["last"]["visible"] and g["last"]["clickable"], "last field actions remain reachable after copying")
-            target = web.node('.row-detail-dialog [aria-label="Filter in last_field"]')
-            web.tap(target)
-            web.applied(projectId=project_id, condition={"column": columns["last_field"], "op": "eq", "values": [last_value], "negated": False})
-            web.results(1)
-            assert not web.script("return !!document.querySelector('.row-detail-dialog');")
-            _clear(web, 2)
-            assert not any(entry["name"] == "surrounding_rows" for entry in web.trace(after=start))
+        _copy_audit(web)
+        try:
+            web.named("Copy very_long", ".row-detail-dialog")
+            _copy_notice(web, "Copied very_long.")
+            values = web.script("return window.__detailCopyAudit.values;")
+            assert values and all(value == long_value for value in values), [len(value) for value in values]
+        finally:
+            web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
+        web.script("document.querySelector('[aria-label=\"Row fields\"]').focus();")
+        _key(web, "\ue010")
+        _settle(web)
+        wait_for(lambda: _geometry(web, columns["last_field"]),
+            lambda g: g["last"]["visible"] and g["last"]["clickable"], "last field actions remain reachable after copying")
+        target = web.node('.row-detail-dialog [aria-label="Filter in last_field"]')
+        web.tap(target)
+        web.applied(projectId=project_id, condition={"column": columns["last_field"], "op": "eq", "values": [last_value], "negated": False})
+        web.results(1)
+        assert not web.script("return !!document.querySelector('.row-detail-dialog');")
+        _clear(web, 2)
+        assert not any(entry["name"] == "surrounding_rows" for entry in web.trace(after=start))
         report["compact_row_detail"] = {"fields": len(columns), "short_fields": 64, "long_characters": len(long_value),
-            "measure_only": measure_only, "sizes": checks, "cached_clicked_cell_without_io": True,
+            "sizes": checks, "cached_clicked_cell_without_io": True,
             "offscreen_long_field_deferred": True,
             "scroll_inputs": "Trusted WebDriver wheel, Home, PageDown and End; no assigned scroll offsets"}
     finally:

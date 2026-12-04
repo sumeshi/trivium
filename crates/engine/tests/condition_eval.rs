@@ -1,8 +1,12 @@
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::{eval, search_to_node};
+
 use std::collections::HashMap;
 
 use serde_json::{Number, Value};
 
-use trivium_engine::condition::{eval, search_to_node, Condition, Group, GroupKind, Node, Op};
+use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 
 fn condition(column: &str, op: Op, values: &[&str], negated: bool) -> Node {
     Node::Condition(Condition {

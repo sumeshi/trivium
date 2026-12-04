@@ -1,7 +1,7 @@
 <script lang="ts">
   import { chooseSaveDestination } from '../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { get } from 'svelte/store';
+  import { derived, get } from 'svelte/store';
   import DataTable from './project_view/DataTable.svelte';
   import MemoEditorDialog from './project_view/MemoEditorDialog.svelte';
   import ExpandedCellDialog from './project_view/ExpandedCellDialog.svelte';
@@ -11,7 +11,7 @@
   import FilterStatus from './project_view/FilterStatus.svelte';
   import { clearFilterInputs } from '../appliedFilterSummary';
   import { effectiveSearchScopeKey, normalizeSearchText } from '../searchScope';
-  import type { LoadProjectResponse, ViewState } from '../types';
+  import type { FlagFilterValue, LoadProjectResponse, QueryFilters, ViewState } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../extractTypes';
   import { errorMessage } from '../errors';
@@ -25,12 +25,7 @@
     MIN_DATA_WIDTH, MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
     WIDTH_LIMIT_CHARS, CHAR_PIXEL, COLUMN_PADDING, MAX_DATA_WIDTH,
   } from './project_view/state';
-  import type {
-    FlagFilterValue,
-    AppliedFilters,
-    ExportOptions,
-    ExportSnapshot
-  } from './project_view/state';
+  import type { ExportOptions, ExportSnapshot } from './project_view/state';
   import { clampRow, logicalOffsetAt, scrollTopForLogicalOffset } from '../virtualScroll';
   import { createWorkspaceController } from "../workspaceController";
   import { provideWorkspace } from "../workspaceContext";
@@ -63,15 +58,20 @@
     bookmarkedOnly, sortKey, sortDirection, isExporting,
     totalRows, totalFilteredRows, appliedResultLoading, queryCountKnown, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft,
-    bodyScrollEl, headerScrollEl, currentProjectId, lastHiddenColumnsRef,
+    bodyScrollEl, headerScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, selectedRowIds, selectionNeedsValidation, appliedFilters, sortRevision,
     conditionPayload, conditionTree,
   } = workspace;
 
+  const filterInputs = derived([search, flagFilter, bookmarkedOnly, searchColumns, conditionPayload],
+    ([search, flagFilter, bookmarkedOnly, searchColumns, condition]): QueryFilters => ({
+      search: normalizeSearchText(search), flagFilter, bookmarkedOnly, searchColumns: [...searchColumns], condition,
+    }));
+
   const dispatch = createEventDispatcher<{
     refresh: void;
     notify: { message: string; tone: 'success' | 'error' };
-    summary: { projectId: string; flagged: number; hiddenColumns: string[] };
+    summary: { projectId: string; flagged: number };
     extract: ExtractIntent;
     openGroupResults: OpenGroupCsvArgs;
     openNearbyResults: NearbyIntent;
@@ -84,7 +84,7 @@
   let initialized = false;
   let filterStatusHeight = 26;
   let filterTimeout: ReturnType<typeof setTimeout> | null = null;
-  let pendingFilters: (AppliedFilters & { resetScroll: boolean; restoredRow?: number }) | null = null;
+  let pendingFilters: { filters: QueryFilters; resetScroll: boolean; restoredRow?: number } | null = null;
   let lastSortRevision = 0;
   let lastSearchValue: string | null = null;
   let lastFlagFilter: FlagFilterValue | null = null;
@@ -100,7 +100,6 @@
   let annotationRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let applyingProjectId: string | null = null;
   let lastSummaryFlagged = -1;
-  let lastSummaryHiddenKey = '';
 
   let columnWidths: Map<string, number> = new Map();
   let noteColumnWidth = MEMO_COL_WIDTH;
@@ -116,7 +115,8 @@
   const queries = createWorkspaceQuery(workspace, {
     backend,
     isReady: () => initialized && !destroyed,
-    restoreViewport: async (response, isCurrent) => {
+    blockReason: () => view.obsoleteGroupWarning(),
+    restoreViewport: async (filteredRowCount, isCurrent) => {
       if (pendingScrollRow === null && pendingScrollLeft === null) return;
       const savedRow = pendingScrollRow;
       const savedLeft = pendingScrollLeft;
@@ -125,9 +125,9 @@
       await tick();
       if (!isCurrent() || destroyed) return;
       if (savedRow !== null) {
-        const row = clampRow(savedRow, response.total_filtered_rows);
+        const row = clampRow(savedRow, filteredRowCount);
         const body = get(bodyScrollEl);
-        if (body && savedTab?.signature === queries.signature && savedTab.viewport.totalRows === response.total_filtered_rows) {
+        if (body && savedTab?.signature === queries.signature && savedTab.viewport.totalRows === filteredRowCount) {
           // The vertical scrollbar can change the width and bring back the
           // horizontal scrollbar. Settle both before restoring the saved top.
           workspace.tableWidth.set(body.clientWidth);
@@ -143,7 +143,7 @@
           workspace.scrollTop.set(body.scrollTop);
           rememberOffset(rowOffset());
         } else {
-          applyScrollOffset(row, response.total_filtered_rows);
+          applyScrollOffset(row, filteredRowCount);
           rememberOffset(row);
         }
       }
@@ -160,30 +160,17 @@
     scopeChanged: (logicalRow) => {
       pendingScrollRow = logicalRow;
       lastSummaryFlagged = -1;
-      lastSummaryHiddenKey = '';
     },
     summary: (committedFlagged) => emitSummary(committedFlagged),
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
-  const { requestPage, ensureRangeLoaded, applyFilters } = queries;
+  const { ensureRangeLoaded, applyFilters } = queries;
 
   // Keep the case stores in sync when the parent replaces the project
   // detail (for example after a refresh); the one-time assignment used to
   // leave child components on the initial snapshot.
   $: projectDetailStore.set(projectDetail);
   $: backendStore.set(backend);
-
-  const areStringsEqual = (left: string[], right: string[]) => {
-    if (left.length !== right.length) {
-      return false;
-    }
-    for (let i = 0; i < left.length; i += 1) {
-      if (left[i] !== right[i]) {
-        return false;
-      }
-    }
-    return true;
-  };
 
   const initializeColumnWidths = (savedWidths?: Record<string, number>) => {
     if (!projectDetail) {
@@ -409,17 +396,11 @@
     searchColumns.set([]);
     flagFilter.set('all');
     bookmarkedOnly.set(false);
-    appliedFilters.set({
-      search: '',
-      flag: 'all',
-      bookmarkedOnly: false,
-      searchColumns: [],
-      condition: null,
-    });
     sortKey.set(null);
     sortDirection.set('asc');
     conditionTree.set(emptyTree);
-    hiddenColumns.set(new Set(detail.hidden_columns ?? []));
+    appliedFilters.set(get(filterInputs));
+    hiddenColumns.set(new Set());
     frozenThrough.set(undefined);
     columnOrder.set([]);
     columnFormats.set({});
@@ -437,12 +418,11 @@
     workspace.restoreGroupFilter(saved?.groupPanel?.filter);
     groupSettings = saved?.groupPanel;
     groupRestore = saved?.groupPanel ?? null;
-    lastConditionJson = JSON.stringify(get(conditionPayload));
     search.set(saved?.search ?? '');
     searchColumns.restore(saved?.searchColumns ?? []);
     flagFilter.set(saved?.flagFilter ?? 'all');
     bookmarkedOnly.set(saved?.bookmarkedOnly ?? false);
-    hiddenColumns.set(new Set(saved ? saved.hiddenColumns : (detail.hidden_columns ?? [])));
+    hiddenColumns.set(new Set(saved?.hiddenColumns ?? []));
     frozenThrough.set(saved?.frozenThrough);
     columnOrder.set(saved?.columnOrder ?? []);
     columnFormats.set(saved?.columnFormats ?? {});
@@ -450,14 +430,7 @@
     sortDirection.set(saved?.sortDirection ?? 'asc');
     initializeColumnWidths(saved?.columnWidths);
     noteColumnWidth = Math.min(MAX_MEMO_WIDTH, Math.max(MIN_MEMO_WIDTH, Math.round(saved?.noteColumnWidth ?? MEMO_COL_WIDTH)));
-    const filters: AppliedFilters = {
-      search: normalizeSearchText($search),
-      flag: $flagFilter,
-      bookmarkedOnly: $bookmarkedOnly,
-      searchColumns: [...$searchColumns],
-      condition: get(conditionPayload),
-    };
-    lastHiddenColumnsRef.set([...(detail.hidden_columns ?? [])]);
+    const filters = get(filterInputs);
     if (filterTimeout) {
       clearTimeout(filterTimeout);
       filterTimeout = null;
@@ -465,7 +438,7 @@
     pendingFilters = null;
     const savedResult = tabSession?.selectionSignature === queries.signatureFor(filters) ? tabSession : null;
     const cancelledSearchPage = savedResult?.cancelledSearchPage;
-    queries.initialize(filters, cancelledSearchPage);
+    const canLoadRows = queries.initialize(filters, cancelledSearchPage);
     pendingTabViewport = null;
     if (savedResult) {
       selectedRowIds.set(new Set(savedResult.selectedRowIds));
@@ -473,11 +446,11 @@
       if (savedResult.viewport) pendingTabViewport = { signature: queries.signature, viewport: savedResult.viewport };
     }
     lastSearchValue = filters.search;
-    lastFlagFilter = filters.flag;
+    lastFlagFilter = filters.flagFilter;
     lastBookmarkedOnly = filters.bookmarkedOnly;
     lastSearchColumnsSignature = effectiveSearchScopeKey(filters.search, filters.searchColumns, filters.condition);
+    lastConditionJson = JSON.stringify(filters.condition);
     lastSummaryFlagged = -1;
-    lastSummaryHiddenKey = '';
     // Dialog state belongs to the previous project and must not be applied here.
     expandedCell.set(null);
     memoEditor.set(null);
@@ -490,7 +463,7 @@
 
     totalRows.set(detail.project.meta.total_records);
     totalFilteredRows.set(0);
-    appliedResultLoading.set(cancelledSearchPage === undefined);
+    appliedResultLoading.set(canLoadRows);
     flaggedCount.set(detail.project.meta.flagged_records);
     // The saved logical row is authoritative; the pixel offset derived from the
     // project total is only an estimate until the first page returns the
@@ -509,8 +482,7 @@
     initialized = true;
     schedulePersist();
     applyingProjectId = null;
-    // Wait for the first fresh page, or for the user to retry a canceled search.
-    if (!closing && cancelledSearchPage === undefined) requestPage(0, true).catch((error) => {
+    if (!closing && canLoadRows) queries.requestViewportPage(0).catch((error) => {
       console.error('[debug] applyProjectDetail first page failed:', error);
     });
   };
@@ -518,10 +490,6 @@
   $: if (projectDetail) {
     const projectId = projectDetail.project.meta.id;
     const projectChanged = projectId !== $currentProjectId;
-    const nextHiddenColumns = projectDetail.hidden_columns ?? [];
-    const hiddenChanged =
-      $lastHiddenColumnsRef === null ||
-      !areStringsEqual(nextHiddenColumns, $lastHiddenColumnsRef);
     if (!initialized || projectChanged) {
       // A pending async load owns the stores until it finishes; a second call
       // would reset the values that load is about to apply.
@@ -529,13 +497,7 @@
         applyingProjectId = projectId;
         void applyProjectDetail(projectDetail);
       }
-    } else if (hiddenChanged) {
-      // Visibility is presentation only: the search scope (and therefore the
-      // result set) must not change when a column is hidden.
-      hiddenColumns.set(new Set(nextHiddenColumns));
-      initializeColumnWidths(Object.fromEntries(columnWidths));
     }
-    lastHiddenColumnsRef.set([...nextHiddenColumns]);
   }
 
   $: if ($historyRestore && initialized && $historyRestore.nonce !== appliedRestoreNonce) {
@@ -559,18 +521,13 @@
   }
 
   $: if (initialized) {
-    const searchValue = normalizeSearchText($search);
-    const flagValue = $flagFilter;
-    const bookmarkedValue = $bookmarkedOnly;
-    const scopedColumns = [...$searchColumns];
-    const signature = effectiveSearchScopeKey(searchValue, scopedColumns, $conditionPayload);
-    const conditionJson = JSON.stringify($conditionPayload);
-    const searchChanged = lastSearchValue === null || searchValue !== lastSearchValue;
-    const flagChanged = lastFlagFilter === null || flagValue !== lastFlagFilter;
-    const bookmarkedChanged =
-      lastBookmarkedOnly === null || bookmarkedValue !== lastBookmarkedOnly;
-    const searchColumnsChanged =
-      lastSearchColumnsSignature === null || signature !== lastSearchColumnsSignature;
+    const filters = $filterInputs;
+    const signature = effectiveSearchScopeKey(filters.search, filters.searchColumns, filters.condition);
+    const conditionJson = JSON.stringify(filters.condition);
+    const searchChanged = filters.search !== lastSearchValue;
+    const flagChanged = filters.flagFilter !== lastFlagFilter;
+    const bookmarkedChanged = filters.bookmarkedOnly !== lastBookmarkedOnly;
+    const searchColumnsChanged = signature !== lastSearchColumnsSignature;
     const conditionChanged = conditionJson !== lastConditionJson;
     const restoredRow = conditionChanged ? applyingHistory ?? undefined
       : flagChanged || bookmarkedChanged ? undefined : pendingFilters?.restoredRow;
@@ -581,10 +538,10 @@
     }
 
     if (searchChanged || flagChanged || bookmarkedChanged || searchColumnsChanged || conditionChanged) {
-      scheduleFilterRefresh(searchValue, flagValue, scopedColumns, restoredRow);
-      lastSearchValue = searchValue;
-      lastFlagFilter = flagValue;
-      lastBookmarkedOnly = bookmarkedValue;
+      scheduleFilterRefresh(filters, restoredRow);
+      lastSearchValue = filters.search;
+      lastFlagFilter = filters.flagFilter;
+      lastBookmarkedOnly = filters.bookmarkedOnly;
       lastSearchColumnsSignature = signature;
       lastConditionJson = conditionJson;
     }
@@ -594,28 +551,12 @@
     expandedCell.set(null);
   };
 
-  const scheduleFilterRefresh = (
-    searchValue: string,
-    flagValue: FlagFilterValue,
-    scopedColumns: string[],
-    restoredRow?: number
-  ) => {
+  const scheduleFilterRefresh = (filters: QueryFilters, restoredRow?: number) => {
     navigation.cancelLookup();
     const applied = get(appliedFilters);
-    const condition = get(conditionPayload);
-    // Edits can coalesce before the debounce fires. Compare with the visible
-    // result so typing after a flag change keeps its reset and reverting cancels it.
-    const resetScroll = restoredRow === undefined && (flagValue !== applied.flag
-      || $bookmarkedOnly !== applied.bookmarkedOnly || JSON.stringify(condition) !== JSON.stringify(applied.condition));
-    pendingFilters = {
-      search: searchValue,
-      flag: flagValue,
-      bookmarkedOnly: $bookmarkedOnly,
-      searchColumns: [...scopedColumns],
-      condition,
-      resetScroll,
-      restoredRow,
-    };
+    const resetScroll = restoredRow === undefined && (filters.flagFilter !== applied.flagFilter
+      || filters.bookmarkedOnly !== applied.bookmarkedOnly || JSON.stringify(filters.condition) !== JSON.stringify(applied.condition));
+    pendingFilters = { filters, resetScroll, restoredRow };
     if (filterTimeout) {
       clearTimeout(filterTimeout);
     }
@@ -630,18 +571,7 @@
     const scheduled = pendingFilters;
     pendingFilters = null;
     if (!scheduled) return;
-    void applyFilters(
-      {
-        search: scheduled.search,
-        flag: scheduled.flag,
-        bookmarkedOnly: scheduled.bookmarkedOnly,
-        searchColumns: scheduled.searchColumns,
-        condition: scheduled.condition,
-      },
-      scheduled.resetScroll,
-      false,
-      scheduled.restoredRow
-    );
+    void applyFilters(scheduled.filters, scheduled.resetScroll, false, scheduled.restoredRow);
   };
 
   const submitSearch = async () => {
@@ -663,18 +593,7 @@
       filterTimeout = null;
     }
     pendingFilters = null;
-    return applyFilters(
-      {
-        search: normalizeSearchText($search),
-        flag: $flagFilter,
-        bookmarkedOnly: $bookmarkedOnly,
-        searchColumns: [...$searchColumns],
-        condition: get(conditionPayload),
-      },
-      resetScroll,
-      true,
-      restoredRow
-    );
+    return applyFilters(get(filterInputs), resetScroll, true, restoredRow);
   };
 
   const clearAllFilters = () => {
@@ -730,20 +649,19 @@
     // target disagree. This covers a scrolled position too, where the first
     // request is not page 0.
     if ($appliedResultLoading || !$queryCountKnown || (get(selectionNeedsValidation) && get(selectedRowIds).size > 0)) {
-      const pending = $appliedResultLoading || (get(selectionNeedsValidation) && !get(queryError));
+      const failure = get(queryError);
+      const pending = $appliedResultLoading || (get(selectionNeedsValidation) && !failure);
       dispatch('notify', {
-        message: pending ? 'Wait for the current query to finish before exporting.' : 'Retry the failed query before exporting.',
+        message: failure?.blocked ? failure.message
+          : pending ? 'Wait for the current query to finish before exporting.' : 'Retry the failed query before exporting.',
         tone: 'error'
       });
       return;
     }
     const filters = get(appliedFilters);
     exportSnapshot = {
-      search: filters.search,
+      ...filters,
       searchColumns: [...filters.searchColumns],
-      condition: filters.condition,
-      flagFilter: filters.flag,
-      bookmarkedOnly: filters.bookmarkedOnly,
       sortKey: $sortKey,
       sortDirection: $sortDirection,
       rowIndices: Array.from($selectedRowIds),
@@ -795,24 +713,10 @@
     }
   };
 
-  const handleSortChanged = () => {
-    const filters = get(appliedFilters);
-    void applyFilters(
-      {
-        search: filters.search,
-        flag: filters.flag,
-        bookmarkedOnly: filters.bookmarkedOnly,
-        searchColumns: [...filters.searchColumns],
-        condition: filters.condition,
-      },
-      false,
-      true
-    );
-  };
-
   $: if (initialized && $sortRevision !== lastSortRevision) {
     lastSortRevision = $sortRevision;
-    handleSortChanged();
+    if (get(queryError)?.blocked) flushPendingFilters();
+    else void applyFilters(get(appliedFilters), false, true);
   }
 
   onMount(() => {
@@ -869,17 +773,11 @@
 
   const emitSummary = (committedFlagged: number) => {
     if (destroyed || !initialized) return;
-    const hidden = Array.from($hiddenColumns);
-    const hiddenKey = hidden.join('|');
-    if (lastSummaryFlagged === committedFlagged && lastSummaryHiddenKey === hiddenKey) {
-      return;
-    }
+    if (lastSummaryFlagged === committedFlagged) return;
     lastSummaryFlagged = committedFlagged;
-    lastSummaryHiddenKey = hiddenKey;
     dispatch('summary', {
       projectId: projectDetail.project.meta.id,
-      flagged: committedFlagged,
-      hiddenColumns: hidden
+      flagged: committedFlagged
     });
   };
 </script>

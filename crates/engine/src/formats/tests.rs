@@ -59,60 +59,15 @@ fn capture_groups_do_not_reuse_words_consumed_by_the_match() {
     assert!(!matcher.has_match(text, Some("beta")));
 }
 
-#[test]
-fn saved_builtin_url_snapshots_keep_path_punctuation_and_adjacent_addresses() {
-    let current: FormatDefinition =
-        serde_json::from_str(include_str!("../../../../definitions/formats/url.json")).unwrap();
-    let mut previous = current.clone();
-    let (path, query_and_fragment) = current.pattern.split_once(r"(?:\?").unwrap();
-    previous.pattern = format!(
-        "{path}(?:\\?{}",
-        query_and_fragment.replace(r"|'[\p{L}\p{N}/]", r"|'[\p{L}\p{N}]"),
-    );
-    previous.examples = None;
-    let mut pre_path = previous.clone();
-    pre_path.pattern = pre_path
-        .pattern
-        .replace(r"|'[\p{L}\p{N}/]", r"|'[\p{L}\p{N}]");
-    let mut earlier = pre_path.clone();
-    earlier.pattern = earlier
-        .pattern
-        .replace(r"|'[\p{L}\p{N}]", "")
-        .replace(r#"[^\s<>"()]*"#, r#"[^\s<>"'()]*"#)
-        .replace(r#"[^\s<>"\[\]]*"#, r#"[^\s<>"'\[\]]*"#);
-    let mut older = earlier.clone();
-    older.pattern = older
-        .pattern
-        .replacen(r#"[^\s<>"'()\[\]{}?#]"#, r#"[^\s<>"'()\[\]{},;?#]"#, 1);
+mod url_snapshots;
 
-    let text = concat!(
-        "URLs: https://example.org/records;view=full;hxxps[:]//other[.]example/red,blue.csv ",
-        "https://例え.テスト/(O'Reilly,https://inside.example/a) ",
-        "https://example.org/owners'/reports 'https://example.org/owners' /reports ",
-        "https://example.org/open?next=/owners'/reports,https://example.org/manual#sections'/links ",
-        "'https://example.org/open?next=/owners' /reports",
+fn assert_obsolete_pattern(definition: &FormatDefinition) {
+    let error = CompiledFormat::new(definition).unwrap_err().to_string();
+    assert!(error.contains("obsolete built-in definition"), "{error}");
+    assert!(
+        error.contains("Recreate this rule or extraction"),
+        "{error}"
     );
-    let expected = [
-        "https://example.org/records;view=full",
-        "hxxps[:]//other[.]example/red,blue.csv",
-        "https://例え.テスト/(O'Reilly,https://inside.example/a)",
-        "https://example.org/owners'/reports",
-        "https://example.org/owners",
-        "https://example.org/open?next=/owners'/reports",
-        "https://example.org/manual#sections'/links",
-        "https://example.org/open?next=/owners",
-    ];
-    for format in [current, previous, pre_path, earlier, older] {
-        let matcher = CompiledFormat::new(&format).unwrap();
-        let found: Vec<_> = matcher.occurrences(text).collect();
-        assert_eq!(
-            found.iter().map(|found| found.value).collect::<Vec<_>>(),
-            expected
-        );
-        for value in found {
-            assert_eq!(&text[value.start..value.end], value.value);
-        }
-    }
 }
 
 #[test]
@@ -181,8 +136,9 @@ fn builtin_ipv6_matches_colon_delimited_brackets_without_accepting_bare_suffixes
         1,
     );
     previous.examples = None;
-    for definition in [current, previous] {
-        let matcher = CompiledFormat::new(&definition).unwrap();
+    assert_obsolete_pattern(&previous);
+    {
+        let matcher = CompiledFormat::new(&current).unwrap();
         let text = "destination:[2001:db8::1]:443, dest:[::] plain=::1 invalid=12345::1";
         assert_eq!(
             matcher
@@ -229,8 +185,9 @@ fn builtin_ip_periods_keep_sentence_boundaries_without_rescuing_malformed_suffix
             examples: None,
             ..current.clone()
         };
-        for definition in [current, previous] {
-            let matcher = CompiledFormat::new(&definition).unwrap();
+        assert_obsolete_pattern(&previous);
+        {
+            let matcher = CompiledFormat::new(&current).unwrap();
             let found = matcher.occurrences(text).collect::<Vec<_>>();
             assert_eq!(
                 found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
@@ -328,8 +285,9 @@ fn builtin_mac_matches_colon_delimited_labels_without_salvaging_long_addresses()
         .pattern
         .replacen(r"[^\p{L}\p{N}_.\-]", r"[^\p{L}\p{N}_.:\-]", 1);
     previous.examples = None;
-    for definition in [current, previous] {
-        let matcher = CompiledFormat::new(&definition).unwrap();
+    assert_obsolete_pattern(&previous);
+    {
+        let matcher = CompiledFormat::new(&current).unwrap();
         let text = "srcmac:00:1A:2b:3C:4d:5E,dst=AA-BB-CC-DD-EE-FF 抽出:001a.2b3c.4d5e";
         assert_eq!(
             matcher

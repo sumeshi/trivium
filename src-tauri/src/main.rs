@@ -83,7 +83,6 @@ fn main() {
             import_iocs,
             export_iocs,
             update_flag,
-            set_hidden_columns,
             export_project,
             list_formats,
             save_format,

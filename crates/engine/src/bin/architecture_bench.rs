@@ -1,6 +1,8 @@
 //! Reproducible before/after engine benchmark. Output is JSONL; fixture bytes
 //! are shared between builds. Run each build serially after compilation.
+use trivium_engine::annotation::AnnotationPatch;
 use std::{fs, path::Path, process::Command, time::Instant};
+use trivium_engine::ops::rows::QueryFilters;
 
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -8,7 +10,7 @@ use trivium_engine::{
     ops::{
         cell::{get_cell, GetCellPayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, delete_project, CreateProjectPayload, ProjectRequest},
         rows::{clear_result_cache, query_project_rows, QueryRowsPayload, QuerySpec},
         stats::{column_stats, ColumnStatsPayload},
@@ -178,7 +180,10 @@ fn run_fixture(fixture: &str) -> Result<()> {
         Ok(())
     })?;
     let spec = QuerySpec {
-        search: Some(format!("{}:alice", column("user")?)),
+        filters: QueryFilters {
+            search: Some(format!("{}:alice", column("user")?)),
+            ..Default::default()
+        },
         ..QuerySpec::default()
     };
     measure("query_scoped_cold", trials(), || {
@@ -204,15 +209,15 @@ fn run_fixture(fixture: &str) -> Result<()> {
     // with/without sorting. Annotation setup is outside the measurements.
     let sparse_count = meta.total_records.min(100);
     for index in 0..sparse_count {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: index * meta.total_records / sparse_count,
-                flag: None,
-                memo: None,
-                tags: None,
-                bookmarked: Some(true),
+                patch: AnnotationPatch {
+                    bookmarked: Some(true),
+                    ..Default::default()
+                },
             },
         )?;
     }
@@ -221,10 +226,12 @@ fn run_fixture(fixture: &str) -> Result<()> {
         ("query_sparse_100_sorted_cold", Some(column("ts")?)),
     ] {
         let sparse_spec = QuerySpec {
-            bookmarked_only: Some(true),
+            filters: QueryFilters {
+                bookmarked_only: Some(true),
+                ..Default::default()
+            },
             sort_key,
             sort_direction: Some("desc".into()),
-            ..QuerySpec::default()
         };
         measure(label, trials(), || {
             clear_result_cache();

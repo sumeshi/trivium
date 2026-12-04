@@ -16,13 +16,13 @@ const settle=async()=>{for(let step=0;step<24;step++){await Promise.resolve();aw
  const offsets=[];let revision=0;let release;const held=new Promise(resolve=>{release=resolve;});
  const row=id=>({row_index:id,cells:{c1:{kind:'string',text:String(id)}},flag:'',memo:revision?'reviewed externally':'',tags:[],bookmarked:false});
  const records=offset=>Array.from({length:Math.min(250,276-offset)},(_,i)=>row(offset+i));
- const filters=search=>({search,searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null});
+ const filters=search=>({search,searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
  const api={cancelRequest:async()=>0,queryProjectRows:async args=>{
   offsets.push(args.offset);if(args.offset===0)await held;
   return {offset:args.offset,rows:records(args.offset),total_rows:276,total_filtered_rows:276,annotated_total:0,annotated_filtered:0,annotation_revision:revision};
  }};
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
- workspace.projectDetail.set({project:{meta:{id:'bootstrap',total_records:276}},columns:['c1'],columns_meta:[],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],hidden_columns:[],});
+ workspace.projectDetail.set({project:{meta:{id:'bootstrap',total_records:276}},columns:['c1'],columns_meta:[],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
  workspace.currentProjectId.set('bootstrap');workspace.backend.set(api);workspace.viewportHeight.set(800);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},scopeChanged(){},summary(){},notify(){}});
  queries.initialize(filters(''));workspace.totalFilteredRows.set(276);workspace.queryCountKnown.set(true);
@@ -61,13 +61,13 @@ for (const hideWhileReading of [false, true]) {
  const workspace = createWorkspaceController();
  globalThis.__workspace = workspace;
  workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 500}}, columns, columns_meta: [],
-   column_kinds: {}, column_max_chars: {}, hidden_columns: [], iocs: []});
+   column_kinds: {}, column_max_chars: {}, iocs: []});
  workspace.currentProjectId.set('wide');
  workspace.backend.set(api);
  workspace.viewportHeight.set(800);
  const queries = createWorkspaceQuery(workspace, {backend: api, isReady: () => true, restoreViewport: async () => {},
    scopeChanged() {}, summary() {}, notify() {}});
- queries.initialize({search: 'needle', searchColumns: [], flag: 'critical', bookmarkedOnly: false, condition: null});
+ queries.initialize({search: 'needle', searchColumns: [], flagFilter: 'critical', bookmarkedOnly: false, condition: null});
  workspace.toggleRowSelection(101);
  const table = await mountHeadless(Table, {ensureRangeLoaded: queries.ensureRangeLoaded});
  const firstPage = queries.requestPage(0);
@@ -99,10 +99,10 @@ for(const succeeds of [false,true]){
    total_rows:276,total_filtered_rows:276,annotated_total:0,annotated_filtered:0,annotation_revision:succeeds?1:0};
  }};
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
- workspace.projectDetail.set({project:{meta:{id:'case',total_records:276}},columns:['c1'],columns_meta:[],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],hidden_columns:[],});
+ workspace.projectDetail.set({project:{meta:{id:'case',total_records:276}},columns:['c1'],columns_meta:[],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
  workspace.currentProjectId.set('case');workspace.backend.set(api);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},scopeChanged(){},summary(){},notify(){}});
- queries.initialize({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null});
+ queries.initialize({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
  workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(276);
  const height=get(workspace.rowHeight);workspace.viewportHeight.set(25*height);workspace.scrollTop.set(maxScrollTop(276,25*height,height));
  const cached=records.map(normalizeRow);workspace.registerLoadedPage(0,0,[normalizeRow(row(0))]);workspace.registerLoadedPage(1,250,cached);

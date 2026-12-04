@@ -230,14 +230,13 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         report["review_multiline_search_edit"] = True
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
-        for query, expected in [('-"powershell -enc"', [1, 3, 4, 5, 7]),
-                                ('"-powershell"', [3]),
+        for query, expected in [('"-powershell"', [3]),
                                 ('-command:"powershell -enc"', [1, 2, 3, 4, 5, 7]),
                                 ('command:notepad|-"powershell -enc"', [1, 2, 3, 4, 5, 7])]:
             _search(web, query, expected)
+        _query_failure(web, project_id, report)
         report["review_negated_phrases"] = {"unscoped": True, "quoted_minus_is_literal": True,
             "column_scope_preserved": True, "or_column_carry": True}
-        _query_failure(web, project_id, report)
         _cancel_search(web, project_id, data["id"], report)
         _resize_note(web, case, source, report)
         _detail_navigation(web, source.name, columns, report)

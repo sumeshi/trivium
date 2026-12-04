@@ -14,7 +14,7 @@ pub(super) fn quoted_pattern(definition: &FormatDefinition) -> Option<String> {
     ]
     .into_iter()
     .find_map(|(builtin, prefix, posix)| {
-        super::builtin_pattern(definition, builtin, &[]).map(|_| (prefix, posix))
+        super::matches_builtin_pattern(definition, builtin).then_some((prefix, posix))
     })?;
     let quoted = |name, quote| {
         let body = if posix {

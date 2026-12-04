@@ -29,6 +29,7 @@ fn read(path: &Path, headers: bool, read_buffer: usize) -> (DataFrame, CsvImport
             read_buffer,
         },
         &options,
+        false,
         &job,
     )
     .unwrap();
@@ -131,13 +132,13 @@ fn headerless_records_start_after_blank_lines_in_both_passes() {
 #[test]
 fn utf16_bom_inputs_keep_quoted_cr_bytes_and_physical_record_starts() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("unicode.csv");
+    let store = ProjectsStore::new(dir.path().join("cases")).unwrap();
     let text = "name,note\rfirst,\"調査\rinside\"\rsecond\r";
     for big_endian in [false, true] {
-        let mut bytes = if big_endian {
-            vec![0xfe, 0xff]
+        let (name, mut bytes) = if big_endian {
+            ("utf16be.csv", vec![0xfe, 0xff])
         } else {
-            vec![0xff, 0xfe]
+            ("utf16le.csv", vec![0xff, 0xfe])
         };
         for unit in text.encode_utf16() {
             bytes.extend_from_slice(&if big_endian {
@@ -146,14 +147,34 @@ fn utf16_bom_inputs_keep_quoted_cr_bytes_and_physical_record_starts() {
                 unit.to_le_bytes()
             });
         }
+        let path = dir.path().join(name);
         fs::write(&path, &bytes).unwrap();
-        let (frame, summary) = read(&path, true, 4);
+        let project = create_project(
+            &store,
+            CreateProjectPayload {
+                path: path.to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                restore_annotations: None,
+                import_options: Some(ImportOptions {
+                    recover: true,
+                    ..Default::default()
+                }),
+            },
+        )
+        .unwrap();
+        let frame =
+            read_project_dataframe(&store.project_dir(&project.meta.id).join("data.parquet"))
+                .unwrap();
         assert_eq!(source_lines(&frame), [2, 4]);
         assert_eq!(
             frame.column("c000002").unwrap().str().unwrap().get(0),
             Some("調査\rinside")
         );
-        assert_eq!(summary.report.issues[0].source_record, Some(4));
+        assert_eq!(
+            project.meta.import_report.unwrap().issues[0].source_record,
+            Some(4)
+        );
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }
@@ -199,6 +220,7 @@ fn strict_header_and_unequal_record_errors_use_physical_lines() {
             has_headers: false,
             ..Default::default()
         },
+        false,
         &JobContext::none(),
     )
     .err()

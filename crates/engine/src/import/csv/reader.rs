@@ -2,7 +2,7 @@
 //! path reads only the header before handing control back to the batch reader.
 use std::{
     fs::File,
-    io::{BufReader, Cursor, Read, Seek, SeekFrom},
+    io::{Cursor, Read},
     path::Path,
 };
 
@@ -15,7 +15,6 @@ use crate::{
     import::{
         column_id,
         options::{ImportOptions, ImportReport},
-        utf16::{detect_bom, Encoding, Utf16Reader},
     },
     jobs::JobContext,
     models::ColumnMeta,
@@ -35,7 +34,6 @@ pub(super) struct Prepared {
     pub positions: PhysicalPositions,
     pub header_line: Option<usize>,
     pub strict_min_fields: usize,
-    pub has_leading_annotations: bool,
 }
 
 pub(crate) fn validate_width(
@@ -97,39 +95,19 @@ fn open_reader(
 ) -> Result<(csv::Reader<Box<dyn Read>>, PhysicalPositions), AppError> {
     let mut file =
         File::open(path).map_err(|e| AppError::Message(format!("Failed to open file: {e}")))?;
-    let (encoding, skip) = detect_bom(&mut file)
-        .map_err(|e| AppError::Message(format!("Failed to read file: {e}")))?;
-    // csv-core removes one leading UTF-8 BOM itself. Do not strip it twice:
-    // a second U+FEFF is evidence, not another encoding marker.
-    file.seek(SeekFrom::Start(if encoding == Encoding::Utf8 {
-        0
-    } else {
-        skip
-    }))
-    .map_err(|e| AppError::Message(format!("Failed to read file: {e}")))?;
-    let mut input: Box<dyn Read> = match encoding {
-        Encoding::Utf8 => Box::new(file),
-        Encoding::Utf16Le | Encoding::Utf16Be => {
-            Box::new(Cursor::new([0xEF, 0xBB, 0xBF]).chain(Utf16Reader::new(
-                BufReader::with_capacity(limits.read_buffer, file),
-                encoding == Encoding::Utf16Be,
-            )))
-        }
-    };
     // csv-core treats an input chunk containing only a BOM as EOF. Coalesce
-    // the first four bytes, including across the synthetic UTF-16 marker,
-    // and ensure the parser can buffer the marker plus one payload byte.
+    // the first four bytes and let csv-core consume exactly one marker.
     let mut prefix = [0u8; 4];
     let mut prefix_len = 0;
     while prefix_len < prefix.len() {
-        match input.read(&mut prefix[prefix_len..]) {
+        match file.read(&mut prefix[prefix_len..]) {
             Ok(0) => break,
             Ok(read) => prefix_len += read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(AppError::Message(format!("Failed to read file: {error}"))),
         }
     }
-    let input: Box<dyn Read> = Box::new(Cursor::new(prefix[..prefix_len].to_vec()).chain(input));
+    let input = Cursor::new(prefix).take(prefix_len as u64).chain(file);
     let positions = PhysicalPositions::default();
     let input: Box<dyn Read> = Box::new(
         quotes::QuoteCheckedReader::new(input, separator, job.id(), positions.clone())
@@ -306,6 +284,5 @@ pub(super) fn prepare(
         positions,
         header_line: header_line.filter(|_| options.has_headers),
         strict_min_fields,
-        has_leading_annotations: annotations > 0,
     })
 }

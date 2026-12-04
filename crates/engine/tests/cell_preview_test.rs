@@ -9,11 +9,11 @@ use std::sync::{Mutex, MutexGuard};
 
 use uuid::Uuid;
 
+use trivium_engine::jobs::JobContext;
 use trivium_engine::ops;
 use trivium_engine::ops::cell::{get_cell, get_row_cells, GetCellPayload, GetRowCellsPayload};
-use trivium_engine::ops::flags::{set_hidden_columns, HiddenColumnsPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
+use trivium_engine::ops::rows::{query_project_rows_with_projection, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{
     is_internal_column, last_page_projection, project_full_reads, project_page_reads,
     project_read_stats, reset_project_read_counters, INTERNAL_ORIGINAL,
@@ -56,8 +56,12 @@ fn create(store: &ProjectsStore, path: &std::path::Path) -> Uuid {
     .id
 }
 
-fn page_rows(store: &ProjectsStore, id: Uuid) -> Vec<trivium_engine::models::ProjectRow> {
-    query_project_rows(
+fn page_rows(
+    store: &ProjectsStore,
+    id: Uuid,
+    projection: Option<&[String]>,
+) -> Vec<trivium_engine::models::ProjectRow> {
+    query_project_rows_with_projection(
         store,
         QueryRowsPayload {
             project_id: id,
@@ -65,6 +69,8 @@ fn page_rows(store: &ProjectsStore, id: Uuid) -> Vec<trivium_engine::models::Pro
             offset: None,
             limit: None,
         },
+        projection,
+        &JobContext::none(),
     )
     .expect("query failed")
     .rows
@@ -92,7 +98,7 @@ fn long_cell_page_is_a_preview_and_get_cell_returns_the_full_value() {
     let payload_id = common::id(&ids, "payload");
     let id_id = common::id(&ids, "id");
 
-    let rows = page_rows(&store, id);
+    let rows = page_rows(&store, id, None);
     assert_eq!(rows.len(), 2);
     let long_row = rows
         .iter()
@@ -107,15 +113,8 @@ fn long_cell_page_is_a_preview_and_get_cell_returns_the_full_value() {
     assert_eq!(preview.length, Some(LONG_CHARS));
     assert_eq!(preview.kind, "string");
 
-    // Hidden columns are presentation-only: get_cell still serves them.
-    set_hidden_columns(
-        &store,
-        HiddenColumnsPayload {
-            project_id: id,
-            hidden_columns: vec![payload_id.clone()],
-        },
-    )
-    .expect("hide payload");
+    let displayed = page_rows(&store, id, Some(std::slice::from_ref(&id_id)));
+    assert!(!displayed[1].cells.contains_key(&payload_id));
 
     reset_project_read_counters();
     let full = get_cell(&store, cell_payload(id, 1, &payload_id)).expect("get cell");
@@ -163,7 +162,7 @@ fn truncated_datetime_keeps_fraction_digits_without_changing_full_source_text() 
     let store = ProjectsStore::new(root.clone()).unwrap();
     let id = create(&store, &csv);
     let column = common::id(&common::column_ids(&store, id), "timestamp");
-    let rows = page_rows(&store, id);
+    let rows = page_rows(&store, id, None);
     let preview = &rows[0].cells[&column];
     assert!(preview.truncated);
     assert_eq!(
@@ -201,7 +200,7 @@ fn get_cell_keeps_null_missing_and_empty_kinds() {
     let store = ProjectsStore::new(root.clone()).expect("store");
     let id = create(&store, &jsonl);
     let ids: HashMap<String, String> = common::column_ids(&store, id);
-    let rows = page_rows(&store, id);
+    let rows = page_rows(&store, id, None);
     let row = &rows[0];
 
     for source in ["/nullv", "/empty", "/missing"] {
@@ -245,14 +244,9 @@ fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
     let id = create(&store, &source);
     let ids = common::column_ids(&store, id);
     let note = common::id(&ids, "/note");
-    set_hidden_columns(
-        &store,
-        HiddenColumnsPayload {
-            project_id: id,
-            hidden_columns: vec![note.clone()],
-        },
-    )
-    .unwrap();
+    let empty = common::id(&ids, "/empty");
+    let displayed = page_rows(&store, id, Some(std::slice::from_ref(&empty)));
+    assert!(!displayed[0].cells.contains_key(&note));
 
     reset_project_read_counters();
     let cells = get_row_cells(

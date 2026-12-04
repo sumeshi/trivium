@@ -25,10 +25,8 @@ const ENTRY_OVERHEAD_BYTES: usize =
 pub(crate) struct CachedResult {
     pub ids: std::sync::Arc<Vec<usize>>,
     pub annotated_filtered: usize,
-    pub annotated_total: usize,
-    /// Annotation revision when the counts were computed. A data-only result
-    /// keeps its ids across annotation edits, but its result-internal count
-    /// must be refreshed when this no longer matches the project revision.
+    /// Revision of the filtered count. Data-only results keep their ids across
+    /// annotation edits and refresh this count from the new snapshot.
     pub annotation_revision: u64,
     /// Row-id allocation and fixed entry overhead; key buffers are added on insert.
     pub estimated_bytes: usize,
@@ -38,14 +36,12 @@ impl CachedResult {
     pub(crate) fn new(
         ids: Vec<usize>,
         annotated_filtered: usize,
-        annotated_total: usize,
         annotation_revision: u64,
     ) -> Self {
         let estimated_bytes = ids.capacity() * size_of::<usize>() + ENTRY_OVERHEAD_BYTES;
         Self {
             ids: std::sync::Arc::new(ids),
             annotated_filtered,
-            annotated_total,
             annotation_revision,
             estimated_bytes,
         }
@@ -182,17 +178,10 @@ impl ResultCache {
         self.evictions = 0;
     }
 
-    fn refresh_counts(
-        &mut self,
-        key: &QueryCacheKey,
-        revision: u64,
-        total: usize,
-        filtered: usize,
-    ) {
+    fn refresh_filtered_count(&mut self, key: &QueryCacheKey, revision: u64, filtered: usize) {
         if let Some((_, result)) = self.entries.iter_mut().find(|(known, _)| known == key) {
             if revision >= result.annotation_revision {
                 result.annotation_revision = revision;
-                result.annotated_total = total;
                 result.annotated_filtered = filtered;
             }
         }
@@ -238,24 +227,26 @@ fn data_revision(path: &Path) -> Option<DataRevision> {
 fn normalized_spec_json(spec: &QuerySpec) -> String {
     let mut normalized = spec.clone();
     if normalized
+        .filters
         .search
         .as_deref()
         .is_some_and(|search| search.trim().is_empty())
     {
-        normalized.search = None;
+        normalized.filters.search = None;
     }
     if normalized
+        .filters
         .search_columns
         .as_ref()
         .is_some_and(|columns| columns.is_empty())
     {
-        normalized.search_columns = None;
+        normalized.filters.search_columns = None;
     }
-    if is_unrestricted_flag_filter(normalized.flag_filter.as_deref()) {
-        normalized.flag_filter = None;
+    if is_unrestricted_flag_filter(normalized.filters.flag_filter.as_deref()) {
+        normalized.filters.flag_filter = None;
     }
-    if normalized.bookmarked_only == Some(false) {
-        normalized.bookmarked_only = None;
+    if normalized.filters.bookmarked_only == Some(false) {
+        normalized.filters.bookmarked_only = None;
     }
     if normalized.sort_key.as_deref().is_some_and(str::is_empty) {
         normalized.sort_key = None;
@@ -271,13 +262,15 @@ fn normalized_spec_json(spec: &QuerySpec) -> String {
 /// Data-only searches retain their ids across annotation edits. Flag,
 /// bookmark and tag predicates must use the current revision.
 pub(crate) fn spec_depends_on_annotations(spec: &QuerySpec) -> bool {
-    !is_unrestricted_flag_filter(spec.flag_filter.as_deref())
-        || spec.bookmarked_only == Some(true)
+    !is_unrestricted_flag_filter(spec.filters.flag_filter.as_deref())
+        || spec.filters.bookmarked_only == Some(true)
         || spec
+            .filters
             .search
             .as_deref()
             .is_some_and(crate::search::search_reads_tags)
         || spec
+            .filters
             .condition
             .as_ref()
             .is_some_and(|node| node.reads_tags())
@@ -332,15 +325,10 @@ pub(crate) fn cache_store(key: QueryCacheKey, result: CachedResult) {
     global_cache().lock().insert(key, result);
 }
 
-pub(crate) fn cache_refresh_counts(
-    key: &QueryCacheKey,
-    revision: u64,
-    total: usize,
-    filtered: usize,
-) {
+pub(crate) fn cache_refresh_filtered_count(key: &QueryCacheKey, revision: u64, filtered: usize) {
     global_cache()
         .lock()
-        .refresh_counts(key, revision, total, filtered);
+        .refresh_filtered_count(key, revision, filtered);
 }
 
 pub(crate) fn cache_remove_project(project_id: &Uuid) {

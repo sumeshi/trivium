@@ -14,28 +14,22 @@ use crate::store::ProjectsStore;
 use crate::value_utils::analysis_key;
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
-use super::query::QuerySpec;
+use super::query::{QueryFilters, QuerySpec};
 
 mod output;
 pub use output::{open_group_csv, OpenGroupCsvPayload};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
+#[ts(optional_fields = nullable)]
 pub struct GroupTreePayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
-    #[serde(default)]
-    pub search: Option<String>,
-    #[serde(default, rename = "searchColumns")]
-    pub search_columns: Option<Vec<String>>,
-    #[serde(default, rename = "flagFilter")]
-    pub flag_filter: Option<String>,
-    #[serde(default, rename = "bookmarkedOnly")]
-    pub bookmarked_only: Option<bool>,
-    #[serde(default)]
-    pub condition: Option<crate::condition::Node>,
+    #[serde(flatten)]
+    pub filters: QueryFilters,
     #[serde(rename = "groupColumns")]
     pub group_columns: Vec<String>,
     #[serde(default, rename = "groupGranularities")]
+    #[ts(as = "Option<Vec<GroupGranularity>>", optional)]
     pub group_granularities: Vec<GroupGranularity>,
     #[serde(default, rename = "timeColumn")]
     pub time_column: Option<String>,
@@ -117,13 +111,8 @@ fn build_tree(
     }
 
     let spec = QuerySpec {
-        search: payload.search,
-        search_columns: payload.search_columns,
-        condition: payload.condition,
-        flag_filter: payload.flag_filter,
-        bookmarked_only: payload.bookmarked_only,
-        sort_key: None,
-        sort_direction: None,
+        filters: payload.filters,
+        ..Default::default()
     };
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
     let resolved = source.columns(&requested, "group columns")?;

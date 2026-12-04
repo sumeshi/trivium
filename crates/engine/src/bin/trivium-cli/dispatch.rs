@@ -1,0 +1,249 @@
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStore};
+
+use super::protocol::Failure;
+
+type Operation = fn(&ProjectsStore, Value) -> Result<Value, Failure>;
+type Method = (&'static str, &'static [&'static [&'static str]], Operation);
+
+const PROJECT: &[&str] = &["projectId"];
+const FILTERS: &[&str] = &[
+    "search",
+    "searchColumns",
+    "condition",
+    "flagFilter",
+    "bookmarkedOnly",
+];
+const SORT: &[&str] = &["sortKey", "sortDirection"];
+const ANNOTATION: &[&str] = &[
+    "flag",
+    "memo",
+    "tags",
+    "add_tags",
+    "remove_tags",
+    "bookmarked",
+];
+const BULK: &[&str] = &["target", "rowIndices", "previewToken"];
+
+#[derive(Deserialize)]
+struct PageRequest {
+    #[serde(flatten)]
+    query: ops::rows::QueryRowsPayload,
+    #[serde(rename = "pageColumns")]
+    page_columns: Option<Vec<String>>,
+}
+
+// Validate CLI keys here: Serde's flattened filter and annotation structs can
+// consume input without reporting unused fields. The same list advertises the methods.
+static METHODS: &[Method] = &[
+    ("hello", &[], |_, _| {
+        let methods: Vec<_> = METHODS.iter().map(|method| method.0).collect();
+        Ok(json!({"protocolVersion":1,"engineVersion":env!("CARGO_PKG_VERSION"),"methods":methods}))
+    }),
+    (
+        "import",
+        &[&[
+            "path",
+            "description",
+            "delimiter",
+            "restore_annotations",
+            "importOptions",
+        ]],
+        |store, params| operation(store, params, ops::projects::create_project),
+    ),
+    (
+        "preview_import",
+        &[&["path", "delimiter", "restore_annotations", "importOptions"]],
+        |store, params| {
+            operation(store, params, |_, payload| {
+                ops::import_preview::preview_import(payload)
+            })
+        },
+    ),
+    (
+        "export_import_report",
+        &[PROJECT, &["destination", "allowOverwrite"]],
+        |store, params| operation(store, params, ops::import_report::export_import_report),
+    ),
+    ("list", &[], |store, _| {
+        encode(ops::projects::list_projects(store).map_err(operation_error)?)
+    }),
+    ("load", &[PROJECT], |store, params| {
+        operation(store, params, ops::projects::load_project)
+    }),
+    (
+        "query",
+        &[PROJECT, FILTERS, SORT, &["offset", "limit", "pageColumns"]],
+        |store, params| {
+            operation(store, params, |store, page: PageRequest| {
+                ops::rows::query_project_rows_with_projection(
+                    store,
+                    page.query,
+                    page.page_columns.as_deref(),
+                    &JobContext::none(),
+                )
+            })
+        },
+    ),
+    (
+        "locate",
+        &[PROJECT, FILTERS, SORT, &["rowIndex"]],
+        |store, params| operation(store, params, ops::rows::locate_project_row),
+    ),
+    (
+        "cell",
+        &[PROJECT, &["rowIndex", "columnId"]],
+        |store, params| operation(store, params, ops::cell::get_cell),
+    ),
+    (
+        "update_flag",
+        &[PROJECT, ANNOTATION, &["row_index"]],
+        |store, params| operation(store, params, ops::flags::update_annotation),
+    ),
+    (
+        "bulk_preview",
+        &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
+        |store, params| operation(store, params, ops::bulk::bulk_preview),
+    ),
+    (
+        "bulk_apply",
+        &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
+        |store, params| operation(store, params, ops::bulk::bulk_update),
+    ),
+    ("bulk_undo", &[PROJECT], |store, params| {
+        operation(store, params, ops::bulk::bulk_undo)
+    }),
+    (
+        "export",
+        &[
+            PROJECT,
+            FILTERS,
+            SORT,
+            &[
+                "destination",
+                "allowOverwrite",
+                "scope",
+                "columns",
+                "rowIndices",
+                "includeAnnotations",
+            ],
+        ],
+        |store, params| operation(store, params, ops::export::export_project),
+    ),
+    ("load_view", &[PROJECT], |store, params| {
+        operation(store, params, ops::view::load_view_state)
+    }),
+    ("save_view", &[PROJECT, &["state"]], |store, params| {
+        operation(store, params, ops::view::save_view_state)
+    }),
+    (
+        "stats",
+        &[PROJECT, FILTERS, SORT, &["column", "rareMax"]],
+        |store, params| operation(store, params, ops::stats::column_stats),
+    ),
+    (
+        "histogram",
+        &[
+            PROJECT,
+            FILTERS,
+            &[
+                "column",
+                "asDatetime",
+                "buckets",
+                "range",
+                "focus",
+                "tagBreakdown",
+            ],
+        ],
+        |store, params| operation(store, params, ops::histogram::histogram),
+    ),
+    (
+        "time_analysis",
+        &[
+            PROJECT,
+            FILTERS,
+            &[
+                "column",
+                "asDatetime",
+                "gapSeconds",
+                "sessionMinutes",
+                "burstWindowSeconds",
+                "burstMin",
+            ],
+        ],
+        |store, params| operation(store, params, ops::time::time_analysis),
+    ),
+    (
+        "group_tree",
+        &[
+            PROJECT,
+            FILTERS,
+            &["groupColumns", "groupGranularities", "timeColumn"],
+        ],
+        |store, params| operation(store, params, ops::group::group_tree),
+    ),
+    (
+        "surround",
+        &[PROJECT, &["rowIndex", "column", "mode", "count"]],
+        |store, params| operation(store, params, ops::surround::surrounding_rows),
+    ),
+    (
+        "dupes",
+        &[PROJECT, &["columns", "mode"]],
+        |store, params| operation(store, params, ops::dupes::duplicate_rows),
+    ),
+    (
+        "diff",
+        &[&[
+            "projectIdA",
+            "projectIdB",
+            "keyColumns",
+            "destination",
+            "allowOverwrite",
+        ]],
+        |store, params| operation(store, params, ops::diff::diff_projects),
+    ),
+];
+
+fn encode(result: impl Serialize) -> Result<Value, Failure> {
+    serde_json::to_value(result).map_err(|error| Failure::new("encoding_failed", error.to_string()))
+}
+
+fn operation_error(error: AppError) -> Failure {
+    Failure::new("operation_failed", error.to_string())
+}
+
+fn operation<P: DeserializeOwned, R: Serialize>(
+    store: &ProjectsStore,
+    params: Value,
+    call: impl FnOnce(&ProjectsStore, P) -> Result<R, AppError>,
+) -> Result<Value, Failure> {
+    let payload = serde_json::from_value(params)
+        .map_err(|error| Failure::new("invalid_params", error.to_string()))?;
+    encode(call(store, payload).map_err(operation_error)?)
+}
+
+pub(super) fn dispatch(
+    store: &ProjectsStore,
+    method: &str,
+    params: Value,
+) -> Result<Value, Failure> {
+    let (_, fields, call) = METHODS
+        .iter()
+        .find(|entry| entry.0 == method)
+        .ok_or_else(|| Failure::new("unknown_method", format!("Unknown method: {method}")))?;
+    let keys = params
+        .as_object()
+        .ok_or_else(|| Failure::new("invalid_params", "params must be a JSON object."))?;
+    if let Some(key) = keys
+        .keys()
+        .find(|key| fields.iter().all(|group| !group.contains(&key.as_str())))
+    {
+        return Err(Failure::new(
+            "invalid_params",
+            format!("Unknown parameter for {method}: {key:?}."),
+        ));
+    }
+    call(store, params)
+}

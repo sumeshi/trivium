@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::sync::{Mutex, MutexGuard};
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ use trivium_engine::ops;
 use trivium_engine::ops::bulk::{
     bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload,
 };
-use trivium_engine::ops::flags::UpdateFlagPayload;
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{
     clear_result_cache, query_project_rows, reset_resolve_count, resolve_count, result_cache_stats,
@@ -102,15 +103,17 @@ fn update(
     memo: Option<&str>,
     bookmarked: Option<bool>,
 ) {
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: flag.map(str::to_string),
-            memo: memo.map(|text| Some(text.to_string())),
-            tags: None,
-            bookmarked,
+            patch: AnnotationPatch {
+                flag: flag.map(str::to_string),
+                memo: memo.map(|text| Some(text.to_string())),
+                bookmarked,
+                ..Default::default()
+            },
         },
     )
     .expect("failed to update annotation");
@@ -155,7 +158,10 @@ fn changed_condition_returns_new_ids_without_mixing() {
         &store,
         id,
         QuerySpec {
-            search: Some("special-a".to_string()),
+            filters: QueryFilters {
+                search: Some("special-a".to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         },
         0,
@@ -167,7 +173,10 @@ fn changed_condition_returns_new_ids_without_mixing() {
         &store,
         id,
         QuerySpec {
-            search: Some("special-b".to_string()),
+            filters: QueryFilters {
+                search: Some("special-b".to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         },
         0,
@@ -180,7 +189,10 @@ fn changed_condition_returns_new_ids_without_mixing() {
         &store,
         id,
         QuerySpec {
-            search: Some("special-a".to_string()),
+            filters: QueryFilters {
+                search: Some("special-a".to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         },
         0,
@@ -198,7 +210,10 @@ fn annotation_filters_miss_after_an_annotation_update() {
     let (root, store, id) = setup_project();
 
     let priority = QuerySpec {
-        flag_filter: Some("suspicious|critical".to_string()),
+        filters: QueryFilters {
+            flag_filter: Some("suspicious|critical".to_string()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let before = query(&store, id, priority.clone(), 0, PAGE);
@@ -211,7 +226,10 @@ fn annotation_filters_miss_after_an_annotation_update() {
     assert_eq!(resolve_count(), 2);
 
     let bookmarked = QuerySpec {
-        bookmarked_only: Some(true),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let before = query(&store, id, bookmarked.clone(), 0, PAGE);
@@ -267,7 +285,10 @@ fn eight_recent_searches_are_reused_and_the_ninth_evicts_the_lru() {
     let _guard = cache_test_guard();
     let (root, store, id) = setup_project();
     let spec = |row| QuerySpec {
-        search: Some(format!("r{row:02}")),
+        filters: QueryFilters {
+            search: Some(format!("r{row:02}")),
+            ..Default::default()
+        },
         ..Default::default()
     };
     for row in 0..8 {
@@ -314,7 +335,10 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
     let (root, store, id) = setup_project();
 
     let spec = QuerySpec {
-        search: Some("special-a".to_string()),
+        filters: QueryFilters {
+            search: Some("special-a".to_string()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let first = query(&store, id, spec.clone(), 0, PAGE);
@@ -344,7 +368,10 @@ fn undo_invalidates_a_flag_filtered_result() {
     let (root, store, id) = setup_project();
 
     let priority = QuerySpec {
-        flag_filter: Some("suspicious|critical".to_string()),
+        filters: QueryFilters {
+            flag_filter: Some("suspicious|critical".to_string()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let before = query(&store, id, priority.clone(), 0, PAGE);

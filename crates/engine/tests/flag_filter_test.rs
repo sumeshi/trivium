@@ -2,6 +2,7 @@
 //! aggregation, export and bulk annotations.
 
 use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -11,7 +12,7 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         histogram::{histogram, HistogramPayload},
         projects::{create_project, CreateProjectPayload},
         rows::{
@@ -65,15 +66,16 @@ impl Fixture {
         .meta
         .id;
         for row in 0..24 {
-            update_flag(
+            update_annotation(
                 &store,
-                UpdateFlagPayload {
+                UpdateAnnotationPayload {
                     project_id: project,
                     row_index: row,
-                    flag: Some(["safe", "suspicious", "critical", ""][row % 4].into()),
-                    memo: None,
-                    tags: None,
-                    bookmarked: Some(row < 8),
+                    patch: AnnotationPatch {
+                        flag: Some(["safe", "suspicious", "critical", ""][row % 4].into()),
+                        bookmarked: Some(row < 8),
+                        ..Default::default()
+                    },
                 },
             )
             .unwrap();
@@ -89,16 +91,18 @@ impl Fixture {
 
     fn spec(&self, filter: &str) -> QuerySpec {
         QuerySpec {
-            search: Some("keep".into()),
-            search_columns: Some(vec![common::id(&self.columns, "search_scope")]),
-            condition: Some(Node::Condition(Condition {
-                column: common::id(&self.columns, "eligible"),
-                op: Op::Eq,
-                values: vec!["yes".into()],
-                negated: false,
-            })),
-            flag_filter: Some(filter.into()),
-            bookmarked_only: Some(true),
+            filters: QueryFilters {
+                search: Some("keep".into()),
+                search_columns: Some(vec![common::id(&self.columns, "search_scope")]),
+                condition: Some(Node::Condition(Condition {
+                    column: common::id(&self.columns, "eligible"),
+                    op: Op::Eq,
+                    values: vec!["yes".into()],
+                    negated: false,
+                })),
+                flag_filter: Some(filter.into()),
+                bookmarked_only: Some(true),
+            },
             sort_key: Some(common::id(&self.columns, "score")),
             sort_direction: Some("desc".into()),
         }
@@ -149,9 +153,9 @@ impl Fixture {
             "projectId": self.project,
             "column": common::id(&self.columns, "score"),
             "buckets": 4,
-            "search": spec.search,
-            "searchColumns": spec.search_columns,
-            "condition": spec.condition,
+            "search": spec.filters.search,
+            "searchColumns": spec.filters.search_columns,
+            "condition": spec.filters.condition,
             "flagFilter": filter,
             "bookmarkedOnly": true
         }))
@@ -277,7 +281,10 @@ fn malformed_filters_are_rejected_before_query_export_analysis_or_bulk_can_expan
         " critical | none | critical ",
     ] {
         let spec = QuerySpec {
-            flag_filter: Some(filter.into()),
+            filters: QueryFilters {
+                flag_filter: Some(filter.into()),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let errors = [
@@ -389,7 +396,10 @@ fn selecting_every_flag_keeps_the_source_order_page_and_lookup_fast_paths() {
         reset_project_read_counters();
         reset_resolve_count();
         let spec = QuerySpec {
-            flag_filter: Some(filter.into()),
+            filters: QueryFilters {
+                flag_filter: Some(filter.into()),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let page = query_project_rows(

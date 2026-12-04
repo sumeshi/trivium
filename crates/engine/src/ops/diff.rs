@@ -35,8 +35,7 @@ pub struct DiffProjectsPayload {
 
 #[derive(Debug, Serialize, PartialEq)]
 pub struct DiffEntry {
-    /// key_columns の各列名 -> 代表値（serde_json::Value）。
-    /// 同一キー文字列の行で型が違う場合、最初に見つかった行の値を採用する。
+    /// First encountered values for the key columns.
     pub key: HashMap<String, serde_json::Value>,
     pub count_a: usize,
     pub count_b: usize,
@@ -47,7 +46,6 @@ pub struct DiffEntry {
 #[derive(Debug, Serialize)]
 pub struct DiffResult {
     pub entries: Vec<DiffEntry>,
-    /// status ごとの件数: {"only_a": n, "only_b": n, "changed": n, "same": n}
     pub status_counts: HashMap<String, usize>,
 }
 

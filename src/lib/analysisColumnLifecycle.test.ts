@@ -13,7 +13,7 @@ for(const name of ['TimePanel','TimelinePanel']){
  globalThis.__workspace={backend:writable(api),
   projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp']}),
   columnLabels:writable(new Map()),
-  appliedFilters:writable({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null}),
+  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   filterByRange(){throw Error('Retiring analysis must not change filters.');},
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
  const Panel=await compileHeadless(name);
@@ -60,8 +60,8 @@ const {createWorkspaceController}=await import('./src/lib/workspaceController.ts
 const {initialAnalysisInputs}=await import('./src/lib/analysisInputs.ts');
 document.addEventListener=()=>{};document.removeEventListener=()=>{};
 const workspace=createWorkspaceController();
-const detail=id=>({project:{meta:{id,name:id,total_records:2,hidden_columns:[]}},columns:['recorded','received'],
- columns_meta:[],column_kinds:{recorded:'datetime',received:'datetime'},column_max_chars:{},color_rules:[],iocs:[],hidden_columns:[]});
+const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['recorded','received'],
+ columns_meta:[],column_kinds:{recorded:'datetime',received:'datetime'},column_max_chars:{},color_rules:[],iocs:[]});
 const edited={
  time:{column:'received',gapSeconds:5,sessionMinutes:0,burstWindowSeconds:10,burstMin:2},
  stats:{column:'recorded',histogramMode:'datetime',rareMax:2,bucketCount:3},
@@ -125,7 +125,7 @@ for(const settled of [true,false]){
  globalThis.__workspace={backend:writable(api),
   projectDetail:writable({project:{meta:{id:'case'}},columns:['amount','message'],column_kinds:{amount:'int',message:'string'}}),
   columnLabels:writable(new Map()),
-  appliedFilters:writable({search:'',searchColumns:[],flag:'all',bookmarkedOnly:false,condition:null}),
+  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
  const Panel=await compileHeadless('StatsPanel');
  const panel=await mountHeadless(Panel,{open:true,column:'amount',rareMax:2,bucketCount:3});
@@ -159,7 +159,7 @@ for(const settled of [true,false]){
 `));
 
 test('column stats keeps the histogram when the filtered numeric column contains only missing values', () => runSvelteTest(String.raw`
-const filters = {search:'', searchColumns:[], flag:'all', bookmarkedOnly:false, condition:null};
+const filters = {search:'', searchColumns:[], flagFilter:'all', bookmarkedOnly:false, condition:null};
 const appliedFilters = writable(filters);
 const histogramRequests = [];
 const result = (search) => ({column:'score', kind:'int', missing:1, invalid:0, outside:0,

@@ -108,13 +108,6 @@ test('CSV destination selection protects its source and hands approved exports t
 globalThis.window={dispatchEvent(){}};
 document.documentElement={style:{setProperty(){}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
-const fs=(await import('node:fs/promises')).default;
-const read=fs.readFile;
-fs.readFile=async(...args)=>{
- const source=await read(...args);
- return String(args[0]).replaceAll('\\','/').endsWith('/ProjectView.svelte')&&typeof source==='string'
-  ? source.replace("import './project-view.css';",'') : source;
-};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 let choose, rejectChoice, finish, start;
 const started=new Promise(resolve=>{start=resolve;});
@@ -125,7 +118,7 @@ mockIPC((command,args)=>{
  return new Promise((resolve,reject)=>{choose=resolve;rejectChoice=reject;});
 });
 const detail={project:{meta:{id:'source-case',name:'Original case',total_records:3,flagged_records:0}},
- columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},hidden_columns:[],iocs:[],color_rules:[]};
+ columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},iocs:[],color_rules:[]};
 const api={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:3,total_filtered_rows:3,
   annotated_total:0,annotated_filtered:0,annotation_revision:0})};

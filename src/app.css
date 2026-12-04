@@ -32,6 +32,15 @@
     --radius-sm: 6px;
     --radius: 10px;
     --radius-lg: 14px;
+    --accent-fill: var(--accent);
+    --accent-fill-border: var(--accent);
+    --accent-fill-text: var(--accent-contrast);
+  }
+
+  :root[data-theme="trivium"] {
+    --accent-fill: color-mix(in srgb, var(--accent) 24%, var(--surface-strong));
+    --accent-fill-border: color-mix(in srgb, var(--accent) 24%, var(--border-strong));
+    --accent-fill-text: var(--fg);
   }
 
   html,
@@ -82,7 +91,7 @@
     border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--surface);
-    color: var(--accent-contrast);
+    color: var(--accent-fill-text);
     cursor: pointer;
     transition: background-color 100ms ease, border-color 100ms ease;
   }
@@ -99,8 +108,8 @@
 
   input[type="checkbox"]:checked,
   input[type="checkbox"]:indeterminate {
-    border-color: var(--accent);
-    background: var(--accent);
+    border-color: var(--accent-fill-border);
+    background: var(--accent-fill);
   }
 
   input[type="checkbox"]:checked::before { transform: scale(1); }

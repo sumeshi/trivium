@@ -21,19 +21,15 @@ export type FlagFilterValue = "all" | FlagFilterSelection |
 export type CompareOp = Wire.Op;
 export type ConditionNode = Wire.Node;
 /** Normalized UI query; omission/null remain supported in the wire input. */
-export type QuerySpec = { [K in keyof Required<Wire.QuerySpec>]:
-  K extends "condition" | "sortKey" ? Wire.QuerySpec[K] : NonNullable<Wire.QuerySpec[K]>
-} & { flagFilter: FlagFilterValue; sortDirection: "asc" | "desc" };
+export type QueryFilters = { [K in keyof Required<Wire.QueryFilters>]:
+  K extends "condition" ? Exclude<Wire.QueryFilters[K], undefined> : NonNullable<Wire.QueryFilters[K]>
+} & { flagFilter: FlagFilterValue };
+export type QuerySpec = QueryFilters & { sortKey: Wire.QuerySpec["sortKey"]; sortDirection: "asc" | "desc" };
 /** Invalid stored IOC flags stay visible until the user corrects them. */
 export type IocEntry = Wire.IocEntry & { id?: string };
 export type ColumnKind = "null" | "int" | "float" | "datetime" | "string";
 export type ColorRule = Wire.ColorRule;
-export interface PresetFilters {
-  search: string;
-  searchColumns: string[];
-  flagFilter: FlagFilterValue;
-  bookmarkedOnly: boolean;
-}
+export type PresetFilters = Omit<QueryFilters, "condition">;
 export interface PresetData {
   name?: string | null;
   condition?: ConditionNode | null;

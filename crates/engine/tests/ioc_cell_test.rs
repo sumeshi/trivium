@@ -1,3 +1,4 @@
+use trivium_engine::annotation::AnnotationPatch;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -9,7 +10,7 @@ use trivium_engine::{
     ioc::{load_ioc_entries, read_ioc_csv},
     models::{IocCellMatch, IocEntry},
     ops::{
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
@@ -83,15 +84,18 @@ impl Fixture {
             .unwrap()
             .id
             .clone();
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: meta.id,
                 row_index: 2,
-                flag: Some("safe".into()),
-                memo: Some(Some("manual note".into())),
-                tags: Some(vec!["human".into()]),
-                bookmarked: Some(true),
+                patch: AnnotationPatch {
+                    flag: Some("safe".into()),
+                    memo: Some(Some("manual note".into())),
+                    tags: Some(vec!["human".into()]),
+                    bookmarked: Some(true),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();

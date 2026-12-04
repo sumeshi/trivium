@@ -40,11 +40,11 @@ function setup(columns = ["c1"]) {
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("queue-test");
   workspace.projectDetail.set({ project: { meta: { id: "queue-test", total_records: TOTAL } },
-    columns, columns_meta: [], hidden_columns: [],  } as unknown as LoadProjectResponse);
+    columns, columns_meta: [] } as unknown as LoadProjectResponse);
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
     restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {},
     notify: (message) => notices.push(message) });
-  queries.initialize({ search: "", flag: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
+  queries.initialize({ search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
   workspace.totalFilteredRows.set(TOTAL);
   const show = (page: number) => queries.ensureRangeLoaded(page * PAGE_SIZE, page * PAGE_SIZE + 40);
   const pages = () => calls.map((call) => call.page);
@@ -171,7 +171,7 @@ test("a direct jump leaves both slots for its viewport until the rows can paint"
     else Reflect.deleteProperty(globalThis, "requestAnimationFrame");
   });
   const { workspace, queries, calls, pages, finish } = setup();
-  void queries.requestJumpPage(50);
+  void queries.requestViewportPage(50);
   queries.ensureRangeLoaded(51 * PAGE_SIZE - 20, 51 * PAGE_SIZE + 20);
   await settle();
   assert.deepEqual(pages(), [50, 51]);
@@ -196,7 +196,7 @@ test("a direct jump leaves both slots for its viewport until the rows can paint"
 
 test("a jump reads the new viewport immediately when a deferred neighbor becomes visible", async () => {
   const { queries, calls, pages, finish } = setup();
-  void queries.requestJumpPage(50);
+  void queries.requestViewportPage(50);
   queries.ensureRangeLoaded(51 * PAGE_SIZE - 20, 51 * PAGE_SIZE + 20);
   await settle();
   calls[0].resolve();
@@ -352,7 +352,7 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("query-state");
   workspace.projectDetail.set({ project: { meta: { id: "query-state", total_records: TOTAL } },
-    columns, columns_meta: [], hidden_columns: hiddenColumns,  } as unknown as LoadProjectResponse);
+    columns, columns_meta: [] } as unknown as LoadProjectResponse);
   workspace.hiddenColumns.set(new Set(hiddenColumns));
   const backend = { queryProjectRows: (args: QueryProjectRowsArgs) => new Promise<QueryProjectRowsResponse>((resolve, reject) => {
     calls.push({ args, reject: message => reject(new Error(message)), resolve: (count = TOTAL, revision = 0, rowShift = 0) => {
@@ -365,7 +365,7 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
   }), cancelRequest: async (requestId: string) => { cancelled.push(requestId); return 1; } } as unknown as Backend;
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
     restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {}, notify: message => notices.push(message) });
-  const filters = (search = "") => ({ search, flag: "all" as const, bookmarkedOnly: false, searchColumns: [], condition: null });
+  const filters = (search = "") => ({ search, flagFilter: "all" as const, bookmarkedOnly: false, searchColumns: [], condition: null });
   queries.initialize(filters());
   return { workspace, queries, backend, calls, notices, cancelled, filters };
 }

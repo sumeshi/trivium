@@ -311,33 +311,46 @@ export function createConditionState(scope: {
     return { ids: [...snapshot.ids], selection: structuredClone(snapshot.selection), path, signature };
   }
 
+  function restorableGroupFilter(snapshot: SavedGroupFilter | GroupFilterSnapshot | null | undefined):
+    snapshot is SavedGroupFilter | GroupFilterSnapshot {
+    return Boolean(snapshot && snapshot.ids.length && snapshot.selection.path.length &&
+      snapshot.selection.path.length <= MAX_GROUP_LEVELS &&
+      snapshot.selection.path.length === snapshot.selection.columns.length);
+  }
+
+  /** Detect rules from the retired missing-value drilldown without restoring ownership. */
+  function obsoleteGroupRules(root: EditorGroup, snapshot: SavedGroupFilter | GroupFilterSnapshot | null | undefined): EditorCondition[] {
+    if (!restorableGroupFilter(snapshot)) return [];
+    const { columns, path } = snapshot.selection;
+    const current = groupPathConditions(columns, path, () => "");
+    const missingColumns = new Set(current.filter(node => node.negated).map(node => node.column));
+    if (!missingColumns.size) return [];
+    const obsolete = current.flatMap((node): EditorCondition[] => node.negated ? [
+      { ...node, op: "ne", value: "", negated: false },
+      { ...node, value: "\\A\\z", negated: false },
+    ] : [node]);
+    if (!verifiedGroupFilter(root, snapshot, obsolete)) return [];
+    const ids = new Set(snapshot.ids);
+    return root.children.filter((node): node is EditorCondition => node.type === "condition" && ids.has(node.id) &&
+      missingColumns.has(node.column) && (node.op === "ne" || node.op === "regex"));
+  }
+
+  function hasObsoleteGroupRules(root: EditorGroup, rules: readonly EditorCondition[]): boolean {
+    if (rules.length === 0) return false;
+    const obsolete = new Map(rules.map(rule => [rule.id, JSON.stringify(toNode(rule))]));
+    const remains = (node: EditorNode): boolean => node.type === "group"
+      ? node.children.some(remains) : obsolete.get(node.id) === JSON.stringify(toNode(node));
+    return remains(root);
+  }
+
   /** Reclaim only the saved IDs that still match this drilldown's exact predicates. */
   function restoreGroupFilter(snapshot: SavedGroupFilter | GroupFilterSnapshot | null | undefined): void {
     setGroupFilter(null);
-    if (!snapshot || !snapshot.ids.length || !snapshot.selection.path.length || snapshot.selection.path.length > MAX_GROUP_LEVELS
-      || snapshot.selection.path.length !== snapshot.selection.columns.length) return;
+    if (!restorableGroupFilter(snapshot)) return;
     const root = get(tree);
     const { columns, path } = snapshot.selection;
     const expected = groupPathConditions(columns, path, () => "");
-    const current = verifiedGroupFilter(root, snapshot, expected);
-    if (current) { setGroupFilter(current); return; }
-
-    const legacy = groupPathConditions(columns, path, () => "", true);
-    if (!verifiedGroupFilter(root, snapshot, legacy)) return;
-    const replacements = new Map(expected.filter(node => node.negated).map(node => [node.column, node]));
-    const known = new Set(legacy.filter(node => replacements.has(node.column)).map(node => JSON.stringify(toNode(node))));
-    const ids = new Set(snapshot.ids);
-    const restored = { ...root, children: root.children.flatMap(node => {
-      if (node.type !== "condition" || !ids.has(node.id) || !known.has(JSON.stringify(toNode(node)))) return [node];
-      const replacement = replacements.get(node.column);
-      replacements.delete(node.column);
-      return replacement ? [{ ...replacement, id: node.id }] : [];
-    }) };
-    const present = new Set(restored.children.map(node => node.id));
-    const verified = verifiedGroupFilter(restored, { ids: snapshot.ids.filter(id => present.has(id)), selection: snapshot.selection }, expected);
-    if (!verified) return;
-    tree.set(restored);
-    setGroupFilter(verified);
+    setGroupFilter(verifiedGroupFilter(root, snapshot, expected));
   }
 
   /**
@@ -551,7 +564,8 @@ export function createConditionState(scope: {
 
   return { conditionTree, restoreViewConditions, groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
-    snapshotGroupFilter, restoreGroupFilter, filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition, filterByRange, clearTimelineRange, addCondition, addGroup,
+    snapshotGroupFilter, restoreGroupFilter, obsoleteGroupRules, hasObsoleteGroupRules,
+    filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition, filterByRange, clearTimelineRange, addCondition, addGroup,
     addFormatCondition, setConditionFormat, patchFormatCondition, addTagFilter, patchTagCondition,
     patternSnippets, addPatternSnippet, removePatternSnippet,
     removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };

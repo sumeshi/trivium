@@ -16,13 +16,15 @@
 //! operations report p50/p95 over at least 20 samples. Import and small export
 //! report min/median/max only; p95 is not derived from 3 trials.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::process::Command;
 use std::time::Instant;
+use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::error::AppError;
 use trivium_engine::jobs::{JobContext, JobKind};
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::{
     create_project, delete_project, load_project, CreateProjectPayload, ProjectRequest,
 };
@@ -207,15 +209,16 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
     reset_project_data_reads();
     let mut flag_save = Samples::new("flag_save");
     measure(&mut flag_save, |index| {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: index,
-                flag: Some("safe".to_string()),
-                memo: Some(Some(format!("bench-{}", index))),
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    flag: Some("safe".to_string()),
+                    memo: Some(Some(format!("bench-{}", index))),
+                    ..Default::default()
+                },
             },
         )
         .map(|_| ())
@@ -239,7 +242,10 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
                 &root.join("bench-filtered.csv"),
                 "filtered",
                 QuerySpec {
-                    search: Some(small_search.clone()),
+                    filters: QueryFilters {
+                        search: Some(small_search.clone()),
+                        ..Default::default()
+                    },
                     ..QuerySpec::default()
                 },
                 None,

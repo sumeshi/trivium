@@ -1,10 +1,12 @@
 //! Recovery is explicit, bounded, and preserves source values and positions.
+use trivium_engine::annotation::AnnotationPatch;
 use polars::prelude::DataFrame;
 use std::{fs, path::Path};
 use trivium_engine::{
     import::{
         csv::{BatchLimits, CsvImportSummary, CsvImporter, MAX_CSV_COLUMNS},
-        options::{ImportIssueAction, ImportOptions},
+        options::{ImportIssueAction, ImportOptions, TextEncoding},
+        text_encoding::prepare_source,
     },
     jobs::JobContext,
     project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
@@ -16,7 +18,7 @@ fn read(
     limits: BatchLimits,
 ) -> Result<(DataFrame, CsvImportSummary), String> {
     let job = JobContext::none();
-    let mut importer = CsvImporter::open_with_options(path, None, limits, options, &job)
+    let mut importer = CsvImporter::open_with_options(path, None, limits, options, false, &job)
         .map_err(|e| e.to_string())?;
     let mut frame: Option<DataFrame> = None;
     while let Some(batch) = importer.next_batch(&job).map_err(|e| e.to_string())? {
@@ -348,19 +350,27 @@ fn only_one_encoding_marker_is_removed_and_literal_bom_characters_survive() {
         utf16.extend_from_slice(&unit.to_le_bytes());
     }
     for bytes in [utf8, utf16] {
-        fs::write(&path, bytes).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let source = prepare_source(
+            &path,
+            &root.path().join("decoded.csv"),
+            TextEncoding::Auto,
+            &JobContext::none(),
+        )
+        .unwrap();
         for recover in [false, true] {
             let options = ImportOptions {
                 has_headers: false,
                 recover,
                 ..ImportOptions::default()
             };
-            let (frame, _) = read(&path, &options, limits()).unwrap();
+            let (frame, _) = read(&source.path, &options, limits()).unwrap();
             assert_eq!(
                 frame.column("c000001").unwrap().str().unwrap().get(0),
                 Some("\u{feff}first")
             );
         }
+        assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }
 
@@ -387,7 +397,7 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
     use trivium_engine::{
         ops::{
             export::{export_project, ExportProjectPayload},
-            flags::{update_flag, UpdateFlagPayload},
+            flags::{update_annotation, UpdateAnnotationPayload},
             projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
             rows::QuerySpec,
         },
@@ -442,15 +452,18 @@ fn recovered_case_persists_diagnostics_and_roundtrips_annotations_through_csv() 
         serde_json::json!({"text": "�,invalid", "truncated": false})
     );
     let note = "Sender: <alice@example.test>\n<CommandLine>whoami</CommandLine>";
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 1,
-            flag: Some("critical".into()),
-            memo: Some(Some(note.into())),
-            tags: Some(vec!["review,comma".into(), "日本語".into()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("critical".into()),
+                memo: Some(Some(note.into())),
+                tags: Some(vec!["review,comma".into(), "日本語".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .unwrap();
@@ -589,9 +602,15 @@ fn csv_export_and_reimport_keep_trailing_nulls_distinct_from_empty_text() {
         if annotated {
             expected.reverse();
             let job = JobContext::none();
-            let mut streaming = CsvImporter::open(&destination, None, BatchLimits::default())
-                .unwrap()
-                .with_annotations(true);
+            let mut streaming = CsvImporter::open_with_options(
+                &destination,
+                None,
+                BatchLimits::default(),
+                &ImportOptions::default(),
+                true,
+                &job,
+            )
+            .unwrap();
             let frame = streaming.next_batch(&job).unwrap().unwrap();
             let values: Vec<_> = frame
                 .column(&value)

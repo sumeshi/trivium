@@ -81,7 +81,7 @@ fn concurrent_cold_queries_share_work_and_cancelled_or_panicking_owners_do_not_p
                 if owner_behavior == "panic" {
                     panic!("interrupted evaluator");
                 }
-                Ok(CachedResult::new(vec![2, 5, 8], 0, 0, 0))
+                Ok(CachedResult::new(vec![2, 5, 8], 0, 0))
             })
         });
         started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -90,7 +90,7 @@ fn concurrent_cold_queries_share_work_and_cancelled_or_panicking_owners_do_not_p
         let waiter = thread::spawn(move || {
             resolve_once(Some(waiter_key), &JobContext::none(), || {
                 waiter_calls.fetch_add(1, Ordering::SeqCst);
-                Ok(CachedResult::new(vec![2, 5, 8], 0, 0, 0))
+                Ok(CachedResult::new(vec![2, 5, 8], 0, 0))
             })
         });
         wait_for_waiters(&key, 1);
@@ -134,7 +134,7 @@ fn cancelling_a_waiter_leaves_the_owner_and_other_cache_users_alive() {
         resolve_once(Some(owner_key), &JobContext::none(), || {
             started_tx.send(()).unwrap();
             release_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-            Ok(CachedResult::new(vec![4], 0, 0, 0))
+            Ok(CachedResult::new(vec![4], 0, 0))
         })
     });
     started_rx.recv_timeout(Duration::from_secs(3)).unwrap();

@@ -1,4 +1,5 @@
 use std::fs;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -14,13 +15,13 @@ fn payload(id: Uuid, search: Option<String>, condition: Option<Node>) -> QueryRo
     QueryRowsPayload {
         project_id: id,
         spec: QuerySpec {
-            search,
-            search_columns: None,
-            flag_filter: None,
+            filters: QueryFilters {
+                search,
+                condition,
+                ..Default::default()
+            },
             sort_key: None,
             sort_direction: None,
-            condition,
-            bookmarked_only: None,
         },
         offset: None,
         limit: None,
@@ -32,11 +33,7 @@ fn query_accepts_condition_and_keeps_search_syntax() {
     let root = std::env::temp_dir().join(format!("trivium-cond-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let csv = root.join("rows.csv");
-    fs::write(
-        &csv,
-        "name,n\na,1\nb,1700000000123456789\nc,3\n",
-    )
-    .unwrap();
+    fs::write(&csv, "name,n\na,1\nb,1700000000123456789\nc,3\n").unwrap();
     let store = ProjectsStore::new(root.clone()).unwrap();
     let id = ops::projects::create_project(
         &store,
@@ -88,11 +85,9 @@ fn query_accepts_condition_and_keeps_search_syntax() {
     assert_eq!(exact.total_filtered_rows, 1);
     assert_eq!(common::cell_text(&exact.rows[0], &name_id), Some("b"));
 
-    let search_only = ops::rows::query_project_rows(
-        &store,
-        payload(id, Some(format!("{}:a|c", name_id)), None),
-    )
-    .unwrap();
+    let search_only =
+        ops::rows::query_project_rows(&store, payload(id, Some(format!("{}:a|c", name_id)), None))
+            .unwrap();
     assert_eq!(search_only.total_filtered_rows, 2);
 
     let both = ops::rows::query_project_rows(

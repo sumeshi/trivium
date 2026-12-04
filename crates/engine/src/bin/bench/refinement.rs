@@ -1,5 +1,6 @@
 //! Compare fresh membership with an appended rule over cached search results.
 
+use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::{
     condition::{Condition, Node, Op},
     error::AppError,
@@ -19,16 +20,22 @@ pub fn measure(store: &ProjectsStore, meta: &ProjectMeta) -> Result<(), AppError
         .ok_or_else(|| AppError::Message("refinement fixture has no user column".into()))?;
     // Generator fixtures place powershell in proc/msg; keep the ordinary all-column scope.
     let base = QuerySpec {
-        search: Some("powershell".into()),
+        filters: QueryFilters {
+            search: Some("powershell".into()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let refined = QuerySpec {
-        condition: Some(Node::Condition(Condition {
-            column: user.id.clone(),
-            op: Op::Eq,
-            values: vec!["alice".into()],
-            negated: false,
-        })),
+        filters: QueryFilters {
+            condition: Some(Node::Condition(Condition {
+                column: user.id.clone(),
+                op: Op::Eq,
+                values: vec!["alice".into()],
+                negated: false,
+            })),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let locate = |spec: &QuerySpec| {

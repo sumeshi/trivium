@@ -1,9 +1,13 @@
 //! Missing or unparseable source values are not malformed query bounds.
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::eval;
+
 use std::{borrow::Cow, collections::HashMap, fs, path::PathBuf};
 
 use serde_json::{json, Value};
 use trivium_engine::{
-    condition::{eval, Condition, Group, GroupKind, Node, Op, PreparedNode},
+    condition::{Condition, Group, GroupKind, Node, Op, PreparedNode},
     ops,
     store::ProjectsStore,
 };

@@ -7,6 +7,7 @@ use std::{
 
 use anyhow::{bail, Context, Result};
 use parking_lot::Mutex;
+use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::{
@@ -113,23 +114,23 @@ impl ProjectsStore {
     }
 
     pub fn try_find(&self, id: &Uuid) -> Result<Option<ProjectMeta>> {
+        Ok(self.open_project(id)?.map(|(meta, _)| meta))
+    }
+
+    pub(crate) fn open_project(&self, id: &Uuid) -> Result<Option<(ProjectMeta, Connection)>> {
         let directory = self.project_dir(id);
         if directory.exists() && !directory.join(PROJECT_DATABASE).exists() {
             bail!("Unsupported saved case {directory:?}: project.sqlite is required; files were preserved");
         }
-        let metadata = storage::read_project_meta(&directory)?;
-        if metadata.as_ref().is_some_and(|meta| meta.id != *id) {
+        let project = storage::open_project_meta(&directory)?;
+        if project.as_ref().is_some_and(|(meta, _)| meta.id != *id) {
             bail!("Saved case metadata ID does not match project {id}; files were preserved");
         }
-        Ok(metadata)
+        Ok(project)
     }
 
     pub fn insert(&self, meta: ProjectMeta) -> Result<()> {
         storage::insert_project_meta(&self.project_dir(&meta.id), &meta)
-    }
-
-    pub fn update_hidden_columns(&self, id: &Uuid, columns: Vec<String>) -> Result<()> {
-        storage::update_project_meta(&self.project_dir(id), |meta| meta.hidden_columns = columns)
     }
 
     pub fn current_revision(&self, id: &Uuid) -> u64 {

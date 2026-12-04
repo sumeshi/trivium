@@ -1,5 +1,7 @@
 //! Mixed source types at one object path must keep their actual cell values.
+use trivium_engine::annotation::AnnotationPatch;
 use std::{collections::HashMap, fs, path::PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::{NamedFrom, Series};
 use serde_json::json;
@@ -7,7 +9,7 @@ use trivium_engine::{
     ops::{
         cell::{get_cell, GetCellPayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
@@ -64,15 +66,18 @@ fn existing_case_reads_preserve_storage_original_records_and_saved_annotations()
         .unwrap();
     write_project_dataframe(&path, &mut frame).unwrap();
     let original_bytes = fs::read(&path).unwrap();
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: meta.id,
             row_index: 0,
-            flag: Some("critical".into()),
-            memo: Some(Some("Saved investigation".into())),
-            tags: Some(vec!["review".into()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("critical".into()),
+                memo: Some(Some("Saved investigation".into())),
+                tags: Some(vec!["review".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .unwrap();
@@ -328,7 +333,10 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
         );
         for (needle, ids) in [("foo", vec![0]), ("baz", vec![6]), ("array-host", vec![5])] {
             let filtered = query(QuerySpec {
-                search: Some(format!("{parent}:{needle}")),
+                filters: QueryFilters {
+                    search: Some(format!("{parent}:{needle}")),
+                    ..Default::default()
+                },
                 ..Default::default()
             });
             assert_eq!(

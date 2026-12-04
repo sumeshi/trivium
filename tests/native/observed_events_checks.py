@@ -385,9 +385,11 @@ def _mixed_nearby_from_row(web, root: Path) -> None:
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         [column] = detail["columns"]
         assert detail["column_kinds"][column] == "string", detail["column_kinds"]
-        web.command("set_hidden_columns", {"projectId": project_id, "hidden_columns": [column]})
         open_project(web, case["meta"]["name"])
         web.results(2)
+        web.named("Choose visible columns")
+        web.named("Deselect all", "#visible-column-menu")
+        web.named("Done", "#visible-column-menu")
         assert not web.script("return !!document.querySelector('.data-row button[aria-label^=\"Nearby events for row\"]');")
         web.named("Choose visible columns")
         web.tap(web.node(f'#column-{column}'))

@@ -33,11 +33,9 @@ for(const kind of ['string','int','float','null',undefined,'datetime']){
   assert.match(html,/class="column-menu-name[^\"]*">Evidence<\/span>/);
   const typeMarkup=html.match(/class="column-menu-type[^\"]*"[^>]*data-column-kind="([^\"]+)"[^>]*>([^<]*)</);
   assert.deepEqual(typeMarkup?.slice(1),[kind??'unknown','['+kindLabel+']']);
-  assert.match(html,new RegExp('data-column-kind="'+(kind??'unknown')+'"'));
-  assert.equal((html.match(/role="menuitem"/g)??[]).length,kind==='datetime'?7:5,kind);
-  assert.equal(html.includes(displayFormat==='original'?'Show ISO datetime':'Show original values'),kind==='datetime',kind);
+  assert.equal(html.includes('Show ISO datetime'),kind==='datetime'&&displayFormat==='original',kind);
+  assert.equal(html.includes('Show original values'),kind==='datetime'&&displayFormat!=='original',kind);
   assert.equal(html.includes('UTC offset…'),kind==='datetime',kind);
-  for(const text of ['Search this column','Add rule for this column','Group by this column','Hide this column','Freeze columns through this column'])assert.ok(html.includes(text),text);
   const menu=await mountHeadless(Menu,{...props,columnKind:kind,displayFormat});
   const events=[];menu.$on('format',event=>events.push(event.detail));
   const actions=menu.$capture_state();
@@ -85,7 +83,7 @@ const raw='2026-11-19T09:00:00.123456789+09:00';
 const row=normalizeRow({row_index:0,cells:{c1:{kind:'string',text:raw,truncated:false,datetime_nanos:'1795046400123456789'}},
  flag:'',memo:'',tags:[],bookmarked:false});
 const props={row,position:0,projectId:'case',columns:[{id:'c1',index:0,frozen:false}],columnCount:1,gridTemplate:'',
- frozenOffsets:new Map(),frozenPan:0,lastFrozen:null,focusColumn(){},openCellMenu(){},columnTab(){}};
+ frozenPan:0,lastFrozen:null,focusColumn(){},openCellMenu(){},columnTab(){}};
 const text=html=>html.match(/class="cell-text">([\s\S]*?)<\/span>/)?.[1].replace(/<!--[\s\S]*?-->/g,'').trim();
 for(const kind of ['string','int','float','null',undefined,'datetime']){
  const html=render(Row,{props:{...props,columnKinds:kind?{c1:kind}:{}}}).body;

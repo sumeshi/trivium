@@ -1,34 +1,32 @@
 //! Hiding every source column must retain row identities and annotations.
+use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::ops::rows::QueryFilters;
 use std::fs;
 
 use trivium_engine::{
+    jobs::JobContext,
     ops::{
-        flags::{set_hidden_columns, update_flag, HiddenColumnsPayload, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        rows::{query_project_rows_with_projection, QueryRowsPayload, QuerySpec},
     },
     store::ProjectsStore,
 };
 use uuid::Uuid;
 
 fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str) {
-    update_flag(
+    update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 1,
-            flag: Some("critical".into()),
-            memo: Some(Some("investigation note".into())),
-            tags: Some(vec!["review".into()]),
-            bookmarked: Some(true),
-        },
-    )
-    .unwrap();
-    set_hidden_columns(
-        store,
-        HiddenColumnsPayload {
-            project_id: id,
-            hidden_columns: vec![message.into(), value.into()],
+            patch: AnnotationPatch {
+                flag: Some("critical".into()),
+                memo: Some(Some("investigation note".into())),
+                tags: Some(vec!["review".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .unwrap();
@@ -36,8 +34,11 @@ fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str
         (QuerySpec::default(), vec![0, 1, 2]),
         (
             QuerySpec {
-                search: Some("needle".into()),
-                search_columns: Some(vec![message.into()]),
+                filters: QueryFilters {
+                    search: Some("needle".into()),
+                    search_columns: Some(vec![message.into()]),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             vec![1],
@@ -52,7 +53,10 @@ fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str
         ),
         (
             QuerySpec {
-                flag_filter: Some("critical".into()),
+                filters: QueryFilters {
+                    flag_filter: Some("critical".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             vec![1],
@@ -60,7 +64,7 @@ fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str
     ] {
         // Exercise both cold and ready-result paths for filtered/sorted queries.
         for _ in 0..2 {
-            let response = query_project_rows(
+            let response = query_project_rows_with_projection(
                 store,
                 QueryRowsPayload {
                     project_id: id,
@@ -68,6 +72,8 @@ fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str
                     offset: Some(0),
                     limit: Some(10),
                 },
+                Some(&[]),
+                &JobContext::none(),
             )
             .unwrap();
             assert_eq!(response.total_rows, 3);

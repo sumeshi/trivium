@@ -479,12 +479,14 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]
     hidden = next(column["id"] for column in case["meta"]["columns"] if column["label"] == "hidden_value")
-    web.command("set_hidden_columns", {"projectId": project_id, "hidden_columns": [hidden]})
     web.command("update_flag", {"projectId": project_id, "row_index": 0, "tags": ["review"]})
     web.command("update_flag", {"projectId": project_id, "row_index": 200, "flag": "critical", "tags": ["review", "priority"]})
     try:
         open_project(web, case["meta"]["name"])
         web.results(len(records))
+        web.named("Choose visible columns")
+        web.tap(web.node(f'#column-{hidden}'))
+        web.named("Done", "#visible-column-menu")
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
         report["followup_detail"] = _details(web, project_id, source.name, columns, records[0], len(records), evidence)

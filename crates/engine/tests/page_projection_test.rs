@@ -3,7 +3,7 @@ use serde_json::json;
 use trivium_engine::{jobs::JobContext, ops, store::ProjectsStore};
 
 #[test]
-fn explicit_projection_reveals_saved_hidden_columns_without_changing_query_or_storage() {
+fn query_projection_is_independent_of_saved_column_visibility() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source.csv");
     let bytes = b"Event,Status\nfirst,keep\nsecond,skip\nthird,keep\n";
@@ -17,18 +17,22 @@ fn explicit_projection_reveals_saved_hidden_columns_without_changing_query_or_st
     .meta;
     let event = meta.columns[0].id.clone();
     let status = meta.columns[1].id.clone();
-    ops::flags::set_hidden_columns(
+    ops::view::save_view_state(
         &store,
-        serde_json::from_value(json!({"projectId":meta.id,"hidden_columns":[status]})).unwrap(),
+        serde_json::from_value(json!({
+            "projectId": meta.id, "state": {"version": 1, "hiddenColumns": [status]},
+        }))
+        .unwrap(),
     )
     .unwrap();
     let payload =
         || serde_json::from_value(json!({"projectId":meta.id,"search":"Status:keep"})).unwrap();
-    let saved = ops::rows::query_project_rows(&store, payload()).unwrap();
-    assert!(saved
+    let default_page = ops::rows::query_project_rows(&store, payload()).unwrap();
+    assert_eq!(default_page.total_filtered_rows, 2);
+    assert!(default_page
         .rows
         .iter()
-        .all(|row| !row.cells.contains_key(&status)));
+        .all(|row| row.cells.len() == 2 && row.cells.contains_key(&status)));
     for projection in [
         vec![event.clone(), status.clone()],
         vec![event.clone()],
@@ -59,16 +63,15 @@ fn explicit_projection_reveals_saved_hidden_columns_without_changing_query_or_st
                 assert_eq!(row.cells[&status].text.as_deref(), Some("keep"));
             }
         }
-        assert_eq!(
-            store
-                .try_find(&meta.id)
-                .unwrap()
-                .unwrap()
-                .hidden_columns
-                .as_slice(),
-            std::slice::from_ref(&status)
-        );
     }
+    let saved = ops::view::load_view_state(
+        &store,
+        ops::view::ViewStateRequest { project_id: meta.id },
+    )
+    .unwrap()
+    .state
+    .unwrap();
+    assert_eq!(saved.hidden_columns, std::slice::from_ref(&status));
     // Output selection also remains independent of the display projection.
     let destination = root.path().join("filtered.csv");
     ops::export::export_project(&store, serde_json::from_value(json!({"projectId":meta.id,"search":"Status:keep","destination":destination,"columns":[status],"includeAnnotations":false})).unwrap()).unwrap();
@@ -107,7 +110,7 @@ fn selection_membership_uses_the_full_current_annotation_snapshot() {
     .unwrap()
     .meta;
     let set_flag = |row, flag: &str| {
-        ops::flags::update_flag(
+        ops::flags::update_annotation(
             &store,
             serde_json::from_value(json!({"projectId": meta.id,"row_index": row,"flag": flag}))
                 .unwrap(),

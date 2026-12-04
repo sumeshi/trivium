@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { requestTimelineHistogram } from "./timelineRequests.ts";
+import { requestTimelineHistogram } from "./components/project_view/timelineRequests.ts";
 
 test("native timeline requests stay single flight across drawers and stale queued work never starts", async () => {
   let release!: () => void;

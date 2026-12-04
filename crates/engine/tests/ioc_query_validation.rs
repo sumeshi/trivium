@@ -1,5 +1,6 @@
 //! A nonempty expression without a predicate must never annotate every row.
 use std::{fs, path::PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
     annotation::AnnotationPatch,
@@ -9,7 +10,7 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
@@ -56,15 +57,18 @@ impl Fixture {
         .unwrap()
         .meta
         .id;
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: 1,
-                flag: Some("safe".into()),
-                memo: Some(Some("Sender: <alice@example.org>".into())),
-                tags: Some(vec!["existing".into()]),
-                bookmarked: Some(true),
+                patch: AnnotationPatch {
+                    flag: Some("safe".into()),
+                    memo: Some(Some("Sender: <alice@example.org>".into())),
+                    tags: Some(vec!["existing".into()]),
+                    bookmarked: Some(true),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -78,7 +82,10 @@ impl Fixture {
             target: "filtered".into(),
             row_indices: None,
             spec: QuerySpec {
-                search: Some(query.into()),
+                filters: QueryFilters {
+                    search: Some(query.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             patch: AnnotationPatch {
@@ -375,7 +382,10 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
             QueryRowsPayload {
                 project_id: f.id,
                 spec: QuerySpec {
-                    search: search.map(str::to_string),
+                    filters: QueryFilters {
+                        search: search.map(str::to_string),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,
@@ -396,7 +406,10 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
             QueryRowsPayload {
                 project_id: f.id,
                 spec: QuerySpec {
-                    search: Some(query.into()),
+                    filters: QueryFilters {
+                        search: Some(query.into()),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
                 offset: None,
@@ -416,7 +429,10 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
     }
     for query in ["|", "||", "\"\""] {
         let spec = QuerySpec {
-            search: Some(query.into()),
+            filters: QueryFilters {
+                search: Some(query.into()),
+                ..Default::default()
+            },
             ..Default::default()
         };
         let error = query_project_rows(

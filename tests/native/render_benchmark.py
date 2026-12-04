@@ -5,7 +5,6 @@ import argparse
 import csv
 import hashlib
 import json
-import shutil
 import time
 import uuid
 from datetime import datetime, timezone
@@ -29,6 +28,7 @@ const wrapped=(input,options,...rest)=>{
  if(!name||name==='active_jobs'||name.startsWith('plugin:'))return fetch.call(window,input,options,...rest);
  let args={};try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
  const entry={sequence:++window.__workspaceIpcSequence,name,request:args?.payload??args?.request??args??{},started:performance.now()};
+ if(name==='query_project_rows') entry.requested_columns=Array.isArray(args?.pageColumns)?args.pageColumns.length:null;
  window.__workspaceIpc.push(entry);if(p.active&&name==='query_project_rows')p.queries.push(entry);
  return fetch.call(window,input,options,...rest).then(response=>{
   entry.fetch_received=performance.now();entry.roundtrip_ms=entry.fetch_received-entry.started;
@@ -83,6 +83,58 @@ return {started:p.started,finished:performance.now(),frames:stats(p.frames),scro
  header_columns:document.querySelectorAll('.data-header .column-heading').length,all_cells:document.querySelectorAll('.data-row .cell').length,
  long_tasks_api:p.longTasksSupported,viewport:{width:document.querySelector('.virtual-viewport').clientWidth,height:document.querySelector('.virtual-viewport').clientHeight},
  perf:window.__TRIVIUM_PERF__??null};
+"""
+
+
+SCROLL_SWEEP = r"""
+const [axis,steps,done] = arguments;
+const e = document.querySelector('.virtual-viewport');
+const vertical = axis === 'vertical';
+const maximum = Math.max(0, vertical ? e.scrollHeight - e.clientHeight : e.scrollWidth - e.clientWidth);
+const range = {physical_max:0,horizontal_max:0,minimum_original:Infinity,maximum_original:0,
+  travel_limit:maximum,input_overrides:[]};
+const halfway = steps / 2;
+let step = 0, expected = 0;
+
+const check = (actual, phase) => {
+  if (Math.abs(actual - expected) > 1 && range.input_overrides.length < 8) {
+    range.input_overrides.push({step,phase,expected,actual});
+  }
+};
+const sample = () => {
+  const inner = e.querySelector('.virtual-inner');
+  const first = Number(inner?.firstElementChild?.querySelector('.cell.index')?.textContent);
+  const last = Number(inner?.lastElementChild?.querySelector('.cell.index')?.textContent);
+  const top = e.scrollTop, left = e.scrollLeft;
+  range.physical_max = Math.max(range.physical_max, top);
+  range.horizontal_max = Math.max(range.horizontal_max, left);
+  if (Number.isFinite(first)) range.minimum_original = Math.min(range.minimum_original, first);
+  if (Number.isFinite(last)) range.maximum_original = Math.max(range.maximum_original, last);
+  return vertical ? top : left;
+};
+const run = () => {
+  check(vertical ? e.scrollTop : e.scrollLeft, 'before input');
+  // Check against the intended position so ignored inputs are recorded.
+  if (vertical) {
+    const delta = step < halfway ? 32 : -32;
+    expected = Math.max(0, Math.min(maximum, expected + delta));
+    e.scrollTop += delta;
+  } else {
+    expected = maximum * (step < halfway ? (step + 1) / halfway : (steps - step - 1) / halfway);
+    e.dispatchEvent(new WheelEvent('wheel',{deltaX:expected-e.scrollLeft,deltaY:0,deltaMode:0,bubbles:true,cancelable:true}));
+  }
+  check(sample(), 'after input');
+  if (++step < steps) requestAnimationFrame(run);
+  else requestAnimationFrame(() => requestAnimationFrame(() => {
+    check(sample(), 'after settling');
+    done(range);
+  }));
+};
+if (maximum === 0) {
+  range.skipped = 'no scroll range';
+  sample();
+  done(range);
+} else requestAnimationFrame(run);
 """
 
 
@@ -146,25 +198,14 @@ def run_case(web, case, total, columns, evidence, repeats, steps, report):
             idle_queries(web)
             web.script(START)
             started = time.monotonic()
-            observed_range = web.async_script(r"""
-             const axis=arguments[0],steps=arguments[1],done=arguments[arguments.length-1],e=document.querySelector('.virtual-viewport');
-             const maximum=e.scrollWidth-e.clientWidth;let index=0;
-             const range={physical_max:0,horizontal_max:0,minimum_original:Infinity,maximum_original:0,input_overrides:[]};let expected=null;
-             const check=()=>{const actual=axis==='vertical'?e.scrollTop:e.scrollLeft;if(expected!==null&&Math.abs(actual-expected)>1&&range.input_overrides.length<8)range.input_overrides.push({step:index,expected,actual});};
-             const sample=()=>{const h=e.querySelector('.virtual-inner'),first=Number(h?.firstElementChild?.querySelector('.cell.index')?.textContent),last=Number(h?.lastElementChild?.querySelector('.cell.index')?.textContent);
-              range.physical_max=Math.max(range.physical_max,e.scrollTop);range.horizontal_max=Math.max(range.horizontal_max,e.scrollLeft);if(Number.isFinite(first))range.minimum_original=Math.min(range.minimum_original,first);if(Number.isFinite(last))range.maximum_original=Math.max(range.maximum_original,last);};
-             const run=()=>{check();if(axis==='vertical')e.scrollTop+=(index<steps/2?1:-1)*32;
-              else {const goal=maximum*(index<steps/2?(index+1)/(steps/2):Math.max(0,(steps-index-1)/(steps/2)));e.dispatchEvent(new WheelEvent('wheel',{deltaX:goal-e.scrollLeft,deltaY:0,deltaMode:0,bubbles:true,cancelable:true}));}
-              expected=axis==='vertical'?e.scrollTop:e.scrollLeft;sample();if(++index<steps)requestAnimationFrame(run);else requestAnimationFrame(()=>requestAnimationFrame(()=>{check();sample();done(range);}));};
-             requestAnimationFrame(run);
-            """, axis, steps)
+            observed_range = web.async_script(SCROLL_SWEEP, axis, steps)
             settle(web)
             result = web.script(END)
             result.update(axis=axis, repeat=repeat, wall_seconds=time.monotonic() - started, observed_range=observed_range,
                 input=("rAF-driven scrollTop offsets" if axis == "vertical" else "rAF-driven synthetic WheelEvent through the app's horizontal handler") + "; not trusted input", steps=steps)
             scenario["measurements"].append(result)
             assert not result["queries"], "A cache-warm sweep unexpectedly requested native pages"
-            assert not observed_range["input_overrides"], f"The app overwrote the requested {axis} trajectory: {observed_range['input_overrides']}"
+            assert not observed_range["input_overrides"], f"The app departed from the requested {axis} trajectory: {observed_range['input_overrides']}"
             print(json.dumps({"rows": total, "columns": columns, **{k: v for k, v in result.items() if k not in {"queries", "perf"}}}), flush=True)
             (evidence / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     for fraction in (.25, .5, .75, 1, .25):
@@ -196,7 +237,7 @@ def main():
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--profile", help="Explicit build label for a binary copied outside target/debug or target/release")
     parser.add_argument("--fixtures", type=Path, help="Reuse synthetic CSVs here; default: generate in the temporary isolated profile")
-    parser.add_argument("--driver", default=shutil.which("tauri-driver") or "tauri-driver")
+    parser.add_argument("--driver", default="tauri-driver")
     parser.add_argument("--native-driver", default=native_driver_default())
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=827)

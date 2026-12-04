@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -14,7 +15,7 @@ use trivium_engine::ops::bulk::{
     bulk_preview, bulk_preview_in_result, bulk_undo, bulk_update, bulk_update_in_result,
     BulkAnnotatePayload, BulkUndoPayload,
 };
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::iocs::SaveIocsPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
@@ -106,10 +107,10 @@ fn payload(
         row_indices,
         preview_token: None,
         spec: QuerySpec {
-            search: search.map(|value| value.to_string()),
-            search_columns: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters {
+                search: search.map(|value| value.to_string()),
+                ..Default::default()
+            },
             ..Default::default()
         },
         patch: AnnotationPatch {
@@ -135,13 +136,12 @@ fn query(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> QueryRowsResp
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: search.map(|value| value.to_string()),
-                search_columns: None,
-                flag_filter: None,
+                filters: QueryFilters {
+                    search: search.map(|value| value.to_string()),
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
-                bookmarked_only: None,
             },
             offset: None,
             limit: None,
@@ -162,7 +162,11 @@ fn query_flags(store: &ProjectsStore, id: Uuid) -> Vec<(String, Option<String>)>
 }
 
 fn flagged(store: &ProjectsStore, id: Uuid) -> usize {
-    store.try_find(&id).unwrap().expect("meta missing").flagged_records
+    store
+        .try_find(&id)
+        .unwrap()
+        .expect("meta missing")
+        .flagged_records
 }
 
 fn undo(store: &ProjectsStore, id: Uuid) -> usize {
@@ -180,15 +184,18 @@ fn update_single(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) {
-    update_flag(
+    update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: flag.map(str::to_string),
-            memo: memo.map(|value| value.map(str::to_string)),
-            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-            bookmarked,
+            patch: AnnotationPatch {
+                flag: flag.map(str::to_string),
+                memo: memo.map(|value| value.map(str::to_string)),
+                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+                bookmarked,
+                ..Default::default()
+            },
         },
     )
     .expect("single update failed");
@@ -378,7 +385,7 @@ fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_
     let job = JobContext::none();
     update_single(&store, id, 0, Some("critical"), None, None, None);
     let mut selected = payload(id, "selection", None, Some(vec![0]), "safe", None);
-    selected.spec.flag_filter = Some("critical".into());
+    selected.spec.filters.flag_filter = Some("critical".into());
     let preview = bulk_preview_in_result(&store, selected.clone(), &job).unwrap();
     assert_eq!(preview.count, 1);
     selected.preview_token = Some(preview.preview_token);
@@ -388,12 +395,18 @@ fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_
         bulk_preview_in_result(&store, selected.clone(), &job).unwrap_err(),
         bulk_update_in_result(&store, selected.clone(), &job).unwrap_err(),
     ] {
-        assert!(error.to_string().contains("no longer in the current result"));
+        assert!(error
+            .to_string()
+            .contains("no longer in the current result"));
     }
     assert_eq!(query_flags(&store, id)[0].0, "");
 
     // The CLI's explicitly supplied source row ID remains valid.
-    selected.preview_token = Some(bulk_preview(&store, selected.clone()).unwrap().preview_token);
+    selected.preview_token = Some(
+        bulk_preview(&store, selected.clone())
+            .unwrap()
+            .preview_token,
+    );
     assert_eq!(bulk_update(&store, selected).unwrap().updated, 1);
     assert_eq!(query_flags(&store, id)[0].0, "safe");
     let _ = fs::remove_dir_all(root);
@@ -716,7 +729,15 @@ fn failed_preview_token_leaves_annotations_unchanged() {
     stale.preview_token = Some(preview.preview_token);
 
     // A note-only edit invalidates the preview even though the flagged count is unchanged.
-    update_single(&store, id, 1, None, Some(Some("keep this note")), None, None);
+    update_single(
+        &store,
+        id,
+        1,
+        None,
+        Some(Some("keep this note")),
+        None,
+        None,
+    );
     let before = annotations(&store, id);
 
     let error = bulk_update(&store, stale).expect_err("stale token must fail");
@@ -736,15 +757,18 @@ fn failed_preview_token_leaves_annotations_unchanged() {
 #[test]
 fn saved_ioc_rule_uses_preview_apply_and_durable_undo_without_overwriting_other_fields() {
     let (root, store, id, _) = setup(false);
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 2,
-            flag: Some("safe".into()),
-            memo: Some(Some("human note".into())),
-            tags: Some(vec!["manual".into()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("safe".into()),
+                memo: Some(Some("human note".into())),
+                tags: Some(vec!["manual".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .unwrap();
@@ -784,7 +808,7 @@ fn saved_ioc_rule_uses_preview_apply_and_durable_undo_without_overwriting_other_
     );
     args.preview_token = Some(preview.preview_token);
     let mut changed_query = args.clone();
-    changed_query.spec.search = Some("EventID:4624".into());
+    changed_query.spec.filters.search = Some("EventID:4624".into());
     assert!(bulk_update(&store, changed_query)
         .unwrap_err()
         .to_string()

@@ -1,17 +1,21 @@
 //! Conditional row colors: persistence, query coloring, single-row coloring,
 //! validation, and clearing.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, TagCondition};
 use trivium_engine::models::ColorRule;
 use trivium_engine::ops;
-use trivium_engine::ops::flags::UpdateFlagPayload;
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
-use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec};
+use trivium_engine::ops::rows::{
+    query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
+};
 use trivium_engine::ops::rules::{color_rules, save_color_rules, SaveColorRulesPayload};
 use trivium_engine::storage::{load_setting_bytes, save_setting_bytes};
 use trivium_engine::store::ProjectsStore;
@@ -38,7 +42,12 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
     path
 }
 
-fn setup() -> (PathBuf, ProjectsStore, Uuid, std::collections::HashMap<String, String>) {
+fn setup() -> (
+    PathBuf,
+    ProjectsStore,
+    Uuid,
+    std::collections::HashMap<String, String>,
+) {
     let root = std::env::temp_dir().join(format!("trivium-colors-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).expect("failed to create temp dir");
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");
@@ -99,13 +108,9 @@ fn query(store: &ProjectsStore, id: Uuid) -> QueryRowsResponse {
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
-                bookmarked_only: None,
+                filters: QueryFilters::default(),
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
             },
             offset: None,
             limit: None,
@@ -120,13 +125,9 @@ fn sorted_query(store: &ProjectsStore, id: Uuid, event_id: &str) -> QueryRowsRes
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: None,
-                search_columns: None,
-                flag_filter: None,
-                bookmarked_only: None,
+                filters: QueryFilters::default(),
                 sort_key: Some(event_id.to_string()),
                 sort_direction: Some("asc".to_string()),
-                condition: None,
             },
             offset: None,
             limit: None,
@@ -192,7 +193,10 @@ fn query_colors_matching_rows_and_keeps_order_and_counts() {
 
     let after = sorted_query(&store, id, &event_id);
     assert_eq!(after.total_filtered_rows, before.total_filtered_rows);
-    assert_eq!(event_ids(&after.rows, &event_id), event_ids(&before.rows, &event_id));
+    assert_eq!(
+        event_ids(&after.rows, &event_id),
+        event_ids(&before.rows, &event_id)
+    );
     assert_eq!(
         after
             .rows
@@ -209,7 +213,12 @@ fn query_colors_matching_rows_and_keeps_order_and_counts() {
     for row in &after.rows {
         let user = common::cell_text(row, &user_id).unwrap_or_default();
         if user == "alice" {
-            assert_eq!(row.color.as_deref(), Some("#ff0000"), "row {:?}", row.row_index);
+            assert_eq!(
+                row.color.as_deref(),
+                Some("#ff0000"),
+                "row {:?}",
+                row.row_index
+            );
         } else {
             assert!(row.color.is_none(), "row {:?}", row.row_index);
         }
@@ -232,15 +241,15 @@ fn flag_update_then_query_returns_matching_row_color() {
         )],
     );
 
-    let updated = ops::flags::update_flag(
+    let updated = ops::flags::update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("suspicious".to_string()),
-            memo: None,
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some("suspicious".to_string()),
+                ..Default::default()
+            },
         },
     )
     .expect("update flag failed");
@@ -251,15 +260,15 @@ fn flag_update_then_query_returns_matching_row_color() {
     assert_eq!(common::cell_text(alice, &user_id), Some("alice"));
     assert_eq!(alice.color.as_deref(), Some("#ff0000"));
 
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 6,
-            flag: Some("safe".to_string()),
-            memo: None,
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some("safe".to_string()),
+                ..Default::default()
+            },
         },
     )
     .expect("update flag failed");
@@ -311,7 +320,9 @@ fn invalid_colors_and_too_many_rules_fail_and_missing_columns_are_ignored() {
     )
     .expect_err("51 rules must fail");
     assert!(
-        overflow.to_string().contains("Too many color rules (max 50)."),
+        overflow
+            .to_string()
+            .contains("Too many color rules (max 50)."),
         "unexpected error: {overflow}"
     );
 
@@ -435,7 +446,10 @@ fn hidden_color_inputs_keep_the_same_meaning_as_search() {
                 QueryRowsPayload {
                     project_id: id,
                     spec: QuerySpec {
-                        condition,
+                        filters: QueryFilters {
+                            condition,
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
                     offset: None,

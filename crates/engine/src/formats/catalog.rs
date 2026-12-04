@@ -153,7 +153,11 @@ fn custom_definition(path: &Path) -> Result<FormatDefinition, AppError> {
     if path.file_stem().and_then(|name| name.to_str()) != Some(definition.id.as_str()) {
         return Err(error("Custom format ID must match its file name."));
     }
-    CompiledFormat::new(&definition)?;
+    if definition.schema_version != 1 {
+        return Err(error("Unsupported format schemaVersion; expected 1."));
+    }
+    // Keep stored definitions editable. Using or saving an expression validates
+    // it against the current matcher.
     Ok(definition)
 }
 

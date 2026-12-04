@@ -15,13 +15,21 @@ export interface NearbyIntent {
   minutes: NearbyMinutes;
 }
 
+export function isVisibleNearbyTimestamp(
+  column: string, cell: Cell | undefined, hiddenColumns?: ReadonlySet<string>,
+): boolean {
+  return cell?.datetime_nanos != null && !hiddenColumns?.has(column);
+}
+
 export function nearbyTimeColumns(
   columns: readonly string[],
   kinds: Readonly<Record<string, ColumnKind>>,
   preferred?: string,
   cells?: Readonly<Record<string, Cell>>,
+  hiddenColumns?: ReadonlySet<string>,
 ): string[] {
-  const timestamps = columns.filter(column => kinds[column] === "datetime" || cells?.[column]?.datetime_nanos != null);
+  const timestamps = columns.filter(column => kinds[column] === "datetime" ||
+    isVisibleNearbyTimestamp(column, cells?.[column], hiddenColumns));
   const preferredColumn = preferred && timestamps.includes(preferred) ? preferred : undefined;
   const first = preferredColumn && cells?.[preferredColumn]?.datetime_nanos != null ? preferredColumn
     : timestamps.find(column => cells?.[column]?.datetime_nanos != null) ?? preferredColumn;

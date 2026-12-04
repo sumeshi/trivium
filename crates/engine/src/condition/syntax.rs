@@ -1,47 +1,11 @@
-use crate::search::{
-    checked_tokens, parse_search_query, parse_search_query_syntax, to_rpn, SearchToken,
-    TAG_ANY_COLUMN, TAG_EXACT_COLUMN,
-};
+use crate::search::{parse_search_query_syntax, to_rpn, SearchToken};
 
 use super::model::{Condition, Group, GroupKind, Node, Op};
 
-/// Converts search-bar predicates on source data into a structured condition tree.
-/// Annotation tag predicates require the original search field.
-/// Empty input yields `None` (no filter). Invalid or oversized queries return
-/// an error before constructing a condition tree.
-pub fn search_to_node(input: &str) -> Result<Option<Node>, String> {
-    source_condition(&parse_search_query(input)?)
-}
-
-/// Same source-data conversion for raw tokens from the search tokenizer.
-pub fn search_tokens_to_node(tokens: &[SearchToken]) -> Result<Option<Node>, String> {
-    if tokens.is_empty() {
-        return Ok(None);
-    }
-    source_condition(&checked_tokens(tokens)?)
-}
-
-fn source_condition(tokens: &[SearchToken]) -> Result<Option<Node>, String> {
-    if tokens.iter().any(|token| matches!(
-        token, SearchToken::Term { col: Some(col), .. } | SearchToken::QuotedTerm { col: Some(col), .. }
-        if matches!(col.as_str(), TAG_EXACT_COLUMN | TAG_ANY_COLUMN)
-    )) {
-        return Err("Annotation @tag predicates must stay in the search field.".into());
-    }
-    Ok(rpn_to_node(&to_rpn(tokens)))
-}
-
 /// Build the search tree for evaluation and cache refinement after the original
 /// input passed its size check and any column labels were resolved.
-pub(crate) fn parse_resolved_search_node(input: &str) -> Result<Option<Node>, String> {
+pub fn parse_resolved_search_node(input: &str) -> Result<Option<Node>, String> {
     Ok(rpn_to_node(&to_rpn(&parse_search_query_syntax(input)?)))
-}
-
-pub fn and_nodes(left: Node, right: Node) -> Node {
-    Node::Group(Group {
-        kind: GroupKind::And,
-        children: vec![left, right],
-    })
 }
 
 fn rpn_to_node(rpn: &[SearchToken]) -> Option<Node> {

@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn annotation_revisions_read_the_sql_count_without_rewriting_metadata() {
+    let fixture = Fixture::registered();
+    let connection = sqlite::connect_existing(fixture.path()).unwrap();
+    let stored_metadata = || -> String {
+        connection
+            .query_row("SELECT metadata FROM project_state", [], |row| row.get(0))
+            .unwrap()
+    };
+    let original: serde_json::Value = serde_json::from_str(&stored_metadata()).unwrap();
+    assert!(original.get("flagged_records").is_none());
+
+    connection
+        .execute_batch("UPDATE project_state SET metadata=json_set(metadata,'$.flagged_records',99);
+            CREATE TRIGGER reject_metadata_rewrite BEFORE UPDATE OF metadata ON project_state
+            BEGIN SELECT RAISE(ABORT, 'unexpected metadata write'); END;")
+        .unwrap();
+    let legacy = stored_metadata();
+    let count = || read_project_meta(fixture.path()).unwrap().unwrap().flagged_records;
+    assert_eq!(count(), 0);
+    let result = patch_flag_atomic(&fixture.flags(), 0, &patch("critical")).unwrap();
+    assert_eq!((result.flagged_records, result.revision), (1, 1));
+    let memo = AnnotationPatch {
+        memo: Some(Some("verified".into())),
+        ..Default::default()
+    };
+    let result = patch_flag_atomic(&fixture.flags(), 0, &memo).unwrap();
+    assert_eq!((result.flagged_records, result.revision), (1, 2));
+    assert_eq!(count(), 1);
+    assert_eq!(stored_metadata(), legacy);
+}
+
+#[test]
 fn count_metadata_and_revision_fail_or_commit_with_the_annotation() {
     let fixture = Fixture::new();
     insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap();
@@ -270,15 +302,16 @@ fn unknown_flags_are_unflagged_without_losing_raw_annotations() {
     let store = ProjectsStore::new(fixture.path().into()).unwrap();
     store.insert(meta(id)).unwrap();
     let update = |flag: &str| {
-        crate::ops::flags::update_flag(
+        crate::ops::flags::update_annotation(
             &store,
-            crate::ops::flags::UpdateFlagPayload {
+            crate::ops::flags::UpdateAnnotationPayload {
                 project_id: id,
                 row_index: 0,
-                flag: Some(flag.into()),
-                memo: Some(Some("keep note".into())),
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    flag: Some(flag.into()),
+                    memo: Some(Some("keep note".into())),
+                    ..Default::default()
+                },
             },
         )
         .unwrap()

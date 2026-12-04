@@ -3,7 +3,10 @@ use trivium_engine::{
     annotation::AnnotationPatch,
     jobs::{JobInfo, JobKind},
     models::{AnnotationChange, Cell, UpdateFlagResponse},
-    ops::rows::QuerySpec,
+    ops::{
+        group::GroupTreePayload, histogram::HistogramPayload, rows::QuerySpec,
+        time::TimeAnalysisPayload,
+    },
 };
 
 #[test]
@@ -15,15 +18,33 @@ fn omitted_and_null_patch_fields_preserve_their_distinct_meanings() {
     assert_eq!(cleared.memo, Some(None));
     assert_eq!(cleared.bookmarked, Some(false));
     assert_eq!(cleared.tags, Some(vec![]));
-    let query: QuerySpec = serde_json::from_value(
-        json!({"condition":null,"searchColumns":[],"flagFilter":"safe|none"}),
-    )
-    .unwrap();
-    assert_eq!(query.flag_filter.as_deref(), Some("safe|none"));
-    assert_eq!(
-        serde_json::to_value(query).unwrap()["searchColumns"],
-        json!([])
-    );
+}
+
+#[test]
+fn query_and_analysis_filters_keep_flat_wire_fields() {
+    let filters = json!({
+        "search": "alpha",
+        "searchColumns": [],
+        "condition": {"kind": "and", "children": []},
+        "flagFilter": "safe|none",
+        "bookmarkedOnly": false,
+    });
+    let mut sorted_query = filters.clone();
+    sorted_query["sortKey"] = json!("status");
+    sorted_query["sortDirection"] = json!("desc");
+    let query: QuerySpec = serde_json::from_value(sorted_query.clone()).unwrap();
+    assert_eq!(serde_json::to_value(query).unwrap(), sorted_query);
+
+    let mut analysis = filters.clone();
+    analysis["projectId"] = json!("00000000-0000-0000-0000-000000000001");
+    analysis["column"] = json!("status");
+    analysis["groupColumns"] = json!(["status"]);
+    let histogram: HistogramPayload = serde_json::from_value(analysis.clone()).unwrap();
+    let time: TimeAnalysisPayload = serde_json::from_value(analysis.clone()).unwrap();
+    let groups: GroupTreePayload = serde_json::from_value(analysis).unwrap();
+    for parsed in [histogram.filters, time.filters, groups.filters] {
+        assert_eq!(serde_json::to_value(parsed).unwrap(), filters);
+    }
 }
 
 #[test]

@@ -118,7 +118,7 @@ mod tests {
             .insert(
                 serde_json::from_value(serde_json::json!({
                     "id": id, "name": "deleted", "created_at": "2026-12-01T00:00:00Z",
-                    "total_records": 1, "flagged_records": 0, "hidden_columns": [],
+                    "total_records": 1,
                     "storage_version": 2, "columns": []
                 }))
                 .unwrap(),

@@ -8,7 +8,11 @@ use std::sync::Arc;
 use polars::prelude::{DataFrame, NamedFrom, ParquetReader, SerReader, Series};
 use uuid::Uuid;
 
-use trivium_engine::import::csv::{BatchLimits, CsvImporter};
+use trivium_engine::import::{
+    csv::{BatchLimits, CsvImporter},
+    options::TextEncoding,
+    text_encoding::prepare_source,
+};
 use trivium_engine::jobs::{
     queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
 };
@@ -108,43 +112,46 @@ fn quoted_newlines_commas_and_quotes_survive_tiny_buffers() {
 }
 
 #[test]
-fn utf16_le_and_be_match_ascii_across_tiny_buffers() {
+fn utf16_le_and_be_match_utf8_across_decode_and_csv_buffer_boundaries() {
     let root = temp_root();
-    let body = concat!(
+    let prefix = concat!(
         "name,note,value\n",
         "\"alice\",\"line1\nline2\",1\n",
         "\"日本\",\"emoji 😀 and \"\"quotes\"\"\",2\n",
-        "\"carol\",\"surrogate pair 😀😀\",3\n",
+        "\"carol\",\"surrogate pair ",
     );
-    let ascii_path = root.join("ascii.csv");
-    let le_path = root.join("utf16le.csv");
-    let be_path = root.join("utf16be.csv");
-    fs::write(&ascii_path, body).expect("write ascii fixture");
-    fs::write(&le_path, utf16_bytes(body, false)).expect("write utf16le fixture");
-    fs::write(&be_path, utf16_bytes(body, true)).expect("write utf16be fixture");
+    // Put a UTF-16 surrogate pair across the decoder's 64 KiB read boundary.
+    let padding = "a".repeat(32 * 1024 - 1 - prefix.encode_utf16().count());
+    let body = format!("{prefix}{padding}😀😀\",3\n");
+    let utf8_path = root.join("utf8.csv");
+    fs::write(&utf8_path, &body).expect("write UTF-8 fixture");
 
-    // 3-byte reads split UTF-16 code units and surrogate pairs across reads.
+    // Small parser buffers also split the resulting UTF-8 characters.
     let limits = BatchLimits {
         max_rows: 2,
         max_bytes: 8,
         read_buffer: 3,
     };
-    let (ascii_columns, ascii_rows) = import_with_limits(&ascii_path, limits);
-    let (le_columns, le_rows) = import_with_limits(&le_path, limits);
-    let (be_columns, be_rows) = import_with_limits(&be_path, limits);
-
-    let labels = |columns: &[ColumnMeta]| {
-        columns
-            .iter()
-            .map(|column| column.source.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(labels(&ascii_columns), labels(&le_columns));
-    assert_eq!(labels(&ascii_columns), labels(&be_columns));
-    assert_eq!(ascii_rows, le_rows);
-    assert_eq!(ascii_rows, be_rows);
-    assert_eq!(ascii_rows.len(), 3);
-    assert_eq!(ascii_rows[1][1], "emoji 😀 and \"quotes\"");
+    let (utf8_columns, utf8_rows) = import_with_limits(&utf8_path, limits);
+    assert_eq!(utf8_rows.len(), 3);
+    assert_eq!(utf8_rows[1][1], "emoji 😀 and \"quotes\"");
+    assert_eq!(utf8_rows[2][1], format!("surrogate pair {padding}😀😀"));
+    for (name, big_endian) in [("utf16le", false), ("utf16be", true)] {
+        let path = root.join(format!("{name}.csv"));
+        let bytes = utf16_bytes(&body, big_endian);
+        fs::write(&path, &bytes).expect("write UTF-16 fixture");
+        let source = prepare_source(
+            &path,
+            &root.join(format!("decoded-{name}.csv")),
+            TextEncoding::Auto,
+            &JobContext::none(),
+        )
+        .unwrap();
+        let (columns, rows) = import_with_limits(&source.path, limits);
+        assert_eq!(columns, utf8_columns);
+        assert_eq!(rows, utf8_rows);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
 
     let _ = fs::remove_dir_all(root);
 }

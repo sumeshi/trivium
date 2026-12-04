@@ -1,6 +1,7 @@
 //! Frozen storage and cell DTOs produced by the Polars 0.40 engine remain readable.
 
 use std::{fs, path::PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 
 use chrono::Utc;
 use polars::prelude::DataFrame;
@@ -120,7 +121,6 @@ fn polars040_projects_retain_exact_values_through_readers_and_queries() {
             source_size: None,
             source_path: None,
             import_report: None,
-            hidden_columns: vec![],
             storage_version: 2,
             columns,
         })
@@ -142,12 +142,15 @@ fn polars040_projects_retain_exact_values_through_readers_and_queries() {
     assert_eq!(serde_json::to_value(all.rows).unwrap(), expected["rows"]);
     for (value, row) in [("18446744073709551615", 0), ("9007199254740993", 1)] {
         let filtered = query(QuerySpec {
-            condition: Some(Node::Condition(Condition {
-                column: "c000001".into(),
-                op: Op::Eq,
-                values: vec![value.into()],
-                negated: false,
-            })),
+            filters: QueryFilters {
+                condition: Some(Node::Condition(Condition {
+                    column: "c000001".into(),
+                    op: Op::Eq,
+                    values: vec![value.into()],
+                    negated: false,
+                })),
+                ..Default::default()
+            },
             ..Default::default()
         });
         assert_eq!(filtered.total_filtered_rows, 1);

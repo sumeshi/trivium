@@ -1,11 +1,13 @@
 //! Scope parity and actual projected decoding through the public engine APIs.
+use trivium_engine::annotation::AnnotationPatch;
 use std::{collections::HashMap, fs, path::PathBuf};
+use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::{
     jobs::JobContext,
     ops::{
         self,
         export::ExportProjectPayload,
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::CreateProjectPayload,
         rows::{QueryRowsPayload, QuerySpec},
         stats::ColumnStatsPayload,
@@ -70,25 +72,28 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     .id;
     let ids = common::column_ids(&store, id);
     for row in [3, 9999, 19998] {
-        update_flag(
+        update_annotation(
             &store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: row,
-                flag: Some("critical".into()),
-                memo: Some(Some(format!("memo {row}\n\"quoted\""))),
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    flag: Some("critical".into()),
+                    memo: Some(Some(format!("memo {row}\n\"quoted\""))),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
     }
     let spec = QuerySpec {
-        search: Some("keep".into()),
-        search_columns: Some(vec![common::id(&ids, "cohort")]),
+        filters: QueryFilters {
+            search: Some("keep".into()),
+            search_columns: Some(vec![common::id(&ids, "cohort")]),
+            ..Default::default()
+        },
         sort_key: Some(common::id(&ids, "rank")),
         sort_direction: Some("desc".into()),
-        ..Default::default()
     };
     let query = ops::rows::query_project_rows(
         &store,

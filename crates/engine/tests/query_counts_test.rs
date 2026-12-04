@@ -3,12 +3,14 @@
 //! The search scope (`searchColumns`) is independent from visible columns, and
 //! the four counts keep whole-project and result-set meanings separate.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::ops;
-use trivium_engine::ops::flags::UpdateFlagPayload;
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
@@ -27,7 +29,12 @@ const CSV: &str = "name,detail\n\
                    i,iota\n\
                    j,kappa\n";
 
-fn setup_project() -> (std::path::PathBuf, ProjectsStore, Uuid, std::collections::HashMap<String, String>) {
+fn setup_project() -> (
+    std::path::PathBuf,
+    ProjectsStore,
+    Uuid,
+    std::collections::HashMap<String, String>,
+) {
     let root = std::env::temp_dir().join(format!("trivium-counts-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).expect("failed to create temp dir");
     let csv = root.join("counts.csv");
@@ -51,15 +58,15 @@ fn setup_project() -> (std::path::PathBuf, ProjectsStore, Uuid, std::collections
 }
 
 fn annotate(store: &ProjectsStore, id: Uuid, row_index: usize, flag: &str) {
-    ops::flags::update_flag(
+    ops::flags::update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: Some(flag.to_string()),
-            memo: None,
-            tags: None,
-            bookmarked: None,
+            patch: AnnotationPatch {
+                flag: Some(flag.to_string()),
+                ..Default::default()
+            },
         },
     )
     .expect("failed to annotate row");
@@ -76,13 +83,13 @@ fn query(
         QueryRowsPayload {
             project_id: id,
             spec: QuerySpec {
-                search: search.map(str::to_string),
-                search_columns,
-                flag_filter: None,
-                bookmarked_only: None,
+                filters: QueryFilters {
+                    search: search.map(str::to_string),
+                    search_columns,
+                    ..Default::default()
+                },
                 sort_key: None,
                 sort_direction: None,
-                condition: None,
             },
             offset: None,
             limit: None,
@@ -96,7 +103,10 @@ fn payload_accepts_camel_case_search_columns() {
     let id = Uuid::new_v4();
     let json = format!(r#"{{"projectId":"{id}","searchColumns":["name"]}}"#);
     let parsed: QueryRowsPayload = serde_json::from_str(&json).expect("payload should parse");
-    assert_eq!(parsed.spec.search_columns, Some(vec!["name".to_string()]));
+    assert_eq!(
+        parsed.spec.filters.search_columns,
+        Some(vec!["name".to_string()])
+    );
 }
 
 #[test]

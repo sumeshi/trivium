@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     projects::{cached_column_kind, KindAccumulator},
-    query::{resolve_project_target, QuerySpec, ResolvedProjectTarget},
+    query::{resolve_project_target_and_meta, QuerySpec, ResolvedProjectTarget},
 };
 
 pub(crate) struct AnalysisSource {
@@ -46,12 +46,7 @@ impl AnalysisSource {
         spec: &QuerySpec,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        job.check_cancelled()?;
-        let meta = store
-            .try_find(&project_id)
-            .map_err(AppError::from)?
-            .ok_or_else(|| AppError::Message("Project not found.".into()))?;
-        let target = resolve_project_target(store, project_id, spec, job)?;
+        let (meta, target) = resolve_project_target_and_meta(store, project_id, spec, job)?;
         Ok(Self {
             path: store.project_dir(&project_id).join("data.parquet"),
             meta,

@@ -1,6 +1,5 @@
 import type { AnnotationPatch, Backend, BulkAnnotateArgs } from "./backend";
-import type { BulkApplied } from "./types";
-import type { AppliedFilters } from "./components/project_view/state";
+import type { BulkApplied, QueryFilters } from "./types";
 import { errorMessage } from "./errors.ts";
 
 export type BulkTarget = "selection" | "filtered" | "all";
@@ -30,7 +29,7 @@ export function buildBulkAnnotateArgs(input: {
   projectId: string;
   target: BulkTarget;
   selectedRowIds: number[];
-  filters: AppliedFilters;
+  filters: QueryFilters;
   sortKey: string | null;
   sortDirection: "asc" | "desc";
   patch: AnnotationPatch;
@@ -43,13 +42,11 @@ export function buildBulkAnnotateArgs(input: {
     ...(target === "selection"
       ? { rowIndices: [...input.selectedRowIds] }
       : {}),
+    ...input.filters,
     search: input.filters.search.trim() || undefined,
     searchColumns: [...input.filters.searchColumns],
-    flagFilter: input.filters.flag,
-    bookmarkedOnly: input.filters.bookmarkedOnly,
     sortKey: input.sortKey,
     sortDirection: input.sortDirection,
-    condition: input.filters.condition,
     ...patch,
   };
 }

@@ -1,17 +1,22 @@
 //! CSV bounds include retained cell slots and preserve its annotation side channel.
+use trivium_engine::annotation::AnnotationPatch;
 use std::{fs, path::Path};
 
 use trivium_engine::{
-    import::csv::{BatchLimits, CsvImporter, MAX_CSV_COLUMNS},
+    import::{
+        csv::{BatchLimits, CsvImporter, MAX_CSV_COLUMNS},
+        options::ImportOptions,
+    },
     jobs::JobContext,
     ops::{
         export::{export_project, ExportProjectPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
         rows::QuerySpec,
     },
     project_io::{
-        read_original_records, INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD,
+        read_original_records, read_project_dataframe, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
+        INTERNAL_SOURCE_RECORD,
     },
     storage::load_flags,
     store::ProjectsStore,
@@ -108,11 +113,12 @@ fn headerless_first_data_values_never_grant_the_annotation_column_allowance() {
             &path,
             None,
             BatchLimits::default(),
-            &trivium_engine::import::options::ImportOptions {
+            &ImportOptions {
                 has_headers: false,
                 recover,
                 ..Default::default()
             },
+            false,
             &JobContext::none(),
         )
         .err()
@@ -128,7 +134,7 @@ fn headerless_first_data_values_never_grant_the_annotation_column_allowance() {
 #[test]
 fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("boundary.csv");
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let mut headers = (0..MAX_CSV_COLUMNS)
         .map(|index| format!("c{index}"))
         .collect::<Vec<_>>();
@@ -140,21 +146,24 @@ fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
     values[0] = "00123".into();
     values[MAX_CSV_COLUMNS - 1] = "last, \"quoted\"\n値".into();
     let body = csv_bytes(&headers, &[values.clone()]);
-    for bytes in [
-        body.clone(),
-        utf16(std::str::from_utf8(&body).unwrap(), false),
-        utf16(std::str::from_utf8(&body).unwrap(), true),
+    for (name, bytes) in [
+        ("utf8.csv", body.clone()),
+        ("utf16le.csv", utf16(std::str::from_utf8(&body).unwrap(), false)),
+        ("utf16be.csv", utf16(std::str::from_utf8(&body).unwrap(), true)),
     ] {
-        fs::write(&path, bytes).unwrap();
-        let mut reader = CsvImporter::open(&path, None, BatchLimits::default()).unwrap();
-        let columns = reader.columns().to_vec();
+        let path = root.path().join(name);
+        fs::write(&path, &bytes).unwrap();
+        let meta = create_project(&store, payload(&path, false)).unwrap().meta;
+        let columns = &meta.columns;
         assert_eq!(columns.len(), MAX_CSV_COLUMNS);
         assert_eq!(columns[0].source, "");
         assert_eq!(columns[0].label, "column 1");
         assert_eq!(columns[1].source, columns[2].source);
         assert_ne!(columns[1].id, columns[2].id);
         assert_eq!(columns.last().unwrap().source, "調査😀");
-        let frame = reader.next_batch(&JobContext::none()).unwrap().unwrap();
+        let frame = read_project_dataframe(&store.project_dir(&meta.id).join("data.parquet"))
+            .unwrap();
+        assert_eq!(frame.height(), 1);
         for index in [0, MAX_CSV_COLUMNS - 1] {
             assert_eq!(
                 frame
@@ -166,7 +175,7 @@ fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
                 Some(values[index].as_str())
             );
         }
-        assert!(reader.next_batch(&JobContext::none()).unwrap().is_none());
+        assert_eq!(fs::read(path).unwrap(), bytes);
     }
 }
 
@@ -187,15 +196,18 @@ fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotation
         .unwrap()
         .meta
         .id;
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("critical".into()),
-            memo: Some(Some("<alice@example.test>\nexact note".into())),
-            tags: Some(vec!["review".into()]),
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("critical".into()),
+                memo: Some(Some("<alice@example.test>\nexact note".into())),
+                tags: Some(vec!["review".into()]),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .unwrap();
@@ -250,15 +262,18 @@ fn maximum_width_repeated_annotated_exports_open_normally_and_restore_annotation
         }
     }
     let latest_note = "new note\r\n\"literal\"";
-    update_flag(
+    update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: restored_id,
             row_index: 0,
-            flag: Some("safe".into()),
-            memo: Some(Some(latest_note.into())),
-            tags: Some(vec!["latest".into()]),
-            bookmarked: Some(false),
+            patch: AnnotationPatch {
+                flag: Some("safe".into()),
+                memo: Some(Some(latest_note.into())),
+                tags: Some(vec!["latest".into()]),
+                bookmarked: Some(false),
+                ..Default::default()
+            },
         },
     )
     .unwrap();
@@ -422,7 +437,7 @@ fn preflush_keeps_multiline_annotation_records_and_the_oversized_row_contract() 
             .collect(),
     ];
     fs::write(&path, csv_bytes(&headers, &rows)).unwrap();
-    let mut reader = CsvImporter::open(
+    let mut reader = CsvImporter::open_with_options(
         &path,
         None,
         BatchLimits {
@@ -430,9 +445,11 @@ fn preflush_keeps_multiline_annotation_records_and_the_oversized_row_contract() 
             max_bytes: 1,
             read_buffer: 3,
         },
+        &ImportOptions::default(),
+        true,
+        &JobContext::none(),
     )
-    .unwrap()
-    .with_annotations(true);
+    .unwrap();
     for (index, physical_line) in [2, 4].into_iter().enumerate() {
         let frame = reader.next_batch(&JobContext::none()).unwrap().unwrap();
         assert_eq!(frame.height(), 1, "one oversized row is still readable");

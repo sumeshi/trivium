@@ -1,5 +1,6 @@
 //! Reserved tag operands share the normal Boolean query and annotation revision.
 use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
     annotation::AnnotationPatch,
@@ -10,7 +11,7 @@ use trivium_engine::{
         self,
         bulk::{BulkAnnotatePayload, BulkUndoPayload},
         export::ExportProjectPayload,
-        flags::UpdateFlagPayload,
+        flags::UpdateAnnotationPayload,
         group::GroupTreePayload,
         iocs::SaveIocsPayload,
         projects::CreateProjectPayload,
@@ -85,15 +86,15 @@ impl Fixture {
     }
 
     fn tags(&self, row_index: usize, tags: Vec<&str>) {
-        ops::flags::update_flag(
+        ops::flags::update_annotation(
             &self.store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: self.id,
                 row_index,
-                flag: None,
-                memo: None,
-                tags: Some(tags.into_iter().map(str::to_owned).collect()),
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    tags: Some(tags.into_iter().map(str::to_owned).collect()),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -101,7 +102,10 @@ impl Fixture {
 
     fn query(&self, search: &str) -> QueryRowsResponse {
         self.query_spec(QuerySpec {
-            search: Some(search.into()),
+            filters: QueryFilters {
+                search: Some(search.into()),
+                ..Default::default()
+            },
             ..Default::default()
         })
     }
@@ -133,7 +137,10 @@ impl Fixture {
             target: "filtered".into(),
             row_indices: None,
             spec: QuerySpec {
-                search: Some(search.into()),
+                filters: QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             patch,
@@ -179,7 +186,10 @@ fn structured_tags_match_literal_inventory_values_and_invalidate_cached_results(
     let f = Fixture::new();
     let ids = |condition: Node| {
         f.query_spec(QuerySpec {
-            condition: Some(condition),
+            filters: QueryFilters {
+                condition: Some(condition),
+                ..Default::default()
+            },
             ..Default::default()
         })
         .rows
@@ -212,8 +222,11 @@ fn structural_tag_rule_shares_filtered_export_and_bulk_targets() {
     let _serial = SERIAL.lock().unwrap();
     let f = Fixture::new();
     let spec = QuerySpec {
-        search: Some("alpha".into()),
-        condition: Some(tag_condition("review", false)),
+        filters: QueryFilters {
+            search: Some("alpha".into()),
+            condition: Some(tag_condition("review", false)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let preview = ops::bulk::bulk_preview(
@@ -280,15 +293,40 @@ fn boolean_tag_search_keeps_source_terms_scope_and_exact_tag_identity() {
         .iter()
         .all(|row| row.memo.is_none()));
     let unflagged = f.query_spec(QuerySpec {
-        search: Some("@tag:review".into()), flag_filter: Some("none".into()), ..Default::default()
+        filters: QueryFilters {
+            search: Some("@tag:review".into()),
+            flag_filter: Some("none".into()),
+            ..Default::default()
+        },
+        ..Default::default()
     });
-    assert_eq!(unflagged.rows.iter().map(|row| row.row_index).collect::<Vec<_>>(), [0, 2]);
-    assert!(f.query_spec(QuerySpec {
-        search: Some("@tag:review".into()), flag_filter: Some("safe".into()), ..Default::default()
-    }).rows.is_empty(), "tag-only rows must not be treated as Safe");
+    assert_eq!(
+        unflagged
+            .rows
+            .iter()
+            .map(|row| row.row_index)
+            .collect::<Vec<_>>(),
+        [0, 2]
+    );
+    assert!(
+        f.query_spec(QuerySpec {
+            filters: QueryFilters {
+                search: Some("@tag:review".into()),
+                flag_filter: Some("safe".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .rows
+        .is_empty(),
+        "tag-only rows must not be treated as Safe"
+    );
     let chosen_source = f.query_spec(QuerySpec {
-        search: Some("@tag:review|:gamma".into()),
-        search_columns: Some(vec![f.columns["tag"].clone()]),
+        filters: QueryFilters {
+            search: Some("@tag:review|:gamma".into()),
+            search_columns: Some(vec![f.columns["tag"].clone()]),
+            ..Default::default()
+        },
         ..Default::default()
     });
     assert_eq!(
@@ -306,8 +344,11 @@ fn boolean_tag_search_keeps_source_terms_scope_and_exact_tag_identity() {
         negated: false,
     });
     let filtered = f.query_spec(QuerySpec {
-        search: Some("@tag:review|message:gamma".into()),
-        condition: Some(condition),
+        filters: QueryFilters {
+            search: Some("@tag:review|message:gamma".into()),
+            condition: Some(condition),
+            ..Default::default()
+        },
         ..Default::default()
     });
     assert_eq!(
@@ -319,10 +360,12 @@ fn boolean_tag_search_keeps_source_terms_scope_and_exact_tag_identity() {
         [0, 2]
     );
     let descending = f.query_spec(QuerySpec {
-        search: Some("@tag:review".into()),
+        filters: QueryFilters {
+            search: Some("@tag:review".into()),
+            ..Default::default()
+        },
         sort_key: Some(f.columns["message"].clone()),
         sort_direction: Some("desc".into()),
-        ..Default::default()
     });
     assert_eq!(
         descending
@@ -362,7 +405,10 @@ fn quoted_and_encoded_tags_preserve_arbitrary_literals_without_syntax_injection(
                 QueryRowsPayload {
                     project_id: f.id,
                     spec: QuerySpec {
-                        search: Some(search.into()),
+                        filters: QueryFilters {
+                            search: Some(search.into()),
+                            ..Default::default()
+                        },
                         ..Default::default()
                     },
                     offset: None,
@@ -415,9 +461,12 @@ fn tag_only_resolution_reads_annotations_without_source_columns_or_full_text() {
             &f.store,
             f.id,
             &QuerySpec {
-                search,
-                condition,
-                search_columns: Some(vec!["unused-source-scope".into()]),
+                filters: QueryFilters {
+                    search,
+                    condition,
+                    search_columns: Some(vec!["unused-source-scope".into()]),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             &JobContext::none(),
@@ -520,7 +569,10 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
             column: f.columns["kind"].clone(),
             rare_max: 1,
             spec: QuerySpec {
-                search: Some(search.into()),
+                filters: QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         },
@@ -533,11 +585,10 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
         &f.store,
         GroupTreePayload {
             project_id: f.id,
-            search: Some(search.into()),
-            search_columns: None,
-            flag_filter: None,
-            bookmarked_only: None,
-            condition: None,
+            filters: QueryFilters {
+                search: Some(search.into()),
+                ..Default::default()
+            },
             group_columns: vec![f.columns["kind"].clone()],
             group_granularities: vec![],
             time_column: None,
@@ -556,7 +607,10 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
             destination: destination.to_string_lossy().into_owned(),
             scope: Some("filtered".into()),
             spec: QuerySpec {
-                search: Some(search.into()),
+                filters: QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             columns: Some(vec![f.columns["message"].clone()]),
@@ -578,7 +632,10 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
             target: "filtered".into(),
             row_indices: None,
             spec: QuerySpec {
-                search: Some(search.into()),
+                filters: QueryFilters {
+                    search: Some(search.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             patch: AnnotationPatch::default(),

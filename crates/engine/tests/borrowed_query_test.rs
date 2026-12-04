@@ -1,5 +1,10 @@
 //! Compare indexed Polars evaluation with the scalar condition evaluator and
 //! measure real heap allocations independently of timing and mocked counters.
+use trivium_engine::ops::rows::QueryFilters;
+#[path = "support/bound_eval.rs"]
+mod bound_eval;
+use bound_eval::{eval_prepared, search_to_node};
+
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -9,7 +14,7 @@ use std::{
 use polars::prelude::*;
 use serde_json::Value;
 use trivium_engine::{
-    condition::{and_nodes, search_to_node, Condition, Group, GroupKind, Node, Op, PreparedNode},
+    condition::{Condition, Group, GroupKind, Node, Op, PreparedNode},
     jobs::JobContext,
     ops::rows::{resolve_target, QuerySpec},
     value_utils::anyvalue_to_search_string,
@@ -55,9 +60,12 @@ fn condition(column: &str, op: Op, values: &[&str], negated: bool) -> Node {
 
 // Use the current scalar evaluator to check the indexed-column adapter.
 fn scalar_rows(df: &DataFrame, spec: &QuerySpec) -> Result<Vec<usize>, String> {
-    let search = search_to_node(spec.search.as_deref().unwrap_or_default())?;
-    let node = match (search, spec.condition.clone()) {
-        (Some(search), Some(condition)) => Some(and_nodes(search, condition)),
+    let search = search_to_node(spec.filters.search.as_deref().unwrap_or_default())?;
+    let node = match (search, spec.filters.condition.clone()) {
+        (Some(search), Some(condition)) => Some(Node::Group(Group {
+            kind: GroupKind::And,
+            children: vec![search, condition],
+        })),
         (Some(node), None) | (None, Some(node)) => Some(node),
         (None, None) => None,
     };
@@ -73,7 +81,7 @@ fn scalar_rows(df: &DataFrame, spec: &QuerySpec) -> Result<Vec<usize>, String> {
                 row.insert(column.name().to_string(), Value::String(text));
             }
         }
-        if prepared.eval(&row).map_err(|error| error.to_string())? {
+        if eval_prepared(&prepared, &row).map_err(|error| error.to_string())? {
             output.push(index);
         }
     }
@@ -120,7 +128,10 @@ fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
             borrowed_rows(
                 &df,
                 &QuerySpec {
-                    condition: Some(condition("text", op, &[value], false)),
+                    filters: QueryFilters {
+                        condition: Some(condition("text", op, &[value], false)),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
             )
@@ -133,7 +144,10 @@ fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
             format!("text:\"{needle}\""),
         ] {
             let spec = QuerySpec {
-                search: Some(search.clone()),
+                filters: QueryFilters {
+                    search: Some(search.clone()),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             assert_eq!(borrowed_rows(&df, &spec).unwrap(), expected, "{search}");
@@ -152,7 +166,10 @@ fn literal_search_and_text_operators_follow_regex_unicode_simple_folding() {
         );
     }
     let spec = QuerySpec {
-        condition: Some(condition("text", Op::Eq, &["ΟΣ"], false)),
+        filters: QueryFilters {
+            condition: Some(condition("text", Op::Eq, &["ΟΣ"], false)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(borrowed_rows(&df, &spec).unwrap(), [0]);
@@ -199,7 +216,10 @@ fn strings_null_unicode_negation_groups_and_typed_values_match_scalar_evaluator(
                 &[][..],
             ] {
                 let spec = QuerySpec {
-                    condition: Some(condition("TEXT", op, values, negated)),
+                    filters: QueryFilters {
+                        condition: Some(condition("TEXT", op, values, negated)),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 };
                 assert_eq!(
@@ -220,7 +240,10 @@ fn strings_null_unicode_negation_groups_and_typed_values_match_scalar_evaluator(
         "integer:9007199254740993",
     ] {
         let spec = QuerySpec {
-            search: Some(search.into()),
+            filters: QueryFilters {
+                search: Some(search.into()),
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(
@@ -230,19 +253,22 @@ fn strings_null_unicode_negation_groups_and_typed_values_match_scalar_evaluator(
         );
     }
     let spec = QuerySpec {
-        condition: Some(Node::Group(Group {
-            kind: GroupKind::Or,
-            children: vec![
-                condition("integer", Op::Gt, &["9007199254740992"], false),
-                Node::Group(Group {
-                    kind: GroupKind::And,
-                    children: vec![
-                        condition("text", Op::Eq, &["0007"], false),
-                        condition("bool", Op::Eq, &["true"], true),
-                    ],
-                }),
-            ],
-        })),
+        filters: QueryFilters {
+            condition: Some(Node::Group(Group {
+                kind: GroupKind::Or,
+                children: vec![
+                    condition("integer", Op::Gt, &["9007199254740992"], false),
+                    Node::Group(Group {
+                        kind: GroupKind::And,
+                        children: vec![
+                            condition("text", Op::Eq, &["0007"], false),
+                            condition("bool", Op::Eq, &["true"], true),
+                        ],
+                    }),
+                ],
+            })),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(borrowed_rows(&df, &spec), scalar_rows(&df, &spec));
@@ -289,7 +315,10 @@ fn raw_large_integers_datetime_offsets_ns_and_errors_match_scalar_evaluator() {
         for op in [Op::Eq, Op::Ne, Op::Gt, Op::Ge, Op::Lt, Op::Le] {
             for negated in [false, true] {
                 let spec = QuerySpec {
-                    condition: Some(condition("value", op, &operands, negated)),
+                    filters: QueryFilters {
+                        condition: Some(condition("value", op, &operands, negated)),
+                        ..Default::default()
+                    },
                     ..Default::default()
                 };
                 assert_eq!(
@@ -302,7 +331,10 @@ fn raw_large_integers_datetime_offsets_ns_and_errors_match_scalar_evaluator() {
     }
     let df = DataFrame::new_infer_height(vec![Series::new("value".into(), ["a"]).into()]).unwrap();
     let bad = QuerySpec {
-        condition: Some(condition("value", Op::Regex, &["["], false)),
+        filters: QueryFilters {
+            condition: Some(condition("value", Op::Regex, &["["], false)),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(borrowed_rows(&df, &bad), scalar_rows(&df, &bad));
@@ -316,13 +348,16 @@ fn exact_column_names_take_precedence_over_case_insensitive_aliases() {
     ])
     .unwrap();
     let spec = QuerySpec {
-        condition: Some(Node::Group(Group {
-            kind: GroupKind::And,
-            children: vec![
-                condition("Name", Op::Eq, &["a"], false),
-                condition("name", Op::Eq, &["x"], false),
-            ],
-        })),
+        filters: QueryFilters {
+            condition: Some(Node::Group(Group {
+                kind: GroupKind::And,
+                children: vec![
+                    condition("Name", Op::Eq, &["a"], false),
+                    condition("name", Op::Eq, &["x"], false),
+                ],
+            })),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(borrowed_rows(&df, &spec).unwrap(), vec![0]);
@@ -352,15 +387,24 @@ fn string_query_allocations_are_bounded_as_row_count_increases() {
     for spec in [
         QuerySpec::default(),
         QuerySpec {
-            condition: Some(condition("value", Op::Contains, &["NEEDLE"], false)),
+            filters: QueryFilters {
+                condition: Some(condition("value", Op::Contains, &["NEEDLE"], false)),
+                ..Default::default()
+            },
             ..Default::default()
         },
         QuerySpec {
-            condition: Some(condition("value", Op::Eq, &["keep needle"], false)),
+            filters: QueryFilters {
+                condition: Some(condition("value", Op::Eq, &["keep needle"], false)),
+                ..Default::default()
+            },
             ..Default::default()
         },
         QuerySpec {
-            search: Some("needle".into()),
+            filters: QueryFilters {
+                search: Some("needle".into()),
+                ..Default::default()
+            },
             ..Default::default()
         },
     ] {
@@ -377,7 +421,7 @@ fn string_query_allocations_are_bounded_as_row_count_increases() {
             "per-row allocations returned: {small_allocations} -> {large_allocations}, {spec:?}"
         );
         let (_, scalar_allocations) = allocations(|| scalar_rows(&large, &spec).unwrap());
-        if spec.condition.is_some() || spec.search.is_some() {
+        if spec.filters.condition.is_some() || spec.filters.search.is_some() {
             assert!(
                 scalar_allocations > large_allocations * 100,
                 "scalar={scalar_allocations}, borrowed={large_allocations}"
@@ -405,10 +449,12 @@ fn selective_sort_allocations_follow_matches_instead_of_source_rows() {
     let small = frame(1000);
     let large = frame(20000);
     let spec = QuerySpec {
-        condition: Some(condition("selected", Op::Eq, &["keep"], false)),
+        filters: QueryFilters {
+            condition: Some(condition("selected", Op::Eq, &["keep"], false)),
+            ..Default::default()
+        },
         sort_key: Some("rank".into()),
         sort_direction: Some("asc".into()),
-        ..Default::default()
     };
     borrowed_rows(&small, &spec).unwrap();
     let (small_rows, small_allocations) = allocations(|| borrowed_rows(&small, &spec).unwrap());

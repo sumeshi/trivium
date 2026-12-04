@@ -63,6 +63,17 @@
   .filter-secondary { flex-wrap: wrap; }
   .filter-secondary .search-controls { flex-basis: 100%; }
   .filter-primary .flag-menu { left: 50%; transform: translateX(-50%); }
+  .filter-secondary .column-picker { position: static; }
+  .filter-secondary .column-picker .column-panel {
+    top: calc(var(--filter-toolbar-height) + 6px);
+    left: 0;
+    right: auto;
+    width: min(270px, 100%);
+    max-height: min(440px, 65vh, calc(100% - var(--filter-toolbar-height) - 6px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .filter-secondary .column-picker .column-panel ul { flex: 0 0 auto; overflow: visible; }
 }
 
 .row-jump-field {
@@ -213,9 +224,9 @@ button.primary:focus-visible {
 }
 
 button.primary {
-  background: var(--accent);
-  color: var(--accent-contrast);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  color: var(--accent-fill-text);
+  border-color: var(--accent-fill-border);
 }
 
 button.primary:not(:disabled):hover {
@@ -299,15 +310,15 @@ button.compact-action {
 }
 
 .export-button {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-contrast);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill-border);
+  color: var(--accent-fill-text);
   font-weight: 600;
 }
 
 .export-button:hover {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill-border);
   filter: brightness(1.06);
 }
 

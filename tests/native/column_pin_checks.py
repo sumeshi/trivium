@@ -394,7 +394,6 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         wait_for(lambda: [entry for entry in web.trace() if entry["name"] == "save_view_state"
             and entry["request"].get("projectId") == data["id"] and "result" not in entry and "error" not in entry],
             lambda pending: not pending, "closed case finishes its saved-view writes")
-        web.command("set_hidden_columns", {"projectId": data["id"], "hidden_columns": original.get("hiddenColumns", [])})
         web.command("save_view_state", {"projectId": data["id"], "state": original})
         if other:
             web.named(f"Close {source.name}")

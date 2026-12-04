@@ -5,6 +5,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
@@ -13,7 +14,7 @@ use trivium_engine::models::{FlagEntry, UpdateFlagResponse};
 use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::flags::{update_flag, UpdateFlagPayload};
+use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::{load_project, CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::storage::load_flags;
@@ -57,18 +58,21 @@ fn update(
     tags: Option<Vec<&str>>,
     bookmarked: Option<bool>,
 ) -> UpdateFlagResponse {
-    update_flag(
+    update_annotation(
         store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index,
-            flag: flag.map(str::to_string),
-            memo: memo.map(|value| value.map(str::to_string)),
-            tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
-            bookmarked,
+            patch: AnnotationPatch {
+                flag: flag.map(str::to_string),
+                memo: memo.map(|value| value.map(str::to_string)),
+                tags: tags.map(|values| values.into_iter().map(str::to_string).collect()),
+                bookmarked,
+                ..Default::default()
+            },
         },
     )
-    .expect("update_flag failed")
+    .expect("update_annotation failed")
 }
 
 fn bulk(
@@ -85,10 +89,7 @@ fn bulk(
         row_indices: None,
         preview_token: None,
         spec: QuerySpec {
-            search: None,
-            search_columns: None,
-            flag_filter: None,
-            condition: None,
+            filters: QueryFilters::default(),
             ..Default::default()
         },
         patch: AnnotationPatch {
@@ -129,17 +130,17 @@ fn annotate_all_fields(store: &ProjectsStore, id: Uuid, row_index: usize) {
 #[test]
 fn payloads_keep_the_omitted_and_explicit_clear_contract() {
     let project_id = Uuid::new_v4();
-    let omitted: UpdateFlagPayload = serde_json::from_value(serde_json::json!({
+    let omitted: UpdateAnnotationPayload = serde_json::from_value(serde_json::json!({
         "projectId": project_id,
         "row_index": 0,
     }))
     .expect("omitted annotation fields");
-    assert_eq!(omitted.flag, None);
-    assert_eq!(omitted.memo, None);
-    assert_eq!(omitted.tags, None);
-    assert_eq!(omitted.bookmarked, None);
+    assert_eq!(omitted.patch.flag, None);
+    assert_eq!(omitted.patch.memo, None);
+    assert_eq!(omitted.patch.tags, None);
+    assert_eq!(omitted.patch.bookmarked, None);
 
-    let explicit: UpdateFlagPayload = serde_json::from_value(serde_json::json!({
+    let explicit: UpdateAnnotationPayload = serde_json::from_value(serde_json::json!({
         "projectId": project_id,
         "row_index": 0,
         "flag": "",
@@ -148,10 +149,10 @@ fn payloads_keep_the_omitted_and_explicit_clear_contract() {
         "bookmarked": false,
     }))
     .expect("explicit annotation fields");
-    assert_eq!(explicit.flag, Some(String::new()));
-    assert_eq!(explicit.memo, Some(None));
-    assert_eq!(explicit.tags, Some(Vec::new()));
-    assert_eq!(explicit.bookmarked, Some(false));
+    assert_eq!(explicit.patch.flag, Some(String::new()));
+    assert_eq!(explicit.patch.memo, Some(None));
+    assert_eq!(explicit.patch.tags, Some(Vec::new()));
+    assert_eq!(explicit.patch.bookmarked, Some(false));
 
     let bulk: BulkAnnotatePayload = serde_json::from_value(serde_json::json!({
         "projectId": project_id,
@@ -230,15 +231,7 @@ fn omitted_fields_keep_values_and_explicit_empties_clear_them() {
 
     // Explicit empty flag, empty memo, empty tags, and false bookmark clear
     // those fields. The entry survives while one field still has content.
-    update(
-        &store,
-        id,
-        0,
-        Some(""),
-        Some(Some("")),
-        None,
-        Some(false),
-    );
+    update(&store, id, 0, Some(""), Some(Some("")), None, Some(false));
     let entry = stored(&store, id, 0).expect("entry must survive while tags remain");
     assert_eq!(entry.flag, "");
     assert_eq!(entry.memo, None);
@@ -264,15 +257,7 @@ fn omitted_fields_keep_values_and_explicit_empties_clear_them() {
 fn bulk_flag_clear_keeps_tags_bookmarks_and_memos() {
     let (root, store, id) = setup();
     annotate_all_fields(&store, id, 0);
-    update(
-        &store,
-        id,
-        1,
-        None,
-        None,
-        Some(vec!["tag-only"]),
-        None,
-    );
+    update(&store, id, 1, None, None, Some(vec!["tag-only"]), None);
 
     assert_eq!(
         bulk(&store, id, Some(""), None, None, None),
@@ -367,8 +352,12 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
         )
         .expect("export note");
         let mut reader = csv::Reader::from_path(&destination).expect("read exported CSV");
-        let memo_column = reader.headers().unwrap().iter()
-            .position(|header| header == "trivium-memo").expect("memo header");
+        let memo_column = reader
+            .headers()
+            .unwrap()
+            .iter()
+            .position(|header| header == "trivium-memo")
+            .expect("memo header");
         let record = reader.records().next().unwrap().expect("exported row");
         assert_eq!(record.get(memo_column), Some(*note));
 
@@ -383,7 +372,13 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
             },
         )
         .expect("restore exported annotations");
-        assert_eq!(stored(&reopened, restored.meta.id, 0).unwrap().memo.as_deref(), Some(*note));
+        assert_eq!(
+            stored(&reopened, restored.meta.id, 0)
+                .unwrap()
+                .memo
+                .as_deref(),
+            Some(*note)
+        );
     }
     // Empty text still clears a memo without turning a whitespace-only note into deletion.
     update(&store, id, 0, None, Some(Some("")), None, None);

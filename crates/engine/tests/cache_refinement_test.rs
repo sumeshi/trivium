@@ -1,6 +1,7 @@
 //! Cached AND refinements retain source identities and the public query contract.
 
 use std::{collections::HashMap, fs, sync::Mutex, time::Duration};
+use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::{NamedFrom, Series};
 use trivium_engine::{
@@ -9,7 +10,7 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{create_project, CreateProjectPayload},
         rows::{
             clear_result_cache, locate_project_row, query_project_rows, result_cache_stats,
@@ -88,8 +89,11 @@ impl Fixture {
 
     fn base(&self) -> QuerySpec {
         QuerySpec {
-            search: Some("powershell".into()),
-            search_columns: Some(vec![self.col("command")]),
+            filters: QueryFilters {
+                search: Some("powershell".into()),
+                search_columns: Some(vec![self.col("command")]),
+                ..Default::default()
+            },
             ..Default::default()
         }
     }
@@ -120,15 +124,17 @@ impl Fixture {
     }
 
     fn annotate(&self, row_index: usize, tag: &str, bookmarked: bool) {
-        update_flag(
+        update_annotation(
             &self.store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: self.id,
                 row_index,
-                flag: Some("critical".into()),
-                memo: None,
-                tags: Some(vec![tag.into()]),
-                bookmarked: Some(bookmarked),
+                patch: AnnotationPatch {
+                    flag: Some("critical".into()),
+                    tags: Some(vec![tag.into()]),
+                    bookmarked: Some(bookmarked),
+                    ..Default::default()
+                },
             },
         )
         .unwrap();
@@ -247,19 +253,19 @@ fn appended_search_and_conditions_read_only_residual_columns_and_share_operation
     let mut spec = f.base();
     assert_eq!(f.locate(7, &spec).total_filtered_rows, 6);
     let keep = clause(f.col("status"), Op::Eq, "keep");
-    spec.condition = Some(keep.clone());
+    spec.filters.condition = Some(keep.clone());
     reset_project_read_counters();
     assert_eq!(f.locate(7, &spec).position, Some(3));
     assert_projection(&[f.col("status")]);
     let residual_bytes = project_read_stats().column_bytes;
     assert!(residual_bytes > 0);
 
-    spec.search = Some(format!("powershell {}:encoded", f.col("detail")));
+    spec.filters.search = Some(format!("powershell {}:encoded", f.col("detail")));
     reset_project_read_counters();
     assert_eq!(f.locate(7, &spec).position, Some(2));
     assert_projection(&[f.col("detail")]);
 
-    spec.condition = Some(group(
+    spec.filters.condition = Some(group(
         GroupKind::And,
         vec![keep, clause(f.col("rank"), Op::Ge, "3")],
     ));
@@ -277,7 +283,7 @@ fn appended_search_and_conditions_read_only_residual_columns_and_share_operation
 
     clear_result_cache();
     let mut first_refinement = f.base();
-    first_refinement.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
+    first_refinement.filters.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
     reset_project_read_counters();
     f.locate(7, &first_refinement);
     assert!(
@@ -292,13 +298,16 @@ fn all_matching_bases_skip_satisfied_columns_without_a_candidate_mask() {
     clear_result_cache();
     let f = Fixture::csv();
     let mut spec = QuerySpec {
-        search: Some("r".into()),
-        search_columns: Some(vec![f.col("label")]),
+        filters: QueryFilters {
+            search: Some("r".into()),
+            search_columns: Some(vec![f.col("label")]),
+            ..Default::default()
+        },
         ..Default::default()
     };
     assert_eq!(f.locate(7, &spec).total_filtered_rows, 8);
     f.annotate(2, "review", false);
-    spec.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
+    spec.filters.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
     reset_project_read_counters();
     assert_eq!(f.locate(7, &spec).position, Some(5));
     assert_projection(&[f.col("status")]);
@@ -313,10 +322,10 @@ fn unqualified_appended_word_and_opaque_or_children_keep_their_meaning() {
     clear_result_cache();
     let f = Fixture::csv();
     let mut base = f.base();
-    base.search_columns = Some(vec![f.col("command"), f.col("detail")]);
+    base.filters.search_columns = Some(vec![f.col("command"), f.col("detail")]);
     assert_eq!(f.locate(4, &base).total_filtered_rows, 7);
     let mut refined = base.clone();
-    refined.search = Some("powershell encoded".into());
+    refined.filters.search = Some("powershell encoded".into());
     assert_eq!(f.locate(7, &refined).total_filtered_rows, 4);
     compare_fresh(&f, &refined, &[0, 3, 5, 7]);
 
@@ -329,10 +338,10 @@ fn unqualified_appended_word_and_opaque_or_children_keep_their_meaning() {
         ],
     );
     base = f.base();
-    base.condition = Some(opaque.clone());
+    base.filters.condition = Some(opaque.clone());
     assert_eq!(f.locate(7, &base).total_filtered_rows, 6);
     refined = base.clone();
-    refined.condition = Some(group(
+    refined.filters.condition = Some(group(
         GroupKind::And,
         vec![opaque, clause(f.col("rank"), Op::Ge, "3")],
     ));
@@ -350,48 +359,63 @@ fn widened_or_edited_or_removed_predicates_never_lose_rows_outside_the_old_base(
     let keep = clause(f.col("status"), Op::Eq, "keep");
     let high = clause(f.col("rank"), Op::Ge, "3");
     let constrained = QuerySpec {
-        condition: Some(group(GroupKind::And, vec![keep.clone(), high.clone()])),
+        filters: QueryFilters {
+            condition: Some(group(GroupKind::And, vec![keep.clone(), high.clone()])),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let mut widened = base.clone();
-    widened.search = Some("powershell|bash".into());
+    widened.filters.search = Some("powershell|bash".into());
     let mut edited = base.clone();
-    edited.search = Some("bash".into());
+    edited.filters.search = Some("bash".into());
     let removed = QuerySpec {
-        condition: Some(keep.clone()),
+        filters: QueryFilters {
+            condition: Some(keep.clone()),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let changed = QuerySpec {
-        condition: Some(group(
-            GroupKind::And,
-            vec![clause(f.col("status"), Op::Eq, "drop"), high],
-        )),
+        filters: QueryFilters {
+            condition: Some(group(
+                GroupKind::And,
+                vec![clause(f.col("status"), Op::Eq, "drop"), high],
+            )),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let nested_base = QuerySpec {
-        condition: Some(group(
-            GroupKind::And,
-            vec![
-                keep.clone(),
-                group(GroupKind::Or, vec![clause(f.col("rank"), Op::Eq, "2")]),
-            ],
-        )),
+        filters: QueryFilters {
+            condition: Some(group(
+                GroupKind::And,
+                vec![
+                    keep.clone(),
+                    group(GroupKind::Or, vec![clause(f.col("rank"), Op::Eq, "2")]),
+                ],
+            )),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let nested_widened = QuerySpec {
-        condition: Some(group(
-            GroupKind::And,
-            vec![
-                keep,
-                group(
-                    GroupKind::Or,
-                    vec![
-                        clause(f.col("rank"), Op::Eq, "2"),
-                        clause(f.col("rank"), Op::Eq, "3"),
-                    ],
-                ),
-            ],
-        )),
+        filters: QueryFilters {
+            condition: Some(group(
+                GroupKind::And,
+                vec![
+                    keep,
+                    group(
+                        GroupKind::Or,
+                        vec![
+                            clause(f.col("rank"), Op::Eq, "2"),
+                            clause(f.col("rank"), Op::Eq, "3"),
+                        ],
+                    ),
+                ],
+            )),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     for (old, new, expected) in [
@@ -425,29 +449,47 @@ fn scope_flag_bookmark_and_sort_changes_require_a_new_population() {
     let base = f.base();
     let keep = Some(clause(f.col("status"), Op::Eq, "keep"));
     let scope = QuerySpec {
-        condition: keep.clone(),
-        search_columns: Some(vec![f.col("command"), f.col("detail")]),
+        filters: QueryFilters {
+            condition: keep.clone(),
+            search_columns: Some(vec![f.col("command"), f.col("detail")]),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let scope_old = QuerySpec {
-        search_columns: Some(vec![f.col("command"), f.col("detail")]),
+        filters: QueryFilters {
+            search_columns: Some(vec![f.col("command"), f.col("detail")]),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let scope_reordered = QuerySpec {
-        condition: keep.clone(),
-        search_columns: Some(vec![f.col("detail"), f.col("command")]),
+        filters: QueryFilters {
+            condition: keep.clone(),
+            search_columns: Some(vec![f.col("detail"), f.col("command")]),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let flagged = QuerySpec {
-        flag_filter: Some("critical".into()),
+        filters: QueryFilters {
+            flag_filter: Some("critical".into()),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let bookmarked = QuerySpec {
-        bookmarked_only: Some(true),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let plain = QuerySpec {
-        condition: keep.clone(),
+        filters: QueryFilters {
+            condition: keep.clone(),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     let descending = QuerySpec {
@@ -456,12 +498,18 @@ fn scope_flag_bookmark_and_sort_changes_require_a_new_population() {
         ..base.clone()
     };
     let ascending = QuerySpec {
-        condition: keep.clone(),
+        filters: QueryFilters {
+            condition: keep.clone(),
+            ..descending.clone().filters
+        },
         sort_direction: Some("asc".into()),
         ..descending.clone()
     };
     let other_sort = QuerySpec {
-        condition: keep,
+        filters: QueryFilters {
+            condition: keep,
+            ..descending.clone().filters
+        },
         sort_key: Some(f.col("label")),
         ..descending.clone()
     };
@@ -496,7 +544,7 @@ fn descending_refinement_keeps_source_order_for_ties_without_reading_sort_keys()
         ..f.base()
     };
     assert_eq!(f.locate(6, &spec).position, Some(0));
-    spec.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
+    spec.filters.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
     reset_project_read_counters();
     assert_eq!(f.locate(0, &spec).position, Some(2));
     assert_projection(&[f.col("status")]);
@@ -509,17 +557,19 @@ fn annotation_only_refinement_keeps_a_full_cached_order_without_decoding_values(
     clear_result_cache();
     let f = Fixture::csv();
     let mut spec = QuerySpec {
-        search: Some("label:r".into()),
+        filters: QueryFilters {
+            search: Some("label:r".into()),
+            ..Default::default()
+        },
         sort_key: Some(f.col("rank")),
         sort_direction: Some("desc".into()),
-        ..Default::default()
     };
     assert_eq!(f.locate(0, &spec).total_filtered_rows, 8);
     f.annotate(0, "triage", true);
     f.annotate(2, "other", true);
     f.annotate(5, "triage", false);
     f.annotate(7, "triage", false);
-    spec.search = Some("label:r @tag:triage".into());
+    spec.filters.search = Some("label:r @tag:triage".into());
     reset_project_read_counters();
     assert_eq!(f.locate(0, &spec).position, Some(2));
     assert_projection(&[]);
@@ -546,7 +596,7 @@ fn json_numeric_refinements_preserve_exact_decimals_null_missing_and_cell_text()
     );
     let mut spec = f.base();
     f.locate(3, &spec);
-    spec.condition = Some(clause(f.col("n"), Op::Gt, "9007199254740992"));
+    spec.filters.condition = Some(clause(f.col("n"), Op::Gt, "9007199254740992"));
     reset_project_read_counters();
     assert_eq!(f.locate(3, &spec).total_filtered_rows, 4);
     assert_projection(&[f.col("n")]);
@@ -569,7 +619,7 @@ fn json_numeric_refinements_preserve_exact_decimals_null_missing_and_cell_text()
     compare_fresh(&f, &spec, &[0, 1, 2, 3]);
     clear_result_cache();
     f.locate(3, &spec);
-    spec.condition = Some(group(
+    spec.filters.condition = Some(group(
         GroupKind::And,
         vec![
             clause(f.col("n"), Op::Gt, "9007199254740992"),
@@ -589,7 +639,7 @@ fn fresh_annotations_can_refine_data_only_bases_but_not_stale_annotation_populat
     f.locate(7, &base);
     f.annotate(0, "triage", true);
     let mut tagged = base.clone();
-    tagged.search = Some("powershell @tag:triage".into());
+    tagged.filters.search = Some("powershell @tag:triage".into());
     reset_project_read_counters();
     assert_eq!(f.locate(0, &tagged).position, Some(0));
     assert_projection(&[]);
@@ -611,7 +661,7 @@ fn fresh_annotations_can_refine_data_only_bases_but_not_stale_annotation_populat
     clear_result_cache();
     f.locate(5, &tagged);
     f.annotate(7, "triage", false);
-    tagged.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
+    tagged.filters.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
     reset_project_read_counters();
     assert_eq!(f.locate(7, &tagged).position, Some(2));
     assert_projection(&[f.col("command"), f.col("status")]);
@@ -648,7 +698,10 @@ fn changed_data_rejects_both_exact_and_refinement_results_without_reassigning_ro
         .set_modified(modified + Duration::from_secs(1))
         .unwrap();
     let refined = QuerySpec {
-        condition: Some(clause(f.col("status"), Op::Eq, "keep")),
+        filters: QueryFilters {
+            condition: Some(clause(f.col("status"), Op::Eq, "keep")),
+            ..base.clone().filters
+        },
         ..base.clone()
     };
     reset_project_read_counters();
@@ -668,7 +721,7 @@ fn empty_cached_bases_still_validate_complete_new_predicates() {
     clear_result_cache();
     let f = Fixture::csv();
     let mut base = f.base();
-    base.search = Some("does-not-exist".into());
+    base.filters.search = Some("does-not-exist".into());
     assert_eq!(f.locate(0, &base).total_filtered_rows, 0);
     let mut deep = clause(f.col("status"), Op::Eq, "keep");
     for _ in 0..64 {
@@ -688,7 +741,10 @@ fn empty_cached_bases_still_validate_complete_new_predicates() {
         deep,
     ] {
         let spec = QuerySpec {
-            condition: Some(invalid),
+            filters: QueryFilters {
+                condition: Some(invalid),
+                ..base.clone().filters
+            },
             ..base.clone()
         };
         let error = locate_project_row(
@@ -703,7 +759,10 @@ fn empty_cached_bases_still_validate_complete_new_predicates() {
         assert!(!error.to_string().is_empty());
     }
     let spec = QuerySpec {
-        search: Some(vec!["does-not-exist"; 65].join(" ")),
+        filters: QueryFilters {
+            search: Some(vec!["does-not-exist"; 65].join(" ")),
+            ..base.filters
+        },
         ..base
     };
     assert!(query_project_rows(
@@ -725,7 +784,10 @@ fn bounded_cache_evicts_old_queries_and_retains_recent_exact_results() {
     let f = Fixture::csv();
     let specs: Vec<_> = (0..10)
         .map(|row| QuerySpec {
-            condition: Some(clause(f.col("label"), Op::Ne, &format!("r{row}"))),
+            filters: QueryFilters {
+                condition: Some(clause(f.col("label"), Op::Ne, &format!("r{row}"))),
+                ..f.base().filters
+            },
             ..f.base()
         })
         .collect();
@@ -775,7 +837,7 @@ fn sparse_refinement_preserves_original_ids_across_decoded_batch_boundaries() {
     let f = Fixture::new("csv", &source);
     let mut spec = f.base();
     assert_eq!(f.locate(16409, &spec).position, Some(2));
-    spec.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
+    spec.filters.condition = Some(clause(f.col("status"), Op::Eq, "keep"));
     reset_project_read_counters();
     let found = f.locate(16409, &spec);
     assert_eq!((found.position, found.total_filtered_rows), (Some(1), 2));

@@ -1,4 +1,5 @@
 use trivium_engine::condition::{Condition, Node, Op, PreparedNode};
+use trivium_engine::ops::rows::QueryFilters;
 
 fn prepared(values: &[&str], negated: bool) -> PreparedNode {
     PreparedNode::prepare(&Node::Condition(Condition {
@@ -180,8 +181,11 @@ fn column_scan_matches_row_evaluation_across_chunks_scopes_and_negation() {
                         resolve_target(
                             &frame,
                             &QuerySpec {
-                                condition: Some(condition),
-                                search_columns: scope.clone(),
+                                filters: QueryFilters {
+                                    condition: Some(condition),
+                                    search_columns: scope.clone(),
+                                    ..Default::default()
+                                },
                                 ..Default::default()
                             },
                             &columns,

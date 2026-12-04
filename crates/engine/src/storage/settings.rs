@@ -1,13 +1,16 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use super::sqlite::connect_existing;
 
 pub fn load_setting_bytes(project_dir: &Path, key: &str) -> Result<Option<Vec<u8>>> {
-    let db = connect_existing(project_dir)?;
+    load_setting_bytes_on(&connect_existing(project_dir)?, key)
+}
+
+pub(super) fn load_setting_bytes_on(db: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
     Ok(db
         .query_row("SELECT value FROM settings WHERE key=?1", [key], |row| {
             row.get(0)

@@ -8,8 +8,7 @@ const {createWorkspaceController}=await import('./src/lib/workspaceController.ts
 const {normalizeRow}=await import('./src/lib/components/project_view/state.ts');
 const workspace=createWorkspaceController();
 globalThis.__workspace=workspace;
-workspace.projectDetail.set({project:{meta:{id:'restored-csv',total_records:5}},columns:['message','pending','blank'],columns_meta:[],
- hidden_columns:[],column_max_chars:{},column_kinds:{message:'string'},iocs:[],});
+workspace.projectDetail.set({project:{meta:{id:'restored-csv',total_records:5}},columns:['message','pending','blank'],columns_meta:[],column_max_chars:{},column_kinds:{message:'string'},iocs:[],});
 workspace.currentProjectId.set('restored-csv');
 workspace.totalRows.set(5);workspace.totalFilteredRows.set(5);workspace.viewportHeight.set(160);
 workspace.queryCountKnown.set(false);workspace.appliedResultLoading.set(true);
@@ -58,7 +57,7 @@ const workspace=createWorkspaceController();globalThis.__workspace=workspace;
 const columns=Array.from({length:120},(_,i)=>'c'+i);
 let detail={project:{meta:{id:'stable-table',total_records:10000,flagged_records:0}},columns,
  columns_meta:columns.map((id,order)=>({id,label:id,source:id,order})),column_kinds:{c0:'string'},
- column_max_chars:{},hidden_columns:[],color_rules:[],iocs:[]};
+ column_max_chars:{},color_rules:[],iocs:[]};
 workspace.projectDetail.set(detail);workspace.currentProjectId.set('stable-table');
 workspace.totalRows.set(10000);workspace.totalFilteredRows.set(10000);
 workspace.viewportHeight.set(800);workspace.tableWidth.set(1200);workspace.queryCountKnown.set(true);
@@ -69,13 +68,13 @@ const Table=await compileHeadless('DataTable');
 const table=await mountHeadless(Table);await tick();
 const state=()=>table.$capture_state();
 const labels=get(workspace.columnLabels),ordered=get(workspace.orderedColumns),visible=get(workspace.visibleColumns);
-const geometry=state().columnLayout,rendered=state().renderedColumns,frozen=state().frozenLayout;
+const geometry=state().columnLayout,rendered=state().renderedColumns,frozen=state().frozenViewport;
 detail={...detail,project:{meta:{...detail.project.meta,flagged_records:1}}};
 workspace.projectDetail.set(detail);await tick();
 assert.equal(get(workspace.columnLabels),labels);
 assert.equal(get(workspace.orderedColumns),ordered);assert.equal(get(workspace.visibleColumns),visible);
 assert.equal(state().columnLayout,geometry,'a count summary creates no source-column geometry');
-assert.equal(state().renderedColumns,rendered);assert.equal(state().frozenLayout,frozen);
+assert.equal(state().renderedColumns,rendered);assert.equal(state().frozenViewport,frozen);
 let previous=state().virtualRows,slots=state().rowSlots;
 workspace.registerLoadedPage(3,750,rows(750),0);await tick();
 assert.equal(state().virtualRows,previous,'offscreen page publication creates no virtual-row wrappers');
@@ -107,9 +106,9 @@ assert.equal(get(workspace.columnLabels).get('c0'),'Time','changed labels replac
 assert.notEqual(get(workspace.columnLabels),labels);
 detail={...detail,columns:[...columns,'added'],columns_meta:[...detail.columns_meta,{id:'added',label:'Added',source:'added',order:120}]};
 workspace.projectDetail.set(detail);await tick();
-assert.equal(state().columnLayout.length,121);assert.equal(state().columnLayout.at(-1).id,'added');
+assert.equal(state().columnLayout.columns.length,121);assert.equal(state().columnLayout.columns.at(-1).id,'added');
 workspace.columnOrder.set(['added',...columns]);await tick();
-assert.equal(state().columnLayout[0].id,'added','a real order change replaces column geometry');
+assert.equal(state().columnLayout.columns[0].id,'added','a real order change replaces column geometry');
 table.$destroy();workspace.dispose();
 `));
 
@@ -117,13 +116,6 @@ const projectFixture = String.raw`
 globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},addEventListener(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
-const fs=(await import('node:fs/promises')).default;
-const read=fs.readFile;
-fs.readFile=async(...args)=>{
- let source=await read(...args);
- if(String(args[0]).replaceAll('\\','/').endsWith('/ProjectView.svelte')&&typeof source==='string') source=source.replace("import './project-view.css';",'');
- return source;
-};
 const {get}=await import('svelte/store');
 const Project=await compileHeadless('../ProjectView');
 const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
@@ -133,7 +125,7 @@ test('leaving during the filter debounce saves a viewport belonging to the new r
 for(const mode of ['tab','close','flag-then-search','reverted']){
  const writes=[];
  const detail={project:{meta:{id:'viewport-'+mode,total_records:500}},columns:['c1','c2'],
-  columns_meta:[],column_kinds:{},column_max_chars:{},hidden_columns:[],iocs:[],color_rules:[]};
+  columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[],color_rules:[]};
  const backend={loadViewState:async()=>({status:writes.length?'ok':'missing',state:writes.at(-1)??null}),cancelRequest:async()=>0,
   saveViewState:async({state})=>writes.push(state),
   queryProjectRows:async()=>({rows:[],offset:0,total_rows:500,total_filtered_rows:500,
@@ -172,20 +164,56 @@ for(const mode of ['tab','close','flag-then-search','reverted']){
 }
 `));
 
-test('visible evidence cells follow the restored view and visibility controls independently of metadata saves', () => runSvelteTest(projectFixture + String.raw`
-const {queueHiddenColumnWrite}=await import('./src/lib/hiddenColumnWrites.ts');
+test('sorting a repaired Groups view queries its new rules exactly once', () => runSvelteTest(projectFixture + String.raw`
+const timers=new Map();let nextTimer=0;
+globalThis.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
+globalThis.clearTimeout=id=>timers.delete(id);
+const rules=[
+ {type:'condition',id:'not-empty',column:'c1',op:'ne',value:'',exact:true,negated:false},
+ {type:'condition',id:'old-null',column:'c1',op:'regex',value:'\\A\\z',exact:true,negated:false},
+];
+const state={version:1,search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
+ sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:0,
+ condition:{type:'group',id:'root',kind:'and',collapsed:false,children:rules},
+ groupPanel:{open:true,columns:['c1'],granularities:{},sortBy:'name',sortDirection:'asc',
+  filter:{ids:rules.map(rule=>rule.id),selection:{columns:['c1'],path:[{label:'',value:null,count:1,children:[]}]}}}};
+const detail={project:{meta:{id:'obsolete-group-sort',total_records:50}},columns:['c1','c2'],
+ columns_meta:[],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+const requests=[];
+const backend={loadViewState:async()=>({status:'ok',state}),saveViewState:async()=>{},cancelRequest:async()=>0,
+ queryProjectRows:async args=>{requests.push(args);return {rows:[],offset:args.offset,total_rows:50,
+  total_filtered_rows:args.condition?0:50,annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
+const project=await mountHeadless(Project,{projectDetail:detail,backend});
+await settle();
+const {workspace}=project.$capture_state();
+assert.equal(get(workspace.queryError).blocked,true);
+workspace.toggleSort('c2');await settle();
+assert.equal(requests.length,0);
+
+for(const rule of rules)workspace.removeNode(rule.id);
+await tick();
+assert.equal([...timers.values()].filter(timer=>timer.delay===160).length,1);
+workspace.toggleSort('c1');await settle();
+assert.deepEqual(requests.map(({condition,sortKey,sortDirection})=>({condition,sortKey,sortDirection})),
+ [{condition:null,sortKey:'c1',sortDirection:'asc'}]);
+assert.equal(get(workspace.queryError),null);
+assert.equal(get(workspace.totalFilteredRows),50);
+assert.equal([...timers.values()].filter(timer=>timer.delay===160).length,0);
+project.$destroy();
+`));
+
+test('visible evidence cells follow the saved view and visibility controls while view saving is pending', () => runSvelteTest(projectFixture + String.raw`
 const Controls=await compileHeadless('FilterControls');
-for(const action of ['toggle','show-all','save-failure','restored-view']){
- let storedHidden=['c2'];
- let finishSave,failSave,saves=0;
+for(const action of ['toggle','show-all','save-failure']){
+ let finishSave,failSave,observeSave;
+ let holdSave=false;
+ const entered=new Promise(resolve=>{observeSave=resolve;});
  const saving=new Promise((resolve,reject)=>{finishSave=resolve;failSave=reject;});
  const requests=[];
  const saved={version:1,search:'',searchColumns:[],condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]},
-  flagFilter:'all',bookmarkedOnly:false,hiddenColumns:action==='restored-view'?[]:['c2'],sortKey:null,sortDirection:'asc',columnWidths:{},logicalRow:0};
- const api={loadViewState:async()=>({status:'ok',state:saved}),saveViewState:async()=>{},cancelRequest:async()=>0,
-  setHiddenColumns:({projectId,hiddenColumns})=>queueHiddenColumnWrite(projectId,hiddenColumns,async snapshot=>{
-   saves++;await saving;storedHidden=snapshot;
-  }),
+  flagFilter:'all',bookmarkedOnly:false,hiddenColumns:['c2'],sortKey:null,sortDirection:'asc',columnWidths:{},logicalRow:0};
+ const api={loadViewState:async()=>({status:'ok',state:saved}),cancelRequest:async()=>0,
+  saveViewState:async ({state})=>{if(holdSave){observeSave(state);await saving;}},
   queryProjectRows:async args=>{requests.push(args);assert.ok(Array.isArray(args.pageColumns),'the page captures the requested presentation columns');
    return {offset:0,rows:[{row_index:0,
    cells:Object.fromEntries([['c1','visible'],['c2','restored source value']]
@@ -194,17 +222,11 @@ for(const action of ['toggle','show-all','save-failure','restored-view']){
    annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
  const detail={project:{meta:{id:'hidden-'+action,name:'source.csv',source_file_name:'source.csv',total_records:1,flagged_records:0}},
   columns:['c1','c2'],columns_meta:[],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},
-  hidden_columns:['c2'],iocs:[],color_rules:[]};
+  iocs:[],color_rules:[]};
  const project=await mountHeadless(Project,{projectDetail:detail,backend:api});
  await settle();
  const workspace=project.$capture_state().workspace;
  assert.equal(get(workspace.queryCountKnown),true);
- if(action==='restored-view'){
-  assert.deepEqual(requests[0].pageColumns,['c1','c2']);
-  assert.equal(get(workspace.rowsCache).get(0).displayCache.c2,'restored source value');
-  assert.equal(saves,0,'restoring presentation does not need a metadata write');
-  project.$destroy();continue;
- }
  assert.deepEqual(requests[0].pageColumns,['c1']);
  assert.equal(get(workspace.rowsCache).get(0).cells.c2,undefined,'the opened page was fetched while c2 was hidden');
  workspace.toggleRowSelection(0);
@@ -212,16 +234,25 @@ for(const action of ['toggle','show-all','save-failure','restored-view']){
  const controls=await mountHeadless(Controls);
  if(action!=='show-all') controls.$capture_state().toggleColumn('c2');
  else controls.$capture_state().setAllColumns(true);
+ holdSave=true;
+ const closeSave=project.saveBeforeTabClose();
+ const savedView=await entered;
  await settle();
- assert.deepEqual(storedHidden,['c2'],'the metadata write is still pending');
+ assert.deepEqual(savedView.hiddenColumns,[]);
  assert.deepEqual(get(workspace.visibleColumns),['c1','c2']);
  assert.equal(get(workspace.rowsCache).get(0)?.displayCache.c2,'restored source value',
   action+': a visible source cell must replace the loading placeholder without another filter or tab change');
  assert.deepEqual([...get(workspace.selectedRowIds)],[0],'presentation changes keep the evidence selection');
  assert.deepEqual(requests.at(-1).pageColumns,['c1','c2']);
- if(action==='save-failure')failSave(Error('Metadata write failed'));else finishSave();
+ if(action==='save-failure'){
+  const failed=assert.rejects(closeSave,/View write failed/);
+  failSave(Error('View write failed'));
+  await failed;
+ }else{
+  finishSave();await closeSave;
+ }
+ holdSave=false;
  await settle();
- assert.deepEqual(storedHidden,action==='save-failure'?['c2']:[]);
  assert.equal(get(workspace.rowsCache).get(0)?.displayCache.c2,'restored source value','save settlement cannot replace the requested page projection');
  controls.$destroy();project.$destroy();
 }

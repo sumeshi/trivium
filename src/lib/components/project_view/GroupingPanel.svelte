@@ -8,8 +8,7 @@
   import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, sortGroupTree } from "../../grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../grouping";
   import type { Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
-  import type { GroupTreeNode, GroupTreeResponse } from "../../types";
-  import type { AppliedFilters } from "./state";
+  import type { GroupTreeNode, GroupTreeResponse, QueryFilters } from "../../types";
   import { annotationVersions } from "./state";
   import { useWorkspace } from "../../workspaceContext";
 
@@ -49,7 +48,7 @@
   $: annotationRevision = $annotationVersions[projectId] ?? 0;
   $: filterKey = JSON.stringify([
     $appliedFilters.search.trim(), $appliedFilters.searchColumns,
-    $appliedFilters.flag, $appliedFilters.bookmarkedOnly, $appliedFilters.condition,
+    $appliedFilters.flagFilter, $appliedFilters.bookmarkedOnly, $appliedFilters.condition,
   ]);
   $: selectedGranularities = selectedGroupGranularities(groupColumns, granularities);
   $: groupingKey = JSON.stringify([projectId, groupColumns, selectedGranularities]);
@@ -182,7 +181,7 @@
   }
 
   async function loadTree(
-    api: Backend, activeProjectId: string, selected: string[], groupGranularities: GroupGranularity[], time: string, spec: AppliedFilters,
+    api: Backend, activeProjectId: string, selected: string[], groupGranularities: GroupGranularity[], time: string, spec: QueryFilters,
   ) {
     reads.cancel("groups");
     const ticket = requests.next();
@@ -195,9 +194,7 @@
     const scope: GroupTreeArgs = structuredClone({
       projectId: activeProjectId, groupColumns: selected, groupGranularities,
       ...(time ? { timeColumn: time } : {}),
-      search: spec.search.trim() || undefined,
-      searchColumns: spec.searchColumns, flagFilter: spec.flag,
-      bookmarkedOnly: spec.bookmarkedOnly, condition: spec.condition,
+      ...spec, search: spec.search.trim() || undefined,
     });
     try {
       const next = await reads.run("groups", api, (requestId) => api.groupTree({ ...scope, requestId }));
@@ -247,20 +244,24 @@
 <section class="grouping-panel" aria-label="Nested grouping" bind:this={panel}>
   <div class="group-setup-heading">
     <span class="section-label">Grouping</span>
-    <button type="button" class="text-button" on:click={() => selectPath(($groupSelection?.path.length ?? 1) - 1)} disabled={!$groupSelection}
-      aria-label="Back one group" title="Remove the last group filter; keep grouping levels">← Back</button>
-    <button type="button" class="text-button" on:click={ungroupAll} disabled={groupColumns.length === 0 && !$groupSelection}
-      title="Remove all grouping levels and their filters">Ungroup all</button>
-    <button type="button" class="icon-button" on:click={recalculate}
-      disabled={groupColumns.length === 0} aria-disabled={loading || groupColumns.length === 0} aria-busy={loading}
-      title="Recalculate groups" aria-label="Recalculate groups">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 7a7 7 0 0 1 11.6-2L20 8M4 16l2.3 3A7 7 0 0 0 17.9 17" /></svg>
-    </button>
-    <button type="button" class="icon-button" on:click={openResults}
-      disabled={openingResults || !tree?.nodes.length} aria-busy={openingResults}
-      aria-label="Open group results in a new tab" title={openingResults ? "Opening group results…" : "Open group results in a new tab"}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h6v6m0-6-9 9m7-1v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5" /></svg>
-    </button>
+    <div class="group-path-actions">
+      <button type="button" class="text-button" on:click={() => selectPath(($groupSelection?.path.length ?? 1) - 1)} disabled={!$groupSelection}
+        aria-label="Back one group" title="Remove the last group filter; keep grouping levels">← Back</button>
+      <button type="button" class="text-button" on:click={ungroupAll} disabled={groupColumns.length === 0 && !$groupSelection}
+        title="Remove all grouping levels and their filters">Ungroup all</button>
+    </div>
+    <div class="group-result-actions">
+      <button type="button" class="icon-button" on:click={recalculate}
+        disabled={groupColumns.length === 0} aria-disabled={loading || groupColumns.length === 0} aria-busy={loading}
+        title="Recalculate groups" aria-label="Recalculate groups">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5" /><path d="M6.1 7a7 7 0 0 1 11.6-2L20 8M4 16l2.3 3A7 7 0 0 0 17.9 17" /></svg>
+      </button>
+      <button type="button" class="icon-button" on:click={openResults}
+        disabled={openingResults || !tree?.nodes.length} aria-busy={openingResults}
+        aria-label="Open group results in a new tab" title={openingResults ? "Opening group results…" : "Open group results in a new tab"}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h6v6m0-6-9 9m7-1v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5" /></svg>
+      </button>
+    </div>
   </div>
   {#if groupColumns.length > 0}
     <ol class="group-levels" aria-label="Group levels">
@@ -290,12 +291,14 @@
               </svg>
             </button>
           {/if}
-          <button type="button" class="icon-button" on:click={(event) => moveColumn(index, -1, event)} disabled={index === 0}
-            aria-label={`Move group ${$columnLabels.get(name) ?? name} up`} title="Move level up">↑</button>
-          <button type="button" class="icon-button" on:click={(event) => moveColumn(index, 1, event)} disabled={index === groupColumns.length - 1}
-            aria-label={`Move group ${$columnLabels.get(name) ?? name} down`} title="Move level down">↓</button>
-          <button type="button" class="icon-button" on:click={(event) => removeLevel(name, event)}
-            aria-label={`Remove group ${$columnLabels.get(name) ?? name}`} title="Remove group level">×</button>
+          <div class="level-actions">
+            <button type="button" class="icon-button" on:click={(event) => moveColumn(index, -1, event)} disabled={index === 0}
+              aria-label={`Move group ${$columnLabels.get(name) ?? name} up`} title="Move level up">↑</button>
+            <button type="button" class="icon-button" on:click={(event) => moveColumn(index, 1, event)} disabled={index === groupColumns.length - 1}
+              aria-label={`Move group ${$columnLabels.get(name) ?? name} down`} title="Move level down">↓</button>
+            <button type="button" class="icon-button" on:click={(event) => removeLevel(name, event)}
+              aria-label={`Remove group ${$columnLabels.get(name) ?? name}`} title="Remove group level">×</button>
+          </div>
         </li>
       {/each}
     </ol>
@@ -372,7 +375,7 @@
       {#if presentation.rows.length}
         <div class="group-result-heading" aria-hidden="true">
           <span class="value-heading">Value</span><span class="group-count">Count</span>
-          {#if treeScope?.timeColumn}<span>First</span><span>Last</span>{/if}
+          {#if treeScope?.timeColumn}<div class="group-occurrences"><span>First</span><span>Last</span></div>{/if}
         </div>
       {/if}
       {#each presentation.rows as row (row.key)}
@@ -391,19 +394,21 @@
           <span class="group-count">{row.node.count.toLocaleString()}</span>
           {#if treeScope?.timeColumn}
             {@const timeFormat = $columnFormats[treeScope.timeColumn]}
-            {#each [{ kind: "first", label: "First", occurrence: row.node.first }, { kind: "last", label: "Last", occurrence: row.node.last }] as { kind, label, occurrence }}
-              {#if occurrence}
-                {@const timestamp = formatDateTimeInColumn(occurrence.timestamp, timeFormat)}
-                {@const short = compactTime(timestamp)}
-                {@const description = `${label} observed ${timestamp} · Go to row #${(occurrence.rowIndex + 1).toLocaleString()}`}
-                <button type="button" data-group-occurrence={kind} class="group-occurrence"
-                  disabled={!jumpReady} title={description} aria-label={description} on:click={() => jumpOccurrence(occurrence.rowIndex)}>
-                  <time datetime={occurrence.timestamp}><span class="group-date">{short.date}</span> {short.clock}</time>
-                </button>
-              {:else}
-                <span class="group-no-time" title={`No valid timestamp for ${kind} occurrence`}>—</span>
-              {/if}
-            {/each}
+            <div class="group-occurrences">
+              {#each [{ kind: "first", label: "First", occurrence: row.node.first }, { kind: "last", label: "Last", occurrence: row.node.last }] as { kind, label, occurrence }}
+                {#if occurrence}
+                  {@const timestamp = formatDateTimeInColumn(occurrence.timestamp, timeFormat)}
+                  {@const short = compactTime(timestamp)}
+                  {@const description = `${label} observed ${timestamp} · Go to row #${(occurrence.rowIndex + 1).toLocaleString()}`}
+                  <button type="button" data-group-occurrence={kind} class="group-occurrence"
+                    disabled={!jumpReady} title={description} aria-label={description} on:click={() => jumpOccurrence(occurrence.rowIndex)}>
+                    <time datetime={occurrence.timestamp}><span class="group-date">{short.date}</span> {short.clock}</time>
+                  </button>
+                {:else}
+                  <span class="group-no-time" title={`No valid timestamp for ${kind} occurrence`}>—</span>
+                {/if}
+              {/each}
+            </div>
           {/if}
         </div>
       {/each}
@@ -421,10 +426,12 @@
 </section>
 
 <style>
-  .grouping-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
-  .group-setup-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+  .grouping-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; container-type: inline-size; }
+  .group-setup-heading, .group-path-actions, .group-result-actions, .level-actions { display: flex; align-items: center; gap: 5px; }
+  .group-setup-heading { flex-wrap: wrap; }
+  .group-path-actions { flex-wrap: wrap; }
+  .group-result-actions, .level-actions { margin-inline-start: auto; }
   .section-label { font-weight: 600; color: var(--fg); font-size: 10px; }
-  .group-setup-heading > .section-label { flex: 1; }
   .add-level select { width: 100%; min-width: 0; }
   .group-time-column { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 11px; }
   .group-time-column select { flex: 1; min-width: 0; }
@@ -434,9 +441,9 @@
   .icon-button:focus-visible, .expand-group:focus-visible, .group-value:focus-visible, .group-occurrence:focus-visible, .text-button:focus-visible, .path-part:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   button:disabled { opacity: .4; }
   .group-levels { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }
-  .group-levels li { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: calc(5px + min(var(--level-depth), 3) * 5px); border-left: 2px solid var(--border); }
+  .group-levels li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; padding-left: calc(5px + min(var(--level-depth), 3) * 5px); border-left: 2px solid var(--border); }
   .level-link { display: inline-flex; align-items: center; flex: 0 0 12px; color: var(--muted); }
-  .level-column { flex: 1; min-width: 0; width: 0; height: 27px; padding: 0 5px; font-size: 11px; }
+  .level-column { flex: 1 1 96px; min-width: min(96px, 100%); width: 0; height: 27px; padding: 0 5px; font-size: 11px; }
   .group-granularity { flex: 0 0 102px; width: 102px; height: 25px; padding: 0 3px; font-size: 10px; }
   .group-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 0; padding-top: 8px; border-top: 1px solid var(--border); font-size: 10px; color: var(--muted); }
   .group-sort { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
@@ -452,13 +459,24 @@
     gap: 3px;
     min-width: 0;
   }
-  .with-time .group-result-heading, .with-time .group-row {
-    grid-template-columns: calc(19px + var(--group-depth, 0) * 8px) minmax(0, 1fr)
-      clamp(40px, 13%, 74px) repeat(2, minmax(0, clamp(84px, 18%, 92px)));
+  .group-occurrences {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    justify-self: end;
+    width: min(171px, 100%);
+  }
+  @container (width > 420px) {
+    .with-time .group-result-heading, .with-time .group-row {
+      grid-template-columns: calc(19px + var(--group-depth, 0) * 8px) minmax(0, 1fr)
+        clamp(40px, 13%, 74px) repeat(2, minmax(0, clamp(84px, 18%, 92px)));
+    }
+    .group-occurrences { display: contents; }
   }
   .group-result-heading { padding-bottom: 3px; color: var(--muted); font-size: 10px; }
   .group-result-heading > .value-heading { grid-column: 2; padding-left: 6px; }
-  .group-result-heading > span:nth-child(n + 3) { padding-left: 4px; }
+  .group-result-heading .group-occurrences > span { padding-left: 4px; }
   .group-row { border-top: 1px solid var(--border); }
   .expand-group, .leaf-mark { display: inline-flex; align-items: center; justify-content: center; justify-self: end; width: 19px; height: 25px; background: transparent; border: 0; padding: 0; color: var(--muted); }
   .expand-group:hover { color: var(--fg); }

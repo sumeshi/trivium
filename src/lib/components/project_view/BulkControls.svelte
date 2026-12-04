@@ -155,17 +155,17 @@
     </div>
   </div>
   <div class="bulk-actions bulk-wide">
+    <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>
     <button type="button" class="primary compact-action" on:click={() => void run("apply")}
       aria-disabled={busy || cannotApply}>Apply</button>
-    <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>
-    {#if count !== null}<span class="condition-count" role="status">{count.toLocaleString()} rows {resultKind}</span>{/if}
-    {#if selectedTargetEmpty}<span class="condition-count">No rows selected</span>{/if}
   </div>
+  {#if count !== null}<span class="condition-count bulk-wide" role="status">{count.toLocaleString()} rows {resultKind}</span>{/if}
+  {#if selectedTargetEmpty}<span class="condition-count bulk-wide">No rows selected</span>{/if}
   {#if error}<p class="condition-count bulk-wide" role="alert">{error}</p>{/if}
 </div>
 
 <style>
-  .bulk-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .bulk-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
   .bulk-help { color: var(--muted); font-size: 10px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bulk-field { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
   .bulk-field > label { color: var(--muted); }
@@ -173,7 +173,10 @@
   .bulk-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .bulk-wide { grid-column: 1 / -1; }
   .bulk-field input:not([type=checkbox]), .bulk-field select { min-width: 0; width: 100%; }
-  .bulk-flag-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-height: 31px; }
+  .bulk-flag-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; gap: 4px; min-height: 31px; }
+  @container (width < 360px) {
+    .bulk-flag-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   .bulk-flag { padding: 4px 5px; border: 1px solid var(--border); border-radius: 4px; background: transparent; font: inherit; white-space: nowrap; }
   .bulk-flag-safe { color: var(--positive); }
   .bulk-flag-suspicious { color: var(--warning); }
@@ -188,7 +191,8 @@
   .bulk-tag { display: flex; gap: 5px; }
   .bulk-tag select { flex: 0 0 92px; }
   .bulk-tag input { flex: 1; }
-  .bulk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+  .bulk-actions { display: flex; align-items: center; gap: 5px; }
+  .bulk-actions .primary { flex: 1; }
   .bulk-actions button[aria-disabled='true'] { opacity: .5; cursor: default; }
   .bulk-form > p { margin: 0; }
 </style>

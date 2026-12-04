@@ -1,5 +1,6 @@
 //! Per-project view state: independent from annotations, atomic on disk.
 
+use trivium_engine::annotation::AnnotationPatch;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use uuid::Uuid;
 
 use trivium_engine::models::{ViewState, VIEW_STATE_VERSION};
 use trivium_engine::ops;
-use trivium_engine::ops::flags::UpdateFlagPayload;
+use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::projects::{self, CreateProjectPayload, ProjectRequest};
 use trivium_engine::ops::view::{
     load_view_state, save_view_state, SaveViewStatePayload, ViewStateRequest,
@@ -184,15 +185,17 @@ fn view_state_recovers_the_empty_flag_filter_written_by_partial_saves() {
 #[test]
 fn broken_view_state_does_not_block_project_or_annotations() {
     let (root, store, id, _) = setup();
-    let flags = ops::flags::update_flag(
+    let flags = ops::flags::update_annotation(
         &store,
-        UpdateFlagPayload {
+        UpdateAnnotationPayload {
             project_id: id,
             row_index: 0,
-            flag: Some("safe".to_string()),
-            memo: Some(Some("keep me".to_string())),
-            tags: None,
-            bookmarked: Some(true),
+            patch: AnnotationPatch {
+                flag: Some("safe".to_string()),
+                memo: Some(Some("keep me".to_string())),
+                bookmarked: Some(true),
+                ..Default::default()
+            },
         },
     )
     .expect("failed to annotate row");

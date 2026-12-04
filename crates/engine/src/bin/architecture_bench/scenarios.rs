@@ -6,6 +6,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use trivium_engine::ops::rows::QueryFilters;
 
 use anyhow::{Context, Result};
 use serde_json::json;
@@ -15,7 +16,7 @@ use trivium_engine::{
     models::ProjectMeta,
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
-        flags::{update_flag, UpdateFlagPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
         projects::{load_project_with_job, ProjectRequest},
         rows::{
             clear_result_cache, query_project_rows, query_project_rows_with_job, QueryRowsPayload,
@@ -78,11 +79,14 @@ pub fn search_child(root: &Path, id: Uuid, mode: &str) -> Result<()> {
     let store = ProjectsStore::new(root.to_path_buf())?;
     let meta = store.try_find(&id)?.context("project not found")?;
     let mut spec = QuerySpec {
-        search: Some("alice".into()),
+        filters: QueryFilters {
+            search: Some("alice".into()),
+            ..Default::default()
+        },
         ..QuerySpec::default()
     };
     if mode == "scoped" {
-        spec.search_columns = Some(vec![source_column(&meta, "user")?]);
+        spec.filters.search_columns = Some(vec![source_column(&meta, "user")?]);
     }
     anyhow::ensure!(
         ["scoped", "all", "cancel"].contains(&mode),
@@ -221,22 +225,25 @@ pub fn annotated_project(
     let mut critical = false;
     measure("annotation_update_dense", trials(), || {
         critical = !critical;
-        let result = update_flag(
+        let result = update_annotation(
             store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: 0,
-                flag: Some(if critical { "critical" } else { "suspicious" }.into()),
-                memo: None,
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    flag: Some(if critical { "critical" } else { "suspicious" }.into()),
+                    ..Default::default()
+                },
             },
         )?;
         anyhow::ensure!(result.flagged_records == count, "annotation count drift");
         Ok(())
     })?;
     let spec = QuerySpec {
-        search: Some("alice".into()),
+        filters: QueryFilters {
+            search: Some("alice".into()),
+            ..Default::default()
+        },
         ..QuerySpec::default()
     };
     // Prime a data-only result, then change annotations. A cached page has to
@@ -244,15 +251,15 @@ pub fn annotated_project(
     query_project_rows(store, payload(id, spec.clone(), 0))?;
     let response = measure("query_annotation_recount", trials(), || {
         critical = !critical;
-        update_flag(
+        update_annotation(
             store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: id,
                 row_index: 0,
-                flag: Some(if critical { "critical" } else { "" }.into()),
-                memo: None,
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    flag: Some(if critical { "critical" } else { "" }.into()),
+                    ..Default::default()
+                },
             },
         )?;
         query_project_rows(store, payload(id, spec.clone(), 0)).map_err(Into::into)

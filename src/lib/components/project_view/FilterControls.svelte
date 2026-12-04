@@ -8,7 +8,6 @@
   import type { FlagFilterSelection } from '../../types';
   import { parseFlagFilter, toggleFlagFilter } from '../../flagFilters';
   import { showToast } from '../../utils/toast';
-  import { errorMessage } from '../../errors';
   import { tagSearch } from '../../tagSearch';
   import ConditionEditor from './ConditionEditor.svelte';
   import BookmarksMenu from './BookmarksMenu.svelte';
@@ -29,7 +28,7 @@
   const workspace = useWorkspace();
   const {
     visibleColumns, hiddenColumns, flagFilter, bookmarkedOnly,
-    isExporting, projectDetail, backend, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable,
+    isExporting, projectDetail, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable, queryError,
   } = workspace;
 
   export let columnWidths: ReadonlyMap<string, number> = new Map();
@@ -128,7 +127,7 @@
     return structuredClone(analysisInputs);
   }
   export function blocksToolNavigation(): boolean {
-    return presetControls?.blocksProjectNavigation() === true || iocPanel?.blocksProjectNavigation() === true
+    return presetControls?.blocksDrawerNavigation() === true || iocPanel?.blocksProjectNavigation() === true
       || searchControls?.blocksPatternNavigation() === true;
   }
   export function snapshotGrouping(): GroupPanelState {
@@ -294,21 +293,6 @@
     flagFilter.update((current) => toggleFlagFilter(current, value));
   };
 
-  const persistColumns = () => {
-    // Capture this project's snapshot before another tab can replace stores.
-    const service = $backend;
-    const projectId = $projectDetail?.project.meta.id;
-    const nextHidden = Array.from($hiddenColumns);
-    if (!service || !projectId) return;
-    // Register immediately; the backend orders saves across tab instances.
-    void service.setHiddenColumns({
-      projectId, hiddenColumns: nextHidden,
-    }).catch((error) => {
-      console.error('Failed to save hidden columns:', error);
-      showToast(errorMessage(error, 'Failed to save visible columns.'), 'error');
-    });
-  };
-
   const toggleColumn = (column: string) => {
     hiddenColumns.update(hidden => {
       const nextHidden = new Set(hidden);
@@ -319,12 +303,10 @@
       }
       return nextHidden;
     });
-    persistColumns();
   };
 
   const setAllColumns = (visible: boolean) => {
     hiddenColumns.set(new Set(visible ? [] : $projectDetail?.columns ?? []));
-    persistColumns();
   };
 
   const finishChoosingColumns = () => {
@@ -408,7 +390,7 @@
   });
 </script>
 
-<section class="filters" bind:this={toolbarEl}>
+<section class="filters" bind:this={toolbarEl} style:--filter-toolbar-height={`${toolbarHeight}px`}>
   <div class="filter-row">
     <div class="filter-primary">
       <slot name="history" />
@@ -558,6 +540,8 @@
         role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
         {#if activeTool === 'conditions'}
           <ConditionEditor on:convertGroups={convertGroupsToRules} />
+        {:else if $queryError?.blocked && (activeGroup === 'analysis' || activeTool === 'extract' || activeTool === 'bulk')}
+          <p role="alert">{$queryError.message}</p>
         {:else if activeTool === 'extract'}
           <ExtractPanel open={true} pending={extractPending} error={extractError}
             bind:selectedColumns={extractColumns} bind:scope={extractScope}
@@ -649,7 +633,7 @@
   }
   .analysis-head h3 { margin: 0; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; cursor: default; }
   .analysis-tabs { display: flex; min-width: 0; gap: 3px; flex-wrap: wrap; padding: 4px 7px; background: var(--surface-weak); border-bottom: 1px solid var(--border); }
-  .analysis-tabs button { border: 1px solid transparent; border-radius: 4px; padding: 4px 7px; background: transparent; color: var(--muted); font-size: 11px; }
+  .analysis-tabs button { flex: 0 0 112px; max-width: 100%; border: 1px solid transparent; border-radius: 4px; padding: 4px 7px; background: transparent; color: var(--muted); font-size: 11px; }
   .analysis-tabs button[aria-selected='true'] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--fg); }
   .analysis-tabs button:hover { color: var(--fg); background: var(--surface-weak); }
   .tool-groups { display: flex; align-items: center; flex: 0 0 auto; gap: 3px; margin-left: 3px; padding-left: 8px; border-left: 1px solid var(--border); }
@@ -718,17 +702,20 @@
   }
   .column-actions {
     display: flex;
-    gap: 10px;
+    gap: 6px;
     padding: 0 6px 7px;
   }
   .column-actions button {
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: var(--accent);
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 4px 5px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--surface-weak);
+    color: var(--fg);
     font-size: 11px;
   }
+  .column-actions button:hover { border-color: var(--accent-border); }
   .column-search {
     width: 100%;
     margin-bottom: 5px;

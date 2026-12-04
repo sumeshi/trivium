@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
 use trivium_engine::project_io::read_project_dataframe;
-use trivium_engine::storage::project_database_path;
+use trivium_engine::storage::{project_database_path, update_project_meta};
 use trivium_engine::store::ProjectsStore;
 
 fn temp_root() -> PathBuf {
@@ -301,9 +301,10 @@ fn failed_metadata_update_does_not_change_saved_state() {
          BEGIN SELECT RAISE(ABORT, 'injected metadata failure'); END;",
         )
         .expect("inject metadata failure");
-    store
-        .update_hidden_columns(&summary.meta.id, vec!["c000001".to_string()])
-        .expect_err("metadata update must report the failed transaction");
+    update_project_meta(&store.project_dir(&summary.meta.id), |meta| {
+        meta.name = "updated case".into();
+    })
+    .expect_err("metadata update must report the failed transaction");
     assert_eq!(
         serde_json::to_value(store.try_find(&summary.meta.id).unwrap()).unwrap(),
         serde_json::to_value(Some(&summary.meta)).unwrap()

@@ -294,32 +294,34 @@ fn builtin_email_periods_keep_sentence_boundaries_without_truncating_domains() {
     previous.examples = None;
     let mut copied = previous.clone();
     copied.id = "copied-email".into();
+    for definition in [&previous, &copied] {
+        let error = CompiledFormat::new(definition).unwrap_err().to_string();
+        assert!(error.contains("obsolete built-in definition"), "{error}");
+    }
     let text =
         "通知 Alice+review@example.org. Later (bob@example.net.) Sent to jane@example.org.more";
-    for definition in [current, previous.clone(), copied] {
-        let matcher = CompiledFormat::new(&definition).unwrap();
-        let found = matcher.occurrences(text).collect::<Vec<_>>();
-        assert_eq!(
-            found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
-            [
-                "Alice+review@example.org",
-                "bob@example.net",
-                "jane@example.org.more"
-            ],
-        );
-        for hit in found {
-            assert_eq!(&text[hit.start..hit.end], hit.value);
-        }
-        assert!(matcher.has_match("Delivery to alice@example.org.", Some("alice@example.org")));
-        for malformed in [
-            "alice@example.org.9",
-            "alice@example.org..",
-            "alice@example.org.-bad",
-        ] {
-            assert!(!matcher.has_match(malformed, None), "{malformed}");
-        }
-        assert!(!matcher.has_match(text, Some("jane@example.org")));
+    let matcher = CompiledFormat::new(&current).unwrap();
+    let found = matcher.occurrences(text).collect::<Vec<_>>();
+    assert_eq!(
+        found.iter().map(|hit| hit.value).collect::<Vec<_>>(),
+        [
+            "Alice+review@example.org",
+            "bob@example.net",
+            "jane@example.org.more"
+        ],
+    );
+    for hit in found {
+        assert_eq!(&text[hit.start..hit.end], hit.value);
     }
+    assert!(matcher.has_match("Delivery to alice@example.org.", Some("alice@example.org")));
+    for malformed in [
+        "alice@example.org.9",
+        "alice@example.org..",
+        "alice@example.org.-bad",
+    ] {
+        assert!(!matcher.has_match(malformed, None), "{malformed}");
+    }
+    assert!(!matcher.has_match(text, Some("jane@example.org")));
 
     previous.pattern = format!("(?:{})", previous.pattern);
     let custom = CompiledFormat::new(&previous).unwrap();

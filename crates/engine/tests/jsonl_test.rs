@@ -4,12 +4,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use polars::prelude::{AnyValue, DataType};
+use polars::prelude::{AnyValue, DataFrame, DataType};
 use uuid::Uuid;
 
-use trivium_engine::import::jsonl;
+use trivium_engine::models::ProjectSummary;
 use trivium_engine::ops;
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
+use trivium_engine::project_io::read_project_dataframe;
 use trivium_engine::store::ProjectsStore;
 
 fn temp_root() -> PathBuf {
@@ -24,8 +25,27 @@ fn write_jsonl(root: &Path, name: &str, lines: &[String]) -> PathBuf {
     path
 }
 
+fn import(store: &ProjectsStore, path: &Path) -> ProjectSummary {
+    ops::projects::create_project(
+        store,
+        CreateProjectPayload {
+            import_options: None,
+            path: path.to_string_lossy().into_owned(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+        },
+    )
+    .expect("failed to create project from jsonl fixture")
+}
+
+fn read_frame(store: &ProjectsStore, summary: &ProjectSummary) -> DataFrame {
+    read_project_dataframe(&store.project_dir(&summary.meta.id).join("data.parquet"))
+        .expect("read stored dataset")
+}
+
 fn value_at<'a>(
-    df: &'a polars::prelude::DataFrame,
+    df: &'a DataFrame,
     column: &str,
     row: usize,
 ) -> AnyValue<'a> {
@@ -38,6 +58,7 @@ fn value_at<'a>(
 #[test]
 fn nested_objects_flatten_to_pointer_columns() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let path = write_jsonl(
         &root,
         "nested.jsonl",
@@ -47,11 +68,14 @@ fn nested_objects_flatten_to_pointer_columns() {
         ],
     );
 
-    let imported = jsonl::load(&path).expect("jsonl load failed");
-    assert!(imported.flags.is_empty(), "jsonl import carries no flag entries");
+    let summary = import(&store, &path);
     assert_eq!(
-        imported
-            .columns
+        summary.meta.flagged_records, 0,
+        "jsonl import carries no flag entries"
+    );
+    let columns = &summary.meta.columns;
+    assert_eq!(
+        columns
             .iter()
             .map(|column| column.source.as_str())
             .collect::<Vec<_>>(),
@@ -59,23 +83,22 @@ fn nested_objects_flatten_to_pointer_columns() {
         "columns must be the first-appearance union with JSON Pointer paths"
     );
     assert_eq!(
-        imported
-            .columns
+        columns
             .iter()
             .map(|column| column.label.as_str())
             .collect::<Vec<_>>(),
         vec!["ts", "host/name", "host/ip", "user"]
     );
-    let df = imported.frame;
+    let df = read_frame(&store, &summary);
     assert_eq!(df.height(), 2);
-    let name_id = imported.columns[1].id.clone();
-    let ip_id = imported.columns[2].id.clone();
+    let name_id = &columns[1].id;
+    let ip_id = &columns[2].id;
     assert_eq!(
-        value_at(&df, &name_id, 0).get_str(),
+        value_at(&df, name_id, 0).get_str(),
         Some("WS01"),
         "one-level nested keys must flatten to pointer columns"
     );
-    assert_eq!(value_at(&df, &ip_id, 1).get_str(), Some("10.0.0.2"));
+    assert_eq!(value_at(&df, ip_id, 1).get_str(), Some("10.0.0.2"));
 
     let _ = fs::remove_dir_all(root);
 }
@@ -83,6 +106,7 @@ fn nested_objects_flatten_to_pointer_columns() {
 #[test]
 fn missing_keys_become_null_across_column_union() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let path = write_jsonl(
         &root,
         "union.jsonl",
@@ -92,21 +116,21 @@ fn missing_keys_become_null_across_column_union() {
         ],
     );
 
-    let imported = jsonl::load(&path).expect("jsonl load failed");
+    let summary = import(&store, &path);
+    let columns = &summary.meta.columns;
     assert_eq!(
-        imported
-            .columns
+        columns
             .iter()
             .map(|column| column.source.as_str())
             .collect::<Vec<_>>(),
         vec!["/a", "/b"]
     );
-    let df = imported.frame;
+    let df = read_frame(&store, &summary);
     assert_eq!(df.height(), 2);
-    let a_id = imported.columns[0].id.clone();
-    let b_id = imported.columns[1].id.clone();
-    assert!(value_at(&df, &b_id, 0).is_null(), "absent key row 0 must be null");
-    assert!(value_at(&df, &a_id, 1).is_null(), "absent key row 1 must be null");
+    let a_id = &columns[0].id;
+    let b_id = &columns[1].id;
+    assert!(value_at(&df, b_id, 0).is_null(), "absent key row 0 must be null");
+    assert!(value_at(&df, a_id, 1).is_null(), "absent key row 1 must be null");
 
     let _ = fs::remove_dir_all(root);
 }
@@ -114,6 +138,7 @@ fn missing_keys_become_null_across_column_union() {
 #[test]
 fn numeric_and_boolean_values_are_stored_as_exact_text() {
     let root = temp_root();
+    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
     let path = write_jsonl(
         &root,
         "typed.jsonl",
@@ -123,22 +148,22 @@ fn numeric_and_boolean_values_are_stored_as_exact_text() {
         ],
     );
 
-    let imported = jsonl::load(&path).expect("jsonl load failed");
-    let df = imported.frame;
-    let event_id = imported.columns[0].id.clone();
-    let score_id = imported.columns[1].id.clone();
-    let ok_id = imported.columns[2].id.clone();
+    let summary = import(&store, &path);
+    let df = read_frame(&store, &summary);
+    let event_id = &summary.meta.columns[0].id;
+    let score_id = &summary.meta.columns[1].id;
+    let ok_id = &summary.meta.columns[2].id;
     // T09: values are stored exactly as text; kinds are metadata, not storage.
-    for id in [&event_id, &score_id, &ok_id] {
+    for id in [event_id, score_id, ok_id] {
         assert_eq!(
             df.column(id).expect("column").dtype(),
             &DataType::String,
             "json scalars are kept as exact text"
         );
     }
-    assert_eq!(value_at(&df, &event_id, 0).get_str(), Some("4624"));
-    assert_eq!(value_at(&df, &score_id, 0).get_str(), Some("1.5"));
-    assert_eq!(value_at(&df, &ok_id, 1).get_str(), Some("false"));
+    assert_eq!(value_at(&df, event_id, 0).get_str(), Some("4624"));
+    assert_eq!(value_at(&df, score_id, 0).get_str(), Some("1.5"));
+    assert_eq!(value_at(&df, ok_id, 1).get_str(), Some("false"));
 
     let _ = fs::remove_dir_all(root);
 }
@@ -156,17 +181,7 @@ fn ops_create_project_accepts_jsonl_extension() {
         ],
     );
 
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project from jsonl fixture");
+    let summary = import(&store, &path);
     assert_eq!(summary.meta.total_records, 2);
     assert_eq!(summary.meta.storage_version, 2);
     assert_eq!(summary.meta.columns.len(), 3);

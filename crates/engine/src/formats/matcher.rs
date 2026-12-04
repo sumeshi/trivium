@@ -22,7 +22,6 @@ pub struct CompiledFormat {
     separate_adjacent_urls: bool,
     bracketed_ipv6_after_colon: bool,
     recognize_mac_labels: bool,
-    legacy_capture_overlap: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,16 +65,12 @@ impl CompiledFormat {
         {
             return Err(AppError::Message("A format needs a name (maximum 128 bytes) and a nonempty pattern (maximum 32 KiB).".into()));
         }
-        let builtin_url = url::builtin_pattern(definition);
-        let builtin_ipv4 = ipv4::builtin_pattern(definition);
-        let builtin_ipv6 = ipv6::builtin_pattern(definition);
-        let builtin_mac = mac::builtin_pattern(definition);
-        let pattern = builtin_url
-            .or(builtin_ipv4)
-            .or(builtin_ipv6)
-            .or(builtin_mac)
-            .or_else(|| email::builtin_pattern(definition))
-            .unwrap_or(&definition.pattern);
+        let builtin_url = url::is_builtin(definition)?;
+        ipv4::is_builtin(definition)?;
+        let builtin_ipv6 = ipv6::is_builtin(definition)?;
+        let builtin_mac = mac::is_builtin(definition)?;
+        email::is_builtin(definition)?;
+        let pattern = definition.pattern.as_str();
         let quoted_pattern =
             paths::quoted_pattern(definition).map(|quoted| format!("(?:{quoted}|{pattern})"));
         let regex = RegexBuilder::new(quoted_pattern.as_deref().unwrap_or(pattern))
@@ -95,15 +90,14 @@ impl CompiledFormat {
         let quoted_path_captures = quoted_pattern.is_some().then(|| {
             paths::QUOTED_CAPTURES.map(|name| capture_index(name).expect("built-in path capture"))
         });
-        let mut compiled = Self {
+        let compiled = Self {
             definition: definition.clone(),
             regex,
             capture,
             quoted_path_captures,
-            separate_adjacent_urls: builtin_url.is_some(),
-            bracketed_ipv6_after_colon: builtin_ipv6.is_some(),
-            recognize_mac_labels: builtin_mac.is_some(),
-            legacy_capture_overlap: false,
+            separate_adjacent_urls: builtin_url,
+            bracketed_ipv6_after_colon: builtin_ipv6,
+            recognize_mac_labels: builtin_mac,
         };
         let examples = definition.examples.as_deref().unwrap_or(&[]);
         if examples.len() > 128 {
@@ -119,16 +113,10 @@ impl CompiledFormat {
             }
         }
         if let Some(index) = compiled.mismatched_example(examples) {
-            // Examples saved under the old traversal can intentionally require
-            // overlapping matches. Keep that behavior only if every example
-            // agrees with it.
-            compiled.legacy_capture_overlap = capture != 0 && builtin_url.is_none();
-            if !compiled.legacy_capture_overlap || compiled.mismatched_example(examples).is_some() {
-                return Err(AppError::Message(format!(
-                    "Format example {} produced unexpected values.",
-                    index + 1
-                )));
-            }
+            return Err(AppError::Message(format!(
+                "Pattern '{}' example {} produced unexpected values. Update the pattern and examples before using it again.",
+                definition.name, index + 1
+            )));
         }
         Ok(compiled)
     }
@@ -252,8 +240,7 @@ impl<'a> FormatOccurrences<'a> {
                     // or overlapping captured values. Anchors keep full-cell meaning.
                     // The closing quote of a quoted path has already been paired.
                     self.offset = if ordinary_value.is_some()
-                        && (self.matcher.legacy_capture_overlap
-                            || shared_separator(&self.text[value.end()..whole.end()]))
+                        && shared_separator(&self.text[value.end()..whole.end()])
                     {
                         value.end()
                     } else {
@@ -296,23 +283,35 @@ impl<'a> FormatOccurrences<'a> {
     }
 }
 
-/// Match the pattern, capture and validation in shipped definitions. A copy's
-/// display name and ID do not affect its results.
-fn builtin_pattern(
+/// A renamed copy of the current shipped pattern keeps its matching rules.
+fn matches_builtin_pattern(definition: &FormatDefinition, current: &FormatDefinition) -> bool {
+    definition.pattern == current.pattern
+        && definition.validation == current.validation
+        && definition.value_group == current.value_group
+}
+
+/// Identify current built-ins and refuse known earlier snapshots before use.
+fn is_builtin(
     definition: &FormatDefinition,
-    current: &'static FormatDefinition,
+    current: &FormatDefinition,
     previous_patterns: &[&str],
-) -> Option<&'static str> {
+) -> Result<bool, AppError> {
     if definition.validation != current.validation || definition.value_group != current.value_group
     {
-        return None;
+        return Ok(false);
     }
-    let matches = definition.pattern == current.pattern
-        || (!previous_patterns.is_empty()
-            && previous_patterns.contains(
-                &format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str(),
-            ));
-    matches.then_some(current.pattern.as_str())
+    if definition.pattern == current.pattern {
+        return Ok(true);
+    }
+    if previous_patterns
+        .contains(&format!("{:x}", Sha256::digest(definition.pattern.as_bytes())).as_str())
+    {
+        return Err(AppError::Message(format!(
+            "Pattern '{}' uses an obsolete built-in definition. Recreate this rule or extraction using the current '{}' pattern.",
+            definition.name, current.name
+        )));
+    }
+    Ok(false)
 }
 
 fn shared_separator(suffix: &str) -> bool {

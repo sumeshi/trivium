@@ -1,3 +1,4 @@
+use crate::annotation::AnnotationPatch;
 use std::{
     fs,
     path::PathBuf,
@@ -204,7 +205,7 @@ fn extracted_csv_is_an_ordinary_queryable_case_with_only_values_and_exact_counts
 fn filtered_and_all_scopes_create_stable_independent_csvs() {
     let case = Case::csv();
     let mut payload = case.payload();
-    payload.spec.condition = Some(Node::Condition(Condition {
+    payload.spec.filters.condition = Some(Node::Condition(Condition {
         column: case.columns[2].clone(),
         op: Op::Eq,
         values: vec!["keep".into()],
@@ -346,25 +347,25 @@ fn json_cells_are_not_duplicated_from_internal_original_records() {
 
 #[test]
 fn result_csv_remains_unchanged_when_source_annotations_change() {
-    use crate::ops::flags::{update_flag, UpdateFlagPayload};
+    use crate::ops::flags::{update_annotation, UpdateAnnotationPayload};
     let case = Case::csv();
     let flag = |row, value: &str| {
-        update_flag(
+        update_annotation(
             &case.store,
-            UpdateFlagPayload {
+            UpdateAnnotationPayload {
                 project_id: case.id,
                 row_index: row,
-                flag: Some(value.into()),
-                memo: None,
-                tags: None,
-                bookmarked: None,
+                patch: AnnotationPatch {
+                    flag: Some(value.into()),
+                    ..Default::default()
+                },
             },
         )
         .unwrap()
     };
     flag(0, "critical");
     let mut payload = case.payload();
-    payload.spec.flag_filter = Some("critical".into());
+    payload.spec.filters.flag_filter = Some("critical".into());
     let first = extract_values(&case.store, payload.clone(), &JobContext::none()).unwrap();
     let original = case.values(&first);
     flag(0, "safe");

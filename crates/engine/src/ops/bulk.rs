@@ -22,16 +22,14 @@ pub struct BulkAnnotatePayload {
     pub project_id: Uuid,
     /// "selection" | "filtered" | "all"
     pub target: String,
-    /// target = "selection" のときだけ使う。重複は破格に dedupe、範囲外はエラー。
+    /// Original row indices for the selection target.
     #[serde(default, rename = "rowIndices")]
     pub row_indices: Option<Vec<usize>>,
-    /// target = "filtered" のときの条件（query と同一語彙）。
     #[serde(flatten)]
     pub spec: QuerySpec,
-    /// 適用内容（省略したフィールドは既存値を維持する）。
     #[serde(flatten)]
     pub patch: AnnotationPatch,
-    /// `bulk_preview` が返したトークン。`bulk_update` では必須。
+    /// Required by bulk_update.
     #[serde(default, rename = "previewToken")]
     pub preview_token: Option<String>,
 }

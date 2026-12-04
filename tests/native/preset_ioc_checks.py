@@ -40,12 +40,8 @@ def _rows(web, project_id: str) -> list[dict]:
 
 
 def _load_preset(web, source: Path) -> None:
-    start = web.checkpoint()
     _picker(web, source)
     web.named("Load preset file", "#analysis-drawer")
-    wait_for(lambda: [entry for entry in web.trace(after=start)
-                     if entry["name"] == "set_hidden_columns" and "result" in entry],
-             bool, "the loaded preset's presentation is applied")
     wait_for(lambda: web.script("return document.querySelector('#analysis-drawer').textContent;"),
              lambda text: "Preset applied." in text, "preset application completes")
     _settle(web)

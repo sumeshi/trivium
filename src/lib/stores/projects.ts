@@ -420,19 +420,18 @@ export function createProjectController(backend: Backend) {
   }
 
   function updateSummary(payload: {
-    projectId?: string; flagged: number; hiddenColumns: string[];
+    projectId?: string; flagged: number;
   }) {
     state.update((value) => {
       if (!value.projectDetail || !value.selectedProjectId ||
         (payload.projectId && payload.projectId !== value.selectedProjectId)) return value;
       const meta = {
         ...value.projectDetail.project.meta, flagged_records: payload.flagged,
-        hidden_columns: payload.hiddenColumns,
       };
       if (temporaryProjects.has(meta.id)) temporaryProjects.set(meta.id, { meta });
       return {
         ...value,
-        projectDetail: { ...value.projectDetail, project: { meta }, hidden_columns: payload.hiddenColumns },
+        projectDetail: { ...value.projectDetail, project: { meta } },
         projects: value.projects.map((item) => item.meta.id === meta.id ? { meta } : item),
       };
     });

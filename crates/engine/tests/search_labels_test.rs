@@ -2,6 +2,7 @@
 //! in the table, navigation, export, annotations and auxiliary panels.
 
 use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use trivium_engine::ops::rows::QueryFilters;
 
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -103,7 +104,10 @@ impl Fixture {
 
     fn search(&self, search: &str) -> Vec<usize> {
         self.query(QuerySpec {
-            search: Some(search.into()),
+            filters: QueryFilters {
+                search: Some(search.into()),
+                ..Default::default()
+            },
             ..Default::default()
         })
     }
@@ -171,7 +175,10 @@ fn quoted_columns_bind_values_without_matching_unrelated_cells() {
         fixture.payload(json!({"search": r#""Missing Name":4624"#})),
     )
     .unwrap_err();
-    assert!(error.to_string().contains("Unknown column: missing name"), "{error}");
+    assert!(
+        error.to_string().contains("Unknown column: missing name"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -198,10 +205,12 @@ fn qualified_search_budgets_the_original_bytes_across_query_endpoints() {
     assert_eq!(location.total_filtered_rows, 2);
     assert_eq!(
         fixture.query(QuerySpec {
-            search: Some(search.clone()),
+            filters: QueryFilters {
+                search: Some(search.clone()),
+                ..Default::default()
+            },
             sort_key: Some(sort_key),
             sort_direction: Some("desc".into()),
-            ..Default::default()
         }),
         [2, 0]
     );
@@ -290,15 +299,18 @@ fn negated_phrases_filter_imported_rows_and_preserve_literal_minus_and_scopes() 
     ] {
         for converted in [false, true] {
             let spec = QuerySpec {
-                search: (!converted).then(|| query.into()),
-                condition: converted.then(|| {
-                    let scoped = query
-                        .replace("command:", &format!("{}:", fixture.columns["command"]))
-                        .replace("detail:", &format!("{}:", fixture.columns["detail"]));
-                    trivium_engine::condition::search_to_node(&scoped)
-                        .unwrap()
-                        .expect("condition tree")
-                }),
+                filters: QueryFilters {
+                    search: (!converted).then(|| query.into()),
+                    condition: converted.then(|| {
+                        let scoped = query
+                            .replace("command:", &format!("{}:", fixture.columns["command"]))
+                            .replace("detail:", &format!("{}:", fixture.columns["detail"]));
+                        trivium_engine::condition::parse_resolved_search_node(&scoped)
+                            .unwrap()
+                            .expect("condition tree")
+                    }),
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             assert_eq!(
@@ -311,8 +323,11 @@ fn negated_phrases_filter_imported_rows_and_preserve_literal_minus_and_scopes() 
     // Unscoped negation honors Search in, instead of reading unrelated fields.
     assert_eq!(
         fixture.query(QuerySpec {
-            search: Some(r#"-"powershell -enc""#.into()),
-            search_columns: Some(vec![fixture.columns["command"].clone()]),
+            filters: QueryFilters {
+                search: Some(r#"-"powershell -enc""#.into()),
+                search_columns: Some(vec![fixture.columns["command"].clone()]),
+                ..Default::default()
+            },
             ..Default::default()
         }),
         [1, 2, 3, 4, 5, 7]
@@ -353,7 +368,10 @@ fn duplicate_display_labels_fail_explicitly_while_internal_ids_remain_usable() {
         QueryRowsPayload {
             project_id: fixture.id,
             spec: QuerySpec {
-                search: Some("duplicate:left".into()),
+                filters: QueryFilters {
+                    search: Some("duplicate:left".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
             offset: None,
@@ -391,7 +409,10 @@ fn label_and_id_queries_share_projected_resolution_cache_and_navigation() {
             project_id: fixture.id,
             row_index: 5,
             spec: QuerySpec {
-                search: Some("cohort:keep".into()),
+                filters: QueryFilters {
+                    search: Some("cohort:keep".into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         },
@@ -422,10 +443,12 @@ fn export_bulk_and_panels_apply_the_same_label_search_as_the_table() {
     let search = "cohort:keep -message:deny";
     let score = common::id(&fixture.columns, "score");
     let spec = QuerySpec {
-        search: Some(search.into()),
+        filters: QueryFilters {
+            search: Some(search.into()),
+            ..Default::default()
+        },
         sort_key: Some(score.clone()),
         sort_direction: Some("desc".into()),
-        ..Default::default()
     };
     assert_eq!(fixture.query(spec.clone()), [2, 0]);
     let destination = fixture.root.join("export.csv");

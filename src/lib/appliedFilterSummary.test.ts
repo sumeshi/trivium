@@ -4,12 +4,11 @@ import { get } from "svelte/store";
 import { describeCondition, describeAppliedFilters, clearFilterInputs, appendEmptyColumnRule } from "./appliedFilterSummary.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { normalizeRow } from "./components/project_view/state.ts";
-import type { AppliedFilters } from "./components/project_view/state.ts";
-import type { ConditionNode } from "./types.ts";
+import type { ConditionNode, QueryFilters } from "./types.ts";
 import type { EditorGroup } from "./stores/condition.ts";
 
 const labels = new Map([["c1", "Host"], ["c2", "Timestamp"], ["c3", "Message"]]);
-const base = (): AppliedFilters => ({ search: "", flag: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
+const base = (): QueryFilters => ({ search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null });
 
 test("summary preserves nested AND/OR, negation, label mappings and exact timestamp/value text", () => {
   const condition: ConditionNode = { kind: "and", children: [
@@ -22,7 +21,7 @@ test("summary preserves nested AND/OR, negation, label mappings and exact timest
   assert.equal(describeCondition(condition, labels),
     '((Host = "server-a" OR NOT (Message is one of ["a,b", "line\\nvalue"])) AND Timestamp ≥ "2026-11-12T09:00:00.123456789+09:00")');
   const summary = describeAppliedFilters({ ...base(), search: 'error | "failed login"', searchColumns: ["c3"],
-    condition, flag: "critical|none", bookmarkedOnly: true }, labels);
+    condition, flagFilter: "critical|none", bookmarkedOnly: true }, labels);
   assert.equal(summary.active, true);
   assert.deepEqual(summary.filters.map((part) => part.label), ["Search", "Search in", "Flags", "Bookmarks", "Rules"]);
   assert.equal(summary.filters[1].value, "Message");
@@ -34,15 +33,15 @@ test("all flag populations and a column scope without text do not falsely report
   const scopeOnly = describeAppliedFilters({ ...base(), searchColumns: ["c1"] }, labels);
   assert.equal(scopeOnly.active, false);
   assert.equal(scopeOnly.text, "No filters applied");
-  const allFlags = describeAppliedFilters({ ...base(), flag: "safe|suspicious|critical|none",
+  const allFlags = describeAppliedFilters({ ...base(), flagFilter: "safe|suspicious|critical|none",
     condition: { kind: "and", children: [] } }, labels);
   assert.equal(allFlags.active, false);
-  assert.equal(describeAppliedFilters({ ...base(), flag: "suspicious|critical" }, labels).filters[0].value, "Suspicious + Critical");
+  assert.equal(describeAppliedFilters({ ...base(), flagFilter: "suspicious|critical" }, labels).filters[0].value, "Suspicious + Critical");
 });
 
 test("applied status remains the requested snapshot while live inputs and editor change", () => {
   const workspace = createWorkspaceController();
-  workspace.appliedFilters.set({ ...base(), search: "applied", flag: "safe" });
+  workspace.appliedFilters.set({ ...base(), search: "applied", flagFilter: "safe" });
   workspace.search.set("draft edit");
   workspace.flagFilter.set("critical");
   workspace.filterByValue("c1", "unapplied-value");
@@ -62,7 +61,7 @@ test("clear resets every filter input and preserves visible columns, sort, annot
   const row = normalizeRow({ color: null,  row_index: 9, cells: { c1: { truncated: false, length: Array.from("evidence").length,  kind: "string", text: "evidence" } },
     flag: "critical", memo: "keep note", tags: ["reviewed"], bookmarked: true });
   workspace.registerLoadedPage(0, 0, [row]);
-  workspace.appliedFilters.set({ ...base(), search: "old search", flag: "critical", condition: get(workspace.conditionPayload) });
+  workspace.appliedFilters.set({ ...base(), search: "old search", flagFilter: "critical", condition: get(workspace.conditionPayload) });
   const appliedBefore = structuredClone(get(workspace.appliedFilters));
   clearFilterInputs(workspace);
   assert.deepEqual({ search: get(workspace.search), searchColumns: get(workspace.searchColumns), flag: get(workspace.flagFilter),
