@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from row_navigation import wait_for
+from runtime import NormalWindowClose
 
 
 def _read(path: Path):
@@ -24,6 +25,34 @@ def _choose_theme(web, value: str) -> None:
     # as it is when a person opens the selector.
     web.script("document.querySelector('[aria-label=\"Appearance theme\"]').focus();")
     web.choose('[aria-label="Appearance theme"]', value)
+
+
+def _verify_draft_focus(web) -> None:
+    size = web.request("GET", web.route("window/rect"))
+    try:
+        web.request("POST", web.route("window/rect"), {"width": 320, "height": 460})
+        assert web.script("""
+          const pane = document.querySelector('.appearance-content');
+          const name = document.querySelector('[aria-label="Theme name"]');
+          pane.scrollTop = pane.scrollHeight;
+          return name.getBoundingClientRect().bottom < pane.getBoundingClientRect().top;
+        """), "The draft name starts out of view"
+        window = NormalWindowClose(web.application)
+        window.request()
+        wait_for(lambda: web.script("""
+          const pane = document.querySelector('.appearance-content')?.getBoundingClientRect();
+          const name = document.querySelector('[aria-label="Theme name"]');
+          const field = name?.getBoundingClientRect();
+          return !!pane && document.activeElement === name && field.top >= pane.top && field.bottom <= pane.bottom;
+        """), bool, "blocked native close reveals and focuses the unsaved theme")
+        assert window.open()
+        web.named("Cancel editing", ".theme-editor")
+        wait_for(lambda: web.script("""
+          return document.activeElement?.closest('.appearance-dialog')
+            && document.activeElement.textContent.trim() === 'Edit colors';
+        """), bool, "cancel returns focus to Edit colors")
+    finally:
+        web.request("POST", web.route("window/rect"), {"width": size["width"], "height": size["height"]})
 
 
 def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
@@ -62,7 +91,7 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
       input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'名'}));
       return open;
     """), "IME cancellation must not discard the theme draft"
-    web.named("Cancel editing", ".theme-editor")
+    _verify_draft_focus(web)
     wait_for(lambda: _accent(web), lambda value: value == original["colors"]["accent"], "cancel restores the selected theme")
     assert not web.script("return !!document.querySelector('.theme-editor');")
     assert _read(managed) == original
@@ -110,6 +139,7 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     report["theme_editor"] = {"hex_preview_without_persistence": True,
         "consistent_dialog_action_sizes": action_sizes,
         "invalid_partial_hex_blocks_save": True, "reset_and_cancel_restore": True,
+        "unsaved_close_reveals_draft_and_cancel_restores_focus": True,
         "composition_escape_retains_draft": True,
         "existing_custom_id_retained": True, "built_in_saved_as_named_copy": True,
         "built_in_palette_preserved": True,

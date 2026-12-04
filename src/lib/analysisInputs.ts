@@ -32,6 +32,7 @@ export const DEFAULT_COLUMN_STATS_INPUTS: Readonly<ColumnStatsInputs> = {
 export interface TimelineInputs {
   column: string | null;
   view: "flags" | "tags";
+  fullPeriodScope: string | null;
 }
 
 export interface AnalysisInputs {
@@ -44,6 +45,6 @@ export function initialAnalysisInputs(): AnalysisInputs {
   return {
     time: { ...DEFAULT_TIME_ANALYSIS_INPUTS },
     stats: { ...DEFAULT_COLUMN_STATS_INPUTS },
-    timeline: { column: null, view: "flags" },
+    timeline: { column: null, view: "flags", fullPeriodScope: null },
   };
 }

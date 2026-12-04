@@ -105,6 +105,48 @@ def _verify_pattern_editor_focus(web) -> None:
         &&active.textContent.trim()==='New pattern';
     """), bool, "Cancel restores the New pattern button in the open picker")
 
+    rect = web.request("GET", web.route("window/rect"))
+    try:
+        web.request("POST", web.route("window/rect"), {"width": 310, "height": 430})
+        _settle(web)
+        copy_label = "Copy IPv4-like"
+        web.script("document.querySelector('#search-pattern-menu [aria-label=\"Copy IPv4-like\"]').focus();")
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("""
+          return document.activeElement===document.querySelector('#search-pattern-menu .definition-json');
+        """), bool, "Copy focuses the pattern definition JSON")
+        editor = web.script("""
+          const menu=document.querySelector('#search-pattern-menu'),r=menu.getBoundingClientRect();
+          menu.scrollTop=menu.scrollHeight;
+          const actions=Array.from(menu.querySelectorAll('.pattern-actions button'), button=>{
+            const b=button.getBoundingClientRect();
+            return button.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));
+          });
+          return {fits:r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight, actions, scroll:menu.scrollTop};
+        """)
+        assert editor["fits"] and editor["scroll"] > 0 and editor["actions"] == [True, True], editor
+        web.script("document.querySelector('#search-pattern-menu .pattern-form .pattern-actions button').focus();")
+        _key(web, "\ue007")
+        wait_for(lambda: web.script("""
+          const active=document.activeElement,picker=active.closest('#search-pattern-menu');
+          return !!picker?.getClientRects().length&&!picker.querySelector('.pattern-form')
+            &&active.getAttribute('aria-label')===arguments[0];
+        """, copy_label), bool, "Cancel returns to the same pattern copy control")
+
+        web.named("Search syntax help")
+        help_menu = web.script("""
+          const menu=document.querySelector('#search-syntax-help'),r=menu.getBoundingClientRect();
+          menu.scrollTop=menu.scrollHeight;
+          const last=menu.lastElementChild.getBoundingClientRect();
+          return {fits:r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight,
+            lastVisible:last.top>=r.top&&last.bottom<=r.bottom, scroll:menu.scrollTop};
+        """)
+        assert help_menu["fits"] and help_menu["lastVisible"] and help_menu["scroll"] > 0, help_menu
+        web.named("Choose search patterns")
+    finally:
+        web.request("POST", web.route("window/rect"), {key: rect[key] for key in ("width", "height")})
+        _settle(web)
+
 
 def _custom_pattern(web, name):
     web.named("Choose search patterns")

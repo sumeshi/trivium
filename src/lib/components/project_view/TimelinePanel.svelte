@@ -41,11 +41,10 @@
     : `color-mix(in srgb, ${TAG_COLORS[index]} 76%, var(--fg))`;
 
   export let column: string | null = null;
+  export let fullPeriodScope: string | null = null;
   let zoomRange: { min: string; max: string } | null = null;
   let histogram: Histogram | null = null;
   let autoFocus = true;
-  let fullPeriod = false;
-  let fullPeriodScope = "";
   let loading = false;
   let lastRequestKey = "";
   let requestTimer: ReturnType<typeof setTimeout> | null = null;
@@ -78,7 +77,7 @@
   };
 
   const zoom = (factor: number) => {
-    fullPeriod = false;
+    fullPeriodScope = null;
     const current = zoomRange ?? visibleRange(histogram);
     const full = histogram?.full_range;
     if (current && full) zoomRange = zoomTimelineRange(current, full, factor);
@@ -89,7 +88,7 @@
     const trigger = direction < 0 ? panLeftButton : panRightButton;
     const opposite = direction < 0 ? panRightButton : panLeftButton;
     const hadFocus = trigger && trigger === document.activeElement;
-    fullPeriod = false;
+    fullPeriodScope = null;
     const current = zoomRange ?? visibleRange(histogram);
     const full = histogram?.full_range;
     if (current && full) zoomRange = panTimelineRange(current, full, direction);
@@ -104,7 +103,7 @@
   };
 
   const showAll = () => {
-    fullPeriod = true;
+    fullPeriodScope = periodScope;
     clearTimelineRange();
     zoomRange = null;
     autoFocus = false;
@@ -117,7 +116,7 @@
     if (min === null || rawEnd === null) return;
     const max = rawEnd - (selected.end_inclusive ? 0n : 1n);
     if (max >= min) {
-      fullPeriod = false;
+      fullPeriodScope = null;
       filterByRange(column, selected.start, formatTimelineNanos(max));
     }
   };
@@ -312,18 +311,16 @@
 
   $: timeColumns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: if (`${projectId}::${column}` !== fullPeriodScope) {
-    fullPeriodScope = `${projectId}::${column}`;
-    fullPeriod = false;
-  }
+  $: periodScope = JSON.stringify([projectId, column]);
+  $: if (fullPeriodScope !== null && fullPeriodScope !== periodScope) fullPeriodScope = null;
   $: filtersKey = `${$appliedFilters.search}::${$appliedFilters.flagFilter}::${$appliedFilters.searchColumns.join("|")}::${$appliedFilters.bookmarkedOnly}::${JSON.stringify($appliedFilters.condition)}`;
-  $: resetKey = `${projectId}::${column}::${filtersKey}`;
+  $: resetKey = `${periodScope}::${filtersKey}`;
   $: if (resetKey !== lastResetKey) {
     lastResetKey = resetKey;
     zoomRange = null;
     histogram = null;
     inspectedIndex = null;
-    autoFocus = !fullPeriod;
+    autoFocus = fullPeriodScope !== periodScope;
     cancelHistogram();
     error = "";
     dragStart = null;

@@ -18,7 +18,7 @@ test("clean pattern file operations retain the owning popover and tab through th
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
-globalThis.window={};
+globalThis.window={innerWidth:800,innerHeight:600};
 globalThis.document={dispatchEvent(){},removeEventListener(){}};
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
 workspace.backend.set(createBackend());
@@ -28,7 +28,9 @@ const Filters=await compileHeadless('FilterControls');
 const pattern=await mountHeadless(Picker);
 const search=await mountHeadless(Search);
 const filters=await mountHeadless(Filters);
-search.$inject_state({patternPicker:pattern,searchToolsEl:{}});
+search.$inject_state({patternPicker:pattern,searchToolsEl:{
+ getBoundingClientRect:()=>({top:70,bottom:106,right:620,height:36}),closest:()=>null,
+}});
 filters.$inject_state({searchControls:search});
 const definition={schemaVersion:1,id:'audit-pattern',name:'Audit pattern',pattern:'[0-9]+'};
 for (const [operation,chooser,transfer] of [

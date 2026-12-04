@@ -588,6 +588,71 @@ assert.deepEqual(loaded,['a']);
 app.$destroy();clearMocks();
 `,20_000));
 
+test('an earlier group result opens in the background while Import and open is running', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const grouped=groups();
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(groupJobs.length,1);
+
+let startImport,finishImport;
+const importStarted=new Promise(resolve=>{startImport=resolve;});
+const imported=new Promise(resolve=>{finishImport=resolve;});
+mockIPC((command,args)=>{
+ if(command==='create_project') { startImport();return imported; }
+ if(command==='load_project') {
+  const id=args.request.projectId;
+  loaded.push(id);
+  return detail(id);
+ }
+ if(command==='list_projects') return [summary('a'),summary('b'),summary('imported')];
+ throw new Error('Unexpected IPC '+command);
+});
+app.$inject_state({sidebarOpen:true});
+await tick();
+state.projectController.setPendingFiles(['imported.csv']);
+const importing=state.createProject();
+await importStarted;
+groupJobs[0].resolve(summary('group-results'));
+await grouped;
+
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.deepEqual(get(state.projectState).temporaryProjectIds,['group-results']);
+assert.deepEqual(loaded,['a']);
+finishImport(summary('imported'));
+await importing;
+assert.equal(get(state.projectState).selectedProjectId,'imported');
+assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results','imported']);
+assert.deepEqual(loaded,['a','imported']);
+assert.equal(app.$capture_state().sidebarOpen,false);
+app.$destroy();clearMocks();
+`,20_000));
+
+test('an earlier Nearby result does not cancel a reload of its source', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const nearby=state.startNearbyResults({projectId:'a',rowIndex:0,columnId:'c1',minutes:5});
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(nearbyJobs.length,1);
+
+let startReload,finishReload;
+const reloadStarted=new Promise(resolve=>{startReload=resolve;});
+const reloaded=new Promise(resolve=>{finishReload=resolve;});
+heldReads.set('a',()=>{ startReload();return reloaded; });
+const reloading=state.handleRefreshRequest();
+assert.equal(get(state.projectState).isLoadingDetail,true);
+nearbyJobs[0].resolve(summary('nearby-results'));
+await reloadStarted;
+await nearby;
+
+assert.deepEqual(cancelledRequests,[]);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.deepEqual(get(state.projectState).temporaryProjectIds,['nearby-results']);
+finishReload({...detail('a'),loadedBy:'explicit reload'});
+await reloading;
+assert.equal(get(state.projectState).projectDetail.loadedBy,'explicit reload');
+assert.deepEqual(loaded,['a','a']);
+app.$destroy();clearMocks();
+`,20_000));
+
 test('window close focuses an unsaved theme even with no active case', () => runSvelteTest(appFixture + String.raw`
 let dirty=true,focused=0;
 app.$inject_state({header:{

@@ -36,7 +36,11 @@ def _source_display(web, columns: list[dict], first_record: list[str], total: in
     # Keep one source field visible and inspect the actual full-record dialog.
     web.named("Choose visible columns")
     web.named("Deselect all", "#visible-column-menu")
-    web.click(web.element(f'#column-{columns[0]["id"]}'))
+    wait_for(web.visible_column_count, lambda count: count == 0, "column picker clears the visible data columns")
+    choice = web.node(f'#visible-column-menu label[for="column-{columns[0]["id"]}"]')
+    web.script("arguments[0].scrollIntoView({block:'nearest'});", choice)
+    web.tap(choice)
+    wait_for(web.visible_column_count, lambda count: count == 1, "column picker restores the source column")
     web.named("Done", "#visible-column-menu")
     web.results(total)
     web.tap(web.node(f'.data-row[data-row-index="0"] [data-column-id="{columns[0]["id"]}"]'))

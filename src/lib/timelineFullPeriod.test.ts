@@ -40,7 +40,7 @@ workspace.appliedFilters.set(structuredClone(scope));
 globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
 const Panel=await compileHeadless('TimelinePanel');
-const panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
+let panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
 const settle=async()=>{
  const deadline=Date.now()+5000;
@@ -75,6 +75,14 @@ try{
  assert.deepEqual(state().histogram.full_range,{min:oldStart,max:end});
  assert.equal(state().histogram.buckets[0].start,oldStart);
  assert.equal(state().autoFocus,false);
+
+ const {column,view,fullPeriodScope}=state();
+ panel.$destroy();
+ panel=await mountHeadless(Panel,{open:true,column,view,fullPeriodScope});
+ await settle();
+ assert.equal(requests.at(-1).focus,false,'revisiting Timeline keeps Show all for the same project and datetime column');
+ assert.equal(state().histogram.outside,0);
+
  // A second selection creates a new guarded range even after Show all.
  state().selectBuckets(1,1);await flush();
  assert.ok(hasRange(get(workspace.conditionPayload)));

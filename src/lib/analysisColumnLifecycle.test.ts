@@ -65,7 +65,7 @@ const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['recorde
 const edited={
  time:{column:'received',gapSeconds:5,sessionMinutes:0,burstWindowSeconds:10,burstMin:2},
  stats:{column:'recorded',histogramMode:'datetime',rareMax:2,bucketCount:3},
- timeline:{column:'',view:'tags'},
+ timeline:{column:'',view:'tags',fullPeriodScope:null},
 };
 workspace.projectDetail.set(detail('source'));
 globalThis.__workspace=workspace;

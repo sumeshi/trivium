@@ -208,27 +208,35 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               request.running = true;
               const annotationVersion = get(annotationVersions)[projectId] ?? 0;
               const selectionToCheck = get(workspace.selectionNeedsValidation)
-                ? { revision: selectionRevision, ids: [...get(workspace.selectedRowIds)] }
-                : null;
+                ? { revision: selectionRevision, selected: get(workspace.selectedRowIds) } : null;
               timing?.mark("dispatched");
               const response = await reads.run(key, options.backend, (requestId) =>
                 options.backend.queryProjectRows({
                   ...payload, requestId,
-                  ...(selectionToCheck ? { selectedRowIds: selectionToCheck.ids } : {}),
+                  ...(selectionToCheck?.selected.size ? { selectedRowIds: [...selectionToCheck.selected] } : {}),
                 }));
               timing?.mark("responded");
               const isFresh = () => isCurrent() && annotationVersion === (get(annotationVersions)[projectId] ?? 0)
                 && workspace.isAnnotationRevisionCurrent(response.annotation_revision);
               if (!isCurrent()) return true;
               if (!isFresh()) return false;
+              workspace.observeAnnotationRevision(response.annotation_revision);
+              const needsMembershipCheck = () => {
+                if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
+                const currentSelection = get(workspace.selectedRowIds);
+                return currentSelection.size > 0 && (selectionToCheck?.revision !== selectionRevision
+                  || selectionToCheck.selected !== currentSelection);
+              };
+              if (needsMembershipCheck()) return false;
               workspace.totalRows.set(response.total_rows);
               workspace.totalFilteredRows.set(response.total_filtered_rows);
               await options.restoreViewport(response.total_filtered_rows, isFresh);
               if (!isCurrent()) return true;
               if (!isFresh()) return false;
-              if (selectionToCheck && selectionToCheck.revision === selectionRevision
-                && get(workspace.selectionNeedsValidation)) {
-                const matching = response.matching_selected_row_ids;
+              if (needsMembershipCheck()) return false;
+              if (get(workspace.selectionNeedsValidation)) {
+                const matching = get(workspace.selectedRowIds).size === 0 || response.total_filtered_rows === 0
+                  ? [] : response.matching_selected_row_ids;
                 if (!matching) throw new Error("Could not check selected rows. Retry the query.");
                 workspace.reconcileSelection(matching);
                 workspace.selectionNeedsValidation.set(false);

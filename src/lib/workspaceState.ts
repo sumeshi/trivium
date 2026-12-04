@@ -9,6 +9,7 @@ import type { ColumnDisplayFormat } from "./dateDisplay";
 import { logicalRowAt } from "./virtualScroll.ts";
 import { tableRowHeight } from "./tableTextSize.ts";
 import { showToast } from "./utils/toast.ts";
+import { annotationChangeAffectsResult } from "./workspaceAnnotations.ts";
 import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "./searchScope.ts";
 import { PAGE_SIZE, normalizeFlag, applyAnnotationEntry } from "./components/project_view/state.ts";
 import type { CachedRow, MemoEditorTarget } from "./components/project_view/state";
@@ -144,12 +145,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   function registerLoadedPage(page: number, offset: number, rows: CachedRow[], annotationRevision?: number): void {
     if (!isAnnotationRevisionCurrent(annotationRevision)) return;
-    if (annotationRevision !== undefined) {
-      // A revision we have not reconciled locally can change any cached row or
-      // its position in an annotation-filtered result, including other pages.
-      if (lastAnnotationRevision >= 0 && annotationRevision > lastAnnotationRevision) resetPageCache();
-      lastAnnotationRevision = annotationRevision;
-    }
+    observeAnnotationRevision(annotationRevision);
     registerPage(page, offset, rows.map((row) => {
       const pending = pendingAnnotations.get(row.row_index);
       if (!pending) return row;
@@ -289,10 +285,23 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     return revision === undefined || revision >= lastAnnotationRevision;
   }
 
+  function observeAnnotationRevision(revision?: number, ownAdvance = 0): boolean {
+    if (revision === undefined || !isAnnotationRevisionCurrent(revision)) return false;
+    const unseenChange = lastAnnotationRevision >= 0 && revision > lastAnnotationRevision + ownAdvance;
+    lastAnnotationRevision = revision;
+    if (unseenChange) {
+      if (get(selectedRowIds).size > 0 && annotationChangeAffectsResult(get(appliedFilters))) {
+        selectionNeedsValidation.set(true);
+      }
+      resetPageCache();
+    }
+    return unseenChange;
+  }
+
   /** Backend counts describe committed annotations; add only outstanding changes. */
   function applyAnnotationCounts(total: number, filtered: number, revision?: number): void {
     if (!isAnnotationRevisionCurrent(revision)) return;
-    if (revision !== undefined) lastAnnotationRevision = revision;
+    observeAnnotationRevision(revision);
     flaggedCount.set(Math.max(0, total + pendingFlagDelta()));
     filteredFlaggedCount.set(Math.max(0, filtered + pendingFlagDelta(true)));
   }
@@ -361,12 +370,9 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       state.patches.delete(sequence);
       publishAnnotation(rowIndex, state);
       if (updated.revision >= lastAnnotationRevision) {
-        const ownAdvance = updated.changed ? 1 : 0;
-        if (lastAnnotationRevision >= 0 && updated.revision > lastAnnotationRevision + ownAdvance) {
-          resetPageCache();
+        if (observeAnnotationRevision(updated.revision, updated.changed ? 1 : 0)) {
           needsAnnotationRefresh = true;
         }
-        lastAnnotationRevision = updated.revision;
         flaggedCount.set(Math.max(0, updated.flaggedRecords + pendingFlagDelta()));
       }
       // A changed result may contain this row outside its loaded pages. Let the
@@ -538,6 +544,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     saveAnnotation,
     applyAnnotationCounts,
     isAnnotationRevisionCurrent,
+    observeAnnotationRevision,
     annotationRefreshRequested,
     updateCachedRow,
     viewportHeight,

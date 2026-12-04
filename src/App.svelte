@@ -531,6 +531,7 @@
         await projectController.adoptTemporaryProject(result, false);
         if (appDestroyed || close.isBlocked()) return;
         const activate = $projectState.selectedProjectId === projectId
+          && !$projectState.creating && !$projectState.isLoadingDetail
           && !activeView?.unsavedDraftMessage() && canAutoNavigate();
         if (activate) {
           captureActive();

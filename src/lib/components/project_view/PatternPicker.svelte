@@ -20,8 +20,11 @@
   let editing: 'new' | 'json' | null = null;
   let original: FormatDefinition | null = null;
   let busy = false, loading = true, destroyed = false;
+  let pickerEl: HTMLDivElement;
   let patternName: HTMLInputElement;
+  let definitionEditor: HTMLTextAreaElement;
   let newPatternButton: HTMLButtonElement;
+  let editTriggerId: string | null = null;
   export function blocksProjectNavigation(): boolean { return busy; }
   $: visible = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(find.trim().toLocaleLowerCase()));
   $: originalJson = original === null ? null : JSON.stringify(original, null, 2);
@@ -38,27 +41,34 @@
     catch { /* The shared catalog displays the load error. */ }
     finally { if (!destroyed) loading = false; }
   }
-  async function focusNewPatternControl(mode: 'new' | null) {
+  async function focusPatternControl(mode: typeof editing, triggerId: string | null = null) {
     await tick();
     if (editing !== mode || document.activeElement !== document.body) return;
-    const target = mode === 'new' ? patternName : newPatternButton;
+    const trigger = triggerId && pickerEl?.querySelector<HTMLButtonElement>(`[data-edit-pattern="${CSS.escape(triggerId)}"]`);
+    const target = mode === 'new' ? patternName : mode === 'json' ? definitionEditor : trigger || newPatternButton;
     if (target?.isConnected) target.focus();
   }
   function newPattern(event: MouseEvent) {
     const hadFocus = event.currentTarget === document.activeElement;
+    editTriggerId = null;
     original = null; name = pattern = valueGroup = error = ''; editing = 'new';
-    if (hadFocus) void focusNewPatternControl('new');
+    if (hadFocus) void focusPatternControl('new');
   }
   function cancelEdit(event: MouseEvent) {
-    const hadFocus = editing === 'new' && event.currentTarget === document.activeElement;
+    const hadFocus = event.currentTarget === document.activeElement;
+    const triggerId = editTriggerId;
+    editTriggerId = null;
     editing = null; error = '';
-    if (hadFocus) void focusNewPatternControl(null);
+    if (hadFocus) void focusPatternControl(null, triggerId);
   }
-  function edit(entry: FormatCatalogEntry) {
+  function edit(entry: FormatCatalogEntry, event: MouseEvent) {
+    const hadFocus = event.currentTarget === document.activeElement;
+    editTriggerId = entry.definition.id;
     original = entry.builtin ? null : entry.definition;
     const definition = structuredClone(entry.definition);
     if (entry.builtin) { definition.id = `user-${crypto.randomUUID()}`; definition.name += ' copy'; }
     json = JSON.stringify(definition, null, 2); error = ''; editing = 'json';
+    if (hadFocus) void focusPatternControl('json');
   }
   async function storePattern() {
     const service = get(backend);
@@ -100,6 +110,7 @@
           definition.name += ' copy';
         }
         // Inspect imported IDs and examples before saving.
+        editTriggerId = null;
         original = null; json = JSON.stringify(definition, null, 2); editing = 'json';
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not read pattern file.'); }
@@ -120,7 +131,7 @@
   }
 </script>
 
-<div class="pattern-picker">
+<div class="pattern-picker" bind:this={pickerEl}>
   {#if editing}
     <div class="pattern-form" aria-label="Pattern editor">
       {#if editing === 'new'}
@@ -128,7 +139,7 @@
         <label>Regular expression<textarea aria-label="Pattern expression" bind:value={pattern} rows="3" spellcheck="false" placeholder="(?i)error|warning" disabled={busy}></textarea></label>
         <label>Capture group<input aria-label="Pattern capture group" bind:value={valueGroup} placeholder="Whole match" autocomplete="off" disabled={busy} /></label>
       {:else}
-        <label>Definition JSON<textarea class="definition-json" aria-label="Pattern definition JSON" bind:value={json} rows="12" spellcheck="false" disabled={busy}></textarea></label>
+        <label>Definition JSON<textarea class="definition-json" aria-label="Pattern definition JSON" bind:this={definitionEditor} bind:value={json} rows="12" spellcheck="false" disabled={busy}></textarea></label>
       {/if}
       <div class="pattern-actions">
         <button type="button" class="ghost compact-action" on:click={cancelEdit} disabled={busy}>Cancel</button>
@@ -145,7 +156,7 @@
             on:click={() => dispatch('choose', structuredClone(entry.definition))}>
             <PatternLabel {entry} descriptionId={`search-pattern-${entry.definition.id}`} /><span class="pattern-expression">{entry.definition.pattern}</span>
           </button>
-          <button type="button" class="pattern-icon" aria-label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={() => edit(entry)} disabled={busy}>
+          <button type="button" class="pattern-icon" data-edit-pattern={entry.definition.id} aria-label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={(event) => edit(entry, event)} disabled={busy}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z" /></svg>
           </button>
           <button type="button" class="pattern-icon" aria-label={`Export ${entry.definition.name}`} title="Export definition" on:click={() => exportPattern(entry.definition)} disabled={busy}>

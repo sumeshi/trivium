@@ -10,6 +10,7 @@
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();
   const searchComposition = createCompositionGuard();
   const searchText = createTextareaTextEditor();
+  const popoverGap = 5;
   let searchToolsEl: HTMLDivElement | null = null;
   let scopeOpen = false;
   let helpOpen = false;
@@ -21,6 +22,8 @@
   let helpTrigger: HTMLButtonElement | null = null;
   let patternsTrigger: HTMLButtonElement | null = null;
   let searchInput: HTMLTextAreaElement | null = null;
+  let popoverAbove = false;
+  let popoverBounds = '';
   $: columns = $projectDetail?.columns ?? [];
   $: pickerLabels = columnPickerLabels(columns, $columnLabels);
   $: scopeColumns = filterColumnLabels(columns, pickerLabels, scopeSearch);
@@ -28,6 +31,21 @@
   $: scopeLabel = selectedNames.length === 0 ? 'All columns' : selectedNames.length === 1
     ? selectedNames[0] : `${selectedNames.length} columns`;
   $: scopeTitle = `Search columns: ${selectedNames.length ? selectedNames.join(', ') : 'all data columns'}. Applies to text and patterns.`;
+  $: if (scopeOpen || helpOpen || patternsOpen) fitPopovers();
+
+  const fitPopovers = () => {
+    if (!searchToolsEl || (!scopeOpen && !helpOpen && !patternsOpen)) return;
+    const anchor = searchToolsEl.getBoundingClientRect();
+    const project = searchToolsEl.closest('.project-view')?.getBoundingClientRect();
+    const right = Math.min(anchor.right, project?.right ?? window.innerWidth, window.innerWidth);
+    const width = Math.max(0, right - Math.max(0, project?.left ?? 0));
+    const below = Math.min(project?.bottom ?? window.innerHeight, window.innerHeight) - anchor.bottom - popoverGap;
+    const above = anchor.top - Math.max(0, project?.top ?? 0) - popoverGap;
+    popoverAbove = below < anchor.height && above > below;
+    const height = Math.max(0, popoverAbove ? above : below);
+    popoverBounds = `--popover-width:${width}px;--popover-height:${height}px;--popover-right:${anchor.right - right}px;`;
+  };
+
   export function close(): void {
     if (!blocksPatternNavigation()) scopeOpen = helpOpen = patternsOpen = false;
   }
@@ -51,7 +69,7 @@
     patternsOpen = true;
     dispatch('open');
     await tick();
-    searchToolsEl?.querySelector<HTMLElement>('.pattern-form input, .pattern-form textarea')?.focus({ preventScroll: true });
+    searchToolsEl?.querySelector<HTMLElement>('.pattern-form input, .pattern-form textarea')?.focus();
   }
   const toggleSearchColumn = (column: string) => {
     searchColumns.update((current) => current.includes(column)
@@ -90,8 +108,10 @@
 </script>
 
 <svelte:document on:click={outside} />
+<svelte:window on:resize={fitPopovers} />
 
-<div class="search-controls" bind:this={searchToolsEl} on:focusout={handleFocusout}>
+<div class="search-controls" class:popover-above={popoverAbove} bind:this={searchToolsEl}
+  style={popoverBounds} style:--popover-gap={`${popoverGap}px`} on:focusout={handleFocusout}>
   <div class="search-field" role="search" aria-label="Search table rows">
     <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
       <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
@@ -189,7 +209,8 @@
   .pattern-chip { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; padding: 1px 3px 1px 5px; border: 1px solid var(--accent-border); border-radius: 4px; color: var(--fg); background: var(--accent-soft); font-size: 10px; }
   .pattern-chip > span { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pattern-chip button { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 18px; border: 0; padding: 0; color: var(--fg); background: transparent; }
-  .search-popover { position: absolute; top: calc(100% + 5px); right: 0; width: min(430px, calc(100vw - 30px)); z-index: 45; padding: 9px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface); box-shadow: var(--shadow-soft); color: var(--fg); font-size: 11px; }
+  .search-popover { position: absolute; top: calc(100% + var(--popover-gap)); right: var(--popover-right, 0px); width: min(430px, calc(100vw - 30px), var(--popover-width, 100vw)); max-height: var(--popover-height); overflow-y: auto; overscroll-behavior: contain; z-index: 45; padding: 9px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface); box-shadow: var(--shadow-soft); color: var(--fg); font-size: 11px; }
+  .popover-above .search-popover { top: auto; bottom: calc(100% + var(--popover-gap)); }
   .search-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
   .search-popover-head button { border: 0; padding: 2px 4px; background: transparent; color: var(--accent); font-size: 11px; }
   .search-popover p { margin: 5px 0; color: var(--muted); line-height: 1.5; }

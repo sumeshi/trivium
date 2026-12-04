@@ -16,6 +16,8 @@
 
   const dispatch = createEventDispatcher<{ close: void }>();
   let dialog: HTMLElement;
+  let editColorsButton: HTMLButtonElement;
+  let themeNameInput: HTMLInputElement | undefined;
   let busy = false;
   let savingTheme = false;
   let message = '';
@@ -31,11 +33,17 @@
     return !savingTheme && draft !== null && JSON.stringify(draft) !== JSON.stringify(initialDraft);
   }
   export function focusThemeDraft(): void {
-    dialog?.querySelector<HTMLInputElement>('[aria-label="Theme name"]')?.focus({ preventScroll: true });
+    themeNameInput?.focus({ preventScroll: true });
+    themeNameInput?.scrollIntoView({ block: 'nearest' });
   }
   const cancelEditing = () => {
     preview?.cancel(); preview = null;
     draft = initialDraft = paintedDraft = null;
+  };
+  const discardColors = async () => {
+    cancelEditing();
+    await tick();
+    editColorsButton?.focus();
   };
   const editColors = () => {
     if (busy) return;
@@ -47,8 +55,8 @@
     message = ''; failed = false;
     void tick().then(() => {
       if (!draft || busy) return;
-      const input = dialog.querySelector<HTMLInputElement>('[aria-label="Theme name"]');
-      input?.focus(); input?.select();
+      focusThemeDraft();
+      themeNameInput?.select();
     });
   };
   const changeColor = (key: ThemeColor, value: string) => {
@@ -154,13 +162,13 @@
           {#each $themeOptions as option}<option value={option.value}>{option.label}</option>{/each}
         </select>
         <div class="actions dialog-actions">
-          <button disabled={busy || Boolean(draft)} on:click={editColors}>Edit colors</button>
+          <button bind:this={editColorsButton} disabled={busy || Boolean(draft)} on:click={editColors}>Edit colors</button>
           <button disabled={busy || Boolean(draft)} on:click={importTheme}>Import JSON…</button>
           <button disabled={busy || Boolean(draft)} on:click={exportCurrent}>Export theme…</button>
         </div>
         {#if draft && paintedDraft}
           <div class="theme-editor" aria-label="Theme color editor" aria-busy={busy}>
-            <label class="theme-name">Name<input aria-label="Theme name" bind:value={draft.name} aria-invalid={!draft.name.trim()} disabled={busy} maxlength="64" autocomplete="off" /></label>
+            <label class="theme-name">Name<input bind:this={themeNameInput} aria-label="Theme name" bind:value={draft.name} aria-invalid={!draft.name.trim()} disabled={busy} maxlength="64" autocomplete="off" /></label>
             <fieldset disabled={busy}>
               <legend class="visually-hidden">Theme colors</legend>
               {#each THEME_FIELDS as field}
@@ -171,7 +179,7 @@
             {#if contrastWarning}<p class="contrast-warning" role="status">{contrastWarning}</p>{/if}
             <div class="editor-actions dialog-actions">
               <button class="reset-colors" disabled={busy} title="Restore the colors from when editing started" on:click={resetColors}>Reset colors</button>
-              <button disabled={busy} on:click={cancelEditing}>Cancel editing</button>
+              <button disabled={busy} on:click={discardColors}>Cancel editing</button>
               <button class="primary" disabled={busy || !validDraft} on:click={saveColors}>Save theme</button>
             </div>
           </div>
