@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import csv
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 import uuid
@@ -67,7 +68,7 @@ def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original
     web.named(f"Close {source.name}")
     wait_for_tab_closed(web, project_id)
     invalid_saved = [*saved, {"flag": "critcal", "tag": "invalid", "query": "message:clear"}]
-    with sqlite3.connect(_case_database(root, project_id)) as database:
+    with closing(sqlite3.connect(_case_database(root, project_id))) as database, database:
         database.execute("UPDATE settings SET value=? WHERE key='iocs'", (json.dumps(invalid_saved).encode(),))
     open_project(web, case["meta"]["name"])
     web.results(1)  # The previously saved text search remains active.

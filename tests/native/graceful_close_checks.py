@@ -6,6 +6,7 @@ Every successful write/export and post-restart read uses the actual engine.
 from __future__ import annotations
 
 import csv
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -44,7 +45,7 @@ def _rows(web, owner: str) -> list[dict]:
 
 
 def _entry(root: Path, owner: str) -> dict:
-    with sqlite3.connect(_case_database(root, owner), timeout=.2) as database:
+    with closing(sqlite3.connect(_case_database(root, owner), timeout=.2)) as database:
         row = database.execute("SELECT entry FROM annotations WHERE row_id=0").fetchone()
         return json.loads(row[0]) if row else {}
 
