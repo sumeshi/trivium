@@ -103,13 +103,16 @@ const notices=[];
 dialog.$on('notify',event=>notices.push(event.detail));
 try {
   const copy=dialog.$capture_state().copyAllFields;
+  assert.equal(dialog.isCopyingAllFields(),false);
   const copying=copy();
   const duplicate=copy();
+  assert.equal(dialog.isCopyingAllFields(),true);
   assert.deepEqual(requests,[{projectId:'case-a',rowIndex:91,requestId:'detail-copy-owner'}]);
   assert.deepEqual(copied,[]);
   const values=fullRow('literal "quotes"');
   pending[0].resolve(values);
   await Promise.all([copying,duplicate]);
+  assert.equal(dialog.isCopyingAllFields(),false);
   assert.deepEqual(copied,['Message: literal "quotes"\nHidden: '+values.hidden.text+'\nEmpty: \nNullable: null']);
   assert.equal(dialog.$capture_state().$expandedCell.rowIndex,91);
   assert.deepEqual(notices,[{message:'Copied all fields.',tone:'success'}]);
@@ -126,6 +129,7 @@ for(const outcome of ['row','project','closed','destroyed']){
   if(outcome==='project')projectDetail.set({project:{meta:{id:'case-b'}},columns});
   if(outcome==='closed')dialog.$capture_state().closeCell();
   if(outcome==='destroyed')dialog.$destroy();
+  assert.equal(dialog.isCopyingAllFields(),false,outcome);
   await tick();
   pending.at(-1).resolve(fullRow('obsolete evidence'));
   await copying;

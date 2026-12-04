@@ -1,5 +1,5 @@
 import { get } from "svelte/store";
-import type { Backend } from "./backend";
+import type { Backend, QueryProjectRowsResponse } from "./backend";
 import type { QueryFilters } from "./types";
 import { PAGE_SIZE, PREFETCH_PAGES, normalizeRow } from "./components/project_view/state.ts";
 import { errorMessage } from "./errors.ts";
@@ -20,6 +20,7 @@ interface QueryOptions {
   notify: (message: string) => void;
 }
 
+type PageObserver = (response: QueryProjectRowsResponse) => void;
 type PageRequest = {
   key: string;
   page: number;
@@ -29,6 +30,7 @@ type PageRequest = {
   pageColumns: string[];
   priority: number;
   promise: Promise<void>;
+  observers?: PageObserver[];
 };
 type SlotWaiter = {
   priority: () => number;
@@ -166,7 +168,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     workspace.selectionNeedsValidation.set(true);
   };
 
-  const loadPage = async (pageIndex: number, force = false, explicit = true): Promise<void> => {
+  const loadPage = async (pageIndex: number, force = false, explicit = true, observe?: PageObserver): Promise<void> => {
     const detail = get(workspace.projectDetail);
     if (disposed || !detail || pageReadsPaused()) return;
     const page = Math.max(0, Math.floor(pageIndex));
@@ -180,6 +182,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (existing) {
       existing.explicit ||= explicit;
       existing.priority = existing.explicit ? 0 : Math.min(existing.priority, 1);
+      if (observe) (existing.observers ??= []).push(observe);
       return existing.promise;
     }
     if (!force && get(workspace.loadedPages).has(page)) return;
@@ -190,6 +193,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const pageColumns = [...get(workspace.visibleColumns)];
     const request: PageRequest = { key, page, explicit, running: false, cancelled: false, pageColumns,
       priority: explicit ? 0 : 1, promise: Promise.resolve() };
+    if (observe) request.observers = [observe];
     const timing = beginPageTiming(page * PAGE_SIZE, PAGE_SIZE);
     pageRequests.set(key, request);
     const filters = get(workspace.appliedFilters);
@@ -259,6 +263,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               timing?.mark("normalized");
               workspace.registerLoadedPage(Math.floor(response.offset / PAGE_SIZE), response.offset, rows, response.annotation_revision);
               workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
+              request.observers?.forEach(observe => observe(response));
               timing?.mark("published");
               options.summary(response.annotated_total);
               timing?.present(isCurrent);
@@ -290,6 +295,16 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     return request.promise;
   };
   const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, force);
+  const readRowAtPosition = async (position: number) => {
+    let delivered: { rowIndex: number | undefined; annotationRevision: number } | undefined;
+    await loadPage(Math.floor(position / PAGE_SIZE), true, true, response => {
+      delivered = {
+        rowIndex: response.rows[position - response.offset]?.row_index,
+        annotationRevision: response.annotation_revision,
+      };
+    });
+    return delivered;
+  };
   const requestViewportPage = (page: number) => {
     // A new viewport outside the loaded or scheduled pages gets the slots
     // before speculative neighbors, both on open and after navigation.
@@ -457,7 +472,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   return {
     get revision() { return revision; },
     get signature() { return signature; },
-    signatureFor, initialize, invalidateSelection, requestPage, requestViewportPage, ensureRangeLoaded, applyFilters,
+    signatureFor, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
       if (error?.cancelled) cancelledPage = null;

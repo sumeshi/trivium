@@ -49,7 +49,8 @@ for (const [operation,chooser,transfer] of [
  });
  search.$inject_state({patternsOpen:true});
  assert.equal(filters.blocksToolNavigation(),false);
- const running=pattern.$capture_state()[operation](definition);
+ const actions=pattern.$capture_state();
+ const running=operation==='exportPattern'?actions.exportPattern(definition):actions.importPattern({currentTarget:null});
  await pickerStarted;
  assert.equal(pattern.$capture_state().dirty,false,'a clean picker still owns this tab');
  assert.equal(filters.blocksToolNavigation(),true);
@@ -111,7 +112,7 @@ for(const valid of [true,false]){
   cancelNative:async()=>{},resume:reopenSaveAdmission,
  });
  assert.equal(unsavedDraft(),'Save or cancel your pattern.');
- const saving=pattern.$capture_state().storePattern();
+ const saving=pattern.$capture_state().storePattern({currentTarget:null});
  await nativeEntered;
  const closing=close.request();
  try{
@@ -131,6 +132,58 @@ for(const valid of [true,false]){
  close.dispose();pattern.$destroy();search.$destroy();workspace.dispose();clearMocks();
 }
 `,20_000));
+
+test("pattern import and save hand off focus only when their button owned it", () => runSvelteTest(String.raw`
+import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
+import { createBackend } from './src/lib/backend.ts';
+globalThis.window={};
+const body={};
+globalThis.document={body,activeElement:body};
+globalThis.CSS={escape:id=>id};
+const control=()=>({isConnected:true,focus(){document.activeElement=this;}});
+const importButton=control(), saveButton=control(), editor=control(), editButton=control(), other=control();
+const definition={schemaVersion:1,id:'imported-pattern',name:'Imported pattern',pattern:'[0-9]+'};
+let started, resolveCall, rejectCall;
+mockIPC((command,args)=>{
+ if(command==='read_import_text')return JSON.stringify(definition);
+ if(command==='list_formats')return [];
+ assert.ok(command==='plugin:dialog|open'||command==='save_format');
+ return new Promise((resolve,reject)=>{
+  resolveCall=value=>resolve(command==='save_format'?{definition:args.payload.definition,builtin:false}:value);
+  rejectCall=reject;
+  started();
+ });
+});
+globalThis.__workspace={backend:writable(createBackend())};
+const panel=await mountHeadless(await compileHeadless('PatternPicker'));
+panel.$inject_state({definitionEditor:editor,pickerEl:{querySelector(selector){
+ assert.equal(selector,'[data-edit-pattern="imported-pattern"]');return editButton;
+}}});
+const actions=panel.$capture_state();
+for(const [path,destination] of [[null,importButton],[null,other],['/chosen/pattern.json',editor]]){
+ importButton.focus();
+ const entered=new Promise(resolve=>{started=resolve;});
+ const running=actions.importPattern({currentTarget:importButton});
+ await entered;
+ document.activeElement=body;
+ if(destination===other)other.focus();
+ resolveCall(path);
+ await running;
+ assert.equal(document.activeElement,destination);
+}
+for(const success of [false,true]){
+ saveButton.focus();
+ const entered=new Promise(resolve=>{started=resolve;});
+ const running=actions.storePattern({currentTarget:saveButton});
+ await entered;
+ document.activeElement=body;
+ if(success)resolveCall();else rejectCall({formatError:'Invalid expression.'});
+ await running;
+ assert.equal(document.activeElement,success?editButton:saveButton);
+ assert.equal(panel.$capture_state().editing,success?null:'json');
+}
+panel.$destroy();clearMocks();
+`));
 const email: FormatDefinition = { schemaVersion: 1, id: "email", name: "Email", pattern: "[a-z]+@[a-z]+" };
 const ordinary = { column: "host", op: "eq" as const, values: ["WS01"], negated: false };
 
@@ -298,7 +351,7 @@ mockIPC(command=>{
 globalThis.__workspace={backend:writable({})};
 const Picker=await compileHeadless('PatternPicker');
 const panel=await mountHeadless(Picker);
-await panel.$capture_state().importPattern();
+await panel.$capture_state().importPattern({currentTarget:null});
 assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);
 assert.equal(panel.$capture_state().editing,null);
 assert.match(panel.$capture_state().error,/JSON/);

@@ -54,8 +54,13 @@ def _row_visible(web, row_id):
 
 
 def _jump(web, row_id):
+    web.navigation_idle()
+    started = web.script("return performance.now();")
     web.input('input[aria-label="Original row number"]', str(row_id + 1), enter=True)
-    wait_for(lambda: _row_visible(web, row_id), bool, f"original row #{row_id + 1} is fully visible")
+    web.wait_ipc("locate_project_row", started, {"rowIndex": row_id})
+    web.navigation_idle()
+    wait_for(lambda: _row_visible(web, row_id), bool, f"original row #{row_id + 1} is fully visible after lookup")
+    _settle(web)
 
 
 def _right_click(web, selector):
@@ -277,7 +282,7 @@ def _timezone(web, project, source, column, query, root):
 def _nearby(web, project_id, original, columns, evidence):
     _jump(web, ANCHOR_ID)
     selector = f'.data-row[data-row-index="{ANCHOR_ID}"]'
-    web.tap(web.node(f'{selector} input[aria-label="Select row {ANCHOR_ID + 1}"]'))
+    web.tap(web.node(f'{selector} input[aria-label="Select row {ANCHOR_ID + 1}"]:not(:disabled):not(:checked)'))
     before = wait_for(web.state, lambda state: state["selectedIds"] == [ANCHOR_ID + 1],
                       "original event is selected")
     assert before["scrollTop"] > 32

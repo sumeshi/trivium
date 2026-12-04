@@ -8,6 +8,7 @@ import { errorMessage } from "./errors.ts";
 import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
 import { annotationVersions } from "./annotationVersions.ts";
 import { waitForAnnotationWrites } from "./annotationWrites.ts";
+import { annotationChangeAffectsResult } from "./workspaceAnnotations.ts";
 
 interface NavigationOptions {
   backend: Backend;
@@ -50,7 +51,7 @@ export function createWorkspaceNavigation(
   const centeredTop = (position: number) =>
     Math.max(0, position - Math.floor(get(workspace.viewportHeight) / get(workspace.rowHeight) / 2));
 
-  const scrollToRow = (position: number, center = false) => {
+  const scrollToRow = (position: number, center = false, pageReady = false) => {
     if (disposed || !options.isReady()) return;
     const total = get(workspace.totalFilteredRows);
     if (total <= 0) return;
@@ -58,7 +59,7 @@ export function createWorkspaceNavigation(
     options.beforeScroll();
     applyScrollOffset(center ? centeredTop(target) : target, total);
     workspace.rememberOffset(rowOffset());
-    void queries.requestViewportPage(Math.floor(target / PAGE_SIZE));
+    if (!pageReady) void queries.requestViewportPage(Math.floor(target / PAGE_SIZE));
   };
 
   const navigationQuery = () => {
@@ -89,6 +90,7 @@ export function createWorkspaceNavigation(
     if (!projectId) return;
     const rowIndex = number - 1;
     const contextQuery = showContext ? { ...query, bookmarkedOnly: false } : query;
+    const readsAnnotations = annotationChangeAffectsResult(contextQuery);
     let signature = JSON.stringify(query);
     const generation = get(workspace.viewGeneration);
     let revision = queries.revision;
@@ -102,26 +104,42 @@ export function createWorkspaceNavigation(
     try {
       if (showContext) await waitForAnnotationWrites(projectId);
       const version = get(annotationVersions)[projectId];
-      const isFresh = () => isCurrent() && (!showContext || version === get(annotationVersions)[projectId]);
-      if (!isFresh()) return;
-      const result = await queries.runLookup(isFresh, requestId =>
-        options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
-      if (!result || !isFresh()) return;
-      if (result.position === null) {
-        options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
-        return;
+      const isFresh = () => isCurrent()
+        && (!(showContext || readsAnnotations) || version === get(annotationVersions)[projectId]);
+      let contextOpened = false;
+      for (let attempt = 0; attempt < (readsAnnotations ? 2 : 1); attempt += 1) {
+        if (!isFresh()) return;
+        const annotationRevision = workspace.annotationRevision();
+        const result = await queries.runLookup(isFresh, requestId =>
+          options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
+        if (!result || !isFresh()) return;
+        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(annotationRevision)) continue;
+        const position = result.position;
+        if (position === null) {
+          options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
+          return;
+        }
+        if (showContext && query.bookmarkedOnly && !contextOpened) {
+          // Resolve the row in context before changing the displayed query.
+          const reload = showContext(centeredTop(position));
+          revision = queries.revision;
+          signature = JSON.stringify(contextQuery);
+          await reload;
+          if (!isFresh() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
+          contextOpened = true;
+        }
+        const needsPageCheck = readsAnnotations && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
+          || get(workspace.positionToRowIndex).get(position) !== rowIndex);
+        if (needsPageCheck) {
+          const delivered = await queries.readRowAtPosition(position);
+          if (!delivered || !isFresh()) return;
+          if (delivered.rowIndex !== rowIndex || !workspace.isAnnotationRevisionCurrent(delivered.annotationRevision)) continue;
+        }
+        scrollToRow(position, true, needsPageCheck);
+        if (showContext) bookmarkRowIndex.set(rowIndex);
+        return true;
       }
-      if (showContext && query.bookmarkedOnly) {
-        // Resolve the row in context before changing the displayed query.
-        const reload = showContext(centeredTop(result.position));
-        revision = queries.revision;
-        signature = JSON.stringify(contextQuery);
-        await reload;
-        if (!isFresh() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
-      }
-      scrollToRow(result.position, true);
-      if (showContext) bookmarkRowIndex.set(rowIndex);
-      return true;
+      options.notify("The filtered result changed during the jump. Try again.");
     } catch (error) {
       if (isCurrent()) options.notify(errorMessage(error));
     } finally {

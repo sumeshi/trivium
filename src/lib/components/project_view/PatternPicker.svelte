@@ -41,38 +41,49 @@
     catch { /* The shared catalog displays the load error. */ }
     finally { if (!destroyed) loading = false; }
   }
-  async function focusPatternControl(mode: typeof editing, triggerId: string | null = null) {
-    await tick();
-    if (editing !== mode || document.activeElement !== document.body) return;
-    const trigger = triggerId && pickerEl?.querySelector<HTMLButtonElement>(`[data-edit-pattern="${CSS.escape(triggerId)}"]`);
-    const target = mode === 'new' ? patternName : mode === 'json' ? definitionEditor : trigger || newPatternButton;
-    if (target?.isConnected) target.focus();
+  type PatternAction = MouseEvent & { currentTarget: HTMLButtonElement };
+  function focusedButton(event: PatternAction) {
+    return event.currentTarget === document.activeElement ? event.currentTarget : null;
   }
-  function newPattern(event: MouseEvent) {
-    const hadFocus = event.currentTarget === document.activeElement;
+  function listFocusTarget(triggerId: string | null) {
+    return (triggerId && pickerEl?.querySelector<HTMLButtonElement>(`[data-edit-pattern="${CSS.escape(triggerId)}"]`)) || newPatternButton;
+  }
+  async function focusPatternControl(source: HTMLButtonElement | null, target: () => HTMLElement | null) {
+    if (!source) return;
+    const mode = editing;
+    await tick();
+    const active = document.activeElement;
+    if (destroyed || editing !== mode || (active !== document.body && active !== source)) return;
+    const control = target();
+    if (control?.isConnected) control.focus();
+  }
+  function newPattern(event: PatternAction) {
+    const source = focusedButton(event);
     editTriggerId = null;
     original = null; name = pattern = valueGroup = error = ''; editing = 'new';
-    if (hadFocus) void focusPatternControl('new');
+    void focusPatternControl(source, () => patternName);
   }
-  function cancelEdit(event: MouseEvent) {
-    const hadFocus = event.currentTarget === document.activeElement;
+  function cancelEdit(event: PatternAction) {
+    const source = focusedButton(event);
     const triggerId = editTriggerId;
     editTriggerId = null;
     editing = null; error = '';
-    if (hadFocus) void focusPatternControl(null, triggerId);
+    void focusPatternControl(source, () => listFocusTarget(triggerId));
   }
-  function edit(entry: FormatCatalogEntry, event: MouseEvent) {
-    const hadFocus = event.currentTarget === document.activeElement;
+  function edit(entry: FormatCatalogEntry, event: PatternAction) {
+    const source = focusedButton(event);
     editTriggerId = entry.definition.id;
     original = entry.builtin ? null : entry.definition;
     const definition = structuredClone(entry.definition);
     if (entry.builtin) { definition.id = `user-${crypto.randomUUID()}`; definition.name += ' copy'; }
     json = JSON.stringify(definition, null, 2); error = ''; editing = 'json';
-    if (hadFocus) void focusPatternControl('json');
+    void focusPatternControl(source, () => definitionEditor);
   }
-  async function storePattern() {
+  async function storePattern(event: PatternAction) {
     const service = get(backend);
     if (!service || busy) return;
+    const source = focusedButton(event);
+    let savedId: string | undefined;
     busy = true; error = '';
     try {
       const definition = editing === 'json' ? parseFormatDefinition(JSON.parse(json)) : {
@@ -81,9 +92,17 @@
       };
       const saved = await saveCustomFormat(service, definition, original, async name =>
         !destroyed && await confirm(`Replace the existing pattern “${name}”?`) && !destroyed);
-      if (saved && !destroyed) editing = null;
+      if (saved && !destroyed) {
+        savedId = saved.definition.id;
+        editing = null;
+      }
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not save pattern.'); }
-    finally { if (!destroyed) busy = false; }
+    finally {
+      if (!destroyed) {
+        busy = false;
+        await focusPatternControl(source, () => savedId ? listFocusTarget(savedId) : source);
+      }
+    }
   }
   async function remove(entry: FormatCatalogEntry) {
     const service = get(backend);
@@ -93,9 +112,10 @@
     catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not delete pattern.'); }
     finally { if (!destroyed) busy = false; }
   }
-  async function importPattern() {
+  async function importPattern(event: PatternAction) {
     const service = get(backend);
     if (!service || busy) return;
+    const button = focusedButton(event);
     busy = true; error = '';
     try {
       await acceptSavePreparation(async () => {
@@ -114,7 +134,12 @@
         original = null; json = JSON.stringify(definition, null, 2); editing = 'json';
       });
     } catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not read pattern file.'); }
-    finally { if (!destroyed) busy = false; }
+    finally {
+      if (!destroyed) {
+        busy = false;
+        await focusPatternControl(button, () => editing === 'json' ? definitionEditor : button);
+      }
+    }
   }
   async function exportPattern(definition: FormatDefinition) {
     if (busy) return;

@@ -112,6 +112,7 @@
   let closePrepared = false;
   let persistenceWasClosing = false;
   let memoDialog: MemoEditorDialog | undefined;
+  let expandedCellDialog: ExpandedCellDialog | undefined;
   const queries = createWorkspaceQuery(workspace, {
     backend,
     isReady: () => initialized && !destroyed,
@@ -270,6 +271,7 @@
     return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
       && !filterControls?.blocksToolNavigation()
+      && !expandedCellDialog?.isCopyingAllFields()
       && !exportSnapshot && exportStage !== 'destination';
   }
 
@@ -846,7 +848,8 @@
   </div>
   </FilterControls>
 
-  <ExpandedCellDialog on:notify={(e) => dispatch('notify', e.detail)} on:iocRule={event => void addCellIoc(event)} />
+  <ExpandedCellDialog bind:this={expandedCellDialog} on:notify={(e) => dispatch('notify', e.detail)}
+    on:iocRule={event => void addCellIoc(event)} />
 
   <MemoEditorDialog bind:this={memoDialog} on:notify={(e) => dispatch('notify', e.detail)} />
 

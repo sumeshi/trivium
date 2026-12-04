@@ -187,6 +187,7 @@
   };
 
   const canAutoNavigate = () => !tabCloseBusy && header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
+  const canAutoOpenResult = () => !$projectState.creating && !$projectState.isLoadingDetail && canAutoNavigate();
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
     if (!message && canAutoNavigate()) return true;
@@ -493,7 +494,7 @@
         if (!closeReady || close.isBlocked()) { await projectController.discardTemporaryProject(result.meta.id); return; }
         await projectController.adoptTemporaryProject(result, false);
         const resultId = result.meta.id;
-        if (!close.isBlocked() && !tabCloseBusy && !$projectState.selectedProjectId &&
+        if (!close.isBlocked() && !$projectState.selectedProjectId && canAutoOpenResult() &&
           $projectState.openProjectIds.includes(resultId) &&
           !await readProject(() => projectController.selectProject(resultId), 'Failed to open the extracted CSV.')) return;
         showToast(`Extracted CSV ready: ${result.meta.source_file_name || result.meta.name}`);
@@ -531,8 +532,7 @@
         await projectController.adoptTemporaryProject(result, false);
         if (appDestroyed || close.isBlocked()) return;
         const activate = $projectState.selectedProjectId === projectId
-          && !$projectState.creating && !$projectState.isLoadingDetail
-          && !activeView?.unsavedDraftMessage() && canAutoNavigate();
+          && !activeView?.unsavedDraftMessage() && canAutoOpenResult();
         if (activate) {
           captureActive();
           await readProject(() => projectController.selectProject(result.meta.id), failure);

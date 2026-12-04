@@ -728,6 +728,43 @@ app.$destroy();
 clearMocks();
 `,20_000));
 
+test('an extraction finishing after its source closes leaves Import and open in control', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const extracting=extract();
+await new Promise(resolve=>setImmediate(resolve));
+await state.handleCloseTab('a');
+assert.equal(get(state.projectState).selectedProjectId,null);
+
+let startImport,finishImport;
+const importStarted=new Promise(resolve=>{startImport=resolve;});
+const imported=new Promise(resolve=>{finishImport=resolve;});
+mockIPC((command,args)=>{
+ if(command==='create_project') { startImport();return imported; }
+ if(command==='load_project') {
+  const id=args.request.projectId;
+  loaded.push(id);
+  return detail(id);
+ }
+ if(command==='list_projects') return [summary('a'),summary('b'),summary('imported')];
+ throw new Error('Unexpected IPC '+command);
+});
+state.projectController.setPendingFiles(['imported.csv']);
+const importing=state.createProject();
+await importStarted;
+extractionJobs[0].resolve(summary('extracted'));
+await extracting;
+
+assert.equal(get(state.projectState).selectedProjectId,null);
+assert.deepEqual(get(state.projectState).temporaryProjectIds,['extracted']);
+assert.deepEqual(loaded,['a']);
+finishImport(summary('imported'));
+await importing;
+assert.equal(get(state.projectState).selectedProjectId,'imported');
+assert.deepEqual(get(state.projectState).openProjectIds,['extracted','imported']);
+assert.deepEqual(loaded,['a','imported']);
+app.$destroy();clearMocks();
+`,20_000));
+
 test('the first read of a late extraction can fail without blocking close', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const operation=extract();

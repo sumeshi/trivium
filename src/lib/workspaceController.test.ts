@@ -181,10 +181,17 @@ test("a current query failure ends loading without losing the evidence row count
 test("real navigation controller resolves original IDs after sorting and never removes a filter", async () => {
   for (const total of [5199, 2_000_000]) {
     const lookups: Array<{ rowIndex: number; flagFilter?: unknown }> = [];
-    const { workspace, queries, backend } = setup({ locateProjectRow: async (args) => {
-      lookups.push(args);
-      return { position: args.rowIndex === 10 ? null : total - 100, total_rows: total, total_filtered_rows: total };
-    } }, "navigate", total);
+    const { workspace, queries, backend } = setup({
+      locateProjectRow: async (args) => {
+        lookups.push(args);
+        return { position: args.rowIndex === 10 ? null : total - 100, total_rows: total, total_filtered_rows: total };
+      },
+      queryProjectRows: async ({ offset = 0 }) => response(offset,
+        Array.from({ length: Math.min(PAGE_SIZE, total - offset) }, (_, index) => {
+          const position = offset + index;
+          return row(position === total - 100 ? 76 : position);
+        }), total),
+    }, "navigate", total);
     workspace.totalFilteredRows.set(total);
     workspace.flagFilter.set("critical");
     workspace.sortKey.set("c1");
@@ -212,6 +219,64 @@ test("real navigation controller resolves original IDs after sorting and never r
   }
 });
 
+for (const scenario of ["growing result", "same size", "move after lookup", "oversized page"] as const) {
+  test(`Go checks bookmark membership in the delivered page after an external update: ${scenario}`, async () => {
+    const total = 900, rowId = 450;
+    const ids = Array.from({ length: total }, (_, index) => index);
+    const growing = scenario === "growing result" || scenario === "oversized page";
+    const racing = scenario === "move after lookup";
+    const startPage = scenario === "same size" ? 1 : 0;
+    let bookmarked = growing ? [0] : ids.slice(0, 600);
+    let revision = 1;
+    const changeMembership = () => {
+      bookmarked = growing ? ids.slice(0, 600) : racing ? ids.slice(275, 875) : ids.slice(200, 800);
+      revision = 2;
+    };
+    const offsets: number[] = [];
+    const notices: string[] = [];
+    let lookups = 0;
+    const oversizedMemo = scenario === "oversized page" ? "n".repeat(70 * 1024) : "";
+    const { workspace, queries, backend } = setup({
+      queryProjectRows: async ({ offset = 0 }) => {
+        offsets.push(offset);
+        const rows = bookmarked.slice(offset, offset + PAGE_SIZE)
+          .map(id => ({ ...row(id), memo: revision === 2 ? oversizedMemo : "" }));
+        return { ...response(offset, rows, total), total_filtered_rows: bookmarked.length, annotation_revision: revision };
+      },
+      locateProjectRow: async args => {
+        const position = bookmarked.indexOf(args.rowIndex);
+        const result = { position: position < 0 ? null : position, total_rows: total, total_filtered_rows: bookmarked.length };
+        if (++lookups === 1 && racing) changeMembership();
+        return result;
+      },
+    }, `external-go-${scenario}`, total);
+    workspace.bookmarkedOnly.set(true);
+    queries.initialize({ ...filters(), bookmarkedOnly: true });
+    await queries.requestPage(startPage);
+    if (!racing) changeMembership();
+    const navigation = createWorkspaceNavigation(workspace, queries, {
+      backend, isReady: () => true, isFilterPending: () => false,
+      beforeScroll: () => {}, notify: message => notices.push(message),
+    });
+    assert.equal(await navigation.jumpToEnteredRow(rowId + 1), true);
+    const position = bookmarked.indexOf(rowId);
+    const geometry = virtualWindow(get(workspace.scrollTop), bookmarked.length, get(workspace.viewportHeight), get(workspace.rowHeight));
+    assert.ok(geometry.start <= position && geometry.end > position);
+    assert.equal(get(workspace.totalFilteredRows), bookmarked.length);
+    if (oversizedMemo) assert.deepEqual([...get(workspace.largePages)], [1]);
+    else assert.equal(get(workspace.positionToRowIndex).get(position), rowId);
+    assert.equal(lookups, racing ? 2 : 1);
+    assert.deepEqual(offsets, racing ? [0, PAGE_SIZE, 0] : [startPage * PAGE_SIZE, PAGE_SIZE]);
+    if (!oversizedMemo) {
+      const nativeReads = offsets.length;
+      assert.equal(await navigation.jumpToEnteredRow(rowId + 1), true);
+      assert.equal(offsets.length, nativeReads, "the correct position already cached needs no reread");
+    }
+    assert.deepEqual(notices, []);
+    workspace.dispose();
+  });
+}
+
 test("choosing a bookmark clears only the bookmark filter and opens the row in context", async () => {
   const total = 5199;
   const lookups: Array<Parameters<Backend["locateProjectRow"]>[0]> = [];
@@ -220,6 +285,11 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
       lookups.push(args);
       return { position: 267, total_rows: total, total_filtered_rows: total };
     },
+    queryProjectRows: async ({ offset = 0 }) => response(offset,
+      Array.from({ length: Math.min(PAGE_SIZE, total - offset) }, (_, index) => {
+        const position = offset + index;
+        return row(position === 267 ? 100 : position);
+      }), total),
   }, "bookmark-context", total);
   workspace.totalFilteredRows.set(5);
   workspace.search.set(" needle ");

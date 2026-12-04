@@ -543,6 +543,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     memoEditor,
     saveAnnotation,
     applyAnnotationCounts,
+    annotationRevision: () => lastAnnotationRevision,
     isAnnotationRevisionCurrent,
     observeAnnotationRevision,
     annotationRefreshRequested,

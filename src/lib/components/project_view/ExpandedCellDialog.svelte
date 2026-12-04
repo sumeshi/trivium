@@ -232,8 +232,15 @@
     return value.kind === 'null' ? 'Copy null as the text null.' : 'Copy the full field value.';
   };
 
+  const isCurrentTarget = (target: DetailTarget) => alive && get(expandedCell) === target
+    && get(projectDetail)?.project.meta.id === target.projectId;
+
+  export function isCopyingAllFields(): boolean {
+    return copyingTarget !== null && isCurrentTarget(copyingTarget);
+  }
+
   const copyField = async (column: string) => {
-    if (copyingTarget && copyingTarget === get(expandedCell)) return;
+    if (isCopyingAllFields()) return;
     const text = detailCopyValue(loadedValue(column));
     if (text === null) return;
     const key = sourceKey;
@@ -254,23 +261,22 @@
     const project = get(projectDetail);
     if (!alive || !api || !target || copyingTarget === target || target.projectId !== project?.project.meta.id) return;
     const labels = get(columnLabels);
-    const isCurrent = () => alive && get(expandedCell) === target && get(projectDetail)?.project.meta.id === target.projectId;
     copyingTarget = target;
     try {
       const cells = await reads.run('copy-row', api, requestId => api.getRowCells({
         projectId: target.projectId, rowIndex: target.rowIndex, requestId,
       }));
-      if (!isCurrent()) return;
+      if (!isCurrentTarget(target)) return;
       const text = detailCopyRow(project.columns, labels, cells);
       if (text === null) {
         dispatch('notify', { message: 'This row has no field values to copy.', tone: 'error' });
         return;
       }
       await writeClipboard(text);
-      if (!isCurrent()) return;
+      if (!isCurrentTarget(target)) return;
       dispatch('notify', { message: 'Copied all fields.', tone: 'success' });
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrentTarget(target)) return;
       dispatch('notify', { message: errorMessage(error, 'Failed to copy row fields.'), tone: 'error' });
     } finally {
       if (copyingTarget === target) copyingTarget = null;
