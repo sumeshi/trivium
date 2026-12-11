@@ -10,6 +10,7 @@ fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
             len: 10,
             modified_nanos: 20,
         },
+        datetime_formats: None,
         annotation_token: None,
     }
 }
@@ -53,14 +54,14 @@ fn oversized_result_is_not_retained_or_reported_as_hit() {
 fn key_buffer_capacity_is_included_even_when_the_key_text_is_short() {
     let mut cache = ResultCache::new(MAX_RESULTS, 1024);
     let project = Uuid::new_v4();
-    for field in ["spec", "annotation"] {
+    for field in ["spec", "datetime_formats", "annotation"] {
         let mut oversized = key(project, "a");
         let mut text = String::with_capacity(2048);
         text.push('a');
-        if field == "spec" {
-            oversized.spec = text;
-        } else {
-            oversized.annotation_token = Some(text);
+        match field {
+            "spec" => oversized.spec = text,
+            "datetime_formats" => oversized.datetime_formats = Some(text),
+            _ => oversized.annotation_token = Some(text),
         }
         let lookup = oversized.clone();
         let entry = result(0);

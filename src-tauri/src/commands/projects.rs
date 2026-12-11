@@ -3,7 +3,7 @@ use std::{fs, io::ErrorKind};
 use serde::Serialize;
 use tauri::State;
 
-use crate::commands::job::run_job_with_request;
+use crate::commands::job::{run_blocking, run_job_with_request};
 use crate::commands::source_access::ImportFailure;
 use crate::commands::storage_worker::{run_storage, run_storage_read};
 use crate::state::AppState;
@@ -11,6 +11,9 @@ use trivium_engine::error::AppError;
 use trivium_engine::jobs::JobKind;
 use trivium_engine::models::{LoadProjectResponse, ProjectSummary};
 use trivium_engine::ops;
+use trivium_engine::ops::projects::datetime_format::{
+    self, DateTimeFormatPreview, DateTimeFormatRequest, DateTimeFormatSetting,
+};
 use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 
 /// Lists saved projects ordered by creation time (newest first).
@@ -96,6 +99,27 @@ pub async fn load_project(
     let project_id = Some(request.project_id);
     run_job_with_request(app, JobKind::Load, project_id, request_id, move |job| {
         ops::projects::load_project_with_job(&store, request, &job)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_datetime_format(
+    state: State<'_, AppState>,
+    request: DateTimeFormatRequest,
+) -> Result<DateTimeFormatPreview, String> {
+    let store = state.projects.clone();
+    run_blocking(move || datetime_format::preview_datetime_format(&store, request)).await
+}
+
+#[tauri::command]
+pub async fn save_datetime_format(
+    state: State<'_, AppState>,
+    request: DateTimeFormatRequest,
+) -> Result<DateTimeFormatSetting, String> {
+    let store = state.projects.clone();
+    run_storage(request.project_id, move || {
+        datetime_format::save_datetime_format(&store, request)
     })
     .await
 }

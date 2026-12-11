@@ -314,7 +314,7 @@
   $: periodScope = JSON.stringify([projectId, column]);
   $: if (fullPeriodScope !== null && fullPeriodScope !== periodScope) fullPeriodScope = null;
   $: filtersKey = `${$appliedFilters.search}::${$appliedFilters.flagFilter}::${$appliedFilters.searchColumns.join("|")}::${$appliedFilters.bookmarkedOnly}::${JSON.stringify($appliedFilters.condition)}`;
-  $: resetKey = `${periodScope}::${filtersKey}`;
+  $: resetKey = JSON.stringify([periodScope, filtersKey, $projectDetail?.project.meta.datetime_formats ?? {}]);
   $: if (resetKey !== lastResetKey) {
     lastResetKey = resetKey;
     zoomRange = null;

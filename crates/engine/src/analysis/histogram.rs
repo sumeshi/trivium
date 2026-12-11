@@ -185,6 +185,7 @@ pub(crate) fn histogram_series_ranged_kind(
                 |_| None,
                 false,
                 false,
+                None,
                 job,
             )?;
             // Only the timeline response includes full-range navigation metadata.

@@ -1,9 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
+
+use crate::{analysis::datetime::DateTimeFormat, error::AppError};
 
 /// Where a data column came from and how it is displayed.
 ///
@@ -49,6 +51,19 @@ pub struct ProjectMeta {
     /// Version 2 stores internal column ids and the original record.
     pub storage_version: u32,
     pub columns: Vec<ColumnMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub datetime_formats: Option<BTreeMap<String, String>>,
+}
+
+impl ProjectMeta {
+    pub(crate) fn datetime_format(&self, column: &str) -> Result<Option<DateTimeFormat>, AppError> {
+        self.datetime_formats
+            .as_ref()
+            .and_then(|formats| formats.get(column))
+            .map(|pattern| DateTimeFormat::compile(pattern))
+            .transpose()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -197,7 +212,7 @@ pub struct Cell {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub datetime_nanos: Option<String>,
-    /// Source fractional digits when truncation hides the original spelling.
+    /// Source fractional digits for custom formats or truncated timestamps.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub datetime_fraction_digits: Option<u8>,

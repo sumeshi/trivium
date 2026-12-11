@@ -121,6 +121,7 @@ pub fn duplicate_rows_with_job(
                 selected,
                 project_columns.columns(),
                 &flags,
+                &meta,
             )?);
         }
         if indices[end..]

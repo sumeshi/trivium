@@ -57,7 +57,10 @@ pub use job::{active_jobs, cancel_job, cancel_operation_request, cancel_request_
 pub use nearby::open_nearby_csv;
 pub use preferences::{read_preference, write_preference};
 pub use preset::{load_preset, save_preset};
-pub use projects::{create_project, delete_project, list_projects, load_project, project_exists};
+pub use projects::{
+    create_project, delete_project, list_projects, load_project, preview_datetime_format,
+    project_exists, save_datetime_format,
+};
 pub use rows::{locate_project_row, query_project_rows};
 pub use rules::{color_rules, save_color_rules};
 pub(crate) use save_destination::SaveDestinations;

@@ -70,7 +70,16 @@ fn column_stats_with_limits(
             job,
         )?;
     }
-    stats.finish(payload.rare_max, job)
+    let mut result = stats.finish(payload.rare_max, job)?;
+    if source
+        .meta
+        .datetime_formats
+        .as_ref()
+        .is_some_and(|formats| formats.contains_key(&projection[0]))
+    {
+        result.kind = "datetime".into();
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

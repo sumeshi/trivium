@@ -220,6 +220,7 @@ fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
             source_path: None,
             import_report: None,
             storage_version: 2,
+            datetime_formats: None,
             columns: vec![ColumnMeta {
                 id: "c000001".into(),
                 label: "Timestamp".into(),

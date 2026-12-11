@@ -6,7 +6,7 @@ use polars::prelude::{DataType, Series};
 use uuid::Uuid;
 
 use crate::{
-    analysis::{infer::series_kind_with_job, ColumnKind},
+    analysis::{datetime::DateTimeFormat, infer::series_kind_with_job, ColumnKind},
     error::AppError,
     jobs::JobContext,
     models::ProjectMeta,
@@ -30,6 +30,7 @@ pub(crate) struct AnalysisSource {
 pub(super) struct AnalysisColumn<'a> {
     pub series: Series,
     pub rows: Cow<'a, [usize]>,
+    pub datetime_format: Option<DateTimeFormat>,
     source_rows: Option<&'a [usize]>,
 }
 
@@ -80,6 +81,7 @@ impl AnalysisSource {
         job: &JobContext,
     ) -> Result<AnalysisColumn<'_>, AppError> {
         job.check_cancelled()?;
+        let datetime_format = self.meta.datetime_format(column)?;
         let projection = [column.to_owned()];
         let ids = self.target.ids.as_slice();
         let (frame, rows, source_rows) = if ids.len() == self.target.total_rows {
@@ -105,6 +107,7 @@ impl AnalysisSource {
         Ok(AnalysisColumn {
             series,
             rows,
+            datetime_format,
             source_rows,
         })
     }
@@ -115,7 +118,7 @@ impl AnalysisSource {
         as_datetime: bool,
         job: &JobContext,
     ) -> Result<ColumnKind, AppError> {
-        if as_datetime {
+        if as_datetime || column.datetime_format.is_some() {
             return Ok(ColumnKind::Datetime);
         }
         let kind = series_kind_with_job(&column.series, job)?;

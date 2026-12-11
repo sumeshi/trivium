@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use polars::prelude::DataFrame;
 use serde::{Deserialize, Serialize};
 
+use crate::analysis::datetime::DateTimeFormat;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
@@ -120,7 +121,7 @@ pub fn resolve_target(
         spec.filters.condition.as_ref(),
     )?;
     let (filtered, annotated_filtered) =
-        resolve_target_prepared(df, spec, flags, &prepared, None, job)?;
+        resolve_target_prepared(df, spec, flags, &prepared, None, None, job)?;
     Ok(ResolvedTarget {
         filtered,
         annotated_filtered,
@@ -142,6 +143,7 @@ pub(super) fn resolve_target_prepared(
     flags: &HashMap<usize, FlagEntry>,
     prepared: &PreparedQuery,
     ordered_candidates: Option<(&[usize], Vec<bool>)>,
+    datetime_format: Option<&DateTimeFormat>,
     job: &JobContext,
 ) -> Result<(Vec<usize>, usize), AppError> {
     record_resolution();
@@ -177,6 +179,7 @@ pub(super) fn resolve_target_prepared(
             filtered,
             spec.sort_key.as_deref(),
             spec.sort_direction.as_deref(),
+            datetime_format,
             job,
         )?;
     }

@@ -18,7 +18,7 @@ use crate::{
 fn key() -> QueryCacheKey {
     let path = std::env::temp_dir().join(format!("trivium-flight-{}", Uuid::new_v4()));
     std::fs::write(&path, b"revision").unwrap();
-    let key = query_cache_key(Uuid::new_v4(), &QuerySpec::default(), &path, None).unwrap();
+    let key = query_cache_key(Uuid::new_v4(), &QuerySpec::default(), &path, None, None).unwrap();
     std::fs::remove_file(path).unwrap();
     key
 }

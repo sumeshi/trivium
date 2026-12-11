@@ -16,7 +16,7 @@ use crate::jobs::JobContext;
 use crate::models::{Cell, ColumnMeta, ProjectMeta};
 use crate::project_io::{is_internal_column, read_page_rows_dataframe_with_job, INTERNAL_ORIGINAL};
 use crate::store::ProjectsStore;
-use crate::value_utils::{build_full_cell, original_record_at};
+use crate::value_utils::{build_full_cell_with_datetime_format, original_record_at};
 
 #[derive(Debug, Deserialize)]
 pub struct GetCellPayload {
@@ -62,23 +62,27 @@ pub fn get_cell_with_job(
 ) -> Result<GetCellResponse, AppError> {
     job.check_cancelled()?;
     let meta = project_meta(store, payload.project_id)?;
-    if is_internal_column(&payload.column_id) {
+    get_cell_with_meta(store, &meta, payload.row_index, &payload.column_id, job)
+}
+
+pub(super) fn get_cell_with_meta(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    row_index: usize,
+    column_id: &str,
+    job: &JobContext,
+) -> Result<GetCellResponse, AppError> {
+    if is_internal_column(column_id) {
         return Err(AppError::Message("Column not found.".into()));
     }
     let column = meta
         .columns
         .iter()
-        .find(|column| column.id == payload.column_id)
+        .find(|column| column.id == column_id)
         .ok_or_else(|| AppError::Message("Column not found.".into()))?;
-    let row = read_cell_row(
-        store,
-        &meta,
-        payload.row_index,
-        vec![column.id.clone()],
-        job,
-    )?;
+    let row = read_cell_row(store, meta, row_index, vec![column.id.clone()], job)?;
     let original = cell_row_original(&row);
-    let cell = full_cell(&row, original.as_ref(), column);
+    let cell = full_cell(&row, original.as_ref(), column, meta)?;
     job.check_cancelled()?;
     Ok(cell)
 }
@@ -128,7 +132,7 @@ pub fn get_row_cells_with_job(
         job.check_cancelled()?;
         cells.insert(
             column.id.clone(),
-            full_cell(&row, original.as_ref(), column),
+            full_cell(&row, original.as_ref(), column, &meta)?,
         );
     }
     job.check_cancelled()?;
@@ -176,11 +180,22 @@ fn cell_row_original(row: &DataFrame) -> Option<Value> {
     )
 }
 
-fn full_cell(row: &DataFrame, original: Option<&Value>, column: &ColumnMeta) -> Cell {
+fn full_cell(
+    row: &DataFrame,
+    original: Option<&Value>,
+    column: &ColumnMeta,
+    meta: &ProjectMeta,
+) -> Result<Cell, AppError> {
     let value = row
         .column(&column.id)
         .ok()
         .and_then(|series| series.get(0).ok())
         .unwrap_or(AnyValue::Null);
-    build_full_cell(&value, original, &column.source)
+    let format = meta.datetime_format(&column.id)?;
+    Ok(build_full_cell_with_datetime_format(
+        &value,
+        original,
+        &column.source,
+        format.as_ref(),
+    ))
 }

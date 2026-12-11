@@ -93,6 +93,7 @@ fn create_project_fixture(root: &Path) -> (ProjectsStore, Uuid) {
         source_size: None,
         source_path: None,
         storage_version: 2,
+        datetime_formats: None,
         columns: vec![
             column("c000001", "name", "name", 0),
             column("c000002", "name", "alias", 1),

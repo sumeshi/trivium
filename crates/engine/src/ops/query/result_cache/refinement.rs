@@ -77,6 +77,7 @@ impl ResultCache {
         for (position, (base_key, result)) in self.entries.iter().enumerate() {
             if base_key.project_id != key.project_id
                 || base_key.data_revision != key.data_revision
+                || base_key.datetime_formats != key.datetime_formats
                 || (base_key.annotation_token.is_some()
                     && base_key.annotation_token != key.annotation_token)
             {

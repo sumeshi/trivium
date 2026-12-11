@@ -4,7 +4,7 @@
 //! output columns, and cell values never enter this cache. The key omits
 //! offset/limit so moving between pages of the same result is a hit.
 
-use std::{fs, mem::size_of, path::Path, sync::OnceLock, time::UNIX_EPOCH};
+use std::{collections::BTreeMap, fs, mem::size_of, path::Path, sync::OnceLock, time::UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use uuid::Uuid;
@@ -53,6 +53,7 @@ fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
         .estimated_bytes
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.capacity())
+        .saturating_add(key.datetime_formats.as_ref().map_or(0, String::capacity))
         .saturating_add(key.annotation_token.as_ref().map_or(0, String::capacity))
 }
 
@@ -77,13 +78,14 @@ struct DataRevision {
     modified_nanos: u128,
 }
 
-/// Cache key: project, normalized spec, data revision, and — only when the
-/// spec reads annotations — the current annotation token.
+/// Cache key: project, normalized spec, data revision, saved input formats,
+/// and the annotation token when the spec reads annotations.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct QueryCacheKey {
     project_id: Uuid,
     spec: String,
     data_revision: DataRevision,
+    datetime_formats: Option<String>,
     annotation_token: Option<String>,
 }
 
@@ -280,12 +282,18 @@ pub(crate) fn query_cache_key(
     project_id: Uuid,
     spec: &QuerySpec,
     parquet_path: &Path,
+    datetime_formats: Option<&BTreeMap<String, String>>,
     annotation_token: Option<String>,
 ) -> Option<QueryCacheKey> {
     Some(QueryCacheKey {
         project_id,
         spec: normalized_spec_json(spec),
         data_revision: data_revision(parquet_path)?,
+        datetime_formats: datetime_formats
+            .filter(|formats| !formats.is_empty())
+            .map(serde_json::to_string)
+            .transpose()
+            .ok()?,
         annotation_token,
     })
 }

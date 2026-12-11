@@ -21,6 +21,7 @@
     freeze: { columnId: string };
     unfreeze: void;
     format: { columnId: string; format: 'original' | ColumnDisplayFormat };
+    dateTimeFormat: void;
   }>();
   let menu: HTMLDivElement;
   let left = x;
@@ -134,8 +135,11 @@
       on:click={() => frozen ? dispatch('unfreeze') : dispatch('freeze', { columnId })}>
       {frozen ? 'Unfreeze data columns' : 'Freeze columns through this column'}
     </button>
+    <div class="context-menu-separator" role="separator"></div>
+    <button type="button" role="menuitem" aria-haspopup="dialog" on:click={() => dispatch('dateTimeFormat')}>
+      Parse date/time…
+    </button>
     {#if columnKind === 'datetime'}
-      <div class="context-menu-separator" role="separator"></div>
       <button type="button" role="menuitem" class="show-utc-offsets" aria-haspopup="menu"
         title="Changes display only; source values stay unchanged"
         on:click={() => showOffsets(true)}>

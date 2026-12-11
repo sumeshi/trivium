@@ -25,6 +25,9 @@ use crate::{
     store::ProjectsStore,
 };
 
+#[cfg(test)]
+mod tests;
+
 /// An operation-scoped snapshot. Only IDs/counts enter the bounded result
 /// cache; full annotation snapshots live only as long as the caller needs them.
 pub struct ResolvedProjectTarget {
@@ -115,7 +118,13 @@ pub(super) fn resolve_project_target_with_metadata(
         });
     }
     let token = result_cache::spec_depends_on_annotations(spec).then(|| revision.to_string());
-    let key = result_cache::query_cache_key(project_id, spec, &path, token);
+    let key = result_cache::query_cache_key(
+        project_id,
+        spec,
+        &path,
+        meta.datetime_formats.as_ref(),
+        token,
+    );
     let result = singleflight::resolve_once(key.clone(), job, || {
         let mut prepared = PreparedQuery::prepare(
             &columns,
@@ -144,7 +153,7 @@ pub(super) fn resolve_project_target_with_metadata(
             _ => None,
         };
         let candidates = candidates.as_deref();
-        prepared.configure_json_formats(meta)?;
+        prepared.configure_project_formats(meta, &columns)?;
         let mut projection = prepared.projection();
         job.report_progress(1, Some(3), Some("Evaluating query".into()));
         let (filtered, annotated_filtered) = if candidates.is_some_and(Vec::is_empty) {
@@ -164,6 +173,11 @@ pub(super) fn resolve_project_target_with_metadata(
             if candidates.is_none() && !projection.contains(key) {
                 projection.push(key.clone());
             }
+            let datetime_format = if candidates.is_none() {
+                meta.datetime_format(key)?
+            } else {
+                None
+            };
             let frame = if projection.is_empty() {
                 record_column_read_projection(&projection);
                 DataFrame::empty_with_height(total_rows)
@@ -172,7 +186,15 @@ pub(super) fn resolve_project_target_with_metadata(
             };
             let ordered_candidates =
                 candidates.map(|rows| (rows.as_slice(), candidate_mask(rows, 0, total_rows)));
-            resolve_target_prepared(&frame, spec, &flags, &prepared, ordered_candidates, job)?
+            resolve_target_prepared(
+                &frame,
+                spec,
+                &flags,
+                &prepared,
+                ordered_candidates,
+                datetime_format.as_ref(),
+                job,
+            )?
         } else {
             record_column_read_projection(&projection);
             resolve_source_order(

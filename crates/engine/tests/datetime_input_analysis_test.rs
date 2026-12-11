@@ -1,0 +1,216 @@
+use std::fs;
+
+use serde_json::json;
+use trivium_engine::{
+    jobs::JobContext,
+    ops::{
+        group::group_tree,
+        histogram::histogram,
+        nearby::{open_nearby_csv, OpenNearbyCsvPayload},
+        projects::{
+            create_project,
+            datetime_format::{save_datetime_format, DateTimeFormatRequest},
+            CreateProjectPayload,
+        },
+        surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
+        time::time_analysis,
+    },
+    store::ProjectsStore,
+};
+
+mod common;
+
+#[test]
+fn configured_input_interpretation_is_shared_by_temporal_operations() {
+    const PATTERN: &str = "dd/MM/yyyy HH:mm:ss.SSSSSSSSSZ";
+    const ANCHOR: &str = "03/12/2026 09:00:00.000000001+09:00";
+    const LOWER: &str = "02/12/2026 23:59:00.000000001Z";
+    const BEFORE_LOWER: &str = "02/12/2026 23:59:00.000000000Z";
+    const UPPER: &str = "03/12/2026 00:01:00.000000001Z";
+    let records = [
+        (ANCHOR, "keep"),
+        (LOWER, "keep"),
+        (BEFORE_LOWER, "keep"),
+        ("2026-12-03T00:00:00.000000002Z", "skip"),
+        ("", "skip"),
+        (UPPER, "keep"),
+    ];
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(directory.path().join("workspace")).unwrap();
+    for extension in ["csv", "jsonl"] {
+        let path = directory.path().join(format!("source.{extension}"));
+        let mut input = if extension == "csv" {
+            "time,other,group\n".to_owned()
+        } else {
+            String::new()
+        };
+        for (timestamp, group) in records {
+            let row = if extension == "csv" {
+                format!("{timestamp},20261203,{group}")
+            } else {
+                json!({"time": timestamp, "other": "20261203", "group": group}).to_string()
+            };
+            input.push_str(&row);
+            input.push('\n');
+        }
+        fs::write(&path, input).unwrap();
+        let source = create_project(
+            &store,
+            CreateProjectPayload {
+                path: path.to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                restore_annotations: None,
+                import_options: None,
+            },
+        )
+        .unwrap()
+        .meta;
+        let column = |label: &str| {
+            &source
+                .columns
+                .iter()
+                .find(|col| col.label == label)
+                .unwrap()
+                .id
+        };
+        let time_column = column("time");
+        let group_column = column("group");
+        for (column_id, pattern) in [(time_column, PATTERN), (column("other"), "yyyyMMdd")] {
+            save_datetime_format(
+                &store,
+                DateTimeFormatRequest {
+                    project_id: source.id,
+                    column_id: column_id.clone(),
+                    pattern: Some(pattern.into()),
+                },
+            )
+            .unwrap();
+        }
+
+        let timeline = histogram(
+            &store,
+            serde_json::from_value(json!({
+                "projectId": source.id, "column": time_column, "buckets": 1,
+                "range": {"min": "2026-12-02T23:59:00.000000001Z", "max": "2026-12-03T00:01:00.000000001Z"},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(timeline.kind, "datetime");
+        assert_eq!(
+            (timeline.missing, timeline.invalid, timeline.outside),
+            (1, 1, 1)
+        );
+        assert_eq!(timeline.buckets[0].count, 3);
+
+        let time = time_analysis(
+            &store,
+            serde_json::from_value(json!({"projectId": source.id, "column": time_column})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!((time.missing, time.invalid), (1, 1));
+        let session = &time.sessions[0];
+        assert_eq!(session.count, 4);
+        assert_eq!(session.start, BEFORE_LOWER);
+        assert_eq!(session.end, UPPER);
+        assert_eq!(session.duration_nanos, "120000000001");
+
+        let grouping = group_tree(
+            &store,
+            serde_json::from_value(json!({
+                "projectId": source.id, "groupColumns": [group_column], "timeColumn": time_column,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let group = grouping
+            .nodes
+            .iter()
+            .find(|node| node.label == "keep")
+            .unwrap();
+        assert_eq!(group.first.as_ref().unwrap().row_index, 2);
+        let last = group.last.as_ref().unwrap();
+        assert_eq!(
+            (last.row_index, last.timestamp.as_str()),
+            (5, "2026-12-03T00:01:00.000000001Z")
+        );
+        let calendar = group_tree(
+            &store,
+            serde_json::from_value(json!({
+                "projectId": source.id, "groupColumns": [time_column], "groupGranularities": ["day"],
+                "condition": {"column": group_column, "op": "eq", "values": ["keep"], "negated": false},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            calendar
+                .nodes
+                .iter()
+                .map(|node| (node.label.as_str(), node.count))
+                .collect::<Vec<_>>(),
+            [("2026-12-02", 2), ("2026-12-03", 2)]
+        );
+
+        let surround = surrounding_rows(
+            &store,
+            SurroundingRowsPayload {
+                project_id: source.id,
+                row_index: 0,
+                column: time_column.clone(),
+                mode: SurroundMode::Window,
+                count: 60,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            surround
+                .rows
+                .iter()
+                .map(|row| row.row_index)
+                .collect::<Vec<_>>(),
+            [1, 0, 5]
+        );
+        assert_eq!(
+            common::cell_text(&surround.rows[1], time_column),
+            Some(ANCHOR)
+        );
+        assert!(surround.rows[1].cells[time_column].datetime_nanos.is_some());
+
+        let nearby = open_nearby_csv(
+            &store,
+            OpenNearbyCsvPayload {
+                project_id: source.id,
+                row_index: 0,
+                column_id: time_column.clone(),
+                minutes: 1,
+            },
+            &JobContext::none(),
+        )
+        .unwrap()
+        .meta;
+        let derived = |label: &str| {
+            &nearby
+                .columns
+                .iter()
+                .find(|col| col.label == label)
+                .unwrap()
+                .id
+        };
+        let settings = nearby.datetime_formats.as_ref().unwrap();
+        assert_eq!(settings.len(), 2);
+        assert_eq!(settings[derived("time")], PATTERN);
+        assert_eq!(settings[derived("other")], "yyyyMMdd");
+        let rows = common::rows(&store, nearby.id);
+        assert_eq!(
+            rows.iter()
+                .map(|row| common::cell_text(row, derived("Source row")))
+                .collect::<Vec<_>>(),
+            [Some("2"), Some("1"), Some("6")]
+        );
+        assert_eq!(common::cell_text(&rows[1], derived("time")), Some(ANCHOR));
+        assert!(rows[1].cells[derived("time")].datetime_nanos.is_some());
+    }
+}

@@ -5,7 +5,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::analysis::group::{GroupNode, GroupTreeBuilder, Observation, MAX_GROUP_LEVELS};
-use crate::analysis::group_time::{bucket, GroupGranularity, GroupTimeRange};
+use crate::analysis::group_time::{bucket_with, GroupGranularity, GroupTimeRange};
 use crate::analysis::temporal::datetime_value_nanos;
 use crate::error::AppError;
 use crate::jobs::JobContext;
@@ -130,6 +130,28 @@ fn build_tree(
                 .map(|mut columns| columns.pop().expect("one resolved time column"))
         })
         .transpose()?;
+    let time_format = time_column
+        .as_deref()
+        .map(|name| source.meta.datetime_format(name))
+        .transpose()?
+        .flatten();
+    let levels = resolved
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let granularity = payload
+                .group_granularities
+                .get(index)
+                .copied()
+                .unwrap_or_default();
+            let format = if granularity == GroupGranularity::Exact {
+                None
+            } else {
+                source.meta.datetime_format(name)?
+            };
+            Ok((granularity, format))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
     let total = source.target.ids.len();
@@ -164,26 +186,26 @@ fn build_tree(
             if !selected.contains(row_index) {
                 continue;
             }
-            for (index, series) in group_series.iter().enumerate() {
-                let (label, original) = series
-                    .get(row_idx)
-                    .map(|value| analysis_key(&value))
-                    .unwrap_or_default();
-                let granularity = payload
-                    .group_granularities
-                    .get(index)
-                    .copied()
-                    .unwrap_or_default();
+            for (index, (series, (granularity, format))) in
+                group_series.iter().zip(&levels).enumerate()
+            {
+                let value = series.get(row_idx).ok();
+                let (label, original) = value.as_ref().map(analysis_key).unwrap_or_default();
                 // Keep missing, empty and whitespace-only values distinct;
                 // their exact drill-down remains useful even for a time level.
                 let time = if original.is_null() || label.trim().is_empty() {
                     None
                 } else {
-                    bucket(label.trim(), granularity).map_err(|message| {
+                    bucket_with(*granularity, || {
+                        value
+                            .as_ref()
+                            .and_then(|value| datetime_value_nanos(value, format.as_ref()))
+                    })
+                    .map_err(|message| {
                         AppError::Message(format!(
-                        "Group level {}: {} (row {}). Choose Exact or filter invalid timestamps.",
-                        index + 1, message, row_index + 1,
-                    ))
+                            "Group level {}: {} (row {}). Choose Exact or filter invalid timestamps.",
+                            index + 1, message, row_index + 1,
+                        ))
                     })?
                 };
                 if let Some(time) = time {
@@ -198,7 +220,7 @@ fn build_tree(
             }
             let observation = time_series
                 .and_then(|series| series.get(row_idx).ok())
-                .and_then(|value| datetime_value_nanos(&value))
+                .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()))
                 .map(|nanos| Observation { nanos, row_index });
             tree.add_row_with_times(&labels, &values, &ranges, observation)
                 .map_err(|message| AppError::Message(message.into()))?;

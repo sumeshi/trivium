@@ -233,8 +233,8 @@ pub fn query_project_rows_with_selection(
         }
         job.report_progress(2, Some(3), Some("Building page".into()));
         let mut rows =
-            page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags)?;
-        apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
+            page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags, &meta)?;
+        apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
 
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
@@ -258,8 +258,13 @@ pub fn query_project_rows_with_selection(
         .transpose()
         .map_err(AppError::from)?;
     let annotation_token = annotation_revision.map(|revision| revision.to_string());
-    let cache_key =
-        result_cache::query_cache_key(meta.id, &payload.spec, &parquet_path, annotation_token);
+    let cache_key = result_cache::query_cache_key(
+        meta.id,
+        &payload.spec,
+        &parquet_path,
+        meta.datetime_formats.as_ref(),
+        annotation_token,
+    );
 
     if let Some(cached) = cache_key
         .as_ref()
@@ -283,9 +288,14 @@ pub fn query_project_rows_with_selection(
                     .map_err(AppError::from)?;
             job.check_cancelled()?;
             job.report_progress(2, Some(3), Some("Building page".into()));
-            let mut rows =
-                page::materialize_page_rows(&page_df, row_ids, &visible_columns, &page_flags)?;
-            apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
+            let mut rows = page::materialize_page_rows(
+                &page_df,
+                row_ids,
+                &visible_columns,
+                &page_flags,
+                &meta,
+            )?;
+            apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
 
             let annotated_filtered = if cached.ids.len() == total_rows {
                 annotated_total
@@ -330,8 +340,9 @@ pub fn query_project_rows_with_selection(
     job.report_progress(2, Some(3), Some("Building page".into()));
     let page_df = read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
         .map_err(AppError::from)?;
-    let mut rows = page::materialize_page_rows(&page_df, row_ids, &visible_columns, &target.flags)?;
-    apply_page_colors(&mut rows, &page_df, &color_rules, job)?;
+    let mut rows =
+        page::materialize_page_rows(&page_df, row_ids, &visible_columns, &target.flags, &meta)?;
+    apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
 
     job.report_progress(3, Some(3), Some("Rows ready".into()));
 

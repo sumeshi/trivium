@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use polars::prelude::Series;
 
 use crate::analysis::{
-    datetime::parse_datetime_nanos,
+    datetime::{parse_datetime_nanos, DateTimeFormat},
     infer::{series_kind_for_rows_with_job, ColumnKind},
     temporal::{datetime_value_nanos, datetime_value_present},
 };
@@ -38,6 +38,7 @@ pub fn histogram_series_annotated(
         focus,
         kind,
         false,
+        None,
         &job,
     )
 }
@@ -53,6 +54,7 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
     focus: bool,
     kind: ColumnKind,
     tag_breakdown: bool,
+    format: Option<&DateTimeFormat>,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
     if kind == ColumnKind::Datetime {
@@ -65,6 +67,7 @@ pub(crate) fn histogram_series_annotated_kind<'a>(
             flags,
             focus,
             tag_breakdown,
+            format,
             job,
         );
     }
@@ -135,6 +138,7 @@ pub(super) fn datetime_histogram<'a>(
     flags: impl Fn(usize) -> Option<&'a FlagEntry>,
     focus: bool,
     tag_breakdown: bool,
+    format: Option<&DateTimeFormat>,
     job: &crate::jobs::JobContext,
 ) -> Result<Histogram, String> {
     let mut points = Vec::with_capacity(rows.len());
@@ -150,7 +154,10 @@ pub(super) fn datetime_histogram<'a>(
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
         let cell = series.get(*row).ok();
-        let Some(nanos) = cell.as_ref().and_then(datetime_value_nanos) else {
+        let Some(nanos) = cell
+            .as_ref()
+            .and_then(|value| datetime_value_nanos(value, format))
+        else {
             if cell.as_ref().is_some_and(datetime_value_present) {
                 invalid += 1;
             } else {

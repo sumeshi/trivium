@@ -63,3 +63,25 @@ panel.$capture_state().run(format);
 assert.equal(request,null,'pending extraction prevents another scan');
 panel.$destroy();workspace.dispose();
 `));
+
+test('filtered extraction keeps its selected columns during a datetime format refresh', () => runSvelteTest(fixture + String.raw`
+const format={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
+const requests=[];
+panel.$on('extract',event=>requests.push(event.detail.request));
+panel.$set({selectedColumns:['second'],scope:'filtered'});
+workspace.projectDetail.update(detail=>({...detail,
+ project:{meta:{...detail.project.meta,datetime_formats:{first:'%d/%m/%Y'}}}}));
+workspace.queryCountKnown.set(false);
+await tick();
+panel.$capture_state().run(format);
+assert.deepEqual(requests,[],'filtered extraction waits for the refreshed query');
+const condition={column:'first',op:'ge',values:['2026-11-19T00:00:00Z'],negated:false};
+workspace.appliedFilters.update(filters=>({...filters,condition}));
+workspace.queryCountKnown.set(true);
+await tick();
+panel.$capture_state().run(format);
+assert.deepEqual(requests.map(({columns,scope,condition})=>({columns,scope,condition})),[
+ {columns:['second'],scope:'filtered',condition},
+]);
+panel.$destroy();workspace.dispose();
+`));

@@ -2,10 +2,23 @@ use polars::prelude::{DataFrame, StringChunked};
 
 use crate::{error::AppError, models::ProjectMeta, project_io::INTERNAL_ORIGINAL};
 
-use super::PreparedQuery;
+use super::{resolve_column, PreparedQuery};
 
 impl PreparedQuery {
-    pub(crate) fn configure_json_formats(&mut self, meta: &ProjectMeta) -> Result<(), AppError> {
+    pub(in crate::ops::query) fn configure_project_formats(
+        &mut self,
+        meta: &ProjectMeta,
+        columns: &[String],
+    ) -> Result<(), AppError> {
+        if let (Some(node), Some(_)) = (&mut self.node, &meta.datetime_formats) {
+            node.configure_datetime_formats(&|column| {
+                meta.datetime_format(resolve_column(columns, column)?)
+            })?;
+        }
+        self.configure_json_formats(meta)
+    }
+
+    fn configure_json_formats(&mut self, meta: &ProjectMeta) -> Result<(), AppError> {
         if !matches!(
             meta.source_format.as_deref(),
             Some("json" | "jsonl" | "ndjson")

@@ -65,7 +65,10 @@
     previousColumns = [...groupColumns];
     previousGranularities = [...selectedGranularities];
   }
-  $: requestKey = JSON.stringify([projectId, groupColumns, selectedGranularities, effectiveTimeColumn, annotationRevision, filterKey, refreshRevision]);
+  $: requestKey = JSON.stringify([
+    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, annotationRevision, filterKey, refreshRevision,
+    $projectDetail?.project.meta.datetime_formats ?? {},
+  ]);
   $: if (!open || !$backend || !projectId || groupColumns.length === 0) {
     reads.cancelAll();
     requests.invalidate();

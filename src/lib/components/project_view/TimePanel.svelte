@@ -34,7 +34,7 @@
   $: column = inputs.column;
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: annotationRevision = $annotationVersions[projectId] ?? 0;
-  $: scope = { projectId, annotationRevision };
+  $: scope = { projectId, annotationRevision, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
 
   const ready = (value: number | null): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;

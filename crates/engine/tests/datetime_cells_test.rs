@@ -72,6 +72,137 @@ fn typed_temporal_units_publish_exact_keys_without_guessing_numeric_epochs() {
 }
 
 #[test]
+fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("custom.jsonl");
+    let custom = "04/12/2026 19:03:28.123456780 +0900";
+    let automatic = "2026-12-04T10:03:28.123456780Z";
+    let padded = format!("{}{custom}", " ".repeat(170));
+    let contents = [
+        json!({"timestamp": custom, "label": "event", "auto": automatic}),
+        json!({"timestamp": automatic, "label": "event"}),
+        json!({"timestamp": padded, "label": "event"}),
+        json!({"timestamp": null, "label": "event"}),
+        json!({"label": "event"}),
+    ]
+    .map(|row| row.to_string())
+    .join("\n");
+    std::fs::write(&source, &contents).unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let meta = ops::projects::create_project(
+        &store,
+        serde_json::from_value(json!({"path": source})).unwrap(),
+    )
+    .unwrap()
+    .meta;
+    let id = |name| {
+        meta.columns
+            .iter()
+            .find(|column| column.label == name)
+            .unwrap()
+            .id
+            .clone()
+    };
+    let timestamp = id("timestamp");
+    let auto = id("auto");
+    trivium_engine::storage::update_project_meta(&store.project_dir(&meta.id), |meta| {
+        meta.datetime_formats =
+            Some([(timestamp.clone(), "dd/MM/yyyy HH:mm:ss.SSSSSSSSS Z".into())].into());
+    })
+    .unwrap();
+    ops::rules::save_color_rules(
+        &store,
+        serde_json::from_value(json!({
+            "projectId": meta.id,
+            "rules": [
+                {"name": "Chronology", "color": "#0a7", "condition": {
+                    "column": timestamp.to_ascii_uppercase(), "op": "ge", "values": [automatic]
+                }},
+                {"name": "Raw text", "color": "#024", "condition": {
+                    "column": timestamp, "op": "eq", "values": [automatic]
+                }},
+            ],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let expected = chrono::DateTime::parse_from_rfc3339(automatic)
+        .unwrap()
+        .timestamp_nanos_opt()
+        .unwrap()
+        .to_string();
+    let expected_cells = [
+        (Some(custom), "string", Some(expected.as_str()), Some(9)),
+        (Some(automatic), "string", None, None),
+        (Some(padded.as_str()), "string", None, None),
+        (None, "null", None, None),
+        (None, "missing", None, None),
+    ];
+    for search in [None, Some("label:event"), Some("label:event")] {
+        let page = ops::rows::query_project_rows(
+            &store,
+            serde_json::from_value(json!({"projectId": meta.id, "search": search})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.rows.len(), expected_cells.len());
+        assert_eq!(
+            page.rows
+                .iter()
+                .map(|row| row.color.as_deref())
+                .collect::<Vec<_>>(),
+            [Some("#0a7"), Some("#024"), None, None, None]
+        );
+        assert_eq!(
+            page.rows[0].cells[&auto].datetime_nanos.as_deref(),
+            Some(expected.as_str())
+        );
+        for (row, expected) in page.rows.iter().zip(expected_cells) {
+            let preview = &row.cells[&timestamp];
+            assert_eq!(
+                (
+                    preview.text.as_deref(),
+                    preview.kind.as_str(),
+                    preview.datetime_nanos.as_deref(),
+                    preview.datetime_fraction_digits,
+                ),
+                expected
+            );
+            let full = ops::cell::get_cell(
+                &store,
+                ops::cell::GetCellPayload {
+                    project_id: meta.id,
+                    row_index: row.row_index,
+                    column_id: timestamp.clone(),
+                },
+            )
+            .unwrap();
+            assert_eq!(&full, preview);
+            let row_cells = ops::cell::get_row_cells(
+                &store,
+                ops::cell::GetRowCellsPayload {
+                    project_id: meta.id,
+                    row_index: row.row_index,
+                    column_ids: Some(vec![timestamp.clone()]),
+                },
+            )
+            .unwrap();
+            assert_eq!(&row_cells[&timestamp], preview);
+        }
+    }
+    let projected = ops::rows::query_project_rows_with_projection(
+        &store,
+        serde_json::from_value(json!({"projectId": meta.id})).unwrap(),
+        Some(&[auto]),
+        &trivium_engine::jobs::JobContext::none(),
+    )
+    .unwrap();
+    assert!(!projected.rows[0].cells.contains_key(&timestamp));
+    assert_eq!(projected.rows[0].color.as_deref(), Some("#0a7"));
+    assert_eq!(std::fs::read_to_string(source).unwrap(), contents);
+}
+
+#[test]
 fn mixed_csv_and_json_pages_and_full_cells_share_keys_and_preserve_padded_evidence() {
     let root = tempfile::tempdir().unwrap();
     let padded = format!(

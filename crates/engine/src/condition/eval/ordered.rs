@@ -1,6 +1,9 @@
 use std::cmp::Ordering;
 
-use crate::{analysis::datetime::parse_datetime_nanos, number::ExactNumber};
+use crate::{
+    analysis::datetime::{parse_datetime_nanos, DateTimeFormat},
+    number::ExactNumber,
+};
 
 use super::EvalError;
 
@@ -27,7 +30,12 @@ impl OrderedBound {
             .ok_or_else(|| EvalError::ordered(text))
     }
 
-    fn compare(&self, cell: &str) -> Option<Ordering> {
+    fn compare(
+        &self,
+        cell: &str,
+        raw: &str,
+        datetime_format: Option<&DateTimeFormat>,
+    ) -> Option<Ordering> {
         match self {
             Self::Integer(bound) => match cell.parse::<i128>() {
                 // Preserve the allocation-free common integer path.
@@ -38,7 +46,12 @@ impl OrderedBound {
                 Ok(cell) => Some(bound.cmp_integer(cell).reverse()),
                 Err(_) => ExactNumber::parse(cell).map(|cell| cell.cmp(bound)),
             },
-            Self::Datetime(bound) => parse_datetime_nanos(cell).map(|cell| cell.cmp(bound)),
+            Self::Datetime(bound) => datetime_format
+                .map_or_else(
+                    || parse_datetime_nanos(cell),
+                    |format| format.parse(raw).map(|(nanos, _)| nanos),
+                )
+                .map(|cell| cell.cmp(bound)),
         }
     }
 }
@@ -46,15 +59,20 @@ impl OrderedBound {
 pub(super) fn ordered_matches(
     cell: Option<&str>,
     bounds: &[OrderedBound],
+    datetime_format: Option<&DateTimeFormat>,
     want: Ordering,
     or_equal: bool,
 ) -> bool {
-    let Some(cell) = cell.map(str::trim).filter(|cell| !cell.is_empty()) else {
+    let Some(raw) = cell else {
         return false;
     };
+    let cell = raw.trim();
+    if cell.is_empty() {
+        return false;
+    }
     bounds.iter().any(|bound| {
         bound
-            .compare(cell)
+            .compare(cell, raw, datetime_format)
             .is_some_and(|ordering| ordering == want || (or_equal && ordering == Ordering::Equal))
     })
 }

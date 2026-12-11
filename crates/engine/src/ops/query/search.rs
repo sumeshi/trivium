@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-mod json;
+mod formats;
 mod text;
 
 use polars::prelude::*;

@@ -667,6 +667,7 @@
               openingGroupResults={pendingAnalysisTab !== null}
               exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
               runProjectExport={projectExports.start}
+              saveDateTimeFormat={projectController.saveDateTimeFormat}
               extractError={$extractState.error?.projectId === $projectState.selectedProjectId ? $extractState.error.message : null}
               onSessionSnapshot={retainUnmountedSession}
               on:refresh={handleRefreshRequest}

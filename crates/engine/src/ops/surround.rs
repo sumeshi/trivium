@@ -77,6 +77,7 @@ pub fn surrounding_rows_with_job(
     if !schema.contains(&payload.column) {
         return Err(AppError::Message("Column not found.".into()));
     }
+    let datetime_format = meta.datetime_format(&payload.column)?;
     let mut reader = ProjectBatchReader::open(&parquet_path, std::slice::from_ref(&payload.column))
         .map_err(AppError::from)?;
     if payload.row_index >= reader.total_rows() {
@@ -92,7 +93,10 @@ pub fn surrounding_rows_with_job(
             .frame
             .column(&payload.column)
             .expect("validated time column");
-        kind = dtype_kind(series.dtype());
+        kind = datetime_format
+            .as_ref()
+            .map(|_| ColumnKind::Datetime)
+            .or_else(|| dtype_kind(series.dtype()));
         for index in 0..series.len() {
             if index % 1024 == 0 {
                 job.check_cancelled()?;
@@ -101,7 +105,7 @@ pub fn surrounding_rows_with_job(
                 if kind.is_none() {
                     inferred.observe(&value);
                 }
-                if let Some(nanos) = datetime_value_nanos(&value) {
+                if let Some(nanos) = datetime_value_nanos(&value, datetime_format.as_ref()) {
                     timed.push(TimedRow {
                         index: batch.offset + index,
                         nanos,
@@ -165,6 +169,7 @@ pub fn surrounding_rows_with_job(
             ids,
             project_columns.columns(),
             &flags,
+            &meta,
         )?);
     }
     job.check_cancelled()?;

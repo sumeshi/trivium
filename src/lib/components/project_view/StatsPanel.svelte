@@ -41,8 +41,8 @@
   $: columns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: annotationRevision = $annotationVersions[projectId] ?? 0;
-  $: scope = { projectId, annotationRevision };
-  $: kind = stats?.column === column && stats.kind !== "null"
+  $: scope = { projectId, annotationRevision, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
+  $: kind = statsKey === lastStatsKey && stats?.column === column && stats.kind !== "null"
     ? stats.kind
     : $projectDetail?.column_kinds?.[column] ?? "";
   $: numeric = histogramMode === "datetime" || kind === "int" || kind === "float" || kind === "datetime";

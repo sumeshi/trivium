@@ -14,7 +14,7 @@ use crate::{
     condition::PreparedNode,
     error::AppError,
     jobs::JobContext,
-    models::{ColorRule, ProjectRow},
+    models::{ColorRule, ProjectMeta, ProjectRow},
     storage::load_color_rules_on,
 };
 
@@ -88,23 +88,34 @@ pub(super) fn apply_page_colors(
     rows: &mut [ProjectRow],
     df: &DataFrame,
     rules: &[PageColorRule],
+    meta: &ProjectMeta,
     job: &JobContext,
 ) -> Result<(), AppError> {
     for PageColorRule { rule, columns } in rules {
         job.check_cancelled()?;
         // A malformed rule saved by an earlier version cannot block the table.
         // Compile one rule per page, retaining at most one compiled tree.
-        let Ok(node) = PreparedNode::prepare(&rule.condition) else {
+        let Ok(mut node) = PreparedNode::prepare(&rule.condition) else {
             continue;
         };
-        // A rule may refer to a column absent from this case. The bound
-        // evaluator treats an out-of-range slot as a missing cell.
-        let bound = node.bind_columns(&|name| {
+        let column_index = |name: &str| {
             columns
                 .iter()
                 .position(|column| column.eq_ignore_ascii_case(name))
-                .unwrap_or(columns.len())
-        });
+        };
+        if meta.datetime_formats.is_some()
+            && node
+                .configure_datetime_formats(&|name| {
+                    column_index(name)
+                        .map_or(Ok(None), |index| meta.datetime_format(&columns[index]))
+                })
+                .is_err()
+        {
+            continue;
+        }
+        // A rule may refer to a column absent from this case. The bound
+        // evaluator treats an out-of-range slot as a missing cell.
+        let bound = node.bind_columns(&|name| column_index(name).unwrap_or(columns.len()));
         let series = columns
             .iter()
             .map(|column| df.column(column.as_str()))

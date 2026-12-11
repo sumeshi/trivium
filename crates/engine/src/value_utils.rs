@@ -7,8 +7,12 @@ use chrono::{DateTime, Utc};
 use polars::prelude::{AnyValue, DataFrame, Series, TimeUnit};
 use serde_json::Value;
 
-use crate::analysis::{datetime::parse_datetime_with_precision, temporal::datetime_value_nanos};
-use crate::models::{Cell, ColumnMeta};
+use crate::analysis::{
+    datetime::DateTimeFormat,
+    temporal::{datetime_text_with_precision, datetime_value_nanos},
+};
+use crate::error::AppError;
+use crate::models::{Cell, ColumnMeta, ProjectMeta};
 use crate::project_io::INTERNAL_ORIGINAL;
 
 pub(crate) mod bounded_text;
@@ -133,6 +137,7 @@ struct CellColumn<'a> {
     id: &'a str,
     series: Option<&'a Series>,
     path: Option<Vec<String>>,
+    datetime_format: Option<DateTimeFormat>,
 }
 
 impl<'a> CellColumns<'a> {
@@ -150,9 +155,24 @@ impl<'a> CellColumns<'a> {
                     .ok()
                     .map(|column| column.as_materialized_series()),
                 path: original.and_then(|_| decode_json_path(&column.source)),
+                datetime_format: None,
             })
             .collect();
         Self { columns, original }
+    }
+
+    pub(crate) fn for_project(
+        df: &'a DataFrame,
+        columns: &'a [ColumnMeta],
+        meta: &ProjectMeta,
+    ) -> Result<Self, AppError> {
+        let mut bindings = Self::new(df, columns);
+        if meta.datetime_formats.is_some() {
+            for column in &mut bindings.columns {
+                column.datetime_format = meta.datetime_format(column.id)?;
+            }
+        }
+        Ok(bindings)
     }
 
     /// Parses the original once, then builds cells at the bound frame position.
@@ -169,6 +189,7 @@ impl<'a> CellColumns<'a> {
                 original.as_ref(),
                 column.path.as_deref(),
                 Some(CELL_PREVIEW_CHARS),
+                column.datetime_format.as_ref(),
             );
             result.insert(column.id.to_owned(), cell);
         }
@@ -182,7 +203,13 @@ pub fn build_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> C
     let path = original
         .filter(|value| value.is_object())
         .and_then(|_| decode_json_path(source));
-    build_value_cell(value, original, path.as_deref(), Some(CELL_PREVIEW_CHARS))
+    build_value_cell(
+        value,
+        original,
+        path.as_deref(),
+        Some(CELL_PREVIEW_CHARS),
+        None,
+    )
 }
 
 /// Builds one cell with the full source text and no truncation.
@@ -192,10 +219,19 @@ pub fn build_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> C
 /// keeps arrays/objects in one cell. CSV originals are arrays of strings;
 /// CSV and standalone typed values use the Polars value's own type.
 pub fn build_full_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> Cell {
+    build_full_cell_with_datetime_format(value, original, source, None)
+}
+
+pub(crate) fn build_full_cell_with_datetime_format(
+    value: &AnyValue,
+    original: Option<&Value>,
+    source: &str,
+    format: Option<&DateTimeFormat>,
+) -> Cell {
     let path = original
         .filter(|value| value.is_object())
         .and_then(|_| decode_json_path(source));
-    build_value_cell(value, original, path.as_deref(), None)
+    build_value_cell(value, original, path.as_deref(), None, format)
 }
 
 fn build_value_cell(
@@ -203,6 +239,7 @@ fn build_value_cell(
     original: Option<&Value>,
     path: Option<&[String]>,
     preview_chars: Option<usize>,
+    format: Option<&DateTimeFormat>,
 ) -> Cell {
     let text = anyvalue_text(value);
     match text {
@@ -212,13 +249,13 @@ fn build_value_cell(
             let datetime = match value {
                 AnyValue::Date(_)
                 | AnyValue::Datetime(_, _, _)
-                | AnyValue::DatetimeOwned(_, _, _) => {
-                    datetime_value_nanos(value).map(|nanos| (nanos, 0))
+                | AnyValue::DatetimeOwned(_, _, _) if format.is_none() => {
+                    datetime_value_nanos(value, None).map(|nanos| (nanos, 0))
                 }
-                AnyValue::Time(_) => None,
+                AnyValue::Time(_) if format.is_none() => None,
                 // Reuse the already-materialized text. Recognition is per
                 // value so page and full-cell responses agree in mixed columns.
-                _ => parse_datetime_with_precision(text.trim()),
+                _ => datetime_text_with_precision(&text, format),
             };
             let truncated = preview_chars.is_some_and(|limit| length > limit);
             let text = if truncated {
@@ -232,7 +269,7 @@ fn build_value_cell(
                 truncated,
                 length: Some(length),
                 datetime_nanos: datetime.map(|(nanos, _)| nanos.to_string()),
-                datetime_fraction_digits: if truncated {
+                datetime_fraction_digits: if truncated || format.is_some() {
                     datetime.map(|(_, digits)| digits)
                 } else {
                     None

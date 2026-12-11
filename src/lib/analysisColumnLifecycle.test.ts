@@ -55,6 +55,86 @@ for(const name of ['TimePanel','TimelinePanel']){
 }
 `, 15_000));
 
+test('saving a datetime format renews analysis requests without replacing panel inputs', () => runSvelteTest(String.raw`
+const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
+const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/analysisInputs.ts');
+const workspace=createWorkspaceController();
+const timers=new Map();let nextTimer=0;
+globalThis.setTimeout=callback=>{const id=++nextTimer;timers.set(id,callback);return id;};
+globalThis.clearTimeout=id=>timers.delete(id);
+const flush=async()=>{for(let i=0;i<6;i++)await tick();};
+const runTimers=async()=>{
+ const callbacks=[...timers.values()];timers.clear();
+ for(const callback of callbacks)callback();
+ await flush();
+};
+const reads=[],canceled=[];
+const read=(kind,args)=>new Promise(resolve=>reads.push({kind,args,resolve}));
+workspace.backend.set({
+ timeAnalysis:args=>read('time',args), columnStats:args=>read('stats',args),
+ histogram:args=>read(args.asDatetime?'timeline':'histogram',args), groupTree:args=>read('groups',args),
+ cancelRequest:async id=>{canceled.push(id);return 1;},
+});
+workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['timestamp','other'],
+ column_kinds:{timestamp:'datetime',other:'string'}});
+const condition={column:'other',op:'ge',values:['2026-11-19T00:00:00Z'],negated:false};
+workspace.appliedFilters.set({search:'keep',searchColumns:['other'],flagFilter:'all',bookmarkedOnly:false,condition});
+globalThis.__workspace=workspace;
+globalThis.__annotations=writable({});
+
+const names=['TimePanel','StatsPanel','TimelinePanel','GroupingPanel'];
+const timeInputs={...DEFAULT_TIME_ANALYSIS_INPUTS,column:'timestamp',gapSeconds:3};
+const fullPeriodScope=JSON.stringify(['case','timestamp']);
+const props=[{inputs:timeInputs},{column:'timestamp',rareMax:2,bucketCount:3},
+ {column:'timestamp',view:'tags',fullPeriodScope},
+ {groupColumns:['timestamp'],granularities:{timestamp:'day'},timeColumn:'timestamp'}];
+const panels=[];
+const result=(kind,missing)=>{
+ if(kind==='time')return {column:'timestamp',gaps:[],sessions:[],bursts:[],missing,invalid:0};
+ if(kind==='stats')return {column:'timestamp',kind:'datetime',missing,top:[],rare:[]};
+ if(kind==='groups')return {columns:['timestamp'],nodes:[],total:missing};
+ return {column:'timestamp',kind:'datetime',buckets:[],missing,invalid:0,outside:0,full_range:null};
+};
+try {
+ for(const [index,name] of names.entries())panels.push(await mountHeadless(await compileHeadless(name),{open:true,...props[index]}));
+ await flush();await runTimers();
+ assert.equal(reads.length,5);
+ const stale=reads.slice();
+ workspace.projectDetail.update(detail=>({...detail,project:{meta:{id:'case',datetime_formats:{other:'%d/%m/%Y'}}}}));
+ await flush();
+ for(const request of stale){
+  assert.ok(canceled.includes(request.args.requestId),request.kind);
+  request.resolve(result(request.kind,99));
+ }
+ await flush();
+ const [time,stats,timeline,groups]=panels;
+ assert.equal(time.$capture_state().analysis,null);
+ assert.equal(stats.$capture_state().stats,null);
+ assert.equal(stats.$capture_state().histogram,null);
+ assert.equal(timeline.$capture_state().histogram,null);
+ assert.equal(groups.$capture_state().tree,null);
+ await runTimers();
+ assert.equal(reads.length,10);
+ for(const request of reads.slice(5)){
+  const previous=stale.find(item=>item.kind===request.kind);
+  const {requestId,...args}=request.args;
+  const {requestId:oldRequestId,...oldArgs}=previous.args;
+  assert.notEqual(requestId,oldRequestId);
+  assert.deepEqual(args,oldArgs,request.kind+' keeps the same inputs and query');
+  request.resolve(result(request.kind,1));
+ }
+ await flush();
+ assert.equal(time.$capture_state().analysis.missing,1);
+ assert.equal(stats.$capture_state().stats.missing,1);
+ assert.equal(stats.$capture_state().histogram.missing,1);
+ assert.equal(timeline.$capture_state().histogram.missing,1);
+ assert.equal(groups.$capture_state().tree.total,1);
+ workspace.projectDetail.update(detail=>({...detail,project:{meta:{...detail.project.meta,flagged_records:4}}}));
+ await flush();await runTimers();
+ assert.equal(reads.length,10,'unrelated metadata notification must not re-run analysis');
+} finally { for(const panel of panels)panel.$destroy();workspace.dispose(); }
+`, 15_000));
+
 test('Analyze inputs survive tool and project tab transitions without sharing settings', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
 const {initialAnalysisInputs}=await import('./src/lib/analysisInputs.ts');
@@ -184,4 +264,34 @@ assert.deepEqual(state.histogram, result('keep'));
 assert.equal(state.histogramTotal, 0);
 assert.deepEqual(histogramRequests, [undefined, 'keep']);
 panel.$destroy();
+`));
+
+test('clearing a datetime format does not request a histogram for stale column stats', () => runSvelteTest(String.raw`
+const {createWorkspaceController}=await import('./src/lib/workspaceController.ts');
+const workspace=createWorkspaceController();
+globalThis.__workspace=workspace;
+globalThis.__annotations=writable({});
+const stats=[],histograms=[];
+workspace.backend.set({
+ columnStats:()=>new Promise(resolve=>stats.push(resolve)),
+ histogram:()=>new Promise(resolve=>histograms.push(resolve)),
+});
+const detail={project:{meta:{id:'case',datetime_formats:{stamp:'%d/%m/%Y'}}},
+ columns:['stamp'],column_kinds:{stamp:'datetime'}};
+workspace.projectDetail.set(detail);
+const panel=await mountHeadless(await compileHeadless('StatsPanel'),{open:true,column:'stamp'});
+try {
+ await tick();
+ assert.equal(histograms.length,1);
+ stats[0]({column:'stamp',kind:'datetime',top:[],rare:[]});await tick();await tick();
+ workspace.projectDetail.set({...detail,project:{meta:{id:'case'}},column_kinds:{stamp:'string'}});
+ await tick();
+ assert.equal(stats.length,2);
+ assert.equal(histograms.length,1,'the previously displayed datetime stats do not describe the new column');
+ stats[1]({column:'stamp',kind:'string',top:[],rare:[]});
+ histograms[0]({column:'stamp',kind:'datetime',buckets:[],missing:0,invalid:0,outside:0,full_range:null});
+ await tick();await tick();
+ assert.equal(panel.$capture_state().histogram,null);
+ assert.equal(panel.$capture_state().kind,'string');
+} finally { panel.$destroy();workspace.dispose(); }
 `));

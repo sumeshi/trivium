@@ -460,9 +460,26 @@ export function createProjectController(backend: Backend) {
       ? { ...value, projectDetail: { ...value.projectDetail, iocs: structuredClone([...entries]) } } : value);
   }
 
+  async function saveDateTimeFormat(projectId: string, columnId: string, pattern: string | null) {
+    const setting = await backend.saveDateTimeFormat(projectId, columnId, pattern);
+    state.update(value => {
+      const detail = value.projectDetail;
+      if (detail?.project.meta.id !== projectId) return value;
+      const meta = { ...detail.project.meta, datetime_formats: setting.datetimeFormats ?? undefined };
+      if (temporaryProjects.has(projectId)) temporaryProjects.set(projectId, { meta });
+      return {
+        ...value,
+        projects: value.projects.map(item => item.meta.id === projectId ? { meta } : item),
+        projectDetail: {
+          ...detail, project: { meta }, column_kinds: { ...detail.column_kinds, [columnId]: setting.columnKind },
+        },
+      };
+    });
+  }
+
   return {
     dispose,
-    state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs,
+    state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,
     setPendingDescription, setPendingDelimiter, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,

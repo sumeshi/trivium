@@ -64,6 +64,7 @@ fn meta(id: Uuid) -> ProjectMeta {
         source_size: None,
         source_path: None,
         storage_version: 2,
+        datetime_formats: None,
         columns: vec![],
     }
 }

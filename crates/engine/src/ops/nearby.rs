@@ -1,5 +1,9 @@
 //! Nearby source events become an ordinary, independently annotated result case.
-use std::{collections::HashMap, io::Write, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::Write,
+    path::Path,
+};
 
 use anyhow::Context;
 use polars::prelude::DataFrame;
@@ -7,20 +11,20 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    analysis::temporal::datetime_value_nanos,
+    analysis::{datetime::DateTimeFormat, temporal::datetime_value_nanos},
     error::AppError,
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
     project_io::{
         read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
     },
-    storage::{load_flag_snapshot, save_flags},
+    storage::{load_flag_snapshot, save_flags, update_project_meta},
     store::ProjectsStore,
     value_utils::anyvalue_text,
 };
 
 use super::{
-    cell::{get_cell_with_job, GetCellPayload},
+    cell::get_cell_with_meta,
     derived_csv,
     projects::{delete_project, ProjectRequest},
     query::cancellable_order,
@@ -86,20 +90,13 @@ pub fn open_nearby_csv(
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
         .ok_or_else(|| AppError::Message("Project not found.".into()))?;
-    let anchor = get_cell_with_job(
-        store,
-        GetCellPayload {
-            project_id: payload.project_id,
-            row_index: payload.row_index,
-            column_id: payload.column_id.clone(),
-        },
-        job,
-    )?
-    .datetime_nanos
-    .and_then(|value| value.parse::<i64>().ok())
-    .ok_or_else(|| {
-        AppError::Message("This row has no valid datetime in the chosen column.".into())
-    })?;
+    let datetime_format = source.datetime_format(&payload.column_id)?;
+    let anchor = get_cell_with_meta(store, &source, payload.row_index, &payload.column_id, job)?
+        .datetime_nanos
+        .and_then(|value| value.parse::<i64>().ok())
+        .ok_or_else(|| {
+            AppError::Message("This row has no valid datetime in the chosen column.".into())
+        })?;
     let radius = i128::from(payload.minutes) * 60_000_000_000;
     let lower = (i128::from(anchor) - radius).max(i128::from(i64::MIN)) as i64;
     let upper = (i128::from(anchor) + radius).min(i128::from(i64::MAX)) as i64;
@@ -107,7 +104,14 @@ pub fn open_nearby_csv(
     // A source case is immutable; only its independent annotations are mutable.
     let (flags, _) =
         load_flag_snapshot(&store.database_path(&source.id)).map_err(AppError::from)?;
-    let rows = nearby_rows(&path, &payload.column_id, lower, upper, job)?;
+    let rows = nearby_rows(
+        &path,
+        &payload.column_id,
+        datetime_format.as_ref(),
+        lower,
+        upper,
+        job,
+    )?;
     let mut remapped = HashMap::new();
     for (position, original) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {
@@ -182,12 +186,13 @@ pub fn open_nearby_csv(
             |csv| write_csv_rows(csv, &source, &trace, &path, &rows, job),
         )?
     };
-    finish_result(store, result, remapped, job)
+    finish_result(store, &source, result, remapped, job)
 }
 
 fn nearby_rows(
     path: &Path,
     column: &str,
+    datetime_format: Option<&DateTimeFormat>,
     lower: i64,
     upper: i64,
     job: &JobContext,
@@ -209,8 +214,8 @@ fn nearby_rows(
             let value = series
                 .get(index)
                 .context("failed to read nearby datetime value")?;
-            if let Some(nanos) =
-                datetime_value_nanos(&value).filter(|n| (lower..=upper).contains(n))
+            if let Some(nanos) = datetime_value_nanos(&value, datetime_format)
+                .filter(|n| (lower..=upper).contains(n))
             {
                 matches.push((nanos, batch.offset + index));
             }
@@ -442,6 +447,7 @@ fn write_csv_record(
 
 fn finish_result(
     store: &ProjectsStore,
+    source: &ProjectMeta,
     result: ProjectSummary,
     flags: HashMap<usize, FlagEntry>,
     job: &JobContext,
@@ -457,6 +463,25 @@ fn finish_result(
     job.check_cancelled()?;
     if !flags.is_empty() {
         save_flags(&store.database_path(&pending.id), &flags).map_err(AppError::from)?;
+    }
+    if let Some(formats) = &source.datetime_formats {
+        // Both result formats prepend provenance before retaining the source columns.
+        let remapped: BTreeMap<_, _> = source
+            .columns
+            .iter()
+            .zip(result.meta.columns.iter().skip(1))
+            .filter_map(|(original, derived)| {
+                formats
+                    .get(&original.id)
+                    .map(|format| (derived.id.clone(), format.clone()))
+            })
+            .collect();
+        if !remapped.is_empty() {
+            update_project_meta(&store.project_dir(&pending.id), |meta| {
+                meta.datetime_formats = Some(remapped);
+            })
+            .map_err(AppError::from)?;
+        }
     }
     job.check_cancelled()?;
     let meta = store

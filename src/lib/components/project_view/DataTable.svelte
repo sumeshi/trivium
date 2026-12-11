@@ -26,6 +26,7 @@
   import { nearbyTimeColumns } from '../../nearbyEvents';
   import type { NearbyIntent } from '../../nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
+  import DateTimeFormatDialog from './DateTimeFormatDialog.svelte';
   import WallpaperLayer from '../app/WallpaperLayer.svelte';
 
   import {
@@ -52,6 +53,7 @@
   export let noteColumnWidth = MEMO_COL_WIDTH;
   export let bookmarkRowIndex: number | null = null;
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
+  export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
   const dispatch = createEventDispatcher<{
     notify: { message: string; tone: 'success' | 'error' };
     columnRule: { columnId: string };
@@ -79,12 +81,15 @@
     x: number;
     y: number;
   };
+  type ColumnOwner = { projectId: string; columnId: string; trigger: HTMLElement };
 
   let cellMenu: CellMenuState | null = null;
   let nearbyDialog: Pick<CellMenuState, 'projectId' | 'rowIndex' | 'timeColumns' | 'validTimeColumns' | 'unloadedTimeColumns' | 'trigger'> | null = null;
   let restoringTableFocus = false;
   let tabFocusPending = false;
-  let columnMenu: { columnId: string; x: number; y: number; trigger: HTMLElement } | null = null;
+  let columnMenu: (ColumnOwner & { x: number; y: number }) | null = null;
+  let dateTimeDialog: ColumnOwner | null = null;
+  export function hasDateTimeFormatDialog(): boolean { return dateTimeDialog !== null; }
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
   let observedScrollEl: HTMLDivElement | null = null;
@@ -239,6 +244,8 @@
     cellMenu = null;
   }
   $: if (nearbyDialog && (closing || nearbyDialog.projectId !== projectId)) nearbyDialog = null;
+  $: if (columnMenu && columnMenu.projectId !== projectId) columnMenu = null;
+  $: if (dateTimeDialog && (closing || dateTimeDialog.projectId !== projectId)) dateTimeDialog = null;
 
   const openNearbyDialog = () => {
     if (closing || !cellMenu?.timeColumns.length || cellMenu.projectId !== projectId) return;
@@ -313,24 +320,40 @@
   const openColumnMenu = (event: MouseEvent | KeyboardEvent, columnId: string) => {
     event.preventDefault();
     event.stopPropagation();
+    if (!projectId) return;
     focusedColumnId = columnId;
     const trigger = event.currentTarget as HTMLElement;
     const rect = trigger.getBoundingClientRect();
     cellMenu = null;
     columnMenu = {
-      columnId, trigger,
+      projectId, columnId, trigger,
       x: event instanceof MouseEvent && event.clientX ? event.clientX : rect.left,
       y: event instanceof MouseEvent && event.clientY ? event.clientY : rect.bottom,
     };
   };
 
-  const closeColumnMenu = (restoreFocus: boolean) => {
-    const owner = columnMenu;
-    columnMenu = null;
-    if (restoreFocus && owner?.trigger.isConnected
+  const restoreColumnFocus = (owner: ColumnOwner | null) => {
+    if (owner?.projectId === projectId && owner.trigger.isConnected
       && owner.trigger.closest<HTMLElement>('[data-column-id]')?.dataset.columnId === owner.columnId) {
       restoreTableFocus(owner.trigger);
     }
+  };
+  const closeColumnMenu = (restoreFocus: boolean) => {
+    const owner = columnMenu;
+    columnMenu = null;
+    if (restoreFocus) restoreColumnFocus(owner);
+  };
+
+  const openDateTimeFormat = () => {
+    if (closing || columnMenu?.projectId !== projectId) return;
+    dateTimeDialog = columnMenu;
+    columnMenu = null;
+  };
+
+  const closeDateTimeFormat = () => {
+    const owner = dateTimeDialog;
+    dateTimeDialog = null;
+    restoreColumnFocus(owner);
   };
 
   const columnHeaderKey = (event: KeyboardEvent, columnId: string) => {
@@ -721,7 +744,7 @@
     const cell = target.closest<HTMLElement>('[data-column-id]');
     if (cell && ($headerScrollEl?.contains(cell) || $bodyScrollEl?.contains(cell))) {
       focusedColumnId = cell.dataset.columnId ?? null;
-    } else if (!cellMenu && !nearbyDialog && !columnMenu && !target.closest('.cell-dialog')) {
+    } else if (!cellMenu && !nearbyDialog && !columnMenu && !dateTimeDialog && !target.closest('.cell-dialog')) {
       focusedColumnId = null;
     }
   };
@@ -1086,6 +1109,13 @@
     on:submit={(event) => submitNearbyDialog(event.detail)} />
 {/if}
 
+{#if dateTimeDialog}
+  <DateTimeFormatDialog projectId={dateTimeDialog.projectId} columnId={dateTimeDialog.columnId}
+    label={$columnLabels.get(dateTimeDialog.columnId) ?? dateTimeDialog.columnId}
+    initialPattern={$projectDetail?.project.meta.datetime_formats?.[dateTimeDialog.columnId] ?? null}
+    {saveDateTimeFormat} on:close={closeDateTimeFormat} />
+{/if}
+
 {#if columnMenu}
   {#key columnMenu}
     <ColumnContextMenu columnId={columnMenu.columnId}
@@ -1098,6 +1128,7 @@
       on:hide={(event) => void hideColumn(event.detail.columnId)}
       on:freeze={(event) => freezeColumn(event.detail.columnId)}
       on:unfreeze={unfreezeColumns}
+      on:dateTimeFormat={openDateTimeFormat}
       on:format={(event) => {
         closeColumnMenu(true);
         dispatch('columnFormat', event.detail);

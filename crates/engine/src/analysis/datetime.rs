@@ -1,8 +1,10 @@
 //! Unambiguous source spellings share one exact, nanosecond comparison key.
-use std::sync::LazyLock;
+use std::{collections::HashSet, fmt::Write, sync::LazyLock};
 
 use chrono::{Datelike, FixedOffset, NaiveDate};
 use regex::{Captures, Regex};
+
+use crate::error::AppError;
 
 const MAX_TIMESTAMP_BYTES: usize = 160;
 
@@ -24,8 +26,114 @@ static NAMED_MONTH: LazyLock<Regex> = LazyLock::new(|| {
 )).unwrap()
 });
 
+#[derive(Debug, Clone)]
+pub(crate) struct DateTimeFormat(Regex);
+
+impl DateTimeFormat {
+    pub(crate) fn compile(pattern: &str) -> Result<Self, AppError> {
+        let invalid = || AppError::Message("Enter a valid date/time format.".into());
+        if pattern.is_empty() || pattern.len() > MAX_TIMESTAMP_BYTES || pattern.trim() != pattern {
+            return Err(invalid());
+        }
+        let mut regex = String::from(r"\A");
+        let mut fields = HashSet::new();
+        let mut quoted = false;
+        let mut rest = pattern;
+        while let Some(ch) = rest.chars().next() {
+            if let Some(next) = rest.strip_prefix("''") {
+                regex.push('\'');
+                rest = next;
+                continue;
+            }
+            if ch == '\'' {
+                quoted = !quoted;
+                rest = &rest[1..];
+                continue;
+            }
+            if quoted || !ch.is_ascii_alphabetic() || ch == 'T' {
+                let (literal, next) = rest.split_at(ch.len_utf8());
+                regex.push_str(&regex::escape(literal));
+                rest = next;
+                continue;
+            }
+            let width = rest.bytes().take_while(|byte| *byte == ch as u8).count();
+            let (field, digits) = match (ch, width) {
+                ('y', 4) => ("year", true),
+                ('M', 2) => ("month", true),
+                ('d', 2) => ("day", true),
+                ('H', 2) => ("hour", true),
+                ('m', 2) => ("minute", true),
+                ('s', 2) => ("second", true),
+                ('S', 1..=9) => ("fraction", true),
+                ('Z', 1) => ("zone", false),
+                _ => {
+                    return Err(AppError::Message(format!(
+                        "Unknown format token: {}.",
+                        &rest[..width]
+                    )))
+                }
+            };
+            if !fields.insert(field) {
+                return Err(AppError::Message(format!(
+                    "The format repeats the {field} field."
+                )));
+            }
+            if digits {
+                write!(regex, "(?P<{field}>[0-9]{{{width}}})").unwrap();
+            } else {
+                regex.push_str(r"(?P<zone>Z|[+-][0-9]{2}:?[0-9]{2})");
+            }
+            rest = &rest[width..];
+        }
+        if quoted {
+            return Err(AppError::Message(
+                "Close the quoted literal with a single quote.".into(),
+            ));
+        }
+        if !["year", "month", "day"]
+            .iter()
+            .all(|field| fields.contains(field))
+        {
+            return Err(AppError::Message(
+                "Include yyyy, MM, and dd in the format.".into(),
+            ));
+        }
+        if fields.contains("hour") != fields.contains("minute")
+            || (fields.contains("second") && !fields.contains("hour"))
+            || (fields.contains("fraction") && !fields.contains("second"))
+        {
+            return Err(AppError::Message(
+                "Include HH and mm together, and include ss before using fractional seconds."
+                    .into(),
+            ));
+        }
+        regex.push_str(r"\z");
+        Regex::new(&regex).map(Self).map_err(|_| invalid())
+    }
+
+    pub(crate) fn parse(&self, source: &str) -> Option<(i64, u8)> {
+        if source.len() > MAX_TIMESTAMP_BYTES {
+            return None;
+        }
+        let captures = self.0.captures(source.trim())?;
+        captured_datetime(&captures, number(&captures, "month")?)
+    }
+}
+
 pub(crate) fn parse_datetime_nanos(text: &str) -> Option<i64> {
     parse_datetime_with_precision(text).map(|(nanos, _)| nanos)
+}
+
+pub(crate) fn format_datetime_with_precision(nanos: i64, precision: u8) -> String {
+    let instant = chrono::DateTime::from_timestamp_nanos(nanos);
+    let mut iso = instant.format("%Y-%m-%dT%H:%M:%S").to_string();
+    if precision > 0 {
+        let fraction = format!("{:09}", instant.timestamp_subsec_nanos());
+        iso.push('.');
+        iso.push_str(&fraction[..usize::from(precision)]);
+    }
+    iso.push('Z');
+    iso
 }
 
 /// Preserve the spelling's fractional precision alongside its comparison key.
@@ -164,6 +272,48 @@ mod tests {
     struct Fixture {
         input: String,
         iso: Option<String>,
+    }
+
+    #[test]
+    fn custom_formats_validate_calendar_zone_and_precision() {
+        let rfc = DateTimeFormat::compile("yyyy-MM-ddTHH:mm:ssZ").unwrap();
+        assert_eq!(
+            rfc.parse("2026-12-04T10:03:28Z"),
+            parse_datetime_with_precision("2026-12-04T10:03:28Z")
+        );
+        let pattern = DateTimeFormat::compile("dd/MM/yyyy 'at' HH:mm:ss.SSSSSSSSS Z").unwrap();
+        let (nanos, precision) = pattern
+            .parse("04/12/2026 at 19:03:28.123456780 +0900")
+            .unwrap();
+        assert_eq!(
+            format_datetime_with_precision(nanos, precision),
+            "2026-12-04T10:03:28.123456780Z"
+        );
+        for text in [
+            "31/11/2026 at 19:03:28.123456780 +0900",
+            "04/12/2026 at 19:03:28.12345678 +0900",
+            "04/12/2026 at 19:03:28.123456780 +0960",
+            "04/12/2026 at 19:03:60.123456780 +0900",
+            "04/12/2026 at 19:03:28.123456780",
+        ] {
+            assert_eq!(pattern.parse(text), None, "{text}");
+        }
+        assert_eq!(
+            DateTimeFormat::compile("yyyyMMdd")
+                .unwrap()
+                .parse("20261204"),
+            parse_datetime_with_precision("2026-12-04")
+        );
+        for pattern in [
+            "",
+            "yy-MM-dd",
+            "yyyy-MM-yyyy",
+            "yyyy-MM-ddTHH",
+            "yyyy-MM-dd.S",
+            "yyyy-MM-dd'hello",
+        ] {
+            assert!(DateTimeFormat::compile(pattern).is_err(), "{pattern}");
+        }
     }
 
     #[test]

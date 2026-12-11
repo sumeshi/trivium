@@ -80,6 +80,7 @@ pub fn time_analysis_with_job(
         payload.burst_window_seconds,
         payload.burst_min,
         kind,
+        column.datetime_format.as_ref(),
         job,
     )
     .map_err(AppError::Message)

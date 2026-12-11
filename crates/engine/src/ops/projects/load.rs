@@ -36,7 +36,10 @@ pub fn load_column_kinds_with_job(
     let path = dir.join("data.parquet");
     let (schema, rows) = read_project_schema_and_row_count(&path).map_err(AppError::from)?;
     let columns = ProjectColumns::from_meta(&meta);
-    Ok(load_profile(&dir, rows, &schema, &columns, job)?.kinds)
+    Ok(effective_kinds(
+        &meta,
+        load_profile(&dir, rows, &schema, &columns, job)?.kinds,
+    ))
 }
 
 pub fn load_project_with_job(
@@ -72,8 +75,22 @@ pub fn load_project_with_job(
         columns: columns.ids(),
         columns_meta: columns.columns().to_vec(),
         column_max_chars: profile.widths,
-        column_kinds: profile.kinds,
+        column_kinds: effective_kinds(&meta, profile.kinds),
         iocs,
         color_rules,
     })
+}
+
+fn effective_kinds(
+    meta: &crate::models::ProjectMeta,
+    mut kinds: HashMap<String, String>,
+) -> HashMap<String, String> {
+    if let Some(formats) = &meta.datetime_formats {
+        for column in formats.keys() {
+            if let Some(kind) = kinds.get_mut(column) {
+                *kind = "datetime".into();
+            }
+        }
+    }
+    kinds
 }

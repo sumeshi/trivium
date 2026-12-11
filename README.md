@@ -127,6 +127,8 @@ In **Analyze → Groups**, add grouping columns and choose a time column to see 
 
 Right-click a row to open **Nearby events**. Choose the timestamp column and a window of 5 minutes, 30 minutes, or 1 hour on either side of the selected event. Trivium searches the whole file and opens the results in a temporary tab with their source row numbers. Nearby results preserve the distinction between absent cells and empty text, including short rows from recovered CSV imports and missing fields from JSON sources. JSON results also preserve explicit null values. Export the tab to keep the results.
 
+Trivium detects common timestamp formats such as `2026-12-04T10:03:28Z` automatically. For other formats, right-click a column header and choose **Parse date/time…**. Enter a format such as `dd/MM/yyyy HH:mm:ss` and check the sample values before applying it. Choose **Auto** to restore automatic detection.
+
 Right-click a datetime column header to set a UTC offset for that column. The header shows the selected offset. The setting is saved with the project and affects timestamp display. Filters, sorting, and exports still use the source values or their normalized instants.
 
 <img src="assets/screenshots/timeline-analysis.png" alt="Timeline analysis of log events" width="720">

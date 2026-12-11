@@ -7,9 +7,73 @@ from pathlib import Path
 import uuid
 
 from column_presentation_checks import _action, _value
-from fixture_cleanup import delete_fixture_project
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from import_recovery_checks import _install_picker, _pick, _import
 from row_navigation import open_project, wait_for
+
+
+def _verify_custom_datetime_format(web, root: Path) -> None:
+    source = root / f"datetime-custom-{uuid.uuid4().hex[:8]}.csv"
+    original = "Time,Message\n04/12/2026 10:03:28,second\n03/12/2026 09:00:10,first\nunknown,unparsed\n"
+    source.write_text(original, encoding="utf-8")
+    meta = web.command("create_project", {"path": str(source)})["meta"]
+    project_id, column = meta["id"], meta["columns"][0]["id"]
+    popup = ".datetime-format-dialog"
+    pattern = "dd/MM/yyyy HH:mm:ss"
+    first, second = "2026-12-04T10:03:28Z", "2026-12-03T09:00:10Z"
+
+    def preview():
+        return web.script("return [...document.querySelectorAll('.datetime-format-dialog tbody td:nth-child(2)')].map(cell=>cell.textContent.trim());")
+
+    def header_focus():
+        return web.script("""
+          return document.activeElement.matches('.column-sort')
+            &&document.activeElement.closest('[data-column-id]').dataset.columnId===arguments[0];
+        """, column)
+
+    try:
+        open_project(web, meta["name"])
+        web.results(3)
+        _action(web, column, "Parse date/time…")
+        assert web.script("return document.querySelector('.datetime-format-dialog select').value;") == "auto"
+        wait_for(preview, lambda values: values == ["No match"] * 3, "automatic detection previews all three source values")
+        web.named("Cancel", popup)
+        wait_for(header_focus, bool, "Cancel restores focus to the column header")
+
+        _action(web, column, "Parse date/time…")
+        web.choose(f"{popup} select", "custom")
+        web.write(f"{popup} input", pattern)
+        wait_for(preview, lambda values: values == [first, second, "No match"], "custom format previews UTC results and unmatched source text")
+        web.named("Apply", popup)
+        wait_for(header_focus, bool, "applied format returns focus to the column header")
+        detail = web.command("load_project", {"projectId": project_id}, request=True)
+        assert detail["project"]["meta"]["datetime_formats"] == {column: pattern}, detail
+        assert detail["column_kinds"][column] == "datetime", detail
+        web.results(3)
+        assert _value(web, column) == "04/12/2026 10:03:28"
+        _action(web, column, "Show ISO datetime")
+        wait_for(lambda: _value(web, column), lambda text: text == first, "ISO display uses the applied parser")
+        assert _value(web, column, 2) == "unknown"
+
+        _action(web, column, "Parse date/time…")
+        assert web.script("return document.querySelector('.datetime-format-dialog input').value;") == pattern
+        web.choose(f"{popup} select", "auto")
+        web.named("Apply", popup)
+        wait_for(header_focus, bool, "reset to Auto returns focus to the column header")
+        detail = web.command("load_project", {"projectId": project_id}, request=True)
+        assert not detail["project"]["meta"].get("datetime_formats"), detail
+        assert detail["column_kinds"][column] == "string", detail
+        web.results(3)
+        wait_for(lambda: _value(web, column), lambda text: text == "04/12/2026 10:03:28", "reset restores source display")
+        assert source.read_bytes() == original.encode("utf-8")
+    finally:
+        if web.script("return !!document.querySelector('.datetime-format-dialog[open]');"):
+            web.named("Cancel", popup)
+        if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
+            web.named(f"Close {source.name}")
+            wait_for_tab_closed(web, project_id)
+        delete_fixture_project(web, project_id)
+        source.unlink(missing_ok=True)
 
 
 def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
@@ -147,3 +211,6 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
                     web.named(f'Close {source.name}')
                 delete_fixture_project(web, meta["id"])
         source.unlink(missing_ok=True)
+    _verify_custom_datetime_format(web, root)
+    report["custom_datetime"] = {"source_preview": True, "unmatched_value": True, "apply_and_reset": True,
+                                 "persistence": True, "header_focus_restored": True, "source_bytes_preserved": True}

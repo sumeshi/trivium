@@ -4,7 +4,7 @@ use polars::prelude::*;
 
 use crate::error::AppError;
 use crate::flags::normalize_flag_value;
-use crate::models::{ColumnMeta, FlagEntry, ProjectRow};
+use crate::models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow};
 use crate::value_utils::CellColumns;
 
 /// Parse once per query population, rather than splitting a combination for
@@ -79,13 +79,14 @@ pub fn materialize_page_rows(
     row_ids: &[usize],
     columns: &[ColumnMeta],
     flags: &HashMap<usize, FlagEntry>,
+    meta: &ProjectMeta,
 ) -> Result<Vec<ProjectRow>, AppError> {
     if df.height() != row_ids.len() {
         return Err(AppError::Message(
             "Page row count does not match the selected row ids.".into(),
         ));
     }
-    let cell_columns = CellColumns::new(df, columns);
+    let cell_columns = CellColumns::for_project(df, columns, meta)?;
     let mut rows = Vec::with_capacity(row_ids.len());
     for (position, &row_idx) in row_ids.iter().enumerate() {
         let cells = cell_columns.build_row(position);

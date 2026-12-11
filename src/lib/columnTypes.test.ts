@@ -36,6 +36,7 @@ for(const kind of ['string','int','float','null',undefined,'datetime']){
   assert.equal(html.includes('Show ISO datetime'),kind==='datetime'&&displayFormat==='original',kind);
   assert.equal(html.includes('Show original values'),kind==='datetime'&&displayFormat!=='original',kind);
   assert.equal(html.includes('UTC offset…'),kind==='datetime',kind);
+  assert.match(html,/aria-haspopup="dialog"[^>]*>Parse date\/time…<\/button>/,kind);
   const menu=await mountHeadless(Menu,{...props,columnKind:kind,displayFormat});
   const events=[];menu.$on('format',event=>events.push(event.detail));
   const actions=menu.$capture_state();

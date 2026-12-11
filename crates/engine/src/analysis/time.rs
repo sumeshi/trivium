@@ -2,6 +2,7 @@ use chrono::SecondsFormat;
 use polars::prelude::{AnyValue, Series};
 
 use crate::analysis::{
+    datetime::DateTimeFormat,
     infer::{series_kind_for_rows_with_job, ColumnKind},
     temporal::{datetime_value_nanos, datetime_value_present},
 };
@@ -115,6 +116,7 @@ pub fn analyze_series(
         burst_window_seconds,
         burst_min,
         kind,
+        None,
         &job,
     )
 }
@@ -129,6 +131,7 @@ pub(crate) fn analyze_series_with_job(
     burst_window_seconds: u64,
     burst_min: u64,
     kind: ColumnKind,
+    format: Option<&DateTimeFormat>,
     job: &crate::jobs::JobContext,
 ) -> Result<TimeAnalysis, String> {
     if kind != ColumnKind::Datetime {
@@ -141,7 +144,7 @@ pub(crate) fn analyze_series_with_job(
         if position % 1024 == 0 {
             job.check_cancelled().map_err(|e| e.to_string())?;
         }
-        if let Some(event) = event_at(series, *idx) {
+        if let Some(event) = event_at(series, *idx, format) {
             events.push(event);
         } else {
             let present = series
@@ -174,11 +177,11 @@ pub(crate) fn analyze_series_with_job(
     Ok(result)
 }
 
-fn event_at(series: &Series, idx: usize) -> Option<Event> {
+fn event_at(series: &Series, idx: usize, format: Option<&DateTimeFormat>) -> Option<Event> {
     let value = series.get(idx).ok()?;
     // Keep this analysis's existing i64 nanosecond range. Native date/unit
     // scaling is exact and never inferred from a numeric string.
-    let nanos = datetime_value_nanos(&value)?;
+    let nanos = datetime_value_nanos(&value, format)?;
     let text = match value {
         AnyValue::Date(_) => chrono::DateTime::from_timestamp_nanos(nanos)
             .format("%Y-%m-%d")

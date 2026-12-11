@@ -36,10 +36,17 @@ pub fn bucket(
     text: &str,
     granularity: GroupGranularity,
 ) -> Result<Option<GroupBucket>, &'static str> {
+    bucket_with(granularity, || parse_datetime_nanos(text.trim()))
+}
+
+pub(crate) fn bucket_with(
+    granularity: GroupGranularity,
+    datetime_nanos: impl FnOnce() -> Option<i64>,
+) -> Result<Option<GroupBucket>, &'static str> {
     if granularity == GroupGranularity::Exact {
         return Ok(None);
     }
-    let nanos = parse_datetime_nanos(text.trim()).ok_or(INVALID)?;
+    let nanos = datetime_nanos().ok_or(INVALID)?;
     let value = chrono::DateTime::<Utc>::from_timestamp_nanos(nanos);
     let (year, month, day, hour, minute) = (
         value.year(),

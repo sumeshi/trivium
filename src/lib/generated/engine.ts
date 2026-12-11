@@ -107,7 +107,7 @@ import_report?: ImportReport,
 /**
  * Version 2 stores internal column ids and the original record.
  */
-storage_version: number, columns: Array<ColumnMeta>, };
+storage_version: number, columns: Array<ColumnMeta>, datetime_formats?: { [key in string]?: string }, };
 export type ProjectSummary = { meta: ProjectMeta, };
 export type ViewState = { version: number, search: string, searchColumns: Array<string>, condition: JsonValue | null, flagFilter: string, bookmarkedOnly: boolean, sortKey: string | null, sortDirection: string, hiddenColumns: Array<string>,
 /**
@@ -142,7 +142,7 @@ length: number | null,
  */
 datetime_nanos?: string,
 /**
- * Source fractional digits when truncation hides the original spelling.
+ * Source fractional digits for custom formats or truncated timestamps.
  */
 datetime_fraction_digits?: number, };
 export type ProjectRow = { row_index: number,
@@ -176,6 +176,10 @@ columns: Array<string>,
  * Display and source metadata for `columns`.
  */
 columns_meta: Array<ColumnMeta>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
+export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
+export type DateTimeFormatSample = { text: string, iso: string | null, };
+export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };
+export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null, columnKind: string, };
 export type FlagEntry = { flag: string, memo: string | null,
 /**
  * User-defined tags.

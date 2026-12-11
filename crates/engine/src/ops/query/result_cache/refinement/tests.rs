@@ -14,6 +14,7 @@ fn key(spec: &QuerySpec) -> QueryCacheKey {
             len: 100,
             modified_nanos: 200,
         },
+        datetime_formats: None,
         annotation_token: None,
     }
 }
@@ -45,6 +46,21 @@ fn cache(spec: &QuerySpec, ids: Vec<usize>) -> ResultCache {
     let mut cache = ResultCache::new(8, MAX_RESULT_BYTES);
     cache.insert(key(spec), CachedResult::new(ids, 0, 0));
     cache
+}
+
+#[test]
+fn refinement_never_reuses_membership_or_order_from_other_datetime_formats() {
+    let base = search("alpha");
+    let requested = search("alpha beta");
+    let mut cache = cache(&base, vec![3]);
+    let mut formatted = key(&requested);
+    formatted.datetime_formats = Some(r#"{"c000001":"dd/MM/yyyy"}"#.into());
+    assert!(cache.refinement(&formatted, 100).is_none());
+    cache.entries[0].0.datetime_formats = formatted.datetime_formats.clone();
+    assert!(cache.refinement(&formatted, 100).is_some());
+    formatted.datetime_formats = Some(r#"{"c000001":"MM/dd/yyyy"}"#.into());
+    assert!(cache.refinement(&formatted, 100).is_none());
+    assert!(cache.refinement(&key(&requested), 100).is_none());
 }
 
 #[test]

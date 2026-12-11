@@ -84,6 +84,7 @@ pub fn histogram_with_job(
         payload.focus,
         kind,
         payload.tag_breakdown,
+        column.datetime_format.as_ref(),
         job,
     )
     .map_err(AppError::Message)

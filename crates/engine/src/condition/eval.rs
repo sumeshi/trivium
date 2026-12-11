@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use regex::{Regex, RegexBuilder};
 
+use crate::analysis::datetime::DateTimeFormat;
 use crate::error::AppError;
 use crate::search::{fold_case, TAG_ANY_COLUMN, TAG_EXACT_COLUMN};
 
@@ -82,6 +83,7 @@ pub struct PreparedCondition {
     folded_values: Vec<String>,
     regexes: Vec<Regex>,
     ordered_values: Vec<OrderedBound>,
+    datetime_format: Option<Box<DateTimeFormat>>,
     negated: bool,
 }
 
@@ -220,6 +222,7 @@ impl PreparedNode {
                     folded_values,
                     regexes,
                     ordered_values,
+                    datetime_format: None,
                     negated: condition.negated,
                 }))
             }
@@ -253,6 +256,30 @@ impl PreparedNode {
             Self::Group(group) => group.children.iter().any(Self::needs_joined_text),
             Self::Format(_) | Self::Tag(_) => false,
         }
+    }
+
+    pub(crate) fn configure_datetime_formats(
+        &mut self,
+        resolve: &impl Fn(&str) -> Result<Option<DateTimeFormat>, AppError>,
+    ) -> Result<(), AppError> {
+        match self {
+            Self::Condition(condition)
+                if !condition.column.is_empty()
+                    && condition
+                        .ordered_values
+                        .iter()
+                        .any(|bound| matches!(bound, OrderedBound::Datetime(_))) =>
+            {
+                condition.datetime_format = resolve(&condition.column)?.map(Box::new);
+            }
+            Self::Group(group) => {
+                for child in &mut group.children {
+                    child.configure_datetime_formats(resolve)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn collect_columns<'a>(&'a self, columns: &mut Vec<&'a str>) {
@@ -324,10 +351,17 @@ impl PreparedCondition {
             match self.op {
                 Op::Eq | Op::In => self.values.iter().any(|value| cell == Some(value.as_str())),
                 Op::Ne => !self.values.iter().any(|value| cell == Some(value.as_str())),
-                Op::Gt => ordered_matches(cell, &self.ordered_values, Ordering::Greater, false),
-                Op::Lt => ordered_matches(cell, &self.ordered_values, Ordering::Less, false),
-                Op::Ge => ordered_matches(cell, &self.ordered_values, Ordering::Greater, true),
-                Op::Le => ordered_matches(cell, &self.ordered_values, Ordering::Less, true),
+                Op::Gt | Op::Lt | Op::Ge | Op::Le => ordered_matches(
+                    cell,
+                    &self.ordered_values,
+                    self.datetime_format.as_deref(),
+                    if matches!(self.op, Op::Gt | Op::Ge) {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    },
+                    matches!(self.op, Op::Ge | Op::Le),
+                ),
                 Op::Contains | Op::StartsWith | Op::EndsWith => {
                     text_any(cell, &self.folded_values, self.op)
                 }

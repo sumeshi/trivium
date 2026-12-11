@@ -19,6 +19,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 
 use super::query::cache_remove_project;
+pub mod datetime_format;
 mod load;
 mod parse;
 mod profile;
@@ -363,6 +364,7 @@ fn create_project_impl(
         import_report: Some(imported.report),
         storage_version: crate::project_io::PROJECT_STORAGE_VERSION,
         columns: imported.columns,
+        datetime_formats: None,
     };
 
     // Registration creates the staged database. Subsequent settings and

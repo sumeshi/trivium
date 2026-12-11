@@ -78,8 +78,13 @@ pub fn locate_project_row_with_job(
     } else {
         None
     };
-    let cache_key =
-        result_cache::query_cache_key(meta.id, &payload.spec, &parquet_path, annotation_token);
+    let cache_key = result_cache::query_cache_key(
+        meta.id,
+        &payload.spec,
+        &parquet_path,
+        meta.datetime_formats.as_ref(),
+        annotation_token,
+    );
     let ids = match cache_key
         .as_ref()
         .and_then(result_cache::cache_lookup_if_present)

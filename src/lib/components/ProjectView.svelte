@@ -48,6 +48,7 @@
   export let openingGroupResults = false;
   export let exportPending = false;
   export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<void>;
+  export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
 
   const workspace = createWorkspaceController((projectId, entries) => dispatch('iocsSaved', { projectId, entries }));
   provideWorkspace(workspace);
@@ -79,6 +80,7 @@
   }>();
 
   let filterControls: FilterControls | undefined;
+  let dataTable: DataTable | undefined;
   let groupSettings: GroupPanelSettings | undefined;
   let groupRestore: SavedGroupPanel | null = null;
   let initialized = false;
@@ -100,6 +102,7 @@
   let annotationRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let applyingProjectId: string | null = null;
   let lastSummaryFlagged = -1;
+  let appliedDateTimeFormats = 'null';
 
   let columnWidths: Map<string, number> = new Map();
   let noteColumnWidth = MEMO_COL_WIDTH;
@@ -272,6 +275,7 @@
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
       && !filterControls?.blocksToolNavigation()
       && !expandedCellDialog?.isCopyingAllFields()
+      && !dataTable?.hasDateTimeFormatDialog()
       && !exportSnapshot && exportStage !== 'destination';
   }
 
@@ -365,6 +369,7 @@
   }
 
   const applyProjectDetail = async (detail: LoadProjectResponse) => {
+    appliedDateTimeFormats = JSON.stringify(detail.project.meta.datetime_formats ?? null);
     // Any response from the previous project or screen must be ignored from here on.
     annotationObserver.suspend();
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
@@ -502,6 +507,15 @@
     }
   }
 
+  $: if (initialized && !closing && projectDetail.project.meta.id === $currentProjectId) {
+    const formats = JSON.stringify(projectDetail.project.meta.datetime_formats ?? null);
+    if (formats !== appliedDateTimeFormats) {
+      appliedDateTimeFormats = formats;
+      navigation.cancelLookup();
+      void forceRefreshFilteredRows(false, true);
+    }
+  }
+
   $: if ($historyRestore && initialized && $historyRestore.nonce !== appliedRestoreNonce) {
     appliedRestoreNonce = $historyRestore.nonce;
     // A restore recorded for another project must not rewrite this project's view.
@@ -585,9 +599,9 @@
     else flushPendingFilters();
   };
 
-  const forceRefreshFilteredRows = (resetScroll: boolean) => {
+  const forceRefreshFilteredRows = (resetScroll: boolean, retryCancelled = false) => {
     if (!projectDetail || closing) return Promise.resolve();
-    if (!resetScroll && get(queryError)?.cancelled) return Promise.resolve();
+    if (!resetScroll && !retryCancelled && get(queryError)?.cancelled) return Promise.resolve();
     const restoredRow = pendingFilters?.restoredRow;
     resetScroll ||= pendingFilters?.resetScroll === true;
     if (filterTimeout) {
@@ -861,7 +875,7 @@
     />
   {/if}
 
-  <DataTable {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} bookmarkRowIndex={$bookmarkRowIndex}
+  <DataTable bind:this={dataTable} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} bookmarkRowIndex={$bookmarkRowIndex}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}

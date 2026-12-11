@@ -71,6 +71,8 @@ fn main() {
             delete_project,
             project_exists,
             load_project,
+            preview_datetime_format,
+            save_datetime_format,
             query_project_rows,
             locate_project_row,
             get_cell,
