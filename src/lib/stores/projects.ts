@@ -53,7 +53,7 @@ function retainDelimiters(delimiters: ReadonlyMap<string, string>, paths: readon
   return retained;
 }
 
-export function createProjectController(backend: Backend) {
+export function createProjectController(backend: Backend, canAutoNavigate = () => true) {
   // Only the active detail is retained; inactive tabs have IDs and UI snapshots.
   let disposed = false;
   const reads = createOwnedRequests();
@@ -132,12 +132,15 @@ export function createProjectController(backend: Backend) {
     }
     if (disposed || generation !== listGeneration) return;
     const current = get(state);
-    const unreadable = new Set(listing.warnings.map(warning => warning.project_id));
+    const retained = new Set(listing.warnings.map(warning => warning.project_id));
     const projects = [...listing.projects.filter(project => !temporaryProjects.has(project.meta.id)), ...temporaryProjects.values()];
     const discovered = new Set(projects.map(project => project.meta.id));
-    // A read failure or a pending delete is not confirmation that a case is gone.
+    // A draft may have been started while Recent was reading the directory.
+    if (current.selectedProjectId && !discovered.has(current.selectedProjectId) && !canAutoNavigate()) {
+      retained.add(current.selectedProjectId);
+    }
     current.projects.forEach((project, index) => {
-      if ((deletingProjects.has(project.meta.id) || unreadable.has(project.meta.id)) && !discovered.has(project.meta.id)) {
+      if ((deletingProjects.has(project.meta.id) || retained.has(project.meta.id)) && !discovered.has(project.meta.id)) {
         projects.splice(Math.min(index, projects.length), 0, project);
       }
     });
@@ -260,7 +263,7 @@ export function createProjectController(backend: Backend) {
     }
   }
 
-  async function createProjects(canActivate: () => boolean = () => true): Promise<ProjectImportResult> {
+  async function createProjects(): Promise<ProjectImportResult> {
     const current = get(state);
     if (!current.pendingFilePaths.length) throw new Error("Select a CSV, JSON, JSONL, or NDJSON file first.");
     if (current.creating) throw new Error("Files are already being imported.");
@@ -325,7 +328,7 @@ export function createProjectController(backend: Backend) {
       // available without replacing a newer choice or a view with an unsaved draft.
       const last = result.imported.at(-1);
       if (last) {
-        if (navigationAtStart === detailGeneration && get(state).openProjectIds.includes(last.meta.id) && canActivate()) {
+        if (navigationAtStart === detailGeneration && get(state).openProjectIds.includes(last.meta.id) && canAutoNavigate()) {
           try { await loadProjectDetail(last.meta.id); }
           catch (error) { result.openError = errorMessage(error, "Could not open the imported project."); }
         }

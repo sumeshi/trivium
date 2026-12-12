@@ -22,7 +22,7 @@ function detail(project: ProjectSummary): LoadProjectResponse {
   return { project, columns: [], columns_meta: [], column_max_chars: {}, column_kinds: {},
     color_rules: [], iocs: [] };
 }
-function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () => {}) {
+function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () => {}, canAutoNavigate?: () => boolean) {
   const projects: ProjectSummary[] = [];
   const calls: CreateProjectArgs[] = [], loaded: string[] = [];
   let lists = 0;
@@ -35,7 +35,7 @@ function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () =
     listProjects: async (): Promise<ProjectListing> => { lists += 1; return { projects: [...projects], warnings: [] }; },
     loadProject: async (id: string) => { loaded.push(id); return detail(projects.find((p) => p.meta.id === id) ?? summary(id)); },
   } as Backend;
-  return { controller: createProjectController(backend), backend, projects, calls, loaded, lists: () => lists };
+  return { controller: createProjectController(backend, canAutoNavigate), backend, projects, calls, loaded, lists: () => lists };
 }
 
 afterEach(async () => {
@@ -331,15 +331,15 @@ test("a failed final import does not reopen a completed tab the user already clo
 
 for (const saving of [false, true]) test(`a ${saving ? "saving" : "draft"} note keeps its case when an import finishes`, async () => {
   const held = deferred();
-  const f = fixture(async () => held.promise);
+  let unsavedNote = "";
+  let pendingSave = false;
+  const f = fixture(async () => held.promise, () => !pendingSave && !unsavedNote);
   f.projects.push(summary("existing"));
   await f.controller.loadProjects();
   await f.controller.selectProject("existing");
   const activeDetail = get(f.controller.state).projectDetail;
-  let unsavedNote = "";
-  let pendingSave = false;
   f.controller.setPendingFiles(["new.csv"]);
-  const importing = f.controller.createProjects(() => !pendingSave && !unsavedNote);
+  const importing = f.controller.createProjects();
   pendingSave = saving;
   unsavedNote = saving ? "" : "Evidence entered while the source was importing";
   held.resolve();

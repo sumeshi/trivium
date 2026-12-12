@@ -194,11 +194,15 @@ assert.equal(recent(),0,'an outstanding edit completing with Recent open must up
 app.$destroy();clearMocks();
 `));
 
-test('refreshing Recent selects an existing tab when the selected case has disappeared', () => runSvelteTest(appFixture + String.raw`
+test('Recent keeps a missing tab during an edit and selects a neighbor on the next clean refresh', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 await state.handleSelectProject('b');
+const active=get(state.projectState).projectDetail;
+let dirty=false,finish;
+app.$inject_state({activeView:{canAutoNavigate:()=>!dirty}});
+const listing=new Promise(resolve=>{finish=resolve;});
 mockIPC((command,args)=>{
- if(command==='list_projects') return {projects:[summary('a')],warnings:[]};
+ if(command==='list_projects') return listing;
  if(command==='load_project') {
   const id=args.request.projectId;
   loaded.push(id);
@@ -206,6 +210,15 @@ mockIPC((command,args)=>{
  }
  throw new Error('Unexpected IPC '+command);
 });
+const loading=state.refreshRecent();
+dirty=true;
+finish({projects:[summary('a')],warnings:[]});
+await loading;
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+assert.equal(get(state.projectState).projectDetail,active);
+assert.deepEqual(loaded,['a','b']);
+dirty=false;
 await state.refreshRecent();
 assert.deepEqual(get(state.projectState).openProjectIds,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'a');
@@ -688,6 +701,64 @@ dirty=false;
 await state.close.request();
 assert.equal(finished,1);
 app.$destroy();clearMocks();
+`,20_000));
+
+test('window close protects date/time drafts and Keep open restores a failed Apply', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+window.dispatchEvent=()=>true;
+document.documentElement={style:{setProperty(){}}};
+const Project=await compileHeadless('../ProjectView');
+const Table=await compileHeadless('DataTable');
+const Format=await compileHeadless('DateTimeFormatDialog');
+let fail;
+mockIPC((command)=>{
+ if(command==='load_view_state')return {status:'missing'};
+ if(command==='query_project_rows')return {rows:[],offset:0,total_rows:1,total_filtered_rows:1,
+  annotated_total:0,annotated_filtered:0,annotation_revision:0};
+ if(command==='save_datetime_format')return new Promise((_,reject)=>{fail=reject;});
+ if(command==='preview_datetime_format')return {samples:[]};
+ if(command==='cancel_app_close'||command==='cancel_request_jobs'||command==='save_view_state')return;
+ throw new Error('Unexpected IPC '+command);
+});
+const project=await mountHeadless(Project,{projectDetail:detail('a'),backend:state.backend});
+app.$inject_state({activeView:project});
+await new Promise(resolve=>setImmediate(resolve));
+globalThis.__workspace=project.$capture_state().workspace;
+const table=await mountHeadless(Table);
+project.$inject_state({dataTable:table});
+const owner={projectId:'a',columnId:'c1'};
+table.$inject_state({columnMenu:owner});
+table.$capture_state().openDateTimeFormat();
+const format=await mountHeadless(Format,{...owner,label:'Timestamp',initialPattern:null,
+ saveDateTimeFormat:state.projectController.saveDateTimeFormat});
+table.$inject_state({dateTimeEditor:format});
+const dialog={open:false,showModal(){this.open=true;},close(){this.open=false;}};
+format.$inject_state({dialog,active:true});await tick();
+assert.equal(project.unsavedDraftMessage(),null);
+const pattern='yyyy-MM-dd HH:mm:ss.SSS Z';
+format.$inject_state({mode:'custom',pattern});await tick();
+assert.match(project.unsavedDraftMessage(),/date\/time/);
+await state.close.request();
+assert.equal(get(state.closeState).phase,'idle');
+const applying=format.$capture_state().submit();
+const closing=state.close.request();
+const syncClosing=async()=>{
+ await tick();
+ const props={closing:app.$capture_state().closing};
+ project.$inject_state(props);table.$inject_state(props);format.$inject_state(props);await tick();
+};
+await syncClosing();
+assert.equal(get(state.closeState).phase,'waiting');
+assert.equal(dialog.open,false);
+assert.equal(table.hasDateTimeFormatDialog(),true);
+fail(Error('Disk full'));await applying;await closing;
+assert.equal(get(state.closeState).phase,'failed');
+await state.close.keepOpen();await syncClosing();
+assert.equal(dialog.open,true);
+assert.equal(format.$capture_state().pattern,pattern);
+assert.equal(format.$capture_state().saveError,'Disk full');
+assert.match(project.unsavedDraftMessage(),/date\/time/);
+format.$destroy();table.$destroy();project.$destroy();app.$destroy();clearMocks();
 `,20_000));
 
 test('close retry cleans up a cancelled analysis whose first deletion failed', () => runSvelteTest(appFixture + String.raw`

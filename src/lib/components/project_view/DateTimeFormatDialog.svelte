@@ -9,6 +9,7 @@
   export let columnId: string;
   export let label: string;
   export let initialPattern: string | null;
+  export let closing = false;
   export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
 
   const { backend } = useWorkspace();
@@ -27,6 +28,10 @@
 
   $: selectedPattern = mode === 'auto' ? null : pattern;
   $: if (active) queuePreview(selectedPattern);
+
+  export function hasUnsavedChanges(): boolean {
+    return !saving && selectedPattern !== initialPattern;
+  }
 
   function queuePreview(value: string | null) {
     const revision = ++previewRevision;
@@ -57,11 +62,14 @@
     if (dialog?.open) dialog.close();
   };
 
-  onMount(() => {
-    dialog.showModal();
-    active = true;
-  });
+  onMount(() => { active = true; });
   onDestroy(closeDialog);
+
+  // Yield the native modal to the close prompt but retain the draft for Keep open.
+  $: if (active && dialog) {
+    if (closing && dialog.open) dialog.close();
+    if (!closing && !dialog.open) dialog.showModal();
+  }
 
   const dismiss = () => {
     closeDialog();

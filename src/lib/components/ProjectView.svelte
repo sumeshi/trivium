@@ -268,6 +268,7 @@
 
   export function unsavedDraftMessage(): string | null {
     if (memoDialog?.hasUnsavedChanges()) return 'Save or cancel your note before closing.';
+    if (dataTable?.hasUnsavedDateTimeFormat()) return 'Apply or cancel your date/time format before closing.';
     if (workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy()) {
       return 'Save or discard your IOC rules before leaving this project.';
     }

@@ -38,7 +38,7 @@
   // The window's native close guard is installed before any editable UI opens.
   sealSaveAdmission();
   const backend: Backend = createBackend();
-  const projectController = createProjectController(backend);
+  const projectController = createProjectController(backend, canAutoNavigate);
   const projectState = projectController.state;
   const canCreateProject = projectController.canCreateProject;
   const extractions = createExtractScan(backend, projectController.discardTemporaryProject, message => showToast(message, 'error'));
@@ -185,7 +185,9 @@
     showToast(event.detail.message, event.detail.tone);
   };
 
-  const canAutoNavigate = () => !tabCloseBusy && header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
+  function canAutoNavigate() {
+    return !tabCloseBusy && header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
+  }
   const canAutoOpenResult = () => !$projectState.creating && !$projectState.isLoadingDetail && canAutoNavigate();
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
@@ -226,7 +228,7 @@
     try {
       await acceptSave(async () => {
         captureActive();
-        const result = await projectController.createProjects(canAutoNavigate);
+        const result = await projectController.createProjects();
         if (result.failures.length) {
           const failure = result.failures[0];
           showToast(`${failure.fileName}: ${failure.message}`, 'error');

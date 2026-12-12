@@ -89,7 +89,9 @@
   let tabFocusPending = false;
   let columnMenu: (ColumnOwner & { x: number; y: number }) | null = null;
   let dateTimeDialog: ColumnOwner | null = null;
+  let dateTimeEditor: DateTimeFormatDialog | undefined;
   export function hasDateTimeFormatDialog(): boolean { return dateTimeDialog !== null; }
+  export function hasUnsavedDateTimeFormat(): boolean { return dateTimeEditor?.hasUnsavedChanges() ?? false; }
   let virtualRows: VirtualRow[] = [];
   let resizeObserver: ResizeObserver | null = null;
   let observedScrollEl: HTMLDivElement | null = null;
@@ -252,7 +254,7 @@
   }
   $: if (nearbyDialog && (closing || nearbyDialog.projectId !== projectId)) nearbyDialog = null;
   $: if (columnMenu && columnMenu.projectId !== projectId) columnMenu = null;
-  $: if (dateTimeDialog && (closing || dateTimeDialog.projectId !== projectId)) dateTimeDialog = null;
+  $: if (dateTimeDialog && dateTimeDialog.projectId !== projectId) dateTimeDialog = null;
 
   const openNearbyDialog = () => {
     if (closing || !cellMenu?.timeColumns.length || cellMenu.projectId !== projectId) return;
@@ -1129,7 +1131,7 @@
 {/if}
 
 {#if dateTimeDialog}
-  <DateTimeFormatDialog projectId={dateTimeDialog.projectId} columnId={dateTimeDialog.columnId}
+  <DateTimeFormatDialog bind:this={dateTimeEditor} {closing} projectId={dateTimeDialog.projectId} columnId={dateTimeDialog.columnId}
     label={$columnLabels.get(dateTimeDialog.columnId) ?? dateTimeDialog.columnId}
     initialPattern={$projectDetail?.project.meta.datetime_formats?.[dateTimeDialog.columnId] ?? null}
     {saveDateTimeFormat} on:close={closeDateTimeFormat} />
