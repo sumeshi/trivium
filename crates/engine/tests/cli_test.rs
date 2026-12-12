@@ -1180,3 +1180,60 @@ fn checked_note_edits_compare_only_the_saved_note_before_changing_any_field() {
     writer.finish();
     editor.finish();
 }
+
+#[test]
+fn conditional_view_updates_preserve_external_edits_and_validate_display_values() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cli = Session::start(&root.path().join("cases"));
+    let path = root.path().join("data.csv");
+    fs::write(&path, "event\nalpha\nbeta\n").unwrap();
+    let id = &cli.call("import", json!({"path":path}))["meta"]["id"];
+    let missing = cli.call("load_view", json!({"projectId":id}));
+    let mut update = json!({"projectId":id,"expectedRevision":missing["revision"],
+        "state":{"version":1,"search":" \u{feff}alpha\u{feff} ","columnFormats":{"c000001":"+14:00"}}});
+    let first = cli.call("save_view", update.clone());
+    let saved = cli.call("load_view", json!({"projectId":id}));
+    assert_eq!(saved["revision"], first);
+    assert_eq!(saved["state"]["search"], "alpha");
+    update["state"]["search"] = json!("beta");
+    assert_eq!(cli.request("save_view", update.clone())["ok"], false);
+    update["expectedRevision"] = first.clone();
+    let mut other = Session::start(&root.path().join("cases"));
+    let next = other.call("save_view", update.clone());
+    assert_ne!(next, first);
+    update["state"]["search"] = json!("stale");
+    assert_eq!(cli.request("save_view", update.clone())["ok"], false);
+
+    update["expectedRevision"] = next.clone();
+    for invalid in [
+        json!({"columnWidths":{"c000001":0}}),
+        json!({"noteColumnWidth":-1}),
+        json!({"logicalRow":9007199254740992_u64}),
+        json!({"condition":{"column":"c000001","op":"eq","values":["alpha"]}}),
+        json!({"columnFormats":{"c000001":"utc"}}),
+        json!({"columnFormats":{"c000001":"-00:00"}}),
+        json!({"columnFormats":{"c000001":"-12:01"}}),
+        json!({"columnFormats":{"c000001":"+14:01"}}),
+        json!({"columnFormats":{"c000001":"+03:60"}}),
+    ] {
+        update["state"] = invalid;
+        update["state"]["version"] = json!(1);
+        assert_eq!(
+            cli.request("save_view", update.clone())["ok"],
+            false,
+            "{update}"
+        );
+    }
+    let current = cli.call("load_view", json!({"projectId":id}));
+    assert_eq!(current["revision"], next);
+    assert_eq!(current["state"]["search"], "beta");
+    update["state"] =
+        json!({"version":1,"search":"\"\u{feff}alpha\"","columnFormats":{"c000001":"-12:00"}});
+    cli.call("save_view", update);
+    assert_eq!(
+        cli.call("load_view", json!({"projectId":id}))["state"]["search"],
+        "\"\u{feff}alpha\""
+    );
+    other.finish();
+    cli.finish();
+}

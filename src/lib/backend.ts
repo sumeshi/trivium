@@ -119,6 +119,7 @@ export interface LoadViewStateArgs {
 
 export interface SaveViewStateArgs {
   projectId: string;
+  expectedRevision: string;
   state: ViewState;
 }
 
@@ -306,7 +307,7 @@ export interface Backend extends ExtractBackend {
   updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult>;
   /** Rebuildable per-project view state; null when the project has none yet. */
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult>;
-  saveViewState(args: SaveViewStateArgs): Promise<void>;
+  saveViewState(args: SaveViewStateArgs): Promise<string | null>;
   exportProject(args: ExportProjectArgs): Promise<ExportResult>;
   /** Requests cancellation of one running job; `false` means it already ended. */
   cancelJob(jobId: number): Promise<boolean>;
@@ -762,14 +763,9 @@ class NativeBackend implements Backend {
     });
   }
 
-  saveViewState(args: SaveViewStateArgs): Promise<void> {
+  saveViewState(args: SaveViewStateArgs): Promise<string | null> {
     // View callbacks may already be accepted by saveWorkspaceView's queue.
-    return trackAcceptedSave(invoke<void>("save_view_state", {
-      payload: {
-        projectId: args.projectId,
-        state: args.state,
-      },
-    }));
+    return trackAcceptedSave(invoke<string | null>("save_view_state", { payload: args }));
   }
 
   exportProject(args: ExportProjectArgs): Promise<ExportResult> {

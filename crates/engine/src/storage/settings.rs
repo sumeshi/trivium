@@ -53,8 +53,8 @@ pub fn save_setting_bytes_checked(
     project_dir: &Path,
     key: &str,
     bytes: &[u8],
-    validate: impl FnOnce(Option<&[u8]>) -> Result<()>,
-) -> Result<()> {
+    can_replace: impl FnOnce(Option<&[u8]>) -> Result<bool>,
+) -> Result<bool> {
     let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let previous: Option<Vec<u8>> = tx
@@ -62,8 +62,10 @@ pub fn save_setting_bytes_checked(
             row.get(0)
         })
         .optional()?;
-    validate(previous.as_deref())?;
+    if !can_replace(previous.as_deref())? {
+        return Ok(false);
+    }
     tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, bytes])?;
     tx.commit()?;
-    Ok(())
+    Ok(true)
 }

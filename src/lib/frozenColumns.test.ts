@@ -110,7 +110,7 @@ test("wire/view parsing preserves explicit unfreeze and hidden boundaries, defau
 test("per-case pin state survives save/reload and tab copies without changing filters or presets", async () => {
   const writes: ViewState[] = [];
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => { writes.push(structuredClone(state)); },
-    loadViewState: async (): Promise<LoadViewStateResult> => ({ status: "ok", state: writes.at(-1)! }) } as unknown as Backend;
+    loadViewState: async (): Promise<LoadViewStateResult> => ({ status: "ok", revision: "loaded", state: writes.at(-1)! }) } as unknown as Backend;
   const detail: LoadProjectResponse = {
     project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id: "pin-case", name: "pin-case", created_at: "2026-11-12", total_records: 100,
       flagged_records: 0 } },

@@ -1520,6 +1520,7 @@ ts,note,secret
     ops::view::save_view_state(
         &store,
         ops::view::SaveViewStatePayload {
+            expected_revision: None,
             project_id: id,
             state: ViewState {
                 hidden_columns: vec![secret_id.clone()],

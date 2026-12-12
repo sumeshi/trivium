@@ -89,7 +89,7 @@ test("strict active-view errors are drained once and repaired saves close on the
   const view: ViewState = { version: 1, search: "latest", searchColumns: [], condition: {}, flagFilter: "all",
     bookmarkedOnly: false, sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 };
   const { close } = fixture({ drain: flushAllSaves, seal: sealSaveAdmission, resume: reopenSaveAdmission,
-    flushActive: () => saveWorkspaceView({ saveViewState: async () => { if (fail) throw new Error("view failed"); } }, "closing-view", view),
+    flushActive: () => saveWorkspaceView({ saveViewState: async () => { if (fail) throw new Error("view failed"); return "saved"; } }, "closing-view", view),
     finish: async () => { finishes++; } });
   await close.request();
   assert.equal(get(close.state).phase, "failed"); assert.equal(finishes, 0);

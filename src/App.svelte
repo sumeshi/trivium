@@ -33,7 +33,7 @@
   import { initTableTextSize } from './lib/tableTextSize';
   import { createProjectController } from './lib/stores/projects';
   import { errorMessage } from './lib/errors';
-  import { copyWorkspaceSession, saveWorkspaceView, tabViewSaves } from './lib/workspaceSession';
+  import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspaceSession';
   import type { WorkspaceSession } from './lib/workspaceSession';
 
   // The window's native close guard is installed before any editable UI opens.
@@ -177,7 +177,10 @@
 
   const retainUnmountedSession = (session: WorkspaceSession, saving?: Promise<void>) => {
     const snapshot = retainSession(session);
-    if (snapshot && saving) tabViewSaves.set(snapshot, saving);
+    if (snapshot && saving) {
+      tabViewSaves.set(snapshot, saving);
+      void saving.then(() => reportViewConflict(snapshot.writer, message => showToast(message, 'error')), () => {});
+    }
   };
 
   const captureActive = () => {
@@ -369,9 +372,10 @@
     if (!session.writable) return;
     const previous = tabViewSaves.get(session);
     if (previous && await previous.then(() => true, () => false)) return;
-    const saving = saveWorkspaceView(backend, session.projectId, session.view);
+    const saving = saveWorkspaceView(backend, session.projectId, session.view, session.writer);
     tabViewSaves.set(session, saving);
     await saving;
+    reportViewConflict(session.writer, message => showToast(message, 'error'));
   };
 
   const retryUnmountedTabViews = async () => {

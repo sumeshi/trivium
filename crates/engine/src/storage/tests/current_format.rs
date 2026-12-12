@@ -15,7 +15,7 @@ fn existing_database_opens_do_not_recreate_missing_cases_or_database_files() {
     assert!(project_database_path(&directory).exists());
     fs::remove_dir_all(&directory).unwrap();
     assert!(load_setting_bytes(&directory, "view_state").is_err());
-    assert!(save_setting_bytes_checked(&directory, "view_state", b"{}", |_| Ok(())).is_err());
+    assert!(save_setting_bytes_checked(&directory, "view_state", b"{}", |_| Ok(true)).is_err());
     assert!(patch_flag_atomic(&project_database_path(&directory), 0, &patch("critical")).is_err());
     assert!(project_revision(&directory).is_err());
     assert!(update_project_meta(&directory, |_| {}).is_err());

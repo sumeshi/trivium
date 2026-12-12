@@ -226,7 +226,7 @@ fn guarded_setting_saves_preserve_unreadable_sqlite_bytes() {
     assert!(
         save_setting_bytes_checked(fixture.path(), "view_state", b"{}", |old| {
             serde_json::from_slice::<serde_json::Value>(old.unwrap())?;
-            Ok(())
+            Ok(true)
         })
         .is_err()
     );

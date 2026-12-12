@@ -23,7 +23,7 @@ pub async fn load_view_state(
 pub async fn save_view_state(
     state: State<'_, AppState>,
     payload: SaveViewStatePayload,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let store = state.projects.clone();
     run_storage(payload.project_id, move || {
         ops::view::save_view_state(&store, payload)

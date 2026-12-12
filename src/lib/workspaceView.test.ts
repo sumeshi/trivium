@@ -5,6 +5,7 @@ import type { Backend } from "./backend.ts";
 import type { LoadProjectResponse, LoadViewStateResult, ViewState } from "./types.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { createWorkspaceView } from "./workspaceView.ts";
+import { copyWorkspaceSession } from "./workspaceSession.ts";
 import { createWorkspaceQuery } from "./workspaceQuery.ts";
 import { normalizeRow } from "./components/project_view/state.ts";
 import { flushAllSaves } from "./saveDrain.ts";
@@ -26,8 +27,8 @@ function saved(search = "restored"): ViewState {
 }
 function setup(api: Partial<Backend> = {}, id = "view-test", groupPanel?: () => GroupPanelState) {
   const writes: ViewState[] = [], notices: string[] = [];
-  const backend = { loadViewState: async () => ({ state: null, status: "missing" }),
-    saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); }, ...api } as Backend;
+  const backend = { loadViewState: async () => ({ state: null, status: "missing", revision: "loaded" }),
+    saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); return "saved"; }, ...api } as Backend;
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set(id);
   workspace.projectDetail.set(detail(id));
@@ -95,7 +96,7 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
     sortBy: "name", sortDirection: "asc", filter: { ids: ownership.ids, selection: ownership.selection } });
   assert.deepEqual(session.view.groupPanel, wire.groupPanel);
 
-  const reopened = setup({ loadViewState: async () => ({ status: "ok", state: wire }) }, "group-view");
+  const reopened = setup({ loadViewState: async () => ({ status: "ok", revision: "loaded", state: wire }) }, "group-view");
   const restored = await reopened.view.loadSavedView(detail("group-view"), null, () => true);
   assert.ok(restored?.groupPanel);
   reopened.workspace.restoreViewConditions(restored.condition);
@@ -121,7 +122,7 @@ test("tab and disk restores retain only the live range alongside a period restor
       const wire = JSON.parse(JSON.stringify(original.writes.at(-1)));
       assert.deepEqual(session.view, wire);
       for (const tab of [session, null]) {
-        const reopened = setup({ loadViewState: async () => ({ status: "ok", state: wire }) });
+        const reopened = setup({ loadViewState: async () => ({ status: "ok", revision: "loaded", state: wire }) });
         const state = await reopened.view.loadSavedView(detail("view-test"), tab, () => true);
         assert.ok(state);
         reopened.workspace.restoreViewConditions(state.condition);
@@ -150,7 +151,7 @@ test("a retired Groups filter pauses rows and keeps the saved view across tab re
     filter: { ids: ["not-empty", "old-null"], selection: {
       columns: ["c1"], path: [{ value: null, label: "", count: 1, children: [] }],
     } } };
-  const original = setup({ loadViewState: async () => ({ state, status: "ok" }) }, projectId);
+  const original = setup({ loadViewState: async () => ({ state, status: "ok", revision: "loaded" }) }, projectId);
   const restored = await original.view.loadSavedView(detail(projectId), null, () => true);
   assert.ok(restored);
   original.workspace.restoreViewConditions(restored.condition);
@@ -241,7 +242,7 @@ test("a transient view read can be retried without making the fallback writable"
   const id = "retry-view-read";
   const loadViewState = async (): Promise<LoadViewStateResult> => {
     if (++loads === 1) throw new Error("Temporary read error");
-    return { status: "ok", state: saved() };
+    return { status: "ok", revision: "loaded", state: saved() };
   };
   const original = setup({ loadViewState }, id);
   assert.equal(await original.view.loadSavedView(detail(id), null, () => true), null);
@@ -267,11 +268,11 @@ test("a transient view read can be retried without making the fallback writable"
 
 test("unreadable, invalid or newer saved views are never replaced by default settings", async () => {
   for (const result of [
-    { status: "unreadable", state: null },
-    { status: "newer", state: saved() },
-    { status: "ok", state: { ...saved(), condition: { bad: true } } },
-    { status: "ok", state: { ...saved(), version: 0 } },
-    { status: "ok", state: { ...saved(), version: 2 } },
+    { status: "unreadable", revision: "loaded", state: null },
+    { status: "newer", revision: "loaded", state: saved() },
+    { status: "ok", revision: "loaded", state: { ...saved(), condition: { bad: true } } },
+    { status: "ok", revision: "loaded", state: { ...saved(), version: 0 } },
+    { status: "ok", revision: "loaded", state: { ...saved(), version: 2 } },
   ] satisfies LoadViewStateResult[]) {
     const { workspace, view, writes, notices } = setup({ loadViewState: async () => result });
     await view.loadSavedView(detail("view-test"), null, () => true);
@@ -302,7 +303,7 @@ test("unsupported saved settings survive idle saves, close flushes and tab resto
   for (const [index, fields] of unsupported.entries()) {
     const id = `unsupported-view-${index}`, stored = { ...saved(), ...fields };
     const original = JSON.stringify(stored);
-    const state = setup({ loadViewState: async () => ({ state: stored, status: "ok" }) }, id);
+    const state = setup({ loadViewState: async () => ({ state: stored, status: "ok", revision: "loaded" }) }, id);
     state.view.watch();
     const restored = await state.view.loadSavedView(detail(id), null, () => true);
     const malformed = fields.flagFilter !== undefined || fields.sortDirection !== undefined
@@ -335,7 +336,7 @@ test("protecting unsupported view settings still allows annotations to be saved"
   const annotations: string[] = [];
   const id = "unsupported-view-with-annotations";
   const state = setup({
-    loadViewState: async () => ({ state: { ...saved(), flagFilter: "future-value" as never }, status: "ok" }),
+    loadViewState: async () => ({ state: { ...saved(), flagFilter: "future-value" as never }, status: "ok", revision: "loaded" }),
     updateFlag: async args => {
       annotations.push(String(args.memo));
       return { entry: { flag: "", memo: args.memo ?? null, tags: [], bookmarked: false }, revision: 1, changed: true, flaggedRecords: 0 };
@@ -360,7 +361,7 @@ test("a late view restore cannot revive a disposed case or publish warnings into
   await Promise.resolve(); await Promise.resolve();
   a.workspace.dispose();
   const b = setup({}, "new-view");
-  gate.resolve({ state: saved("old"), status: "newer" });
+  gate.resolve({ state: saved("old"), status: "newer", revision: "loaded" });
   assert.equal(await restoring, undefined);
   assert.deepEqual(a.notices, []);
   assert.deepEqual(b.notices, []);
@@ -400,6 +401,7 @@ test("strict close waits for identical saves and preserves a revert queued durin
   const { workspace, view } = setup({ saveViewState: async ({ state }) => {
     writes.push(state.search);
     await held.promise;
+    return "saved";
   } }, id);
   view.markRestored(null);
   workspace.search.set("in flight");
@@ -428,7 +430,7 @@ test("tab teardown preserves the last live viewport ahead of its published store
   workspace.bodyScrollEl.set(body as HTMLDivElement);
   let signature = "first";
   const view = createWorkspaceView(workspace, {
-    backend: { saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); } } as unknown as Backend,
+    backend: { saveViewState: async ({ state }: { state: ViewState }) => { writes.push(state); return "saved"; } } as unknown as Backend,
     isReady: () => true, columnWidths: () => new Map(), signature: () => signature,
     logicalRow: () => Math.floor((body.isConnected ? body.scrollTop : get(workspace.scrollTop)) / 32),
     scrollLeft: () => body.isConnected ? body.scrollLeft : get(workspace.scrollLeft), notify: () => {},
@@ -495,6 +497,7 @@ test("a strict close retries failed changes but accepts a revert to the last con
   const { workspace, view, notices } = setup({ saveViewState: async ({ state }) => {
     if (fail) throw new Error("view storage failed");
     writes.push(state);
+    return "saved";
   } }, "strict-close-view");
   view.markRestored(null);
   workspace.search.set("unsaved");
@@ -511,4 +514,66 @@ test("a strict close retries failed changes but accepts a revert to the last con
   await view.flushPersist("strict-close-view", false, true);
   assert.deepEqual(writes.map(state => state.search), ["unsaved", "reviewed latest"]);
   workspace.dispose();
+});
+
+test("queued view saves advance the same writer and stop on external changes until refresh", async () => {
+  const attempts: string[] = [];
+  const gate = deferred<string>();
+  let revision = "first";
+  const id = "shared-view";
+  const { workspace, view, notices } = setup({
+    loadViewState: async () => ({ revision, state: saved(), status: "ok" }),
+    saveViewState: async ({ expectedRevision }) => {
+      attempts.push(expectedRevision);
+      if (attempts.length === 1) return gate.promise;
+      return expectedRevision === revision ? "updated" : null;
+    },
+  }, id);
+  await view.loadSavedView(detail(id), null, () => true);
+  view.markRestored(null);
+  workspace.search.set("in flight");
+  const first = view.flushPersist(id);
+  workspace.search.set("queued");
+  const second = view.flushPersist(id);
+  workspace.search.set("later");
+  const third = view.flushPersist(id, false, true);
+  revision = "external";
+  gate.resolve("second");
+  await Promise.all([first, second, third, flushAllSaves()]);
+  assert.deepEqual(attempts, ["first", "second"]);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /changed elsewhere/);
+  const session = view.snapshotSession()!;
+  assert.equal(session.writable, false);
+  assert.equal(session.retryViewLoad, true);
+  await view.loadSavedView(detail(id), null, () => true);
+  await view.flushPersist(id);
+  assert.deepEqual(attempts, ["first", "second", "external"]);
+  workspace.dispose();
+});
+
+test("a copied tab inherits the final teardown revision but never advances a stale copy", async () => {
+  const id = "copied-view";
+  const gate = deferred<string>();
+  const original = setup({
+    loadViewState: async () => ({ revision: "first", state: null, status: "missing" }),
+    saveViewState: async () => gate.promise,
+  }, id);
+  await original.view.loadSavedView(detail(id), null, () => true);
+  const tab = copyWorkspaceSession(original.view.snapshotSession()!);
+  const saving = original.view.flushPersist(id);
+  original.workspace.dispose();
+  const attempts: string[] = [];
+  const resumed = setup({ saveViewState: async ({ expectedRevision }) => {
+    attempts.push(expectedRevision);
+    return "new";
+  } }, id);
+  const restoring = resumed.view.loadSavedView(detail(id), tab, () => true);
+  gate.resolve("final");
+  await Promise.all([saving, restoring]);
+  await resumed.view.flushPersist(id);
+  assert.deepEqual(attempts, ["final"]);
+  assert.equal(tab.writer?.revision, "final");
+  assert.equal(resumed.view.snapshotSession()?.writer?.revision, "new");
+  resumed.workspace.dispose();
 });

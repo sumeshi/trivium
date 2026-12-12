@@ -80,6 +80,7 @@ fn save(store: &ProjectsStore, project_id: Uuid, state: &ViewState) {
     save_view_state(
         store,
         SaveViewStatePayload {
+            expected_revision: None,
             project_id,
             state: state.clone(),
         },
@@ -209,9 +210,19 @@ fn broken_view_state_does_not_block_project_or_annotations() {
     assert_eq!(load_status(&store, id), "unreadable");
     assert!(save_view_state(
         &store,
-        SaveViewStatePayload { project_id: id, state: sample_state() },
-    ).is_err());
-    assert_eq!(load_setting_bytes(&store.project_dir(&id), "view_state").unwrap().unwrap(), unreadable);
+        SaveViewStatePayload {
+            project_id: id,
+            expected_revision: None,
+            state: sample_state()
+        },
+    )
+    .is_err());
+    assert_eq!(
+        load_setting_bytes(&store.project_dir(&id), "view_state")
+            .unwrap()
+            .unwrap(),
+        unreadable
+    );
     let loaded = projects::load_project(&store, ProjectRequest { project_id: id })
         .expect("a broken view state must not block loading the project");
 
@@ -240,9 +251,19 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
         assert_eq!(load_status(&store, id), "unreadable");
         assert!(save_view_state(
             &store,
-            SaveViewStatePayload { project_id: id, state: sample_state() },
-        ).is_err());
-        assert_eq!(load_setting_bytes(&directory, "view_state").unwrap().unwrap(), content);
+            SaveViewStatePayload {
+                project_id: id,
+                expected_revision: None,
+                state: sample_state()
+            },
+        )
+        .is_err());
+        assert_eq!(
+            load_setting_bytes(&directory, "view_state")
+                .unwrap()
+                .unwrap(),
+            content
+        );
     }
     let _ = fs::remove_dir_all(root);
 }
@@ -258,8 +279,13 @@ fn unsupported_save_versions_leave_the_current_view_unchanged() {
         unsupported.search = "cannot replace current state".into();
         assert!(save_view_state(
             &store,
-            SaveViewStatePayload { project_id: id, state: unsupported },
-        ).is_err());
+            SaveViewStatePayload {
+                project_id: id,
+                expected_revision: None,
+                state: unsupported
+            },
+        )
+        .is_err());
         assert_eq!(load(&store, id), Some(original.clone()));
     }
     let _ = fs::remove_dir_all(root);
@@ -285,6 +311,7 @@ fn newer_view_state_is_ignored_and_not_overwritten() {
     let error = save_view_state(
         &store,
         SaveViewStatePayload {
+            expected_revision: None,
             project_id: id,
             state: sample_state(),
         },
@@ -347,6 +374,7 @@ fn failed_save_keeps_existing_canonical_view_state() {
     save_view_state(
         &store,
         SaveViewStatePayload {
+            expected_revision: None,
             project_id: id,
             state: changed,
         },

@@ -233,9 +233,9 @@ flaggedRecords: number,
  * `None` when the patch left the saved annotation unchanged.
  */
 change: AnnotationChange | null, };
-export type ViewStateLoad = { state: ViewState | null, status: string, };
+export type ViewStateLoad = { state: ViewState | null, status: string, revision: string, };
 export type ViewStateRequest = { projectId: string, };
-export type SaveViewStatePayload = { projectId: string, state: ViewState, };
+export type SaveViewStatePayload = { projectId: string, state: ViewState, expectedRevision?: string, };
 export type QueryFilters = { search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QuerySpec = { sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QueryRowsPayload = { projectId: string, offset?: number | null, limit?: number | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };

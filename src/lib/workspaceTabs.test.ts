@@ -273,6 +273,7 @@ test("view saves stay ordered across tab instances and reopening waits for the f
   const backend = { saveViewState: async ({ state }: { state: ViewState }) => {
     calls.push(state.search);
     if (state.search === "old") await oldWrite.promise;
+    return "saved";
   } };
   const first = saveWorkspaceView(backend, "project-save-order", view("old"));
   const secondState = view("new");

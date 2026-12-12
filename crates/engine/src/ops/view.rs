@@ -1,5 +1,6 @@
 use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -16,6 +17,7 @@ use crate::store::ProjectsStore;
 pub struct ViewStateLoad {
     pub state: Option<ViewState>,
     pub status: String,
+    pub revision: String,
 }
 
 const VIEW_STATE_KEY: &str = "view_state";
@@ -31,6 +33,16 @@ pub struct SaveViewStatePayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub state: ViewState,
+    #[serde(rename = "expectedRevision")]
+    #[ts(optional)]
+    pub expected_revision: Option<String>,
+}
+
+fn revision(bytes: Option<&[u8]>) -> String {
+    bytes.map_or_else(
+        || "missing".into(),
+        |data| format!("{:x}", Sha256::digest(data)),
+    )
 }
 
 enum ViewError {
@@ -90,6 +102,7 @@ pub fn load_view_state(
         return Ok(ViewStateLoad {
             state: None,
             status: "missing".to_string(),
+            revision: revision(None),
         });
     };
 
@@ -101,26 +114,84 @@ pub fn load_view_state(
     Ok(ViewStateLoad {
         state,
         status: status.into(),
+        revision: revision(Some(&data)),
     })
 }
 
-/// Persists the view atomically, preserving unreadable and newer saved state.
-pub fn save_view_state(
-    store: &ProjectsStore,
-    payload: SaveViewStatePayload,
-) -> Result<(), AppError> {
-    if payload.state.version != VIEW_STATE_VERSION {
+fn valid_display_format(value: &str) -> bool {
+    if value == "iso" {
+        return true;
+    }
+    let Some((sign, offset)) = value.split_at_checked(1) else {
+        return false;
+    };
+    matches!(
+        offset.as_bytes(),
+        [b'0'..=b'9', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
+    ) && match sign {
+        "+" => offset <= "14:00",
+        "-" => offset > "00:00" && offset <= "12:00",
+        _ => false,
+    }
+}
+
+fn validate_view(state: &ViewState) -> Result<(), AppError> {
+    if state.version != VIEW_STATE_VERSION {
         return Err(AppError::Message("Unsupported view state version.".into()));
+    }
+    if state.logical_row as u64 > (1 << 53) - 1 {
+        return Err(AppError::Message(
+            "View row is outside the supported range.".into(),
+        ));
+    }
+    if state
+        .column_widths
+        .values()
+        .chain(state.note_column_width.iter())
+        .any(|width| !width.is_finite() || *width <= 0.0)
+    {
+        return Err(AppError::Message(
+            "View column widths must be positive.".into(),
+        ));
+    }
+    if state
+        .column_formats
+        .as_ref()
+        .is_some_and(|formats| formats.values().any(|value| !valid_display_format(value)))
+    {
+        return Err(AppError::Message(
+            "Invalid column format. Use iso or a UTC offset from -12:00 to +14:00.".into(),
+        ));
+    }
+    if state.condition.as_ref().is_some_and(|root| {
+        root["type"] != "group"
+            || !root["id"].is_string()
+            || !matches!(root["kind"].as_str(), Some("and" | "or"))
+            || !root["collapsed"].is_boolean()
+            || !root["children"].is_array()
+    }) {
+        return Err(AppError::Message(
+            "View condition must be a GUI editor group or null.".into(),
+        ));
     }
     QuerySpec {
         filters: QueryFilters {
-            flag_filter: Some(payload.state.flag_filter.clone()),
+            flag_filter: Some(state.flag_filter.clone()),
             ..Default::default()
         },
-        sort_direction: Some(payload.state.sort_direction.clone()),
+        sort_direction: Some(state.sort_direction.clone()),
         ..Default::default()
     }
-    .validate_filter()?;
+    .validate_filter()
+}
+
+/// Returns the new revision, or None if another writer changed the saved view.
+pub fn save_view_state(
+    store: &ProjectsStore,
+    mut payload: SaveViewStatePayload,
+) -> Result<Option<String>, AppError> {
+    validate_view(&payload.state)?;
+    payload.state.search = crate::search::trim_search_text(&payload.state.search).to_owned();
     if store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
@@ -131,11 +202,18 @@ pub fn save_view_state(
     let bytes = serde_json::to_vec(&payload.state)
         .context("failed to serialize view state")
         .map_err(AppError::from)?;
-    crate::storage::save_setting_bytes_checked(
+    let saved = crate::storage::save_setting_bytes_checked(
         &store.project_dir(&payload.project_id),
         VIEW_STATE_KEY,
         &bytes,
         |existing| {
+            if payload
+                .expected_revision
+                .as_deref()
+                .is_some_and(|expected| expected != revision(existing))
+            {
+                return Ok(false);
+            }
             if let Some(existing) = existing {
                 match decode_view(existing) {
                     Ok(_) => {}
@@ -145,8 +223,8 @@ pub fn save_view_state(
                     Err(ViewError::Unreadable) => bail!("Existing view state is unreadable; not overwriting."),
                 }
             }
-            Ok(())
+            Ok(true)
         },
-    )
-    .map_err(AppError::from)
+    )?;
+    Ok(saved.then(|| revision(Some(&bytes))))
 }

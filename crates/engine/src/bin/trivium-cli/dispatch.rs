@@ -167,9 +167,11 @@ static METHODS: &[Method] = &[
     ("load_view", &[PROJECT], |store, params| {
         operation(store, params, ops::view::load_view_state)
     }),
-    ("save_view", &[PROJECT, &["state"]], |store, params| {
-        operation(store, params, ops::view::save_view_state)
-    }),
+    (
+        "save_view",
+        &[PROJECT, &["state", "expectedRevision"]],
+        |store, params| operation(store, params, save_view),
+    ),
     (
         "stats",
         &[PROJECT, FILTERS, SORT, &["column", "rareMax"]],
@@ -246,6 +248,17 @@ static METHODS: &[Method] = &[
         |store, params| operation(store, params, ops::diff::diff_projects),
     ),
 ];
+
+fn save_view(
+    store: &ProjectsStore,
+    payload: ops::view::SaveViewStatePayload,
+) -> Result<Option<String>, AppError> {
+    let checked = payload.expected_revision.is_some();
+    let revision = ops::view::save_view_state(store, payload)?.ok_or_else(|| {
+        AppError::Message("The saved view changed. Reload before saving again.".into())
+    })?;
+    Ok(checked.then_some(revision))
+}
 
 fn encode(result: impl Serialize) -> Result<Output, Failure> {
     let result = to_raw_value(&result)

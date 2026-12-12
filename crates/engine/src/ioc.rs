@@ -8,6 +8,7 @@ use crate::export::limited::write_limited;
 use crate::flags::normalize_flag_value;
 use crate::import::csv::{PhysicalPositions, QuoteCheckedReader};
 use crate::models::{ColumnMeta, IocCellMatch, IocEntry};
+use crate::search::trim_search_text;
 
 pub const MAX_IOC_CELL_VALUE_BYTES: usize = 64 * 1024;
 const MAX_IOC_CSV_BYTES: u64 = 4 * 1024 * 1024;
@@ -80,7 +81,8 @@ pub fn read_ioc_csv(path: &Path) -> Result<Vec<IocEntry>> {
         let query = record.get(2).unwrap_or("").to_string();
         let column = record.get(3).unwrap_or("");
         let value = record.get(4).unwrap_or("");
-        let cell = if column.is_empty() && value.is_empty() && !trim_ioc_text(&query).is_empty() {
+        let cell = if column.is_empty() && value.is_empty() && !trim_search_text(&query).is_empty()
+        {
             None
         } else {
             Some(IocCellMatch {
@@ -209,13 +211,9 @@ fn prepare_ioc_iter(
     Ok(prepared)
 }
 
-fn trim_ioc_text(value: &str) -> &str {
-    value.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
-}
-
 fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>> {
     let flag = validate_ioc_flag(&entry.flag, location)?;
-    let query = trim_ioc_text(&entry.query).to_owned();
+    let query = trim_search_text(&entry.query).to_owned();
     if let Some(cell) = &entry.cell {
         if !query.is_empty() {
             bail!("{location}: choose a query or a literal cell match, not both.");
@@ -233,7 +231,7 @@ fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>
     }
     Ok(Some(IocEntry {
         flag,
-        tag: trim_ioc_text(&entry.tag).into(),
+        tag: trim_search_text(&entry.tag).into(),
         query,
         cell: entry.cell,
         pending_apply: entry.pending_apply,

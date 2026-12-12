@@ -28,7 +28,7 @@ test("global close waits annotation, view, and export work from every case", asy
   const annotation = deferred(), workspace = deferred(), exporting = deferred();
   const saves = [
     queueAnnotationWrite("close-tab-a", () => annotation.promise),
-    saveWorkspaceView({ saveViewState: () => workspace.promise }, "closed-tab-b", view("new")),
+    saveWorkspaceView({ saveViewState: () => workspace.promise.then(() => "saved") }, "closed-tab-b", view("new")),
     queueAfterAnnotationWrites("closed-tab-c", () => exporting.promise),
   ];
   let ready = false;
@@ -44,7 +44,7 @@ test("global close waits annotation, view, and export work from every case", asy
 test("sealing rejects new producers while already queued saves finish in order", async () => {
   const held = deferred();
   const calls: string[] = [];
-  const backend = { saveViewState: async ({ state }: { state: ViewState }) => { calls.push(state.search); } };
+  const backend = { saveViewState: async ({ state }: { state: ViewState }) => { calls.push(state.search); return "saved"; } };
   const first = queueAnnotationWrite("close-accepted-a", () => held.promise);
   const second = queueAnnotationWrite("close-accepted-a", async () => { calls.push("annotation"); });
   const workspace = saveWorkspaceView(backend, "close-accepted-a", view("view"));
@@ -75,14 +75,14 @@ test("settled failures survive caller catches and queue cleanup until a close wa
 
 test("a failed draining save is never silently skipped by a later successful one", async () => {
   const held = deferred();
-  const failed = saveWorkspaceView({ saveViewState: () => held.promise }, "close-inflight-failure", view("failed"));
+  const failed = saveWorkspaceView({ saveViewState: () => held.promise.then(() => "saved") }, "close-inflight-failure", view("failed"));
   const rejected = assert.rejects(failed, /storage failed/);
-  const later = saveWorkspaceView({ saveViewState: async () => {} }, "close-inflight-failure", view("later"));
+  const later = saveWorkspaceView({ saveViewState: async () => "saved" }, "close-inflight-failure", view("later"));
   const closing = assert.rejects(flushAllSaves(), /Check your changes before closing again/);
   held.reject(new Error("storage failed"));
   await Promise.all([rejected, later, closing]);
   reopenSaveAdmission();
-  await saveWorkspaceView({ saveViewState: async () => {} }, "close-inflight-failure", view("retried"));
+  await saveWorkspaceView({ saveViewState: async () => "saved" }, "close-inflight-failure", view("retried"));
   await flushAllSaves();
 });
 
@@ -129,10 +129,10 @@ test("accepted direct callbacks can finish after sealing and their failures rema
 
 test("workspace revisit waits for a later accepted view save queued while an earlier save is pending", async () => {
   const old = deferred(), next = deferred();
-  const first = saveWorkspaceView({ saveViewState: () => old.promise }, "close-view-revisit", view("old"));
+  const first = saveWorkspaceView({ saveViewState: () => old.promise.then(() => "saved") }, "close-view-revisit", view("old"));
   let ready = false;
   const revisiting = waitForWorkspaceSave("close-view-revisit").then(() => { ready = true; });
-  const second = saveWorkspaceView({ saveViewState: () => next.promise }, "close-view-revisit", view("new"));
+  const second = saveWorkspaceView({ saveViewState: () => next.promise.then(() => "saved") }, "close-view-revisit", view("new"));
   old.resolve(); await turn();
   assert.equal(ready, false);
   next.resolve(); await Promise.all([first, second, revisiting]);
