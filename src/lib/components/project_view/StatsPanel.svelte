@@ -183,6 +183,9 @@
   }
   $: histogramMaximum = Math.max(1, ...(histogram?.buckets ?? []).map(bucket => bucket.count));
   $: histogramTotal = (histogram?.buckets ?? []).reduce((sum, bucket) => sum + bucket.count, 0);
+  $: missingNote = stats && histogram && histogram.missing > stats.missing
+    ? `Top and rare values skip empty or missing cells (${stats.missing.toLocaleString()}). The histogram also counts whitespace-only text as missing.`
+    : "";
 </script>
 
 <div class="stats-panel">
@@ -240,9 +243,10 @@
           <line x1="0" y1="105" x2="400" y2="105" />
         </svg>
         <div class="histogram-boundaries"><span title={histogram.buckets[0].start}>{shortTimelineLabel(histogram.buckets[0].start)}</span><span title={histogram.buckets[histogram.buckets.length - 1].end}>{shortTimelineLabel(histogram.buckets[histogram.buckets.length - 1].end)}</span></div>
+      {/if}
+      {#if histogram}
         <p class="condition-count">{histogramTotal.toLocaleString()} values · Missing {histogram.missing.toLocaleString()}{histogram.invalid ? ` · Unparseable ${histogram.invalid.toLocaleString()}` : ""}{histogram.outside ? ` · Outside ${histogram.outside.toLocaleString()}` : ""}</p>
-      {:else if histogram}
-        <p class="condition-count">No values in this result. Missing {histogram.missing.toLocaleString()} · Unparseable {histogram.invalid.toLocaleString()}</p>
+        {#if missingNote}<p class="condition-count">{missingNote}</p>{/if}
       {/if}
     </section>
   {/if}

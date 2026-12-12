@@ -1,6 +1,5 @@
 import type { TimeSpan } from "./types";
 
-/** Count-based ranking also ranks gaps, whose count is elapsed whole seconds. */
 export function rankedSpans<T extends { count: number; duration_nanos: string }>(
   spans: readonly T[], mode: "count" | "duration" | "time" = "count"
 ): T[] {
@@ -22,13 +21,15 @@ export function durationLabel(nanos: bigint): string {
   if (nanos < 1_000_000n) return `${Number(nanos) / 1_000}µs`;
   if (nanos < 1_000_000_000n) return `${Number(nanos) / 1_000_000}ms`;
   const seconds = nanos / 1_000_000_000n;
-  if (seconds < 60n) {
-    const fraction = (nanos % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
-    return `${seconds}${fraction ? `.${fraction}` : ""}s`;
-  }
+  const fraction = (nanos % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
   const days = seconds / 86_400n;
   const hours = seconds % 86_400n / 3_600n;
   const minutes = seconds % 3_600n / 60n;
   const remaining = seconds % 60n;
-  return [days ? `${days}d` : "", hours ? `${hours}h` : "", minutes ? `${minutes}m` : "", remaining ? `${remaining}s` : ""].filter(Boolean).join(" ");
+  return [
+    days ? `${days}d` : "",
+    hours ? `${hours}h` : "",
+    minutes ? `${minutes}m` : "",
+    remaining || fraction ? `${remaining}${fraction ? `.${fraction}` : ""}s` : "",
+  ].filter(Boolean).join(" ");
 }

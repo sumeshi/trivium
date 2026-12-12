@@ -18,13 +18,14 @@
   const selectSpan = (span: TimeSpan) =>
     filterByRange(column, span.start_utc, span.end_utc, "time-analysis");
 
-  const spanTitle = (span: TimeSpan) => {
+  const spanTitle = (span: TimeSpan, duration: string) => {
     const endpoints = span.start === span.end ? span.start : `${span.start} – ${span.end}`;
     if (kind === "session" && span.duration_nanos === "0") {
       return `Filter all events at this instant (${column}, ${endpoints})`;
     }
-    const unit = kind === "gap" ? "elapsed seconds" : span.count === 1 ? "event" : "events";
-    return `Filter ${column} (${endpoints}, ${span.count.toLocaleString()} ${unit})`;
+    const measure = kind === "gap" ? `${duration} elapsed`
+      : `${span.count.toLocaleString()} ${span.count === 1 ? "event" : "events"}`;
+    return `Filter ${column} (${endpoints}, ${measure})`;
   };
 </script>
 
@@ -41,17 +42,18 @@
 {:else}
   <ol class="time-spans">
     {#each sorted.slice(0, visible) as span, index (`${span.start}:${span.end}:${index}`)}
+      {@const duration = durationLabel(durationNanos(span))}
       <li>
         <button
           type="button"
           class="span-row"
-          title={spanTitle(span)}
+          title={spanTitle(span, duration)}
           on:click={() => selectSpan(span)}
         >
           <span class="span-dates"><span>{shortTimelineLabel(span.start)}</span><span>{shortTimelineLabel(span.end)}</span></span>
           <span class="span-measures">
             {#if kind !== "gap"}<strong>{span.count.toLocaleString()} <small>{span.count === 1 ? "event" : "events"}</small></strong>{/if}
-            <span>{durationLabel(durationNanos(span))}</span>
+            <span>{duration}</span>
           </span>
         </button>
       </li>
@@ -75,7 +77,7 @@
   .span-dates { display: grid; gap: 2px; min-width: 0; font-size: 10px; font-family: var(--font-mono); }
   .span-dates span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .span-dates span:last-child { color: var(--muted); }
-  .span-measures { display: grid; gap: 2px; flex: 0 0 auto; text-align: right; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .span-measures { display: grid; gap: 2px; flex: 0 0 auto; max-width: 50%; text-align: right; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
   .span-measures strong { color: var(--fg); font-size: 11px; font-weight: 500; }
   .span-measures small { font-weight: 400; font-size: 9px; color: var(--muted); }
   .span-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 10px; color: var(--muted); margin-top: 7px; }

@@ -25,6 +25,9 @@ const longSpan: TimeSpan = {
 test("duration display consumes exact engine nanoseconds", () => {
   assert.equal(durationLabel(durationNanos({ duration_nanos: "1" })), "1ns");
   assert.equal(durationLabel(durationNanos({ duration_nanos: "1000000001" })), "1.000000001s");
+  assert.equal(durationLabel(60_000_000_000n), "1m");
+  assert.equal(durationLabel(60_999_999_999n), "1m 0.999999999s");
+  assert.equal(durationLabel(90_061_120_000_000n), "1d 1h 1m 1.12s");
   assert.equal(durationLabel(durationNanos({ duration_nanos: "86400000000000" })), "1d");
   assert.equal(durationNanos({ duration_nanos: "18446744073709551615" }), 18_446_744_073_709_551_615n);
   assert.equal(durationLabel(0n), "0s");
@@ -92,9 +95,17 @@ try{
  assert.equal(state.shortTimelineLabel(state.sorted[0].start),rawStart);
  assert.equal(state.shortTimelineLabel(state.sorted[0].end),rawEnd);
  assert.equal(state.durationLabel(state.durationNanos(state.sorted[0])),'1ns');
- assert.match(state.spanTitle({...span,end:rawStart,end_utc:span.start_utc,duration_nanos:'0',count:1}),/all events at this instant/);
+ assert.match(state.spanTitle({...span,end:rawStart,end_utc:span.start_utc,duration_nanos:'0',count:1},'0s'),/all events at this instant/);
  state.selectSpan(state.sorted[0]);
  assert.deepEqual(calls,[['Timestamp',span.start_utc,span.end_utc,'time-analysis']]);
  assert.equal(span.start,rawStart);assert.equal(span.end,rawEnd);
 }finally{list.$destroy();}
+const gap=${JSON.stringify(shortSpan)};
+const gaps=await mountHeadless(List,{column:'Timestamp',spans:[gap],kind:'gap'});
+try{
+ const state=gaps.$capture_state();
+ const duration=state.durationLabel(state.durationNanos(gap));
+ assert.equal(duration,'1m 0.000000001s');
+ assert.ok(state.spanTitle(gap,duration).includes(duration+' elapsed'));
+}finally{gaps.$destroy();}
 `));
