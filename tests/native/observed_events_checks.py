@@ -172,6 +172,7 @@ def _groups(web, project_id, columns, evidence):
                  "the newly opened Groups result tab is active")
         entry = next(item for item in web.trace(after=checkpoint) if item["name"] == "open_group_csv")
         assert entry["request"]["search"] == "powershell" and entry["request"]["timeColumn"] == columns["Timestamp"], entry
+        assert entry["request"]["expectedDatetimeFormats"] == {columns["Timestamp"]: None}, entry
         assert {item["meta"]["id"] for item in web.saved_projects()} == project_ids
 
         detail = web.command("load_project", {"projectId": derived_id}, request=True)
@@ -356,7 +357,7 @@ def _nearby(web, project_id, original, columns, evidence):
                 web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
         entry = next(item for item in web.trace(after=checkpoint) if item["name"] == "open_nearby_csv")
         assert entry["request"] == {"projectId": project_id, "columnId": timestamp, "rowIndex": ANCHOR_ID,
-                                    "minutes": minutes}, entry
+                                    "minutes": minutes, "expectedDatetimeFormats": {timestamp: None}}, entry
         detail = web.command("load_project", {"projectId": derived_id}, request=True)
         output = {column["label"]: column["id"] for column in detail["columns_meta"]}
         web.results(len(expected))
@@ -416,7 +417,8 @@ def _mixed_nearby_from_row(web, root: Path) -> None:
         result = web.command("load_project", {"projectId": result_id}, request=True)
         generated = {"id": result_id, "meta": result["project"]["meta"]}
         request = next(item["request"] for item in web.trace(after=start) if item["name"] == "open_nearby_csv")
-        assert request == {"projectId": project_id, "columnId": column, "rowIndex": 0, "minutes": 5}, request
+        assert request == {"projectId": project_id, "columnId": column, "rowIndex": 0,
+                           "minutes": 5, "expectedDatetimeFormats": {column: None}}, request
         web.results(1)
     finally:
         if generated:
