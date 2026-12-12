@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from row_navigation import WebView
-from native_file_picker import _windows_save_action
+from native_file_picker import _confirm_gtk, _windows_save_action
 from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout
 
 
@@ -104,6 +104,23 @@ class WorkspaceCleanupTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_gtk_open_retries_only_the_same_pending_focused_chooser(self):
+        for done, window, focused, retry in [
+            (False, 123, True, True),
+            (True, 123, True, False),
+            (False, None, True, False),
+            (False, 456, True, False),
+            (False, 123, False, False),
+        ]:
+            with self.subTest(done=done, window=window, focused=focused):
+                chooser = Mock(window=123)
+                chooser.find.return_value = window
+                chooser._inside.return_value = focused
+                with patch("native_file_picker.time.monotonic", side_effect=[0, 1]):
+                    _confirm_gtk(chooser, lambda: {"done": done}, overwrite=False)
+                self.assertEqual(chooser._key.call_count, int(retry))
+                chooser.accept_replacement.assert_not_called()
+
     def test_native_save_scopes_filename_and_overwrite_to_the_same_owned_fixture(self):
         fixture = Path("private fixture [01] $events.csv")
         with patch.dict(os.environ, {"SystemRoot": "Windows"}), \

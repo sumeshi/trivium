@@ -288,6 +288,22 @@ class _OwnedDialog:
         return False
 
 
+def _confirm_gtk(chooser: _OwnedDialog, result, overwrite: bool) -> None:
+    # GTK may consume the first Return while completing the pasted filename.
+    deadline = time.monotonic() + 1
+    while not result()["done"]:
+        if overwrite and chooser.accept_replacement():
+            return
+        if time.monotonic() >= deadline:
+            if chooser.find() == chooser.window and chooser._inside(chooser._focus(), chooser.window):
+                chooser._key(0xFF0D)
+            if overwrite:
+                wait_for(lambda: result()["done"] or chooser.accept_replacement(), bool,
+                         PickerStep.REPLACE, 15)
+            return
+        time.sleep(.05)
+
+
 def _windows_save_action(dialog: int, pid: int, path: Path, step: PickerStep) -> None:
     shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     action = {PickerStep.FILENAME: "Filename", PickerStep.REPLACE: "Replace"}[step]
@@ -421,18 +437,7 @@ def _choose(web, path: Path, kind=None, project_id=None) -> str:
                 chooser.window = wait_for(chooser.find, bool, PickerStep.GTK_DIALOG, 15)
                 chooser.activate()
                 chooser.enter_path(str(path))
-                if save:
-                    deadline = time.monotonic() + 1
-                    while not result()["done"] and time.monotonic() < deadline:
-                        if path.is_file() and chooser.accept_replacement():
-                            break
-                        time.sleep(.05)
-                    else:
-                        if not result()["done"] and chooser.find() == chooser.window and chooser._inside(chooser._focus(), chooser.window):
-                            chooser._key(0xFF0D)
-                    if path.is_file():
-                        wait_for(lambda: result()["done"] or chooser.accept_replacement(), bool,
-                                 PickerStep.REPLACE, 15)
+                _confirm_gtk(chooser, result, overwrite=save and path.is_file())
             finally:
                 chooser.close()
     state = wait_for(result, lambda state: state["done"], PickerStep.RETURN, 15)
