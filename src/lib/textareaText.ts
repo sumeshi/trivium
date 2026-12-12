@@ -10,8 +10,15 @@ export function textForTextarea(value: string): string {
   return value.replace(/\r\n?/g, "\n");
 }
 
+function joinTextareaText(left: string, right: string): string {
+  // A CR and LF from separate parts of an edit represent two visible breaks.
+  return left.endsWith("\r") && right.startsWith("\n") ? left + "\n" + right : left + right;
+}
+
 export function replaceTextareaRange(value: string, start: number, end: number, inserted: string): string {
-  return value.slice(0, rawOffset(value, start)) + inserted + value.slice(rawOffset(value, end));
+  const prefix = value.slice(0, rawOffset(value, start));
+  const suffix = value.slice(rawOffset(value, end));
+  return joinTextareaText(joinTextareaText(prefix, inserted), suffix);
 }
 
 type TextareaSelection = Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd">;

@@ -31,6 +31,14 @@ test("edits and paste retain the original line endings around the changed exact 
   assert.equal(replaceTextareaRange("alpha\r\nbeta", 0, 10, "alpha\nbeta"), "alpha\nbeta");
 });
 
+test("deleting, typing or pasting next to a lone CR keeps separate visible line breaks", () => {
+  assert.equal(textForTextarea(editedTextareaText("a\rX\nb", "a\n\nb", 2)), "a\n\nb");
+  assert.equal(textForTextarea(editedTextareaText("a\rb", "a\n\nb", 3)), "a\n\nb");
+  const pasted = replaceTextareaRange("a\rX\nb", 2, 3, "\nleft\r\nright\r");
+  assert.equal(textForTextarea(pasted), "a\n\nleft\nright\n\nb");
+  assert.ok(pasted.includes("left\r\nright"));
+});
+
 test("copy writes original carriage returns only when they are within the selection", () => {
   const raw = "a\r\nb\rc\nd";
   const copied: [string, string][] = [];
