@@ -286,10 +286,13 @@ def _hidden_columns_reopen(web, data: dict, root: Path, evidence: Path) -> dict:
         web.results(2)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         first, second, following, last = detail["columns"]
-        _saved(web, project_id, lambda state: not state["hiddenColumns"] and state.get("frozenThrough") is None,
-               "the existing visibility fixture starts with the default frozen first column")
+        assert _order(web) == detail["columns"]
+        _prefix(web, [first], "the untouched case freezes its first visible column")
         web.named(f"Close {source.name}")
         wait_for_tab_closed(web, project_id)
+        view = web.command("load_view_state", {"projectId": project_id}, request=True)
+        assert view["status"] == "missing", "Closing an untouched case must not write a default view"
+        web.command("save_view_state", {"projectId": project_id, "state": {"version": 1}})
         web.script("window.__workspaceHold={name:'load_view_state',projectId:arguments[0],ready:false};", project_id)
         open_project(web, case["meta"]["name"])
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "the existing project's real saved view is held during restoration")

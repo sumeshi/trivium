@@ -110,10 +110,14 @@ def _install_export_transport(web) -> None:
     """)
 
 
-def _export(web, destination: Path) -> None:
+def _export(web, destination: Path, expected_rows: int) -> None:
     before = web.script("return window.__boundaryTransport.pickers;")
     web.script("window.__boundaryTransport.path=arguments[0];", str(destination))
     web.named("Export rows")
+    label = wait_for(lambda: web.script("""
+        return document.querySelector('.export-dialog input[value="filtered"]')?.parentElement.textContent.trim();
+    """), bool, "filtered export count")
+    assert label == f"Current results ({expected_rows})", label
     web.named("Export…", ".export-dialog")
     wait_for(lambda: web.script("return window.__boundaryTransport.pickers;"),
              lambda value: value == before + 1, "the GUI Save picker returns its selected output path")
@@ -132,9 +136,10 @@ def _read_critical(destination: Path) -> list[dict]:
 
 
 def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
+    unfiltered = root / "queued-export.csv"
     destination = root / "ordered-export.csv"
     blocked = root / "blocked-export.csv"
-    approve_test_output(web, destination, "project", owner)
+    approve_test_output(web, unfiltered, "project", owner)
     _install_export_transport(web)
     held = False
     try:
@@ -146,12 +151,31 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         web.flags(["critical"])
         web.results(0)
         start = web.checkpoint()
-        _export(web, destination)
+        web.named("Export rows")
+        wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent??'';"),
+                 lambda text: "Wait for annotation changes" in text, "stale counts are blocked during flag saves")
+        assert web.script("return !document.querySelector('.export-dialog') && !window.__boundaryTransport.pickers;")
+
+        # An unfiltered count is already valid, but the CSV must still wait for both saves.
+        web.flags([])
+        web.results(2)
+        _export(web, unfiltered, 2)
         web.async_script("const done=arguments[arguments.length-1];setTimeout(()=>done(true),150);")
-        assert not _export_calls(web, owner, start) and not destination.exists(), "Export must wait before resolving flag-filtered membership"
+        assert not _export_calls(web, owner, start) and not unfiltered.exists()
         web.script("window.__workspaceBeforeCommit.release();delete window.__workspaceBeforeCommit;")
         held = False
-        wait_for(destination.exists, bool, "CSV is generated after both queued annotations commit")
+        wait_for(unfiltered.exists, bool, "CSV is generated after both queued annotations commit")
+        with unfiltered.open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        assert len(rows) == 2 and rows[0]["trivium-critical"] == "1" and rows[0]["trivium-safe"] == "0", rows
+        assert len(_export_calls(web, owner, start)) == 1
+
+        web.flags(["critical"])
+        web.results(1)
+        start = web.checkpoint()
+        approve_test_output(web, destination, "project", owner)
+        _export(web, destination, 1)
+        wait_for(destination.exists, bool, "filtered CSV matches the refreshed count")
         _read_critical(destination)
         entries = _export_calls(web, owner, start)
         assert len(entries) == 1 and entries[0]["request"]["flagFilter"] == "critical", entries
@@ -167,7 +191,7 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         wait_for(lambda: web.script("return !window.__boundaryTransport.failNext&&document.querySelector('.toast.error')?.textContent.includes('Failed to save flag.');"),
                  bool, "the rejected native annotation response is shown")
         start = web.checkpoint()
-        _export(web, blocked)
+        _export(web, blocked, 1)
         wait_for(lambda: web.script("return document.querySelector('.toast.error')?.textContent??'';"),
                  lambda text: "Export stopped" in text and "annotation could not be saved" in text,
                  "export explicitly reports the earlier failed save")
@@ -175,11 +199,11 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         # The user explicitly checks the state and retries a new export.
         assert _rows(web, owner)[0]["flag"] == "critical"
         approve_test_output(web, blocked, "project", owner)
-        _export(web, blocked)
+        _export(web, blocked, 1)
         wait_for(lambda: blocked.read_bytes(), lambda value: value != sentinel, "a fresh explicit export retry succeeds")
         _read_critical(blocked)
         assert len(_export_calls(web, owner, start)) == 1
-        report["annotation_export_order"] = {"pending_saves_waited": 2, "filtered_membership_after_saves": True,
+        report["annotation_export_order"] = {"pending_saves_waited": 2, "stale_counts_blocked": True, "filtered_membership_after_saves": True,
             "csv_critical": True, "failed_save_prevents_export_ipc": True, "existing_output_preserved": True,
             "explicit_retry_exports_confirmed_state": True,
             "substitutions": ["native Save picker response", "one rejected annotation IPC response"]}

@@ -290,7 +290,9 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
     web.close_drawer()
     web.results(data["total"])
     _horizontal_to(web, 0)
-    original = _saved(web, data["id"], lambda state: True, "existing view available before column checks")
+    view = web.command("load_view_state", {"projectId": data["id"]}, request=True)
+    original = {"version": 1} if view["status"] == "missing" else view["state"]
+    assert original is not None, view
     columns = data["columns"]
     first, hidden, third, boundary = [columns[name] for name in ("source_id", "score", "cohort", "timestamp")]
     other = None
