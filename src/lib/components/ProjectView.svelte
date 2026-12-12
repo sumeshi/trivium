@@ -61,7 +61,7 @@
     restoreHistory, setHistoryProject, projectDetail: projectDetailStore, backend: backendStore,
     visibleColumns, hiddenColumns, frozenThrough, columnOrder, columnFormats, columnLabels, search, searchColumns, flagFilter,
     bookmarkedOnly, sortKey, sortDirection, isExporting,
-    totalRows, totalFilteredRows, appliedResultLoading, queryCountKnown, queryError, flaggedCount,
+    totalRows, totalFilteredRows, appliedResultLoading, queryCountKnown, resultStatus, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft,
     bodyScrollEl, headerScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, selectedRowIds, selectionNeedsValidation, appliedFilters, sortRevision,
@@ -577,6 +577,8 @@
     }
   }
 
+  $: workspace.filtersPending.set(pendingFilters !== null);
+
   const closeCell = () => {
     expandedCell.set(null);
   };
@@ -821,7 +823,7 @@
     analysisSession={session?.projectId === projectDetail.project.meta.id ? session.analysisInputs ?? null : null}
     groupSession={groupRestore}
     groupReady={initialized}
-    bookmarkJumpReady={initialized && !$locatingRow && $queryCountKnown && !$appliedResultLoading && filterTimeout === null && annotationRefreshTimer === null}
+    bookmarkJumpReady={initialized && !$locatingRow && $resultStatus === 'ready' && annotationRefreshTimer === null}
     on:extract={(event) => dispatch('extract', event.detail)}
     on:openResults={(event) => dispatch('openGroupResults', event.detail)}
     {jumpToGroupOccurrence}
@@ -859,7 +861,7 @@
       on:click={jumpToFirstRow}
       aria-label="First"
       title="First row in the current result"
-      disabled={!initialized || !$queryCountKnown || $totalFilteredRows === 0 || $appliedResultLoading || filterTimeout !== null}
+      disabled={!initialized || $resultStatus !== 'ready' || $totalFilteredRows === 0}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5v14m13-14-7 7 7 7" /></svg>
     </button>
@@ -869,7 +871,7 @@
       on:click={jumpToLastRow}
       aria-label="Last"
       title="Last row in the current result"
-      disabled={!initialized || !$queryCountKnown || $totalFilteredRows === 0 || $appliedResultLoading || filterTimeout !== null}
+      disabled={!initialized || $resultStatus !== 'ready' || $totalFilteredRows === 0}
     >
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 5v14M6 5l7 7-7 7" /></svg>
     </button>

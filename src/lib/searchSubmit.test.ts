@@ -176,6 +176,42 @@ assert.equal(state().exportSnapshot.search,'pending');
 list.$destroy();preset.$destroy();project.$destroy();clearMocks();
 `,20_000));
 
+test('bulk edits and extraction wait for the new search even when result counts match', () => runSvelteTest(projectFixture + String.raw`
+const bulk=await mountHeadless(await compileHeadless('BulkControls'));
+const extract=await mountHeadless(await compileHeadless('ExtractPanel'));
+const edits=[],scans=[];
+backend.bulkApply=async args=>{edits.push(args);return {updated:0};};
+extract.$on('extract',event=>scans.push(event.detail.request));
+bulk.$inject_state({clearMemo:true});
+const runBoth=async()=>{
+ await bulk.$capture_state().run('apply');
+ extract.$capture_state().run({});
+};
+workspace.search.set('drop');await tick();expireSearch();await settle();
+workspace.search.set('keep');await tick();
+assert.equal(get(workspace.appliedFilters).search,'drop');
+assert.equal(bulk.$capture_state().cannotApply,true);
+assert.equal(extract.$capture_state().cannotRun,true);
+await runBoth();
+assert.deepEqual([edits,scans],[[],[]]);
+
+bulk.$inject_state({target:'all'});extract.$set({scope:'all'});await tick();
+await runBoth();
+assert.equal(edits[0].target,'all');assert.equal(scans[0].scope,'all');
+bulk.$inject_state({target:'filtered'});extract.$set({scope:'filtered'});await tick();
+const gate=Promise.withResolvers(),query=backend.queryProjectRows;
+backend.queryProjectRows=args=>gate.promise.then(()=>query(args));
+await project.$capture_state().submitSearch();await settle();
+assert.equal(get(workspace.appliedResultLoading),true);
+await runBoth();
+assert.deepEqual([edits.length,scans.length],[1,1],'the new query is still loading');
+gate.resolve();await settle();
+await runBoth();
+assert.equal(edits[1].search,'keep');assert.equal(edits[1].memo,null);
+assert.equal(scans[1].search,'keep');
+bulk.$destroy();extract.$destroy();project.$destroy();
+`,20_000));
+
 test('Alt arrows navigate rules once while focus stays on the same tool', () => runSvelteTest(projectFixture + String.raw`
 document.getElementById=()=>null;
 document.removeEventListener=()=>{};

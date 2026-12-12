@@ -129,6 +129,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const appliedResultLoading = writable(false);
   /** A result count is available only after this query has returned successfully. */
   const queryCountKnown = writable(false);
+  const filtersPending = writable(false);
+  const resultStatus = derived(
+    [filtersPending, appliedResultLoading, queryCountKnown],
+    ([pending, loading, known]) => pending || loading ? "pending" : known ? "ready" : "unavailable",
+  );
   const resultToken = writable<string | undefined>();
   const queryError = writable<{ message: string; page: number; cancelled?: true; blocked?: true } | null>(null);
   /** Annotated rows in the whole project. */
@@ -541,6 +546,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     totalFilteredRows,
     appliedResultLoading,
     queryCountKnown,
+    filtersPending,
+    resultStatus,
     resultToken,
     queryError,
     flaggedCount,

@@ -9,7 +9,7 @@
   import type { ExtractIntent, ExtractPending } from '../../extractTypes';
   import type { QueryFilters } from '../../types';
   import PatternLabel from './PatternLabel.svelte';
-  const { backend, projectDetail, columnLabels, appliedFilters, queryCountKnown, totalFilteredRows,
+  const { backend, projectDetail, columnLabels, appliedFilters, resultStatus, totalFilteredRows,
     sortKey, sortDirection, resultToken, annotationResultPending } = useWorkspace();
   export let open = false;
   export let pending: ExtractPending | null = null;
@@ -29,7 +29,7 @@
   $: matchingColumns = filterColumnLabels(columns, $columnLabels, columnSearch);
   $: patterns = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(patternSearch.trim().toLocaleLowerCase()));
   $: if (open && $backend) void ensureFormatsLoaded($backend).catch(() => {});
-  $: cannotRun = !selected.length || Boolean(pending) || (scope === 'filtered' && !$queryCountKnown);
+  $: cannotRun = !selected.length || Boolean(pending) || (scope === 'filtered' && $resultStatus !== 'ready');
   $: if (pending) columnMenuOpen = false;
 
   const closeColumns = (restoreFocus = false) => {
@@ -87,7 +87,7 @@
   <div class="extract-source">
     <label class="scope-setting">From
       <select aria-label="Extraction rows" bind:value={scope} disabled={Boolean(pending)}
-        title={scope === 'filtered' ? `Current results${$queryCountKnown ? `: ${$totalFilteredRows.toLocaleString()} rows` : ''}` : `All rows: ${($projectDetail?.project.meta.total_records ?? 0).toLocaleString()}`}>
+        title={scope === 'filtered' ? `Current results${$resultStatus === 'ready' ? `: ${$totalFilteredRows.toLocaleString()} rows` : ''}` : `All rows: ${($projectDetail?.project.meta.total_records ?? 0).toLocaleString()}`}>
         <option value="filtered">Current results</option>
         <option value="all">All rows</option>
       </select>
@@ -122,7 +122,7 @@
     </div>
   </div>
   {#if !selected.length}<p class="extract-help">Choose at least one column.</p>{/if}
-  {#if scope === 'filtered' && !$queryCountKnown}<p class="extract-help">Wait for the current results before scanning.</p>{/if}
+  {#if scope === 'filtered' && $resultStatus !== 'ready'}<p class="extract-help">Wait for the current results before scanning.</p>{/if}
   {#if error}<p class="extract-error" role="alert">{error}</p>{/if}
   {#if $formatCatalogError}
     <p class="extract-error" role="alert">{$formatCatalogError}</p>

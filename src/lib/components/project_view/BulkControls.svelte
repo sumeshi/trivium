@@ -9,7 +9,7 @@
   import { useWorkspace } from "../../workspaceContext";
 
   const workspace = useWorkspace();
-  const { appliedResultLoading, queryCountKnown, backend, projectDetail, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;
+  const { resultStatus, backend, projectDetail, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;
   const dispatch = createEventDispatcher<{ refresh: void }>();
   let target: BulkTarget = "filtered";
   let flag: BulkFlag = "keep";
@@ -52,7 +52,7 @@
   $: allRowCount = $projectDetail?.project.meta.total_records ?? 0;
   $: selectedTargetEmpty = target === "selection" && $selectedCount === 0;
   $: selectionUnavailable = target === "selection" && $selectionNeedsValidation;
-  $: filteredResultUnavailable = target === "filtered" && ($appliedResultLoading || !$queryCountKnown);
+  $: filteredResultUnavailable = target === "filtered" && $resultStatus !== "ready";
   $: targetEmpty = selectedTargetEmpty || (target === "filtered" && $totalFilteredRows === 0) || (target === "all" && allRowCount === 0);
   $: patch = buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation });
   $: hasPatch = Object.keys(patch).length > 0;
@@ -63,8 +63,6 @@
     projectId: get(workspace.currentProjectId) ?? "", target,
     selectedRowIds: Array.from(get(workspace.selectedRowIds)),
     resultToken: get(workspace.resultToken),
-    // The displayed result's applied query remains authoritative while the
-    // main search input is still waiting for its debounce.
     filters: get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
     sortDirection: get(workspace.sortDirection),
     patch: buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation }),
@@ -90,7 +88,7 @@
     const owned = () => alive && get(workspace.currentProjectId) === owner;
     const current = () => owned() && generation === ticket
       && !(target === "selection" && get(selectionNeedsValidation))
-      && !(target === "filtered" && (get(appliedResultLoading) || !get(queryCountKnown)));
+      && (target !== "filtered" || get(resultStatus) === "ready");
     busy = true; error = ""; count = null;
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect
@@ -120,7 +118,7 @@
   <label class="bulk-field bulk-inline">Rows
     <select bind:value={target} aria-label="Bulk target" disabled={busy} on:change={invalidate}>
       <option value="selection" disabled={$selectedCount === 0}>Selected ({$selectedCount})</option>
-      <option value="filtered">Current results ({$queryCountKnown ? $totalFilteredRows : $appliedResultLoading ? '…' : 'unavailable'})</option>
+      <option value="filtered">Current results ({$resultStatus === 'ready' ? $totalFilteredRows : $resultStatus === 'pending' ? '…' : 'unavailable'})</option>
       <option value="all">All rows ({allRowCount})</option>
     </select>
   </label>
