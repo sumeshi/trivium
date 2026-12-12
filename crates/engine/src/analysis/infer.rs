@@ -1,7 +1,10 @@
 use polars::prelude::{AnyValue, DataType, Series};
 use serde::{Deserialize, Serialize};
 
-use crate::{number::parse_canonical_i128, value_utils::anyvalue_to_search_string};
+use crate::{
+    number::{parse_canonical_i128, ExactNumber},
+    value_utils::anyvalue_text,
+};
 
 use super::datetime::parse_datetime_nanos;
 
@@ -154,7 +157,7 @@ fn classify_any(value: &AnyValue) -> Option<ColumnKind> {
         | AnyValue::Datetime(_, _, _)
         | AnyValue::DatetimeOwned(_, _, _)
         | AnyValue::Time(_) => Some(ColumnKind::Datetime),
-        _ => anyvalue_to_search_string(value).and_then(|text| classify_text(&text)),
+        _ => anyvalue_text(value).and_then(|text| classify_text(&text)),
     }
 }
 
@@ -182,12 +185,8 @@ fn classify_text(text: &str) -> Option<ColumnKind> {
     if looks_integer(text) {
         return Some(ColumnKind::String);
     }
-    if text.chars().any(|ch| ch.is_ascii_digit()) {
-        if let Ok(value) = text.parse::<f64>() {
-            if value.is_finite() {
-                return Some(ColumnKind::Float);
-            }
-        }
+    if ExactNumber::parse_for_analysis(text).is_some() {
+        return Some(ColumnKind::Float);
     }
     if is_datetime(text) {
         return Some(ColumnKind::Datetime);

@@ -32,10 +32,7 @@ impl Point {
         if estimate_bytes(text.len()) > available {
             return Err(budget_error());
         }
-        if !text.parse::<f64>().is_ok_and(f64::is_finite) {
-            return Ok(None);
-        }
-        let Some(exact) = ExactNumber::parse(text) else {
+        let Some(exact) = ExactNumber::parse_for_analysis(text) else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -54,14 +51,23 @@ fn estimate_bytes(text: usize) -> usize {
         .saturating_add(size_of::<Point>() + 64)
 }
 
-fn point_at(series: &Series, row: usize, available: usize) -> Result<Option<Point>, String> {
+enum Sample {
+    Missing,
+    Invalid,
+    Value(Point),
+}
+
+fn point_at(series: &Series, row: usize, available: usize) -> Result<Sample, String> {
     let Ok(value) = series.get(row) else {
-        return Ok(None);
+        return Ok(Sample::Missing);
     };
     let Some(text) = present_text(&value, available / 4).map_err(|_| budget_error())? else {
-        return Ok(None);
+        return Ok(Sample::Missing);
     };
-    Point::parse(&text, available)
+    if text.trim().is_empty() {
+        return Ok(Sample::Missing);
+    }
+    Ok(Point::parse(&text, available)?.map_or(Sample::Invalid, Sample::Value))
 }
 
 fn extents(
@@ -77,7 +83,8 @@ fn extents(
         let retained = bounds
             .as_ref()
             .map_or(0, |(min, max)| min.bytes() + max.bytes());
-        let Some(point) = point_at(series, *row, MAX_BOUNDARY_BYTES.saturating_sub(retained))?
+        let Sample::Value(point) =
+            point_at(series, *row, MAX_BOUNDARY_BYTES.saturating_sub(retained))?
         else {
             continue;
         };
@@ -213,25 +220,32 @@ pub(super) fn histogram<'a>(
         auto_focused: false,
         tags: None,
     };
-    let Some((min, max)) = bounds else {
-        result.buckets = super::empty_buckets(buckets);
-        result.missing = rows.len() as u64;
-        return Ok(result);
-    };
-    let bins = ExactBins::new(min, max, buckets)?;
-    result.buckets = bins.empty_buckets();
-    let available = MAX_BOUNDARY_BYTES.saturating_sub(bins.retained);
+    let bins = bounds
+        .map(|(min, max)| ExactBins::new(min, max, buckets))
+        .transpose()?;
+    result.buckets = bins
+        .as_ref()
+        .map_or_else(|| super::empty_buckets(buckets), ExactBins::empty_buckets);
+    let available =
+        MAX_BOUNDARY_BYTES.saturating_sub(bins.as_ref().map_or(0, |bins| bins.retained));
     // Auto range needs a first pass for two exact extrema. Count in this pass,
     // retaining no full-column vector of parsed numbers or copied source text.
     for (position, row) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {
             job.check_cancelled().map_err(|error| error.to_string())?;
         }
-        let Some(point) = point_at(series, *row, available)? else {
-            result.missing += 1;
-            continue;
+        let point = match point_at(series, *row, available)? {
+            Sample::Missing => {
+                result.missing += 1;
+                continue;
+            }
+            Sample::Invalid => {
+                result.invalid += 1;
+                continue;
+            }
+            Sample::Value(point) => point,
         };
-        if let Some(index) = bins.index(&point) {
+        if let Some(index) = bins.as_ref().and_then(|bins| bins.index(&point)) {
             let bucket = &mut result.buckets[index];
             bucket.count += 1;
             add_flag(&mut bucket.flags, flags(*row));

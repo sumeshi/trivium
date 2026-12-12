@@ -440,3 +440,52 @@ fn collapsed_float_axes_reject_exponent_alignment_above_the_boundary_budget() {
     let error = fixture.histogram(2, None).unwrap_err();
     assert!(error.contains("32 MiB exact boundary budget"), "{error}");
 }
+
+#[test]
+fn unsupported_exponents_are_not_reported_as_missing_numbers() {
+    let exponent = format!("1e-{}", "9".repeat(40));
+    let fixture = Fixture::new(&[&exponent, "0"]);
+    let stats = ops::stats::column_stats(
+        &fixture.store,
+        serde_json::from_value(json!({"projectId":fixture.id,"column":fixture.column})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        (stats.kind.as_str(), stats.unique, stats.missing),
+        ("string", 2, 0)
+    );
+    assert!(stats.top.iter().any(|item| item.value == exponent));
+    assert!(fixture
+        .histogram(2, None)
+        .unwrap_err()
+        .contains("not numeric"));
+}
+
+#[test]
+fn non_finite_floats_do_not_count_as_nulls_even_without_finite_bounds() {
+    for valid in [None, Some(0.5)] {
+        let values = [
+            None,
+            Some(f64::INFINITY),
+            Some(f64::NAN),
+            Some(f64::NEG_INFINITY),
+            valid,
+        ];
+        let series = Series::new("value".into(), values);
+        for range in [None, Some(("0", "1"))] {
+            let result =
+                histogram_series_ranged("value", &series, &[0, 1, 2, 3, 4], 2, range).unwrap();
+            assert_eq!(result.invalid, 3);
+            assert_eq!(result.missing, if valid.is_some() { 1 } else { 2 });
+            assert_eq!(result.outside, 0);
+            assert_eq!(
+                result
+                    .buckets
+                    .iter()
+                    .map(|bucket| bucket.count)
+                    .sum::<u64>(),
+                u64::from(valid.is_some())
+            );
+        }
+    }
+}
