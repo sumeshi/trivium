@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
 
-import { estimatePageBytes, selectEvictions } from "./pageCache.ts";
+import { estimatePageBytes, fittedPageSize, selectEvictions } from "./pageCache.ts";
 import type { PageCacheEntry } from "./pageCache.ts";
 import type { CachedRow } from "./components/project_view/state.ts";
 import { applyAnnotationEntry, normalizeRow, PAGE_SIZE } from "./components/project_view/state.ts";
@@ -60,6 +60,22 @@ test("page estimates include notes and tags independently of source cells", () =
   const row = rowWithText("source");
   const initial = estimatePageBytes([row]);
   assert.equal(estimatePageBytes([{ ...row, memo: "note", tags: ["one", "two"] }]), initial + 10);
+});
+
+test("a single large note does not shrink reads for the rest of the table", () => {
+  const row = rowWithText("event");
+  const rows = Array.from({ length: PAGE_SIZE }, () => row);
+  rows[15] = { ...row, memo: "n".repeat(4 * MIB) };
+  assert.equal(fittedPageSize(PAGE_SIZE, rows), PAGE_SIZE);
+
+  const dense = rows.map(entry => ({ ...entry, cellBytes: 31 * 512 }));
+  dense[15].memo = "n".repeat(6 * MIB);
+  const size = fittedPageSize(PAGE_SIZE, dense);
+  assert.ok(size > 1 && size < PAGE_SIZE && PAGE_SIZE % size === 0);
+  assert.ok(estimatePageBytes(dense.slice(0, size)) <= MAX_BYTES / 2, "two adjacent pages must fit");
+
+  rows[15] = { ...row, memo: "n".repeat(MAX_BYTES) };
+  assert.equal(fittedPageSize(PAGE_SIZE, rows), 1, "an uncacheable row must not hide its neighbors");
 });
 
 test("oversized notes and tags cannot bypass the page cache bound on load", () => {

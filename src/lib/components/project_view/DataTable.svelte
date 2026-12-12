@@ -599,13 +599,19 @@
     const next = recycleSlots(virtualRows, (row) => row.position, rowSlots);
     if (next !== rowSlots) rowSlots = next;
   }
-  // Overscan rows are mounted for scrolling but remain outside the selection.
+  // The header must never select just the loaded part of the viewport.
+  function selectionIds(rows: VirtualRow[], start: number, end: number): number[] {
+    const ids: number[] = [];
+    for (let i = start; i < end; i++) {
+      const row = rows[i]?.row;
+      if (!row) return [];
+      ids.push(row.row_index);
+    }
+    return ids;
+  }
   $: selectionStart = windowGeometry.visibleStart - startIndex;
   $: selectionEnd = windowGeometry.visibleEnd - startIndex;
-  $: visibleRowIds = virtualRows
-    .slice(selectionStart, selectionEnd)
-    .map((item) => item.row?.row_index)
-    .filter((rowIndex): rowIndex is number => rowIndex !== undefined);
+  $: visibleRowIds = selectionIds(virtualRows, selectionStart, selectionEnd);
   $: headerState = headerSelectionState(visibleRowIds, $selectedRowIds);
   $: if (selectAllEl) {
     selectAllEl.indeterminate = headerState === 'some';

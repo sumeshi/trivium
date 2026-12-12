@@ -30,9 +30,23 @@ function alignedPageSize(limit: number, rowBytes: number): number {
 /** Widths are sampled. Split unusually dense responses on aligned boundaries. */
 export function fittedPageSize(limit: number, rows: readonly CachedRow[]): number {
   if (limit <= 1 || rows.length <= 1 || estimatePageBytes(rows) <= PAGE_TARGET_BYTES) return limit;
-  let largest = 0;
-  for (const row of rows) largest = Math.max(largest, estimateRowBytes(row));
-  return alignedPageSize(limit, largest);
+  const sizes = rows.map(estimateRowBytes);
+  for (let size = limit; size > 1; size--) {
+    if (limit % size === 0 && pagesFit(sizes, size)) return size;
+  }
+  return 1;
+}
+
+function pagesFit(sizes: number[], size: number): boolean {
+  // Allow one outlier per page, leaving room for the adjacent visible page.
+  let bytes = 0, largest = 0;
+  for (let i = 0; i < sizes.length; i++) {
+    if (i % size === 0) bytes = largest = 0;
+    bytes += sizes[i];
+    largest = Math.max(largest, sizes[i]);
+    if (bytes > PAGE_CACHE_MAX_BYTES / 2 || bytes - largest > PAGE_TARGET_BYTES) return false;
+  }
+  return true;
 }
 
 export type PageCacheEntry = {

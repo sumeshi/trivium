@@ -82,12 +82,16 @@ workspace.scrollTop.set(20 * 32 + 1);
 const rows=Array.from({length:100},(_,position)=>normalizeRow({
   row_index:99-position,cells:{},flag:'',memo:null,tags:[],bookmarked:false,
 }));
-workspace.registerLoadedPage(0,0,rows,0);
+workspace.registerLoadedPage(0,0,rows.slice(0,21),0);
 workspace.toggleRowSelection(10);
 const table=await mountHeadless(await compileHeadless('DataTable'));
 const state=()=>table.$capture_state();
 await tick();
 assert.ok(state().virtualRows.length>3, 'overscan is active');
+state().toggleVisibleRows();await tick();
+assert.deepEqual([...get(workspace.selectedRowIds)], [10], 'a partially loaded viewport cannot be selected');
+workspace.registerLoadedPage(0,0,rows.slice(0,23),0);
+await tick();
 state().toggleVisibleRows();await tick();
 assert.deepEqual([...get(workspace.selectedRowIds)], [10,79,78,77],
   'select the two partial rows and one full row using original row ids');
