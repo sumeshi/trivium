@@ -768,3 +768,31 @@ fn csv_export_warns_when_json_types_and_absence_are_lost() {
     }
     cli.finish();
 }
+
+#[test]
+fn diff_distinct_limit_applies_across_both_projects_before_publishing() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let mut import = |start: u32| {
+        let path = root.path().join(format!("{start}.csv"));
+        let mut writer = std::io::BufWriter::new(fs::File::create(&path).unwrap());
+        writeln!(writer, "key").unwrap();
+        for key in start..=start + 50_000 {
+            writeln!(writer, "{key}").unwrap();
+        }
+        drop(writer);
+        cli.call("import", json!({"path":path}))["meta"]["id"].clone()
+    };
+    let (a, b) = (import(0), import(50_000));
+    let destination = root.path().join("result.csv");
+    fs::write(&destination, "previous").unwrap();
+    let request = json!({"method":"diff","params":{
+        "projectIdA":a, "projectIdB":b, "keyColumns":["c000001"],
+        "destination":destination, "allowOverwrite":true
+    }});
+    let rejected = cli.raw(format!("{request}\n").as_bytes());
+    assert_eq!(rejected["error"]["code"], "operation_failed");
+    assert!(rejected["error"]["message"].as_str().unwrap().contains("distinct keys"));
+    assert_eq!(fs::read_to_string(destination).unwrap(), "previous");
+    cli.finish();
+}

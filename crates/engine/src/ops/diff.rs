@@ -17,6 +17,8 @@ use crate::project_io::{is_internal_column, read_project_schema_columns, Project
 use crate::store::ProjectsStore;
 use crate::value_utils::analysis_key;
 
+const MAX_DISTINCT_KEYS: usize = 100_000;
+const MAX_AGGREGATION_BYTES: usize = 256 * 1024 * 1024;
 const DIFF_CSV_RESULT_COLUMNS: [&str; 3] = ["status", "count_a", "count_b"];
 
 #[derive(Debug, Deserialize)]
@@ -82,41 +84,31 @@ pub fn diff_projects_with_job(
 
     let (_meta_a, mut reader_a, names_a) =
         load_keys(store, &payload.project_id_a, &requested, "A", job)?;
-    let accum_a = count_keys(&mut reader_a, &names_a, job)?;
+    let mut accum = KeyAccum::new();
+    count_keys(&mut reader_a, &names_a, &mut accum, 0, job)?;
     drop(reader_a);
     let (_meta_b, mut reader_b, names_b) =
         load_keys(store, &payload.project_id_b, &requested, "B", job)?;
-    let accum_b = count_keys(&mut reader_b, &names_b, job)?;
+    count_keys(&mut reader_b, &names_b, &mut accum, 1, job)?;
     drop(reader_b);
 
-    let counts = accum_a.counts.keys().chain(accum_b.counts.keys());
-    let mut keys: Vec<String> = counts.cloned().collect();
-    job.check_cancelled()?;
-    keys.sort();
-    keys.dedup();
-
-    let mut keyed: Vec<(String, DiffEntry)> = Vec::with_capacity(keys.len());
+    let mut keyed = Vec::with_capacity(accum.keys.len());
     let mut status_counts: HashMap<String, usize> = ["only_a", "only_b", "changed", "same"]
         .into_iter()
         .map(|status| (status.to_string(), 0))
         .collect();
-    for (index, key) in keys.into_iter().enumerate() {
+    for (index, (key, counts)) in accum.keys.into_iter().enumerate() {
         if index % 1024 == 0 {
             job.check_cancelled()?;
         }
-        let count_a = *accum_a.counts.get(&key).unwrap_or(&0);
-        let count_b = *accum_b.counts.get(&key).unwrap_or(&0);
+        let [count_a, count_b] = counts.totals;
         let status = match (count_a, count_b) {
             (a, b) if a > 0 && b > 0 && a == b => "same",
             (a, b) if a > 0 && b > 0 => "changed",
             (a, _) if a > 0 => "only_a",
             _ => "only_b",
         };
-        let values = accum_a.values.get(&key).or(accum_b.values.get(&key));
-        let mut key_map: HashMap<String, Value> = HashMap::new();
-        for (name, value) in names_a.iter().zip(values.into_iter().flatten()) {
-            key_map.insert(name.clone(), value.clone());
-        }
+        let key_map = names_a.iter().cloned().zip(counts.values).collect();
         *status_counts.entry(status.to_string()).or_insert(0) += 1;
         keyed.push((
             key,
@@ -148,10 +140,64 @@ pub fn diff_projects_with_job(
     })
 }
 
-#[derive(Default)]
+struct KeyCounts {
+    totals: [usize; 2],
+    values: Vec<Value>,
+}
+
 struct KeyAccum {
-    counts: HashMap<String, usize>,
-    values: HashMap<String, Vec<Value>>,
+    keys: HashMap<String, KeyCounts>,
+    remaining_bytes: usize,
+}
+
+impl KeyAccum {
+    fn new() -> Self {
+        Self {
+            keys: HashMap::new(),
+            remaining_bytes: MAX_AGGREGATION_BYTES,
+        }
+    }
+
+    fn add(
+        &mut self,
+        key: String,
+        values: Vec<Value>,
+        side: usize,
+        column_bytes: usize,
+    ) -> Result<(), AppError> {
+        let distinct = self.keys.len();
+        let counts = match self.keys.entry(key) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => {
+                if distinct >= MAX_DISTINCT_KEYS {
+                    return Err(AppError::Message(format!(
+                        "Diff exceeds {MAX_DISTINCT_KEYS} distinct keys. Choose fewer key columns or compare smaller projects."
+                    )));
+                }
+                // Include both the framed comparison key and the original (untrimmed)
+                // values, plus space for the output map, its names and allocations.
+                let mut bytes = slot
+                    .key()
+                    .capacity()
+                    .saturating_add(256)
+                    .saturating_add(column_bytes);
+                for value in &values {
+                    if let Value::String(text) = value {
+                        bytes = bytes.saturating_add(text.capacity());
+                    }
+                }
+                self.remaining_bytes = self.remaining_bytes.checked_sub(bytes).ok_or_else(|| {
+                    AppError::Message("Diff exceeds the 256 MiB aggregation budget. Choose fewer key columns or compare smaller projects.".into())
+                })?;
+                slot.insert(KeyCounts {
+                    totals: [0; 2],
+                    values,
+                })
+            }
+        };
+        counts.totals[side] += 1;
+        Ok(())
+    }
 }
 
 fn load_keys(
@@ -195,9 +241,14 @@ fn load_keys(
 fn count_keys(
     reader: &mut ProjectBatchReader,
     names: &[String],
+    accum: &mut KeyAccum,
+    side: usize,
     job: &JobContext,
-) -> Result<KeyAccum, AppError> {
-    let mut accum = KeyAccum::default();
+) -> Result<(), AppError> {
+    let column_bytes = names
+        .iter()
+        .map(|name| name.len() + 2 * size_of::<(String, Value)>() + 64)
+        .sum();
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = names
@@ -223,10 +274,7 @@ fn count_keys(
                 key.push_str(text);
                 values.push(value);
             }
-            *accum.counts.entry(key.clone()).or_insert(0) += 1;
-            if let Entry::Vacant(slot) = accum.values.entry(key) {
-                slot.insert(values);
-            }
+            accum.add(key, values, side, column_bytes)?;
         }
         job.report_progress(
             (batch.offset + batch.frame.height()) as u64,
@@ -235,7 +283,7 @@ fn count_keys(
         );
     }
     job.check_cancelled()?;
-    Ok(accum)
+    Ok(())
 }
 
 fn status_rank(status: &str) -> usize {
@@ -297,4 +345,34 @@ fn write_diff_csv(
             Ok(())
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_projects_share_one_budget_and_the_first_representative() {
+        let mut accum = KeyAccum::new();
+        accum
+            .add("1:x".into(), vec![Value::String(" x ".into())], 0, 128)
+            .unwrap();
+        accum.remaining_bytes = 1024;
+        accum
+            .add("1:x".into(), vec![Value::String("x".into())], 1, 128)
+            .unwrap();
+        assert_eq!(accum.remaining_bytes, 1024);
+        assert_eq!(accum.keys["1:x"].totals, [1, 1]);
+        assert_eq!(accum.keys["1:x"].values[0], " x ");
+        let error = accum
+            .add(
+                "1:y".into(),
+                vec![Value::String(format!("y{}", " ".repeat(1024)))],
+                1,
+                128,
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("aggregation budget"));
+        assert_eq!(accum.keys.len(), 1);
+    }
 }
