@@ -4,7 +4,6 @@ import type { LoadProjectResponse, ViewState } from "./types";
 import type { WorkspaceController } from "./workspaceController";
 import type { WorkspaceSession, WorkspaceViewport } from "./workspaceSession";
 import type { SavedView } from "./viewState";
-import { cloneTree } from "./viewState.ts";
 import { saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./workspaceSession.ts";
 import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
 import type { GroupPanelState } from "./grouping";
@@ -73,7 +72,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       version: 1,
       search: get(workspace.search),
       searchColumns: [...get(workspace.searchColumns)],
-      condition: cloneTree(get(workspace.conditionTree)) as unknown as Record<string, unknown>,
+      condition: workspace.snapshotViewConditions() as unknown as Record<string, unknown>,
       flagFilter: get(workspace.flagFilter),
       bookmarkedOnly: get(workspace.bookmarkedOnly),
       sortKey: get(workspace.sortKey),

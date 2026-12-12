@@ -107,6 +107,36 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
   reopened.workspace.dispose();
 });
 
+test("tab and disk restores retain only the live range alongside a period restored from history", async () => {
+  for (const source of ["timeline", "time-analysis"]) {
+    const original = setup();
+    const { workspace, view } = original;
+    workspace.filterByRange("c1", "2026-01-01", "2026-01-31", source);
+    workspace.conditionTree.set(structuredClone(get(workspace.conditionTree)));
+    const history = get(workspace.conditionPayload);
+    for (const live of [false, true]) {
+      if (live) workspace.filterByRange("c1", "2026-01-10", "2026-01-15", source);
+      const session = view.snapshotSession()!;
+      await view.flushPersist("view-test");
+      const wire = JSON.parse(JSON.stringify(original.writes.at(-1)));
+      assert.deepEqual(session.view, wire);
+      for (const tab of [session, null]) {
+        const reopened = setup({ loadViewState: async () => ({ status: "ok", state: wire }) });
+        const state = await reopened.view.loadSavedView(detail("view-test"), tab, () => true);
+        assert.ok(state);
+        reopened.workspace.restoreViewConditions(state.condition);
+        assert.deepEqual(get(reopened.workspace.conditionPayload), get(workspace.conditionPayload));
+        const period = reopened.workspace.activePeriod(source);
+        assert.deepEqual(period, workspace.activePeriod(source));
+        if (period) reopened.workspace.removeNode(period.id);
+        assert.deepEqual(get(reopened.workspace.conditionPayload), history);
+        reopened.workspace.dispose();
+      }
+    }
+    workspace.dispose();
+  }
+});
+
 test("a retired Groups filter pauses rows and keeps the saved view across tab restores", async () => {
   const projectId = "old-groups";
   const state = saved("retain this query");

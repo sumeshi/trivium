@@ -304,6 +304,26 @@ test("a new group path replaces its own constraints and retains later manual fil
   ]);
 });
 
+test("group values keep restored constraints when the grouping column or UTC granularity differs", () => {
+  const day = { ...node("2026-01-01"), range: { start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z" } };
+  const month = { ...node("2026-01"), range: { start: day.range.start, end: "2026-02-01T00:00:00Z" } };
+  for (const [column, selected] of [["user", node("alice")], ["time", month]] as const) {
+    const state = createConditionState();
+    state.filterByGroupPath(["time"], [day]);
+    const prior = get(state.conditionPayload);
+    const snapshot = state.snapshotGroupFilter();
+    state.conditionTree.set(structuredClone(get(state.conditionTree)));
+    state.restoreGroupFilter(snapshot);
+    state.filterByGroupPath([column], [selected], "narrow");
+    assert.deepEqual(get(state.groupSelection)?.columns, [column]);
+    const current = get(state.conditionTree).children as EditorCondition[];
+    assert.deepEqual(current.map(rule => rule.value), ["\\S", day.range.start, day.range.end,
+      column === "user" ? "alice" : month.range.end]);
+    state.clearGroupFilter();
+    assert.deepEqual(get(state.conditionPayload), prior);
+  }
+});
+
 test("existing exact rules and restored paths are not duplicated or claimed by grouping", () => {
   const state = createConditionState();
   const original = { column: "host", op: "eq" as const, values: ["alpha"], negated: false };
@@ -518,7 +538,12 @@ try{
   assert.equal(get(conditions.groupSelection)?.path.length??0,length);
  }
  assert.equal(state().tree,null);
- panel.$set({groupColumns:[...columns]});await flush();state().applyPath(path);await flush();
+ panel.$set({groupColumns:[...columns]});await flush();state().applyPath(path.slice(0,1));await flush();
+ state().applyPath(path);await flush();
+ assert.deepEqual(get(conditions.conditionPayload),expected(3));
+ state().applyPath(path.slice(0,1));await flush();
+ assert.deepEqual(get(conditions.conditionPayload),expected(3),'clicking a parent value must keep the counted child scope');
+ assert.equal(get(conditions.groupSelection).path.length,3);
  state().ungroupAll();await flush();
  assert.deepEqual(state().groupColumns,[]);
  assert.deepEqual(get(conditions.conditionPayload),original);

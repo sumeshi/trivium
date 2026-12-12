@@ -5,6 +5,7 @@ import { groupPathConditions, MAX_GROUP_LEVELS } from "../grouping.ts";
 import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../grouping.ts";
 import type { FormatDefinition } from "../formats";
 import { isFormatDefinition, formatDefinitionKey } from "../formats.ts";
+import { cloneTree } from "../viewState.ts";
 import {
   appendFilterCondition, appendConditionsAnd,
   type FilterConditionOp,
@@ -48,7 +49,7 @@ export interface EditorGroup {
   /** Empty groups explicitly saved as boolean conditions remain active. */
   literalEmpty?: true;
   /** Original bounds let each analysis control recognize its own unedited period after reopening. */
-  period?: { source: string; column: string; start: string; end: string };
+  period?: { source: string; column: string; start: string; end: string; retired?: true };
   /** Search chips belong to the root expression and combine with Rules by AND. */
   snippets?: FormatSnippet[];
 }
@@ -176,11 +177,20 @@ export function createConditionState(scope: {
     },
   };
 
+  function snapshotViewConditions(): EditorGroup {
+    const root = cloneTree(get(tree));
+    for (const node of root.children) {
+      if (node.type !== "group" || typeof node.period !== "object" || !node.period) continue;
+      if (activePeriods.get(node.period.source) !== node.id) node.period.retired = true;
+    }
+    return root;
+  }
+
   function restoreViewConditions(root: EditorGroup): void {
     conditionTree.set(root);
     if (root.kind !== "and") return;
     for (const source of ["timeline", "time-analysis"]) {
-      const ranges = root.children.filter(node => ownedPeriod(node, source));
+      const ranges = root.children.filter(node => node.type === "group" && !node.period?.retired && ownedPeriod(node, source));
       // History can contain multiple periods from this control. Keep those predicates intact.
       if (ranges.length === 1) activePeriods.set(source, ranges[0].id);
     }
@@ -255,11 +265,19 @@ export function createConditionState(scope: {
   }
 
   /** One replaceable group drilldown; repeated clicks do not add more Rules. */
-  function filterByGroupPath(columns: string[], path: GroupTreeNode[]): void {
+  function filterByGroupPath(columns: string[], path: GroupTreeNode[], mode: "replace" | "narrow" = "replace"): void {
     const children = groupPathConditions(columns, path);
     if (!children.length) return;
     const key = groupPathSignature(children);
     if (groupFilter?.path === key) return;
+    if (mode === "narrow" && groupFilter) {
+      if (groupPathPresent(get(tree), children)) return;
+      // A restored path can belong to a different hierarchy or calendar granularity.
+      const prefix = path.slice(0, groupFilter.selection.path.length);
+      if (groupPathSignature(groupPathConditions(columns, prefix, () => "")) !== groupFilter.path) {
+        makeGroupRulesEditable();
+      }
+    }
     conditionTree.update(root => {
       const ownedIds = new Set(groupFilter?.ids ?? []);
       const ordinary = root.children.filter(node => !ownedIds.has(node.id));
@@ -565,7 +583,7 @@ export function createConditionState(scope: {
     return children.length === 0 ? null : children.length === 1 ? children[0] : { kind: "and" as const, children };
   });
 
-  return { conditionTree, restoreViewConditions, groupSelection: { subscribe: groupSelectionState.subscribe },
+  return { conditionTree, snapshotViewConditions, restoreViewConditions, groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
     snapshotGroupFilter, restoreGroupFilter, obsoleteGroupRules, hasObsoleteGroupRules,
     filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition,

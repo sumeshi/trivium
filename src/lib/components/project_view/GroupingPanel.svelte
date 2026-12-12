@@ -238,7 +238,7 @@
   function applyPath(path: GroupTreeNode[]) {
     if (!tree || loading) return;
     const columns = tree.columns;
-    filterByGroupPath(columns, path);
+    filterByGroupPath(columns, path, "narrow");
   }
 
   const pathLabel = (labels: ReadonlyMap<string, string>, selectedColumns: string[], path: GroupTreeNode[]) => path.map((part, index) =>
