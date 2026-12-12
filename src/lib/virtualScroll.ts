@@ -57,6 +57,14 @@ export function clampRow(row: number, totalRows: number): number {
   return clamp(Math.floor(row), 0, total - 1);
 }
 
+function scaleOffset(offset: number, from: number, to: number): number {
+  if (from === to) return offset;
+  const scaled = (offset / from) * to;
+  // A rounding error at a row boundary can include an offscreen row in selection.
+  const pixel = Math.round(scaled);
+  return Math.abs(scaled - pixel) <= 2 * Number.EPSILON * scaled ? pixel : scaled;
+}
+
 /** Full-size pixel offset represented by the bounded physical scroll range. */
 export function logicalOffsetAt(
   scrollTop: number,
@@ -69,8 +77,7 @@ export function logicalOffsetAt(
   if (physicalMax === 0) return 0;
   const top = Number.isFinite(scrollTop) ? clamp(scrollTop, 0, physicalMax) : 0;
   const logicalMax = Math.max(0, total * rowHeight - normalizeViewport(viewportHeight));
-  if (logicalMax === physicalMax) return top;
-  return (top / physicalMax) * logicalMax;
+  return scaleOffset(top, physicalMax, logicalMax);
 }
 
 /** First logical row intersecting the top of the viewport. */
@@ -116,7 +123,7 @@ export function scrollTopForLogicalOffset(
   if (logicalMax === 0) return 0;
   const logicalTop = Number.isFinite(logicalOffset) ? clamp(logicalOffset, 0, logicalMax) : 0;
   const physicalMax = maxScrollTop(total, viewportHeight, rowHeight);
-  return logicalMax === physicalMax ? logicalTop : (logicalTop / logicalMax) * physicalMax;
+  return scaleOffset(logicalTop, logicalMax, physicalMax);
 }
 
 /** Reveal a focused row with the smallest vertical move in the virtual viewport. */

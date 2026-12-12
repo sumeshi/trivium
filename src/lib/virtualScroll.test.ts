@@ -50,6 +50,21 @@ test("table density keeps endpoint and middle rows visible with one shared geome
   }
 });
 
+test("compressed viewports include only intersecting rows at exact pixel boundaries", () => {
+  for (const [total, height, top, first] of [
+    [499_980, 640, 16, 1],
+    [1_000_000, 512, 4_166_400, 520_825],
+  ]) {
+    const window = virtualWindow(top, total, height, BUFFER);
+    assert.equal(logicalRowAt(top, total, height), first);
+    assert.equal(window.visibleStart, first);
+    assert.equal(window.visibleEnd, first + height / ROW_HEIGHT);
+    assert.equal(scrollTopForRow(first, total, height), top);
+    assert.equal(virtualWindow(top - 0.125, total, height).visibleStart, first - 1);
+    assert.equal(virtualWindow(top + 0.125, total, height).visibleEnd, window.visibleEnd + 1);
+  }
+});
+
 test("uncompressed offsets remain exact pixel identities", () => {
   for (const total of [1_000, 5_199]) {
     assert.equal(physicalHeight(total), total * ROW_HEIGHT);
