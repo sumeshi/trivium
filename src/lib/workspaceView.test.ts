@@ -192,7 +192,9 @@ test("a retired Groups filter pauses rows and keeps the saved view across tab re
   assert.equal(requests, 0);
   assert.equal(get(reopened.workspace.queryCountKnown), false);
 
+  reopened.workspace.resetHistory(get(reopened.workspace.conditionTree), 0);
   reopened.workspace.removeNode("old-null");
+  reopened.workspace.recordAppliedCondition(0, get(reopened.workspace.conditionTree), 0);
   await queries.applyFilters(filters(), false, false);
   assert.equal(requests, 1);
   assert.equal(get(reopened.workspace.queryError), null);
@@ -200,7 +202,22 @@ test("a retired Groups filter pauses rows and keeps the saved view across tab re
   await reopened.view.flushPersist(projectId);
   assert.equal(reopened.writes.length, 1, "an explicit repair makes the supported view writable");
   assert.deepEqual(reopened.writes[0].condition, get(reopened.workspace.conditionTree));
+  const repaired = reopened.view.snapshotSession()!;
   reopened.workspace.dispose();
+
+  assert.equal(repaired.writable, true);
+  const tab = setup({}, projectId);
+  const restoredTab = await tab.view.loadSavedView(detail(projectId), repaired, () => true);
+  assert.ok(restoredTab);
+  tab.workspace.restoreViewConditions(restoredTab.condition);
+  assert.equal(tab.view.obsoleteGroupWarning(), null);
+  tab.workspace.restoreHistory(repaired.history);
+  tab.workspace.goBack();
+  tab.workspace.conditionTree.set(get(tab.workspace.historyRestore)!.tree);
+  assert.ok(tab.view.obsoleteGroupWarning(), "Back can restore old rules even after a repair and tab change");
+  await tab.view.flushPersist(projectId);
+  assert.deepEqual(tab.writes, []);
+  tab.workspace.dispose();
 });
 
 test("session restores bypass disk while preserving read-only view protection", async () => {

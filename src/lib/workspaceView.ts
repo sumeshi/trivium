@@ -92,14 +92,14 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (disposed || !options.isReady() || !projectId) return null;
     const viewport = viewportSnapshot();
     const queryError = get(workspace.queryError);
-    const obsolete = hasObsoleteGroupRules();
     workspace.rememberOffset(viewport.logicalRow);
     return {
       projectId, view: buildViewState(viewport.logicalRow), selectedRowIds: [...get(workspace.selectedRowIds)],
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
-      scrollLeft: viewport.scrollLeft, writable: writable && !obsolete,
-      ...(obsolete ? { obsoleteGroups: { rules: structuredClone(obsoleteGroupRules), writable } } : {}),
+      scrollLeft: viewport.scrollLeft, writable: writable && !hasObsoleteGroupRules(),
+      // History can bring an old rule back after the active view is repaired.
+      ...(obsoleteGroupRules.length ? { obsoleteGroups: { rules: structuredClone(obsoleteGroupRules), writable } } : {}),
       ...(retryViewLoad ? { retryViewLoad: true } : {}),
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };

@@ -603,7 +603,7 @@ try{
 }finally{panel.$destroy();}
 `));
 
-test("choosing a group retires sibling buttons before another click can combine incompatible values", () => runSvelteTest(String.raw`
+test("group choices, Back and level changes apply before another click can reuse stale counts", () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
@@ -611,11 +611,15 @@ globalThis.__annotations=writable({});
 const {get}=await import('svelte/store');
 const nodes=['alpha','beta'].map(label=>({label,value:label,count:1,children:[]}));
 const detail={project:{meta:{id:'groups',name:'hosts.csv',total_records:2,flagged_records:0}},
- columns:['host'],columns_meta:[],column_kinds:{host:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+ columns:['host','user'],columns_meta:[],column_kinds:{host:'string',user:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+const requests=[];
 let finish;
 const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:2,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0}),
- groupTree:async({condition})=>condition?new Promise(resolve=>finish=resolve):{columns:['host'],nodes,total:2}};
+ groupTree:async({condition,groupColumns})=>{
+   requests.push({condition,groupColumns});
+   return condition?new Promise(resolve=>finish=resolve):{columns:groupColumns,nodes,total:2};
+ }};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 const project=await mountHeadless(await compileHeadless('../ProjectView'),{projectDetail:detail,backend});
 await settle();
@@ -633,7 +637,20 @@ assert.deepEqual(get(workspace.conditionPayload).values,['alpha']);
 finish({columns:['host'],nodes:[nodes[0]],total:1});
 await settle();
 state().selectPath(0);
-assert.equal(get(workspace.conditionPayload),null);
+await settle();
+assert.equal(get(workspace.appliedFilters).condition,null);
+assert.equal(state().tree.total,2);
+state().applyPath([nodes[0]]);
+await settle();
+finish({columns:['host'],nodes:[nodes[0]],total:1});
+await settle();
+requests.length=0;
+await state().replaceColumn(0,'user');
+await settle();
+assert.equal(get(workspace.appliedFilters).condition,null);
+assert.deepEqual(requests,[{condition:null,groupColumns:['user']}]);
+assert.deepEqual(state().tree.columns,['user']);
+assert.equal(state().tree.total,2);
 panel.$destroy();project.$destroy();
 `,20_000));
 

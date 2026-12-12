@@ -36,6 +36,7 @@
   let lastKey = "";
   let refreshRevision = 0;
   let previousGrouping = "";
+  let changingPath = false;
   let previousColumns: string[] = [];
   let previousGranularities: GroupGranularity[] = [];
 
@@ -60,7 +61,7 @@
       while (keep < selection.columns.length && selection.columns[keep] === groupColumns[keep]
         && (previousColumns[keep] !== groupColumns[keep]
           || previousGranularities[keep] === selectedGranularities[keep])) keep++;
-      if (keep < selection.path.length) selectPath(keep);
+      if (keep < selection.path.length) void selectPath(keep);
     }
     previousGrouping = groupingKey;
     previousColumns = [...groupColumns];
@@ -79,7 +80,7 @@
     loading = false;
     error = "";
   }
-  $: if (open && $backend && projectId && groupColumns.length > 0 && requestKey !== lastKey) {
+  $: if (open && !changingPath && $backend && projectId && groupColumns.length > 0 && requestKey !== lastKey) {
     lastKey = requestKey;
     void loadTree($backend, projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $appliedFilters);
   }
@@ -147,7 +148,7 @@
   function ungroupAll(event?: MouseEvent) {
     groupColumns = [];
     granularities = {};
-    clearGroupFilter();
+    void selectPath(0);
     void restoreGroupingFocus(event, -1);
   }
 
@@ -244,11 +245,16 @@
   const pathLabel = (labels: ReadonlyMap<string, string>, selectedColumns: string[], path: GroupTreeNode[]) => path.map((part, index) =>
     `${labels.get(selectedColumns[index]) ?? selectedColumns[index]}: ${groupDisplayValue(part)}`).join(" / ");
 
-  function selectPath(depth: number) {
+  async function selectPath(depth: number) {
     const selection = get(groupSelection);
     if (!selection) return;
     if (depth <= 0) clearGroupFilter();
     else filterByGroupPath(selection.columns, selection.path.slice(0, depth));
+    // Avoid a second aggregation of the new levels with the previous filter.
+    changingPath = true;
+    dispatch("submit");
+    await tick();
+    changingPath = false;
   }
 </script>
 
