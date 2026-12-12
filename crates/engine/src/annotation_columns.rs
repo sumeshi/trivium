@@ -37,6 +37,13 @@ pub(crate) fn is_annotation_header(header: &str) -> bool {
         .any(|name| matches_header(header, name))
 }
 
+pub(crate) fn possible_annotation(header: &str) -> Option<&'static str> {
+    ANNOTATION_COLUMNS
+        .into_iter()
+        .chain(["trivium-tags"])
+        .find(|name| matches_header(header, name))
+}
+
 fn leading_block(headers: &[&str]) -> bool {
     headers.len() == ANNOTATION_COLUMNS.len()
         && headers
@@ -98,9 +105,7 @@ pub(crate) fn annotation_sources(meta: &ProjectMeta) -> AnnotationSources {
     for column in &meta.columns {
         if known.contains(column.id.as_str()) {
             sources.known.push(column.id.clone());
-        } else if is_annotation_header(&column.source)
-            || matches_header(&column.source, "trivium-tags")
-        {
+        } else if possible_annotation(&column.source).is_some() {
             sources.possible.push(column.id.clone());
         }
     }

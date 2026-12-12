@@ -434,10 +434,14 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     );
     let derived_path = PathBuf::from(project.meta.source_path.as_ref().unwrap());
     let mut saved = csv::Reader::from_path(&derived_path).unwrap();
-    assert_eq!(
-        saved.headers().unwrap().iter().collect::<Vec<_>>(),
-        ["Provider", "Channel", "Count", "First seen", "Last seen"]
-    );
+    let headers = [
+        "Provider",
+        "Channel (group)",
+        "Count",
+        "First seen",
+        "Last seen",
+    ];
+    assert_eq!(saved.headers().unwrap().iter().collect::<Vec<_>>(), headers);
     let records = saved.records().collect::<Result<Vec<_>, _>>().unwrap();
     let rows: Vec<_> = records
         .iter()
@@ -469,10 +473,7 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     let output_ids = common::column_ids(&store, project.meta.id);
     let output_rows = common::rows(&store, project.meta.id);
     for (row, expected) in output_rows.iter().zip(rows) {
-        for (column, expected) in ["Provider", "Channel", "Count", "First seen", "Last seen"]
-            .iter()
-            .zip(expected)
-        {
+        for (column, expected) in headers.iter().zip(expected) {
             assert_eq!(
                 common::cell_text(row, &common::id(&output_ids, column)),
                 Some(expected)
@@ -489,6 +490,88 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     assert!(!derived_path.exists());
     assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn portable_rules_follow_exact_columns_but_not_calendar_labels_or_missing_markers() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("events.csv");
+    fs::write(
+        &path,
+        concat!(
+            "host,time,time (day UTC),Label (group),label\n",
+            "A,2026-01-02,x,x,(missing / null)\n",
+            "B,2026-01-02T10:10:42Z,x,x\n",
+            "C,2026-01-02T12:30:45Z,x,x,present\n",
+        ),
+    )
+    .unwrap();
+    let source = ops::projects::create_project(
+        &store,
+        serde_json::from_value(json!({
+            "path":path, "importOptions":{"recover":true}
+        }))
+        .unwrap(),
+    )
+    .unwrap()
+    .meta;
+    let ids = common::column_ids(&store, source.id);
+    let grouped = |time: &str, exclude: &str| {
+        let request = serde_json::from_value(json!({
+            "projectId":source.id, "groupColumns":[ids["host"], ids["time"], ids["label"]],
+            "groupGranularities":["exact", time, "exact"],
+            "condition":{"column":ids["host"],"op":"ne","values":[exclude]}
+        }))
+        .unwrap();
+        open_group_csv(&store, request, &JobContext::none())
+            .unwrap()
+            .meta
+    };
+    let original = grouped("exact", "B");
+    let transformed = grouped("day", "A");
+    let rules = root.path().join("rules.csv");
+    let preset = root.path().join("view.json");
+    for (name, value) in [
+        ("time", "2026-01-02"),
+        ("label", "(missing / null)"),
+        ("host", "C"),
+    ] {
+        fs::write(
+            &rules,
+            format!("flag,tag,query,column,value\ncritical,check,,{name},{value}\n"),
+        )
+        .unwrap();
+        ops::preset::save_preset(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":source.id, "destination":preset, "allowOverwrite":true,
+                "condition":{"column":ids[name],"op":"eq","values":[value]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        for (target, expected) in [(original.id, true), (transformed.id, name == "host")] {
+            let ioc = ops::iocs::prepare_ioc_import(
+                &store,
+                ops::iocs::ImportIocsPayload {
+                    project_id: target,
+                    path: rules.to_string_lossy().into_owned(),
+                },
+            );
+            let view = ops::preset::load_preset(
+                &store,
+                ops::preset::LoadPresetPayload {
+                    project_id: Some(target),
+                    source: preset.to_string_lossy().into_owned(),
+                },
+            );
+            assert_eq!(ioc.is_ok(), expected, "{name}");
+            assert_eq!(view.is_ok(), expected, "{name}");
+        }
+    }
+    assert_eq!(transformed.columns[1].source, "time (day UTC) (2)");
+    assert_eq!(transformed.columns[2].source, "label (group) (2)");
 }
 
 #[test]

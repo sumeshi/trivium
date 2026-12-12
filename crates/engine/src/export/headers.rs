@@ -44,6 +44,18 @@ impl<'a> GeneratedHeaders<'a> {
         Self(reserved)
     }
 
+    pub(crate) fn grouped(&mut self, name: &str, kind: &str) -> String {
+        // Keep possible annotation columns recognizable by export privacy checks.
+        let header = if let Some(canonical) = crate::annotation_columns::possible_annotation(name) {
+            self.annotation(canonical)
+        } else {
+            let base = if name.is_empty() { "Column" } else { name };
+            self.metric(&format!("{base} ({kind})"))
+        };
+        self.0.insert(Cow::Owned(fold_case(&header).into_owned()));
+        header
+    }
+
     pub(crate) fn metric(&self, name: &str) -> String {
         self.next(name, " (", ")")
     }

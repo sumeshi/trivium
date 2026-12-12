@@ -79,8 +79,14 @@ pub fn open_group_csv(
         SecondsFormat::Nanos,
     )?;
     sort_tree(&mut result.nodes, payload.sort_by, payload.sort_direction);
-    let headers = group_headers(&source, &result.columns, include_times);
     let missing_labels = missing_labels(&result.nodes, result.columns.len());
+    let headers = group_headers(
+        &source,
+        &result.columns,
+        &granularities,
+        &missing_labels,
+        include_times,
+    );
     let source_name = source.source_file_name.as_deref().unwrap_or(&source.name);
     let filename = format!("groups-{}.csv", derived_csv::safe_name(&source.name));
     let description = format!(
@@ -123,9 +129,28 @@ pub fn open_group_csv(
     derived_csv::finish_result(store, &source, grouped, source_columns, None, job)
 }
 
-fn group_headers(source: &ProjectMeta, columns: &[String], include_times: bool) -> Vec<String> {
+fn group_headers(
+    source: &ProjectMeta,
+    columns: &[String],
+    granularities: &[GroupGranularity],
+    missing_labels: &[Option<String>],
+    include_times: bool,
+) -> Vec<String> {
     let mut headers = data_headers(source, columns);
-    let generated = GeneratedHeaders::new(source);
+    let mut generated = GeneratedHeaders::new(source);
+    // Portable rules must not match a synthesized label as an original cell.
+    for (index, header) in headers.iter_mut().enumerate() {
+        let kind = match granularities.get(index).copied().unwrap_or_default() {
+            GroupGranularity::Exact if missing_labels[index].is_none() => continue,
+            GroupGranularity::Exact => "group",
+            GroupGranularity::Year => "year UTC",
+            GroupGranularity::Month => "month UTC",
+            GroupGranularity::Day => "day UTC",
+            GroupGranularity::Hour => "hour UTC",
+            GroupGranularity::Minute => "minute UTC",
+        };
+        *header = generated.grouped(header, kind);
+    }
     headers.push(generated.metric("Count"));
     if include_times {
         headers.push(generated.metric("First seen"));
@@ -161,15 +186,13 @@ fn sort_tree(nodes: &mut [GroupTreeNode], key: SortKey, direction: SortDirection
 
 /// CSV fields have no missing-value type. Use a marker distinct from every
 /// actual group label at that level and preserve empty strings as empty fields.
-fn missing_labels(nodes: &[GroupTreeNode], levels: usize) -> Vec<String> {
-    fn collect<'a>(nodes: &'a [GroupTreeNode], labels: &mut [HashSet<&'a str>]) {
+fn missing_labels(nodes: &[GroupTreeNode], levels: usize) -> Vec<Option<String>> {
+    fn collect<'a>(nodes: &'a [GroupTreeNode], labels: &mut [HashSet<Option<&'a str>>]) {
         let Some((level, rest)) = labels.split_first_mut() else {
             return;
         };
         for node in nodes {
-            if !is_missing(node) {
-                level.insert(node.label.as_str());
-            }
+            level.insert((!is_missing(node)).then_some(node.label.as_str()));
             collect(&node.children, rest);
         }
     }
@@ -178,14 +201,17 @@ fn missing_labels(nodes: &[GroupTreeNode], levels: usize) -> Vec<String> {
     labels
         .iter()
         .map(|level| {
+            if !level.contains(&None) {
+                return None;
+            }
             let prefix = "(missing / null)";
             let mut marker = prefix.to_string();
             let mut suffix = 2;
-            while level.contains(marker.as_str()) {
+            while level.contains(&Some(marker.as_str())) {
                 marker = format!("{prefix} {suffix}");
                 suffix += 1;
             }
-            marker
+            Some(marker)
         })
         .collect()
 }
@@ -193,7 +219,7 @@ fn missing_labels(nodes: &[GroupTreeNode], levels: usize) -> Vec<String> {
 fn write_leaves<'a>(
     csv: &mut csv::Writer<impl Write>,
     nodes: &'a [GroupTreeNode],
-    missing_labels: &'a [String],
+    missing_labels: &'a [Option<String>],
     path: &mut Vec<&'a str>,
     include_times: bool,
     job: &JobContext,
@@ -201,7 +227,9 @@ fn write_leaves<'a>(
     for node in nodes {
         job.check_cancelled()?;
         path.push(if is_missing(node) {
-            &missing_labels[path.len()]
+            missing_labels[path.len()]
+                .as_deref()
+                .expect("missing group has a reserved label")
         } else {
             &node.label
         });

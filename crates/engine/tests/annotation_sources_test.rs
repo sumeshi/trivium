@@ -149,6 +149,37 @@ fn legacy_tag_columns_are_data_with_a_sharing_warning() {
 }
 
 #[test]
+fn missing_markers_keep_each_renamed_annotation_candidate_visible_to_export() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("events.csv");
+    fs::write(
+        &path,
+        "name,trivium-memo,trivium-memo_2\nA,private,older\nB\n",
+    )
+    .unwrap();
+    let source = create_project(
+        &store,
+        serde_json::from_value(json!({"path":path,"importOptions":{"recover":true}})).unwrap(),
+    )
+    .unwrap();
+    let group = open_group_csv(
+        &store,
+        serde_json::from_value(json!({
+            "projectId": source.meta.id,
+            "groupColumns": load(&store, source.meta.id).columns
+        }))
+        .unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap();
+    let detail = load(&store, group.meta.id);
+    assert_eq!(detail.columns_meta[1].source, "trivium-memo_3");
+    assert_eq!(detail.columns_meta[2].source, "trivium-memo_4");
+    assert_eq!(detail.possible_annotation_columns, detail.columns[1..3]);
+}
+
+#[test]
 fn restored_columns_follow_source_ids_into_nearby_and_group_results() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
@@ -271,13 +302,13 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
             vec![full.columns[1].clone(), full.columns[3].clone()]
         )]
     );
-    export(&full, "user/note", true, true);
+    export(&full, "user/note (group)", true, true);
     export(&full, "Count", false, true);
 
     let partial = group(&["date", "user"]);
     assert_eq!(partial.json_parents, [(partial.columns[1].clone(), vec![])]);
     export(&partial, "", true, true);
-    export(&partial, "user", false, false);
+    export(&partial, "user (group)", false, false);
     let nearby = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
