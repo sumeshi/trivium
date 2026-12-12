@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -134,6 +134,7 @@ pub const VIEW_STATE_VERSION: u32 = 1;
 /// `condition` keeps the frontend editor tree as-is; the engine does not
 /// interpret it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
 pub struct ViewState {
     pub version: u32,
     #[serde(default)]
@@ -142,11 +143,7 @@ pub struct ViewState {
     pub search_columns: Vec<String>,
     #[serde(default)]
     pub condition: Option<Value>,
-    #[serde(
-        default = "default_view_flag_filter",
-        deserialize_with = "deserialize_view_flag_filter",
-        rename = "flagFilter"
-    )]
+    #[serde(default = "default_view_flag_filter", rename = "flagFilter")]
     pub flag_filter: String,
     #[serde(default, rename = "bookmarkedOnly")]
     pub bookmarked_only: bool,
@@ -198,18 +195,6 @@ pub struct ViewState {
 
 fn default_view_flag_filter() -> String {
     "all".to_string()
-}
-
-fn deserialize_view_flag_filter<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<String, D::Error> {
-    let flag_filter = String::deserialize(deserializer)?;
-    // Earlier saves wrote an empty string when the flag filter was omitted.
-    if flag_filter.is_empty() {
-        Ok(default_view_flag_filter())
-    } else {
-        Ok(flag_filter)
-    }
 }
 
 fn default_sort_direction() -> String {

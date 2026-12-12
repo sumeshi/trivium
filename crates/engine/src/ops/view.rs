@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::models::{ViewState, VIEW_STATE_VERSION};
+use crate::ops::query::{QueryFilters, QuerySpec};
 use crate::store::ProjectsStore;
 
 /// Result of reading a project's view state.
@@ -32,6 +33,40 @@ pub struct SaveViewStatePayload {
     pub state: ViewState,
 }
 
+enum ViewError {
+    Unsupported(u32),
+    Unreadable,
+}
+
+fn decode_view(data: &[u8]) -> Result<ViewState, ViewError> {
+    if !data.trim_ascii_start().starts_with(b"{") {
+        return Err(ViewError::Unreadable);
+    }
+    match serde_json::from_slice::<ViewState>(data) {
+        Ok(state) if state.version != VIEW_STATE_VERSION => {
+            Err(ViewError::Unsupported(state.version))
+        }
+        Ok(mut state) => {
+            // Earlier partial saves stored an omitted flag filter as an empty string.
+            if state.flag_filter.is_empty() {
+                state.flag_filter = "all".into();
+            }
+            Ok(state)
+        }
+        Err(_) => {
+            // A newer schema can introduce fields this reader rejects.
+            #[derive(Deserialize)]
+            struct Version {
+                version: u32,
+            }
+            match serde_json::from_slice::<Version>(data) {
+                Ok(v) if v.version != VIEW_STATE_VERSION => Err(ViewError::Unsupported(v.version)),
+                _ => Err(ViewError::Unreadable),
+            }
+        }
+    }
+}
+
 /// Loads the reusable view state for one project.
 ///
 /// A missing view is normal for a new project. Unreadable or unsupported
@@ -58,39 +93,14 @@ pub fn load_view_state(
         });
     };
 
-    let state: ViewState = match serde_json::from_slice(&data) {
-        Ok(state) => state,
-        Err(err) => {
-            eprintln!(
-                "[view] ignoring unreadable view state for {:?}: {:?}",
-                path, err
-            );
-            return Ok(ViewStateLoad {
-                state: None,
-                status: "unreadable".to_string(),
-            });
-        }
+    let (state, status) = match decode_view(&data) {
+        Ok(state) => (Some(state), "ok"),
+        Err(ViewError::Unsupported(version)) if version > VIEW_STATE_VERSION => (None, "newer"),
+        Err(_) => (None, "unreadable"),
     };
-
-    if state.version != VIEW_STATE_VERSION {
-        eprintln!(
-            "[view] ignoring unsupported view state version {} (supported {}) for {:?}",
-            state.version, VIEW_STATE_VERSION, path
-        );
-        return Ok(ViewStateLoad {
-            state: None,
-            status: if state.version > VIEW_STATE_VERSION {
-                "newer"
-            } else {
-                "unreadable"
-            }
-            .to_string(),
-        });
-    }
-
     Ok(ViewStateLoad {
-        state: Some(state),
-        status: "ok".to_string(),
+        state,
+        status: status.into(),
     })
 }
 
@@ -102,6 +112,15 @@ pub fn save_view_state(
     if payload.state.version != VIEW_STATE_VERSION {
         return Err(AppError::Message("Unsupported view state version.".into()));
     }
+    QuerySpec {
+        filters: QueryFilters {
+            flag_filter: Some(payload.state.flag_filter.clone()),
+            ..Default::default()
+        },
+        sort_direction: Some(payload.state.sort_direction.clone()),
+        ..Default::default()
+    }
+    .validate_filter()?;
     if store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
@@ -118,13 +137,12 @@ pub fn save_view_state(
         &bytes,
         |existing| {
             if let Some(existing) = existing {
-                match serde_json::from_slice::<ViewState>(existing) {
-                    Ok(state) if state.version != VIEW_STATE_VERSION => bail!(
-                        "Existing view state uses an unsupported version ({}); not overwriting.",
-                        state.version
-                    ),
+                match decode_view(existing) {
                     Ok(_) => {}
-                    Err(_) => bail!("Existing view state is unreadable; not overwriting."),
+                    Err(ViewError::Unsupported(version)) => bail!(
+                        "Existing view state uses an unsupported version ({version}); not overwriting."
+                    ),
+                    Err(ViewError::Unreadable) => bail!("Existing view state is unreadable; not overwriting."),
                 }
             }
             Ok(())

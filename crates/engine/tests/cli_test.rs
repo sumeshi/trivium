@@ -505,6 +505,65 @@ fn import_options_reject_unknown_keys_and_positional_arrays_before_reading_rows(
 }
 
 #[test]
+fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("data.csv");
+    fs::write(&path, "v,id\nx,1\ny,2\n").unwrap();
+    let mut cli = Session::start(&root.path().join("cases"));
+    let id = &cli.call("import", json!({"path":path}))["meta"]["id"];
+    cli.call(
+        "save_view",
+        json!({"projectId":id,"state":{
+            "version":1,"search":"x","hiddenColumns":["c000001"]
+        }}),
+    );
+    let saved = cli.call("load_view", json!({"projectId":id}));
+    for state in [
+        json!([1]),
+        json!({"version":1,"serach":"x"}),
+        json!({"version":1,"condition":["and",[]]}),
+        json!({"version":1,"groupPanel":[]}),
+    ] {
+        let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
+        assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
+    }
+    let invalid = cli.request(
+        "save_view",
+        json!({"projectId":id,"state":{
+            "version":1,"flagFilter":""
+        }}),
+    );
+    assert_eq!(invalid["error"]["code"], "operation_failed", "{invalid}");
+    assert_eq!(cli.call("load_view", json!({"projectId":id})), saved);
+    for condition in [
+        json!(["and", []]),
+        json!({"kind":"and","children":[["c000001","eq",["x"]]]}),
+        json!({"columns":["c000001"],"format":[1,"x","X","x"]}),
+        json!({"columns":["c000001"],"format":{
+            "schemaVersion":1,"id":"x","name":"X","pattern":"x","examples":[["x",["x"]]]
+        }}),
+    ] {
+        for method in ["query", "bulk_preview"] {
+            let mut params = json!({"projectId":id,"condition":condition});
+            if method == "bulk_preview" {
+                params["target"] = json!("filtered");
+                params["flag"] = json!("critical");
+            }
+            let reply = cli.request(method, params);
+            assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
+        }
+    }
+    for range in [json!(["1", "2"]), json!({"min":"1","max":"2","typo":"3"})] {
+        let reply = cli.request(
+            "histogram",
+            json!({"projectId":id,"column":"c000002","range":range}),
+        );
+        assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
+    }
+    cli.finish();
+}
+
+#[test]
 fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() {
     let root = std::env::temp_dir().join(format!("trivium-cli-errors-{}", Uuid::new_v4()));
     let missing = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))

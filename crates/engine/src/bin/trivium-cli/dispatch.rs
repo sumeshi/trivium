@@ -291,12 +291,31 @@ pub(super) fn dispatch(
             format!("Unknown parameter for {method}: {key:?}."),
         ));
     }
-    // Serde also accepts structs as positional arrays.
-    if keys.get("importOptions").is_some_and(Value::is_array) {
-        return Err(Failure::new(
-            "invalid_params",
-            "importOptions must be a JSON object.",
-        ));
-    }
+    check_objects("params", &params)?;
     call(store, params)
+}
+
+// Serde also accepts structs as positional arrays, even inside an untagged condition.
+fn check_objects(name: &str, value: &Value) -> Result<(), Failure> {
+    let fields = value
+        .as_object()
+        .ok_or_else(|| Failure::new("invalid_params", format!("{name} must be a JSON object.")))?;
+    for (key, field) in fields {
+        match key.as_str() {
+            "importOptions" | "state" | "condition" | "groupPanel" | "format" | "range"
+                if !field.is_null() =>
+            {
+                check_objects(key, field)?
+            }
+            "children" | "examples" => {
+                if let Some(items) = field.as_array() {
+                    for item in items {
+                        check_objects(key, item)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

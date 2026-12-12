@@ -225,10 +225,15 @@ fn broken_view_state_does_not_block_project_or_annotations() {
 }
 
 #[test]
-fn older_or_unversioned_saved_view_state_is_unreadable_and_preserved() {
+fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
     let (root, store, id, _) = setup();
     let directory = store.project_dir(&id);
-    for value in [json!({"version": 0, "search": "old"}), json!({"search": "unknown"})] {
+    for value in [
+        json!({"version": 0, "search": "old"}),
+        json!({"search": "unknown"}),
+        json!([VIEW_STATE_VERSION]),
+        json!({"version": VIEW_STATE_VERSION, "search": "keep", "offset": 42}),
+    ] {
         let content = serde_json::to_vec(&value).unwrap();
         save_setting_bytes(&directory, "view_state", &content).unwrap();
         assert!(load(&store, id).is_none());
@@ -267,6 +272,7 @@ fn newer_view_state_is_ignored_and_not_overwritten() {
     let content = serde_json::to_vec(&json!({
         "version": VIEW_STATE_VERSION + 1,
         "search": "future",
+        "newOption": true,
         "logicalRow": 99
     }))
     .expect("failed to serialize");

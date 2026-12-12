@@ -37,6 +37,7 @@ pub struct HistogramPayload {
 }
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
 pub struct HistogramRange {
     pub min: String,
     pub max: String,
