@@ -161,6 +161,14 @@ pub fn export_project_with_job(
         })
         .collect();
     let mut warnings = Vec::new();
+    if !columns.is_empty()
+        && matches!(
+            source.meta.source_format.as_deref(),
+            Some("json" | "jsonl" | "ndjson")
+        )
+    {
+        warnings.push("CSV does not preserve JSON types. Nulls, missing fields and empty strings all export as empty fields.".into());
+    }
     let plan = if include_annotations {
         annotations::plan_annotation_columns(&data_headers, &columns, &mut warnings)
     } else {

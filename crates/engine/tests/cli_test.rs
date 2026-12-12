@@ -738,3 +738,33 @@ fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests(
     cli.finish();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn csv_export_warns_when_json_types_and_absence_are_lost() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    for (extension, content) in [
+        ("json", r#"[{"value":null},{},{"value":""}]"#),
+        ("jsonl", "{\"value\":null}\n{}\n{\"value\":\"\"}\n"),
+        ("ndjson", "{\"value\":null}\n{}\n{\"value\":\"\"}\n"),
+        ("csv", "value\nfoo\nbar\nbaz\n"),
+    ] {
+        let source = root.path().join(format!("input.{extension}"));
+        fs::write(&source, content).unwrap();
+        let imported = cli.call("import", json!({"path":source}));
+        let output = root.path().join(format!("{extension}.csv"));
+        let result = cli.call("export", json!({
+            "projectId":imported["meta"]["id"], "destination":output, "includeAnnotations":false
+        }));
+        assert_eq!(result["rows"], 3);
+        if extension == "csv" {
+            assert_eq!(result["warnings"], json!([]));
+        } else {
+            let warning = result["warnings"][0].as_str().unwrap();
+            assert!(warning.contains("JSON types") && warning.contains("missing fields"));
+            let mut csv = csv::Reader::from_path(output).unwrap();
+            assert_eq!(csv.records().filter(|row| row.as_ref().unwrap()[0].is_empty()).count(), 3);
+        }
+    }
+    cli.finish();
+}
