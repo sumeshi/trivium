@@ -103,7 +103,7 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 | --- | --- | --- |
 | `hello` | `{}` | `{protocolVersion,engineVersion,methods}` |
 | `list` | `{}` | Array of `{meta}`, newest first. Check the response envelope for `warnings` about unreadable cases. |
-| `preview_import` | **`path`**, `delimiter?`, `restore_annotations=false`, `importOptions?` | `{columns,rows,encoding,bom,truncated,suggestedDelimiter,warnings}`; bounded preview, no case created |
+| `preview_import` | **`path`**, `delimiter?`, `restore_annotations=false`, `importOptions?` | `{columns,rows,missingColumns?,encoding,bom,truncated,suggestedDelimiter,warnings}` for a bounded preview without creating a case |
 | `import` | **`path`**, `description?`, `delimiter?`, `restore_annotations=false`, `importOptions?` | `{meta}` for a newly saved case |
 | `export_import_report` | **`projectId`**, **`destination`**, `allowOverwrite=false` | `{destination,issuesWritten,complete}`; writes JSONL diagnostics |
 | `load` | **`projectId`** | Case and column metadata described above |
@@ -127,7 +127,8 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 
 ### Import and export
 
-- `importOptions` is `{"encoding":"auto","hasHeaders":true,"recover":false}` by default. Encodings: `auto`, `utf-8`, `utf-16le`, `utf-16be`, `utf-32le`, `utf-32be`, `windows-1252`, `shift-jis`. Auto detects a Unicode BOM; otherwise it uses UTF-8. `hasHeaders` applies to CSV. Recovery is explicit and records skipped/repaired input; it does not guarantee a complete import.
+- `importOptions` defaults to `{"encoding":"auto","hasHeaders":true,"recover":false}`. Supply an object with any subset of those keys. Unknown keys and arrays are rejected. Supported encodings include `auto`, `utf-8`, `utf-16le`, `utf-16be`, `utf-32le`, `utf-32be`, `windows-1252` and `shift-jis`. Auto detects a Unicode BOM and otherwise uses UTF-8. `hasHeaders` applies to CSV. Recovery is explicit and records skipped or repaired input. It does not guarantee a complete import.
+- In JSON previews, `missingColumns` maps zero-based row indices to lists of missing column indices. For example, `{"0":[1]}` means the first row lacks the second field. Explicit JSON nulls are present and are left out of this map.
 - `delimiter` and `restore_annotations` are siblings of `importOptions`. The CSV delimiter defaults to comma; tab is `"\t"`. A preview's `suggestedDelimiter` is not automatically applied. Set `restore_annotations:true` to restore Trivium annotations from CSV exports. Keep the six leading annotation columns together. Ambiguous headers prevent restoration. Pass the same option to validate those annotations in a preview. Check preview `warnings` and `meta.import_report.warnings` for annotation columns kept as ordinary data during a partial restore.
 - A partial `list` succeeds with the readable cases and a top-level `warnings` array of `{project_id,message}`. Each message includes the directory and reason. An unreadable case may still exist on disk. Failure to enumerate the workspace fails the request.
 - Import leaves the source file unchanged. Check `meta.import_report` for `sourceRecords`, `importedRecords`, `skippedRecords`, `repairedRecords`, `unreadableTail`, and `issueCount`. Its `issues` list is bounded; `export_import_report` writes the persisted diagnostic journal. Check the result's `complete` flag. New journals identify the project on each entry. Older reports without `diagnosticsProjectId` cannot verify that a legacy journal belongs to the case.

@@ -231,6 +231,9 @@ pub(super) fn preview(
                 .collect::<Vec<_>>(),
         );
     }
+    if complete && width == 0 && !result.truncated && result.warnings.is_empty() {
+        result.warning(crate::import::csv::NO_READABLE_COLUMNS);
+    }
     if unequal {
         result.warning("Sampled CSV records have different field counts. Strict import will reject unequal records.");
     }

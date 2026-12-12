@@ -22,6 +22,7 @@ use crate::jobs::JobContext;
 
 pub(super) mod lines;
 mod recovery;
+pub(crate) use recovery::array_object;
 
 /// Record layout of a JSON source. `Json` accepts a single object or one
 /// object per array element; `JsonLines` accepts one object per physical line.

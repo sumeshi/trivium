@@ -249,7 +249,7 @@ pub(super) fn prepare(
     }
     if headers.is_empty() {
         return Err(AppError::InvalidImportSource(
-            "The CSV data has no readable columns.".into(),
+            super::NO_READABLE_COLUMNS.into(),
         ));
     }
     let columns = headers

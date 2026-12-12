@@ -64,7 +64,11 @@ derivedJsonParents?: Array<[string, Array<string>]>,
  * True only after the complete, streamed diagnostic journal was finalized.
  */
 fullDiagnostics?: boolean, diagnosticsProjectId?: string, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
-export type ImportPreview = { columns: Array<string>, rows: Array<Array<string | null>>, encoding: string, bom: boolean, truncated: boolean, suggestedDelimiter: string | null, warnings: Array<string>, };
+export type ImportPreview = { columns: Array<string>, rows: Array<Array<string | null>>,
+/**
+ * Zero-based missing JSON column indices by displayed row. Explicit nulls are present.
+ */
+missingColumns?: { [key in number]?: Array<number> }, encoding: string, bom: boolean, truncated: boolean, suggestedDelimiter: string | null, warnings: Array<string>, };
 export type ExportImportReportResult = { destination: string, issuesWritten: number,
 /**
  * Whether every recorded issue is present, independently of source recovery.

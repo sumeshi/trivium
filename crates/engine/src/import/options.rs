@@ -24,7 +24,7 @@ pub enum TextEncoding {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImportOptions {
     pub encoding: TextEncoding,
     pub has_headers: bool,

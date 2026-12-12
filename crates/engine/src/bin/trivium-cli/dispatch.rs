@@ -291,5 +291,12 @@ pub(super) fn dispatch(
             format!("Unknown parameter for {method}: {key:?}."),
         ));
     }
+    // Serde also accepts structs as positional arrays.
+    if keys.get("importOptions").is_some_and(Value::is_array) {
+        return Err(Failure::new(
+            "invalid_params",
+            "importOptions must be a JSON object.",
+        ));
+    }
     call(store, params)
 }

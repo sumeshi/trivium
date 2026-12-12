@@ -48,6 +48,35 @@ fn sample(name: &str, bytes: impl AsRef<[u8]>, options: ImportOptions) -> (TempD
 }
 
 #[test]
+fn empty_csv_warns_without_rejecting_a_header_only_file_or_a_partial_sample() {
+    for input in ["", "\r\n\n", "\u{feff}"] {
+        for has_headers in [false, true] {
+            let (_, result) = sample(
+                "blank.csv",
+                input,
+                ImportOptions {
+                    has_headers,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(result.warnings, ["The CSV data has no readable columns."]);
+        }
+    }
+    let (_, headers) = sample("header.csv", "a,b\n", ImportOptions::default());
+    assert!(headers.rows.is_empty() && headers.warnings.is_empty());
+    let (_, bounded) = sample(
+        "bounded.csv",
+        format!("{}a,b\n", "\n".repeat(MAX_PREVIEW_BYTES)),
+        ImportOptions::default(),
+    );
+    assert!(bounded.truncated);
+    assert!(!bounded
+        .warnings
+        .iter()
+        .any(|message| message.contains("no readable columns")));
+}
+
+#[test]
 fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("annotations.csv");
@@ -533,6 +562,82 @@ fn a_literal_bom_after_the_encoding_marker_is_not_stripped_again() {
     );
     assert_eq!(result.columns, ["\u{feff}name"]);
     assert_eq!(result.rows[0], [Some("value".into())]);
+}
+
+#[test]
+fn preview_marks_only_missing_json_keys_in_displayed_rows() {
+    let source = r#"[{"k":null},{"k":"null"},{},{"k":""}]"#;
+    let (_, preview) = sample("values.json", source, ImportOptions::default());
+    assert_eq!(
+        preview.rows,
+        [
+            vec![None],
+            vec![Some("null".into())],
+            vec![None],
+            vec![Some("".into())]
+        ]
+    );
+    assert_eq!(
+        serde_json::to_value(preview).unwrap()["missingColumns"],
+        serde_json::json!({"2":[0]})
+    );
+    let (_, preview) = sample("values.jsonl", "{\"k\":null}\n", ImportOptions::default());
+    assert!(serde_json::to_value(preview)
+        .unwrap()
+        .get("missingColumns")
+        .is_none());
+}
+
+#[test]
+fn json_array_preview_and_recovery_count_the_outer_array_toward_the_depth_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("nested.json");
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    for depth in [94, 95, 96] {
+        let nested = format!(
+            "{}{}1{}{}",
+            "{\"a\":".repeat(32),
+            "[".repeat(depth),
+            "]".repeat(depth),
+            "}".repeat(32)
+        );
+        fs::write(&path, format!("[{nested},{{\"after\":true}}]")).unwrap();
+        for recover in [false, true] {
+            let options = ImportOptions {
+                recover,
+                ..Default::default()
+            };
+            let preview = preview_import(payload(&path, options.clone())).unwrap();
+            let result = create_project(
+                &store,
+                CreateProjectPayload {
+                    path: path.to_string_lossy().into_owned(),
+                    description: None,
+                    delimiter: None,
+                    restore_annotations: None,
+                    import_options: Some(options),
+                },
+            );
+            if depth == 94 {
+                assert!(preview.warnings.is_empty());
+                assert_eq!(preview.rows.len(), 2);
+                assert_eq!(result.unwrap().meta.total_records, 2);
+            } else {
+                assert!(preview.warnings[0].contains("recursion limit exceeded"));
+                if recover {
+                    assert_eq!(preview.rows, [vec![Some("true".into())]]);
+                    let report = result.unwrap().meta.import_report.unwrap();
+                    assert_eq!((report.skipped_records, report.imported_records), (1, 1));
+                } else {
+                    assert!(preview.rows.is_empty());
+                    assert!(result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("recursion limit exceeded"));
+                }
+            }
+        }
+    }
 }
 
 #[test]

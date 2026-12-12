@@ -478,6 +478,33 @@ fn internal_tag_scopes_are_rejected_at_the_json_boundary_without_stale_cached_me
 }
 
 #[test]
+fn import_options_reject_unknown_keys_and_positional_arrays_before_reading_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("no-header.csv");
+    fs::write(&path, "alice;one\nbob;two\n").unwrap();
+    let mut cli = Session::start(&root.path().join("cases"));
+    for method in ["preview_import", "import"] {
+        for invalid in [
+            json!({"has_headers":false}),
+            json!({"delimiter":";"}),
+            json!({"restore_annotations":true}),
+            json!(["auto", false, true]),
+        ] {
+            let reply = cli.request(method, json!({"path":path,"importOptions":invalid}));
+            assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
+        }
+    }
+    assert_eq!(cli.call("list", json!({})), json!([]));
+    let valid = json!({"path":path,"delimiter":";","importOptions":{"hasHeaders":false}});
+    assert_eq!(
+        cli.call("preview_import", valid.clone())["rows"][0],
+        json!(["alice", "one"])
+    );
+    assert_eq!(cli.call("import", valid)["meta"]["total_records"], 2);
+    cli.finish();
+}
+
+#[test]
 fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() {
     let root = std::env::temp_dir().join(format!("trivium-cli-errors-{}", Uuid::new_v4()));
     let missing = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))

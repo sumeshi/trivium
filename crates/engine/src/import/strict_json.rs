@@ -23,6 +23,30 @@ pub fn from_reader<R: Read>(reader: R) -> serde_json::Result<Value> {
     Ok(value)
 }
 
+/// A detached RawValue still belongs to its enclosing array. Restore that
+/// level for serde_json's recursion limit without copying the record.
+pub(super) fn array_element(reader: impl Read, index: usize) -> serde_json::Result<Value> {
+    struct Element<'a>(ValueSeed<'a>);
+
+    impl<'de> Visitor<'de> for Element<'_> {
+        type Value = Value;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("a JSON array element")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+            seq.next_element_seed(self.0)?
+                .ok_or_else(|| de::Error::custom("Missing array element"))
+        }
+    }
+
+    let wrapped = b"[".as_slice().chain(reader).chain(b"]".as_slice());
+    let numbers = NumberCapture::default();
+    let mut parser = serde_json::Deserializer::from_reader(numbers.reader(wrapped));
+    parser.deserialize_seq(Element(ValueSeed::new(&mut format!("/{index}"), &numbers)))
+}
+
 /// Keep the original numeric token while serde_json validates the grammar.
 /// Its arbitrary-precision representation can normalize exponent spelling.
 #[derive(Default)]

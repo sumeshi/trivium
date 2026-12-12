@@ -20,6 +20,8 @@
   $: suggestion = $state.result?.suggestedDelimiter;
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };
   const delimiterName = (value: string) => delimiterNames[value] ?? value;
+  const cellText = (value: string | null, missing: number[] | undefined, column: number) =>
+    value ?? (missing?.includes(column) ? 'missing' : 'null');
   const applySuggestion = () => { if (suggestion !== null && suggestion !== undefined) dispatch('delimiter', suggestion); };
   onDestroy(() => preview.dispose());
 </script>
@@ -47,8 +49,12 @@
           <table>
             <thead><tr>{#each $state.result.columns as column}<th>{column}</th>{/each}</tr></thead>
             <tbody>
-              {#each $state.result.rows as row}
-                <tr>{#each row as value}<td class:missing={value === null}>{value ?? 'null'}</td>{/each}</tr>
+              {#each $state.result.rows as row, rowIndex}
+                <tr>
+                  {#each row as value, column}
+                    <td class:placeholder={value === null}>{cellText(value, $state.result.missingColumns?.[rowIndex], column)}</td>
+                  {/each}
+                </tr>
               {/each}
             </tbody>
           </table>
@@ -76,7 +82,7 @@
   th, td { padding: 4px 6px; max-width: 240px; white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { position: sticky; top: 0; z-index: 1; background: var(--surface); color: var(--muted); font-size: 10px; font-weight: 500; }
   tr:last-child td { border-bottom: 0; }
-  .missing, .preview-caption { color: var(--muted); }
+  .placeholder { color: var(--muted); font-style: italic; }
   .preview-caption { margin-top: 4px; }
   .preview-error, .preview-warning { margin: 5px 0; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
   .preview-error { color: var(--critical); }

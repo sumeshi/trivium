@@ -7,8 +7,8 @@ use super::{ImportPreview, MAX_COLUMNS, MAX_PREVIEW_BYTES, MAX_ROWS, MAX_SAMPLE_
 use crate::{
     error::AppError,
     import::{
-        jsonl::JsonColumnPaths, options::TextEncoding, parse_json_value, scan_json_lines,
-        value_to_cell, visit_fields, JsonLineSample,
+        array_object, jsonl::JsonColumnPaths, options::TextEncoding, parse_json_value,
+        scan_json_lines, value_to_cell, visit_fields, JsonLineSample,
     },
     jobs::JobContext,
 };
@@ -99,7 +99,7 @@ impl<'de> Visitor<'de> for Array<'_> {
                 *self.stopped = true;
                 return Err(serde::de::Error::custom("preview sample complete"));
             }
-            match record(raw.get().as_bytes()) {
+            match array_object(&raw, index - 1, self.job) {
                 Ok(value) => self.values.push((index, value)),
                 Err(error) => {
                     self.preview
@@ -198,15 +198,23 @@ fn display(
         .collect();
     for (_, value) in values {
         let mut row = vec![None; columns.len()];
+        let mut present = vec![false; columns.len()];
         // Use the importer's object-field traversal. Arrays occupy a single cell.
         visit_fields(&value, |pointer, field| {
             if let Some(&index) = columns.get(pointer) {
                 row[index] = value_to_cell(field);
+                present[index] = true;
             }
             Ok(())
         })?;
         if !preview.add_row(row) {
             break;
+        }
+        let missing: Vec<_> = (0..present.len()).filter(|&i| !present[i]).collect();
+        if !missing.is_empty() {
+            preview
+                .missing_columns
+                .insert(preview.rows.len() - 1, missing);
         }
     }
     Ok(())

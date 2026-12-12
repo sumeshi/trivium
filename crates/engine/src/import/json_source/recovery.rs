@@ -19,9 +19,14 @@ use crate::import::{
 };
 use crate::jobs::JobContext;
 
-fn object(raw: &[u8], job: &JobContext) -> Result<Value, String> {
-    let value = strict_json::from_reader(RecordBudget::new(job).reader(raw))
-        .map_err(|error| error.to_string())?;
+pub(crate) fn array_object(
+    raw: &RawValue,
+    index: usize,
+    job: &JobContext,
+) -> Result<Value, String> {
+    let value =
+        strict_json::array_element(RecordBudget::new(job).reader(raw.get().as_bytes()), index)
+            .map_err(|error| error.to_string())?;
     if value.is_object() {
         Ok(value)
     } else {
@@ -70,15 +75,14 @@ where
             };
             self.report.source_records += 1;
             let record = self.report.source_records;
-            let bytes = raw.get().as_bytes();
-            let result = match object(bytes, self.job) {
+            let result = match array_object(&raw, record - 1, self.job) {
                 Ok(value) => (self.visit)(record, value).map(|()| {
                     self.report.imported_records += 1;
                 }),
                 Err(reason) => {
                     let preview = self
                         .sink
-                        .map(|_| SkippedRecordPreview::from_bytes(bytes, false));
+                        .map(|_| SkippedRecordPreview::from_bytes(raw.get().as_bytes(), false));
                     diagnostics::skipped_issue_with_preview(
                         self.report,
                         self.sink,
