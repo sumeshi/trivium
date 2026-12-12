@@ -60,13 +60,13 @@ impl AnalysisPage {
         self,
         store: &ProjectsStore,
         meta: &ProjectMeta,
-        selected: impl ExactSizeIterator<Item = usize>,
+        total: usize,
+        selected: impl Iterator<Item = usize>,
         job: &JobContext,
     ) -> Result<AnalysisRowsResponse, AppError> {
         job.check_cancelled()?;
         let (visible, mut projection) =
             super::query::page_projection(meta, self.page_columns.as_deref())?;
-        let total = selected.len();
         let offset = self.offset.unwrap_or(0);
         let count = total
             .saturating_sub(offset)
@@ -92,6 +92,11 @@ impl AnalysisPage {
             charge(column.id.len().saturating_mul(count))?;
         }
         let ids: Vec<_> = selected.skip(offset).take(count).collect();
+        if ids.len() != count {
+            return Err(AppError::Message(
+                "Analysis page does not match the selected row count.".into(),
+            ));
+        }
         let (flags, _, _) = load_page_flag_snapshot_on(
             &existing_annotation_connection(&store.database_path(&meta.id))?
                 .transaction()

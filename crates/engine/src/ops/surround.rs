@@ -143,5 +143,11 @@ pub fn surrounding_rows_page(
             &timed[start..end]
         }
     };
-    page.read(store, &meta, selected.iter().map(|row| row.index), job)
+    page.read(
+        store,
+        &meta,
+        selected.len(),
+        selected.iter().map(|row| row.index),
+        job,
+    )
 }

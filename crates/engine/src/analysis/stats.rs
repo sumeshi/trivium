@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use polars::prelude::{DataType, Series};
 use serde::Serialize;
 
+use super::key_table::{reserve_entry, table_bytes, ALLOCATION_OVERHEAD};
 use crate::analysis::infer::{dtype_kind, ColumnKind, KindFlags};
 use crate::error::AppError;
 use crate::jobs::JobContext;
@@ -15,9 +16,6 @@ const TOP_VALUES: usize = 20;
 const RARE_VALUES: usize = 20;
 const MAX_DISTINCT_VALUES: usize = 100_000;
 const MAX_AGGREGATION_BYTES: usize = 32 * 1024 * 1024;
-// Conservative allowance for each separately allocated key/clone. Hash table
-// slots and their control bytes are accounted independently below.
-const ALLOCATION_OVERHEAD: usize = 32;
 
 #[derive(Clone, Copy)]
 pub(crate) struct StatsLimits {
@@ -121,7 +119,7 @@ impl StatsAccumulator {
         rows: impl IntoIterator<Item = usize>,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        self.check_budget(self.key_bytes, table_bytes(self.counts.capacity()))?;
+        self.check_budget(self.key_bytes, table_bytes(&self.counts))?;
         for (index, row) in rows.into_iter().enumerate() {
             if index % 1024 == 0 {
                 job.check_cancelled()?;
@@ -136,7 +134,7 @@ impl StatsAccumulator {
             let retained = self
                 .fixed_bytes()
                 .saturating_add(self.key_bytes)
-                .saturating_add(table_bytes(self.counts.capacity()));
+                .saturating_add(table_bytes(&self.counts));
             let available = self
                 .limits
                 .bytes
@@ -159,22 +157,11 @@ impl StatsAccumulator {
                 .key_bytes
                 .saturating_add(text.len())
                 .saturating_add(ALLOCATION_OVERHEAD);
-            if self.counts.len() == self.counts.capacity() {
-                // HashMap may grow geometrically. Budget both old and new
-                // tables during rehash, before requesting the allocation.
-                let next_capacity = self
-                    .counts
-                    .capacity()
-                    .saturating_add(1)
-                    .saturating_mul(2)
-                    .max(3);
-                self.check_budget(
-                    key_bytes,
-                    table_bytes(self.counts.capacity()).saturating_add(table_bytes(next_capacity)),
-                )?;
-                self.counts.try_reserve(1).map_err(|_| self.limit_error())?;
-            }
-            self.check_budget(key_bytes, table_bytes(self.counts.capacity()))?;
+            let available = self
+                .limits
+                .bytes
+                .saturating_sub(self.aggregation_bytes(key_bytes, 0));
+            reserve_entry(&mut self.counts, available).map_err(|_| self.limit_error())?;
             if self.hinted.is_none() {
                 self.flags.observe_text(text.as_ref());
             }
@@ -188,7 +175,7 @@ impl StatsAccumulator {
         if let Some(error) = &self.failure {
             return Err(AppError::Message(error.clone()));
         }
-        self.check_budget(self.key_bytes, table_bytes(self.counts.capacity()))?;
+        self.check_budget(self.key_bytes, table_bytes(&self.counts))?;
         let kind = self.hinted.unwrap_or_else(|| self.flags.finish());
         let unique = self.counts.len() as u64;
         let mut top = Vec::with_capacity(TOP_VALUES);
@@ -237,7 +224,7 @@ impl StatsAccumulator {
 
     #[cfg(test)]
     fn accounted_bytes(&self) -> usize {
-        self.aggregation_bytes(self.key_bytes, table_bytes(self.counts.capacity()))
+        self.aggregation_bytes(self.key_bytes, table_bytes(&self.counts))
     }
 
     fn aggregation_bytes(&self, key_bytes: usize, table_bytes: usize) -> usize {
@@ -264,18 +251,6 @@ impl StatsAccumulator {
         };
         AppError::Message(format!("Exact column statistics exceed the limit ({} distinct values / {} aggregation memory). Narrow the current filters and try again.", self.limits.distinct, bytes))
     }
-}
-
-fn table_bytes(capacity: usize) -> usize {
-    if capacity == 0 {
-        return 0;
-    }
-    // capacity is usable entries, not raw bucket count. At most two buckets
-    // per usable entry, including each control byte and allocation padding.
-    capacity
-        .saturating_mul(2)
-        .saturating_mul(std::mem::size_of::<(Box<str>, u64)>() + 1)
-        .saturating_add(16 + ALLOCATION_OVERHEAD)
 }
 
 fn insertion_index(items: &[ValueCount], candidate: &ValueCount, limit: usize) -> Option<usize> {

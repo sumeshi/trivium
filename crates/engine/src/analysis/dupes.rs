@@ -1,78 +1,193 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, mem::size_of};
 
 use polars::prelude::{AnyValue, Series};
 
-use crate::error::AppError;
-use crate::jobs::JobContext;
-use crate::value_utils::anyvalue_to_search_string;
+use super::key_table::{reserve_entry, table_bytes, ALLOCATION_OVERHEAD};
+use crate::{error::AppError, jobs::JobContext, value_utils::bounded_text::present_text};
 
-/// Exact compound-key groups; batches can be released immediately after push.
-#[derive(Default)]
+const MAX_INDEX_BYTES: usize = 64 * 1024 * 1024;
+
+fn limit_error() -> AppError {
+    AppError::Message("Exact duplicate index exceeds 64 MiB. Choose fewer or shorter key columns or use a smaller source. Paging only reduces the returned rows.".into())
+}
+
+/// Keep one source ID per distinct key. The bitmap marks every occurrence, including the first.
 pub(crate) struct DuplicateIndex {
-    groups: HashMap<String, Vec<usize>>,
+    first: HashMap<Box<[u8]>, usize>,
+    repeated: Vec<u64>,
+    rows: usize,
+    remaining: usize,
+    longest: usize,
 }
 
 impl DuplicateIndex {
+    pub(crate) fn new(rows: usize) -> Result<Self, AppError> {
+        Self::with_budget(rows, MAX_INDEX_BYTES)
+    }
+
+    fn with_budget(rows: usize, bytes: usize) -> Result<Self, AppError> {
+        let words = rows.div_ceil(64);
+        let remaining = bytes
+            .checked_sub(words * size_of::<u64>() + size_of::<Self>() + 3 * ALLOCATION_OVERHEAD)
+            .ok_or_else(limit_error)?;
+        Ok(Self {
+            first: HashMap::new(),
+            repeated: vec![0; words],
+            rows,
+            remaining,
+            longest: 0,
+        })
+    }
+
     pub(crate) fn push(
         &mut self,
         columns: &[&Series],
         offset: usize,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        job.check_cancelled()?;
-        let height = columns.first().map(|series| series.len()).unwrap_or(0);
+        let height = columns.first().map_or(0, |series| series.len());
+        let mut key = Vec::new();
         for idx in 0..height {
-            if idx % 1024 == 0 {
+            if idx.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
-            self.groups
-                .entry(row_key(columns, idx))
-                .or_default()
-                .push(offset + idx);
+            let available = self.remaining.saturating_sub(table_bytes(&self.first));
+            row_key(&mut key, columns, idx, available / 2)?;
+            let row = offset + idx;
+            if let Some(&first) = self.first.get(key.as_slice()) {
+                for id in [first, row] {
+                    self.repeated[id / 64] |= 1 << (id % 64);
+                }
+                continue;
+            }
+
+            // Leave room to rebuild even the longest key and format a typed cell.
+            self.longest = self.longest.max(key.len());
+            self.remaining = self
+                .remaining
+                .checked_sub(key.len() + ALLOCATION_OVERHEAD)
+                .ok_or_else(limit_error)?;
+            let table_budget = self.remaining.saturating_sub(2 * self.longest);
+            reserve_entry(&mut self.first, table_budget).map_err(|_| limit_error())?;
+            self.first.insert(key.as_slice().into(), row);
         }
         Ok(())
     }
 
-    pub(crate) fn finish(self, duplicates: bool, job: &JobContext) -> Result<Vec<usize>, AppError> {
-        let mut matched = Vec::new();
-        for (group, rows) in self.groups.into_values().enumerate() {
-            if group % 1024 == 0 {
-                job.check_cancelled()?;
-            }
-            if (rows.len() > 1) == duplicates {
-                matched.extend(rows);
-            }
-        }
-        job.check_cancelled()?;
-        matched.sort_unstable();
-        job.check_cancelled()?;
-        Ok(matched)
-    }
-}
-
-fn row_key(columns: &[&Series], idx: usize) -> String {
-    let mut key = String::new();
-    for series in columns {
-        if let Some(text) = cell_text(series, idx) {
-            key.push_str(&text.len().to_string());
-            key.push(':');
-            key.push_str(&text);
+    pub(crate) fn finish(self, duplicates: bool) -> (usize, impl Iterator<Item = usize>) {
+        let repeated: usize = self
+            .repeated
+            .iter()
+            .map(|word| word.count_ones() as usize)
+            .sum();
+        let total = if duplicates {
+            repeated
         } else {
-            // Non-null keys start with their decimal text length. A separate
-            // marker keeps null/missing distinct from a literal empty string.
-            key.push('n');
-        }
-        key.push('\u{1e}');
+            self.rows - repeated
+        };
+        let selected = (0..self.rows)
+            .filter(move |&id| (self.repeated[id / 64] & (1 << (id % 64)) != 0) == duplicates);
+        (total, selected)
     }
-    key
 }
 
-fn cell_text(series: &Series, idx: usize) -> Option<String> {
-    let Ok(value) = series.get(idx) else {
-        return Some(String::new());
-    };
-    if matches!(value, AnyValue::Null) {
-        return None;
+fn row_key(
+    key: &mut Vec<u8>,
+    columns: &[&Series],
+    row: usize,
+    limit: usize,
+) -> Result<(), AppError> {
+    key.clear();
+    for column in columns {
+        let value = column.get(row).map_err(anyhow::Error::from)?;
+        let available = limit.saturating_sub(key.len());
+        let text = present_text(&value, available)
+            .map_err(|_| limit_error())?
+            .unwrap_or_default();
+        if text.len().saturating_add(size_of::<u32>()) > available {
+            return Err(limit_error());
+        }
+        // Length prefixes preserve arbitrary separators. Null and missing share a distinct marker.
+        let length = if matches!(value, AnyValue::Null) {
+            u32::MAX
+        } else {
+            text.len() as u32
+        };
+        key.try_reserve_exact(size_of::<u32>() + text.len())
+            .map_err(|_| limit_error())?;
+        key.extend_from_slice(&length.to_le_bytes());
+        key.extend_from_slice(text.as_bytes());
     }
-    Some(anyvalue_to_search_string(&value).unwrap_or_default())
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polars::prelude::NamedFrom;
+
+    #[test]
+    fn compound_keys_preserve_nulls_separators_and_source_order_across_words() {
+        let mut left = (0..130).map(|i| Some(i.to_string())).collect::<Vec<_>>();
+        let mut right = vec![""; left.len()];
+        left[0] = None;
+        left[1] = Some(String::new());
+        left[2] = Some("a\u{1e}b".into());
+        right[2] = "c";
+        left[3] = Some("a".into());
+        right[3] = "b\u{1e}c";
+        for (first, later) in [(0, 64), (2, 127), (64, 129)] {
+            left[later] = left[first].clone();
+            right[later] = right[first];
+        }
+        let left = Series::new("left".into(), left);
+        let right = Series::new("right".into(), right);
+        for duplicates in [false, true] {
+            let mut index = DuplicateIndex::new(left.len()).unwrap();
+            for offset in (0..left.len()).step_by(31) {
+                index
+                    .push(
+                        &[
+                            &left.slice(offset as i64, 31),
+                            &right.slice(offset as i64, 31),
+                        ],
+                        offset,
+                        &JobContext::none(),
+                    )
+                    .unwrap();
+            }
+            let (total, rows) = index.finish(duplicates);
+            let expected = (0..130)
+                .filter(|id| [0, 2, 64, 127, 129].contains(id) == duplicates)
+                .collect::<Vec<_>>();
+            assert_eq!(total, expected.len());
+            assert_eq!(rows.collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn index_budget_charges_distinct_keys_and_reuses_long_keys() {
+        let job = JobContext::none();
+        let key = "a".repeat(1024);
+        let repeated = Series::new("key".into(), vec![key.as_str(); 200]);
+        let mut index = DuplicateIndex::with_budget(200, 4096).unwrap();
+        index.push(&[&repeated], 0, &job).unwrap();
+        let (total, rows) = index.finish(true);
+        assert_eq!(total, 200);
+        assert_eq!(rows.skip(198).collect::<Vec<_>>(), [198, 199]);
+
+        let distinct = Series::new("key".into(), [key.as_str(), &"b".repeat(1024)]);
+        let mut index = DuplicateIndex::with_budget(2, 4096).unwrap();
+        let error = index.push(&[&distinct], 0, &job).unwrap_err();
+        assert!(error.to_string().contains("duplicate index"));
+        assert!(DuplicateIndex::new(usize::MAX).is_err());
+    }
+
+    #[test]
+    fn oversized_single_key_is_rejected_before_copying_its_payload() {
+        let series = Series::new("key".into(), ["x".repeat(10_000)]);
+        let mut key = Vec::new();
+        assert!(row_key(&mut key, &[&series], 0, 1024).is_err());
+        assert_eq!(key.capacity(), 0);
+    }
 }

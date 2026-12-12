@@ -69,7 +69,7 @@ pub fn duplicate_rows_page(
     projection.sort();
     projection.dedup();
     let mut keys = ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
-    let mut index = DuplicateIndex::default();
+    let mut index = DuplicateIndex::new(keys.total_rows())?;
     while let Some(batch) = keys.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let columns = projection
@@ -89,6 +89,8 @@ pub fn duplicate_rows_page(
             Some("Finding duplicate keys".into()),
         );
     }
-    let indices = index.finish(payload.mode == DupeMode::Duplicates, job)?;
-    page.read(store, &meta, indices.into_iter(), job)
+    drop(keys);
+    job.check_cancelled()?;
+    let (total, indices) = index.finish(payload.mode == DupeMode::Duplicates);
+    page.read(store, &meta, total, indices, job)
 }
