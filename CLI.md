@@ -84,7 +84,7 @@ Conditions are untagged objects: no `type`, `id`, or `value` wrapper. All compar
 | `gt`, `ge`, `lt`, `le` | Exact finite numbers or recognized datetimes; use RFC 3339 with a timezone, e.g. `2026-11-28T01:02:03.000000001Z`. Invalid bounds fail; missing/unparseable cell values do not match. |
 | `negated` | Inverts the leaf result. Multiple values are alternatives; an empty values list matches nothing before negation. |
 
-Use explicit column IDs. An empty `column` uses `searchColumns`; prefer explicit columns to avoid joined-text comparisons. Node objects reject unknown fields. Limits: 1,024 nodes, depth 64, and 32 compiled regex/format patterns across the tree.
+An empty `column` uses `searchColumns`. A single search column behaves like an explicit column ID, including its manual datetime format. Multiple columns use joined text. A scope containing only null or missing values does not match an empty string. Node objects reject unknown fields. A tree supports up to 1,024 nodes, 64 levels and 32 compiled regex/format patterns.
 
 An inline format node can reuse a portable pattern definition without an Extract endpoint:
 

@@ -4,22 +4,23 @@
 //! resolver needs, which page rows to read, and how to obtain page annotations
 //! without materializing the whole frame.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use polars::prelude::DataFrame;
 use rusqlite::Connection;
 
 use crate::{
-    condition::PreparedNode,
+    condition::Node,
     error::AppError,
     jobs::JobContext,
     models::{ColorRule, ProjectMeta, ProjectRow},
+    project_io::INTERNAL_ORIGINAL,
     storage::load_color_rules_on,
 };
 
 use super::page::is_unrestricted_flag_filter;
-use super::search::{append_searchable, borrow_text};
+use super::search::{formats::is_json_source, PreparedQuery};
 use super::target::QuerySpec;
 
 pub(in crate::ops) fn is_unconditional_page(spec: &QuerySpec) -> bool {
@@ -43,111 +44,100 @@ pub(super) fn is_source_order_unsearched(spec: &QuerySpec) -> bool {
     search_empty && spec.filters.condition.is_none() && sort_empty
 }
 
-pub(super) struct PageColorRule {
-    rule: ColorRule,
-    pub(super) columns: Vec<String>,
+// Plan the page projection without compiling or retaining all patterns at once.
+fn color_inputs(node: &Node, json: bool, needed: &mut HashSet<String>) {
+    match node {
+        Node::Format(_) if json => {
+            needed.insert(INTERNAL_ORIGINAL.to_owned());
+        }
+        Node::Group(group) => {
+            for child in &group.children {
+                color_inputs(child, json, needed);
+            }
+        }
+        _ => node.visit_columns(&mut |name| {
+            needed.insert(name.to_ascii_lowercase());
+        }),
+    }
 }
 
 pub(super) fn load_page_color_rules(
     db: &Connection,
     project_dir: &Path,
-    data_columns: &[String],
-) -> Vec<PageColorRule> {
-    // Colors are decorative: a missing or malformed colors setting must never
-    // fail a query, so fall back to "no rules" instead of propagating.
-    match load_color_rules_on(db) {
-        Ok(rules) => rules
-            .unwrap_or_default()
-            .into_iter()
-            .map(|rule| {
-                let names: HashSet<_> = rule
-                    .condition
-                    .columns()
-                    .into_iter()
-                    .map(str::to_ascii_lowercase)
-                    .collect();
-                let columns = data_columns
-                    .iter()
-                    .filter(|id| names.contains("") || names.contains(&id.to_ascii_lowercase()))
-                    .cloned()
-                    .collect();
-                PageColorRule { rule, columns }
-            })
-            .collect(),
+    meta: &ProjectMeta,
+    projection: &mut Vec<String>,
+) -> Vec<ColorRule> {
+    let rules = match load_color_rules_on(db) {
+        Ok(Some(rules)) if !rules.is_empty() => rules,
+        Ok(_) => return Vec::new(),
         Err(err) => {
-            eprintln!(
-                "[colors] failed to load color rules for {:?}: {:?}",
-                project_dir, err
-            );
-            Vec::new()
+            eprintln!("[colors] failed to load color rules for {project_dir:?}: {err}");
+            return Vec::new();
+        }
+    };
+    let mut needed = HashSet::new();
+    for rule in &rules {
+        color_inputs(&rule.condition, is_json_source(meta), &mut needed);
+    }
+    if needed.remove("") {
+        needed.extend(
+            meta.columns
+                .iter()
+                .map(|column| column.id.to_ascii_lowercase()),
+        );
+    }
+    for name in projection.iter() {
+        needed.remove(&name.to_ascii_lowercase());
+    }
+    for column in &meta.columns {
+        if needed.contains(&column.id.to_ascii_lowercase()) {
+            projection.push(column.id.clone());
         }
     }
+    if needed.contains(INTERNAL_ORIGINAL) {
+        projection.push(INTERNAL_ORIGINAL.to_owned());
+    }
+    rules
 }
 
 pub(super) fn apply_page_colors(
     rows: &mut [ProjectRow],
     df: &DataFrame,
-    rules: &[PageColorRule],
+    rules: &[ColorRule],
     meta: &ProjectMeta,
     job: &JobContext,
 ) -> Result<(), AppError> {
-    for PageColorRule { rule, columns } in rules {
+    if rows.is_empty() || rules.is_empty() {
+        return Ok(());
+    }
+    let columns: Vec<_> = meta
+        .columns
+        .iter()
+        .map(|column| column.id.clone())
+        .collect();
+    let mut eligible = vec![true; rows.len()];
+    let flags = HashMap::new();
+    for rule in rules {
         job.check_cancelled()?;
-        // A malformed rule saved by an earlier version cannot block the table.
-        // Compile one rule per page, retaining at most one compiled tree.
-        let Ok(mut node) = PreparedNode::prepare(&rule.condition) else {
+        if !eligible.iter().any(|&uncolored| uncolored) {
+            break;
+        }
+        // Invalid saved colors must not prevent the page from loading.
+        let Ok(mut query) = PreparedQuery::prepare(&columns, None, None, Some(&rule.condition))
+        else {
             continue;
         };
-        let column_index = |name: &str| {
-            columns
-                .iter()
-                .position(|column| column.eq_ignore_ascii_case(name))
-        };
-        if meta.datetime_formats.is_some()
-            && node
-                .configure_datetime_formats(&|name| {
-                    column_index(name)
-                        .map_or(Ok(None), |index| meta.datetime_format(&columns[index]))
-                })
-                .is_err()
-        {
+        if query.configure_project_formats(meta, &columns).is_err() {
             continue;
         }
-        // A rule may refer to a column absent from this case. The bound
-        // evaluator treats an out-of-range slot as a missing cell.
-        let bound = node.bind_columns(&|name| column_index(name).unwrap_or(columns.len()));
-        let series = columns
-            .iter()
-            .map(|column| df.column(column.as_str()))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(anyhow::Error::from)?;
-        let mut cells = Vec::with_capacity(columns.len());
-        let mut joined = String::new();
-        let needs_joined = node.needs_joined_text();
-        for (position, row) in rows.iter_mut().enumerate() {
+        let Ok(Some(mask)) = query.evaluate(df, &flags, 0, Some(&eligible), job) else {
             job.check_cancelled()?;
-            if row.color.is_some() {
-                continue;
-            }
-            cells.clear();
-            joined.clear();
-            for column in &series {
-                let text = borrow_text(column.get(position).map_err(anyhow::Error::from)?);
-                if needs_joined {
-                    if let Some(text) = &text {
-                        append_searchable(&mut joined, text);
-                    }
-                }
-                cells.push(text);
-            }
-            if bound.eval_with_tags_and_check(
-                &cells,
-                &cells,
-                needs_joined.then_some(joined.as_str()),
-                &[],
-                &mut || job.check_cancelled(),
-            )? {
-                row.color = Some(rule.color.clone());
+            continue;
+        };
+        for (index, matched) in mask.into_iter().enumerate() {
+            if matched {
+                rows[index].color = Some(rule.color.clone());
+                eligible[index] = false;
             }
         }
     }

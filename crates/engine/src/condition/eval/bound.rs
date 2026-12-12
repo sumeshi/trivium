@@ -1,8 +1,6 @@
 use std::borrow::Cow;
 
-use super::{
-    EvalError, GroupKind, Op, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag,
-};
+use super::{EvalError, GroupKind, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag};
 use crate::error::AppError;
 
 /// Prepared predicates reference column slots, not per-row maps. `None` is
@@ -24,6 +22,20 @@ pub enum BoundNode<'a> {
 }
 
 impl PreparedNode {
+    pub(crate) fn resolve_single_scope(&mut self, column: &str) {
+        match self {
+            Self::Condition(condition) if condition.column.is_empty() => {
+                condition.column = column.to_owned();
+            }
+            Self::Group(group) => {
+                for child in &mut group.children {
+                    child.resolve_single_scope(column);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn conjunction(&self) -> &[Self] {
         match self {
             Self::Group(group) if group.kind == GroupKind::And => &group.children,
@@ -146,10 +158,9 @@ impl BoundNode<'_> {
                     Some(slot) => cells.get(*slot).and_then(Option::as_deref),
                     // An empty join is actual text only when at least one
                     // selected cell contains text, even an empty string.
-                    None if condition.op == Op::Regex => joined.filter(|text| {
+                    None => joined.filter(|text| {
                         !text.is_empty() || unscoped_cells.iter().any(Option::is_some)
                     }),
-                    None => joined,
                 })
                 .map_err(AppError::from),
             Self::Format { condition, .. } if condition.reads_json() => {

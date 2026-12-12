@@ -136,18 +136,7 @@ pub fn query_project_rows_with_selection(
         .cloned()
         .collect();
     let (visible_columns, mut page_projection) = page_projection(&meta, page_columns)?;
-    let color_rules = load_page_color_rules(&db, &project_dir, &columns);
-    // Color rules may read a hidden column. Add only rule columns that are not
-    // already part of the visible projection; they are evaluated separately
-    // and never become row data or cells.
-    if !color_rules.is_empty() {
-        let mut projected: std::collections::HashSet<_> = page_projection.iter().cloned().collect();
-        for column in color_rules.iter().flat_map(|rule| &rule.columns) {
-            if projected.insert(column.clone()) {
-                page_projection.push(column.clone());
-            }
-        }
-    }
+    let color_rules = load_page_color_rules(&db, &project_dir, &meta, &mut page_projection);
     page_projection.push(INTERNAL_ROW_ID.to_string());
 
     let offset = payload.offset.unwrap_or(0);

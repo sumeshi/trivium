@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-mod formats;
+pub(super) mod formats;
 mod text;
 
 use polars::prelude::*;
@@ -20,8 +20,7 @@ const EVAL_BATCH_ROWS: usize = 1024;
 /// Preparation tokenizes the search string, builds the condition tree, compiles
 /// regexes, and resolves the columns the tree actually reads. Evaluation then
 /// touches only those columns, plus the selected search scope when an unscoped
-/// predicate exists. Contains predicates read individual cells; other
-/// unscoped operations retain their joined-text semantics.
+/// predicate exists. Only multi-column scopes need joined text.
 pub struct PreparedQuery {
     node: Option<PreparedNode>,
     required_columns: Vec<String>,
@@ -48,21 +47,21 @@ impl PreparedQuery {
             .map(PreparedNode::prepare)
             .transpose()
             .map_err(AppError::from)?;
-        let node = match (search_node, condition) {
+        let mut node = match (search_node, condition) {
             (Some(search_node), Some(condition)) => Some(search_node.and(condition)),
             (Some(search_node), None) => Some(search_node),
             (None, Some(condition)) => Some(condition),
             (None, None) => None,
         };
-        Self::from_compiled_node(column_names, requested_columns, node)
-    }
-
-    fn from_compiled_node(
-        column_names: &[String],
-        requested_columns: Option<&[String]>,
-        node: Option<PreparedNode>,
-    ) -> Result<Self, AppError> {
         let mut query = Self::from_compiled_nodes(column_names, requested_columns, node.iter())?;
+        if let ([column], Some(node)) = (query.join_columns.as_slice(), node.as_mut()) {
+            node.resolve_single_scope(column);
+            if !query.required_columns.contains(column) {
+                query.required_columns.push(column.clone());
+            }
+            query.join_columns.clear();
+            query.needs_joined_text = false;
+        }
         query.node = node;
         Ok(query)
     }
@@ -97,10 +96,10 @@ impl PreparedQuery {
             node: None,
             required_columns,
             // Search-bar and structured predicates share the selected scope.
-            join_columns: if needs_unscoped_cells {
-                resolve_columns(column_names, requested_scope.unwrap_or(column_names))?
-            } else {
-                Vec::new()
+            join_columns: match (needs_unscoped_cells, requested_scope) {
+                (false, _) => Vec::new(),
+                (true, None) => column_names.to_vec(),
+                (true, Some(scope)) => resolve_columns(column_names, scope)?,
             },
             needs_joined_text,
             reads_tags,
@@ -171,7 +170,7 @@ impl PreparedQuery {
     pub(super) fn projection(&self) -> Vec<String> {
         let mut columns = self.required_columns.clone();
         for column in &self.join_columns {
-            if !columns.contains(column) {
+            if !self.required_columns.contains(column) {
                 columns.push(column.clone());
             }
         }
@@ -342,7 +341,7 @@ impl PreparedQuery {
     }
 }
 
-pub(super) fn borrow_text(value: AnyValue<'_>) -> Option<Cow<'_, str>> {
+fn borrow_text(value: AnyValue<'_>) -> Option<Cow<'_, str>> {
     match value {
         AnyValue::Null => None,
         AnyValue::String(text) => Some(Cow::Borrowed(text)),
@@ -350,7 +349,7 @@ pub(super) fn borrow_text(value: AnyValue<'_>) -> Option<Cow<'_, str>> {
     }
 }
 
-pub(super) fn append_searchable(joined: &mut String, text: &str) {
+fn append_searchable(joined: &mut String, text: &str) {
     if text.is_empty() {
         return;
     }
@@ -426,27 +425,22 @@ mod refinement_tests {
     #[test]
     fn refinement_recomputes_unscoped_text_and_tag_requirements() {
         let columns = ["value".to_string(), "other".to_string()];
-        let scope = ["value".to_string()];
+        let scope = &columns;
         let condition: Node = serde_json::from_value(json!({
             "column": "", "op": "regex", "values": ["^exact value$"]
         }))
         .unwrap();
-        let mut query = PreparedQuery::prepare(
-            &columns,
-            Some(&scope),
-            Some("@tag:review"),
-            Some(&condition),
-        )
-        .unwrap();
+        let mut query =
+            PreparedQuery::prepare(&columns, Some(scope), Some("@tag:review"), Some(&condition))
+                .unwrap();
         assert!(query.reads_tags && query.needs_joined_text);
-        assert!(query.refine(&columns, Some(&scope), 1, 0, 1, 1).unwrap());
+        assert!(query.refine(&columns, Some(scope), 1, 0, 1, 1).unwrap());
         assert!(!query.reads_tags && query.needs_joined_text);
-        assert_eq!(query.projection(), ["value"]);
-        let frame = DataFrame::new_infer_height(vec![Series::new(
-            "value".into(),
-            ["exact value", "other"],
-        )
-        .into()])
+        assert_eq!(query.projection(), ["value", "other"]);
+        let frame = DataFrame::new_infer_height(vec![
+            Series::new("value".into(), ["exact", "other"]).into(),
+            Series::new("other".into(), ["value", "value"]).into(),
+        ])
         .unwrap();
         assert_eq!(
             query
@@ -454,7 +448,7 @@ mod refinement_tests {
                 .unwrap(),
             Some(vec![true, false])
         );
-        assert!(query.refine(&columns, Some(&scope), 0, 1, 0, 1).unwrap());
+        assert!(query.refine(&columns, Some(scope), 0, 1, 0, 1).unwrap());
         assert!(query.projection().is_empty());
         assert!(!query.reads_tags && !query.needs_joined_text);
     }

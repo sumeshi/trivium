@@ -4,6 +4,13 @@ use crate::{error::AppError, models::ProjectMeta, project_io::INTERNAL_ORIGINAL}
 
 use super::{resolve_column, PreparedQuery};
 
+pub(in crate::ops::query) fn is_json_source(meta: &ProjectMeta) -> bool {
+    matches!(
+        meta.source_format.as_deref(),
+        Some("json" | "jsonl" | "ndjson")
+    )
+}
+
 impl PreparedQuery {
     pub(in crate::ops::query) fn configure_project_formats(
         &mut self,
@@ -19,10 +26,7 @@ impl PreparedQuery {
     }
 
     fn configure_json_formats(&mut self, meta: &ProjectMeta) -> Result<(), AppError> {
-        if !matches!(
-            meta.source_format.as_deref(),
-            Some("json" | "jsonl" | "ndjson")
-        ) {
+        if !is_json_source(meta) {
             return Ok(());
         }
         if let Some(node) = &mut self.node {

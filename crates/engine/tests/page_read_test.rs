@@ -361,3 +361,131 @@ fn sorted_pages_keep_the_requested_order_without_a_full_frame() {
 
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn saved_color_rules_do_not_require_columns_on_empty_pages() {
+    let _guard = page_test_guard();
+    let (root, store, id, columns) = setup_project();
+    ops::rules::save_color_rules(
+        &store,
+        ops::rules::SaveColorRulesPayload {
+            project_id: id,
+            rules: vec![trivium_engine::models::ColorRule {
+                name: "needle".into(),
+                color: "#f00".into(),
+                condition: serde_json::from_value(serde_json::json!({
+                    "column": common::id(&columns, "note"), "op": "eq", "values": ["needle"]
+                }))
+                .unwrap(),
+            }],
+        },
+    )
+    .unwrap();
+    for (search, offset, count) in [("absent", 0, 0), ("needle", 3, 3)] {
+        let spec = QuerySpec {
+            filters: QueryFilters {
+                search: Some(search.into()),
+                ..Default::default()
+            },
+            sort_key: Some(common::id(&columns, "id")),
+            ..Default::default()
+        };
+        reset_project_read_counters();
+        for _ in 0..2 {
+            let page = query(&store, id, spec.clone(), offset, PAGE);
+            assert_eq!(page.total_filtered_rows, count);
+            assert!(page.rows.is_empty());
+        }
+        assert_eq!(project_page_reads(), 0);
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn hidden_json_pattern_colors_follow_filter_matches_without_reading_flattened_arrays() {
+    use trivium_engine::project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID};
+    let _guard = page_test_guard();
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("colors.jsonl");
+    fs::write(
+        &source,
+        concat!(
+            "{\"id\":1,\"value\":[\"key\"]}\n",
+            "{\"id\":2,\"value\":[{\"key\":\"other\"}]}\n",
+            "{\"id\":3,\"value\":[{\"nested\":\"key\"}]}\n",
+        ),
+    )
+    .unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let id = ops::projects::create_project(
+        &store,
+        CreateProjectPayload {
+            path: source.to_string_lossy().into(),
+            description: None,
+            delimiter: None,
+            restore_annotations: None,
+            import_options: None,
+        },
+    )
+    .unwrap()
+    .meta
+    .id;
+    let ids = common::column_ids(&store, id);
+    let visible = common::id(&ids, "/id");
+    let rule: trivium_engine::models::ColorRule = serde_json::from_value(serde_json::json!({
+        "name": "Array values", "color": "#abc",
+        "condition": {"kind":"and", "children":[{
+            "columns": [common::id(&ids, "/value")],
+            "format": {"schemaVersion":1, "id":"key", "name":"Key", "pattern":"^key$"}
+        }]}
+    }))
+    .unwrap();
+    ops::rules::save_color_rules(
+        &store,
+        ops::rules::SaveColorRulesPayload {
+            project_id: id,
+            rules: vec![rule.clone()],
+        },
+    )
+    .unwrap();
+    let page = |projection: &[String], condition, sort_key| {
+        query_project_rows_with_projection(
+            &store,
+            QueryRowsPayload {
+                project_id: id,
+                spec: QuerySpec {
+                    filters: QueryFilters {
+                        condition,
+                        ..Default::default()
+                    },
+                    sort_key,
+                    sort_direction: Some("desc".into()),
+                },
+                offset: None,
+                limit: None,
+            },
+            Some(projection),
+            &JobContext::none(),
+        )
+        .unwrap()
+    };
+    let filtered = page(&[], Some(rule.condition.clone()), None);
+    assert_eq!(row_ids(&filtered), [0, 2]);
+    for projection in [vec![], vec![visible.clone()]] {
+        for sort in [None, Some(visible.clone()), Some(visible.clone())] {
+            reset_project_read_counters();
+            let response = page(&projection, None, sort.clone());
+            let mut expected = projection.clone();
+            expected.extend([INTERNAL_ORIGINAL.into(), INTERNAL_ROW_ID.into()]);
+            assert_eq!(last_page_projection(), expected);
+            let mut matched = Vec::new();
+            for row in &response.rows {
+                assert_eq!(row.cells.len(), projection.len());
+                if row.color.as_deref() == Some("#abc") {
+                    matched.push(row.row_index);
+                }
+            }
+            assert_eq!(matched, if sort.is_some() { [2, 0] } else { [0, 2] });
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! Unscoped conditions keep the original selected text for exact and regex ops.
 
+use serde_json::json;
 use std::fs;
-use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
     annotation::AnnotationPatch,
@@ -9,8 +9,12 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        projects::{create_project, CreateProjectPayload},
-        rows::{query_project_rows, QueryRowsPayload, QuerySpec},
+        projects::{
+            create_project,
+            datetime_format::{save_datetime_format, DateTimeFormatRequest},
+            CreateProjectPayload,
+        },
+        rows::{query_project_rows, QueryFilters, QueryRowsPayload, QuerySpec},
     },
     store::ProjectsStore,
 };
@@ -18,7 +22,7 @@ use trivium_engine::{
 mod common;
 
 #[test]
-fn regex_empty_matches_only_present_empty_text_even_when_joining_columns() {
+fn empty_text_matches_only_present_cells_even_when_joining_columns() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("case.jsonl");
     fs::write(
@@ -49,19 +53,28 @@ fn regex_empty_matches_only_present_empty_text_even_when_joining_columns() {
     let columns = common::column_ids(&store, project_id);
     let value = common::id(&columns, "/value");
     let other = common::id(&columns, "/other");
-    for (column, negated, expected) in [
-        (value.clone(), false, vec![0]),
-        (value.clone(), true, vec![1, 2, 3, 4]),
-        (String::new(), false, vec![0, 2]),
-        (String::new(), true, vec![1, 3, 4]),
+    let single = std::slice::from_ref(&value);
+    let joined = &[value.clone(), other][..];
+    for (column, scope, op, negated, expected) in [
+        (value.as_str(), joined, Op::Regex, false, vec![0]),
+        (value.as_str(), joined, Op::Regex, true, vec![1, 2, 3, 4]),
+        ("", single, Op::Eq, false, vec![0]),
+        ("", single, Op::In, false, vec![0]),
+        ("", single, Op::Ne, false, vec![1, 2, 3, 4]),
+        ("", joined, Op::Eq, false, vec![0, 2]),
+        ("", joined, Op::In, false, vec![0, 2]),
+        ("", joined, Op::Ne, false, vec![1, 3, 4]),
+        ("", joined, Op::Eq, true, vec![1, 3, 4]),
+        ("", joined, Op::Regex, false, vec![0, 2]),
+        ("", joined, Op::Regex, true, vec![1, 3, 4]),
     ] {
         let spec = QuerySpec {
             filters: QueryFilters {
-                search_columns: Some(vec![value.clone(), other.clone()]),
+                search_columns: Some(scope.to_vec()),
                 condition: Some(Node::Condition(Condition {
-                    column,
-                    op: Op::Regex,
-                    values: vec!["^$".into()],
+                    column: column.into(),
+                    op,
+                    values: vec![if op == Op::Regex { "^$" } else { "" }.into()],
                     negated,
                 })),
                 ..Default::default()
@@ -83,7 +96,8 @@ fn regex_empty_matches_only_present_empty_text_even_when_joining_columns() {
                 .iter()
                 .map(|row| row.row_index)
                 .collect::<Vec<_>>(),
-            expected
+            expected,
+            "{op:?} scope={scope:?} negated={negated}"
         );
         let preview = bulk_preview(
             &store,
@@ -101,6 +115,49 @@ fn regex_empty_matches_only_present_empty_text_even_when_joining_columns() {
         )
         .unwrap();
         assert_eq!(preview.count, expected.len());
+    }
+}
+
+#[test]
+fn a_single_search_column_uses_its_saved_datetime_format() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("timestamps.csv");
+    fs::write(&path, "stamp,key\n2026-04-12,alpha\n2026-12-04,beta\n").unwrap();
+    let store = ProjectsStore::new(root.path().join("projects")).unwrap();
+    let meta = create_project(
+        &store,
+        serde_json::from_value(json!({"path":path})).unwrap(),
+    )
+    .unwrap()
+    .meta;
+    let stamp = &meta.columns[0].id;
+    save_datetime_format(
+        &store,
+        DateTimeFormatRequest {
+            project_id: meta.id,
+            column_id: stamp.clone(),
+            pattern: Some("yyyy-dd-MM".into()),
+        },
+    )
+    .unwrap();
+    for scope in [
+        vec![stamp.clone()],
+        vec![stamp.clone(), stamp.to_ascii_uppercase()],
+    ] {
+        let page = query_project_rows(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":meta.id, "searchColumns":scope,
+                "condition":{"kind":"and","children":[
+                    {"column":"", "op":"ge", "values":["2026-07-01"]},
+                    {"column":meta.columns[1].id, "op":"regex", "values":["."]}
+                ]},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].row_index, 0);
     }
 }
 
