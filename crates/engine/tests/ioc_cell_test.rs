@@ -1,8 +1,8 @@
-use trivium_engine::annotation::AnnotationPatch;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+use trivium_engine::annotation::AnnotationPatch;
 
 use serde_json::Value;
 use trivium_engine::{
@@ -191,8 +191,8 @@ fn query_rules_export_and_import_with_the_current_five_column_header() {
         &["flag", "tag", "query", "column", "value"],
         vec![vec![
             "critical".into(),
-            "query".into(),
-            "powershell".into(),
+            "\u{85}query\u{feff}".into(),
+            "\u{feff} powershell \u{85}".into(),
             String::new(),
             String::new(),
         ]],
@@ -335,22 +335,21 @@ fn noncanonical_csv_headers_do_not_replace_saved_rules() {
         assert!(f.import(&source).is_err(), "{headers:?}");
         assert_eq!(f.rules_bytes(), saved);
     }
-    write_csv(
-        &source,
-        &["flag", "tag", "query", "column", "value"],
-        vec![vec![
-            "critical".into(),
-            "blank-cell".into(),
-            String::new(),
-            String::new(),
-            String::new(),
-        ]],
-    );
-    assert!(
-        f.import(&source).is_err(),
-        "a blank five-column cell row must not silently clear saved rules"
-    );
-    assert_eq!(f.rules_bytes(), saved);
+    for query in ["", " ", "\u{feff}", "\u{85}\u{feff} "] {
+        write_csv(
+            &source,
+            &["flag", "tag", "query", "column", "value"],
+            vec![vec![
+                "critical".into(),
+                "blank-cell".into(),
+                query.into(),
+                String::new(),
+                String::new(),
+            ]],
+        );
+        assert!(f.import(&source).is_err(), "blank query {query:?}");
+        assert_eq!(f.rules_bytes(), saved);
+    }
 }
 
 #[test]

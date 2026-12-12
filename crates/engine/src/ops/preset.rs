@@ -217,8 +217,7 @@ fn resolve_columns(
         remap_implicit_join_order(preset, target)?
     };
     if let Some(filters) = &preset.filters {
-        let original =
-            (!same_sources && !preset.columns.is_empty()).then_some(preset.columns.as_slice());
+        let original = (!same_sources).then_some(preset.columns.as_slice());
         validate_qualified_search(&filters.search, target, original)?;
     }
     let mut references = preset
@@ -410,9 +409,7 @@ fn validate_preset(preset: &PresetFile) -> Result<(), AppError> {
         if !unique_columns(filters.search_columns.iter().map(String::as_str).collect()) {
             return Err(AppError::Message("Invalid preset search columns.".into()));
         }
-        if !preset.columns.is_empty() {
-            validate_qualified_search(&filters.search, &preset.columns, None)?;
-        }
+        validate_qualified_search(&filters.search, &preset.columns, None)?;
     }
     if let Some(order) = &preset.column_order {
         if !unique_columns(order.iter().map(String::as_str).collect()) {

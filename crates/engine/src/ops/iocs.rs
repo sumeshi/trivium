@@ -141,7 +141,7 @@ fn prepare_project_entries(
     entries: Vec<IocEntry>,
 ) -> Result<Vec<IocEntry>, AppError> {
     let entries = prepare_ioc_entries_checked(entries, |rule, entry| {
-        for scope in search_scopes(ioc_query_text(&entry.query)) {
+        for scope in search_scopes(&entry.query) {
             resolve_query_scope(scope.name, &meta.columns, rule)?;
         }
         Ok(())
@@ -224,7 +224,6 @@ fn prepare_csv_query(
     direction: &CsvColumns,
     rule: usize,
 ) -> Result<String, AppError> {
-    let query = ioc_query_text(query);
     let mut query_size = query.len();
     let rewritten = rewrite_search_scopes(query, |scope, quoted| {
         let positional = is_positional_query_scope(scope);
@@ -289,11 +288,6 @@ fn prepare_csv_query(
     validate_search_query(&rewritten)
         .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?;
     Ok(rewritten)
-}
-
-fn ioc_query_text(query: &str) -> &str {
-    // The IOC editor also accepts a BOM as padding around the query.
-    query.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
 }
 
 fn resolve_query_scope<'a>(

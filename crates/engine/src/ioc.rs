@@ -80,7 +80,7 @@ pub fn read_ioc_csv(path: &Path) -> Result<Vec<IocEntry>> {
         let query = record.get(2).unwrap_or("").to_string();
         let column = record.get(3).unwrap_or("");
         let value = record.get(4).unwrap_or("");
-        let cell = if column.is_empty() && value.is_empty() && !query.trim().is_empty() {
+        let cell = if column.is_empty() && value.is_empty() && !trim_ioc_text(&query).is_empty() {
             None
         } else {
             Some(IocCellMatch {
@@ -209,9 +209,13 @@ fn prepare_ioc_iter(
     Ok(prepared)
 }
 
+fn trim_ioc_text(value: &str) -> &str {
+    value.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}')
+}
+
 fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>> {
     let flag = validate_ioc_flag(&entry.flag, location)?;
-    let query = entry.query.trim().to_string();
+    let query = trim_ioc_text(&entry.query).to_owned();
     if let Some(cell) = &entry.cell {
         if !query.is_empty() {
             bail!("{location}: choose a query or a literal cell match, not both.");
@@ -229,7 +233,7 @@ fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>
     }
     Ok(Some(IocEntry {
         flag,
-        tag: entry.tag.trim().into(),
+        tag: trim_ioc_text(&entry.tag).into(),
         query,
         cell: entry.cell,
         pending_apply: entry.pending_apply,

@@ -1,8 +1,8 @@
 //! Portable preset files: save and load across projects.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
@@ -1167,6 +1167,18 @@ fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering
     let swapped = create_project(&store, &input);
     let error = load_preset(&store, load_payload(Some(swapped), &destination)).unwrap_err();
     assert!(String::from(error).contains("refers to a different source"));
+
+    let mut preset: serde_json::Value =
+        serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
+    preset.as_object_mut().unwrap().remove("columns");
+    for columns in [None, Some(serde_json::json!([]))] {
+        if let Some(columns) = columns {
+            preset["columns"] = columns;
+        }
+        fs::write(&destination, preset.to_string()).unwrap();
+        let error = load_preset(&store, load_payload(Some(swapped), &destination)).unwrap_err();
+        assert!(String::from(error).contains("Unknown preset search column"));
+    }
     let _ = fs::remove_dir_all(root);
 }
 

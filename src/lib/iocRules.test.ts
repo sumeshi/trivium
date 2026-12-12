@@ -91,6 +91,14 @@ test("IOC queries need an effective term and complete OR operands before Save or
   }
 });
 
+test("saved and applied IOC tags use the same Unicode padding rules", () => {
+  for (const [tag, expected] of [["\u0085\uFEFFreview\u0085", "review"], ["\u0085", ""]]) {
+    const entry = { ...rule, tag };
+    assert.equal(prepareIocEntries([entry])[0].tag, expected);
+    assert.deepEqual(iocBulkArgs("case", entry).add_tags, expected ? [expected] : undefined);
+  }
+});
+
 test("IOC input feedback preserves existing quoted literals, OR shorthand and normal words", () => {
   assert.equal(requireIocQuery('\u0085\uFEFFhost:"\u0085"\uFEFF\u0085'), 'host:"\u0085"');
   assert.equal(requireIocQuery('host:\uFEFFdata'), 'host:\uFEFFdata');

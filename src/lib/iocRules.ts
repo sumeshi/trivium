@@ -61,7 +61,7 @@ const MAX_CELL_VALUE_BYTES = 64 * 1024;
 /** Saved cell rules use the same exact-value predicate as Filter in. */
 export function prepareIocEntry(entry: IocEntry, ruleNumber = 1): IocEntry | null {
   const location = `IOC rule ${ruleNumber}`;
-  const flag = requireIocFlag(entry.flag, location), tag = entry.tag.trim();
+  const flag = requireIocFlag(entry.flag, location), tag = normalizeSearchText(entry.tag);
   const query = normalizeSearchText(entry.query);
   const pending = entry.pendingApply ? { pendingApply: true } : {};
   if (entry.cell) {
