@@ -329,6 +329,46 @@ assert.equal(dialog.$capture_state().message,'Disk is full');
 dialog.$destroy();clearMocks();
 `));
 
+test("Appearance can remove an unreadable wallpaper and clears a failed settings message on retry", () => runSvelteTest(String.raw`
+globalThis.window={};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {initWallpaper,clearWallpaper,importWallpaper}=await import('./src/lib/appearance.ts');
+const {flushAllSaves}=await import('./src/lib/saveDrain.ts');
+let removed=false, saved;
+mockIPC((command,args)=>{
+ if(command==='read_preference') return null;
+ if(command==='load_wallpaper') throw new Error('Corrupt wallpaper');
+ if(command==='clear_wallpaper'){removed=true;return;}
+ if(command==='import_wallpaper') return {dataUrl:'data:image/png;base64,AA==',width:64,height:32};
+ if(command==='write_preference'){
+  const settings=JSON.parse(args.text);
+  if(settings.strength===47) throw new Error('Disk full');
+  saved=settings;
+  return;
+ }
+ throw new Error('Unexpected IPC '+command);
+});
+const Appearance=await compileHeadless('../app/AppearanceDialog');
+const dialog=await mountHeadless(Appearance);
+const state=()=>dialog.$capture_state();
+assert.equal(state().canRemoveWallpaper,false);
+await initWallpaper();await tick();
+assert.equal(state().canRemoveWallpaper,true);
+await state().run(clearWallpaper);
+assert.equal(removed,true);
+assert.equal(state().canRemoveWallpaper,false);
+await importWallpaper('/source/new.png');await tick();
+state().changeWallpaper({strength:47});
+await assert.rejects(flushAllSaves(),/save or export failed/);
+assert.equal(state().message,'Disk full');
+state().changeWallpaper({strength:75});
+await flushAllSaves();await tick();
+assert.equal(saved.strength,75);
+assert.equal(state().failed,false);
+assert.equal(state().message,'');
+dialog.$destroy();clearMocks();
+`));
+
 test("wallpaper slider coalesces file writes and normal close drains the last accepted setting", async () => {
   await environment(async f => {
     await initWallpaper();

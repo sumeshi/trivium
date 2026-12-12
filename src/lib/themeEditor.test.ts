@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { beginThemePreview, importThemeFile, setTheme, theme } from "./theme.ts";
+import { beginThemePreview, importThemeFile, initTheme, setTheme, theme } from "./theme.ts";
 import { createThemeDraft, THEME_FIELDS, themeContrastWarning, validThemeDraft, withPreviewColor } from "./themeEditor.ts";
 import { EDITABLE_THEME_COLORS, getUserTheme, normalizeThemeHex, themeTokens } from "./themeModel.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./saveDrain.ts";
@@ -101,6 +101,30 @@ test("editing previews paint only and cancel restores the selected theme without
     assert.equal(f.styles.size, 0); assert.equal(f.attrs.get("data-theme"), "dark");
     assert.equal(f.writes.length, writes);
     await flushAllSaves();
+  });
+});
+
+test("a preview cancelled before or after startup finishes restores the saved theme", async () => {
+  await environment(async f => {
+    for (const closeEarly of [true, false]) {
+      await setTheme("light");
+      const gate = deferred();
+      f.files.set("/managed/theme.json", JSON.stringify({ version: 2, theme: "dark" }));
+      f.holdRead("/managed/theme.json", gate.promise);
+      const startup = initTheme();
+      await turn();
+      const preview = beginThemePreview();
+      preview.apply(createThemeDraft("trivium", "startup-copy"));
+      if (closeEarly) preview.cancel();
+      gate.resolve();
+      await startup;
+      assert.equal(get(theme), "dark");
+      if (!closeEarly) {
+        assert.equal(f.attrs.get("data-theme"), "trivium");
+        preview.cancel();
+      }
+      assert.equal(f.attrs.get("data-theme"), "dark");
+    }
   });
 });
 

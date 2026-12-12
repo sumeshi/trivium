@@ -52,7 +52,7 @@ export async function initWallpaper() {
       const loaded = await invoke<WallpaperImage | null>("load_wallpaper");
       image = loaded ? parseWallpaperImage(loaded) : null;
       wallpaperWarning.set("");
-    } catch { wallpaperWarning.set("Could not load the background image. Choose it again."); }
+    } catch { wallpaperWarning.set("Could not load the background image. Choose it again or remove it."); }
     wallpaper.update(current => ({ ...current, image }));
   });
   pendingImage = operation.catch(() => {});

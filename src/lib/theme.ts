@@ -13,6 +13,7 @@ const THEME_KEY = "trivium:theme";
 const MAX_USER_THEMES = 128;
 let themeRevision = 0;
 let explicitSelectionRevision = 0;
+let previewOwner: number | null = null;
 let writeIntent = 0;
 let lastSelectedWrite = 0;
 let catalogRevision = 0;
@@ -25,6 +26,12 @@ export const themeCatalogWarning = writable("");
 
 function applyThemeAttr(next: Theme) {
   applyDefinition(themeBase(next), getUserTheme(next)?.colors ?? {});
+}
+function selectTheme(next: Theme) {
+  themeRevision += 1;
+  previewOwner = null;
+  applyThemeAttr(next);
+  theme.set(next);
 }
 function applyDefinition(base: UserTheme["base"], colors: UserTheme["colors"]) {
   const root = document.documentElement;
@@ -59,6 +66,7 @@ function cacheThemePreference(preference: string) {
 export async function initTheme() {
   const revision = ++themeRevision;
   explicitSelectionRevision += 1;
+  previewOwner = null;
   const load = ++catalogLoad, readAt = catalogRevision;
   try {
     const directory = await themeDirectory();
@@ -89,7 +97,8 @@ export async function initTheme() {
     try { cached = parseSavedTheme(localStorage.getItem(THEME_KEY)); } catch {}
   }
   const next = saved ?? cached ?? DEFAULT_THEME;
-  applyThemeAttr(next); theme.set(next);
+  if (previewOwner === null) applyThemeAttr(next);
+  theme.set(next);
 }
 function persistTheme(next: Theme) {
   const preference = JSON.stringify(createThemePreference(next), null, 2);
@@ -102,8 +111,8 @@ export function setTheme(next: Theme): Promise<void> {
   const selected = parseTheme(next);
   if (!selected) return Promise.resolve();
   return acceptSave(() => {
-    themeRevision += 1; explicitSelectionRevision += 1;
-    applyThemeAttr(selected); theme.set(selected);
+    explicitSelectionRevision += 1;
+    selectTheme(selected);
     return persistTheme(selected);
   });
 }
@@ -155,9 +164,8 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
     }
   }, () => !writingProfile);
   if (selected && maySelect()) {
-    themeRevision += 1;
     lastSelectedWrite = intent;
-    applyThemeAttr(value); theme.set(value);
+    selectTheme(value);
     cacheThemePreference(preference);
   }
   return saved;
@@ -166,12 +174,11 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
 /** A preview changes paint only. Its owner can neither cancel nor save over a
  * later explicit theme choice, startup restore, or another editor preview. */
 export function beginThemePreview() {
-  const owner = ++themeRevision;
   const selectionRevision = ++explicitSelectionRevision;
-  let ended = false;
+  previewOwner = selectionRevision;
   let saving = false;
   applyThemeAttr(get(theme));
-  const current = () => !ended && owner === themeRevision;
+  const current = () => previewOwner === selectionRevision;
   return {
     apply(input: UserTheme): boolean {
       if (!current() || saving) return false;
@@ -180,8 +187,10 @@ export function beginThemePreview() {
       return true;
     },
     cancel(): void {
-      if (current()) { themeRevision += 1; explicitSelectionRevision += 1; applyThemeAttr(get(theme)); }
-      ended = true;
+      if (!current()) return;
+      previewOwner = null;
+      explicitSelectionRevision += 1;
+      applyThemeAttr(get(theme));
     },
     save(input: UserTheme): Promise<Theme> {
       if (!current()) return Promise.reject(new Error("The selected theme changed. Reopen the color editor."));
@@ -189,7 +198,7 @@ export function beginThemePreview() {
       const definition = parseUserTheme(input);
       saving = true;
       return acceptSavePreparation(() => storeUserTheme(definition, selectionRevision, ++writeIntent))
-        .then(() => { ended = true; return `user:${definition.id}` as Theme; }).finally(() => { saving = false; });
+        .then(() => `user:${definition.id}` as Theme).finally(() => { saving = false; });
     },
   };
 }

@@ -22,6 +22,11 @@
   let savingTheme = false;
   let message = '';
   let failed = false;
+  let messageRevision = 0;
+  const resetMessage = () => {
+    message = ''; failed = false;
+    return ++messageRevision;
+  };
   let draft: UserTheme | null = null;
   let initialDraft: UserTheme | null = null;
   let paintedDraft: UserTheme | null = null;
@@ -29,6 +34,7 @@
   const composition = createCompositionGuard();
   $: validDraft = draft ? validThemeDraft(draft) : null;
   $: contrastWarning = paintedDraft ? themeContrastWarning(paintedDraft) : '';
+  $: canRemoveWallpaper = Boolean($wallpaper.image || $wallpaperWarning);
   export function hasUnsavedTheme(): boolean {
     return !savingTheme && draft !== null && JSON.stringify(draft) !== JSON.stringify(initialDraft);
   }
@@ -52,7 +58,7 @@
     initialDraft = structuredClone(draft);
     paintedDraft = structuredClone(draft);
     preview = beginThemePreview(); preview.apply(paintedDraft);
-    message = ''; failed = false;
+    resetMessage();
     void tick().then(() => {
       if (!draft || busy) return;
       focusThemeDraft();
@@ -80,7 +86,7 @@
     // The focused control may be disabled for this operation. Move focus
     // before that update so the WebView cannot fall back to the workspace.
     dialog?.focus({ preventScroll: true });
-    busy = true; message = ''; failed = false;
+    busy = true; resetMessage();
     try { await operation(); }
     catch (error) { failed = true; message = errorMessage(error, 'Could not update appearance.'); }
     finally {
@@ -128,7 +134,9 @@
     if (typeof selected === 'string') await importWallpaper(selected);
   }));
   const changeWallpaper = (patch: Partial<WallpaperSettings>) => {
+    const revision = resetMessage();
     void setWallpaperSettings({ ...$wallpaper.settings, ...patch }).catch(error => {
+      if (revision !== messageRevision) return;
       failed = true; message = errorMessage(error, 'Could not save background settings.');
     });
   };
@@ -188,7 +196,7 @@
       <section class="settings-section" aria-labelledby="appearance-background-title">
         <div class="settings-heading"><h3 id="appearance-background-title">Table wallpaper</h3><span>PNG / JPEG / WebP</span></div>
         <div class="actions dialog-actions"><button disabled={busy} on:click={chooseWallpaper}>Choose image…</button>
-          <button disabled={busy || !$wallpaper.image} on:click={() => run(clearWallpaper)}>Remove</button></div>
+          <button disabled={busy || !canRemoveWallpaper} on:click={() => run(clearWallpaper)}>Remove</button></div>
         <label class="check"><input type="checkbox" disabled={busy || !$wallpaper.image} checked={$wallpaper.settings.enabled} on:change={event => changeWallpaper({ enabled: event.currentTarget.checked })} />Enable background</label>
         <div class="setting"><label for="wallpaper-strength">Strength</label><output for="wallpaper-strength">{$wallpaper.settings.strength}%</output></div>
         <input id="wallpaper-strength" type="range" min="0" max="100" step="1" disabled={busy || !$wallpaper.image} value={$wallpaper.settings.strength} on:input={event => changeWallpaper({ strength: Number(event.currentTarget.value) })} />
