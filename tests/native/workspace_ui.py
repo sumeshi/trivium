@@ -69,13 +69,16 @@ FLAGS = [("Safe", "safe"), ("Suspicious", "suspicious"), ("Critical", "critical"
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
 HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "open_nearby_csv", "extract_values"}
 IPC_COMMANDS = frozenset({
+    "read_import_text", "read_preference", "write_preference", "preview_import", "preview_skipped_records",
+    "choose_save_destination", "export_definition_file", "export_import_report", "list_project_tags",
+    "preview_datetime_format", "save_datetime_format", "cancel_operation_request",
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
     "list_projects", "create_project", "delete_project", "project_exists", "load_project", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "cancel_job", "cancel_request_jobs", "active_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project",
-    "column_stats", "duplicate_rows", "search_projects", "histogram", "group_tree", "open_group_csv", "open_nearby_csv",
-    "time_analysis", "surrounding_rows", "bulk_preview", "bulk_update", "bulk_undo",
+    "column_stats", "histogram", "group_tree", "open_group_csv", "open_nearby_csv",
+    "time_analysis", "bulk_preview", "bulk_update", "bulk_undo",
     "save_color_rules", "color_rules", "save_preset", "load_preset", "validate_condition_values",
     "load_view_state", "save_view_state", "finish_app_close", "cancel_app_close", "app_close_requested",
 })
@@ -1272,7 +1275,7 @@ def main() -> None:
             emit_workspace_js_errors(js_errors, report["stages"])
             assert not js_errors
             errors = [entry for session in sessions for entry in session["ipc"] if "error" in entry]
-            cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"query_project_rows", "load_project", "locate_project_row", "get_cell", "get_row_cells", "surrounding_rows", "group_tree", "bulk_preview"}]
+            cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"query_project_rows", "load_project", "locate_project_row", "get_cell", "get_row_cells", "group_tree", "bulk_preview"}]
             # The feedback scenario deliberately types one invalid timestamp;
             # its query must reject that exact literal rather than coerce it.
             expected_invalid = [entry for entry in errors if entry["name"] == "query_project_rows"

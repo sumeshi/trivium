@@ -9,7 +9,7 @@ from refinement_imports import verify_import_identity
 from refinement_grouping import verify_grouping
 from row_navigation import wait_for
 
-READS = {"query_project_rows", "locate_project_row", "column_stats", "histogram", "time_analysis", "group_tree", "get_cell", "surrounding_rows"}
+READS = {"query_project_rows", "locate_project_row", "column_stats", "histogram", "time_analysis", "group_tree", "get_cell"}
 
 
 def _scope(web, label: str) -> None:

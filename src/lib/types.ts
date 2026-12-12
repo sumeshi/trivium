@@ -67,7 +67,6 @@ export type HistogramBucket = Wire.HistogramBucket;
 export type Histogram = Omit<Wire.Histogram, "kind"> & { kind: ColumnKind };
 export type TimeSpan = Wire.TimeSpan;
 export type TimeAnalysis = Wire.TimeAnalysis;
-export interface SurroundingRows { rows: ProjectRow[]; offset: number; total: number }
 export type GroupTreeNode = Omit<Wire.GroupTreeNode, "value" | "children"> & {
   value: unknown;
   children: GroupTreeNode[];
