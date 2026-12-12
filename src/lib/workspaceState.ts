@@ -367,7 +367,10 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     try {
       const api = get(backend);
       if (!api) throw new Error("Backend is not available.");
-      const updated = await api.updateFlag({ projectId, rowIndex, ...snapshot });
+      const updated = await api.updateFlag({
+        projectId, rowIndex, ...snapshot,
+        ...(snapshot.memo !== undefined ? { expectedMemo: row.memo ?? null } : {}),
+      });
       if (!isCurrent()) return false;
       if (updated.revision >= state.revision) {
         state.confirmed = { flag: normalizeFlag(updated.entry?.flag), memo: updated.entry?.memo ?? "",

@@ -1,6 +1,6 @@
 import type { AnnotationPatch, Backend, BulkAnnotateArgs } from "./backend";
 import type { BulkApplied, QueryFilters } from "./types";
-import { errorMessage } from "./errors.ts";
+import { BulkPreviewStaleError, isBulkPreviewStale } from "./errors.ts";
 
 export type BulkTarget = "selection" | "filtered" | "all";
 export type BulkFlag = "keep" | NonNullable<AnnotationPatch["flag"]>;
@@ -70,8 +70,8 @@ export async function applyBulkAnnotation(
     if (preview.count === 0) return { updated: 0 };
     return await api.bulkUpdate({ ...snapshot, previewToken: preview.previewToken });
   } catch (error) {
-    if (["Target changed; preview again.", "Annotations changed; preview again."].includes(errorMessage(error))) {
-      throw new Error("Target changed. Apply again.");
+    if (isBulkPreviewStale(error)) {
+      throw new BulkPreviewStaleError("Target changed. Apply again.");
     }
     throw error;
   }

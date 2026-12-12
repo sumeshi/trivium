@@ -11,7 +11,7 @@ import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVer
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
-import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isResultChanged } from "./errors.ts";
+import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
 import type {
   CellKind,
@@ -109,6 +109,7 @@ export type AnnotationPatch = Partial<Omit<Wire.AnnotationPatch, "flag" | "tags"
 export interface UpdateFlagArgs extends AnnotationPatch {
   projectId: string;
   rowIndex: number;
+  expectedMemo?: string | null;
 }
 
 export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "change"> & { changed: boolean };
@@ -376,14 +377,16 @@ function invokeOwned<T>(command: string, wire: Record<string, unknown>, owner: R
   return invoke<T>(command, { ...wire, requestId: owner.requestId });
 }
 
+function rethrowConflict(projectId: string, error: unknown): never {
+  if (isResultChanged(error) || isMemoConflict(error)) markBulkAnnotationsChanged(projectId);
+  throw error;
+}
+
 function invokeResult<T>(
   command: string, payload: Record<string, unknown>, args: BulkAnnotateArgs | ExportProjectArgs,
 ): Promise<T> {
   if (args.expectedResultToken) payload.expectedResultToken = args.expectedResultToken;
-  return invokeOwned<T>(command, { payload }, args).catch(error => {
-    if (isResultChanged(error)) markBulkAnnotationsChanged(args.projectId);
-    throw error;
-  });
+  return invokeOwned<T>(command, { payload }, args).catch(error => rethrowConflict(args.projectId, error));
 }
 
 function bulkFields(args: BulkAnnotateArgs) {
@@ -688,7 +691,7 @@ class NativeBackend implements Backend {
     return queueAnnotationWrite(snapshot.projectId, () => persistAndApplyIocRule({
       saveIocs: payload => this.performSaveIocs(payload),
       bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
-    }, snapshot, progress), { expectedFailure: isIocRuleSourceError });
+    }, snapshot, progress), { expectedFailure: error => isIocRuleSourceError(error) || isResultChanged(error) });
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {
@@ -769,12 +772,13 @@ class NativeBackend implements Backend {
         payload: {
           projectId: snapshot.projectId,
           row_index: snapshot.rowIndex,
+          ...(snapshot.expectedMemo !== undefined ? { expectedMemo: snapshot.expectedMemo } : {}),
           ...fields,
         },
-      });
+      }).catch(error => rethrowConflict(snapshot.projectId, error));
       if (change) markAnnotationsChanged(snapshot.projectId, change);
       return { ...result, changed: Boolean(change) };
-    }, { affectsFilters: Object.keys(fields).some(key => key !== "memo") });
+    }, { expectedFailure: isMemoConflict, affectsFilters: Object.keys(fields).some(key => key !== "memo") });
   }
 
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult> {

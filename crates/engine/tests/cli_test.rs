@@ -1049,3 +1049,48 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
     writer.finish();
     reader.finish();
 }
+
+#[test]
+fn checked_note_edits_compare_only_the_saved_note_before_changing_any_field() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("notes.csv");
+    fs::write(&source, "item\nalpha\n").unwrap();
+    let workspace = root.path().join("cases");
+    let mut editor = Session::start(&workspace);
+    let mut writer = Session::start(&workspace);
+    let case = editor.call("import", json!({"path":source}));
+    let id = &case["meta"]["id"];
+    let first = writer.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"expectedMemo":null,"memo":"new\r\nnote"}),
+    );
+    for expected in [json!(null), json!(""), json!("new\nnote")] {
+        let stale = editor.request(
+            "update_flag",
+            json!({"projectId":id,"row_index":0,"expectedMemo":expected,
+                   "memo":null,"flag":"critical","add_tags":["stale"],"bookmarked":true}),
+        );
+        assert_eq!(stale["ok"], false);
+        assert_eq!(
+            stale["error"]["message"],
+            "The saved note changed. Review it before saving again."
+        );
+    }
+    let page = editor.call("query", json!({"projectId":id}));
+    assert_eq!(page["annotation_revision"], first["revision"]);
+    assert_eq!(page["rows"][0]["memo"], "new\r\nnote");
+    assert_eq!(page["annotated_total"], 0);
+    writer.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"add_tags":["other"],"expectedMemo":"stale"}),
+    );
+    let cleared = editor.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"expectedMemo":"new\r\nnote","memo":null}),
+    );
+    assert!(cleared["entry"]["memo"].is_null());
+    assert_eq!(cleared["entry"]["tags"], json!(["other"]));
+    assert_eq!(cleared["entry"]["bookmarked"], false);
+    writer.finish();
+    editor.finish();
+}

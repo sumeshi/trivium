@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
+    error::AppError,
     jobs::JobContext,
     models::{AnnotationChange, FlagEntry, UpdateFlagResponse},
 };
@@ -188,9 +189,26 @@ pub fn patch_flag_atomic(
     index: usize,
     patch: &AnnotationPatch,
 ) -> Result<UpdateFlagResponse> {
+    Ok(patch_flag_if_current(path, index, patch, None)?)
+}
+
+pub(crate) fn patch_flag_if_current(
+    path: &Path,
+    index: usize,
+    patch: &AnnotationPatch,
+    expected_memo: Option<&str>,
+) -> Result<UpdateFlagResponse, AppError> {
     let mut db = connection(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(anyhow::Error::from)?;
     let previous = read_entry(&tx, index)?;
+    if patch.memo.is_some() {
+        let saved = previous.as_ref().and_then(|entry| entry.memo.as_deref());
+        if expected_memo.is_some_and(|expected| expected != saved.unwrap_or_default()) {
+            return Err(AppError::MemoConflict);
+        }
+    }
     let entry = apply_annotation_patch(previous.as_ref(), patch);
     let change = (entry != previous).then(|| {
         let before = previous.as_ref();
@@ -212,7 +230,7 @@ pub fn patch_flag_atomic(
     } else {
         revision_and_flagged_count(&tx)?
     };
-    tx.commit()?;
+    tx.commit().map_err(anyhow::Error::from)?;
     Ok(UpdateFlagResponse {
         entry,
         revision,

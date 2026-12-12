@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createBackend } from "./backend.ts";
+import { flushAllSaves } from "./saveDrain.ts";
 import { get } from "svelte/store";
 import { annotationVersions, forgetAnnotationVersion } from "./annotationVersions.ts";
 import type { BulkAnnotateArgs, BulkUndoArgs, UpdateFlagArgs } from "./backend.ts";
@@ -45,6 +46,30 @@ test("stale bulk and export targets trigger a refresh and leave the save queue u
     assert.deepEqual(commands, ["bulk_preview", "export_project", "export_project"]);
   });
   forgetAnnotationVersion(projectId);
+});
+
+test("a stale bulk preview refreshes the results without blocking a retry, export or close", async () => {
+  for (const reason of ["Target changed; preview again.", "Annotations changed; preview again."]) {
+    const projectId = reason;
+    let attempts = 0;
+    await withBackend(async command => {
+      if (command === "bulk_preview") return { count: 1, previewToken: "token" };
+      if (command === "bulk_update") {
+        if (++attempts === 1) throw reason;
+        return { updated: 1 };
+      }
+      assert.equal(command, "export_project");
+      return { rows: 1, columns: [], warnings: [] };
+    }, async api => {
+      const apply = () => api.bulkApply({ projectId, target: "filtered", memo: "note" }, () => true);
+      await assert.rejects(apply(), /Target changed. Apply again/);
+      assert.equal(get(annotationVersions)[projectId], 1);
+      assert.deepEqual(await apply(), { updated: 1 });
+      await api.exportProject({ projectId, destination: "/synthetic/result.csv" });
+      await flushAllSaves();
+    });
+    forgetAnnotationVersion(projectId);
+  }
 });
 
 test("the whole Apply follows earlier edits and precedes export and later edits, even while its preview waits", async () => {

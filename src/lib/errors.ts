@@ -9,8 +9,21 @@ export function errorMessage(error: unknown, fallback = "Operation failed."): st
   return fallback;
 }
 
+export function isMemoConflict(error: unknown): boolean {
+  return errorMessage(error) === "The saved note changed. Review it before saving again.";
+}
+
+export function isBulkPreviewStale(error: unknown): boolean {
+  const message = errorMessage(error);
+  return message === "Target changed; preview again." || message === "Annotations changed; preview again.";
+}
+
+export class BulkPreviewStaleError extends Error {}
+
 export function isResultChanged(error: unknown): boolean {
-  return errorMessage(error) === "The current results changed. Refresh the table and try again.";
+  return error instanceof BulkPreviewStaleError || isBulkPreviewStale(error) ||
+    errorMessage(error) === "Selected rows are no longer in the current result. Select again." ||
+    errorMessage(error) === "The current results changed. Refresh the table and try again.";
 }
 
 export function isJobCancelled(error: unknown): boolean {

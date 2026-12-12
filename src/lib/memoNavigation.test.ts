@@ -99,3 +99,68 @@ for(const success of [false,true]){
  dialog.$destroy();
 }
 `));
+
+test('note conflicts keep the draft and compare each retry to the last reviewed note', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {createWorkspaceState}=await import('./src/lib/workspaceState.ts');
+const {createBackend}=await import('./src/lib/backend.ts');
+const {flushAllSaves}=await import('./src/lib/saveDrain.ts');
+const {annotationVersions}=await import('./src/lib/annotationVersions.ts');
+globalThis.window={};
+const workspace=globalThis.__workspace=createWorkspaceState();
+const Dialog=await compileHeadless('MemoEditorDialog');
+const dialog=await mountHeadless(Dialog);
+const projectId='note-conflict';
+const opened={row_index:4,memo:'original',tags:[],bookmarked:false,flag:'',cells:{}};
+workspace.currentProjectId.set(projectId);
+workspace.projectDetail.set({project:{meta:{id:projectId}}});
+workspace.backend.set(createBackend());
+workspace.editMemo(opened,projectId,null);
+const writes=[];
+let current='updated by bulk';
+mockIPC((command,args)=>{
+ const p=args.payload;
+ assert.equal(p.projectId,projectId);
+ if(command==='query_project_rows'){
+  assert.equal(p.offset,4);
+  assert.equal(p.limit,1);
+  assert.deepEqual(args.pageColumns,[]);
+  assert.equal(p.flagFilter,'all');
+  return {rows:[{...opened,memo:current}]};
+ }
+ assert.equal(command,'update_flag');
+ writes.push(p);
+ if('memo' in p&&(p.expectedMemo??'')!==(current??''))throw new Error('The saved note changed. Review it before saving again.');
+ return {entry:{...opened,memo:p.memo??current,tags:p.add_tags},revision:3,flaggedRecords:0};
+});
+try{
+ dialog.$inject_state({memoDraft:'my draft',tagDraft:'review'});
+ for(const saved of ['updated by bulk',null]){
+  current=saved;
+  await dialog.$capture_state().saveMemo();
+  const state=dialog.$capture_state();
+  assert.equal(state.memoDraft,'my draft');
+  assert.deepEqual(state.tagList,['review']);
+  assert.equal(state.conflictMemo,current??'');
+  assert.equal(dialog.hasUnsavedChanges(),true);
+  assert.match(state.memoError,/saved note changed/);
+ }
+ assert.equal(get(annotationVersions)[projectId],2);
+ await dialog.$capture_state().saveMemo();
+ assert.deepEqual(writes.map(p=>p.expectedMemo),['original','updated by bulk','']);
+ assert.equal(writes.at(-1).memo,'my draft');
+ assert.deepEqual(writes.at(-1).add_tags,['review']);
+ assert.equal(get(workspace.memoEditor),null);
+ current='saved\r\nverbatim';
+ workspace.editMemo(opened,projectId,null);
+ await tick();
+ dialog.$inject_state({memoDraft:'',tagDraft:'keep'});
+ await dialog.$capture_state().saveMemo();
+ dialog.$capture_state().useSavedNote();
+ assert.equal(dialog.$capture_state().memoDraft,current);
+ await dialog.$capture_state().saveMemo();
+ assert.deepEqual(writes.at(-1),{projectId,row_index:4,add_tags:['keep']});
+ await flushAllSaves();
+}finally{dialog.$destroy();workspace.dispose();clearMocks();}
+`));

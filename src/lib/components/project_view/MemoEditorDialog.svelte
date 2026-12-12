@@ -3,6 +3,8 @@
   import { get } from 'svelte/store';
   import { createCompositionGuard, isTabKey } from '../../keyboard';
   import { buildMemoPatch } from '../../memoAnnotation';
+  import { errorMessage, isMemoConflict } from '../../errors';
+  import type { CachedRow } from './state';
   import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
   import { useWorkspace } from "../../workspaceContext";
   const {
@@ -14,6 +16,9 @@
   let memoDraft = '';
   let memoSaving = false;
   let memoError: string | null = null;
+  let conflictMemo: string | null = null;
+  let readingConflict = false;
+  let savedNoteEl: HTMLTextAreaElement | null = null;
   let textareaEl: HTMLTextAreaElement | null = null;
   let tagInputEl: HTMLInputElement | null = null;
   let backdropEl: HTMLDivElement | null = null;
@@ -24,10 +29,21 @@
   const memoComposition = createCompositionGuard();
   const tagComposition = createCompositionGuard();
 
+  const baseline = (row: CachedRow) => conflictMemo === null ? row : { ...row, memo: conflictMemo };
+  $: replacing = conflictMemo !== null && memoDraft !== conflictMemo;
+
+  const useSavedNote = () => {
+    if (conflictMemo === null) return;
+    memoDraft = conflictMemo;
+    memoText = createTextareaTextEditor();
+    textareaEl?.focus();
+  };
+
   export function hasUnsavedChanges(): boolean {
     const editor = get(memoEditor);
+    if (editor && readingConflict) return true;
     if (!editor || memoSaving) return false;
-    return tagDraft.trim().length > 0 || Object.keys(buildMemoPatch(editor.row, {
+    return tagDraft.trim().length > 0 || Object.keys(buildMemoPatch(baseline(editor.row), {
       memo: memoDraft, tags: tagList, bookmarked: bookmarkDraft,
     })).length > 0;
   }
@@ -104,7 +120,8 @@
     const editor = get(memoEditor);
     if (!editor || memoSaving) return;
     addTags();
-    const patch = buildMemoPatch(editor.row, { memo: memoDraft, tags: tagList, bookmarked: bookmarkDraft });
+    const row = baseline(editor.row);
+    const patch = buildMemoPatch(row, { memo: memoDraft, tags: tagList, bookmarked: bookmarkDraft });
     if (Object.keys(patch).length === 0) {
       closeMemoEditor();
       return;
@@ -122,7 +139,7 @@
     backdropEl?.focus();
 
     try {
-      const saved = await saveAnnotation(editor.projectId, editor.row, patch);
+      const saved = await saveAnnotation(editor.projectId, row, patch);
       if (!saved || get(currentProjectId) !== editor.projectId) return;
 
       dispatch('notify', { message: 'Note updated.', tone: 'success' });
@@ -130,16 +147,38 @@
         closeMemoEditor();
       }
     } catch (error) {
+      if (get(currentProjectId) !== editor.projectId || get(memoEditor) !== editor) return;
+      if (isMemoConflict(error)) {
+        readingConflict = true;
+        try {
+          // The row may no longer belong to the active filter.
+          const page = await backendInstance.queryProjectRows({
+            projectId: editor.projectId, offset: editor.rowIndex, limit: 1, pageColumns: [],
+            search: '', searchColumns: [], condition: null, flagFilter: 'all', bookmarkedOnly: false,
+            sortKey: null, sortDirection: 'asc',
+          });
+          if (get(memoEditor) !== editor) return;
+          const latest = page.rows[0];
+          if (latest?.row_index !== editor.rowIndex) throw new Error('Note unavailable.');
+          conflictMemo = latest.memo ?? '';
+          memoError = errorMessage(error);
+        } catch {
+          if (get(memoEditor) === editor) memoError = 'The saved note changed and could not be loaded. Retry to check it again.';
+        }
+        return;
+      }
       console.error('saveMemo: Backend updateFlag failed:', error);
-      if (get(currentProjectId) !== editor.projectId) return;
       // The saved baseline is restored by the workspace; keep the draft for retry.
       memoError = 'Failed to update note.';
       dispatch('notify', { message: 'Failed to update note.', tone: 'error' });
     } finally {
-      memoSaving = false;
+      if (get(memoEditor) === editor) {
+        memoSaving = false;
+        readingConflict = false;
+      }
       if (get(memoEditor) === editor && memoError) {
         await tick();
-        if (get(memoEditor) === editor) textareaEl?.focus();
+        if (get(memoEditor) === editor) (savedNoteEl ?? textareaEl)?.focus();
       }
     }
   };
@@ -187,6 +226,8 @@
     bookmarkDraft = editor.row.bookmarked ?? false;
     memoError = null;
     memoSaving = false;
+    conflictMemo = null;
+    readingConflict = false;
     memoComposition.reset();
     tagComposition.reset();
     await tick();
@@ -242,7 +283,7 @@
           on:compositionend={memoComposition.end}
           on:keydown={(event) => {
             if (memoComposition.blocksShortcut(event)) return;
-            if (event.key === 'Enter' && !event.shiftKey && !memoSaving) {
+            if (event.key === 'Enter' && !event.shiftKey && !memoSaving && conflictMemo === null) {
               event.preventDefault();
               event.stopPropagation();
               saveMemo();
@@ -297,12 +338,22 @@
         <span>★ Bookmark</span>
       </label>
       {#if memoError}
-        <p class="memo-error">{memoError}</p>
+        <p class="memo-error" role="alert">{memoError}</p>
+      {/if}
+      {#if conflictMemo !== null}
+        <label class="memo-editor-label">
+          <span>Saved note</span>
+          <textarea bind:this={savedNoteEl} readonly rows="3" value={textForTextarea(conflictMemo)} placeholder="No saved note"
+            on:copy={event => copyTextareaText(conflictMemo ?? '', event)}></textarea>
+        </label>
       {/if}
       <div class="cell-dialog-actions note-actions dialog-actions">
         <button type="button" class="ghost" on:click={closeMemoEditor} disabled={memoSaving}>Cancel</button>
+        {#if replacing}
+          <button type="button" class="ghost" on:click={useSavedNote} disabled={memoSaving}>Use saved note</button>
+        {/if}
         <button type="button" class="primary" on:click={saveMemo} disabled={memoSaving}>
-          {memoSaving ? 'Saving…' : 'Save'}
+          {readingConflict ? 'Checking…' : memoSaving ? 'Saving…' : replacing ? 'Replace saved note' : 'Save'}
         </button>
       </div>
     </div>
@@ -310,5 +361,6 @@
 {/if}
 
 <style>
-  .note-actions { justify-content: flex-end; }
+  .memo-editor-label textarea[readonly] { min-height: 5rem; }
+  .note-actions { justify-content: flex-end; flex-wrap: wrap; }
 </style>

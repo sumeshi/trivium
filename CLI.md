@@ -110,7 +110,7 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 | `query` | **`projectId`**, Query, `offset=0`, `limit=250`, `pageColumns?` (array of IDs) | Paged rows and counts described above |
 | `locate` | **`projectId`**, **`rowIndex`**, Query | `{position,total_rows,total_filtered_rows}`; `position` is a result offset or `null` if absent |
 | `cell` | **`projectId`**, **`rowIndex`**, **`columnId`** | One full cell; `truncated:false` |
-| `update_flag` | **`projectId`**, **`row_index`**, Patch | `{entry,revision,flaggedRecords,change}`; `entry` is the resulting annotation or `null`, and `change` is `null` if the annotation stayed the same |
+| `update_flag` | **`projectId`**, **`row_index`**, `expectedMemo?`, Patch | `{entry,revision,flaggedRecords,change}`; `entry` is the resulting annotation or `null`, and `change` is `null` if the annotation stayed the same |
 | `bulk_preview` | **`projectId`**, **`target`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{count,previewToken}` |
 | `bulk_apply` | **`projectId`**, **`target`**, **`previewToken`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{updated}` |
 | `bulk_undo` | **`projectId`** | `{updated}` |
@@ -140,6 +140,8 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 ### Annotation patches and bulk operations
 
 **Patch** fields are `flag`, `memo`, `tags`, `add_tags`, `remove_tags`, `bookmarked`, directly in `params`. The row key for `update_flag` is **`row_index`**. The row key for `cell`, `locate`, and `surround` is **`rowIndex`**.
+
+When editing a note with `update_flag`, send the original text as `expectedMemo` alongside the new `memo`. Use `null` if the row had no note. If the saved note changed, the entire patch is rejected. Read the row again before retrying. Omitting `expectedMemo` allows unconditional edits.
 
 Omitted fields preserve saved values. `flag` accepts `safe`, `suspicious`, `critical`, or `""` to clear. `memo:null` or `memo:""` clears a note. `tags` replaces all tags (`[]` clears); then `add_tags` appends exact nonduplicates and `remove_tags` removes exact matches. `bookmarked:false` clears the bookmark.
 

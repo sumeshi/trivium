@@ -2,10 +2,10 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    annotation::AnnotationPatch,
+    annotation::{deserialize_double_option, AnnotationPatch},
     error::AppError,
     models::UpdateFlagResponse,
-    storage::patch_flag_atomic,
+    storage::patch_flag_if_current,
     store::ProjectsStore,
 };
 
@@ -19,21 +19,51 @@ pub struct UpdateAnnotationPayload {
     pub patch: AnnotationPatch,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UpdateAnnotationRequest {
+    #[serde(flatten)]
+    pub edit: UpdateAnnotationPayload,
+    /// Omission opts out. Null and empty text both expect no saved note.
+    #[serde(
+        default,
+        rename = "expectedMemo",
+        deserialize_with = "deserialize_double_option"
+    )]
+    pub expected_memo: Option<Option<String>>,
+}
+
 /// Applies a partial annotation patch to the current stored row.
 pub fn update_annotation(
     store: &ProjectsStore,
     payload: UpdateAnnotationPayload,
 ) -> Result<UpdateFlagResponse, AppError> {
+    update_annotation_checked(
+        store,
+        UpdateAnnotationRequest {
+            edit: payload,
+            expected_memo: None,
+        },
+    )
+}
+
+pub fn update_annotation_checked(
+    store: &ProjectsStore,
+    request: UpdateAnnotationRequest,
+) -> Result<UpdateFlagResponse, AppError> {
+    let payload = request.edit;
     payload.patch.validate()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
     if payload.row_index >= meta.total_records {
         return Err(AppError::Message("Row index out of range.".into()));
     }
 
-    patch_flag_atomic(
+    patch_flag_if_current(
         &store.database_path(&payload.project_id),
         payload.row_index,
         &payload.patch,
+        request
+            .expected_memo
+            .as_ref()
+            .map(|memo| memo.as_deref().unwrap_or_default()),
     )
-    .map_err(AppError::from)
 }

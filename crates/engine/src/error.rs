@@ -19,6 +19,8 @@ pub enum AppError {
     InvalidIocRules(String),
     #[error("{0}")]
     InvalidFormatDefinition(String),
+    #[error("The saved note changed. Review it before saving again.")]
+    MemoConflict,
     #[error(transparent)]
     BulkUndoRejected(#[from] BulkUndoRejection),
     #[error(transparent)]
