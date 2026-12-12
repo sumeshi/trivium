@@ -12,6 +12,7 @@ import { virtualWindow } from "./virtualScroll.ts";
 import { tableRowHeight } from "./tableTextSize.ts";
 import { showToast } from "./utils/toast.ts";
 import { annotationChangeAffectsResult } from "./workspaceAnnotations.ts";
+import { invalidateAnnotationAnalyses } from "./annotationVersions.ts";
 import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "./searchScope.ts";
 import { normalizeFlag, applyAnnotationEntry } from "./components/project_view/state.ts";
 import type { CachedRow, MemoEditorTarget } from "./components/project_view/state";
@@ -297,6 +298,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     const unseenChange = lastAnnotationRevision >= 0 && revision > lastAnnotationRevision + ownAdvance;
     lastAnnotationRevision = revision;
     if (unseenChange) {
+      const projectId = get(currentProjectId);
+      if (projectId) invalidateAnnotationAnalyses(projectId);
       if (get(selectedRowIds).size > 0 && annotationChangeAffectsResult(get(appliedFilters))) {
         selectionNeedsValidation.set(true);
       }

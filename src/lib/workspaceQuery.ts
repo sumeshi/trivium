@@ -8,7 +8,7 @@ import { isJobLimitError } from "./jobTracking.ts";
 import { logicalRowAt } from "./virtualScroll.ts";
 import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
 import { beginPageTiming } from "./renderPerformance.ts";
-import { annotationVersions } from "./annotationVersions.ts";
+import { annotationWriteVersion } from "./annotationVersions.ts";
 import type { WorkspaceController } from "./workspaceController";
 
 interface QueryOptions {
@@ -218,7 +218,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
             const published = await withSlot(() => isCurrent() && !request.cancelled &&
               (request.explicit || wantedPages.has(page)), async () => {
               request.running = true;
-              const annotationVersion = get(annotationVersions)[projectId] ?? 0;
+              const writeVersion = annotationWriteVersion(projectId);
               const selectionToCheck = get(workspace.selectionNeedsValidation)
                 ? { revision: selectionRevision, selected: get(workspace.selectedRowIds) } : null;
               timing?.mark("dispatched");
@@ -228,7 +228,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   ...(selectionToCheck?.selected.size ? { selectedRowIds: [...selectionToCheck.selected] } : {}),
                 }));
               timing?.mark("responded");
-              const isFresh = () => isCurrent() && annotationVersion === (get(annotationVersions)[projectId] ?? 0)
+              const isFresh = () => isCurrent() && writeVersion === annotationWriteVersion(projectId)
                 && workspace.isAnnotationRevisionCurrent(response.annotation_revision);
               if (!isCurrent()) return true;
               if (!isFresh()) return false;

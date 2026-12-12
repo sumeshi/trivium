@@ -5,7 +5,7 @@ import type { WorkspaceQuery } from "./workspaceQuery";
 import { clampRow, logicalRowAt, scrollTopForRow } from "./virtualScroll.ts";
 import { errorMessage } from "./errors.ts";
 import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
-import { annotationVersions } from "./annotationVersions.ts";
+import { annotationWriteVersion } from "./annotationVersions.ts";
 import { waitForAnnotationWrites } from "./annotationWrites.ts";
 import { annotationChangeAffectsResult } from "./workspaceAnnotations.ts";
 
@@ -102,9 +102,9 @@ export function createWorkspaceNavigation(
     locatingRow.set(true);
     try {
       if (showContext) await waitForAnnotationWrites(projectId);
-      const version = get(annotationVersions)[projectId];
+      const writeVersion = annotationWriteVersion(projectId);
       const isFresh = () => isCurrent()
-        && (!(showContext || readsAnnotations) || version === get(annotationVersions)[projectId]);
+        && (!(showContext || readsAnnotations) || writeVersion === annotationWriteVersion(projectId));
       let contextOpened = false;
       for (let attempt = 0; attempt < (readsAnnotations ? 2 : 1); attempt += 1) {
         if (!isFresh()) return;

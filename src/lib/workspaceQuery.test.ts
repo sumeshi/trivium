@@ -7,7 +7,7 @@ import { PAGE_SIZE } from "./components/project_view/state.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { createWorkspaceQuery } from "./workspaceQuery.ts";
 import { createWorkspaceNavigation } from "./workspaceNavigation.ts";
-import { markAnnotationsChanged, forgetAnnotationVersion } from "./annotationVersions.ts";
+import { annotationChanges, annotationVersions, markAnnotationsChanged, forgetAnnotationVersion } from "./annotationVersions.ts";
 import { applyPresetView } from "./presetView.ts";
 
 const TOTAL = PAGE_SIZE * 100;
@@ -401,6 +401,33 @@ function queryPayload(args: QueryProjectRowsArgs) {
   const { requestId: _, ...payload } = args;
   return payload;
 }
+
+test("a new annotation revision refreshes analyses once without invalidating fresh page reads", async () => {
+  const { workspace, queries, calls, filters } = queryStateSetup();
+  queries.initialize({ ...filters(), flagFilter: "critical" });
+  const version = () => get(annotationVersions)["query-state"] ?? 0;
+  const before = version();
+  const lastWrite = get(annotationChanges);
+  const initial = queries.requestPage(0);
+  await settle();
+  calls[0].resolve(600, 8);
+  await initial;
+  assert.equal(version(), before);
+
+  const next = Promise.all([queries.requestPage(1), queries.requestPage(2)]);
+  await settle();
+  calls[1].resolve(599, 9, 1);
+  calls[2].resolve(599, 9, 1);
+  await settle();
+  assert.equal(calls.length, 3);
+  await next;
+  assert.equal(get(workspace.totalFilteredRows), 599);
+  assert.deepEqual([...get(workspace.loadedPages)], [1, 2]);
+  assert.equal(version(), before + 1);
+  assert.equal(get(annotationChanges), lastWrite);
+  workspace.dispose();
+  forgetAnnotationVersion("query-state");
+});
 
 test("paging after an external bookmark change refreshes positions and selected membership", async () => {
   const { workspace, queries, calls, filters } = queryStateSetup();
