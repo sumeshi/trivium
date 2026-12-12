@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
     io::{self, Write},
     path::PathBuf,
@@ -219,7 +219,9 @@ pub(super) fn finish_result<'a>(
     flags: Option<&HashMap<usize, FlagEntry>>,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    if flags.is_none() && source.datetime_formats.is_none() {
+    let annotations = crate::annotation_columns::annotation_sources(source);
+    let track_annotations = !annotations.known.is_empty() || !annotations.possible.is_empty();
+    if flags.is_none() && source.datetime_formats.is_none() && !track_annotations {
         return Ok(result);
     }
     let mut pending = PendingResult {
@@ -235,18 +237,27 @@ pub(super) fn finish_result<'a>(
         }
     }
     job.check_cancelled()?;
-    if let Some(formats) = &source.datetime_formats {
-        let remapped: BTreeMap<_, _> = source_columns
-            .zip(&result.meta.columns)
-            .filter_map(|(original, derived)| {
-                formats
-                    .get(original?)
-                    .map(|pattern| (derived.id.clone(), pattern.clone()))
-            })
-            .collect();
-        if !remapped.is_empty() {
+    if source.datetime_formats.is_some() || track_annotations {
+        let known: HashSet<_> = annotations.known.into_iter().collect();
+        let mut formats = BTreeMap::new();
+        let mut mapped = Vec::new();
+        for (original, derived) in source_columns.zip(&result.meta.columns) {
+            let Some(id) = original else { continue };
+            if let Some(pattern) = source.datetime_formats.as_ref().and_then(|f| f.get(id)) {
+                formats.insert(derived.id.clone(), pattern.clone());
+            }
+            if known.contains(id) {
+                mapped.push(derived.id.clone());
+            }
+        }
+        if !formats.is_empty() || track_annotations {
             update_project_meta(&store.project_dir(&pending.id), |meta| {
-                meta.datetime_formats = Some(remapped);
+                if !formats.is_empty() {
+                    meta.datetime_formats = Some(formats);
+                }
+                if let Some(report) = &mut meta.import_report {
+                    report.derived_annotation_columns = track_annotations.then_some(mapped);
+                }
             })?;
         }
     }

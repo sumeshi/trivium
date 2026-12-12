@@ -139,7 +139,7 @@ Trivium automatically saves each investigation as a local project, including its
 
 Export **all rows, the current results, or selected rows** to CSV, optionally including flags, notes, tags, and bookmarks.
 
-When sharing a CSV without annotations, turn off **Include annotations**. If **Exclude original annotation columns** appears, select it as well. The original CSV columns can contain earlier notes or tags even after you clear them in Trivium.
+When sharing a CSV without annotations, turn off **Include annotations** and select **Exclude original annotation columns** if available. Earlier notes and tags can remain in the source columns, even in grouped results and nearby events. If **Exclude possible annotation columns** appears, review the listed names before excluding them. Ordinary data columns can have the same names.
 
 CSV exports preserve source values. Spreadsheet software can interpret cells starting with `=`, `+`, `-`, or `@` as formulas; review untrusted exports in a text viewer.
 

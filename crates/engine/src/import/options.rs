@@ -75,6 +75,10 @@ pub struct ImportReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub restore_annotations: Option<bool>,
+    /// Original annotation IDs mapped into a generated CSV's columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub derived_annotation_columns: Option<Vec<String>>,
     /// True only after the complete, streamed diagnostic journal was finalized.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

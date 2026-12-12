@@ -76,6 +76,7 @@ export type ExportSnapshot = QueryFilters & {
   selectedCount: number;
   allColumns: string[];
   annotationSourceLabels: Map<string, string>;
+  possibleAnnotationLabels?: Map<string, string>;
   /** Visible data column ids for the "Visible columns" option. */
   visibleColumns: string[];
 };

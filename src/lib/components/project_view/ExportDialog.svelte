@@ -15,13 +15,15 @@
   let columnMode: 'all' | 'visible' = 'all';
   let includeAnnotations = true;
   let excludeOriginalAnnotations = false;
+  let excludePossibleAnnotations = false;
+  const labels = (columns: string[], names?: Map<string, string>) =>
+    columns.filter(id => names?.has(id)).map(id => names?.get(id) ?? id);
   $: selectedColumns = columnMode === 'visible' ? snapshot.visibleColumns : snapshot.allColumns;
-  $: originalLabels = selectedColumns
-    .filter(id => snapshot.annotationSourceLabels.has(id))
-    .map(id => snapshot.annotationSourceLabels.get(id));
-  $: outputColumns = excludeOriginalAnnotations && originalLabels.length
-    ? selectedColumns.filter(id => !snapshot.annotationSourceLabels.has(id))
-    : selectedColumns;
+  $: originalLabels = labels(selectedColumns, snapshot.annotationSourceLabels);
+  $: possibleLabels = labels(selectedColumns, snapshot.possibleAnnotationLabels);
+  $: outputColumns = selectedColumns.filter(id =>
+    !(excludeOriginalAnnotations && snapshot.annotationSourceLabels.has(id))
+    && !(excludePossibleAnnotations && snapshot.possibleAnnotationLabels?.has(id)));
   $: canExport = includeAnnotations || outputColumns.length > 0;
   let dialogEl: HTMLDivElement;
   let closeButton: HTMLButtonElement;
@@ -70,7 +72,7 @@
     if (!canExport) return;
     dispatch('export', {
       scope,
-      ...(outputColumns === snapshot.allColumns ? {} : { columns: outputColumns }),
+      ...(columnMode === 'all' && outputColumns.length === selectedColumns.length ? {} : { columns: outputColumns }),
       includeAnnotations
     });
   };
@@ -143,14 +145,22 @@
             <input type="checkbox" bind:checked={excludeOriginalAnnotations} />
             <span>Exclude original annotation columns ({originalLabels.length})</span>
           </label>
-          <p class="export-hint">
-            {originalLabels.slice(0, 6).join(', ')}{originalLabels.length > 6 ? ` and ${originalLabels.length - 6} more` : ''}
-          </p>
+          <p class="export-hint export-column-names">{originalLabels.join(', ')}</p>
           {#if !excludeOriginalAnnotations}
             <p class="export-hint" role="status">
               These columns may export previous notes, flags, tags and bookmarks even when “Include annotations” is off.
             </p>
           {/if}
+        {/if}
+        {#if possibleLabels.length}
+          <label class="export-option">
+            <input type="checkbox" bind:checked={excludePossibleAnnotations} />
+            <span>Exclude possible annotation columns ({possibleLabels.length})</span>
+          </label>
+          <p class="export-hint export-column-names">{possibleLabels.join(', ')}</p>
+          <p class="export-hint" role="status">
+            These names may belong to older annotations or ordinary source data. Review them before sharing.
+          </p>
         {/if}
       </div>
     </fieldset>
@@ -235,6 +245,12 @@
     margin: 0;
     font-size: 0.8rem;
     color: var(--muted);
+  }
+
+  .export-column-names {
+    max-height: 5em;
+    overflow: auto;
+    overflow-wrap: anywhere;
   }
 
   .export-actions {

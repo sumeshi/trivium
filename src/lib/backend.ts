@@ -668,7 +668,7 @@ class NativeBackend implements Backend {
       });
       if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId);
       return result;
-    }, isBulkUndoRejected);
+    }, { expectedFailure: isBulkUndoRejected });
   }
 
   saveIocs(args: SaveIocsArgs): Promise<void> {
@@ -681,7 +681,7 @@ class NativeBackend implements Backend {
     return queueAnnotationWrite(snapshot.projectId, () => persistAndApplyIocRule({
       saveIocs: payload => this.performSaveIocs(payload),
       bulkApply: (payload, isCurrent) => this.performBulkApply(payload, isCurrent),
-    }, snapshot, progress), isIocRuleSourceError);
+    }, snapshot, progress), { expectedFailure: isIocRuleSourceError });
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {
@@ -756,17 +756,18 @@ class NativeBackend implements Backend {
 
   async updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult> {
     const snapshot = structuredClone(args);
+    const fields = annotationFields(snapshot);
     return queueAnnotationWrite(snapshot.projectId, async () => {
       const { change, ...result } = await invoke<Wire.UpdateFlagResponse>("update_flag", {
         payload: {
           projectId: snapshot.projectId,
           row_index: snapshot.rowIndex,
-          ...annotationFields(snapshot),
+          ...fields,
         },
       });
       if (change) markAnnotationsChanged(snapshot.projectId, change);
       return { ...result, changed: Boolean(change) };
-    });
+    }, { affectsFilters: Object.keys(fields).some(key => key !== "memo") });
   }
 
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult> {

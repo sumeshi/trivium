@@ -33,6 +33,7 @@
   import { createWorkspaceNavigation } from "../workspaceNavigation";
   import { createWorkspaceView } from "../workspaceView";
   import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
+  import { hasPendingFilterWrites } from "../annotationWrites";
   import type { ColumnDisplayFormat } from "../dateDisplay";
   import { acceptSavePreparation } from '../saveDrain';
   import type { NearbyIntent } from '../nearbyEvents';
@@ -664,6 +665,12 @@
     if (!projectDetail || closing || exportStage !== null || get(isExporting)) {
       return;
     }
+    const filters = get(appliedFilters);
+    if (annotationChangeAffectsResult(filters)
+      && (annotationRefreshTimer !== null || hasPendingFilterWrites(projectDetail.project.meta.id))) {
+      dispatch('notify', { message: 'Wait for annotation changes to finish before exporting.', tone: 'error' });
+      return;
+    }
     // The displayed result counts lag the applied QuerySpec until a page of
     // the new result returns. Do not open a dialog whose counts and export
     // target disagree. This covers a scrolled position too, where the first
@@ -678,7 +685,7 @@
       });
       return;
     }
-    const filters = get(appliedFilters);
+    const labelsFor = (ids: string[] = []) => new Map(ids.map(id => [id, $columnLabels.get(id) ?? id]));
     exportSnapshot = {
       ...filters,
       searchColumns: [...filters.searchColumns],
@@ -690,8 +697,8 @@
       totalFilteredRows: $totalFilteredRows,
       selectedCount: $selectedRowIds.size,
       allColumns: [...projectDetail.columns],
-      annotationSourceLabels: new Map((projectDetail.annotation_source_columns ?? [])
-        .map(id => [id, $columnLabels.get(id) ?? id])),
+      annotationSourceLabels: labelsFor(projectDetail.annotation_source_columns),
+      possibleAnnotationLabels: labelsFor(projectDetail.possible_annotation_columns),
       visibleColumns: [...$visibleColumns]
     };
   };

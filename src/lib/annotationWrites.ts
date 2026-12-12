@@ -3,6 +3,7 @@ import { isJobCancelled } from "./errors.ts";
 
 interface AnnotationQueue {
   tail: Promise<unknown>;
+  filterWrites: number;
   failures: number;
   acknowledgedFailures: number;
 }
@@ -13,7 +14,7 @@ const pendingWrites = new Map<string, AnnotationQueue>();
 function queueFor(projectId: string): AnnotationQueue {
   let queue = pendingWrites.get(projectId);
   if (!queue) {
-    queue = { tail: Promise.resolve(), failures: 0, acknowledgedFailures: 0 };
+    queue = { tail: Promise.resolve(), filterWrites: 0, failures: 0, acknowledgedFailures: 0 };
     pendingWrites.set(projectId, queue);
   }
   return queue;
@@ -30,18 +31,29 @@ function enqueue<T>(projectId: string, queue: AnnotationQueue, operation: () => 
   return next;
 }
 
+export function hasPendingFilterWrites(projectId: string): boolean {
+  return (pendingWrites.get(projectId)?.filterWrites ?? 0) > 0;
+}
+
 /** Preserve mutation order within a case without blocking another case. */
 export function queueAnnotationWrite<T>(
-  projectId: string, write: () => Promise<T>, expectedFailure?: (error: unknown) => boolean,
+  projectId: string, write: () => Promise<T>,
+  { expectedFailure, affectsFilters = true }: {
+    expectedFailure?: (error: unknown) => boolean;
+    affectsFilters?: boolean;
+  } = {},
 ): Promise<T> {
   return acceptSave(() => {
     const queue = queueFor(projectId);
+    if (affectsFilters) queue.filterWrites++;
     return enqueue(projectId, queue, async () => {
       try {
         return await write();
       } catch (error) {
         if (!expectedFailure?.(error)) queue.failures += 1;
         throw error;
+      } finally {
+        if (affectsFilters) queue.filterWrites--;
       }
     });
   }, expectedFailure);

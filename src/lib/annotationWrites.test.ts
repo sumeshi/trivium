@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationWrite, waitForAnnotationWrites } from "./annotationWrites.ts";
+import {
+  forgetAnnotationWrites, hasPendingFilterWrites, queueAfterAnnotationWrites, queueAnnotationWrite, waitForAnnotationWrites,
+} from "./annotationWrites.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -46,6 +48,8 @@ test("same-case mutations keep order across tab instances and a reopen includes 
   await queueAnnotationWrite("annotation-order-b", async () => { changes.push("other case"); });
   first.resolve(); await turn();
   assert.deepEqual(changes, ["other case", "flag"]);
+  assert.equal(hasPendingFilterWrites("annotation-order-a"), true);
+  assert.equal(hasPendingFilterWrites("annotation-order-b"), false);
   assert.equal(ready, false);
   second.resolve();
   await Promise.all([old, bulk, reopen]);
@@ -63,6 +67,7 @@ test("a failed edit remains rejected to its caller and cannot block the next edi
   held.reject(new Error("storage failed"));
   await Promise.all([rejected, next, reopened]);
   assert.equal(saved, true);
+  assert.equal(hasPendingFilterWrites("annotation-failure"), false);
   await waitForAnnotationWrites("annotation-failure");
 });
 

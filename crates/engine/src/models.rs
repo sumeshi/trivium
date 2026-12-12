@@ -292,6 +292,10 @@ pub struct LoadProjectResponse {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub annotation_source_columns: Vec<String>,
+    /// Ambiguous CSV headers to review before sharing, never automatically excluded.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub possible_annotation_columns: Vec<String>,
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,

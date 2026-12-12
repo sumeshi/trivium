@@ -4,6 +4,8 @@
 
 use std::collections::HashSet;
 
+use crate::models::ProjectMeta;
+
 pub(crate) const ANNOTATION_COLUMNS: [&str; 6] = [
     "trivium-safe",
     "trivium-suspicious",
@@ -29,8 +31,7 @@ fn matches_header(actual: &str, canonical: &str) -> bool {
             .is_some_and(|index| index >= 2)
 }
 
-/// Recognize only a complete leading export block. Arbitrary suffixed source
-/// columns elsewhere must not become annotations through name guessing.
+/// Recognize a complete export block. Restore checks only the leading one.
 pub(crate) fn leading_block(headers: &[&str]) -> Option<()> {
     if headers.len() != ANNOTATION_COLUMNS.len()
         || headers
@@ -41,6 +42,11 @@ pub(crate) fn leading_block(headers: &[&str]) -> Option<()> {
         return None;
     }
     Some(())
+}
+
+fn duplicate_headers<'a>(headers: impl Iterator<Item = &'a str>) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    headers.filter(|name| !seen.insert(*name)).collect()
 }
 
 pub(crate) fn leading_annotation_width<'a>(
@@ -63,8 +69,7 @@ pub(crate) fn leading_annotation_width<'a>(
     // The exporter never uses an annotation header that appears again in
     // the output. An ambiguous name stops the history exemption, while the
     // original single-block recognition still applies.
-    let mut names = HashSet::new();
-    let duplicates: HashSet<_> = headers.filter(|name| !names.insert(*name)).collect();
+    let duplicates = duplicate_headers(headers);
     prefix[..complete]
         .chunks_exact(width)
         .take_while(|block| block.iter().all(|name| !duplicates.contains(name)))
@@ -73,31 +78,71 @@ pub(crate) fn leading_annotation_width<'a>(
         * width
 }
 
-pub(crate) fn annotation_source_columns(meta: &crate::models::ProjectMeta) -> Vec<String> {
+#[derive(Default)]
+pub(crate) struct AnnotationSources {
+    pub known: Vec<String>,
+    pub possible: Vec<String>,
+}
+
+pub(crate) fn annotation_sources(meta: &ProjectMeta) -> AnnotationSources {
+    let mut sources = AnnotationSources::default();
     if meta.source_format.as_deref() != Some("csv") {
-        return Vec::new();
+        return sources;
     }
-    let leading =
-        leading_annotation_width(meta.columns.iter().map(|column| column.source.as_str()));
-    if leading > 0 {
-        return meta.columns[..leading]
+    let report = meta.import_report.as_ref();
+    let known: HashSet<_> = match report.and_then(|r| r.derived_annotation_columns.as_ref()) {
+        Some(mapped) => mapped.iter().map(String::as_str).collect(),
+        None => original_annotation_ids(meta),
+    };
+    for column in &meta.columns {
+        if known.contains(column.id.as_str()) {
+            sources.known.push(column.id.clone());
+        } else if ANNOTATION_COLUMNS
             .iter()
-            .map(|column| column.id.clone())
-            .collect();
+            .any(|name| matches_header(&column.source, name))
+        {
+            sources.possible.push(column.id.clone());
+        }
     }
+    sources
+}
+
+// Export privacy checks cover the entire CSV, independently of the bounded
+// leading-block allowance used for the import width limit.
+fn original_annotation_ids(meta: &ProjectMeta) -> HashSet<&str> {
+    let headers: Vec<_> = meta
+        .columns
+        .iter()
+        .map(|column| column.source.as_str())
+        .collect();
+    let duplicates = duplicate_headers(headers.iter().copied());
+    let mut ids = HashSet::new();
+    let width = ANNOTATION_COLUMNS.len();
+    for (start, block) in headers.windows(width).enumerate() {
+        if leading_block(block).is_some() && !block.iter().any(|name| duplicates.contains(name)) {
+            ids.extend(
+                meta.columns[start..start + width]
+                    .iter()
+                    .map(|column| column.id.as_str()),
+            );
+        }
+    }
+    // Restore also accepts partial canonical headers when there is no leading block.
     if meta
         .import_report
         .as_ref()
-        .and_then(|report| report.restore_annotations)
-        != Some(true)
+        .and_then(|r| r.restore_annotations)
+        == Some(true)
+        && headers.get(..width).and_then(leading_block).is_none()
     {
-        return Vec::new();
+        ids.extend(
+            meta.columns
+                .iter()
+                .filter(|column| ANNOTATION_COLUMNS.contains(&column.source.as_str()))
+                .map(|column| column.id.as_str()),
+        );
     }
-    meta.columns
-        .iter()
-        .filter(|column| ANNOTATION_COLUMNS.contains(&column.source.as_str()))
-        .map(|column| column.id.clone())
-        .collect()
+    ids
 }
 
 #[cfg(test)]

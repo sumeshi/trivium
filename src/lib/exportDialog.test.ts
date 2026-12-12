@@ -106,15 +106,21 @@ dialog.$destroy();
 `));
 
 test('original annotation columns are only excluded on request and cannot leave an empty CSV', () => runSvelteTest(fixture + String.raw`
+dialog.$set({snapshot:{...snapshot,possibleAnnotationLabels:new Map([['c3','trivium-memo']])}});
 dialog.$inject_state({includeAnnotations:false});await tick();
 assert.deepEqual(dialog.$capture_state().originalLabels,['trivium-memo_2']);
+assert.deepEqual(dialog.$capture_state().possibleLabels,['trivium-memo']);
 dialog.$capture_state().submit();
 assert.deepEqual(events.pop(),['export',{scope:'filtered',includeAnnotations:false}]);
 dialog.$inject_state({excludeOriginalAnnotations:true});await tick();
 dialog.$capture_state().submit();
 assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:['c1','c3'],includeAnnotations:false}]);
+dialog.$inject_state({excludePossibleAnnotations:true});await tick();
+dialog.$capture_state().submit();
+assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:['c1'],includeAnnotations:false}]);
 dialog.$inject_state({columnMode:'visible'});await tick();
 assert.deepEqual(dialog.$capture_state().originalLabels,[]);
+assert.deepEqual(dialog.$capture_state().possibleLabels,[]);
 dialog.$set({snapshot:{...snapshot,visibleColumns:['c2']}});await tick();
 assert.equal(dialog.$capture_state().canExport,false);
 dialog.$capture_state().submit();
@@ -124,6 +130,53 @@ dialog.$capture_state().submit();
 assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:[],includeAnnotations:true}]);
 dialog.$destroy();
 `));
+
+test('export waits for annotation-dependent counts and selection to settle', () => runSvelteTest(String.raw`
+import { queueAnnotationWrite } from './src/lib/annotationWrites.ts';
+import { markAnnotationsChanged } from './src/lib/annotationVersions.ts';
+globalThis.window={dispatchEvent(){}};
+document.documentElement={style:{setProperty(){}}};
+globalThis.Element=class {};globalThis.HTMLElement=class {};
+const View=await compileHeadless('../ProjectView');
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+for(const selected of [false,true]){
+ const id='export-'+selected;
+ const detail={project:{meta:{id,name:id,total_records:2,flagged_records:0}},
+  columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+ let release,refreshed,revision=0;
+ const held=new Promise(resolve=>{release=resolve;});
+ const updated=new Promise(resolve=>{refreshed=resolve;});
+ const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
+  queryProjectRows:async args=>{
+   const remaining=args.flagFilter==='none' && revision ? [1] : [0,1];
+   if(revision)refreshed();
+   return {offset:0,total_rows:2,total_filtered_rows:remaining.length,rows:remaining.map(row_index=>({
+    row_index,cells:{},flag:'',memo:'',tags:[],bookmarked:false
+   })),annotated_total:revision,annotated_filtered:0,annotation_revision:revision,matching_selected_row_ids:[]};
+  }};
+ const view=await mountHeadless(View,{projectDetail:detail,backend});
+ const state=()=>view.$capture_state();
+ await turn();
+ state().workspace.flagFilter.set('none');
+ await state().submitSearch();await turn();
+ if(selected)state().workspace.toggleRowSelection(0);
+ const saving=queueAnnotationWrite(id,async()=>{
+  await held;
+  revision++;
+  markAnnotationsChanged(id,{previousFlag:'',flag:'critical',bookmarked:false,bookmarkChanged:false,tagsChanged:false});
+ });
+ state().openExportDialog();
+ assert.equal(state().exportSnapshot,null,'save still pending');
+ release();await saving;
+ state().openExportDialog();
+ assert.equal(state().exportSnapshot,null,'refresh queued but not started');
+ await updated;await turn();
+ state().openExportDialog();
+ assert.equal(state().exportSnapshot.totalFilteredRows,1);
+ assert.deepEqual(state().exportSnapshot.rowIndices,[]);
+ view.$destroy();
+}
+`,20_000));
 
 test('CSV destination selection protects its source and hands approved exports to the background job', () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){}};

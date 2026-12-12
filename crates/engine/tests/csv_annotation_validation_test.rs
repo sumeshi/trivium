@@ -102,6 +102,7 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
     assert_eq!(common::rows(&store, project_id)[0].memo, None);
     let loaded = load_project(&store, ProjectRequest { project_id }).unwrap();
     assert_eq!(loaded.annotation_source_columns, loaded.columns[..6]);
+    assert_eq!(loaded.possible_annotation_columns, loaded.columns[7..]);
     let export = |path: &Path, columns| {
         export_project(
             &store,
@@ -122,9 +123,10 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
     assert!(export(&full, None).warnings[0].contains("Original Trivium annotation columns"));
     assert!(fs::read_to_string(full).unwrap().contains("old note"));
     let filtered = root.path().join("filtered.csv");
-    assert!(export(&filtered, Some(loaded.columns[6..].to_vec()))
-        .warnings
-        .is_empty());
+    assert!(
+        export(&filtered, Some(loaded.columns[6..].to_vec())).warnings[0]
+            .contains("may contain older Trivium annotations")
+    );
     let output = fs::read_to_string(filtered).unwrap();
     assert!(output.contains("Alice,source data"));
     assert!(!output.contains("old note"));

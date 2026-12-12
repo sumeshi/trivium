@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { get } from "svelte/store";
+import { hasPendingFilterWrites } from "./annotationWrites.ts";
 import { createBackend } from "./backend.ts";
 import type { Backend } from "./backend";
 import type { IocEntry, LoadProjectResponse, ViewState } from "./types";
@@ -32,6 +33,27 @@ async function withBackend(handler: Parameters<typeof mockIPC>[0], run: (backend
     else Reflect.deleteProperty(globalThis, "window");
   }
 }
+
+test("only edits that can change membership delay the export counts", async () => {
+  const projectId = "pending-export-counts";
+  const held = deferred();
+  await withBackend(async () => {
+    await held.promise;
+    return { change: null };
+  }, async backend => {
+    const note = backend.updateFlag({ projectId, rowIndex: 0, memo: "reviewed" });
+    try {
+      assert.equal(hasPendingFilterWrites(projectId), false);
+      const flagged = backend.updateFlag({ projectId, rowIndex: 0, memo: null, flag: "critical" });
+      assert.equal(hasPendingFilterWrites(projectId), true);
+      held.resolve();
+      await Promise.all([note, flagged]);
+      assert.equal(hasPendingFilterWrites(projectId), false);
+    } finally {
+      held.resolve();
+    }
+  });
+});
 
 const directMutations: Array<{ command: string; start: (backend: Backend) => Promise<unknown> }> = [
   { command: "create_project", start: backend => backend.createProject({ path: "/synthetic/input.csv" }) },

@@ -161,12 +161,14 @@ pub fn export_project_with_job(
         })
         .collect();
     let mut warnings = Vec::new();
-    if !include_annotations
-        && crate::annotation_columns::annotation_source_columns(&source.meta)
-            .iter()
-            .any(|id| columns.contains(id))
-    {
-        warnings.push("Original Trivium annotation columns are still included. They may contain previous memos, flags, tags or bookmarks. Exclude those columns to omit them.".into());
+    if !include_annotations {
+        let annotations = crate::annotation_columns::annotation_sources(&source.meta);
+        if annotations.known.iter().any(|id| columns.contains(id)) {
+            warnings.push("Original Trivium annotation columns are still included. They may contain previous memos, flags, tags or bookmarks. Exclude those columns to omit them.".into());
+        }
+        if annotations.possible.iter().any(|id| columns.contains(id)) {
+            warnings.push("Some included columns may contain older Trivium annotations. Review these columns before sharing.".into());
+        }
     }
     if !columns.is_empty()
         && matches!(
