@@ -4,8 +4,8 @@ use chrono::SecondsFormat;
 use serde::Deserialize;
 
 use crate::{
-    error::AppError, jobs::JobContext, models::ProjectSummary, project_io::ProjectColumns,
-    store::ProjectsStore,
+    analysis::group_time::GroupGranularity, error::AppError, jobs::JobContext,
+    models::ProjectSummary, project_io::ProjectColumns, store::ProjectsStore,
 };
 
 use super::{build_tree, GroupTreeNode, GroupTreePayload};
@@ -63,6 +63,7 @@ pub fn open_group_csv(
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let include_times = payload.groups.time_column.is_some();
+    let granularities = payload.groups.group_granularities.clone();
     // Use a fixed fractional width for the generated timestamp columns.
     let (source, mut result) = build_tree(store, payload.groups, job, SecondsFormat::Nanos)?;
     sort_tree(&mut result.nodes, payload.sort_by, payload.sort_direction);
@@ -86,7 +87,7 @@ pub fn open_group_csv(
     } else {
         csv::QuoteStyle::Necessary
     };
-    derived_csv::open_csv(
+    let grouped = derived_csv::open_csv(
         store,
         &filename,
         description,
@@ -96,7 +97,7 @@ pub fn open_group_csv(
             quote_style,
             ..Default::default()
         },
-        move |csv| {
+        |csv| {
             csv.write_record(&headers)
                 .map_err(|error| AppError::Other(error.into()))?;
             write_leaves(
@@ -108,7 +109,12 @@ pub fn open_group_csv(
                 job,
             )
         },
-    )
+    )?;
+    let source_columns = result.columns.iter().enumerate().map(|(index, id)| {
+        (granularities.get(index).copied().unwrap_or_default() == GroupGranularity::Exact)
+            .then_some(id)
+    });
+    derived_csv::finish_result(store, &source, grouped, source_columns, None, job)
 }
 
 fn append_metric_header(headers: &mut Vec<String>, label: &str) {

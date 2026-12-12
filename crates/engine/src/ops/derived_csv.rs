@@ -1,20 +1,26 @@
 use std::{
+    collections::{BTreeMap, HashMap},
     fs::{self, File},
     io::{self, Write},
     path::PathBuf,
 };
 
 use anyhow::Context;
+use uuid::Uuid;
 
 use crate::{
     error::AppError,
     import::csv::MAX_CSV_COLUMNS,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectSummary},
+    models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
+    storage::{save_flags, update_project_meta},
     store::ProjectsStore,
 };
 
-use super::projects::{create_temporary_project_with_job, CreateProjectPayload, ImportColumns};
+use super::projects::{
+    create_temporary_project_with_job, delete_project, CreateProjectPayload, ImportColumns,
+    ProjectRequest,
+};
 
 /// The importer retains its own copy of the generated input inside the case.
 struct GeneratedWorkspace(PathBuf);
@@ -175,6 +181,81 @@ fn open_generated(
         job,
         columns,
     )
+}
+
+/// A result remains private until its data and annotations are both complete.
+struct PendingResult<'a> {
+    store: &'a ProjectsStore,
+    id: Uuid,
+    ready: bool,
+}
+
+impl Drop for PendingResult<'_> {
+    fn drop(&mut self) {
+        if self.ready {
+            return;
+        }
+        if delete_project(
+            self.store,
+            ProjectRequest {
+                project_id: self.id,
+            },
+        )
+        .is_err()
+        {
+            // This newly generated directory is exclusively ours. A failed
+            // annotation write may also leave its metadata unreadable.
+            let _ = std::fs::remove_dir_all(self.store.project_dir(&self.id));
+        }
+    }
+}
+
+/// Match output fields to source IDs in order. Generated fields have no source.
+pub(super) fn finish_result<'a>(
+    store: &ProjectsStore,
+    source: &ProjectMeta,
+    result: ProjectSummary,
+    source_columns: impl Iterator<Item = Option<&'a String>>,
+    flags: Option<&HashMap<usize, FlagEntry>>,
+    job: &JobContext,
+) -> Result<ProjectSummary, AppError> {
+    if flags.is_none() && source.datetime_formats.is_none() {
+        return Ok(result);
+    }
+    let mut pending = PendingResult {
+        store,
+        id: result.meta.id,
+        ready: false,
+    };
+    if let Some(flags) = flags {
+        job.report_progress(1, Some(1), Some("Copying annotations".into()));
+        job.check_cancelled()?;
+        if !flags.is_empty() {
+            save_flags(&store.database_path(&pending.id), flags)?;
+        }
+    }
+    job.check_cancelled()?;
+    if let Some(formats) = &source.datetime_formats {
+        let remapped: BTreeMap<_, _> = source_columns
+            .zip(&result.meta.columns)
+            .filter_map(|(original, derived)| {
+                formats
+                    .get(original?)
+                    .map(|pattern| (derived.id.clone(), pattern.clone()))
+            })
+            .collect();
+        if !remapped.is_empty() {
+            update_project_meta(&store.project_dir(&pending.id), |meta| {
+                meta.datetime_formats = Some(remapped);
+            })?;
+        }
+    }
+    job.check_cancelled()?;
+    let meta = store
+        .try_find(&pending.id)?
+        .ok_or_else(|| AppError::Message("Generated result is unavailable.".into()))?;
+    pending.ready = true;
+    Ok(ProjectSummary { meta })
 }
 
 pub(super) fn safe_name(name: &str) -> String {

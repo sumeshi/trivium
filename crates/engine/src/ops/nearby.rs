@@ -1,9 +1,5 @@
 //! Nearby source events become an ordinary, independently annotated result case.
-use std::{
-    collections::{BTreeMap, HashMap},
-    io::Write,
-    path::Path,
-};
+use std::{collections::HashMap, io::Write, path::Path};
 
 use anyhow::Context;
 use polars::prelude::DataFrame;
@@ -14,21 +10,16 @@ use crate::{
     analysis::{datetime::DateTimeFormat, temporal::datetime_value_nanos},
     error::AppError,
     jobs::JobContext,
-    models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
+    models::{ColumnMeta, ProjectMeta, ProjectSummary},
     project_io::{
         read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
     },
-    storage::{load_flag_snapshot, save_flags, update_project_meta},
+    storage::load_flag_snapshot,
     store::ProjectsStore,
     value_utils::anyvalue_text,
 };
 
-use super::{
-    cell::get_cell_with_meta,
-    derived_csv,
-    projects::{delete_project, ProjectRequest},
-    query::cancellable_order,
-};
+use super::{cell::get_cell_with_meta, derived_csv, query::cancellable_order};
 
 const CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
     bytes: 64 * 1024 * 1024,
@@ -48,33 +39,6 @@ pub struct OpenNearbyCsvPayload {
     pub row_index: usize,
     pub column_id: String,
     pub minutes: u32,
-}
-
-/// A result remains private until its data and annotations are both complete.
-struct PendingResult<'a> {
-    store: &'a ProjectsStore,
-    id: Uuid,
-    ready: bool,
-}
-
-impl Drop for PendingResult<'_> {
-    fn drop(&mut self) {
-        if self.ready {
-            return;
-        }
-        if delete_project(
-            self.store,
-            ProjectRequest {
-                project_id: self.id,
-            },
-        )
-        .is_err()
-        {
-            // This newly generated directory is exclusively ours. A failed
-            // annotation write may also leave its metadata unreadable.
-            let _ = std::fs::remove_dir_all(self.store.project_dir(&self.id));
-        }
-    }
 }
 
 pub fn open_nearby_csv(
@@ -183,7 +147,10 @@ pub fn open_nearby_csv(
             |csv| write_csv_rows(csv, &source, &trace, &path, &rows, job),
         )?
     };
-    finish_result(store, &source, result, remapped, job)
+    // The first output field is the source row number.
+    let source_columns =
+        std::iter::once(None).chain(source.columns.iter().map(|col| Some(&col.id)));
+    derived_csv::finish_result(store, &source, result, source_columns, Some(&remapped), job)
 }
 
 fn nearby_rows(
@@ -440,51 +407,4 @@ fn write_csv_record(
     csv.write_record(record.finish())
         .context("failed to write nearby CSV row")?;
     Ok(())
-}
-
-fn finish_result(
-    store: &ProjectsStore,
-    source: &ProjectMeta,
-    result: ProjectSummary,
-    flags: HashMap<usize, FlagEntry>,
-    job: &JobContext,
-) -> Result<ProjectSummary, AppError> {
-    let mut pending = PendingResult {
-        store,
-        id: result.meta.id,
-        ready: false,
-    };
-    // Final progress is emitted even for a quick operation. A close/cancel
-    // received after import must still remove the unpublished result case.
-    job.report_progress(1, Some(1), Some("Copying annotations".into()));
-    job.check_cancelled()?;
-    if !flags.is_empty() {
-        save_flags(&store.database_path(&pending.id), &flags).map_err(AppError::from)?;
-    }
-    if let Some(formats) = &source.datetime_formats {
-        // Both result formats prepend provenance before retaining the source columns.
-        let remapped: BTreeMap<_, _> = source
-            .columns
-            .iter()
-            .zip(result.meta.columns.iter().skip(1))
-            .filter_map(|(original, derived)| {
-                formats
-                    .get(&original.id)
-                    .map(|format| (derived.id.clone(), format.clone()))
-            })
-            .collect();
-        if !remapped.is_empty() {
-            update_project_meta(&store.project_dir(&pending.id), |meta| {
-                meta.datetime_formats = Some(remapped);
-            })
-            .map_err(AppError::from)?;
-        }
-    }
-    job.check_cancelled()?;
-    let meta = store
-        .try_find(&pending.id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Nearby result is unavailable.".into()))?;
-    pending.ready = true;
-    Ok(ProjectSummary { meta })
 }

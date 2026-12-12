@@ -137,7 +137,7 @@
       {:else if selectedPattern === ''}
         <p>Enter a format to preview it.</p>
       {:else}
-        <p>No values to preview.</p>
+        <p>No non-empty values were found in the sampled rows.</p>
       {/if}
     </section>
     <p>Source values stay unchanged.</p>

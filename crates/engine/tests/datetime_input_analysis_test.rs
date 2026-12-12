@@ -4,17 +4,20 @@ use serde_json::json;
 use trivium_engine::{
     jobs::JobContext,
     ops::{
-        group::group_tree,
+        group::{group_tree, open_group_csv},
         histogram::histogram,
         nearby::{open_nearby_csv, OpenNearbyCsvPayload},
         projects::{
             create_project,
-            datetime_format::{save_datetime_format, DateTimeFormatRequest},
+            datetime_format::{
+                preview_datetime_format, save_datetime_format, DateTimeFormatRequest,
+            },
             CreateProjectPayload,
         },
         surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
         time::time_analysis,
     },
+    project_io::PROJECT_BATCH_ROWS,
     store::ProjectsStore,
 };
 
@@ -154,6 +157,33 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
             [("2026-12-02", 2), ("2026-12-03", 2)]
         );
 
+        for (keys, granularities) in [
+            (vec![time_column], vec![]),
+            (vec![column("other"), time_column], vec!["day", "exact"]),
+        ] {
+            let grouped = open_group_csv(
+                &store,
+                serde_json::from_value(json!({
+                    "projectId": source.id, "groupColumns": keys, "groupGranularities": granularities,
+                    "timeColumn": time_column,
+                    "condition": {"column": group_column, "op": "eq", "values": ["keep"]},
+                })).unwrap(),
+                &JobContext::none(),
+            ).unwrap().meta;
+            let ids = common::column_ids(&store, grouped.id);
+            let settings = grouped.datetime_formats.unwrap();
+            assert_eq!(settings.len(), 1);
+            assert_eq!(settings[&ids["time"]], PATTERN);
+            let rows = common::rows(&store, grouped.id);
+            assert_eq!(rows.len(), 4);
+            for row in rows {
+                let timestamp = &row.cells[&ids["time"]];
+                let first = &row.cells[&ids["First seen"]];
+                assert!(timestamp.datetime_nanos.is_some());
+                assert_eq!(timestamp.datetime_nanos, first.datetime_nanos);
+            }
+        }
+
         let surround = surrounding_rows(
             &store,
             SurroundingRowsPayload {
@@ -213,4 +243,49 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
         assert_eq!(common::cell_text(&rows[1], derived("time")), Some(ANCHOR));
         assert!(rows[1].cells[derived("time")].datetime_nanos.is_some());
     }
+}
+
+#[test]
+fn preview_samples_sparse_dates_without_repeating_rows_or_skipping_invalid_values() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(directory.path().join("workspace")).unwrap();
+    let path = directory.path().join("sparse.csv");
+    let mut input = String::from("time,blank,id\n");
+    for index in 0..=4 * PROJECT_BATCH_ROWS {
+        let text = match index {
+            128 => "2026-04-12",
+            i if i == 2 * PROJECT_BATCH_ROWS => "invalid",
+            i if i == 4 * PROJECT_BATCH_ROWS => "2026-12-04",
+            _ => "",
+        };
+        input.push_str(&format!("{text}, ,{index}\n"));
+    }
+    fs::write(&path, input).unwrap();
+    let source = create_project(
+        &store,
+        serde_json::from_value(json!({"path": path})).unwrap(),
+    )
+    .unwrap()
+    .meta;
+    let ids = common::column_ids(&store, source.id);
+    let preview = |column: &str| {
+        preview_datetime_format(
+            &store,
+            DateTimeFormatRequest {
+                project_id: source.id,
+                column_id: ids[column].clone(),
+                pattern: Some("yyyy-dd-MM".into()),
+            },
+        )
+        .unwrap()
+        .samples
+    };
+    let samples = preview("time");
+    assert_eq!(samples.len(), 3);
+    assert_eq!(samples[0].iso.as_deref(), Some("2026-12-04T00:00:00Z"));
+    assert_eq!(samples[1].text, "invalid");
+    assert_eq!(samples[1].iso, None);
+    assert_eq!(samples[2].iso.as_deref(), Some("2026-04-12T00:00:00Z"));
+    assert!(preview("blank").is_empty());
+    assert_eq!(preview("id").len(), 8);
 }

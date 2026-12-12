@@ -45,7 +45,6 @@ pub struct DateTimeFormatSetting {
     pub column_kind: String,
 }
 
-const SAMPLE_ROWS: usize = 128;
 const SAMPLE_LIMIT: usize = 8;
 const SAMPLE_CHARS: usize = 160;
 
@@ -61,13 +60,18 @@ pub fn preview_datetime_format(
     let (meta, _) = project_column(store, &request)?;
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut samples = Vec::with_capacity(SAMPLE_LIMIT);
-    for batch in ProjectBatchReader::for_range(
-        &path,
-        std::slice::from_ref(&request.column_id),
-        0,
-        SAMPLE_ROWS,
-    )? {
-        let batch = batch?;
+    // Probe at most three projected batches, even when the column is entirely empty.
+    let rows = meta.total_records;
+    let probes = [0, rows / 2, rows.saturating_sub(1)];
+    let mut reader =
+        ProjectBatchReader::for_rows(&path, std::slice::from_ref(&request.column_id), &probes)?;
+    let mut checked = 0;
+    for position in probes {
+        if position < checked || position >= reader.total_rows() {
+            continue;
+        }
+        let batch = reader.batch_at_row(position, &JobContext::none())?;
+        checked = batch.offset + batch.frame.height();
         let series = batch
             .frame
             .column(&request.column_id)
