@@ -1,13 +1,15 @@
 import { get, writable } from "svelte/store";
 import type { CachedRow } from "./components/project_view/state";
 import { PAGE_SIZE } from "./components/project_view/state.ts";
-import { estimateAnnotationBytes, estimatePageBytes, selectEvictions } from "./pageCache.ts";
+import { estimateAnnotationBytes, estimatePageBytes, PAGE_CACHE_MAX_BYTES, selectEvictions } from "./pageCache.ts";
 
-const PAGE_CACHE_MAX_PAGES = 5;
-const PAGE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const PAGE_CACHE_MAX_ROWS = 5 * PAGE_SIZE;
 
 /** Bounded row pages and result positions are always evicted together. */
-export function createWorkspacePages(currentVisiblePage: () => number) {
+export function createWorkspacePages(viewport: () => { visibleStart: number; visibleEnd: number }) {
+  const pageSize = writable(PAGE_SIZE);
+  const pageAt = (position: number) => Math.floor(position / get(pageSize));
+  const currentVisiblePage = () => pageAt(viewport().visibleStart);
   const rowsCache = writable<Map<number, CachedRow>>(new Map()); // Keyed by row_index
   const pendingPages = writable<Set<string>>(new Set());
   const loadedPages = writable<Set<number>>(new Set());
@@ -43,7 +45,7 @@ export function createWorkspacePages(currentVisiblePage: () => number) {
     if (byteDelta !== 0) {
       const owningPages = new Set<number>();
       for (const [position, cachedIndex] of get(positionToRowIndex)) {
-        if (cachedIndex === rowIndex) owningPages.add(Math.floor(position / PAGE_SIZE));
+        if (cachedIndex === rowIndex) owningPages.add(pageAt(position));
       }
       for (const page of owningPages) {
         const entry = pageCacheMeta.get(page);
@@ -76,8 +78,9 @@ export function createWorkspacePages(currentVisiblePage: () => number) {
    * store are intentionally not touched.
    */
   function dropPage(page: number): void {
-    const start = page * PAGE_SIZE;
-    const end = start + PAGE_SIZE;
+    const size = get(pageSize);
+    const start = page * size;
+    const end = start + size;
     const positions = get(positionToRowIndex);
     const nextPositions = new Map(positions);
     const rowIndexes = new Set<number>();
@@ -110,11 +113,13 @@ export function createWorkspacePages(currentVisiblePage: () => number) {
 
   /** Evicts pages past the page-count or byte bound, protecting the current page. */
   function evictPages(): void {
+    const { visibleStart, visibleEnd } = viewport();
     const evicted = selectEvictions(
       pageCacheMeta,
-      currentVisiblePage(),
-      PAGE_CACHE_MAX_PAGES,
-      PAGE_CACHE_MAX_BYTES
+      pageAt(visibleStart),
+      Math.floor(PAGE_CACHE_MAX_ROWS / get(pageSize)),
+      PAGE_CACHE_MAX_BYTES,
+      pageAt(Math.max(visibleStart, visibleEnd - 1)),
     );
     if (evicted.length === 0) return;
 
@@ -174,8 +179,7 @@ export function createWorkspacePages(currentVisiblePage: () => number) {
       at: pageAccessClock,
       bytes: estimatePageBytes(rows),
     });
-    largePages.update((pages) => {
-      if (!pages.has(page)) return pages;
+    if (get(largePages).has(page)) largePages.update((pages) => {
       const next = new Set(pages);
       next.delete(page);
       return next;
@@ -196,6 +200,6 @@ export function createWorkspacePages(currentVisiblePage: () => number) {
 
   return {
     rowsCache, positionToRowIndex, pendingPages, loadedPages, largePages, updateCachedRow,
-    currentVisiblePage, touchPage, registerLoadedPage, resetPageCache,
+    pageSize, pageAt, currentVisiblePage, touchPage, registerLoadedPage, resetPageCache,
   };
 }

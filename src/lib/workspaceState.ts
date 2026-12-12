@@ -6,12 +6,12 @@ import { emptySelection, selectionAfterScopeChange, setRowsSelected, toggleRowId
 import type { SelectionScope } from "./selection";
 import { displayColumnOrder } from "./columnLayoutActions.ts";
 import type { ColumnDisplayFormat } from "./dateDisplay";
-import { logicalRowAt } from "./virtualScroll.ts";
+import { virtualWindow } from "./virtualScroll.ts";
 import { tableRowHeight } from "./tableTextSize.ts";
 import { showToast } from "./utils/toast.ts";
 import { annotationChangeAffectsResult } from "./workspaceAnnotations.ts";
 import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "./searchScope.ts";
-import { PAGE_SIZE, normalizeFlag, applyAnnotationEntry } from "./components/project_view/state.ts";
+import { normalizeFlag, applyAnnotationEntry } from "./components/project_view/state.ts";
 import type { CachedRow, MemoEditorTarget } from "./components/project_view/state";
 
 /** Owns one active investigation's stores, bounded pages and row mutations. */
@@ -135,12 +135,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const flaggedCount = writable(0);
   /** Annotated rows inside the current result set. */
   const filteredFlaggedCount = writable(0);
-  const pages = createWorkspacePages(() => Math.floor(logicalRowAt(
-    get(scrollTop), get(totalFilteredRows), get(viewportHeight), get(tableRowHeight),
-  ) / PAGE_SIZE));
+  const pages = createWorkspacePages(() => virtualWindow(
+    get(scrollTop), get(totalFilteredRows), get(viewportHeight), 0, get(tableRowHeight),
+  ));
   const {
     rowsCache, positionToRowIndex, pendingPages, loadedPages, largePages, updateCachedRow,
-    currentVisiblePage, touchPage, registerLoadedPage: registerPage, resetPageCache,
+    pageSize, pageAt, currentVisiblePage, touchPage, registerLoadedPage: registerPage, resetPageCache,
   } = pages;
 
   function registerLoadedPage(page: number, offset: number, rows: CachedRow[], annotationRevision?: number): void {
@@ -554,6 +554,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     tableWidth,
     bodyScrollEl,
     headerScrollEl,
+    pageSize,
+    pageAt,
     currentVisiblePage,
     touchPage,
     registerLoadedPage,

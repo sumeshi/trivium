@@ -15,7 +15,7 @@
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
   import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../frozenColumns';
   import {
-    ROW_HEIGHT, PAGE_SIZE, SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH, MEMO_COL_WIDTH,
+    ROW_HEIGHT, SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH, MEMO_COL_WIDTH,
     MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
   } from './state';
   import type { CachedRow, VirtualRow } from './state';
@@ -43,7 +43,7 @@
     orderedColumns, columnOrder, columnFormats,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
-    positionToRowIndex, largePages, selectedRowIds, selectedCount, selectionNeedsValidation,
+    positionToRowIndex, largePages, pageSize, selectedRowIds, selectedCount, selectionNeedsValidation,
     selectVisibleRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
@@ -212,6 +212,7 @@
     // The explicit first query establishes the result count. Once known, a
     // settled edit can unblock an adjacent page without changing this range.
     $largePages;
+    $pageSize;
     ensureRangeLoaded(startIndex, endIndex);
   }
   $: if (!resizingRows && !pendingScrollEl && $bodyScrollEl
@@ -1047,14 +1048,14 @@
           <div class="virtual-inner" style={`top: ${offsetY}px;`}>
             {#each rowSlots as entry (entry.slot)}
               {@const item = entry.value}
-              {@const largePage = !item.row && $largePages.has(Math.floor(item.position / PAGE_SIZE))}
+              {@const largePage = !item.row && $largePages.has(Math.floor(item.position / $pageSize))}
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}
                 {hasDatetimeColumn} hiddenColumns={$hiddenColumns}
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
                 selectionDisabled={$selectionNeedsValidation}
-                {largePage} showLargeNotice={largePage && item.position === startIndex}
+                {largePage} showLargeNotice={largePage && (item.position === startIndex || item.position % $pageSize === 0)}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}
                 pinControls={annotationLayout.pinControls} pinNote={annotationLayout.pinNote}
                 frozenPan={frozenViewport.pan} {lastFrozen}

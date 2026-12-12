@@ -1,4 +1,5 @@
 import type { CachedRow } from "./components/project_view/state";
+import { PAGE_SIZE } from "./components/project_view/state.ts";
 
 /**
  * Approximate per-row bookkeeping cost (row object, maps, annotation fields).
@@ -6,6 +7,33 @@ import type { CachedRow } from "./components/project_view/state";
  * constant rather than a measurement.
  */
 const ROW_OVERHEAD_BYTES = 512;
+export const PAGE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const PREVIEW_CHARS = 256;
+const PAGE_TARGET_BYTES = PAGE_CACHE_MAX_BYTES / 4;
+
+/** Leave room for a viewport crossing a boundary and its two neighbors. */
+export function projectedPageSize(columns: readonly string[], widths: Record<string, number>): number {
+  let rowBytes = ROW_OVERHEAD_BYTES;
+  for (const column of columns) {
+    const width = widths[column] ?? PREVIEW_CHARS;
+    rowBytes += 2 * Math.min(width, PREVIEW_CHARS) + 1;
+  }
+  return alignedPageSize(PAGE_SIZE, rowBytes);
+}
+
+function alignedPageSize(limit: number, rowBytes: number): number {
+  let size = Math.max(1, Math.min(limit, Math.floor(PAGE_TARGET_BYTES / rowBytes)));
+  while (size > 1 && limit % size !== 0) size--;
+  return size;
+}
+
+/** Widths are sampled. Split unusually dense responses on aligned boundaries. */
+export function fittedPageSize(limit: number, rows: readonly CachedRow[]): number {
+  if (limit <= 1 || rows.length <= 1 || estimatePageBytes(rows) <= PAGE_TARGET_BYTES) return limit;
+  let largest = 0;
+  for (const row of rows) largest = Math.max(largest, estimateRowBytes(row));
+  return alignedPageSize(limit, largest);
+}
 
 export type PageCacheEntry = {
   /** Monotonic access counter; a larger value means a more recent access. */
@@ -32,10 +60,12 @@ export function estimateAnnotationBytes(row: Pick<CachedRow, "memo" | "tags">): 
  */
 export function estimatePageBytes(rows: readonly CachedRow[]): number {
   let bytes = 0;
-  for (const row of rows) {
-    bytes += ROW_OVERHEAD_BYTES + row.cellBytes + estimateAnnotationBytes(row);
-  }
+  for (const row of rows) bytes += estimateRowBytes(row);
   return bytes;
+}
+
+function estimateRowBytes(row: CachedRow): number {
+  return ROW_OVERHEAD_BYTES + row.cellBytes + estimateAnnotationBytes(row);
 }
 
 /**
@@ -44,15 +74,16 @@ export function estimatePageBytes(rows: readonly CachedRow[]): number {
  * - A page whose own bytes exceed `maxBytes` is always evicted (it cannot be
  *   retained under the bound), even when it is the current page. Callers can
  *   detect this by comparing the entry's `bytes` before dropping it.
- * - Otherwise the current page is protected and the least recently accessed
- *   pages are evicted until both the page-count and byte bounds hold.
+ * - Protect the top page and evict offscreen pages in LRU order before any
+ *   other visible pages, including when small pages span a tall window.
  * - The result is sorted by page number so eviction is deterministic.
  */
 export function selectEvictions(
   pages: ReadonlyMap<number, PageCacheEntry>,
   current: number,
   maxPages: number,
-  maxBytes: number
+  maxBytes: number,
+  lastVisible = current,
 ): number[] {
   const evicted = new Set<number>();
   let remainingPages = pages.size;
@@ -60,6 +91,7 @@ export function selectEvictions(
   for (const entry of pages.values()) {
     remainingBytes += entry.bytes;
   }
+  if (remainingPages <= maxPages && remainingBytes <= maxBytes) return [];
 
   for (const [page, entry] of pages) {
     if (entry.bytes > maxBytes) {
@@ -72,6 +104,10 @@ export function selectEvictions(
   const candidates = [...pages.entries()]
     .filter(([page]) => !evicted.has(page) && page !== current)
     .sort(([leftPage, left], [rightPage, right]) => {
+      const leftVisible = leftPage > current && leftPage <= lastVisible;
+      const rightVisible = rightPage > current && rightPage <= lastVisible;
+      if (leftVisible !== rightVisible) return leftVisible ? 1 : -1;
+      if (leftVisible) return rightPage - leftPage;
       if (left.at !== right.at) return left.at - right.at;
       return leftPage - rightPage;
     });

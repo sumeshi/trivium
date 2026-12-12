@@ -1,7 +1,8 @@
 import { get } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "./backend";
 import type { QueryFilters } from "./types";
-import { PAGE_SIZE, PREFETCH_PAGES, normalizeRow } from "./components/project_view/state.ts";
+import { fittedPageSize, projectedPageSize } from "./pageCache.ts";
+import { PREFETCH_PAGES, normalizeRow } from "./components/project_view/state.ts";
 import { errorMessage } from "./errors.ts";
 import { isJobLimitError } from "./jobTracking.ts";
 import { logicalRowAt } from "./virtualScroll.ts";
@@ -145,6 +146,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     previousStart = null;
     direction = 1;
   };
+  const sizeForProjection = () => projectedPageSize(
+    get(workspace.visibleColumns), get(workspace.projectDetail)?.column_max_chars ?? {},
+  );
   const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
     revision += 1;
     reads.cancelAll();
@@ -152,6 +156,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
     projectionProject = get(workspace.currentProjectId);
     projectedColumns = new Set(get(workspace.visibleColumns));
+    workspace.pageSize.set(sizeForProjection());
     const applied = normalize(filters);
     signature = signatureFor(applied);
     cancelledPage = cancelledSearchPage ?? null;
@@ -194,12 +199,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const request: PageRequest = { key, page, explicit, running: false, cancelled: false, pageColumns,
       priority: explicit ? 0 : 1, promise: Promise.resolve() };
     if (observe) request.observers = [observe];
-    const timing = beginPageTiming(page * PAGE_SIZE, PAGE_SIZE);
+    const limit = get(workspace.pageSize);
+    const offset = page * limit;
+    const timing = beginPageTiming(offset, limit);
     pageRequests.set(key, request);
     const filters = get(workspace.appliedFilters);
     const payload = {
       projectId, ...filters, searchColumns: [...filters.searchColumns],
-      condition: structuredClone(filters.condition), offset: page * PAGE_SIZE, limit: PAGE_SIZE,
+      condition: structuredClone(filters.condition), offset, limit,
       sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
       pageColumns,
     };
@@ -261,7 +268,19 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                   ) }))
                 : response.rows.map(normalizeRow);
               timing?.mark("normalized");
-              workspace.registerLoadedPage(Math.floor(response.offset / PAGE_SIZE), response.offset, rows, response.annotation_revision);
+              const size = fittedPageSize(limit, rows);
+              if (size === limit) {
+                workspace.registerLoadedPage(page, response.offset, rows, response.annotation_revision);
+              } else {
+                retirePageReads();
+                clearPages();
+                workspace.pageSize.set(size);
+                for (let start = 0; start < rows.length; start += size) {
+                  const position = response.offset + start;
+                  workspace.registerLoadedPage(workspace.pageAt(position), position,
+                    rows.slice(start, start + size), response.annotation_revision);
+                }
+              }
               workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
               request.observers?.forEach(observe => observe(response));
               timing?.mark("published");
@@ -297,12 +316,18 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, force);
   const readRowAtPosition = async (position: number) => {
     let delivered: { rowIndex: number | undefined; annotationRevision: number } | undefined;
-    await loadPage(Math.floor(position / PAGE_SIZE), true, true, response => {
-      delivered = {
-        rowIndex: response.rows[position - response.offset]?.row_index,
-        annotationRevision: response.annotation_revision,
-      };
-    });
+    const query = revision;
+    let size: number;
+    do {
+      size = get(workspace.pageSize);
+      await loadPage(workspace.pageAt(position), true, true, response => {
+        delivered = {
+          rowIndex: response.rows[position - response.offset]?.row_index,
+          annotationRevision: response.annotation_revision,
+        };
+      });
+      // A denser neighbor can retire this lookup's page without changing the result.
+    } while (!delivered && query === revision && get(workspace.pageSize) < size);
     return delivered;
   };
   const requestViewportPage = (page: number) => {
@@ -315,16 +340,16 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const ensureRangeLoaded = (start: number, end: number) => {
     if (disposed || !options.isReady() || end <= start || pageReadsPaused()
       || (!get(workspace.queryCountKnown) && failedPages.size > 0)) return;
-    const maximum = Math.floor(Math.max(get(workspace.totalFilteredRows) - 1, 0) / PAGE_SIZE);
-    const first = Math.min(maximum, Math.max(0, Math.floor(start / PAGE_SIZE)));
-    const last = Math.min(maximum, Math.floor(Math.max(start, end - 1) / PAGE_SIZE));
+    const maximum = workspace.pageAt(Math.max(get(workspace.totalFilteredRows) - 1, 0));
+    const first = Math.min(maximum, Math.max(0, workspace.pageAt(start)));
+    const last = Math.min(maximum, workspace.pageAt(Math.max(start, end - 1)));
     if (previousStart !== null && start !== previousStart) direction = Math.sign(start - previousStart);
     previousStart = start;
     const visible = Array.from({ length: last - first + 1 }, (_, index) => first + index);
     if (deferredPrefetch && (deferredPrefetch.page < first || deferredPrefetch.page > last)) deferredPrefetch = null;
     const deferred = deferredPrefetch;
     const prefetch: number[] = [];
-    for (let distance = 1; !deferred && distance <= PREFETCH_PAGES; distance += 1) {
+    for (let distance = 1; !deferred && visible.length <= 2 && distance <= PREFETCH_PAGES; distance += 1) {
       const ahead = last + distance, behind = first - distance;
       for (const page of direction > 0 ? [ahead, behind] : [behind, ahead]) {
         if (page >= 0 && page <= maximum) prefetch.push(page);
@@ -410,7 +435,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       if (body) { body.scrollTop = 0; body.scrollLeft = 0; }
       if (header) header.scrollLeft = 0;
     }
-    return requestPage(Math.floor(row / PAGE_SIZE), true);
+    return requestPage(workspace.pageAt(row), true);
   };
 
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {
@@ -438,12 +463,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       }
       return;
     }
-    const page = workspace.currentVisiblePage();
     // Membership, counts, selection and viewport still describe the same
     // query. Only cached cells and in-flight page projections are obsolete.
     retirePageReads();
     clearPages();
-    void requestPage(page, true);
+    workspace.pageSize.set(sizeForProjection());
+    void requestPage(workspace.currentVisiblePage(), true);
   });
   const cancelResult = () => {
     if (disposed || get(workspace.queryCountKnown) || !get(workspace.appliedResultLoading)) return;

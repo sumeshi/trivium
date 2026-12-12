@@ -4,7 +4,7 @@
   import { beforeUpdate } from 'svelte';
   import type { CachedRow } from './state';
   import type { ColumnKind } from '../../types';
-  import { PAGE_SIZE, FLAG_OPTIONS, normalizeFlag } from './state';
+  import { FLAG_OPTIONS, normalizeFlag } from './state';
   import type { TableColumn } from '../../columnWindow';
   import { isTabKey } from '../../keyboard';
   import { protectRecycledActivation } from '../../recycledActivation';
@@ -116,7 +116,7 @@
   {#if largePage}
     <div class="cell select-cell sticky-select" class:sticky={pinControls} aria-hidden="true"></div>
     <div class="cell index sticky-index" class:sticky={pinControls} aria-label="Original row not loaded">…</div>
-    {#if position % PAGE_SIZE === 0 || showLargeNotice}
+    {#if showLargeNotice}
       <div
         class="cell large-page-notice"
         title="This page exceeds the page-cache byte limit and is not retained in memory."

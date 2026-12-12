@@ -263,8 +263,8 @@ for (const scenario of ["growing result", "same size", "move after lookup", "ove
     const geometry = virtualWindow(get(workspace.scrollTop), bookmarked.length, get(workspace.viewportHeight), get(workspace.rowHeight));
     assert.ok(geometry.start <= position && geometry.end > position);
     assert.equal(get(workspace.totalFilteredRows), bookmarked.length);
-    if (oversizedMemo) assert.deepEqual([...get(workspace.largePages)], [1]);
-    else assert.equal(get(workspace.positionToRowIndex).get(position), rowId);
+    if (oversizedMemo) assert.ok(get(workspace.pageSize) < PAGE_SIZE);
+    assert.equal(get(workspace.positionToRowIndex).get(position), rowId);
     assert.equal(lookups, racing ? 2 : 1);
     assert.deepEqual(offsets, racing ? [0, PAGE_SIZE, 0] : [startPage * PAGE_SIZE, PAGE_SIZE]);
     if (!oversizedMemo) {
@@ -703,8 +703,9 @@ for (const succeeds of [false, true]) {
       queryProjectRows: async (args) => {
         const offset = args.offset ?? 0;
         offsets.push(offset);
-        const rows = offset === PAGE_SIZE
-          ? source.map((entry, index) => index === 0 && succeeds ? { ...entry, ...largeEntry } : entry)
+        const rows = offset >= PAGE_SIZE
+          ? source.slice(offset - PAGE_SIZE, offset - PAGE_SIZE + args.limit!)
+            .map(entry => entry.row_index === PAGE_SIZE && succeeds ? { ...entry, ...largeEntry } : entry)
           : [row(offset)];
         return { ...response(offset, rows, 276),
           annotation_revision: succeeds ? 1 : 0 };
@@ -740,11 +741,11 @@ for (const succeeds of [false, true]) {
     queries.ensureRangeLoaded(PAGE_SIZE, 276);
     await settle();
     assert.deepEqual(offsets, [0, PAGE_SIZE]);
-    assert.equal(get(workspace.largePages).has(1), succeeds);
-    assert.equal(get(workspace.rowsCache).has(PAGE_SIZE), !succeeds);
-    queries.ensureRangeLoaded(PAGE_SIZE, 276);
-    await settle();
-    assert.deepEqual(offsets, [0, PAGE_SIZE], "a truly oversized stored page must not create a read loop");
+    assert.ok(get(workspace.pageSize) < PAGE_SIZE, "the unsampled dense page was split");
+    assert.equal(get(workspace.largePages).size, 0);
+    assert.equal(get(workspace.rowsCache).get(PAGE_SIZE)?.memo, succeeds ? largeEntry.memo : "");
+    assert.ok(estimatePageBytes([...get(workspace.rowsCache).values()]) <= 16 * 1024 * 1024);
+    assert.equal(new Set(get(workspace.positionToRowIndex).values()).size, get(workspace.rowsCache).size);
     workspace.dispose();
   });
 }
@@ -863,5 +864,35 @@ test("an older durable annotation page retries even when no frontend annotation 
   assert.equal(get(workspace.rowsCache).get(2)?.flag, "critical");
   assert.equal(get(workspace.flaggedCount), 1);
   assert.equal(get(workspace.filteredFlaggedCount), 1);
+  workspace.dispose();
+});
+
+test("an unsampled dense page resizes a concurrent row lookup without publishing the old page", async () => {
+  const dense = deferred<QueryProjectRowsResponse>();
+  const stale = deferred<QueryProjectRowsResponse>();
+  const position = PAGE_SIZE + 53;
+  const offsets: number[] = [];
+  const { workspace, queries } = setup({
+    queryProjectRows: async ({ offset = 0, limit = PAGE_SIZE }) => {
+      offsets.push(offset);
+      if (offset === 0) return dense.promise;
+      if (offset === PAGE_SIZE) return stale.promise;
+      return response(offset, Array.from({ length: limit }, (_, i) => row(999 - offset - i)));
+    },
+  });
+  const first = queries.requestPage(0);
+  const moving = queries.readRowAtPosition(position);
+  await settle();
+  const memo = "n".repeat(70 * 1024);
+  dense.resolve(response(0, Array.from({ length: PAGE_SIZE }, (_, i) => ({ ...row(999 - i), memo }))));
+  await first;
+  const size = get(workspace.pageSize);
+  assert.ok(size < PAGE_SIZE);
+  stale.resolve(response(PAGE_SIZE, [row(1000)]));
+  assert.equal((await moving)?.rowIndex, 999 - position);
+  assert.deepEqual(offsets, [0, PAGE_SIZE, Math.floor(position / size) * size]);
+  assert.equal(get(workspace.rowsCache).has(1000), false);
+  assert.equal(get(workspace.positionToRowIndex).get(position), 999 - position);
+  assert.ok(estimatePageBytes([...get(workspace.rowsCache).values()]) <= 16 * 1024 * 1024);
   workspace.dispose();
 });

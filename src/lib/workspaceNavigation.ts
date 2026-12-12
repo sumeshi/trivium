@@ -2,7 +2,6 @@ import { get, writable } from "svelte/store";
 import type { Backend } from "./backend";
 import type { WorkspaceController } from "./workspaceController";
 import type { WorkspaceQuery } from "./workspaceQuery";
-import { PAGE_SIZE } from "./components/project_view/state.ts";
 import { clampRow, logicalRowAt, scrollTopForRow } from "./virtualScroll.ts";
 import { errorMessage } from "./errors.ts";
 import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
@@ -59,7 +58,7 @@ export function createWorkspaceNavigation(
     options.beforeScroll();
     applyScrollOffset(center ? centeredTop(target) : target, total);
     workspace.rememberOffset(rowOffset());
-    if (!pageReady) void queries.requestViewportPage(Math.floor(target / PAGE_SIZE));
+    if (!pageReady) void queries.requestViewportPage(workspace.pageAt(target));
   };
 
   const navigationQuery = () => {

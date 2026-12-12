@@ -64,7 +64,7 @@ test("page estimates include notes and tags independently of source cells", () =
 
 test("oversized notes and tags cannot bypass the page cache bound on load", () => {
   for (const field of ["memo", "tags"] as const) {
-    const pages = createWorkspacePages(() => 0);
+    const pages = createWorkspacePages(() => ({ visibleStart: 0, visibleEnd: 1 }));
     const text = "x".repeat(MAX_BYTES + 1);
     const row = { ...rowWithText(""), [field]: field === "memo" ? text : [text] };
     pages.registerLoadedPage(0, 0, [row]);
@@ -77,7 +77,7 @@ test("oversized notes and tags cannot bypass the page cache bound on load", () =
 
 test("growing annotations enforce the same bound and preserve the complete update", () => {
   for (const field of ["memo", "tags"] as const) {
-    const pages = createWorkspacePages(() => 0);
+    const pages = createWorkspacePages(() => ({ visibleStart: 0, visibleEnd: 1 }));
     pages.registerLoadedPage(0, 0, [rowWithText("")]);
     const text = "x".repeat(MAX_BYTES + 1);
     const updated = pages.updateCachedRow(0, (row) => applyAnnotationEntry(row, {
@@ -94,7 +94,7 @@ test("growing annotations enforce the same bound and preserve the complete updat
 });
 
 test("annotation shrink and growth update retained page bytes before LRU eviction", () => {
-  const pages = createWorkspacePages(() => 0);
+  const pages = createWorkspacePages(() => ({ visibleStart: 0, visibleEnd: 1 }));
   const register = (page: number, length: number) => pages.registerLoadedPage(page, page * PAGE_SIZE,
     [{ ...rowWithText(""), row_index: page, memo: "n".repeat(length * MIB) }]);
   register(0, 6);
@@ -119,7 +119,7 @@ test("page loads and annotation updates use normalized sizes without scanning so
   } });
   const initial = { ...source, cells: tracked(source.cells),
     displayCache: tracked(source.displayCache) };
-  const pages = createWorkspacePages(() => 0);
+  const pages = createWorkspacePages(() => ({ visibleStart: 0, visibleEnd: 1 }));
   pages.registerLoadedPage(0, 0, [initial]);
   assert.equal(scans, 0, "registering a normalized page must not enumerate source cells or text views");
   for (const memo of ["", "changed note", ""]) {
@@ -180,4 +180,18 @@ test("a fresh access keeps a page that would otherwise be oldest", () => {
   pages.set(0, { at: 99, bytes: 1024 });
 
   assert.deepEqual(selectEvictions(pages, 5, 5, MAX_BYTES), [1]);
+});
+
+test("small pages retain the full viewport ahead of offscreen reads within the same byte budget", () => {
+  const pages = createWorkspacePages(() => ({ visibleStart: 2, visibleEnd: 10 }));
+  pages.pageSize.set(1);
+  for (let position = 0; position < 14; position++) {
+    pages.registerLoadedPage(position, position, [{ ...rowWithText("x"), row_index: 100 - position,
+      memo: "n".repeat(2 * MIB - 1024) }]);
+  }
+  assert.deepEqual([...get(pages.loadedPages)], [2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.ok(estimatePageBytes([...get(pages.rowsCache).values()]) <= MAX_BYTES);
+  for (let position = 2; position < 10; position++) {
+    assert.equal(get(pages.positionToRowIndex).get(position), 100 - position);
+  }
 });
