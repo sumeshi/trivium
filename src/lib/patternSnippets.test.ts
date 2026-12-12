@@ -210,6 +210,31 @@ function fixture() {
   return { columns, selected, state: createConditionState({ columns, searchColumns: selected }) };
 }
 
+test("converting a cell search to a pattern captures the current Search in columns", () => {
+  for (const selection of [[], ["command"], ["hidden", "host"]]) {
+    const { state, selected, columns } = fixture();
+    state.addFilterCondition("", "contains", "alpha");
+    const { id } = get(state.conditionTree).children[0];
+    state.patchCondition(id, { negated: true });
+    selected.set(selection);
+    state.setConditionFormat(id, ipv4);
+    selected.set(["host"]);
+    assert.deepEqual(get(state.conditionPayload), {
+      columns: selection.length ? selection : get(columns), format: ipv4, negated: true,
+    });
+  }
+});
+
+test("patterns on explicit columns and unfinished drafts do not inherit Search in", () => {
+  for (const column of ["command", ""]) {
+    const { state, selected } = fixture();
+    selected.set(["host"]);
+    state.addCondition("root", column);
+    state.setConditionFormat(get(state.conditionTree).children[0].id, ipv4);
+    assert.deepEqual(get(state.conditionPayload), { columns: column ? [column] : [], format: ipv4, negated: false });
+  }
+});
+
 test("search patterns use one frozen cellwise format predicate per chip and follow Search in", () => {
   const { state, selected, columns } = fixture();
   const original: EditorGroup = presetCondition({ kind: "or", children: [ordinary,

@@ -3,7 +3,7 @@
   import { useWorkspace } from '../../workspaceContext';
   import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { createCompositionGuard } from '../../keyboard';
-  import { filterColumnLabels } from '../../columnLabelFilter';
+  import { columnLabelList, filterColumnLabels } from '../../columnLabelFilter';
   import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
   import PatternPicker from './PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
@@ -26,10 +26,10 @@
   let popoverBounds = '';
   $: columns = $projectDetail?.columns ?? [];
   $: scopeColumns = filterColumnLabels(columns, $columnLabels, scopeSearch);
-  $: selectedNames = $searchColumns.map((column) => $columnLabels.get(column) ?? column);
-  $: scopeLabel = selectedNames.length === 0 ? 'All columns' : selectedNames.length === 1
-    ? selectedNames[0] : `${selectedNames.length} columns`;
-  $: scopeTitle = `Search columns: ${selectedNames.length ? selectedNames.join(', ') : 'all data columns'}. Applies to text and patterns.`;
+  $: selectedNames = columnLabelList($searchColumns, $columnLabels) || 'all data columns';
+  $: scopeLabel = $searchColumns.length === 0 ? 'All columns' : $searchColumns.length === 1
+    ? selectedNames : `${$searchColumns.length} columns`;
+  $: scopeTitle = `Search columns: ${selectedNames}. Applies to text and patterns.`;
   $: if (scopeOpen || helpOpen || patternsOpen) fitPopovers();
 
   const fitPopovers = () => {
@@ -130,7 +130,7 @@
     {#if $patternSnippets.length}
       <div class="pattern-chips" aria-label="Active search patterns">
         {#each $patternSnippets as snippet (snippet.id)}
-          <span class="pattern-chip" title={`${snippet.format.name}\n${snippet.format.pattern}\nSearch in: ${selectedNames.length ? selectedNames.join(', ') : 'all data columns'}`}>
+          <span class="pattern-chip" title={`${snippet.format.name}\n${snippet.format.pattern}\nSearch in: ${selectedNames}`}>
             <span>{snippet.format.name}</span>
             <button type="button" aria-label={`Remove pattern ${snippet.format.name}`} title={`Remove ${snippet.format.name}`}
               on:click={() => removePatternSnippet(snippet.id)}>×</button>

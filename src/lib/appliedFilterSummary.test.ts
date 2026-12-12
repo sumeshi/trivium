@@ -58,6 +58,27 @@ test("only rules using the search scope show Search in without search text", () 
   assert.equal(describeAppliedFilters({ ...base(), condition }, labels).filters[0].value, "All data columns");
 });
 
+test("unscoped contains reads individual cells while comparisons join columns in the displayed scope order", () => {
+  const rule: ConditionNode = { column: "", op: "eq", values: ["alpha beta"], negated: false };
+  const condition: ConditionNode = { kind: "or", children: [
+    { ...rule, op: "contains", values: ["alpha"] }, rule,
+  ] };
+  const selected = describeAppliedFilters({ ...base(), searchColumns: ["c3", "c1"], condition }, labels);
+  assert.equal(selected.text,
+    'Search in: Message, Host · Rules: (Any search column contains "alpha" OR Search columns joined with spaces = "alpha beta")');
+  assert.match(describeAppliedFilters({ ...base(), condition }, labels).text, /joined with spaces in source order/);
+  assert.equal(describeAppliedFilters({ ...base(), searchColumns: ["c1"], condition: rule }, labels).text,
+    'Search in: Host · Rules: Search column = "alpha beta"');
+});
+
+test("a comma inside one heading cannot look like multiple search columns", () => {
+  const names = new Map([["a", "event"], ["b", "user"], ["c", "event, user"]]);
+  const summary = (searchColumns: string[]) =>
+    describeAppliedFilters({ ...base(), search: "alpha", searchColumns }, names).text;
+  assert.equal(summary(["a", "b"]), "Search: alpha · Search in: event, user");
+  assert.equal(summary(["c"]), 'Search: alpha · Search in: "event, user"');
+});
+
 test("filter status can clear an empty OR and identifies duplicate headers by source position", () => runSvelteTest(String.raw`
 const { createWorkspaceController } = await import('./src/lib/workspaceController.ts');
 const workspace = globalThis.__workspace = createWorkspaceController();

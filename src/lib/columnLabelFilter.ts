@@ -1,3 +1,13 @@
+import { exactValueLabel } from "./ipcValues.ts";
+
+export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<string, string>): string {
+  return columns.map(column => {
+    const name = labels.get(column) ?? column;
+    return /[,"]/.test(name) || /^all (?:data )?columns$/i.test(name)
+      ? JSON.stringify(name) : exactValueLabel(name, '""');
+  }).join(", ");
+}
+
 /** Label column choices by source position when the displayed names repeat. */
 export function columnPickerLabels(columns: readonly string[], labels: ReadonlyMap<string, string>): Map<string, string> {
   const names = columns.map(id => labels.get(id) ?? id);

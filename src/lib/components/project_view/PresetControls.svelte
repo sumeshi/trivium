@@ -6,6 +6,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { applyPresetView, changedPresetLayout } from '../../presetView';
   import { presetFileName } from '../../presetFileName';
+  import { normalizeSearchText } from '../../searchScope';
   import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
   import { acceptSavePreparation } from '../../saveDrain';
   import { showToast } from '../../utils/toast';
@@ -53,7 +54,7 @@
       sortDirection: get(sortDirection),
       columnOrder: layout.columnOrder ?? [],
       columnWidths: layout.columnWidths ?? {},
-      filters: { search: get(search), searchColumns: [...get(searchColumns)],
+      filters: { search: normalizeSearchText(get(search)), searchColumns: [...get(searchColumns)],
         flagFilter: get(flagFilter), bookmarkedOnly: get(bookmarkedOnly) },
     });
     const isCurrent = () => ready && !destroyed && get(workspace.currentProjectId) === projectId;

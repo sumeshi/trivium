@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
+import { columnLabelList, columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
 
 const columns = ["c1", "c2", "c3", "RawName"];
 const labels = new Map([
@@ -8,6 +8,12 @@ const labels = new Map([
   ["c2", "[Event].Name"],
   ["c3", "Key"],
 ]);
+
+test("inline column lists distinguish literal headings from separators and placeholders", () => {
+  for (const name of ["event, user", '"event"', "user ", "user  name", "user\nname", "All data columns", ""]) {
+    assert.equal(columnLabelList(["a", "b"], new Map([["b", name]])), "a, " + JSON.stringify(name));
+  }
+});
 
 test("column selection folds Unicode case like scoped search", () => {
   assert.deepEqual(filterColumnLabels(columns, labels, "οσ"), ["c1"]);

@@ -444,11 +444,19 @@ export function createConditionState(scope: {
       ? { ...node, children: [...node.children, child] } : node) as EditorGroup);
   }
 
+  const patternColumns = derived([scope.columns ?? writable<readonly string[]>([]),
+    scope.searchColumns ?? writable<readonly string[]>([])], ([columns, selected]) => {
+    if (!selected.length) return columns;
+    const known = new Set(columns);
+    return selected.filter(column => known.has(column));
+  });
+
   /** A pattern selected beside Value replaces that rule at the same position. */
   function setConditionFormat(id: string, format: FormatDefinition): void {
     const snapshot = structuredClone(format);
     edit(root => mapNode(root, node => node.type === "condition" && node.id === id
-      ? { type: "format", id: node.id, columns: node.column ? [node.column] : [],
+      ? { type: "format", id: node.id,
+          columns: node.column ? [node.column] : node.searchScope ? [...get(patternColumns)] : [],
           format: snapshot, negated: node.negated }
       : node) as EditorGroup);
   }
@@ -571,10 +579,7 @@ export function createConditionState(scope: {
 
 
   const patternSnippets = derived(conditionTree, root => root.snippets ?? []);
-  const conditionPayload = derived([conditionTree, scope.columns ?? writable<readonly string[]>([]),
-    scope.searchColumns ?? writable<readonly string[]>([])], ([root, columns, selected]) => {
-    const known = new Set(columns);
-    const targets = selected.length ? selected.filter(column => known.has(column)) : [...columns];
+  const conditionPayload = derived([conditionTree, patternColumns], ([root, targets]) => {
     const manual = toNode(root);
     const children: ConditionNode[] = manual ? [manual] : [];
     for (const snippet of root.snippets ?? []) children.push({

@@ -3,7 +3,7 @@
   import { useWorkspace } from '../../workspaceContext';
   import { formats } from '../../patternCatalog';
   import { formatDefinitionKey } from '../../formats';
-  import { filterColumnLabels } from '../../columnLabelFilter';
+  import { columnLabelList, filterColumnLabels } from '../../columnLabelFilter';
   export let node: EditorFormatCondition;
   export let columns: string[] = [];
   const { patchFormatCondition, columnLabels } = useWorkspace();
@@ -22,7 +22,7 @@
 
 <div class="format-fields">
   <details class="format-columns">
-    <summary title={node.columns.map(column => $columnLabels.get(column) ?? column).join(', ')} aria-label="Choose format columns">
+    <summary title={columnLabelList(node.columns, $columnLabels)} aria-label="Choose format columns">
       {node.columns.length === columns.length && node.columns.length ? 'All columns' : `${node.columns.length} columns`} <span aria-hidden="true">▾</span>
     </summary>
     <div class="format-column-menu" role="group" aria-label="Format columns">
