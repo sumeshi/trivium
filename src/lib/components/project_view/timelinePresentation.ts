@@ -69,16 +69,17 @@ function isQuantizedSpan(span: bigint | undefined, bucketCount: number): span is
   return span !== undefined && span > 0n && span < BigInt(bucketCount);
 }
 
-/** A narrow plot picks the interval containing the nearest representable instant. */
+/** Snap to the nearest instant only in slots with no representable timestamp. */
 export function timelineBucketAt(ratio: number, bucketCount: number, span: bigint | undefined): number | null {
   if (bucketCount === 0 || !Number.isFinite(ratio)) return null;
   const position = Math.min(1, Math.max(0, ratio));
-  if (isQuantizedSpan(span, bucketCount)) {
-    const nanos = Number(span);
-    const offset = Math.round(position * nanos);
-    return Math.min(bucketCount - 1, Math.floor(offset * bucketCount / nanos));
-  }
-  return Math.min(bucketCount - 1, Math.floor(position * bucketCount));
+  const index = Math.min(bucketCount - 1, Math.floor(position * bucketCount));
+  if (!isQuantizedSpan(span, bucketCount) || index === bucketCount - 1) return index;
+  const nanos = Number(span);
+  const edge = (i: number) => Math.ceil(i * nanos / bucketCount);
+  if (edge(index) < edge(index + 1)) return index;
+  const offset = Math.round(position * nanos);
+  return Math.min(bucketCount - 1, Math.floor(offset * bucketCount / nanos));
 }
 
 /** Axis positions use layout numbers; all timestamp interpolation stays bigint. */

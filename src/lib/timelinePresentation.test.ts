@@ -104,6 +104,19 @@ test("quantized ticks inspect their exact instants even when pointer coordinates
   assert.equal(timelineBucketAt(.5, 0, undefined), null);
 });
 
+test("each representable instant can be selected at the center of its timeline bar", () => {
+  for (const width of [300, 600, 1000]) {
+    const slot = width / 60;
+    for (let span = 1; span < 60; span++) {
+      for (let offset = 0; offset <= span; offset++) {
+        const index = Math.min(59, Math.floor(offset * 60 / span));
+        const x = Math.round(index * slot + (slot - 1) / 2);
+        assert.equal(timelineBucketAt(x / width, 60, BigInt(span)), index, `${width}px, ${offset}/${span}ns`);
+      }
+    }
+  }
+});
+
 test("quantized endpoint labels stay at the instants reached by pointer inspection", () => {
   const range = { min: "2026-11-12T00:00:00", max: "2026-11-12T00:00:00.000000059" };
   const width = 300;
