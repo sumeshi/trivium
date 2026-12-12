@@ -347,7 +347,7 @@ export type BulkCount = { count: number,
  * Binds a later `bulk_update` to the same spec, row set, and annotation version.
  */
 previewToken: string, };
-export type BulkApplied = { updated: number, };
+export type BulkApplied = { updated: number, revision: number, };
 export type ValidateConditionValuesPayload = { kind: string, op: Op, values: Array<string>, };
 export type ConditionValueValidation = { valid: boolean, error: string | null,
 /**

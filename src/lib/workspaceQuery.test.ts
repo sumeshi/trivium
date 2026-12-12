@@ -402,6 +402,24 @@ function queryPayload(args: QueryProjectRowsArgs) {
   return payload;
 }
 
+test("Retry after restoring a cancelled search refreshes analyses opened before the first page", async () => {
+  const { workspace, queries, calls, filters } = queryStateSetup();
+  workspace.observeAnnotationRevision(8);
+  workspace.invalidateViewRequests();
+  queries.initialize({ ...filters(), flagFilter: "critical" }, 0);
+  assert.ok(get(workspace.queryError)?.cancelled);
+  const before = get(annotationVersions)["query-state"] ?? 0;
+  const retry = queries.retryFailedPage();
+  await settle();
+  calls[0].resolve(299, 9, 1);
+  await retry;
+  assert.equal(get(workspace.totalFilteredRows), 299);
+  assert.equal(get(annotationVersions)["query-state"], before + 1);
+  assert.equal(calls.length, 1);
+  workspace.dispose();
+  forgetAnnotationVersion("query-state");
+});
+
 test("a new annotation revision refreshes analyses once without invalidating fresh page reads", async () => {
   const { workspace, queries, calls, filters } = queryStateSetup();
   queries.initialize({ ...filters(), flagFilter: "critical" });
@@ -412,7 +430,7 @@ test("a new annotation revision refreshes analyses once without invalidating fre
   await settle();
   calls[0].resolve(600, 8);
   await initial;
-  assert.equal(version(), before);
+  assert.equal(version(), before + 1, "an analysis may have loaded before the first page");
 
   const next = Promise.all([queries.requestPage(1), queries.requestPage(2)]);
   await settle();
@@ -423,7 +441,7 @@ test("a new annotation revision refreshes analyses once without invalidating fre
   await next;
   assert.equal(get(workspace.totalFilteredRows), 599);
   assert.deepEqual([...get(workspace.loadedPages)], [1, 2]);
-  assert.equal(version(), before + 1);
+  assert.equal(version(), before + 2, "concurrent pages from the same revision publish once");
   assert.equal(get(annotationChanges), lastWrite);
   workspace.dispose();
   forgetAnnotationVersion("query-state");

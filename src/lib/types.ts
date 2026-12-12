@@ -74,7 +74,7 @@ export type GroupTreeNode = Omit<Wire.GroupTreeNode, "value" | "children"> & {
 };
 export type GroupTreeResponse = Omit<Wire.GroupTreeResponse, "nodes"> & { nodes: GroupTreeNode[] };
 export type BulkCount = Wire.BulkCount;
-export type BulkApplied = Wire.BulkApplied;
+export type BulkApplied = Pick<Wire.BulkApplied, "updated">;
 export type JobKind = Wire.JobKind;
 export type JobInfo = Wire.JobInfo;
 export type JobProgress = Wire.JobProgress;

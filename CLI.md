@@ -112,8 +112,8 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 | `cell` | **`projectId`**, **`rowIndex`**, **`columnId`** | One full cell; `truncated:false` |
 | `update_flag` | **`projectId`**, **`row_index`**, `expectedMemo?`, Patch | `{entry,revision,flaggedRecords,change}`; `entry` is the resulting annotation or `null`, and `change` is `null` if the annotation stayed the same |
 | `bulk_preview` | **`projectId`**, **`target`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{count,previewToken}` |
-| `bulk_apply` | **`projectId`**, **`target`**, **`previewToken`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{updated}` |
-| `bulk_undo` | **`projectId`** | `{updated}` |
+| `bulk_apply` | **`projectId`**, **`target`**, **`previewToken`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{updated,revision}` |
+| `bulk_undo` | **`projectId`** | `{updated,revision}` |
 | `export` | **`projectId`**, **`destination`**, Query, `scope="filtered"`, `expectedResultToken?`, `columns?`, `rowIndices?`, `includeAnnotations=true`, `allowOverwrite=false` | `{rows,columns,warnings}`; writes CSV |
 | `load_view` | **`projectId`** | `{state,status}`; status is `ok`, `missing`, `unreadable`, or `newer` |
 | `save_view` | **`projectId`**, **`state`** | `null`; replaces the saved GUI view |

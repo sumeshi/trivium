@@ -146,15 +146,19 @@ import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
 import { annotationChanges, annotationVersions } from './src/lib/annotationVersions.ts';
 globalThis.window = {};
-let updated = 0;
+let updated = 0, revision = 0;
 mockIPC(command => {
   if (command === 'bulk_preview') return { count: 1, previewToken: 'checked' };
   assert.ok(command === 'bulk_update' || command === 'bulk_undo');
-  return { updated };
+  revision += updated;
+  // Let a page observe Undo before the write response reaches the UI.
+  if (command === 'bulk_undo') workspace.observeAnnotationRevision(revision);
+  return { updated, revision };
 });
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 workspace.currentProjectId.set('case');
+workspace.observeAnnotationRevision(revision);
 workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
 workspace.queryCountKnown.set(true);
 workspace.totalFilteredRows.set(1);
@@ -171,6 +175,7 @@ for (const operation of ['apply', 'undo']) {
   for (updated of [0, 1]) {
     await panel.$capture_state().run(operation);
     await tick();
+    workspace.observeAnnotationRevision(revision);
     expected += updated;
     assert.equal(panel.$capture_state().count, updated);
     assert.equal(refreshes, expected, operation + ' table refresh');

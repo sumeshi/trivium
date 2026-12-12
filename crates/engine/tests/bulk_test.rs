@@ -248,6 +248,10 @@ fn bulk_all_applies_and_undo_restores() {
     )
     .expect("bulk update failed");
     assert_eq!(applied.updated, 12);
+    assert_eq!(
+        applied.revision,
+        query(&store, id, None).annotation_revision
+    );
 
     let rows = query_flags(&store, id);
     assert_eq!(rows.len(), 12);
@@ -257,7 +261,10 @@ fn bulk_all_applies_and_undo_restores() {
     }
     assert_eq!(flagged(&store, id), 12);
 
-    assert_eq!(undo(&store, id), 12);
+    let undone = bulk_undo(&store, BulkUndoPayload { project_id: id }).expect("undo failed");
+    assert_eq!(undone.updated, 12);
+    assert_eq!(undone.revision, applied.revision + 1);
+    assert_eq!(undone.revision, query(&store, id, None).annotation_revision);
     for (index, (flag, memo)) in query_flags(&store, id).iter().enumerate() {
         assert_eq!(flag, "", "row {index}");
         assert_eq!(memo, &None, "row {index}");

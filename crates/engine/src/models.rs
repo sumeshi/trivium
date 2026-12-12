@@ -382,6 +382,13 @@ pub struct AnnotationChange {
     pub tags_changed: bool,
 }
 
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct BulkApplied {
+    pub updated: usize,
+    #[ts(type = "number")]
+    pub revision: u64,
+}
+
 /// Result of a single-row annotation update.
 ///
 /// The updated row data is not included: the frontend already has it and

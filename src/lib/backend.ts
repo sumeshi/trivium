@@ -660,15 +660,15 @@ class NativeBackend implements Backend {
   }
 
   private async performBulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied> {
-    const result = await invokeResult<BulkApplied>("bulk_update", bulkFields(args), args);
-    if (result.updated > 0) markBulkAnnotationsChanged(args.projectId);
+    const result = await invokeResult<Wire.BulkApplied>("bulk_update", bulkFields(args), args);
+    if (result.updated > 0) markBulkAnnotationsChanged(args.projectId, result.revision);
     return result;
   }
 
   async bulkUndo(args: BulkUndoArgs): Promise<BulkApplied> {
     const snapshot = structuredClone(args);
     return queueAnnotationWrite(snapshot.projectId, async () => {
-      const result = await invokeOwned<BulkApplied>("bulk_undo", {
+      const result = await invokeOwned<Wire.BulkApplied>("bulk_undo", {
         payload: {
           projectId: snapshot.projectId,
         },
@@ -679,7 +679,7 @@ class NativeBackend implements Backend {
         }
         throw error;
       });
-      if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId);
+      if (result.updated > 0) markBulkAnnotationsChanged(snapshot.projectId, result.revision);
       return result;
     }, { expectedFailure: isBulkUndoRejected });
   }
@@ -779,7 +779,7 @@ class NativeBackend implements Backend {
           ...fields,
         },
       }).catch(error => rethrowConflict(snapshot.projectId, error));
-      if (change) markAnnotationsChanged(snapshot.projectId, change);
+      if (change) markAnnotationsChanged(snapshot.projectId, change, result.revision);
       return { ...result, changed: Boolean(change) };
     }, { expectedFailure: isMemoConflict, affectsFilters: Object.keys(fields).some(key => key !== "memo") });
   }

@@ -7,7 +7,7 @@ use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
     error::BulkUndoRejection,
     jobs::JobContext,
-    models::FlagEntry,
+    models::{BulkApplied, FlagEntry},
 };
 
 use super::{
@@ -33,7 +33,7 @@ pub fn apply_bulk_patch(
     patch: &AnnotationPatch,
     expected_version: AnnotationVersion,
     job: &JobContext,
-) -> Result<usize> {
+) -> Result<BulkApplied> {
     let limit = super::settings::load_setting(
         path.parent()
             .ok_or_else(|| anyhow::anyhow!("Project directory missing"))?,
@@ -58,10 +58,13 @@ pub(super) fn apply_bulk_patch_with_limit(
     expected_version: AnnotationVersion,
     job: &JobContext,
     max_bytes: usize,
-) -> Result<usize> {
+) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
     if rows.is_empty() {
-        return Ok(0);
+        return Ok(BulkApplied {
+            updated: 0,
+            revision: expected_version.revision,
+        });
     }
     let mut db = connection(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -107,19 +110,25 @@ pub(super) fn apply_bulk_patch_with_limit(
         write_entry(&tx, *index, next.as_ref())?;
         changed += 1;
     }
-    if changed > 0 {
+    let revision = if changed > 0 {
         let (revision, _) = advance_revision(&tx, delta)?;
         tx.execute(
             "INSERT INTO bulk_undo_state(singleton,revision) VALUES(1,?1)",
             [i64::try_from(revision)?],
         )?;
-    }
+        revision
+    } else {
+        expected_version.revision
+    };
     job.check_cancelled().map_err(anyhow::Error::new)?;
     tx.commit()?;
-    Ok(changed)
+    Ok(BulkApplied {
+        updated: changed,
+        revision,
+    })
 }
 
-pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<usize> {
+pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
     let mut db = connection(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -158,10 +167,13 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<usize> {
     }
     drop(entries);
     drop(statement);
-    advance_revision(&tx, delta)?;
+    let (revision, _) = advance_revision(&tx, delta)?;
     tx.execute("DELETE FROM bulk_undo", [])?;
     tx.execute("DELETE FROM bulk_undo_state", [])?;
     job.check_cancelled().map_err(anyhow::Error::new)?;
     tx.commit()?;
-    Ok(count)
+    Ok(BulkApplied {
+        updated: count,
+        revision,
+    })
 }

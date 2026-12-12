@@ -290,12 +290,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   }
 
   function observeAnnotationRevision(revision?: number, ownAdvance = 0): boolean {
-    if (revision === undefined || !isAnnotationRevisionCurrent(revision)) return false;
+    if (revision === undefined || revision <= lastAnnotationRevision) return false;
     const unseenChange = lastAnnotationRevision >= 0 && revision > lastAnnotationRevision + ownAdvance;
     lastAnnotationRevision = revision;
+    const projectId = get(currentProjectId);
+    if (projectId) invalidateAnnotationAnalyses(projectId, revision);
     if (unseenChange) {
-      const projectId = get(currentProjectId);
-      if (projectId) invalidateAnnotationAnalyses(projectId);
       if (get(selectedRowIds).size > 0 && annotationChangeAffectsResult(get(appliedFilters))) {
         selectionNeedsValidation.set(true);
       }

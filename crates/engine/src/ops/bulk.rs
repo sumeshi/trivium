@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+pub use crate::models::BulkApplied;
 use crate::{
     annotation::AnnotationPatch,
     error::{AppError, BulkUndoRejection},
@@ -41,11 +42,6 @@ pub struct BulkCount {
     /// Binds a later `bulk_update` to the same spec, row set, and annotation version.
     #[serde(rename = "previewToken")]
     pub preview_token: String,
-}
-
-#[derive(Debug, Serialize, ts_rs::TS)]
-pub struct BulkApplied {
-    pub updated: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -206,15 +202,14 @@ fn update(
         return Err(AppError::Message("Target changed; preview again.".into()));
     }
     job.check_cancelled()?;
-    let updated = apply_bulk_patch(
+    apply_bulk_patch(
         &store.database_path(&payload.project_id),
         &target.ids,
         &payload.patch,
         target.version,
         job,
     )
-    .map_err(AppError::from)?;
-    Ok(BulkApplied { updated })
+    .map_err(AppError::from)
 }
 
 pub fn bulk_undo(store: &ProjectsStore, payload: BulkUndoPayload) -> Result<BulkApplied, AppError> {
@@ -228,11 +223,10 @@ pub fn bulk_undo_with_job(
 ) -> Result<BulkApplied, AppError> {
     job.check_cancelled()?;
     store.project_data(&payload.project_id)?;
-    let updated = undo_bulk_patch(&store.database_path(&payload.project_id), job).map_err(
-        |error| match error.downcast::<BulkUndoRejection>() {
+    undo_bulk_patch(&store.database_path(&payload.project_id), job).map_err(|error| {
+        match error.downcast::<BulkUndoRejection>() {
             Ok(rejection) => AppError::from(rejection),
             Err(error) => AppError::from(error),
-        },
-    )?;
-    Ok(BulkApplied { updated })
+        }
+    })
 }

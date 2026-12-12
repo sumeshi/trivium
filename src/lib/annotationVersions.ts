@@ -16,28 +16,35 @@ export const annotationChanges = { subscribe: changes.subscribe };
 const writes = new Map<string, number>();
 export const annotationWriteVersion = (projectId: string) => writes.get(projectId) ?? 0;
 
-export function invalidateAnnotationAnalyses(projectId: string): void {
+// A commit and its refreshed page can arrive in either order, even across tabs.
+const publishedRevisions = new Map<string, number>();
+export function invalidateAnnotationAnalyses(projectId: string, revision?: number): void {
+  if (revision !== undefined) {
+    if (revision <= (publishedRevisions.get(projectId) ?? 0)) return;
+    publishedRevisions.set(projectId, revision);
+  }
   versions.update(current => ({ ...current, [projectId]: (current[projectId] ?? 0) + 1 }));
 }
 
-function publish(event: AnnotationEvent): void {
+function publish(event: AnnotationEvent, revision?: number): void {
   const { projectId } = event;
   writes.set(projectId, annotationWriteVersion(projectId) + 1);
-  invalidateAnnotationAnalyses(projectId);
+  invalidateAnnotationAnalyses(projectId, revision);
   changes.set(event);
 }
 
-export function markAnnotationsChanged(projectId: string, change?: AnnotationChange): void {
-  publish({ projectId, kind: "single", change });
+export function markAnnotationsChanged(projectId: string, change?: AnnotationChange, revision?: number): void {
+  publish({ projectId, kind: "single", change }, revision);
 }
 
 /** Bulk writes can complete after their drawer closes; cached rows still change. */
-export function markBulkAnnotationsChanged(projectId: string): void {
-  publish({ projectId, kind: "bulk" });
+export function markBulkAnnotationsChanged(projectId: string, revision?: number): void {
+  publish({ projectId, kind: "bulk" }, revision);
 }
 
 export function forgetAnnotationVersion(projectId: string): void {
   writes.delete(projectId);
+  publishedRevisions.delete(projectId);
   versions.update((current) => {
     const next = { ...current };
     delete next[projectId];

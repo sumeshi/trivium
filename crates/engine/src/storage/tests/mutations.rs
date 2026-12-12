@@ -93,17 +93,14 @@ fn concurrent_partial_patches_preserve_unmentioned_fields() {
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
 }
 
+fn undo_count(path: &Path) -> usize {
+    undo_bulk_patch(path, &JobContext::none()).unwrap().updated
+}
+
 #[test]
 fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
     if let Some(path) = std::env::var_os("TRIVIUM_TEST_UNDO_CASE") {
-        assert_eq!(
-            undo_bulk_patch(
-                &project_database_path(&PathBuf::from(path)),
-                &JobContext::none()
-            )
-            .unwrap(),
-            2
-        );
+        assert_eq!(undo_count(&project_database_path(&PathBuf::from(path))), 2);
         return;
     }
     let fixture = Fixture::registered();
@@ -176,10 +173,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     );
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 2);
     patch_flag_atomic(&fixture.flags(), 1, &patch("safe")).unwrap();
-    assert_eq!(
-        undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap(),
-        2
-    );
+    assert_eq!(undo_count(&fixture.flags()), 2);
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 0);
 }
 
@@ -215,10 +209,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
     assert_eq!(annotation_version(fixture.path()).unwrap(), version);
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
     assert!(load_flag(&fixture.flags(), 0).unwrap().is_none());
-    assert_eq!(
-        undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap(),
-        1
-    );
+    assert_eq!(undo_count(&fixture.flags()), 1);
 }
 
 #[test]
@@ -357,7 +348,8 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
             version,
             &JobContext::none()
         )
-        .unwrap(),
+        .unwrap()
+        .updated,
         2
     );
     let before = load_flag_snapshot(&fixture.flags()).unwrap();
@@ -379,25 +371,21 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
             },
         ),
     ] {
-        assert_eq!(
-            undo::apply_bulk_patch_with_limit(
-                &fixture.flags(),
-                &rows,
-                &unchanged,
-                before.1,
-                &JobContext::none(),
-                1
-            )
-            .unwrap(),
-            0
-        );
+        let result = undo::apply_bulk_patch_with_limit(
+            &fixture.flags(),
+            &rows,
+            &unchanged,
+            before.1,
+            &JobContext::none(),
+            1,
+        )
+        .unwrap();
+        assert_eq!(result.updated, 0);
+        assert_eq!(result.revision, before.1.revision);
         assert_eq!(load_flag_snapshot(&fixture.flags()).unwrap(), before);
     }
     db.execute_batch("DROP TRIGGER reject_noop_insert; DROP TRIGGER reject_noop_delete; DROP TRIGGER reject_noop_undo; DROP TRIGGER reject_noop_revision;").unwrap();
-    assert_eq!(
-        undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap(),
-        2
-    );
+    assert_eq!(undo_count(&fixture.flags()), 2);
     assert!(load_flags(&fixture.flags()).unwrap().is_empty());
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 0);
 }
@@ -418,7 +406,8 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
             &JobContext::none(),
             100
         )
-        .unwrap(),
+        .unwrap()
+        .updated,
         1
     );
     assert_eq!(
@@ -444,10 +433,7 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
         },
     )
     .unwrap();
-    assert_eq!(
-        undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap(),
-        1
-    );
+    assert_eq!(undo_count(&fixture.flags()), 1);
     assert!(load_flag(&fixture.flags(), 2).unwrap().is_none());
     assert_eq!(
         load_flag(&fixture.flags(), 1)
@@ -490,9 +476,6 @@ fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
     )
     .is_err());
     assert_eq!(load_flag_snapshot(&fixture.flags()).unwrap(), before);
-    assert_eq!(
-        undo_bulk_patch(&fixture.flags(), &JobContext::none()).unwrap(),
-        rows.len()
-    );
+    assert_eq!(undo_count(&fixture.flags()), rows.len());
     assert!(load_flags(&fixture.flags()).unwrap().is_empty());
 }
