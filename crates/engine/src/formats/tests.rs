@@ -78,6 +78,9 @@ fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
     let text = concat!(
         "日本 (https://example.org/wiki/Topic_(α_(β_(γ))));https://example.org/search?f=(term_(value)) ",
         "https://example.org/doc#part_(a_(b)) ",
+        "https://a.example|https://b.example ",
+        "https://a.example/a|hxxps[:]//b[.]example/b ",
+        "https://a.example/list/(first|https://b.example/b)?x=1|2 ",
         "https://example.org/list/(outer,(inner,https://nested.example.org/path)),https://next.example.org/ok ",
         "https://example.org/incomplete_(outer_(inner) https://last.example.org/ok",
     );
@@ -85,6 +88,11 @@ fn builtin_urls_keep_nested_components_and_return_unmodified_evidence() {
         "https://example.org/wiki/Topic_(α_(β_(γ)))",
         "https://example.org/search?f=(term_(value))",
         "https://example.org/doc#part_(a_(b))",
+        "https://a.example",
+        "https://b.example",
+        "https://a.example/a",
+        "hxxps[:]//b[.]example/b",
+        "https://a.example/list/(first|https://b.example/b)?x=1|2",
         "https://example.org/list/(outer,(inner,https://nested.example.org/path))",
         "https://next.example.org/ok",
         "https://example.org/incomplete_",
