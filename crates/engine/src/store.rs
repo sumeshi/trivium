@@ -99,7 +99,7 @@ impl ProjectsStore {
                         .to_str()
                         .and_then(|name| name.parse().ok()),
                     message: format!(
-                        "cannot read saved case {}: {error:#}. Its files were preserved.",
+                        "Cannot read saved case {}: {error:#}. Its files were preserved.",
                         entry.path().display()
                     ),
                 }),
@@ -179,7 +179,7 @@ fn read_saved_case(entry: &fs::DirEntry) -> Result<Option<ProjectMeta>> {
             bail!("metadata ID does not match its directory");
         }
     } else if directory.try_exists()? && !storage::project_was_registered(&directory)? {
-        eprintln!("[store] case {directory:?} has a settings database without registered metadata; preserving its files and skipping it");
+        bail!("project.sqlite contains no registered metadata");
     }
     Ok(metadata)
 }

@@ -180,14 +180,14 @@ fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_f
         .try_all()
         .expect_err("a damaged case must not look like an empty workspace");
     assert!(
-        format!("{error:#}").contains("cannot read saved case"),
+        format!("{error:#}").contains("Cannot read saved case"),
         "{error:#}"
     );
     let listing = trivium_engine::ops::projects::list_projects(&reopened).unwrap();
     assert!(listing.projects.is_empty());
     assert_eq!(listing.warnings.len(), 1);
     assert_eq!(listing.warnings[0].project_id, Some(id));
-    assert!(listing.warnings[0].message.contains("cannot read saved case"));
+    assert!(listing.warnings[0].message.contains("Cannot read saved case"));
     assert_eq!(fs::read(&database).unwrap(), corrupt);
     assert_eq!(fs::read(project.join("data.parquet")).unwrap(), parquet);
     assert_eq!(
@@ -264,7 +264,15 @@ fn failed_registration_keeps_existing_project_metadata_intact() {
     store
         .insert(extra)
         .expect_err("registration must report the failed transaction");
-    assert_eq!(store.try_all().expect("existing case list").len(), 1);
+    let check_listing = |store: &ProjectsStore| {
+        let listing = trivium_engine::ops::projects::list_projects(store).unwrap();
+        assert_eq!(listing.projects.len(), 1);
+        assert_eq!(listing.projects[0].meta.id, summary.meta.id);
+        assert_eq!(listing.warnings.len(), 1);
+        assert_eq!(listing.warnings[0].project_id, Some(extra_id));
+        assert!(listing.warnings[0].message.contains("no registered metadata"));
+    };
+    check_listing(&store);
     assert_eq!(
         serde_json::to_value(store.try_find(&summary.meta.id).unwrap()).unwrap(),
         serde_json::to_value(Some(&summary.meta)).unwrap()
@@ -274,7 +282,7 @@ fn failed_registration_keeps_existing_project_metadata_intact() {
     drop(store);
     let reopened = ProjectsStore::new(root.clone())
         .expect("failed registration must not corrupt existing cases");
-    assert_eq!(reopened.try_all().unwrap().len(), 1);
+    check_listing(&reopened);
     assert_eq!(
         serde_json::to_value(reopened.try_find(&summary.meta.id).unwrap()).unwrap(),
         serde_json::to_value(Some(&summary.meta)).unwrap()
