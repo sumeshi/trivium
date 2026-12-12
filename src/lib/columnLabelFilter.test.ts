@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { columnLabelList, columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
+import { columnDisplayNames, columnLabelList, columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
 
 const columns = ["c1", "c2", "c3", "RawName"];
 const labels = new Map([
@@ -26,6 +26,23 @@ test("column selection uses literal text, keeps order and falls back to IDs", ()
   assert.deepEqual(filterColumnLabels(columns, labels, ".*"), []);
   assert.deepEqual(filterColumnLabels(columns, labels, "raw"), ["RawName"]);
   assert.deepEqual(filterColumnLabels(columns, labels, "  "), columns);
+});
+
+test("preview and picker names distinguish blank headings without changing source labels", () => {
+  const headings = ["code", "", " ", "  ", "\t\u0085\uFEFF", " name "];
+  const ids = headings.map((_, index) => `c${index + 1}`);
+  const labels = new Map(ids.map((id, index) => [id, headings[index]]));
+  const expected = ["code", "column 2", "column 3", "column 4", "column 5", " name "];
+  const picker = columnPickerLabels(ids, labels);
+  assert.deepEqual(columnDisplayNames(headings), expected);
+  assert.deepEqual([...picker.values()], expected);
+  assert.deepEqual(filterColumnLabels([...ids].reverse(), picker, "column 3"), ["c3"]);
+  assert.deepEqual([...labels.values()], headings);
+});
+
+test("blank headings cannot shadow a literal positional label", () => {
+  const names = columnDisplayNames([" ", "column 1", "column 1 (column 1)"]);
+  assert.deepEqual(names, ["column 1 (unnamed)", "column 1", "column 1 (column 1)"]);
 });
 
 test("column pickers distinguish repeated source headers by their original positions", () => {

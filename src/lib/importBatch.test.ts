@@ -303,6 +303,30 @@ test("a user tab selection during a batch wins over every later imported file", 
   f.controller.dispose();
 });
 
+test("reselecting a ready or loading case during import keeps the original detail read", async () => {
+  for (const ready of [true, false]) {
+    const holdImport = deferred(), holdLoad = deferred();
+    const f = fixture(() => holdImport.promise);
+    f.projects.push(summary("existing"));
+    const load = f.backend.loadProject;
+    f.backend.loadProject = async (...args) => { await holdLoad.promise; return load(...args); };
+    await f.controller.loadProjects();
+    const selecting = f.controller.selectProject("existing");
+    if (ready) { holdLoad.resolve(); await selecting; }
+    f.controller.setPendingFiles(["new.csv"]);
+    const importing = f.controller.createProjects();
+    assert.equal(await f.controller.selectProject("existing"), ready);
+    holdImport.resolve();
+    await importing;
+    holdLoad.resolve();
+    assert.equal(await selecting, true);
+    assert.equal(get(f.controller.state).projectDetail?.project.meta.id, "existing");
+    assert.deepEqual(get(f.controller.state).openProjectIds, ["existing", "new.csv"]);
+    assert.deepEqual(f.loaded, ["existing"]);
+    f.controller.dispose();
+  }
+});
+
 test("a failed final import does not reopen a completed tab the user already closed", async () => {
   const last = deferred();
   const f = fixture(async ({ path }) => {

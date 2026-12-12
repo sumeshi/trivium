@@ -108,6 +108,26 @@ assert.deepEqual(options,{encoding:'auto',hasHeaders:true,recover:false});
 component.$inject_state({expanded:false});await tick();component.$destroy();
 `));
 
+test('an explicit reselection refreshes a changed file at the same path and labels blank headings', () => runSvelteTest(String.raw`
+const Preview=await compileHeadless('../app/ImportPreview');
+let scans=0, value='before';
+const backend={previewImport:async()=>{scans++;return {columns:['','  ','host'],rows:[['a','b',value]],warnings:[]};},cancelRequest:async()=>0};
+const props={path:'/logs/events.csv',options:{encoding:'auto',hasHeaders:true,recover:false}};
+const component=await mountHeadless(Preview,{backend,...props,selectionRevision:1});
+const settle=async()=>{await tick();await new Promise(r=>setImmediate(r));await tick();};
+component.$inject_state({expanded:true});await settle();
+const current=()=>component.$capture_state();
+assert.deepEqual(current().headings,['column 1','column 2','host']);
+assert.equal(current().$state.result.rows[0][2],'before');
+value='after';
+component.$set(structuredClone(props));await settle();
+assert.equal(scans,1,'ordinary reactive updates reuse the current sample');
+component.$set({...props,selectionRevision:2});await settle();
+assert.equal(scans,2);
+assert.equal(current().$state.result.rows[0][2],'after');
+component.$destroy();
+`));
+
 test('report export uses native overwrite approval, reports failures, and never changes saved diagnostics', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 globalThis.window={};

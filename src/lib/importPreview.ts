@@ -18,10 +18,10 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
   let generation = 0;
   let disposed = false;
 
-  function configure(request: Omit<PreviewImportArgs, 'requestId'> | null): void {
+  function configure(request: Omit<PreviewImportArgs, 'requestId'> | null, selectionRevision = 0): void {
     if (disposed) return;
     const snapshot = request ? structuredClone(request) : null;
-    const next = JSON.stringify(snapshot);
+    const next = JSON.stringify([selectionRevision, snapshot]);
     if (signature === next) return;
     signature = next;
     const owner = ++generation;

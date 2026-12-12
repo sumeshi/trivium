@@ -4,9 +4,11 @@
   import type { ImportOptions } from '../../types';
   import { importFileName } from '../../importOptions';
   import { createImportPreview } from '../../importPreview';
+  import { columnDisplayNames } from '../../columnLabelFilter';
 
   export let backend: Backend;
   export let path: string | null = null;
+  export let selectionRevision = 0;
   export let delimiter = '';
   export let options: ImportOptions;
   export let restoreAnnotations = false;
@@ -15,7 +17,8 @@
   const preview = createImportPreview(backend);
   const { state } = preview;
   let expanded = false;
-  $: preview.configure(expanded && !disabled && path ? { path, delimiter, importOptions: options, restoreAnnotations } : null);
+  $: preview.configure(expanded && !disabled && path ? { path, delimiter, importOptions: options, restoreAnnotations } : null, selectionRevision);
+  $: headings = columnDisplayNames($state.result?.columns ?? []);
   $: fileName = importFileName(path ?? '');
   $: suggestion = $state.result?.suggestedDelimiter;
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };
@@ -47,7 +50,7 @@
         <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
         <div class="preview-table" tabindex="0" role="region" aria-label="Preview rows">
           <table>
-            <thead><tr>{#each $state.result.columns as column}<th>{column}</th>{/each}</tr></thead>
+            <thead><tr>{#each headings as column}<th>{column}</th>{/each}</tr></thead>
             <tbody>
               {#each $state.result.rows as row, rowIndex}
                 <tr>

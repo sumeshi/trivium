@@ -1,4 +1,5 @@
 import { exactValueLabel } from "./ipcValues.ts";
+import { normalizeSearchText } from "./searchScope.ts";
 
 export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<string, string>): string {
   return columns.map(column => {
@@ -8,19 +9,24 @@ export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<
   }).join(", ");
 }
 
-/** Label column choices by source position when the displayed names repeat. */
-export function columnPickerLabels(columns: readonly string[], labels: ReadonlyMap<string, string>): Map<string, string> {
-  const names = columns.map(id => labels.get(id) ?? id);
+/** Keep unnamed and repeated headings distinct by their original positions. */
+export function columnDisplayNames(headings: readonly string[]): string[] {
   const counts = new Map<string, number>();
-  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return new Map(columns.map((id, index) => {
-    const name = names[index];
-    if (counts.get(name) === 1) return [id, name];
-    const suffix = ` (column ${index + 1})`;
-    let label = name + suffix;
+  for (const name of headings) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return headings.map((name, index) => {
+    const blank = !normalizeSearchText(name);
+    if (!blank && counts.get(name) === 1) return name;
+    const position = `column ${index + 1}`;
+    const suffix = blank ? " (unnamed)" : ` (${position})`;
+    let label = blank ? position : name + suffix;
     while (counts.has(label)) label += suffix;
-    return [id, label];
-  }));
+    return label;
+  });
+}
+
+export function columnPickerLabels(columns: readonly string[], labels: ReadonlyMap<string, string>): Map<string, string> {
+  const names = columnDisplayNames(columns.map(id => labels.get(id) ?? id));
+  return new Map(columns.map((id, index) => [id, names[index]]));
 }
 
 export function filterColumnLabels(

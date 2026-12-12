@@ -22,6 +22,7 @@
   export let cancellingImport = false;
   export let pendingDescription: string;
   export let pendingFilePaths: string[] = [];
+  export let importSelectionRevision = 0;
   export let pendingDelimiters: ReadonlyMap<string, string> = new Map();
   export let pendingRestoreAnnotations = false;
   export let pendingImportOptions: ImportOptionsData = defaultImportOptions();
@@ -189,7 +190,7 @@
           </label>
         {/if}
 
-        <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter}
+        <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter} selectionRevision={importSelectionRevision}
           options={pendingImportOptions} disabled={creating}
           restoreAnnotations={pendingRestoreAnnotations && pendingImportOptions.hasHeaders && isCsvSource(reviewPath)}
           on:delimiter={(event) => changeDelimiter(event.detail)} />

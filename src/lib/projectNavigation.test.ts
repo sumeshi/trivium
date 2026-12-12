@@ -95,6 +95,50 @@ assertDraft('/input/chosen.csv',[]);
 app.$destroy();clearMocks();
 `));
 
+test('a delayed Recent selection cannot hide a later drop or file picker', () => runSvelteTest(appFixture + String.raw`
+let resolveRead;
+mockIPC((command,args)=>{
+ if(command==='load_project') return new Promise(resolve=>{resolveRead=resolve;});
+ if(command==='plugin:dialog|open') return ['/input/new.csv'];
+ throw Error(command);
+});
+for(const id of ['a','b']){
+ const selecting=state.handleSelectProject(id);
+ await new Promise(resolve=>setImmediate(resolve));
+ const before=app.$capture_state().importSelectionRevision;
+ if(id==='a') state.fileDrop.handle({type:'drop',paths:['/input/new.csv'],ignored:0});
+ else await state.pickCsv();
+ resolveRead(detail(id));await selecting;
+ assert.ok(app.$capture_state().importSelectionRevision>before);
+ assert.deepEqual(get(state.projectState).pendingFilePaths,['/input/new.csv']);
+ assert.equal(app.$capture_state().sidebarOpen,true);
+}
+app.$destroy();clearMocks();
+`));
+
+test('a completed import leaves Recent open while a newer case selection loads', () => runSvelteTest(appFixture + String.raw`
+let finishImport,finishRead;
+mockIPC((command,args)=>{
+ if(command==='create_project') return new Promise(resolve=>{finishImport=resolve;});
+ if(command==='load_project') return new Promise(resolve=>{finishRead=resolve;});
+ if(command==='list_projects') return {projects:[summary('b'),summary('imported')],warnings:[]};
+ throw Error(command);
+});
+state.selectImportFiles(['/input/new.csv']);
+const importing=state.createProject();
+const selecting=state.handleSelectProject('b');
+await new Promise(resolve=>setImmediate(resolve));
+finishImport(summary('imported'));await importing;
+assert.equal(app.$capture_state().sidebarOpen,true);
+assert.equal(get(state.projectState).isLoadingDetail,true);
+await state.handleSelectProject('b');
+assert.equal(app.$capture_state().sidebarOpen,true,'the repeated selection waits for the same read');
+finishRead(detail('b'));await selecting;
+assert.equal(app.$capture_state().sidebarOpen,false);
+assert.equal(get(state.projectState).selectedProjectId,'b');
+app.$destroy();clearMocks();
+`,20_000));
+
 test('a superseded case read cannot dismiss Recent while the newer case is loading', () => runSvelteTest(appFixture + String.raw`
 let readA,readB,resolveA,rejectB;
 const startedA=new Promise(resolve=>{readA=resolve;});

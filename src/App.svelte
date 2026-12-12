@@ -68,7 +68,9 @@
   });
 
   let sidebarOpen = true;
-  let sidebarRevision = 0;
+  let sidebarOwner: string | symbol = Symbol();
+  // Repeated selections of one case share the same pending detail read.
+  const claimSidebar = (owner: string | symbol = Symbol()) => (sidebarOwner = owner);
   let sidebar: Sidebar | null = null;
   let deleteCandidate: { id: string; name: string } | null = null;
   let header: Header | null = null;
@@ -110,16 +112,17 @@
   $: closing = $closeState.phase !== 'idle';
   $: workspaceBlocked = !closeReady || closing || tabCloseBusy || Boolean(deleteCandidate);
   const editsBlocked = () => !closeReady || close.isBlocked() || tabCloseBusy;
-  const closeSidebar = (owner = sidebarRevision) => {
-    if (!sidebarOpen || owner !== sidebarRevision) return;
+  const closeSidebar = (owner = sidebarOwner) => {
+    if (!sidebarOpen || owner !== sidebarOwner) return;
     sidebarOpen = false;
-    const closed = ++sidebarRevision;
+    const closed = claimSidebar();
     void tick().then(() => {
-      if (sidebarRevision === closed && !sidebarOpen && !workspaceBlocked) header?.focusProjectMenu();
+      if (sidebarOwner === closed && !sidebarOpen && !workspaceBlocked) header?.focusProjectMenu();
     });
   };
   let importSelectionRevision = 0;
   const selectImportFiles = (paths: string[]) => {
+    claimSidebar();
     importSelectionRevision++;
     projectController.setPendingFiles(paths);
   };
@@ -132,9 +135,9 @@
     select: (paths) => {
       selectImportFiles(paths);
       sidebarOpen = true;
-      const owner = sidebarRevision;
+      const owner = sidebarOwner;
       void tick().then(() => {
-        if (sidebarOpen && owner === sidebarRevision && !workspaceBlocked) {
+        if (sidebarOpen && owner === sidebarOwner && !workspaceBlocked) {
           document.querySelector<HTMLElement>('.workspace-drawer [aria-label="CSV delimiter"], .workspace-drawer .button.primary')?.focus();
         }
       });
@@ -199,7 +202,7 @@
 
   const pickCsv = async () => {
     if (editsBlocked()) return;
-    const revision = importSelectionRevision;
+    const owner = claimSidebar();
     try {
       const selected = await open({
         multiple: true,
@@ -210,13 +213,13 @@
           }
         ]
       });
-      if (!selected || revision !== importSelectionRevision || appDestroyed || editsBlocked() || $projectState.creating) {
+      if (!selected || owner !== sidebarOwner || appDestroyed || editsBlocked() || $projectState.creating) {
         return;
       }
       const paths = Array.isArray(selected) ? selected : [selected];
       if (paths.length) selectImportFiles(paths);
     } catch (error) {
-      if (revision !== importSelectionRevision || appDestroyed) return;
+      if (owner !== sidebarOwner || appDestroyed) return;
       console.error(error);
       showToast('Failed to open file picker.', 'error');
     }
@@ -224,7 +227,7 @@
 
   const createProject = async () => {
     if (editsBlocked()) return;
-    const owner = sidebarOpen ? sidebarRevision : null;
+    const owner = sidebarOpen ? claimSidebar() : null;
     try {
       await acceptSave(async () => {
         captureActive();
@@ -345,7 +348,7 @@
 
   const handleSelectProject = async (projectId: string) => {
     if (editsBlocked() || (projectId !== $projectState.selectedProjectId && !canLeaveProject())) return;
-    const owner = sidebarOpen ? sidebarRevision : null;
+    const owner = sidebarOpen ? claimSidebar(projectId) : null;
     try {
       await acceptSave(async () => {
         captureActive();
@@ -603,6 +606,7 @@
       cancellingImport={$projectState.cancellingImport}
       pendingDescription={$projectState.pendingDescription}
       pendingFilePaths={$projectState.pendingFilePaths}
+      {importSelectionRevision}
       pendingDelimiters={$projectState.pendingDelimiters}
       pendingRestoreAnnotations={$projectState.pendingRestoreAnnotations}
       pendingImportOptions={$projectState.pendingImportOptions}

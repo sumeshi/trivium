@@ -58,6 +58,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
   let disposed = false;
   const reads = createOwnedRequests();
   let detailGeneration = 0;
+  let navigationRevision = 0;
   let listGeneration = 0;
   let importRequestId: string | null = null;
   const deletingProjects = new Set<string>();
@@ -150,7 +151,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
     const selectedExists = nextId !== null && existing.has(nextId);
     if (nextId !== null && !selectedExists) nextId = openProjectIds[0] ?? null;
     if (nextId !== current.selectedProjectId) {
-      detailGeneration += 1;
+      navigationRevision += 1;
       reads.cancelAll();
     }
     state.update((value) => ({
@@ -167,6 +168,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
 
   async function loadProjectDetail(projectId: string, retrySavedView = false): Promise<boolean> {
     if (disposed) return false;
+    navigationRevision += 1;
     const generation = ++detailGeneration;
     state.update((value) => ({
       ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "", retrySavedView,
@@ -192,6 +194,8 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
     if (deletingProjects.has(projectId)) throw new Error("This project is being deleted. Wait for it to finish.");
     const current = get(state);
     if (current.selectedProjectId === projectId && (current.projectDetail || current.isLoadingDetail)) {
+      // Reselecting a tab claims navigation without invalidating its pending read.
+      navigationRevision += 1;
       return current.projectDetail !== null;
     }
     return loadProjectDetail(projectId);
@@ -234,7 +238,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
       state.update((value) => ({ ...value, openProjectIds }));
       return;
     }
-    detailGeneration += 1;
+    navigationRevision += 1;
     reads.cancelAll();
     const nextId = selectAdjacent ? openProjectIds[Math.min(index, openProjectIds.length - 1)] ?? null : null;
     state.update((value) => ({
@@ -267,7 +271,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
     const current = get(state);
     if (!current.pendingFilePaths.length) throw new Error("Select a CSV, JSON, JSONL, or NDJSON file first.");
     if (current.creating) throw new Error("Files are already being imported.");
-    const navigationAtStart = detailGeneration;
+    const navigationAtStart = navigationRevision;
     const paths = [...current.pendingFilePaths];
     const importOptions = { ...current.pendingImportOptions };
     const result: ProjectImportResult = { imported: [], failures: [], cancelled: false };
@@ -328,7 +332,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
       // available without replacing a newer choice or a view with an unsaved draft.
       const last = result.imported.at(-1);
       if (last) {
-        if (navigationAtStart === detailGeneration && get(state).openProjectIds.includes(last.meta.id) && canAutoNavigate()) {
+        if (navigationAtStart === navigationRevision && get(state).openProjectIds.includes(last.meta.id) && canAutoNavigate()) {
           try { await loadProjectDetail(last.meta.id); }
           catch (error) { result.openError = errorMessage(error, "Could not open the imported project."); }
         }
@@ -357,11 +361,11 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
     deletingProjects.add(projectId);
     listGeneration += 1;
     state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects], isLoadingProjects: false }));
-    let closedGeneration = detailGeneration;
+    let closedRevision = navigationRevision;
     let adjacentLoadFailed = false;
     try {
       const closing = closeProject(projectId, selectAdjacent);
-      closedGeneration = detailGeneration;
+      closedRevision = navigationRevision;
       // closeProject has already removed this tab. A neighbor's failed read
       // must not prevent deleting the intended case; report it separately.
       try { await closing; }
@@ -386,7 +390,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
         });
         // A failed delete preserves its saved case. Restore focus only if this
         // operation still owns navigation; another selected tab stays selected.
-        if (wasSelected && detailGeneration === closedGeneration && beforeRestoreSelection()) {
+        if (wasSelected && navigationRevision === closedRevision && beforeRestoreSelection()) {
           try { await loadProjectDetail(projectId); }
           catch { /* Keep the original deletion error and the reopenable tab. */ }
         }
@@ -413,7 +417,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
       pendingTemporaryDiscards.delete(id);
       temporaryProjects.delete(id);
       const wasSelected = get(state).selectedProjectId === id;
-      if (wasSelected) { detailGeneration += 1; reads.cancelAll(); }
+      if (wasSelected) { navigationRevision += 1; reads.cancelAll(); }
       state.update(value => ({ ...value, temporaryProjectIds: [...temporaryProjects.keys()],
         projects: value.projects.filter(project => project.meta.id !== id),
         openProjectIds: value.openProjectIds.filter(projectId => projectId !== id),
@@ -446,7 +450,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
     if (disposed) return;
     disposed = true;
     importRequestId = null;
-    detailGeneration += 1;
+    navigationRevision += 1;
     listGeneration += 1;
     reads.dispose();
     temporaryProjects.clear();
