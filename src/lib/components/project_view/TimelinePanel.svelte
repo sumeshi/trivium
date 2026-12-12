@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHistoryShortcut } from '../../keyboard';
   import { errorMessage } from "../../errors";
   import { onDestroy, onMount, tick } from "svelte";
   import { createLatestRequest } from "../../latestRequest";
@@ -157,7 +158,7 @@
   };
 
   const inspectWithKeyboard = (event: KeyboardEvent) => {
-    if (buckets.length === 0) return;
+    if (!buckets.length || isHistoryShortcut(event)) return;
     const current = inspectedIndex ?? 0;
     if (event.key === "ArrowLeft") inspectedIndex = Math.max(0, current - 1);
     else if (event.key === "ArrowRight") inspectedIndex = Math.min(buckets.length - 1, current + 1);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHistoryShortcut } from '../../keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import type { ProjectSummary } from '../../types';
   import ProjectTabContextMenu from './ProjectTabContextMenu.svelte';
@@ -126,7 +127,7 @@
 
   const navigate = (event: KeyboardEvent, index: number) => {
     const project = projects[index];
-    if (busy || !project || contextKey(event, project.meta.id)) return;
+    if (busy || !project || isHistoryShortcut(event) || contextKey(event, project.meta.id)) return;
     if (event.key === 'Delete') {
       event.preventDefault();
       dispatch('keyboardClose', project.meta.id);

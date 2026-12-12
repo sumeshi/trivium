@@ -1,13 +1,12 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
-test('Enter flushes one pending search with the latest scope and rules without restarting unchanged results', () => runSvelteTest(String.raw`
+const projectFixture = String.raw`
 globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
 const Project=await compileHeadless('../ProjectView');
-const Search=await compileHeadless('SearchControls');
 const timers=new Map();let nextTimer=0;
 globalThis.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
 globalThis.clearTimeout=id=>timers.delete(id);
@@ -25,6 +24,10 @@ await settle();
 assert.equal(project.$capture_state().initialized,true);
 const workspace=project.$capture_state().workspace;
 globalThis.__workspace=workspace;
+`;
+
+test('Enter flushes one pending search with the latest scope and rules without restarting unchanged results', () => runSvelteTest(projectFixture + String.raw`
+const Search=await compileHeadless('SearchControls');
 const search=await mountHeadless(Search);
 search.$on('submit',project.$capture_state().submitSearch);
 let prevented=0;
@@ -137,3 +140,60 @@ try {
  assert.equal(get(workspace.search),'');
 }finally{field.$destroy();workspace.dispose();}
 `));
+
+test('preset and statistics actions commit one query before export, including changed sorts', () => runSvelteTest(projectFixture + String.raw`
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+mockIPC(async command=>{assert.equal(command,'plugin:dialog|open');return 'saved.json';});
+const preset=await mountHeadless(await compileHeadless('PresetControls'));
+const list=await mountHeadless(await compileHeadless('ValueCountList'),{column:'c1'});
+const state=()=>project.$capture_state();
+for(const component of [preset,list])component.$on('submit',state().submitSearch);
+for(const [search,sortKey] of [['alpha','c2'],['beta','c2']]){
+ backend.loadPreset=async()=>({filters:{search,searchColumns:[],flagFilter:'all',bookmarkedOnly:false},
+   condition:null,unknown_columns:[],hiddenColumns:[],sortKey,sortDirection:'asc'});
+ requests.length=0;
+ await preset.$capture_state().applyPreset();await settle();
+ assert.equal(preset.$capture_state().notice,'Preset applied.');
+ assert.equal(pendingSearch().length,0);
+ assert.deepEqual(requests.map(r=>[r.search,r.sortKey]),[[search,sortKey]]);
+ state().openExportDialog();await tick();
+ assert.equal(state().exportSnapshot.search,search);
+ project.$inject_state({exportSnapshot:null});
+}
+requests.length=0;
+for(let i=0;i<2;i++){
+ list.$capture_state().selectValue('alpha');await settle();
+ assert.equal(pendingSearch().length,0);
+ assert.equal(requests.length,1);
+ assert.deepEqual(requests[0].condition,{column:'c1',op:'in',values:['alpha'],negated:false});
+}
+workspace.search.set('pending');await tick();
+state().openExportDialog();
+assert.equal(state().exportSnapshot,null,'export waits for a pending search to return');
+await settle();
+state().openExportDialog();
+assert.equal(state().exportSnapshot.search,'pending');
+list.$destroy();preset.$destroy();project.$destroy();clearMocks();
+`,20_000));
+
+test('Alt arrows navigate rules once while focus stays on the same tool', () => runSvelteTest(projectFixture + String.raw`
+document.getElementById=()=>null;
+document.removeEventListener=()=>{};
+const tools=await mountHeadless(await compileHeadless('FilterControls'));
+const state=()=>tools.$capture_state();
+workspace.addTagFilter('review');await project.$capture_state().submitSearch();
+await state().selectTool('timeline');await tick();
+const arrow=(defaultPrevented=false)=>({key:'ArrowLeft',altKey:true,target:{tagName:'BUTTON'},
+ defaultPrevented,preventDefault(){this.defaultPrevented=true;}});
+const handle=project.$capture_state().handleKeydown;
+handle(arrow(true));
+assert.equal(workspace.snapshotHistory().index,1,'a consumed event does not move history');
+const event=arrow();
+await state().moveToolTab(event,'timeline');
+assert.equal(event.defaultPrevented,false);
+handle(event);await settle();
+assert.equal(event.defaultPrevented,true);
+assert.equal(state().activeTool,'timeline');
+assert.equal(workspace.snapshotHistory().index,0);
+tools.$destroy();project.$destroy();
+`,20_000));

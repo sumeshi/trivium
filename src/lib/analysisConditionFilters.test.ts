@@ -35,6 +35,18 @@ test("statistics drilldowns AND the existing rules, preserving NOT and literal a
   assert.equal(original.children.length, 2);
 });
 
+test("repeated statistics values narrow OR once and keep exact literals distinct", () => {
+  const state = createConditionState();
+  const existing: ConditionNode = { kind: "or", children: [match("user", "a,b"), event] };
+  state.conditionTree.set(presetCondition(existing)!);
+  state.filterByValue("user", "a,b");
+  state.filterByValues([{ column: "user", value: "a,b" }, { column: "host", value: "" }, { column: "host", value: "" }]);
+  state.filterByValue("host", "");
+  assert.deepEqual(get(state.conditionPayload), {
+    kind: "and", children: [existing, match("user", "a,b"), match("host", "")],
+  });
+});
+
 test("statistics drilldowns wrap a complete OR expression before narrowing", () => {
   const state = createConditionState();
   const existing: ConditionNode = { kind: "or", children: [host, event] };

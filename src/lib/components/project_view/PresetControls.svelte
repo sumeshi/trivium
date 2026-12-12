@@ -20,7 +20,7 @@
   export let columnWidths: ReadonlyMap<string, number> = new Map();
   export let defaultColumnWidths: ReadonlyMap<string, number> = new Map();
   export let ready = true;
-  const dispatch = createEventDispatcher<{ columnWidths: Record<string, number> }>();
+  const dispatch = createEventDispatcher<{ columnWidths: Record<string, number>; submit: void }>();
 
   let error = '';
   let notice = '';
@@ -118,6 +118,7 @@
         }
         applyPresetView(workspace, preset);
         if (preset.columnWidths !== undefined) dispatch('columnWidths', { ...preset.columnWidths });
+        dispatch('submit');
         notice = 'Preset applied.';
       });
     } catch (err) {

@@ -1,11 +1,18 @@
 <script lang="ts">
+  import { createEventDispatcher } from "svelte";
   import type { ValueCount } from "../../types";
   import { exactValueLabel } from "../../ipcValues";
   import { useWorkspace } from "../../workspaceContext";
-  const { filterByValue } = useWorkspace();
+  const workspace = useWorkspace();
+  const dispatch = createEventDispatcher<{ submit: void }>();
 
   export let column: string;
   export let items: ValueCount[] = [];
+
+  const selectValue = (value: string) => {
+    workspace.filterByValue(column, value);
+    dispatch("submit");
+  };
 
   $: maximum = Math.max(1, ...items.map(item => item.count));
 </script>
@@ -21,7 +28,7 @@
           type="button"
           class="value-count-row"
           title={`Filter by ${label} (${item.count.toLocaleString()} rows)`}
-          on:click={() => filterByValue(column, item.value)}
+          on:click={() => selectValue(item.value)}
         >
           <span class="count-bar" style={`width: ${(item.count / maximum) * 100}%`} aria-hidden="true"></span>
           <span class="value-label">{label}</span>

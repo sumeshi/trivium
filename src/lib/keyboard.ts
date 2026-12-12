@@ -1,3 +1,7 @@
+export function isHistoryShortcut(event: Pick<KeyboardEvent, "key" | "altKey">): boolean {
+  return event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight");
+}
+
 /** WebKitGTK can report Shift+Tab as Unidentified while preserving code=Tab. */
 export function isTabKey(event: Pick<KeyboardEvent, "key" | "code">): boolean {
   return event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab");

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHistoryShortcut } from '../../keyboard';
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { FLAG_FILTER_OPTIONS } from './state';
   import { appendEmptyColumnRule } from '../../appliedFilterSummary';
@@ -185,6 +186,7 @@
     void selectTool(rememberedTools[group.id] ?? group.first, true);
   };
   const moveToolTab = async (event: KeyboardEvent, current: Tool) => {
+    if (isHistoryShortcut(event)) return;
     const index = categoryTools.findIndex((tool) => tool.id === current);
     const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
     if (!delta && event.key !== 'Home' && event.key !== 'End') return;
@@ -545,7 +547,7 @@
             bind:selectedColumns={extractColumns} bind:scope={extractScope}
             on:extract={(event) => dispatch('extract', event.detail)} />
         {:else if activeTool === 'stats'}
-          <StatsPanel open={true}
+          <StatsPanel open={true} on:submit
             bind:column={analysisInputs.stats.column} bind:histogramMode={analysisInputs.stats.histogramMode}
             bind:rareMax={analysisInputs.stats.rareMax} bind:bucketCount={analysisInputs.stats.bucketCount} />
         {:else if activeTool === 'groups'}
@@ -558,7 +560,8 @@
           <TimelinePanel open={true} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
             bind:fullPeriodScope={analysisInputs.timeline.fullPeriodScope} on:submit />
         {:else if activeTool === 'presets'}
-          <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths} on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
+          <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
+            on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}
           <BulkControls on:refresh />
         {:else if activeTool === 'tags'}

@@ -5,7 +5,7 @@
   import type { TableColumn } from '../../columnWindow';
   import { recycleSlots } from '../../renderSlots';
   import type { RenderSlot } from '../../renderSlots';
-  import { isTabKey } from '../../keyboard';
+  import { isHistoryShortcut, isTabKey } from '../../keyboard';
   import { copyText } from '../../ipcValues';
   import { protectRecycledActivation } from '../../recycledActivation';
   import { moveDisplayColumn } from '../../columnLayoutActions';
@@ -678,7 +678,7 @@
   };
 
   const handleHorizontalKey = (event: KeyboardEvent) => {
-    if (!$bodyScrollEl) return;
+    if (!$bodyScrollEl || isHistoryShortcut(event)) return;
     const previous = $bodyScrollEl.scrollLeft;
     const next = event.key === 'ArrowLeft' ? previous - ROW_HEIGHT
       : event.key === 'ArrowRight' ? previous + ROW_HEIGHT

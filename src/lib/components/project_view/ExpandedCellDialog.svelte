@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { errorMessage } from '../../errors';
-  import { isTabKey } from '../../keyboard';
+  import { isHistoryShortcut, isTabKey } from '../../keyboard';
   import { displayText } from '../../ipcValues';
   import { writeClipboard } from '../../clipboard';
   import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from './rowDetails';
@@ -116,7 +116,7 @@
     }
   };
   const blockHistoryShortcut = (event: KeyboardEvent) => {
-    if (!$expandedCell || !event.altKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return false;
+    if (!$expandedCell || !isHistoryShortcut(event)) return false;
     event.preventDefault();
     event.stopPropagation();
     return true;

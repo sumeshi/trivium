@@ -209,7 +209,7 @@
   {:else if stats}
     <section class="stat-section" aria-label="Most frequent values">
       <h3>Top values <small>Click a value to filter</small></h3>
-      <ValueCountList column={stats.column} items={stats.top} />
+      <ValueCountList column={stats.column} items={stats.top} on:submit />
     </section>
   {/if}
   <details class="rare-section">
@@ -218,7 +218,7 @@
         Maximum frequency
         <input type="number" min="1" step="1" bind:value={rareMax} aria-label="Rare maximum frequency" />
       </label>
-      {#if stats}<ValueCountList column={stats.column} items={stats.rare} />{/if}
+      {#if stats}<ValueCountList column={stats.column} items={stats.rare} on:submit />{/if}
   </details>
   {#if numeric}
     <section class="stat-section histogram-section" aria-label="Column histogram">

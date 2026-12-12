@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isHistoryShortcut } from '../../keyboard';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import type { ColumnKind } from '../../types';
   import { columnKindLabel } from '../../columnTypes';
@@ -64,6 +65,7 @@
     if (!(event.target instanceof Node) || !menu?.contains(event.target)) close();
   };
   const keydown = (event: KeyboardEvent) => {
+    if (isHistoryShortcut(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

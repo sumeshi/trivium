@@ -151,14 +151,20 @@ export function createConditionState(scope: {
     const nodes = ids.map(id => root.children.find(node => node.id === id));
     return nodes.every(Boolean) ? JSON.stringify(nodes) : null;
   };
-  const groupPathPresent = (root: EditorGroup, expected: EditorCondition[]) => {
-    if (root.kind !== "and") return false;
-    const available = new Set(root.children.map(node => JSON.stringify(toNode(node))));
-    return expected.every(node => {
+  const missingConditions = (root: EditorGroup, children: EditorCondition[]) => {
+    const seen = new Set(root.kind === "and" ? root.children.map(node => JSON.stringify(toNode(node))) : []);
+    return children.filter(node => {
       const condition = toNode(node);
-      return condition !== null && available.has(JSON.stringify(condition));
+      if (!condition) return true;
+      const key = JSON.stringify(condition);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
     });
   };
+  const groupPathPresent = (root: EditorGroup, expected: EditorCondition[]) =>
+    root.kind === "and" && missingConditions(root, expected).length === 0;
+
   function setTree(root: EditorGroup, keepOwners: boolean): void {
     setGroupFilter(null);
     tree.set(normalizePeriods(root, keepOwners));
@@ -231,7 +237,7 @@ export function createConditionState(scope: {
       type: "condition", id: crypto.randomUUID(), column, op: "in", value,
       exact: true, negated: false,
     }));
-    conditionTree.update((root) => appendConditionsAnd(root, children));
+    conditionTree.update(root => appendConditionsAnd(root, missingConditions(root, children)));
   }
 
   /** Tags are literal annotation values, independent of the text search scope. */
@@ -263,8 +269,7 @@ export function createConditionState(scope: {
     conditionTree.update(root => {
       const ownedIds = new Set(groupFilter?.ids ?? []);
       const ordinary = root.children.filter(node => !ownedIds.has(node.id));
-      const existing = new Set(root.kind === "and" ? ordinary.map(node => JSON.stringify(toNode(node))) : []);
-      const added = children.filter(node => !existing.has(JSON.stringify(toNode(node))));
+      const added = missingConditions({ ...root, children: ordinary }, children);
       if (!added.length) {
         setGroupFilter(null);
         return ordinary.length === root.children.length ? root : { ...root, children: ordinary };

@@ -17,6 +17,17 @@ const pointer=()=>({currentTarget:trigger,clientX:170,clientY:27,preventDefault(
 const key=(value,shiftKey=false)=>({key:value,shiftKey,currentTarget:trigger,preventDefault(){},stopPropagation(){}});
 `;
 
+test('history shortcuts do not also change the focused project tab', () => runSvelteTest(tabsFixture + String.raw`
+trigger.closest=()=>null;
+for(const direction of ['ArrowLeft','ArrowRight']){
+ tabs.$capture_state().navigate({...key(direction),altKey:true,preventDefault(){assert.fail('reserved for history');}},0);
+}
+assert.deepEqual(emitted,[]);
+tabs.$capture_state().navigate(key('ArrowRight'),0);
+assert.deepEqual(emitted,[['select','b']]);
+tabs.$destroy();
+`));
+
 test('tab context actions target the clicked inactive tab without selecting it', () => runSvelteTest(tabsFixture + String.raw`
 for(const [action,name,detail] of [['close','close','b'],['others','closeOthers','b'],['right','closeRight','b'],['all','closeAll',null]]){
  tabs.$capture_state().openMenu(pointer(),'b');

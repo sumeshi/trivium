@@ -1,6 +1,6 @@
 <script lang="ts">
   import { chooseSaveDestination } from '../saveDestination';
-  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
   import DataTable from './project_view/DataTable.svelte';
   import MemoEditorDialog from './project_view/MemoEditorDialog.svelte';
@@ -9,6 +9,7 @@
   import FilterControls from './project_view/FilterControls.svelte';
   import HistoryButtons from './project_view/HistoryButtons.svelte';
   import FilterStatus from './project_view/FilterStatus.svelte';
+  import { isHistoryShortcut } from '../keyboard';
   import { clearFilterInputs } from '../appliedFilterSummary';
   import { effectiveSearchScopeKey, normalizeSearchText } from '../searchScope';
   import type { FlagFilterValue, LoadProjectResponse, QueryFilters, ViewState } from '../types';
@@ -569,6 +570,11 @@
       lastSearchColumnsSignature = signature;
       lastConditionJson = conditionJson;
     }
+    if ($sortRevision !== lastSortRevision) {
+      lastSortRevision = $sortRevision;
+      if (pendingFilters) flushPendingFilters();
+      else if (!get(queryError)?.blocked) void applyFilters(filters, false, true);
+    }
   }
 
   const closeCell = () => {
@@ -668,6 +674,7 @@
     if (!projectDetail || closing || exportStage !== null || get(isExporting)) {
       return;
     }
+    flushPendingFilters();
     const filters = get(appliedFilters);
     if (workspace.annotationResultPending()) {
       dispatch('notify', { message: 'Wait for annotation changes to finish before exporting.', tone: 'error' });
@@ -749,47 +756,33 @@
     }
   };
 
-  $: if (initialized && $sortRevision !== lastSortRevision) {
-    lastSortRevision = $sortRevision;
-    if (get(queryError)?.blocked) flushPendingFilters();
-    else void applyFilters(get(appliedFilters), false, true);
-  }
-
-  onMount(() => {
-    const handleKeydown = (event: KeyboardEvent) => {
-      if (closing) return;
-      const target = event.target as HTMLElement | null;
-      const typing = !!target && (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable
-      );
-      if (!typing && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-        event.preventDefault();
-        if (!$memoEditor) {
-          if (event.key === 'ArrowLeft') goBack();
-          else goForward();
-        }
-        return;
+  const handleKeydown = (event: KeyboardEvent) => {
+    if (closing || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    const typing = !!target && (
+      target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable
+    );
+    if (!typing && isHistoryShortcut(event)) {
+      event.preventDefault();
+      if (!$memoEditor) {
+        if (event.key === 'ArrowLeft') goBack();
+        else goForward();
       }
-      if (event.key === 'Escape') {
-        if (exportSnapshot) {
-          exportSnapshot = null;
-        } else if ($memoEditor) {
-          memoDialog?.dismissWithEscape(event);
-        } else {
-          closeCell();
-        }
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (exportSnapshot) {
+        exportSnapshot = null;
+      } else if ($memoEditor) {
+        memoDialog?.dismissWithEscape(event);
+      } else {
+        closeCell();
       }
-    };
-
-    window.addEventListener('keydown', handleKeydown);
-
-    return () => {
-      window.removeEventListener('keydown', handleKeydown);
-    };
-  });
+    }
+  };
 
   onDestroy(() => {
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
@@ -817,6 +810,8 @@
     });
   };
 </script>
+
+<svelte:window on:keydown={handleKeydown} />
 
 <section class="project-view" inert={!initialized} aria-busy={!initialized}
   style={`--filter-status-height: ${Math.max(26, filterStatusHeight)}px;`}>

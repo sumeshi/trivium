@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
+  import { isHistoryShortcut } from './lib/keyboard';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -148,7 +149,7 @@
   const handleWindowKeydown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') fileDrop.clear();
     if (sidebarOpen && !workspaceBlocked && sidebar?.handleKeyboard(event)) return;
-    if ((tabCloseBusy || sidebarOpen) && event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    if ((tabCloseBusy || sidebarOpen) && isHistoryShortcut(event)) {
       // Global history shortcuts can otherwise bypass the inert workspace.
       event.preventDefault();
       event.stopImmediatePropagation();
