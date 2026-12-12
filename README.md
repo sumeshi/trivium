@@ -192,7 +192,7 @@ Download the latest version for your platform from [GitHub Releases](https://git
 
 The Windows version requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). Install it first if it is not already available.
 
-### Upgrading to 0.5
+### Upgrading to 0.6
 
 Use matching desktop and CLI builds. New imports store the case ID in both the database and the data file. Trivium 0.5.0 and earlier cannot open these new cases. Existing 0.5.0 cases remain readable without conversion.
 
