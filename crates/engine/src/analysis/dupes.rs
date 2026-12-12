@@ -184,6 +184,41 @@ mod tests {
     }
 
     #[test]
+    fn crossing_a_growth_boundary_has_the_same_budget_in_either_key_order() {
+        let job = JobContext::none();
+        let ids = Series::new(
+            "id".into(),
+            (0..226).map(|i| format!("{i:06}")).collect::<Vec<_>>(),
+        );
+        let repeat = ids.slice(0, 1);
+        let scan = |long: &Series, first: bool| {
+            let (a, b) = if first { (long, &ids) } else { (&ids, long) };
+            let mut index = DuplicateIndex::with_budget(ids.len() + 2, 32 * 1024)?;
+            index.push(&[a], 0, &job)?;
+            index.push(&[b], a.len(), &job)?;
+            index.push(&[&repeat], ids.len() + 1, &job)?;
+            let (total, rows) = index.finish(true);
+            assert_eq!(total, 2);
+            assert_eq!(
+                rows.collect::<Vec<_>>(),
+                [usize::from(first), ids.len() + 1]
+            );
+            Ok::<_, AppError>(())
+        };
+        for size in [0, 1024, 2048, 4096, 8192] {
+            let long = Series::new("id".into(), ["x".repeat(size)]);
+            let first = scan(&long, true);
+            let last = scan(&long, false);
+            assert_eq!(first.is_ok(), last.is_ok(), "key length {size}");
+            if size <= 1024 {
+                first.unwrap();
+            } else if size == 8192 {
+                assert!(first.unwrap_err().to_string().contains("duplicate index"));
+            }
+        }
+    }
+
+    #[test]
     fn oversized_single_key_is_rejected_before_copying_its_payload() {
         let series = Series::new("key".into(), ["x".repeat(10_000)]);
         let mut key = Vec::new();
