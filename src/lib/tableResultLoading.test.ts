@@ -204,24 +204,33 @@ project.$destroy();
 
 test('an unchanged view preserves newer external settings across tab switches and close', () => runSvelteTest(projectFixture + String.raw`
 const {tabViewSaves}=await import('./src/lib/workspaceSession.ts');
-const detail={project:{meta:{id:'external-view',total_records:50}},columns:['c1','c2'],
+for(const mode of ['missing','restored','clamped']){
+const detail={project:{meta:{id:'external-view-'+mode,total_records:50}},columns:['c1','c2'],
  columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[],color_rules:[]};
-let disk={version:1,search:'restored',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
- sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:0,
+const initial={version:1,search:'restored',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
+ sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:mode==='clamped'?45:0,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]}};
+let disk=mode==='missing'?null:initial,release;
+const ready=new Promise(resolve=>{release=resolve;});
 const writes=[];
-const backend={loadViewState:async()=>({status:'ok',state:disk}),cancelRequest:async()=>0,
+const backend={loadViewState:async()=>({status:disk?'ok':'missing',state:disk}),cancelRequest:async()=>0,
  saveViewState:async({state})=>{disk=state;writes.push(state.search);},
- queryProjectRows:async()=>({rows:[],offset:0,total_rows:50,total_filtered_rows:50,
-  annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+ queryProjectRows:async()=>{await ready;return {rows:[],offset:0,total_rows:50,total_filtered_rows:50,
+  annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
 let session;
 const project=await mountHeadless(Project,{projectDetail:detail,backend,onSessionSnapshot:(snapshot,saving)=>{
  session=snapshot;tabViewSaves.set(snapshot,saving);
 }});
 await settle();
 const {workspace,flushPersist}=project.$capture_state();
+workspace.viewportHeight.set(10*get(workspace.rowHeight));
+release();await settle();
+assert.equal(project.snapshotSession().view.logicalRow,mode==='clamped'?40:0);
+disk={...initial,search:'external change'};
 await flushPersist(detail.project.meta.id);
+await project.saveBeforeTabClose();
 assert.deepEqual(writes,[]);
+assert.equal(disk.search,'external change');
 workspace.search.set('local');await settle();
 await flushPersist(detail.project.meta.id);
 disk={...disk,search:'saved externally',hiddenColumns:['c2']};
@@ -233,6 +242,7 @@ await restored.saveBeforeTabClose();restored.markTabViewSaved();restored.$destro
 assert.deepEqual(writes,['local']);
 assert.equal(disk.search,'saved externally');
 assert.deepEqual(disk.hiddenColumns,['c2']);
+}
 `));
 
 test('visible evidence cells follow the saved view and visibility controls while view saving is pending', () => runSvelteTest(projectFixture + String.raw`

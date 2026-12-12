@@ -105,15 +105,31 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
-  let latestSave: { signature: string; saving: Promise<void> } | undefined;
+  type ViewSave = { signature: string; saving: Promise<void> };
+  let saves: { latest?: ViewSave; confirmed?: ViewSave } = {};
   const rememberSave = (signature: string, saving: Promise<void>) => {
-    latestSave = { signature, saving };
-    void saving.catch(() => { if (latestSave?.saving === saving) latestSave = undefined; });
+    const owner = saves;
+    const next = { signature, saving };
+    owner.latest = next;
+    // Writes settle in order. A failed edit leaves the last successful view intact.
+    void saving.then(
+      () => { owner.confirmed = next; },
+      () => { if (owner.latest === next) owner.latest = owner.confirmed; },
+    );
     return saving;
   };
   const markRestored = (session: WorkspaceSession | null) => {
+    if (!writable) return;
     const saving = session ? tabViewSaves.get(session) : Promise.resolve();
     if (saving) rememberSave(JSON.stringify(buildViewState()), saving);
+  };
+  const markRestoredRow = (requested: number, actual: number) => {
+    if (requested === actual || !saves.latest) return;
+    // Only absorb automatic clamping, never edits made while the page loaded.
+    const state = buildViewState(requested);
+    if (saves.latest.signature === JSON.stringify(state)) {
+      saves.latest.signature = JSON.stringify({ ...state, logicalRow: actual });
+    }
   };
   const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
     if (disposed || !projectId || !writable || hasObsoleteGroupRules() || !options.isReady() || projectId !== get(workspace.currentProjectId)) return;
@@ -122,7 +138,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     try {
       // An unchanged tab must wait for its own write without overwriting a
       // newer view saved by another process.
-      await (latestSave?.signature === signature ? latestSave.saving
+      await (saves.latest?.signature === signature ? saves.latest.saving
         : rememberSave(signature, saveWorkspaceView(options.backend, projectId, state)));
     } catch (error) {
       console.error("[view] failed to save view state:", error);
@@ -162,7 +178,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     isCurrent: () => boolean,
   ): Promise<SavedView | null | undefined> => {
     cancelScheduled();
-    latestSave = undefined;
+    saves = {};
     writable = session?.obsoleteGroups?.writable ?? session?.writable ?? true;
     obsoleteGroupRules = [];
     retryViewLoad = session?.retryViewLoad ?? false;
@@ -218,5 +234,5 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (value) cancelScheduled();
   };
   return { buildViewState, snapshotSession, flushPersist, schedulePersist, watch, cancelScheduled,
-    suspendPersistence, loadSavedView, markRestored, obsoleteGroupWarning };
+    suspendPersistence, loadSavedView, markRestored, markRestoredRow, obsoleteGroupWarning };
 }

@@ -448,15 +448,8 @@
         const outgoing = $projectState.selectedProjectId;
         const switching = keepProjectId && outgoing && targets.includes(outgoing);
         if (switching) {
-          const outgoingView = activeView;
           await saveTabView(outgoing);
-          if (!await readProject(() => {
-            const selection = projectController.selectProject(keepProjectId);
-            if ($projectState.selectedProjectId !== outgoing && !$projectState.temporaryProjectIds.includes(outgoing)) {
-              outgoingView?.markTabViewSaved();
-            }
-            return selection;
-          }, 'Failed to open the kept tab.')) return;
+          if (!await readProject(() => projectController.selectProject(keepProjectId), 'Failed to open the kept tab.')) return;
         }
         // Retire the active view first; never load a neighbor that is also closing.
         const active = $projectState.selectedProjectId;

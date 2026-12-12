@@ -821,6 +821,33 @@ assert.deepEqual(get(state.projectState).projects.map(project=>project.meta.id),
 app.$destroy();clearMocks();
 `));
 
+test('Close others preserves the outgoing tab save if the kept tab fails to load', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');await state.handleSelectProject('b');
+window.dispatchEvent=()=>true;
+const Project=await compileHeadless('../ProjectView');
+const writes=[];
+const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()=>0,
+ saveViewState:async({state})=>writes.push(state.search),
+ queryProjectRows:async()=>({rows:[],offset:0,total_rows:1,total_filtered_rows:1,
+  annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+const project=await mountHeadless(Project,{projectDetail:detail('b'),backend,onSessionSnapshot:state.retainUnmountedSession});
+app.$inject_state({activeView:project});
+await new Promise(resolve=>setImmediate(resolve));
+project.$capture_state().workspace.search.set('local');await tick();
+let fail;
+heldReads.set('a',()=>new Promise((_,reject)=>{fail=reject;}));
+const closing=state.handleCloseTabs('a');
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(get(state.projectState).selectedProjectId,'a');
+project.$destroy();app.$inject_state({activeView:null});
+fail(Error('Missing data'));await closing;
+assert.deepEqual(get(state.projectState).openProjectIds,['a','b']);
+assert.deepEqual(writes,['local']);
+await state.handleCloseTab('b');
+assert.deepEqual(get(state.projectState).openProjectIds,['a'],'inactive close must not need a second write');
+app.$destroy();clearMocks();
+`,20_000));
+
 test('Close all checks drafts before any tab changes, while Close others can keep a dirty active tab', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 let focused=0;

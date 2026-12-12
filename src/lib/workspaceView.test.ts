@@ -441,17 +441,22 @@ test("pausing closes the debounce window while a strict close flush saves the la
   workspace.dispose();
 });
 
-test("a strict close flush exposes storage failure and retries a newly captured view", async () => {
+test("a strict close retries failed changes but accepts a revert to the last confirmed view", async () => {
   let fail = true;
   const writes: ViewState[] = [];
   const { workspace, view, notices } = setup({ saveViewState: async ({ state }) => {
     if (fail) throw new Error("view storage failed");
     writes.push(state);
   } }, "strict-close-view");
+  view.markRestored(null);
   workspace.search.set("unsaved");
   await assert.rejects(view.flushPersist("strict-close-view", false, true), /view storage failed/);
   await flushAllSaves().catch(() => {});
   assert.deepEqual(notices, [], "the close coordinator owns the persistent failure dialog");
+  workspace.search.set("");
+  await view.flushPersist("strict-close-view", false, true);
+  assert.equal(writes.length, 0);
+  workspace.search.set("unsaved");
   fail = false;
   await view.flushPersist("strict-close-view", false, true);
   workspace.search.set("reviewed latest");
