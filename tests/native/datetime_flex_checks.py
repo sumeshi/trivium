@@ -146,7 +146,8 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         gaps = wait_for(lambda: web.script("return [...document.querySelectorAll('.time-section:first-of-type .span-row')].map(e=>({title:e.title,duration:e.querySelector('.span-measures').textContent.trim()}));"),
                         lambda rows: len(rows) == 3, "flexible source timestamps produce all three time gaps")
         assert all(row["duration"] != "—" for row in gaps), gaps
-        assert [row["duration"] for row in gaps[1:]] == ["10m", "1m"], gaps
+        assert [row["duration"] for row in gaps[1:]] == ["10m 0.000000001s", "1m"], gaps
+        assert all(row["duration"] in row["title"] for row in gaps), gaps
         assert values[5][0] in gaps[1]["title"] and values[6][0] in gaps[1]["title"], gaps
         web.click(web.script("return document.querySelectorAll('.time-section:first-of-type .span-row')[1];"))
         expected_range = {"kind": "and", "children": [
