@@ -118,7 +118,7 @@ test("full timeline periods recover intact ranges from reopened views and preser
   state.conditionTree.set(presetCondition(manual)!);
   state.filterByRange("Timestamp", "a", "b");
   state.filterByRange("OtherTime", "c", "d", "time-analysis");
-  state.conditionTree.set(structuredClone(get(state.conditionTree)));
+  state.restoreViewConditions(structuredClone(get(state.conditionTree)));
   state.clearTimelineRange();
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [manual, range("OtherTime", "c", "d")] });
 });
@@ -149,7 +149,7 @@ test("Show all clears an intact period after its Rules rows are reordered and sa
     state.filterByRange("Timestamp", "2026-11-14T00:00:00.000000001Z", "2026-11-15T00:00:00.000000009Z");
     const period = rangeGroup(state, 1);
     state.moveNode(period.children[1].id, -1);
-    if (restore) state.conditionTree.set(structuredClone(get(state.conditionTree)));
+    if (restore) state.restoreViewConditions(structuredClone(get(state.conditionTree)));
     state.clearTimelineRange();
     assert.deepEqual(get(state.conditionPayload), manual, "moving a bound above its guard must not make the period impossible to reset");
   }
@@ -178,16 +178,51 @@ test("full timeline periods preserve a separately owned time-analysis range even
   assert.deepEqual(get(state.conditionPayload), range("Timestamp", "analysis-later", "analysis-last"), "changing columns still clears this timeline's old range");
 });
 
+function savedConditions(condition: unknown) {
+  const saved = savedViewFromUnknown(JSON.parse(JSON.stringify({ version: 1, condition,
+    search: "", searchColumns: [], flagFilter: "all", bookmarkedOnly: false, sortKey: null,
+    sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["Timestamp"]);
+  assert.ok(saved);
+  return saved.condition;
+}
+
+test("saved predicates without an explicit owner stay ordinary rules for both panels", () => {
+  for (const source of ["timeline", "time-analysis"]) {
+    const state = createConditionState();
+    const original = range("Timestamp", "a", "b");
+    const period = { source, column: "Timestamp", start: "a", end: "b" };
+    const group = { ...presetCondition(original)!, id: "old-range", period };
+    state.restoreViewConditions(savedConditions({ ...get(state.conditionTree), children: [group] }));
+    assert.equal(state.activePeriod(source), null);
+    state.clearTimelineRange();
+    assert.deepEqual(get(state.conditionPayload), original);
+    state.filterByRange("Timestamp", "c", "d", source);
+    state.filterByRange("Timestamp", "e", "f", source);
+    assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [original, range("Timestamp", "e", "f")] });
+  }
+});
+
+test("duplicate claims on a saved panel leave both periods as ordinary rules", () => {
+  const state = createConditionState();
+  state.filterByRange("Timestamp", "a", "b");
+  const first = rangeGroup(state);
+  state.filterByRange("Timestamp", "c", "d");
+  const second = rangeGroup(state);
+  state.restoreViewConditions({ ...get(state.conditionTree), children: [first, second] });
+  state.clearTimelineRange();
+  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
+    range("Timestamp", "a", "b"), range("Timestamp", "c", "d"),
+  ] });
+  state.removeNode(first.id);
+  assert.equal(state.activePeriod("timeline"), null);
+});
+
 test("saved periods retain their source when both analysis controls filter the same column", () => {
   const state = createConditionState();
   state.filterByRange("Timestamp", "2026-01-01", "2026-01-03", "time-analysis");
   state.filterByRange("Timestamp", "2026-01-01", "2026-01-02");
-  const saved = savedViewFromUnknown(JSON.parse(JSON.stringify({ version: 1, condition: get(state.conditionTree),
-    search: "", searchColumns: [], flagFilter: "all", bookmarkedOnly: false, sortKey: null,
-    sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["Timestamp"]);
-  assert.ok(saved);
   const restored = createConditionState();
-  restored.restoreViewConditions(saved.condition);
+  restored.restoreViewConditions(savedConditions(get(state.conditionTree)));
   restored.clearTimelineRange();
   assert.deepEqual(get(restored.conditionPayload), range("Timestamp", "2026-01-01", "2026-01-03"));
   restored.filterByRange("OtherTime", "2026-02-01", "2026-02-03", "time-analysis");
@@ -206,7 +241,7 @@ test("Show all preserves the user's edited timeline interval before and after re
   }
 });
 
-test("Show all retains search chips on a restored root or nested period", () => {
+test("Show all preserves a root or nested rule with search chips", () => {
   const state = createConditionState();
   state.filterByRange("Timestamp", "2026-01-01", "2026-01-31");
   const period = { ...rangeGroup(state), id: "root" };
@@ -215,8 +250,7 @@ test("Show all retains search chips on a restored root or nested period", () => 
   state.addPatternSnippet(format);
   const withChips = structuredClone(get(state.conditionTree));
   state.clearTimelineRange();
-  assert.equal(get(state.conditionTree).children.length, 0);
-  assert.deepEqual(get(state.conditionTree).snippets, withChips.snippets);
+  assert.deepEqual(get(state.conditionTree), withChips);
   const root = presetCondition(host)!;
   state.conditionTree.set({ ...root, children: [...root.children, { ...withChips, id: "nested" }] });
   const before = get(state.conditionTree);
@@ -286,7 +320,9 @@ test("history and preset restoration reset range ownership even when restored no
   reopened.restoreViewConditions(structuredClone(get(state.conditionTree)));
   reopened.filterByRange("Timestamp", "feb-start", "feb-end");
   assert.deepEqual(get(reopened.conditionPayload), { kind: "and", children: [range("Timestamp", "a", "b"),
-    range("Timestamp", "e", "f"), range("Timestamp", "feb-start", "feb-end")] }, "multiple saved ranges have no unambiguous replacement");
+    range("Timestamp", "feb-start", "feb-end")] });
+  reopened.clearTimelineRange();
+  assert.deepEqual(get(reopened.conditionPayload), range("Timestamp", "a", "b"));
   state.conditionTree.set(presetCondition(event)!);
   state.filterByRange("Timestamp", "g", "h");
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [event, range("Timestamp", "g", "h")] });

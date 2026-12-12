@@ -5,7 +5,6 @@ import { groupPathConditions, MAX_GROUP_LEVELS } from "../grouping.ts";
 import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../grouping.ts";
 import type { FormatDefinition } from "../formats";
 import { isFormatDefinition, formatDefinitionKey } from "../formats.ts";
-import { cloneTree } from "../viewState.ts";
 import {
   appendFilterCondition, appendConditionsAnd,
   type FilterConditionOp,
@@ -49,7 +48,7 @@ export interface EditorGroup {
   /** Empty groups explicitly saved as boolean conditions remain active. */
   literalEmpty?: true;
   /** Original bounds let each analysis control recognize its own unedited period after reopening. */
-  period?: { source: string; column: string; start: string; end: string; retired?: true };
+  period?: { owner: string; column: string; start: string; end: string };
   /** Search chips belong to the root expression and combine with Rules by AND. */
   snippets?: FormatSnippet[];
 }
@@ -111,11 +110,20 @@ function periodBounds(node: EditorGroup, column: string): { start: string; end: 
   return guarded && start !== undefined && end !== undefined ? { start, end } : null;
 }
 
-function ownedPeriod(node: EditorNode, source: string): boolean {
-  if (node.type !== "group" || node.period?.source !== source) return false;
-  const { column, start, end } = node.period;
-  const bounds = periodBounds(node, column);
-  return bounds !== null && bounds.start === start && bounds.end === end;
+function normalizePeriods(root: EditorGroup, keepOwners: boolean): EditorGroup {
+  const ranges = root.children.filter((node): node is EditorGroup => node.type === "group" && !!node.period);
+  if (!ranges.length) return root;
+  const active = ranges.filter(node => {
+    if (!keepOwners || root.kind !== "and" || !node.period || node.snippets?.length) return false;
+    const { owner, column, start, end } = node.period;
+    if (owner !== "timeline" && owner !== "time-analysis") return false;
+    if (ranges.some(other => other !== node && other.period?.owner === owner)) return false;
+    const bounds = periodBounds(node, column);
+    return bounds !== null && bounds.start === start && bounds.end === end;
+  });
+  if (active.length === ranges.length) return root;
+  return { ...root, children: root.children.map(node =>
+    node.type === "group" && node.period && !active.includes(node) ? { ...node, period: undefined } : node) };
 }
 
 const ROOT_ID = "root";
@@ -130,8 +138,6 @@ export function createConditionState(scope: {
   searchColumns?: Readable<readonly string[]>;
 } = {}) {
   const tree = writable<EditorGroup>(rootGroup());
-  // A selection can replace its own live range. Restoring history starts a new selection.
-  const activePeriods = new Map<string, string>();
   const groupSelectionState = writable<GroupSelection | null>(null);
   const groupRuleIdsState = writable<readonly string[]>([]);
   let groupFilter: GroupFilterSnapshot | null = null;
@@ -153,21 +159,18 @@ export function createConditionState(scope: {
       return condition !== null && available.has(JSON.stringify(condition));
     });
   };
+  function setTree(root: EditorGroup, keepOwners: boolean): void {
+    setGroupFilter(null);
+    tree.set(normalizePeriods(root, keepOwners));
+  }
+
   const conditionTree = {
     subscribe: tree.subscribe,
-    set(root: EditorGroup): void {
-      activePeriods.clear();
-      setGroupFilter(null);
-      tree.set(root);
-    },
+    // History and presets restore predicates without giving panels permission to replace them.
+    set: (root: EditorGroup) => setTree(root, false),
     update(update: (root: EditorGroup) => EditorGroup): void {
       tree.update((root) => {
-        const next = update(root);
-        for (const [source, id] of activePeriods) {
-          if (next.kind !== "and" || !next.children.some(node => node.id === id && ownedPeriod(node, source))) {
-            activePeriods.delete(source);
-          }
-        }
+        const next = normalizePeriods(update(root), true);
         if (groupFilter && (groupSignature(next, groupFilter.ids) !== groupFilter.signature
           || !groupPathPresent(next, groupPathConditions(groupFilter.selection.columns, groupFilter.selection.path, () => "")))) {
           setGroupFilter(null);
@@ -177,30 +180,9 @@ export function createConditionState(scope: {
     },
   };
 
-  function snapshotViewConditions(): EditorGroup {
-    const root = cloneTree(get(tree));
-    for (const node of root.children) {
-      if (node.type !== "group" || typeof node.period !== "object" || !node.period) continue;
-      if (activePeriods.get(node.period.source) !== node.id) node.period.retired = true;
-    }
-    return root;
-  }
-
-  function restoreViewConditions(root: EditorGroup): void {
-    conditionTree.set(root);
-    if (root.kind !== "and") return;
-    for (const source of ["timeline", "time-analysis"]) {
-      const ranges = root.children.filter(node => node.type === "group" && !node.period?.retired && ownedPeriod(node, source));
-      // History can contain multiple periods from this control. Keep those predicates intact.
-      if (ranges.length === 1) activePeriods.set(source, ranges[0].id);
-    }
-  }
-
   function activePeriod(source: string): { id: string; column: string } | null {
-    const id = activePeriods.get(source);
-    if (!id) return null;
-    const node = get(tree).children.find(child => child.id === id);
-    return node?.type === "group" && node.period ? { id, column: node.period.column } : null;
+    const node = get(tree).children.find(child => child.type === "group" && child.period?.owner === source);
+    return node?.type === "group" && node.period ? { id: node.id, column: node.period.column } : null;
   }
 
   function leaf(column: string): EditorCondition {
@@ -394,26 +376,18 @@ export function createConditionState(scope: {
     });
     const range: EditorGroup = {
       type: "group", id: crypto.randomUUID(), kind: "and", collapsed: false,
-      period: { source, column, start, end },
+      period: { owner: source, column, start, end },
       children: [bound("regex", "\\S"), bound("ge", start), bound("le", end)],
     };
-    conditionTree.update((root) => {
-      const owned = activePeriods.get(source);
-      activePeriods.set(source, range.id);
-      return owned
-        ? { ...root, children: root.children.map(node => node.id === owned ? range : node) }
-        : appendConditionsAnd(root, [range]);
-    });
+    const owned = activePeriod(source);
+    conditionTree.update(root => owned
+      ? { ...root, children: root.children.map(node => node.id === owned.id ? range : node) }
+      : appendConditionsAnd(root, [range]));
   }
 
-  /** Portable presets store predicates only. Leave them and manually authored ranges intact. */
   function clearTimelineRange(): void {
-    conditionTree.update(root => {
-      if (root.kind !== "and") return root;
-      if (ownedPeriod(root, "timeline")) return { ...root, period: undefined, children: [] };
-      const children = root.children.filter(node => !ownedPeriod(node, "timeline") || node.type === "group" && node.snippets?.length);
-      return children.length === root.children.length ? root : { ...root, children };
-    });
+    const period = activePeriod("timeline");
+    if (period) removeNode(period.id);
   }
 
   function addCondition(groupId: string, column: string): void {
@@ -588,7 +562,8 @@ export function createConditionState(scope: {
     return children.length === 0 ? null : children.length === 1 ? children[0] : { kind: "and" as const, children };
   });
 
-  return { conditionTree, snapshotViewConditions, restoreViewConditions, groupSelection: { subscribe: groupSelectionState.subscribe },
+  return { conditionTree, restoreViewConditions: (root: EditorGroup) => setTree(root, true),
+    groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
     snapshotGroupFilter, restoreGroupFilter, obsoleteGroupRules, hasObsoleteGroupRules,
     filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition,

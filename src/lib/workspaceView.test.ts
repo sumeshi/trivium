@@ -128,7 +128,8 @@ test("tab and disk restores retain only the live range alongside a period restor
         assert.deepEqual(get(reopened.workspace.conditionPayload), get(workspace.conditionPayload));
         const period = reopened.workspace.activePeriod(source);
         assert.deepEqual(period, workspace.activePeriod(source));
-        if (period) reopened.workspace.removeNode(period.id);
+        if (source === "timeline") reopened.workspace.clearTimelineRange();
+        else if (period) reopened.workspace.removeNode(period.id);
         assert.deepEqual(get(reopened.workspace.conditionPayload), history);
         reopened.workspace.dispose();
       }
