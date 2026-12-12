@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
@@ -34,6 +35,32 @@ pub struct ResolvedProjectTarget {
     pub annotated_filtered: usize,
     pub flags: Arc<HashMap<usize, FlagEntry>>,
     pub annotation_version: AnnotationVersion,
+    pub(crate) result_token: Option<String>,
+}
+
+impl ResolvedProjectTarget {
+    pub(crate) fn check_result(&self, expected: Option<&str>) -> Result<(), AppError> {
+        if expected.is_some() && self.result_token.as_deref() != expected {
+            return Err(AppError::Message(
+                "The current results changed. Refresh the table and try again.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::ops) fn hash_row_ids(
+    mut hash: Sha256,
+    ids: &[usize],
+    job: &JobContext,
+) -> Result<String, AppError> {
+    for (position, &id) in ids.iter().enumerate() {
+        if position.is_multiple_of(4096) {
+            job.check_cancelled()?;
+        }
+        hash.update((id as u64).to_le_bytes());
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 pub fn resolve_project_target(
@@ -100,6 +127,7 @@ pub(super) fn resolve_project_target_with_metadata(
             total_rows,
             columns,
             ids: Arc::new((0..total_rows).collect()),
+            result_token: None,
             annotated_total,
             annotated_filtered: annotated_total,
             flags,
@@ -180,7 +208,18 @@ pub(super) fn resolve_project_target_with_metadata(
         {
             return Err(AppError::Message("Project not found.".into()));
         }
-        Ok(CachedResult::new(filtered, annotated_filtered, version))
+        let mut result = CachedResult::new(filtered, annotated_filtered, version);
+        // Saved datetime formats can change condition matches and sort order.
+        // Hash IDs once per resolved result so unrelated edits remain harmless.
+        if token.is_some()
+            || spec.filters.condition.is_some()
+            || spec.sort_key.as_deref().is_some_and(|key| !key.is_empty())
+        {
+            let mut hash = Sha256::new();
+            hash.update(project_id.as_bytes());
+            result.result_token = Some(hash_row_ids(hash, &result.ids, job)?);
+        }
+        Ok(result)
     })?;
     let annotated_filtered =
         result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
@@ -194,6 +233,7 @@ pub(super) fn resolve_project_target_with_metadata(
         total_rows,
         columns,
         ids: result.ids,
+        result_token: result.result_token,
         annotated_total,
         annotated_filtered,
         flags,

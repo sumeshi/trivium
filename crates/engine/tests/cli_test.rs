@@ -975,3 +975,77 @@ fn restored_copies_with_the_same_revision_cannot_reuse_membership_counts_or_bulk
     );
     reopened.finish();
 }
+
+#[test]
+fn displayed_results_guard_bulk_and_export_across_processes() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let mut reader = Session::start(&workspace);
+    let source = root.path().join("input.csv");
+    let destination = root.path().join("export.csv");
+    fs::write(&source, "event\nalpha\nbeta\n").unwrap();
+    let imported = reader.call("import", json!({"path":source}));
+    let id = &imported["meta"]["id"];
+    let mut writer = Session::start(&workspace);
+    let query = json!({"projectId":id,"flagFilter":"critical","limit":1});
+    writer.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"flag":"critical"}),
+    );
+    let displayed = reader.call("query", query.clone());
+    let token = displayed["result_token"].as_str().unwrap();
+    let bulk = json!({"projectId":id,"flagFilter":"critical","target":"filtered",
+                      "expectedResultToken":token,"memo":"reviewed"});
+    let export = json!({"projectId":id,"flagFilter":"critical","scope":"filtered",
+                        "expectedResultToken":token,"includeAnnotations":false,
+                        "destination":destination,"allowOverwrite":true});
+
+    writer.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":1,"memo":"keep me"}),
+    );
+    assert_eq!(reader.call("query", query.clone())["result_token"], token);
+    assert_eq!(reader.call("bulk_preview", bulk.clone())["count"], 1);
+    assert_eq!(reader.call("export", export.clone())["rows"], 1);
+    let original = fs::read(&destination).unwrap();
+
+    writer.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":1,"flag":"critical"}),
+    );
+    for count in [2, 1] {
+        if count == 1 {
+            writer.call(
+                "update_flag",
+                json!({"projectId":id,"row_index":0,"flag":"safe"}),
+            );
+        }
+        for (method, params) in [("bulk_preview", &bulk), ("export", &export)] {
+            let response = reader.request(method, params.clone());
+            assert_eq!(response["ok"], false, "{response}");
+            assert!(
+                response.to_string().contains("results changed"),
+                "{response}"
+            );
+        }
+        assert_eq!(fs::read(&destination).unwrap(), original);
+        let current = reader.call("query", query.clone());
+        assert_eq!(current["total_filtered_rows"], count);
+        assert_ne!(current["result_token"], token);
+        if count == 2 {
+            let page = reader.call(
+                "query",
+                json!({"projectId":id,"flagFilter":"critical","offset":1}),
+            );
+            assert_eq!(page["result_token"], current["result_token"]);
+        }
+    }
+    let current = reader.call("query", query);
+    assert_eq!(current["rows"][0]["memo"], "keep me");
+    let mut retry = bulk;
+    retry["expectedResultToken"] = current["result_token"].clone();
+    retry["previewToken"] = reader.call("bulk_preview", retry.clone())["previewToken"].clone();
+    assert_eq!(reader.call("bulk_apply", retry)["updated"], 1);
+    writer.finish();
+    reader.finish();
+}

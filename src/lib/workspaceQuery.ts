@@ -127,6 +127,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     clearPages();
     workspace.totalRows.set(get(workspace.projectDetail)?.project.meta.total_records ?? 0);
     workspace.queryCountKnown.set(false);
+    workspace.resultToken.set(undefined);
     workspace.flaggedCount.set(0);
     workspace.filteredFlaggedCount.set(0);
   };
@@ -232,6 +233,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               if (!isCurrent()) return true;
               if (!isFresh()) return false;
               workspace.observeAnnotationRevision(response.annotation_revision);
+              // A newer revision already cleared the pages. Never mix two orders at the same revision.
+              if (get(workspace.resultToken) !== response.result_token && get(workspace.rowsCache).size > 0) {
+                void applyFilters(filters, false, true);
+                return true;
+              }
               const needsMembershipCheck = () => {
                 if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
                 const currentSelection = get(workspace.selectedRowIds);
@@ -252,6 +258,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 workspace.reconcileSelection(matching);
                 workspace.selectionNeedsValidation.set(false);
               }
+              workspace.resultToken.set(response.result_token);
               workspace.queryCountKnown.set(true);
               workspace.appliedResultLoading.set(false);
               failedPages.delete(page);

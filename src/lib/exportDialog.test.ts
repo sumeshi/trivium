@@ -150,13 +150,14 @@ assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:[],includeAnno
 dialog.$destroy();
 `));
 
-test('export waits for annotation-dependent counts and selection to settle', () => runSvelteTest(String.raw`
+test('export and bulk Apply wait for annotation-dependent results to settle', () => runSvelteTest(String.raw`
 import { queueAnnotationWrite } from './src/lib/annotationWrites.ts';
 import { markAnnotationsChanged } from './src/lib/annotationVersions.ts';
 globalThis.window={dispatchEvent(){}};
 document.documentElement={style:{setProperty(){}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const View=await compileHeadless('../ProjectView');
+const Panel=await compileHeadless('BulkControls');
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 for(const selected of [false,true]){
  const id='export-'+selected;
@@ -165,11 +166,13 @@ for(const selected of [false,true]){
  let release,refreshed,revision=0;
  const held=new Promise(resolve=>{release=resolve;});
  const updated=new Promise(resolve=>{refreshed=resolve;});
+ const applied=[];
  const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
+  bulkApply:async args=>{applied.push([args.target,args.expectedResultToken]);return {updated:0};},
   queryProjectRows:async args=>{
    const remaining=args.flagFilter==='none' && revision ? [1] : [0,1];
    if(revision)refreshed();
-   return {offset:0,total_rows:2,total_filtered_rows:remaining.length,rows:remaining.map(row_index=>({
+   return {offset:0,total_rows:2,total_filtered_rows:remaining.length,result_token:"rows-"+revision,rows:remaining.map(row_index=>({
     row_index,cells:{},flag:'',memo:'',tags:[],bookmarked:false
    })),annotated_total:revision,annotated_filtered:0,annotation_revision:revision,matching_selected_row_ids:[]};
   }};
@@ -179,6 +182,12 @@ for(const selected of [false,true]){
  state().workspace.flagFilter.set('none');
  await state().submitSearch();await turn();
  if(selected)state().workspace.toggleRowSelection(0);
+ globalThis.__workspace=state().workspace;
+ const panel=await mountHeadless(Panel);
+ const apply=async(target='filtered')=>{
+  panel.$inject_state({target,memo:'reviewed'});await tick();
+  await panel.$capture_state().run('apply');
+ };
  const saving=queueAnnotationWrite(id,async()=>{
   await held;
   revision++;
@@ -186,14 +195,28 @@ for(const selected of [false,true]){
  });
  state().openExportDialog();
  assert.equal(state().exportSnapshot,null,'save still pending');
+ await apply();
+ assert.match(panel.$capture_state().error,/Wait for annotation changes/);
+ await apply(selected?'selection':'all');
+ assert.deepEqual(applied,[[selected?'selection':'all',undefined]],'explicit targets still work');
+ applied.length=0;
  release();await saving;
  state().openExportDialog();
  assert.equal(state().exportSnapshot,null,'refresh queued but not started');
+ await apply();
+ assert.match(panel.$capture_state().error,/Wait for annotation changes/);
+ assert.deepEqual(applied,[]);
  await updated;await turn();
+ const {promise:pendingNote,resolve:finishNote}=Promise.withResolvers();
+ const note=queueAnnotationWrite(id,()=>pendingNote,{affectsFilters:false});
+ await apply();
+ assert.deepEqual(applied,[['filtered','rows-1']]);
  state().openExportDialog();
+ assert.equal(state().exportSnapshot.resultToken,'rows-1');
  assert.equal(state().exportSnapshot.totalFilteredRows,1);
  assert.deepEqual(state().exportSnapshot.rowIndices,[]);
- view.$destroy();
+ finishNote();await note;
+ panel.$destroy();view.$destroy();
 }
 `,20_000));
 

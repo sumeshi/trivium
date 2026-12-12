@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from "svelte";
   import { get } from "svelte/store";
-  import { errorMessage } from "../../errors";
+  import { errorMessage, isResultChanged } from "../../errors";
   import { buildBulkAnnotateArgs, buildBulkPatch } from "../../bulkAnnotation";
   import type { BulkFlag, BulkTagOperation, BulkTarget } from "../../bulkAnnotation";
   import { showToast } from "../../utils/toast";
@@ -62,6 +62,7 @@
   const captureArgs = () => buildBulkAnnotateArgs({
     projectId: get(workspace.currentProjectId) ?? "", target,
     selectedRowIds: Array.from(get(workspace.selectedRowIds)),
+    resultToken: get(workspace.resultToken),
     // The displayed result's applied query remains authoritative while the
     // main search input is still waiting for its debounce.
     filters: get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
@@ -78,6 +79,11 @@
     const api = get(backend), owner = get(workspace.currentProjectId);
     if (!api || !owner || busy) return;
     if (operation === "apply" && cannotApply) return;
+    if (operation === "apply" && target === "filtered" && workspace.annotationResultPending()) {
+      count = null;
+      error = "Wait for annotation changes to finish before applying to current results.";
+      return;
+    }
     const meta = get(projectDetail)?.project.meta;
     const sourceName = meta?.source_file_name || meta?.name;
     const ticket = generation;
@@ -99,7 +105,7 @@
       if (count > 0) dispatch("refresh");
     } catch (err) {
       const detail = errorMessage(err);
-      if (owned()) error = detail;
+      if (owned() && !isResultChanged(err)) error = detail;
       else {
         const action = operation === "undo" ? "undo bulk annotation" : "apply bulk annotation";
         const source = sourceName ? ` for ${sourceName}` : "";

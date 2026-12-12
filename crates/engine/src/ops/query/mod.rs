@@ -15,7 +15,7 @@ pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
 pub(crate) use page::{materialize_row, page_projection};
-pub(super) use project_target::resolve_project_target_and_meta;
+pub(super) use project_target::{hash_row_ids, resolve_project_target_and_meta};
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::cache_remove_project;
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
@@ -64,8 +64,30 @@ pub struct QueryRowsPayload {
     pub limit: Option<usize>,
 }
 
+/// Optional check on actions that consume previously displayed query results.
+#[derive(Debug, Deserialize)]
+pub struct ResultRequest<T> {
+    #[serde(flatten)]
+    pub action: T,
+    #[serde(rename = "expectedResultToken")]
+    pub expected_result_token: Option<String>,
+}
+
+impl<T> From<T> for ResultRequest<T> {
+    fn from(action: T) -> Self {
+        Self {
+            action,
+            expected_result_token: None,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct QueryRowsResponse {
+    /// Identifies the ordered result when annotations or datetime settings can affect it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result_token: Option<String>,
     pub rows: Vec<ProjectRow>,
     /// Revision of the annotation snapshot used by these rows and counts.
     #[ts(type = "number")]
@@ -181,6 +203,7 @@ pub fn query_project_rows_with_selection(
         return Ok(QueryRowsResponse {
             rows,
             annotation_revision: page_revision,
+            result_token: None,
             annotated_total,
             annotated_filtered: annotated_total,
             total_rows,
@@ -241,6 +264,7 @@ pub fn query_project_rows_with_selection(
             annotated_filtered,
             total_rows,
             total_filtered_rows: cached.ids.len(),
+            result_token: cached.result_token,
             offset,
             matching_selected_row_ids: selected_row_ids
                 .map(|ids| selected_in_result(ids, &cached.ids, job))
@@ -279,6 +303,7 @@ pub fn query_project_rows_with_selection(
     Ok(QueryRowsResponse {
         rows,
         annotation_revision: target.annotation_version.revision,
+        result_token: target.result_token,
         annotated_total,
         annotated_filtered,
         total_rows,

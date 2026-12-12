@@ -12,7 +12,10 @@ use crate::{
     error::AppError,
     import::csv::{validate_width, MAX_CSV_COLUMNS},
     jobs::JobContext,
-    ops::{analysis_data::AnalysisSource, query::QuerySpec},
+    ops::{
+        analysis_data::AnalysisSource,
+        query::{QuerySpec, ResultRequest},
+    },
     project_io::{ProjectColumns, INTERNAL_ROW_ID},
     store::ProjectsStore,
     value_utils::anyvalue_text,
@@ -78,9 +81,11 @@ pub fn export_project(
 
 pub fn export_project_with_job(
     store: &ProjectsStore,
-    payload: ExportProjectPayload,
+    request: impl Into<ResultRequest<ExportProjectPayload>>,
     job: &JobContext,
 ) -> Result<ExportResult, AppError> {
+    let request = request.into();
+    let payload = request.action;
     payload.spec.validate_filter()?;
     if payload.scope.is_none()
         && payload
@@ -106,6 +111,11 @@ pub fn export_project_with_job(
     };
     job.report_progress(0, Some(3), Some("Resolving export rows".into()));
     let mut source = AnalysisSource::open(store, payload.project_id, spec, job)?;
+    if scope == "filtered" {
+        source
+            .target
+            .check_result(request.expected_result_token.as_deref())?;
+    }
     source.target.ids = export_ids(
         scope,
         &payload,

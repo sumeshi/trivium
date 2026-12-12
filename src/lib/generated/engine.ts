@@ -227,7 +227,11 @@ export type SaveViewStatePayload = { projectId: string, state: ViewState, };
 export type QueryFilters = { search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QuerySpec = { sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type QueryRowsPayload = { projectId: string, offset?: number | null, limit?: number | null, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
-export type QueryRowsResponse = { rows: Array<ProjectRow>,
+export type QueryRowsResponse = {
+/**
+ * Identifies the ordered result when annotations or datetime settings can affect it.
+ */
+result_token?: string, rows: Array<ProjectRow>,
 /**
  * Revision of the annotation snapshot used by these rows and counts.
  */

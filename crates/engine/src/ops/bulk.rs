@@ -13,8 +13,8 @@ use crate::{
 };
 
 use super::query::{
-    is_unconditional_page, resolve_project_target, resolve_project_target_and_meta,
-    selected_in_result, spec_token_json, QuerySpec,
+    hash_row_ids, is_unconditional_page, resolve_project_target, resolve_project_target_and_meta,
+    selected_in_result, spec_token_json, QuerySpec, ResultRequest,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -62,11 +62,12 @@ struct BulkTarget {
 
 fn resolve_bulk_target(
     store: &ProjectsStore,
-    payload: &BulkAnnotatePayload,
+    request: &ResultRequest<BulkAnnotatePayload>,
     require_selection_in_result: bool,
     job: &JobContext,
 ) -> Result<BulkTarget, AppError> {
     job.check_cancelled()?;
+    let payload = &request.action;
     payload.patch.validate()?;
     payload.spec.validate_filter()?;
     let mut spec = payload.spec.clone();
@@ -74,6 +75,7 @@ fn resolve_bulk_target(
         "filtered" => {
             let (meta, resolved) =
                 resolve_project_target_and_meta(store, payload.project_id, &payload.spec, job)?;
+            resolved.check_result(request.expected_result_token.as_deref())?;
             spec.resolve_search_labels(&meta.columns)?;
             (resolved.ids, resolved.annotation_version)
         }
@@ -123,13 +125,7 @@ fn resolve_bulk_target(
     hash.update(payload.target.as_bytes());
     hash.update(spec_token_json(&spec).as_bytes());
     hash.update(version.to_bytes());
-    for (position, index) in ids.iter().enumerate() {
-        if position.is_multiple_of(4096) {
-            job.check_cancelled()?;
-        }
-        hash.update(index.to_le_bytes());
-    }
-    let token = format!("{:x}", hash.finalize());
+    let token = hash_row_ids(hash, &ids, job)?;
     Ok(BulkTarget {
         ids,
         version,
@@ -146,28 +142,28 @@ pub fn bulk_preview(
 
 pub fn bulk_preview_with_job(
     store: &ProjectsStore,
-    payload: BulkAnnotatePayload,
+    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
     job: &JobContext,
 ) -> Result<BulkCount, AppError> {
-    preview(store, payload, false, job)
+    preview(store, payload.into(), false, job)
 }
 
 /// Preview a GUI selection against its current filtered result.
 pub fn bulk_preview_in_result(
     store: &ProjectsStore,
-    payload: BulkAnnotatePayload,
+    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
     job: &JobContext,
 ) -> Result<BulkCount, AppError> {
-    preview(store, payload, true, job)
+    preview(store, payload.into(), true, job)
 }
 
 fn preview(
     store: &ProjectsStore,
-    payload: BulkAnnotatePayload,
+    request: ResultRequest<BulkAnnotatePayload>,
     require_selection_in_result: bool,
     job: &JobContext,
 ) -> Result<BulkCount, AppError> {
-    let target = resolve_bulk_target(store, &payload, require_selection_in_result, job)?;
+    let target = resolve_bulk_target(store, &request, require_selection_in_result, job)?;
     Ok(BulkCount {
         count: target.ids.len(),
         preview_token: target.token,
@@ -183,28 +179,29 @@ pub fn bulk_update(
 
 pub fn bulk_update_with_job(
     store: &ProjectsStore,
-    payload: BulkAnnotatePayload,
+    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
-    update(store, payload, false, job)
+    update(store, payload.into(), false, job)
 }
 
 /// Require a GUI selection to belong to the same result at update time.
 pub fn bulk_update_in_result(
     store: &ProjectsStore,
-    payload: BulkAnnotatePayload,
+    payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
-    update(store, payload, true, job)
+    update(store, payload.into(), true, job)
 }
 
 fn update(
     store: &ProjectsStore,
-    payload: BulkAnnotatePayload,
+    request: ResultRequest<BulkAnnotatePayload>,
     require_selection_in_result: bool,
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
-    let target = resolve_bulk_target(store, &payload, require_selection_in_result, job)?;
+    let target = resolve_bulk_target(store, &request, require_selection_in_result, job)?;
+    let payload = request.action;
     if payload.preview_token.as_deref() != Some(target.token.as_str()) {
         return Err(AppError::Message("Target changed; preview again.".into()));
     }

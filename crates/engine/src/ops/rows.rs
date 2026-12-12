@@ -4,7 +4,7 @@ pub use super::query::{
     query_project_rows_with_selection, reset_resolve_count, resolve_count, resolve_project_target,
     resolve_target, result_cache_stats, LocateRowPayload, LocateRowResponse, QueryFilters,
     QueryRowsPayload, QueryRowsResponse, QuerySpec, ResolvedProjectTarget, ResolvedTarget,
-    ResultCacheStats,
+    ResultCacheStats, ResultRequest,
 };
 
 use serde::{Deserialize, Serialize};

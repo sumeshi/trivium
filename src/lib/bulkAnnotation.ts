@@ -29,6 +29,7 @@ export function buildBulkAnnotateArgs(input: {
   projectId: string;
   target: BulkTarget;
   selectedRowIds: number[];
+  resultToken?: string;
   filters: QueryFilters;
   sortKey: string | null;
   sortDirection: "asc" | "desc";
@@ -42,6 +43,7 @@ export function buildBulkAnnotateArgs(input: {
     ...(target === "selection"
       ? { rowIndices: [...input.selectedRowIds] }
       : {}),
+    ...(target === "filtered" && input.resultToken ? { expectedResultToken: input.resultToken } : {}),
     ...input.filters,
     search: input.filters.search.trim() || undefined,
     searchColumns: [...input.filters.searchColumns],

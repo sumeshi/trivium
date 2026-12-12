@@ -5,6 +5,7 @@ use crate::state::AppState;
 use trivium_engine::jobs::JobKind;
 use trivium_engine::ops;
 use trivium_engine::ops::export::{ExportProjectPayload, ExportResult};
+use trivium_engine::ops::rows::ResultRequest;
 
 /// Exports the project data with derived trivium columns to a CSV file.
 ///
@@ -14,16 +15,16 @@ use trivium_engine::ops::export::{ExportProjectPayload, ExportResult};
 pub async fn export_project(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    payload: ExportProjectPayload,
+    payload: ResultRequest<ExportProjectPayload>,
     request_id: Option<String>,
 ) -> Result<ExportResult, String> {
     let selection = state.save_destinations.take(
         super::save_destination::SaveKind::Project,
-        Some(payload.project_id),
-        &payload.destination,
+        Some(payload.action.project_id),
+        &payload.action.destination,
     )?;
     let store = state.projects.clone().with_selected_output(selection);
-    let project_id = Some(payload.project_id);
+    let project_id = Some(payload.action.project_id);
     run_job_with_request(app, JobKind::Export, project_id, request_id, move |job| {
         ops::export::export_project_with_job(&store, payload, &job)
     })

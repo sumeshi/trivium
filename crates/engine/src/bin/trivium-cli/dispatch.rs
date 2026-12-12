@@ -36,7 +36,14 @@ const ANNOTATION: &[&str] = &[
     "remove_tags",
     "bookmarked",
 ];
-const BULK: &[&str] = &["target", "rowIndices", "previewToken"];
+const BULK: &[&str] = &[
+    "target",
+    "rowIndices",
+    "previewToken",
+    "expectedResultToken",
+];
+type BulkRequest = ops::rows::ResultRequest<ops::bulk::BulkAnnotatePayload>;
+type ExportRequest = ops::rows::ResultRequest<ops::export::ExportProjectPayload>;
 
 #[derive(Deserialize)]
 struct PageRequest {
@@ -117,12 +124,20 @@ static METHODS: &[Method] = &[
     (
         "bulk_preview",
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
-        |store, params| operation(store, params, ops::bulk::bulk_preview),
+        |store, params| {
+            operation(store, params, |store, request: BulkRequest| {
+                ops::bulk::bulk_preview_with_job(store, request, &JobContext::none())
+            })
+        },
     ),
     (
         "bulk_apply",
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
-        |store, params| operation(store, params, ops::bulk::bulk_update),
+        |store, params| {
+            operation(store, params, |store, request: BulkRequest| {
+                ops::bulk::bulk_update_with_job(store, request, &JobContext::none())
+            })
+        },
     ),
     ("bulk_undo", &[PROJECT], |store, params| {
         operation(store, params, ops::bulk::bulk_undo)
@@ -140,9 +155,14 @@ static METHODS: &[Method] = &[
                 "columns",
                 "rowIndices",
                 "includeAnnotations",
+                "expectedResultToken",
             ],
         ],
-        |store, params| operation(store, params, ops::export::export_project),
+        |store, params| {
+            operation(store, params, |store, request: ExportRequest| {
+                ops::export::export_project_with_job(store, request, &JobContext::none())
+            })
+        },
     ),
     ("load_view", &[PROJECT], |store, params| {
         operation(store, params, ops::view::load_view_state)

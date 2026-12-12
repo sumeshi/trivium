@@ -11,7 +11,7 @@ import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVer
 import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspaceSession.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
-import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled } from "./errors.ts";
+import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isResultChanged } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
 import type {
   CellKind,
@@ -125,6 +125,7 @@ export interface SaveViewStateArgs {
 export type ExportScope = "all" | "filtered" | "selected";
 
 export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
+  expectedResultToken?: string;
   projectId: string;
   destination?: string;
   /** Explicit approval to replace an existing output file. */
@@ -259,6 +260,7 @@ export interface OpenGroupCsvArgs extends GroupTreeArgs {
 }
 
 export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, RequestOwned {
+  expectedResultToken?: string;
   projectId: string;
   target: "selection" | "filtered" | "all";
   rowIndices?: number[];
@@ -372,6 +374,27 @@ function queryFields(args: Partial<QuerySpec>, missing?: null): Wire.QuerySpec {
 
 function invokeOwned<T>(command: string, wire: Record<string, unknown>, owner: RequestOwned): Promise<T> {
   return invoke<T>(command, { ...wire, requestId: owner.requestId });
+}
+
+function invokeResult<T>(
+  command: string, payload: Record<string, unknown>, args: BulkAnnotateArgs | ExportProjectArgs,
+): Promise<T> {
+  if (args.expectedResultToken) payload.expectedResultToken = args.expectedResultToken;
+  return invokeOwned<T>(command, { payload }, args).catch(error => {
+    if (isResultChanged(error)) markBulkAnnotationsChanged(args.projectId);
+    throw error;
+  });
+}
+
+function bulkFields(args: BulkAnnotateArgs) {
+  return {
+    projectId: args.projectId,
+    target: args.target,
+    rowIndices: args.rowIndices ?? null,
+    ...queryFields(args, null),
+    previewToken: args.previewToken ?? null,
+    ...annotationFields(args),
+  };
 }
 
 class NativeBackend implements Backend {
@@ -605,16 +628,7 @@ class NativeBackend implements Backend {
   }
 
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount> {
-    return invokeOwned("bulk_preview", {
-      payload: {
-        projectId: args.projectId,
-        target: args.target,
-        rowIndices: args.rowIndices ?? null,
-        ...queryFields(args, null),
-        previewToken: args.previewToken ?? null,
-        ...annotationFields(args),
-      },
-    }, args);
+    return invokeResult("bulk_preview", bulkFields(args), args);
   }
 
   bulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null> {
@@ -622,7 +636,8 @@ class NativeBackend implements Backend {
     const snapshot = structuredClone(args);
     // Reserve the whole Apply before its internal preview: an export or later
     // edit must not overtake the user's accepted operation while it counts rows.
-    return queueAnnotationWrite(snapshot.projectId, () => this.performBulkApply(snapshot, isCurrent));
+    return queueAnnotationWrite(snapshot.projectId, () => this.performBulkApply(snapshot, isCurrent),
+      { expectedFailure: isResultChanged });
   }
 
   private performBulkApply(args: BulkAnnotateArgs, isCurrent: () => boolean): Promise<BulkApplied | null> {
@@ -634,20 +649,12 @@ class NativeBackend implements Backend {
 
   bulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied> {
     const snapshot = structuredClone(args);
-    return queueAnnotationWrite(snapshot.projectId, () => this.performBulkUpdate(snapshot));
+    return queueAnnotationWrite(snapshot.projectId, () => this.performBulkUpdate(snapshot),
+      { expectedFailure: isResultChanged });
   }
 
   private async performBulkUpdate(args: BulkAnnotateArgs): Promise<BulkApplied> {
-    const result = await invokeOwned<BulkApplied>("bulk_update", {
-      payload: {
-        projectId: args.projectId,
-        target: args.target,
-        rowIndices: args.rowIndices ?? null,
-        ...queryFields(args, null),
-        previewToken: args.previewToken ?? null,
-        ...annotationFields(args),
-      },
-    }, args);
+    const result = await invokeResult<BulkApplied>("bulk_update", bulkFields(args), args);
     if (result.updated > 0) markBulkAnnotationsChanged(args.projectId);
     return result;
   }
@@ -797,17 +804,15 @@ class NativeBackend implements Backend {
     const { requestId } = snapshot;
     const token = { cancelled: false };
     if (requestId) this.pendingExports.set(requestId, token);
-    return queueAfterAnnotationWrites(snapshot.projectId, () => invokeOwned<ExportResult>("export_project", {
-      payload: {
-        projectId: snapshot.projectId,
-        destination: snapshot.destination,
-        allowOverwrite: snapshot.allowOverwrite ?? false,
-        scope: snapshot.scope ?? "filtered",
-        ...queryFields(snapshot, null),
-        columns: snapshot.columns ?? null,
-        rowIndices: snapshot.rowIndices ?? null,
-        includeAnnotations: snapshot.includeAnnotations ?? true,
-      },
+    return queueAfterAnnotationWrites(snapshot.projectId, () => invokeResult<ExportResult>("export_project", {
+      projectId: snapshot.projectId,
+      destination: snapshot.destination,
+      allowOverwrite: snapshot.allowOverwrite ?? false,
+      scope: snapshot.scope ?? "filtered",
+      ...queryFields(snapshot, null),
+      columns: snapshot.columns ?? null,
+      rowIndices: snapshot.rowIndices ?? null,
+      includeAnnotations: snapshot.includeAnnotations ?? true,
     }, snapshot), () => token.cancelled).finally(() => {
       if (requestId) this.pendingExports.delete(requestId);
     });

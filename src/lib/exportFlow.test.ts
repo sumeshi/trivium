@@ -9,6 +9,7 @@ import { queueToast, showToast, toast } from "./utils/toast.ts";
 
 const snapshot: ExportSnapshot = {
   search: "alpha",
+  resultToken: "captured",
   searchColumns: ["c000002"],
   condition: null,
   flagFilter: "suspicious|critical",
@@ -32,6 +33,7 @@ test("filtered export sends the query scope but no selection ids", () => {
     "/tmp/out.csv"
   );
   assert.equal(args.scope, "filtered");
+  assert.equal(args.expectedResultToken, "captured");
   assert.deepEqual(args.searchColumns, ["c000002"]);
   assert.equal(args.flagFilter, "suspicious|critical");
   assert.equal(args.bookmarkedOnly, true);
@@ -47,6 +49,7 @@ test("selected export sends the frozen row ids and optional output columns", () 
     "/tmp/out.csv"
   );
   assert.deepEqual(args.rowIndices, [4, 2]);
+  assert.equal(args.expectedResultToken, undefined);
   assert.deepEqual(args.columns, ["c000001", "c000002"]);
   assert.equal(args.includeAnnotations, false);
 });

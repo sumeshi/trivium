@@ -4,10 +4,15 @@ import { createViewHistory } from "./stores/viewHistory.ts";
 import { createOwnedRequests } from "./workspaceRequests.ts";
 import { derived, get } from "svelte/store";
 import { createIocEditor } from "./iocEditor.ts";
+import { annotationChangeAffectsResult } from "./workspaceAnnotations.ts";
+import { hasPendingFilterWrites } from "./annotationWrites.ts";
 import type { IocEntry } from "./types";
 
 /** A mounted investigation owns data; inactive tabs retain only snapshots. */
-export function createWorkspaceController(onIocsSaved: (projectId: string, entries: IocEntry[]) => void = () => {}) {
+export function createWorkspaceController(
+  onIocsSaved: (projectId: string, entries: IocEntry[]) => void = () => {},
+  annotationRefreshPending = () => false,
+) {
   const state = createWorkspaceState();
   const iocEditor = createIocEditor({
     backend: () => get(state.backend),
@@ -34,6 +39,11 @@ export function createWorkspaceController(onIocsSaved: (projectId: string, entri
     ...state,
     ...conditions,
     ...history,
+    annotationResultPending() {
+      const id = get(state.currentProjectId);
+      return !!id && annotationChangeAffectsResult(get(state.appliedFilters))
+        && (annotationRefreshPending() || hasPendingFilterWrites(id));
+    },
     makeGroupRulesEditable() {
       conditions.makeGroupRulesEditable();
       // Conversion changes provenance, not the query or its current scroll.

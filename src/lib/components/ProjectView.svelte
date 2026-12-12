@@ -33,7 +33,6 @@
   import { createWorkspaceNavigation } from "../workspaceNavigation";
   import { createWorkspaceView } from "../workspaceView";
   import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
-  import { hasPendingFilterWrites } from "../annotationWrites";
   import type { ColumnDisplayFormat } from "../dateDisplay";
   import { acceptSavePreparation } from '../saveDrain';
   import type { NearbyIntent } from '../nearbyEvents';
@@ -51,7 +50,10 @@
   export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<void>;
   export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
 
-  const workspace = createWorkspaceController((projectId, entries) => dispatch('iocsSaved', { projectId, entries }));
+  const workspace = createWorkspaceController(
+    (projectId, entries) => dispatch('iocsSaved', { projectId, entries }),
+    () => annotationRefreshTimer !== null,
+  );
   provideWorkspace(workspace);
   const {
     goBack, goForward, historyRestore, recordAppliedCondition, rememberOffset, resetHistory,
@@ -666,8 +668,7 @@
       return;
     }
     const filters = get(appliedFilters);
-    if (annotationChangeAffectsResult(filters)
-      && (annotationRefreshTimer !== null || hasPendingFilterWrites(projectDetail.project.meta.id))) {
+    if (workspace.annotationResultPending()) {
       dispatch('notify', { message: 'Wait for annotation changes to finish before exporting.', tone: 'error' });
       return;
     }
@@ -688,6 +689,7 @@
     const labelsFor = (ids: string[] = []) => new Map(ids.map(id => [id, $columnLabels.get(id) ?? id]));
     exportSnapshot = {
       ...filters,
+      resultToken: get(workspace.resultToken),
       searchColumns: [...filters.searchColumns],
       sortKey: $sortKey,
       sortDirection: $sortDirection,

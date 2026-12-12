@@ -26,6 +26,7 @@ const ENTRY_OVERHEAD_BYTES: usize =
 pub(crate) struct CachedResult {
     pub ids: std::sync::Arc<Vec<usize>>,
     pub annotated_filtered: usize,
+    pub result_token: Option<String>,
     /// Revision of the filtered count. Data-only results keep their ids across
     /// annotation edits and refresh this count from the new snapshot.
     pub annotation_version: AnnotationVersion,
@@ -43,6 +44,7 @@ impl CachedResult {
         Self {
             ids: std::sync::Arc::new(ids),
             annotated_filtered,
+            result_token: None,
             annotation_version,
             estimated_bytes,
         }
@@ -86,6 +88,7 @@ fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
         .estimated_bytes
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.capacity())
+        .saturating_add(result.result_token.as_ref().map_or(0, String::capacity))
         .saturating_add(key.datetime_formats.as_ref().map_or(0, String::capacity))
 }
 

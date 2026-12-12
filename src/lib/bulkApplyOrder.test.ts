@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { createBackend } from "./backend.ts";
+import { get } from "svelte/store";
+import { annotationVersions, forgetAnnotationVersion } from "./annotationVersions.ts";
 import type { BulkAnnotateArgs, BulkUndoArgs, UpdateFlagArgs } from "./backend.ts";
 
 function deferred() {
@@ -22,6 +24,28 @@ async function withBackend(handler: Parameters<typeof mockIPC>[0], run: (api: Re
     else Reflect.deleteProperty(globalThis, "window");
   }
 }
+
+test("stale bulk and export targets trigger a refresh and leave the save queue usable", async () => {
+  const projectId = "swapped-result";
+  const stale = "The current results changed. Refresh the table and try again.";
+  const commands: string[] = [];
+  await withBackend(async (command, args) => {
+    commands.push(command);
+    const { payload } = args as { payload: Record<string, unknown> };
+    if (payload.expectedResultToken === "old") throw new Error(stale);
+    assert.equal(payload.expectedResultToken, "fresh");
+    return { rows: 1, columns: [], warnings: [] };
+  }, async api => {
+    const target = { projectId, expectedResultToken: "old", flagFilter: "critical" as const };
+    const output = { ...target, destination: "/synthetic/result.csv" };
+    await assert.rejects(api.bulkApply({ ...target, target: "filtered", memo: "note" }, () => true), /results changed/);
+    await assert.rejects(api.exportProject(output), /results changed/);
+    assert.equal(get(annotationVersions)[projectId], 2);
+    await api.exportProject({ ...output, expectedResultToken: "fresh" });
+    assert.deepEqual(commands, ["bulk_preview", "export_project", "export_project"]);
+  });
+  forgetAnnotationVersion(projectId);
+});
 
 test("the whole Apply follows earlier edits and precedes export and later edits, even while its preview waits", async () => {
   const first = deferred(), preview = deferred(), output = deferred();

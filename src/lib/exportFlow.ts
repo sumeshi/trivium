@@ -34,6 +34,7 @@ export function buildExportArgs(
     projectId,
     destination,
     scope: options.scope,
+    ...(options.scope === "filtered" && snapshot.resultToken ? { expectedResultToken: snapshot.resultToken } : {}),
     search: snapshot.search,
     searchColumns: snapshot.searchColumns,
     condition: snapshot.condition,

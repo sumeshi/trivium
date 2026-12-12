@@ -14,7 +14,7 @@ const TOTAL = PAGE_SIZE * 100;
 async function settle() { for (let step = 0; step < 16; step += 1) await Promise.resolve(); }
 
 function setup(columns = ["c1"]) {
-  const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[]) => void }> = [];
+  const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[], token?: string) => void }> = [];
   const notices: string[] = [], cancelled: string[] = [];
   let active = 0, maximumActive = 0;
   const backend = {
@@ -24,11 +24,11 @@ function setup(columns = ["c1"]) {
       maximumActive = Math.max(maximumActive, active);
       return new Promise<QueryProjectRowsResponse>((resolve) => {
         let resolved = false;
-        calls.push({ page: offset / PAGE_SIZE, args, resolve: (matching) => {
+        calls.push({ page: offset / PAGE_SIZE, args, resolve: (matching, result_token) => {
           if (resolved) return;
           resolved = true;
           active -= 1;
-          resolve({ offset, rows: [{ color: null,  row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
+          resolve({ offset, result_token, rows: [{ color: null,  row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
             flag: "", memo: "", tags: [], bookmarked: false }], total_rows: TOTAL,
             total_filtered_rows: TOTAL, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
             ...(matching ? { matching_selected_row_ids: matching } : {}) });
@@ -59,6 +59,31 @@ function setup(columns = ["c1"]) {
   };
   return { workspace, queries, calls, cancelled, show, pages, finish };
 }
+
+test("pages with changed membership restart the result before publishing a new token", async () => {
+  const { workspace, queries, calls, pages, finish } = setup();
+  const first = queries.requestPage(0);
+  await settle();
+  calls[0].resolve(undefined, "original");
+  await first;
+  assert.equal(get(workspace.resultToken), "original");
+  workspace.toggleRowSelection(0);
+  const next = queries.requestPage(1);
+  await settle();
+  calls[1].resolve(undefined, "different");
+  await next;
+  await settle();
+  assert.deepEqual(pages(), [0, 1, 0]);
+  assert.deepEqual(calls[2].args.selectedRowIds, [0]);
+  assert.equal(get(workspace.resultToken), undefined);
+  assert.equal(get(workspace.queryCountKnown), false);
+  assert.equal(get(workspace.rowsCache).size, 0);
+  calls[2].resolve([], "different");
+  await settle();
+  assert.equal(get(workspace.resultToken), "different");
+  assert.equal(get(workspace.selectedRowIds).size, 0);
+  await finish();
+});
 
 test("annotation refresh keeps only current result selections, including other pages", async () => {
   const { workspace, queries, calls, finish } = setup();
@@ -361,6 +386,7 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
         .map(column => [column, { truncated: false, length: Array.from(column === "c1" ? args.search || "source" : column + " source").length,  kind: "string", text: column === "c1" ? args.search || "source" : column + " source" }])),
         flag: "", memo: "", tags: [], bookmarked: Boolean(args.bookmarkedOnly) }] : [], total_rows: TOTAL,
         total_filtered_rows: count, annotated_total: 0, annotated_filtered: 0, annotation_revision: revision,
+        ...(args.bookmarkedOnly ? { result_token: "rows-" + revision } : {}),
         ...(matching ? { matching_selected_row_ids: matching } : {}) });
     } });
   }), cancelRequest: async (requestId: string) => { cancelled.push(requestId); return 1; } } as unknown as Backend;
@@ -399,6 +425,7 @@ test("paging after an external bookmark change refreshes positions and selected 
   await settle();
   const changed = calls.at(-1)!;
   assert.equal(changed.args.selectedRowIds, undefined);
+  assert.equal(get(workspace.resultToken), "rows-8");
   changed.resolve(501, 9, 1);
   await settle();
   const membershipCheck = calls.at(-1)!;
@@ -409,6 +436,7 @@ test("paging after an external bookmark change refreshes positions and selected 
   assert.deepEqual([...get(workspace.selectedRowIds)], [0, 501]);
   membershipCheck.resolve(501, 9, 1, [501]);
   await changedPage;
+  assert.equal(get(workspace.resultToken), "rows-9");
 
   assert.deepEqual([...get(workspace.selectedRowIds)], [501]);
   assert.equal(get(workspace.selectionNeedsValidation), false);

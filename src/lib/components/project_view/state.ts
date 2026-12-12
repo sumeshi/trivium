@@ -67,6 +67,7 @@ export type VirtualRow = { position: number; row: CachedRow | null };
  * search edits must not change what the dialog is about to write.
  */
 export type ExportSnapshot = QueryFilters & {
+  resultToken?: string;
   sortKey: string | null;
   sortDirection: "asc" | "desc";
   /** Original row ids of the explicit selection at dialog open. */

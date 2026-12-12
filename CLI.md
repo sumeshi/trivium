@@ -40,6 +40,7 @@ Every response echoes the request ID and has either `ok:true` with `result`, or 
 - Read `columns_meta` and use its internal `id` values, such as `c000001`, in column parameters. `label` is for display; `source` is the original CSV header or JSON Pointer. Labels can repeat. Discover IDs separately for every case.
 - A row's `row_index` is its stable, **zero-based imported-row ID**; GUI `#` is `row_index + 1`. It is neither a filtered/sorted result offset nor a physical source line number after recovery. Pass the returned ID when annotating.
 - `query` returns `{rows,annotation_revision,annotated_total,annotated_filtered,total_rows,total_filtered_rows,offset}`. Page with `offset` and `limit`; the default limit is 250. Counts named `annotated_*` count flags, not every note/tag/bookmark.
+- When `query` returns `result_token`, pass it as `expectedResultToken` with the same query to `bulk_preview`, `bulk_apply` or `export` for the `filtered` scope. It covers the ordered IDs across all pages. If the rows change, repeat the query and review the result before retrying. Bulk updates still require `previewToken`.
 - Each row contains `row_index`, `cells`, `flag`, `memo`, `tags`, `bookmarked`, and `color`. `cells` is keyed by column ID; a cell contains `text`, `kind`, `truncated`, `length`, and optionally `datetime_nanos`.
 - Query/surround/dupes cells are previews, normally capped at 256 characters. If `truncated` is true, use `cell` for the complete value before quoting or analyzing it. A matched term can be outside the preview. All three commands return all data columns by default. `pageColumns` limits the returned cells, and `[]` returns only row IDs and annotations. Use `searchColumns` to control which columns participate in matching.
 - Preserve cell text, large integer strings, and nanosecond strings exactly. Do not convert evidence values through floating-point numbers. `kind:"null"` and `kind:"missing"` differ from an empty string.
@@ -110,10 +111,10 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 | `locate` | **`projectId`**, **`rowIndex`**, Query | `{position,total_rows,total_filtered_rows}`; `position` is a result offset or `null` if absent |
 | `cell` | **`projectId`**, **`rowIndex`**, **`columnId`** | One full cell; `truncated:false` |
 | `update_flag` | **`projectId`**, **`row_index`**, Patch | `{entry,revision,flaggedRecords,change}`; `entry` is the resulting annotation or `null`, and `change` is `null` if the annotation stayed the same |
-| `bulk_preview` | **`projectId`**, **`target`**, `rowIndices?`, Query, Patch | `{count,previewToken}` |
-| `bulk_apply` | **`projectId`**, **`target`**, **`previewToken`**, `rowIndices?`, Query, Patch | `{updated}` |
+| `bulk_preview` | **`projectId`**, **`target`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{count,previewToken}` |
+| `bulk_apply` | **`projectId`**, **`target`**, **`previewToken`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{updated}` |
 | `bulk_undo` | **`projectId`** | `{updated}` |
-| `export` | **`projectId`**, **`destination`**, Query, `scope="filtered"`, `columns?`, `rowIndices?`, `includeAnnotations=true`, `allowOverwrite=false` | `{rows,columns,warnings}`; writes CSV |
+| `export` | **`projectId`**, **`destination`**, Query, `scope="filtered"`, `expectedResultToken?`, `columns?`, `rowIndices?`, `includeAnnotations=true`, `allowOverwrite=false` | `{rows,columns,warnings}`; writes CSV |
 | `load_view` | **`projectId`** | `{state,status}`; status is `ok`, `missing`, `unreadable`, or `newer` |
 | `save_view` | **`projectId`**, **`state`** | `null`; replaces the saved GUI view |
 | `stats` | **`projectId`**, **`column`**, Query, `rareMax=1` | `{column,kind,missing,unique,top,rare}`; value lists contain `{value,count}` |

@@ -131,6 +131,23 @@ fn a_single_search_column_uses_its_saved_datetime_format() {
     .unwrap()
     .meta;
     let stamp = &meta.columns[0].id;
+    let query = |scope: Vec<String>| {
+        query_project_rows(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":meta.id, "searchColumns":scope,
+                "condition":{"kind":"and","children":[
+                    {"column":"", "op":"ge", "values":["2026-07-01"]},
+                    {"column":meta.columns[1].id, "op":"regex", "values":["."]}
+                ]},
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let before = query(vec![stamp.clone()]);
+    assert_eq!(before.rows[0].row_index, 1);
+    assert!(before.result_token.is_some());
     save_datetime_format(
         &store,
         DateTimeFormatRequest {
@@ -144,18 +161,8 @@ fn a_single_search_column_uses_its_saved_datetime_format() {
         vec![stamp.clone()],
         vec![stamp.clone(), stamp.to_ascii_uppercase()],
     ] {
-        let page = query_project_rows(
-            &store,
-            serde_json::from_value(json!({
-                "projectId":meta.id, "searchColumns":scope,
-                "condition":{"kind":"and","children":[
-                    {"column":"", "op":"ge", "values":["2026-07-01"]},
-                    {"column":meta.columns[1].id, "op":"regex", "values":["."]}
-                ]},
-            }))
-            .unwrap(),
-        )
-        .unwrap();
+        let page = query(scope);
+        assert_ne!(before.result_token, page.result_token);
         assert_eq!(page.rows.len(), 1);
         assert_eq!(page.rows[0].row_index, 0);
     }
