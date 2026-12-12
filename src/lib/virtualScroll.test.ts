@@ -65,6 +65,17 @@ test("compressed viewports include only intersecting rows at exact pixel boundar
   }
 });
 
+test("compressed rows use the same rendered bounds for focus, selection and page loading", () => {
+  const total = 500_000, viewport = 640;
+  for (const top of [174_936.5, 174_937, 174_937.5]) {
+    const window = assertCoverage(top, total, viewport);
+    assert.equal(logicalRowAt(top, total, viewport), window.visibleStart);
+    assert.equal(window.visibleStart, top < 174_937 ? 10_933 : 10_934);
+    assert.equal(window.visibleEnd, top > 174_937 ? 10_955 : 10_954);
+  }
+  assert.equal(scrollTopToRevealRow(10_953, 174_937, total, viewport), 174_937);
+});
+
 test("uncompressed offsets remain exact pixel identities", () => {
   for (const total of [1_000, 5_199]) {
     assert.equal(physicalHeight(total), total * ROW_HEIGHT);

@@ -101,5 +101,18 @@ assert.equal(state().headerState,'all', 'offscreen rows do not make this viewpor
 state().toggleVisibleRows();
 assert.deepEqual([...get(workspace.selectedRowIds)], [10,79],
   'clearing the next viewport must preserve both offscreen selections');
+
+workspace.totalRows.set(500000);
+workspace.totalFilteredRows.set(500000);
+workspace.viewportHeight.set(640);
+workspace.registerLoadedPage(43,10750,Array.from({length:250},(_,i)=>normalizeRow({
+  row_index:10750+i,cells:{},flag:'',memo:null,tags:[],bookmarked:false,
+})),0);
+for(const [top,first,count] of [[174936,10933,21],[174937,10934,20],[174938,10934,21]]){
+  workspace.clearSelection();workspace.scrollTop.set(top);await tick();
+  state().toggleVisibleRows();await tick();
+  assert.deepEqual([...get(workspace.selectedRowIds)],Array.from({length:count},(_,i)=>first+i));
+  assert.equal(state().headerState,'all');
+}
 table.$destroy();workspace.dispose();
 `));

@@ -100,7 +100,7 @@
   let appliedRestoreNonce = 0;
   let pendingScrollRow: number | null = null;
   let pendingScrollLeft: number | null = null;
-  let pendingTabViewport: { signature: string; viewport: WorkspaceViewport } | null = null;
+  let pendingViewport: WorkspaceViewport | undefined;
   let gotoRowInput: number | undefined;
   let annotationRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let applyingProjectId: string | null = null;
@@ -127,20 +127,20 @@
       if (pendingScrollRow === null && pendingScrollLeft === null) return;
       const savedRow = pendingScrollRow;
       const savedLeft = pendingScrollLeft;
-      const savedTab = pendingTabViewport;
+      const savedViewport = pendingViewport;
       // Restore only after the spacer and column grid have their new dimensions.
       await tick();
       if (!isCurrent() || destroyed) return;
       if (savedRow !== null) {
         const row = clampRow(savedRow, filteredRowCount);
         const body = get(bodyScrollEl);
-        if (body && savedTab?.signature === queries.signature && savedTab.viewport.totalRows === filteredRowCount) {
+        if (body && savedViewport?.totalRows === filteredRowCount) {
           // The vertical scrollbar can change the width and bring back the
           // horizontal scrollbar. Settle both before restoring the saved top.
           workspace.tableWidth.set(body.clientWidth);
           await tick();
           if (!isCurrent() || destroyed || body !== get(bodyScrollEl)) return;
-          const { top, height, rowHeight, totalRows } = savedTab.viewport;
+          const { top, height, rowHeight, totalRows } = savedViewport;
           const nextHeight = body.clientHeight;
           const nextRowHeight = get(workspace.rowHeight);
           workspace.viewportHeight.set(nextHeight);
@@ -163,10 +163,11 @@
       // Browser clamping during the DOM update must not replace the saved row.
       if (pendingScrollRow === savedRow) pendingScrollRow = null;
       if (pendingScrollLeft === savedLeft) pendingScrollLeft = null;
-      if (pendingTabViewport === savedTab) pendingTabViewport = null;
+      if (pendingViewport === savedViewport) pendingViewport = undefined;
     },
-    scopeChanged: (logicalRow) => {
+    scopeChanged: (logicalRow, viewport) => {
       pendingScrollRow = logicalRow;
+      pendingViewport = viewport;
       lastSummaryFlagged = -1;
     },
     summary: (committedFlagged) => emitSummary(committedFlagged),
@@ -451,11 +452,10 @@
     const savedResult = tabSession?.selectionSignature === queries.signatureFor(filters) ? tabSession : null;
     const cancelledSearchPage = savedResult?.cancelledSearchPage;
     const canLoadRows = queries.initialize(filters, cancelledSearchPage);
-    pendingTabViewport = null;
+    pendingViewport = savedResult?.viewport;
     if (savedResult) {
       selectedRowIds.set(new Set(savedResult.selectedRowIds));
       if (savedResult.selectedRowIds.length > 0) queries.invalidateSelection();
-      if (savedResult.viewport) pendingTabViewport = { signature: queries.signature, viewport: savedResult.viewport };
     }
     lastSearchValue = filters.search;
     lastFlagFilter = filters.flagFilter;

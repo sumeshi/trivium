@@ -65,6 +65,19 @@ function scaleOffset(offset: number, from: number, to: number): number {
   return Math.abs(scaled - pixel) <= 2 * Number.EPSILON * scaled ? pixel : scaled;
 }
 
+function renderedOffsets(scrollTop: number, totalRows: number, viewport: number, rowHeight: number) {
+  const total = normalizeTotal(totalRows);
+  const physicalMax = maxScrollTop(total, viewport, rowHeight);
+  const physicalTop = Number.isFinite(scrollTop) ? clamp(scrollTop, 0, physicalMax) : 0;
+  const logicalMax = Math.max(0, total * rowHeight - normalizeViewport(viewport));
+  const projected = physicalMax === 0 ? 0 : scaleOffset(physicalTop, physicalMax, logicalMax);
+  // Snap the CSS translation, preserving fractional native scrolling without
+  // crossing an exact pixel boundary of the projected result.
+  const aligned = physicalTop + Math.round(projected - physicalTop);
+  const logicalTop = clamp(aligned, Math.floor(projected), Math.ceil(projected));
+  return { physicalTop, logicalTop, projected };
+}
+
 /** Full-size pixel offset represented by the bounded physical scroll range. */
 export function logicalOffsetAt(
   scrollTop: number,
@@ -72,12 +85,7 @@ export function logicalOffsetAt(
   viewportHeight: number,
   rowHeight = ROW_HEIGHT,
 ): number {
-  const total = normalizeTotal(totalRows);
-  const physicalMax = maxScrollTop(total, viewportHeight, rowHeight);
-  if (physicalMax === 0) return 0;
-  const top = Number.isFinite(scrollTop) ? clamp(scrollTop, 0, physicalMax) : 0;
-  const logicalMax = Math.max(0, total * rowHeight - normalizeViewport(viewportHeight));
-  return scaleOffset(top, physicalMax, logicalMax);
+  return renderedOffsets(scrollTop, totalRows, viewportHeight, rowHeight).projected;
 }
 
 /** First logical row intersecting the top of the viewport. */
@@ -91,7 +99,8 @@ export function logicalRowAt(
   if (total === 0) {
     return 0;
   }
-  return clampRow(logicalOffsetAt(scrollTop, total, viewportHeight, rowHeight) / rowHeight, total);
+  const { logicalTop } = renderedOffsets(scrollTop, total, viewportHeight, rowHeight);
+  return clampRow(logicalTop / rowHeight, total);
 }
 
 /**
@@ -135,7 +144,7 @@ export function scrollTopToRevealRow(
   rowHeight = ROW_HEIGHT,
 ): number {
   const rowTop = clampRow(rowIndex, totalRows) * rowHeight;
-  const logicalTop = logicalOffsetAt(scrollTop, totalRows, viewportHeight, rowHeight);
+  const { logicalTop } = renderedOffsets(scrollTop, totalRows, viewportHeight, rowHeight);
   if (rowTop < logicalTop || viewportHeight < rowHeight) {
     return Math.floor(scrollTopForLogicalOffset(rowTop, totalRows, viewportHeight, rowHeight));
   }
@@ -166,9 +175,7 @@ export function virtualWindow(
   const measuredHeight = normalizeViewport(viewportHeight);
   const viewport = measuredHeight || rowHeight;
   const buffer = Number.isFinite(bufferRows) ? Math.max(0, Math.floor(bufferRows)) : 0;
-  const physicalTop = Number.isFinite(scrollTop)
-    ? clamp(scrollTop, 0, maxScrollTop(total, viewport, rowHeight)) : 0;
-  const logicalTop = logicalOffsetAt(physicalTop, total, viewport, rowHeight);
+  const { physicalTop, logicalTop } = renderedOffsets(scrollTop, total, viewport, rowHeight);
   const visibleStart = Math.floor(logicalTop / rowHeight);
   const viewportEnd = Math.min(total, Math.ceil((logicalTop + viewport) / rowHeight));
   const start = Math.max(0, visibleStart - buffer);

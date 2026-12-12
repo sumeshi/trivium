@@ -121,6 +121,33 @@ const Project=await compileHeadless('../ProjectView');
 const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
 `;
 
+test('repeated searches keep the measured position in compressed results', () => runSvelteTest(projectFixture + String.raw`
+const count=1000000;
+const detail={project:{meta:{id:'compressed',total_records:count}},columns:['c1'],
+ columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[],color_rules:[]};
+const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()=>0,saveViewState:async()=>{},
+ queryProjectRows:async({offset})=>({rows:[],offset,total_rows:count,total_filtered_rows:count,
+   annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+const project=await mountHeadless(Project,{projectDetail:detail,backend});
+await settle();
+const {workspace,submitSearch}=project.$capture_state();
+const body={isConnected:true,clientHeight:777,clientWidth:900,scrollLeft:0,top:79994,
+ get scrollTop(){return this.top;},set scrollTop(value){this.top=Math.round(value);}};
+workspace.bodyScrollEl.set(body);
+workspace.viewportHeight.set(body.clientHeight);
+workspace.scrollTop.set(body.scrollTop);
+const before=project.snapshotSession();
+for(const text of ['a','al','alp']){
+  workspace.search.set(text);await submitSearch();await settle();
+  assert.equal(get(workspace.appliedFilters).search,text);
+  assert.equal(body.scrollTop,79994);
+  assert.equal(project.snapshotSession().view.logicalRow,before.view.logicalRow);
+}
+workspace.flagFilter.set('critical');await submitSearch();await settle();
+assert.equal(body.scrollTop,0,'an explicit reset must still go to the beginning');
+project.$destroy();
+`));
+
 test('leaving during the filter debounce saves a viewport belonging to the new result', () => runSvelteTest(projectFixture + String.raw`
 for(const mode of ['tab','close','flag-then-search','reverted']){
  const writes=[];

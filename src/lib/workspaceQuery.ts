@@ -10,13 +10,14 @@ import { effectiveSearchColumns, normalizeSearchText } from "./searchScope.ts";
 import { beginPageTiming } from "./renderPerformance.ts";
 import { annotationWriteVersion } from "./annotationVersions.ts";
 import type { WorkspaceController } from "./workspaceController";
+import type { WorkspaceViewport } from "./workspaceSession";
 
 interface QueryOptions {
   backend: Backend;
   isReady: () => boolean;
   blockReason?: () => string | null;
   restoreViewport: (filteredRowCount: number, isCurrent: () => boolean) => Promise<void>;
-  scopeChanged: (logicalRow: number) => void;
+  scopeChanged: (logicalRow: number, viewport?: WorkspaceViewport) => void;
   summary: (committedFlagged: number) => void;
   notify: (message: string) => void;
 }
@@ -433,12 +434,16 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (!force && sameScope) return Promise.resolve();
     if (sameScope) requireSelectionCheck();
     const body = get(workspace.bodyScrollEl);
-    const row = resetScroll ? 0 : restoredRow ?? logicalRowAt(
-      body?.isConnected ? body.scrollTop : get(workspace.scrollTop),
-      get(workspace.totalFilteredRows), get(workspace.viewportHeight), get(workspace.rowHeight));
+    const top = body?.isConnected ? body.scrollTop : get(workspace.scrollTop);
+    const height = body?.isConnected ? body.clientHeight : get(workspace.viewportHeight);
+    const totalRows = get(workspace.totalFilteredRows), rowHeight = get(workspace.rowHeight);
+    const row = resetScroll ? 0 : restoredRow ?? logicalRowAt(top, totalRows, height, rowHeight);
+    // Repeated row-to-pixel round trips can drift on compressed scroll ranges.
+    const viewport = !resetScroll && restoredRow === undefined
+      ? { top, height, totalRows, rowHeight } : undefined;
     const canLoadRows = initialize(normalized);
     workspace.appliedResultLoading.set(canLoadRows);
-    options.scopeChanged(row);
+    options.scopeChanged(row, viewport);
     if (resetScroll) {
       workspace.scrollTop.set(0);
       workspace.scrollLeft.set(0);
