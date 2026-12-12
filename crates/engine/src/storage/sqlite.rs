@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use sha2::{Digest, Sha256};
 
 pub const PROJECT_DATABASE: &str = "project.sqlite";
@@ -124,7 +124,9 @@ impl AnnotationVersion {
 pub fn annotation_version(project_dir: &Path) -> Result<AnnotationVersion> {
     let mut db = connect_existing(project_dir)?;
     let tx = db.transaction()?;
-    annotation_version_on(&tx)
+    let version = annotation_version_on(&tx)?;
+    tx.commit()?;
+    Ok(version)
 }
 
 pub(crate) fn annotation_version_on(db: &rusqlite::Transaction<'_>) -> Result<AnnotationVersion> {
@@ -140,8 +142,21 @@ pub(crate) fn annotation_version_on(db: &rusqlite::Transaction<'_>) -> Result<An
             });
         }
     }
-    // Older writers only advanced the counter. Identify their snapshot without
-    // modifying it, until the next annotation transaction stores a generation.
+    // Older writers only advanced the counter. Initialize once in this snapshot,
+    // falling back to its content when we cannot take the write lock.
+    match store_generation(db, revision) {
+        Ok(version) => return Ok(version),
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(ErrorCode::ReadOnly | ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+            ) => {}
+        Err(error) => return Err(error.into()),
+    }
+    legacy_fingerprint(db, revision)
+}
+
+fn legacy_fingerprint(db: &Connection, revision: u64) -> Result<AnnotationVersion> {
     let mut hash = Sha256::new();
     let mut stmt = db.prepare("SELECT row_id,entry FROM annotations ORDER BY row_id")?;
     let mut rows = stmt.query([])?;
@@ -163,15 +178,20 @@ pub(crate) fn advance_revision(db: &Connection, delta: i64) -> Result<(u64, usiz
         [delta],
     )?;
     let state = revision_and_flagged_count(db)?;
+    store_generation(db, state.0)?;
+    Ok(state)
+}
+
+fn store_generation(db: &Connection, revision: u64) -> rusqlite::Result<AnnotationVersion> {
     let version = AnnotationVersion {
-        revision: state.0,
+        revision,
         generation: *uuid::Uuid::new_v4().as_bytes(),
     };
     db.execute(
         "INSERT OR REPLACE INTO settings(key,value) VALUES('annotation_version', ?1)",
         [version.to_bytes()],
     )?;
-    Ok(state)
+    Ok(version)
 }
 
 pub(crate) fn revision_and_flagged_count(db: &Connection) -> Result<(u64, usize)> {

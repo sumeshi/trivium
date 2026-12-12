@@ -99,35 +99,79 @@ mod current_format;
 mod mutations;
 
 #[test]
-fn legacy_annotations_keep_a_stable_identity_until_the_next_edit() {
+fn legacy_annotation_versions_are_initialized_once_and_follow_older_writers() {
     let fixture = Fixture::registered();
     let change = patch("critical");
     patch_flag_atomic(&fixture.flags(), 0, &change).unwrap();
-    let original = annotation_version(fixture.path()).unwrap();
     remove_setting(fixture.path(), "annotation_version").unwrap();
-    let legacy = annotation_version(fixture.path()).unwrap();
-    assert_eq!(original.revision, legacy.revision);
-    assert_eq!(legacy, load_flag_snapshot(&fixture.flags()).unwrap().1);
-    assert!(load_setting_bytes(fixture.path(), "annotation_version")
-        .unwrap()
-        .is_none());
+    let copy = fixture.path().join("untouched.sqlite");
+    fs::copy(fixture.flags(), &copy).unwrap();
 
+    let legacy = load_flag_snapshot(&fixture.flags()).unwrap().1;
+    assert_eq!(legacy.revision, 1);
+    assert_eq!(
+        load_setting_bytes(fixture.path(), "annotation_version")
+            .unwrap()
+            .unwrap(),
+        legacy.to_bytes()
+    );
+    assert_eq!(legacy, annotation_version(fixture.path()).unwrap());
+    assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
+
+    fs::copy(copy, fixture.flags()).unwrap();
     let db = sqlite::connect_existing(fixture.path()).unwrap();
     db.execute("UPDATE annotations SET row_id=1 WHERE row_id=0", [])
         .unwrap();
     let restored = annotation_version(fixture.path()).unwrap();
+    assert_eq!(restored.revision, legacy.revision);
     assert_ne!(legacy, restored);
     assert!(
         apply_bulk_patch(&fixture.flags(), &[0], &change, legacy, &JobContext::none()).is_err()
     );
-    assert_eq!(restored, annotation_version(fixture.path()).unwrap());
 
-    patch_flag_atomic(&fixture.flags(), 0, &change).unwrap();
-    let current = annotation_version(fixture.path()).unwrap();
-    assert_eq!(current.revision, restored.revision + 1);
+    db.execute_batch(
+        "UPDATE annotations SET row_id=2; UPDATE project_state SET revision=revision+1;",
+    )
+    .unwrap();
+    let edited = annotation_version(fixture.path()).unwrap();
+    assert_eq!(edited.revision, restored.revision + 1);
+    assert_eq!(edited, load_flag_snapshot(&fixture.flags()).unwrap().1);
+    assert_eq!(
+        load_setting_bytes(fixture.path(), "annotation_version")
+            .unwrap()
+            .unwrap(),
+        edited.to_bytes()
+    );
+    patch_flag_atomic(&fixture.flags(), 2, &change).unwrap();
+    assert_eq!(edited, annotation_version(fixture.path()).unwrap());
+}
+
+#[test]
+fn read_only_and_busy_legacy_snapshots_keep_content_identity() {
+    let fixture = Fixture::registered();
+    patch_flag_atomic(&fixture.flags(), 0, &patch("critical")).unwrap();
+    remove_setting(fixture.path(), "annotation_version").unwrap();
+    let mut reader =
+        Connection::open_with_flags(fixture.flags(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let read = |reader: &mut Connection| {
+        let tx = reader.transaction().unwrap();
+        let version = annotation_version_on(&tx).unwrap();
+        tx.commit().unwrap();
+        version
+    };
+    let original = read(&mut reader);
+    assert_eq!(original, read(&mut reader));
+    let writer = sqlite::connect_existing(fixture.path()).unwrap();
+    writer
+        .execute_batch("BEGIN IMMEDIATE; UPDATE annotations SET row_id=1;")
+        .unwrap();
+    assert_eq!(annotation_version(fixture.path()).unwrap(), original);
+    writer.execute_batch("COMMIT").unwrap();
+    let changed = read(&mut reader);
+    assert_eq!(original.revision, changed.revision);
+    assert_ne!(original, changed);
     assert!(load_setting_bytes(fixture.path(), "annotation_version")
         .unwrap()
-        .is_some());
-    patch_flag_atomic(&fixture.flags(), 0, &change).unwrap();
-    assert_eq!(current, annotation_version(fixture.path()).unwrap());
+        .is_none());
 }

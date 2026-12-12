@@ -221,7 +221,7 @@ pub fn query_project_rows_with_selection(
         let row_ids = page_row_ids(&cached.ids, offset, limit);
         let (page_flags, annotated_total, page_revision) =
             load_page_flag_snapshot_on(&tx, row_ids, |_| Ok(()))?;
-        drop(tx);
+        tx.commit().map_err(anyhow::Error::from)?;
         drop(db);
         job.report_progress(1, Some(3), Some("Reusing query result".into()));
         let page_df =
@@ -256,7 +256,7 @@ pub fn query_project_rows_with_selection(
 
     job.check_cancelled()?;
     let snapshot = (load_flags_on(&tx)?, version);
-    drop(tx);
+    tx.commit().map_err(anyhow::Error::from)?;
     drop(db);
     let target = project_target::resolve_project_target_with_metadata(
         store,

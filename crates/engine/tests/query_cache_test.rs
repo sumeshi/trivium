@@ -245,6 +245,35 @@ fn annotation_filters_miss_after_an_annotation_update() {
 }
 
 #[test]
+fn cold_and_cached_pages_persist_a_missing_legacy_annotation_generation() {
+    use trivium_engine::storage::{load_setting_bytes, remove_setting};
+
+    let _guard = cache_test_guard();
+    let (root, store, id) = setup_project();
+    let dir = store.project_dir(&id);
+    let spec = QuerySpec {
+        sort_key: Some(common::id(&common::column_ids(&store, id), "id")),
+        ..Default::default()
+    };
+    update(&store, id, 0, Some("critical"), None, None);
+    let generation = || {
+        load_setting_bytes(&dir, "annotation_version")
+            .unwrap()
+            .unwrap()
+    };
+    for offset in [0, PAGE] {
+        remove_setting(&dir, "annotation_version").unwrap();
+        let page = query(&store, id, spec.clone(), offset, PAGE);
+        let initialized = generation();
+        let next = query(&store, id, spec.clone(), offset + PAGE, PAGE);
+        assert_eq!(next.annotation_revision, page.annotation_revision);
+        assert_eq!(generation(), initialized);
+        assert_eq!(resolve_count(), 1);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn memo_and_flag_updates_keep_a_data_only_result_cached() {
     let _guard = cache_test_guard();
     let (root, store, id) = setup_project();

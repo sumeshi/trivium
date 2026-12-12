@@ -60,7 +60,9 @@ pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntr
 pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, AnnotationVersion)> {
     let mut db = connection(path)?;
     let tx = db.transaction()?;
-    Ok((load_flags_on(&tx)?, annotation_version_on(&tx)?))
+    let snapshot = (load_flags_on(&tx)?, annotation_version_on(&tx)?);
+    tx.commit()?;
+    Ok(snapshot)
 }
 
 pub(crate) fn load_flags_on(tx: &rusqlite::Transaction<'_>) -> Result<HashMap<usize, FlagEntry>> {
