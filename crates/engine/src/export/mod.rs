@@ -8,6 +8,7 @@ pub(crate) use csv_record_limit::write_checked_csv;
 
 mod destination;
 pub use destination::SelectedOutput;
+pub(crate) mod headers;
 pub(crate) mod limited;
 pub(crate) mod ranks;
 mod record_sink;

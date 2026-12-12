@@ -2,6 +2,7 @@ use std::{fs, path::Path, sync::Arc, time::SystemTime};
 
 use crate::{
     error::AppError,
+    export::headers::GeneratedHeaders,
     formats::CompiledFormat,
     jobs::JobContext,
     ops::{
@@ -24,6 +25,7 @@ const MAX_METADATA_BYTES: usize = 512 * 1024;
 const MAX_COLUMNS: usize = 4096;
 
 pub(super) struct ExtractedTable {
+    pub headers: [String; 3],
     pub values: Vec<ExtractValue>,
     pub filename: String,
     pub description: String,
@@ -82,6 +84,8 @@ pub(super) fn build(
         payload.format.name, name, source_rows
     );
     let ids = (source_rows != total_rows).then(|| Arc::clone(&source.target.ids));
+    let generated = GeneratedHeaders::new(&source.meta);
+    let headers = ["Value", "Count", "Rows"].map(|name| generated.metric(name));
     drop(source);
     let mut accumulator = Accumulator::new(limits);
     walk(
@@ -103,6 +107,7 @@ pub(super) fn build(
     }
     let values = accumulator.finish(job)?;
     Ok(ExtractedTable {
+        headers,
         values,
         filename,
         description,

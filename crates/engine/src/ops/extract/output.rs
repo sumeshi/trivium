@@ -11,13 +11,14 @@ pub(super) fn open_csv(
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let ExtractedTable {
+        headers,
         values,
         filename,
         description,
     } = table;
     let options = derived_csv::CsvOptions::default();
     derived_csv::open_csv(store, &filename, description, job, options, move |csv| {
-        csv.write_record(["Value", "Count", "Rows"])
+        csv.write_record(headers)
             .map_err(|error| AppError::Other(error.into()))?;
         for (index, value) in values.iter().enumerate() {
             if index.is_multiple_of(256) {

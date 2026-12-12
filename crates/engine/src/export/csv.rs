@@ -3,6 +3,7 @@ use super::{
     atomic::{validate_destination, write_atomically},
     csv_fields::{CsvRecord, MissingFields},
     csv_record_limit::write_checked_csv,
+    headers::data_headers,
     ranks::RowRanks,
     record_sink::RecordSink,
     sorted_runs::ExternalSorter,
@@ -12,7 +13,6 @@ use crate::{
     error::AppError,
     import::csv::{validate_width, MAX_CSV_COLUMNS},
     jobs::JobContext,
-    models::ProjectMeta,
     ops::{
         analysis_data::AnalysisSource,
         query::{QuerySpec, ResultRequest},
@@ -24,12 +24,7 @@ use crate::{
 use anyhow::Context;
 use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, SerWriter};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, HashSet},
-    io::Write,
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
 /// Export selection.
@@ -186,7 +181,7 @@ pub fn export_project_with_job(
         }
     }
     let plan = if include_annotations {
-        annotations::plan_annotation_columns(&data_headers, &columns, &mut warnings)
+        annotations::plan_annotation_columns(&source.meta, &columns, &mut warnings)
     } else {
         Vec::new()
     };
@@ -392,26 +387,6 @@ fn export_ids(
         }
         other => Err(AppError::Message(format!("Unknown export scope: {other}."))),
     }
-}
-
-pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<String> {
-    // Generated labels for unnamed CSV fields must never become source names.
-    let headers: HashMap<_, _> = source
-        .columns
-        .iter()
-        .map(|column| {
-            let header = if column.source.is_empty() {
-                &column.source
-            } else {
-                &column.label
-            };
-            (&column.id, header)
-        })
-        .collect();
-    columns
-        .iter()
-        .map(|id| headers.get(id).copied().unwrap_or(id).clone())
-        .collect()
 }
 
 fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppError> {

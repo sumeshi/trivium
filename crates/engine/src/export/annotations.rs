@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use polars::prelude::{NamedFrom, Series};
 
 use crate::{
-    annotation_columns::ANNOTATION_COLUMNS, flags::normalize_flag_value, models::FlagEntry,
+    annotation_columns::ANNOTATION_COLUMNS,
+    flags::normalize_flag_value,
+    models::{FlagEntry, ProjectMeta},
 };
 
 pub(crate) struct PlannedColumn {
@@ -11,27 +13,18 @@ pub(crate) struct PlannedColumn {
     pub(crate) header: String,
 }
 
-/// Chooses unique internal series names and unique header labels for the
-/// derived columns. A data column that already uses a `trivium-*` label wins;
-/// the derived column is written as `trivium-*_2` (then `_3`, ...) and a
-/// warning is returned so the UI can report the mapping.
+/// Plan the exported headers and independent internal series names.
 pub(crate) fn plan_annotation_columns(
-    data_headers: &[String],
+    source: &ProjectMeta,
     columns: &[String],
     warnings: &mut Vec<String>,
 ) -> Vec<PlannedColumn> {
-    let mut used_headers: HashSet<String> = data_headers.iter().cloned().collect();
+    let headers = super::headers::GeneratedHeaders::new(source);
     let mut used_internals: HashSet<String> = columns.iter().cloned().collect();
     let mut planned = Vec::with_capacity(ANNOTATION_COLUMNS.len());
 
     for canonical in ANNOTATION_COLUMNS {
-        let mut header = canonical.to_string();
-        let mut counter = 2;
-        while used_headers.contains(&header) {
-            header = format!("{}_{}", canonical, counter);
-            counter += 1;
-        }
-        used_headers.insert(header.clone());
+        let header = headers.annotation(canonical);
         if header != canonical {
             warnings.push(format!(
                 "Column '{}' conflicts with a data column; exported as '{}'.",

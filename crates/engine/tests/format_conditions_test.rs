@@ -224,7 +224,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
         let row = page
             .rows
             .iter()
-            .find(|row| row.cells[&columns["Value"]].text.as_deref() == Some(expected))
+            .find(|row| row.cells[&columns["Value (2)"]].text.as_deref() == Some(expected))
             .unwrap();
         assert_eq!(
             row.cells[&columns["Count"]].text.as_deref(),

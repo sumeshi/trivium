@@ -6,10 +6,9 @@ use serde::Deserialize;
 use crate::{
     analysis::group_time::GroupGranularity,
     error::AppError,
-    export::csv::data_headers,
+    export::headers::{data_headers, GeneratedHeaders},
     jobs::JobContext,
     models::{ProjectMeta, ProjectSummary},
-    search::fold_case,
     store::ProjectsStore,
 };
 
@@ -126,25 +125,11 @@ pub fn open_group_csv(
 
 fn group_headers(source: &ProjectMeta, columns: &[String], include_times: bool) -> Vec<String> {
     let mut headers = data_headers(source, columns);
-    // A portable rule for an omitted source column must not bind to a metric.
-    let reserved: HashSet<_> = source
-        .columns
-        .iter()
-        .flat_map(|column| [fold_case(&column.label), fold_case(&column.source)])
-        .collect();
-    let metric = |label: &str| {
-        let mut header = label.to_owned();
-        let mut suffix = 2;
-        while reserved.contains(&fold_case(&header)) {
-            header = format!("{label} ({suffix})");
-            suffix += 1;
-        }
-        header
-    };
-    headers.push(metric("Count"));
+    let generated = GeneratedHeaders::new(source);
+    headers.push(generated.metric("Count"));
     if include_times {
-        headers.push(metric("First seen"));
-        headers.push(metric("Last seen"));
+        headers.push(generated.metric("First seen"));
+        headers.push(generated.metric("Last seen"));
     }
     headers
 }

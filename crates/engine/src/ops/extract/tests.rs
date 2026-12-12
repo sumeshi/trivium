@@ -123,6 +123,33 @@ fn cancellable() -> jobs::JobGuard {
 }
 
 #[test]
+fn extracted_headers_avoid_all_source_columns_and_previous_metrics() {
+    let case = Case::new(
+        "reserved.csv",
+        "host,other,value,Count,COUNT (3),Rows\n10.0.0.1,x,ignored,5,2,1\n",
+    );
+    let first = extract_values(&case.store, case.payload(), &JobContext::none()).unwrap();
+    let mut payload = case.payload();
+    payload.project_id = first.meta.id;
+    payload.columns = vec![first.meta.columns[0].id.clone()];
+    let second = extract_values(&case.store, payload, &JobContext::none()).unwrap();
+    for (result, expected) in [
+        (&first, ["Value (2)", "Count (4)", "Rows (2)"]),
+        (&second, ["Value (3)", "Count (5)", "Rows (3)"]),
+    ] {
+        assert_eq!(
+            result
+                .meta
+                .columns
+                .iter()
+                .map(|column| column.source.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn extracted_csv_is_an_ordinary_queryable_case_with_only_values_and_exact_counts() {
     let case = Case::csv();
     let original = fs::read(case.root.join("sample.csv")).unwrap();

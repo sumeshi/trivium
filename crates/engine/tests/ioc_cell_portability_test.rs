@@ -12,7 +12,7 @@ use trivium_engine::{
     jobs::JobContext,
     models::{IocCellMatch, IocEntry, ProjectMeta},
     ops::{
-        export::{export_project, ExportProjectPayload},
+        export::{export_project, ExportProjectPayload, ExportResult},
         flags::{update_annotation, UpdateAnnotationPayload},
         group::open_group_csv,
         iocs::{
@@ -103,6 +103,56 @@ impl Fixture {
                 allow_overwrite: true,
             },
         )
+    }
+    fn round_trip(
+        &self,
+        project_id: Uuid,
+        name: &str,
+        columns: Option<Vec<String>>,
+        annotated: bool,
+    ) -> (PathBuf, ExportResult, ProjectMeta) {
+        let destination = self.root.join(name);
+        let result = export_project(
+            &self.store,
+            ExportProjectPayload {
+                project_id,
+                destination: destination.to_string_lossy().into_owned(),
+                allow_overwrite: false,
+                scope: None,
+                spec: Default::default(),
+                columns,
+                row_indices: None,
+                include_annotations: Some(annotated),
+            },
+        )
+        .unwrap();
+        let imported = create_project(
+            &self.store,
+            CreateProjectPayload {
+                path: destination.to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                restore_annotations: Some(annotated),
+                import_options: None,
+            },
+        )
+        .unwrap()
+        .meta;
+        (destination, result, imported)
+    }
+    fn group(&self, source: &ProjectMeta, names: &[&str], time: Option<&str>) -> ProjectMeta {
+        let request = serde_json::json!({
+            "projectId": source.id,
+            "groupColumns": names.iter().map(|name| column(source, name)).collect::<Vec<_>>(),
+            "timeColumn": time.map(|name| column(source, name))
+        });
+        open_group_csv(
+            &self.store,
+            serde_json::from_value(request).unwrap(),
+            &JobContext::none(),
+        )
+        .unwrap()
+        .meta
     }
     fn snapshot(&self, id: Uuid) -> (Vec<u8>, Value, u64) {
         let path = self.store.project_dir(&id);
@@ -310,38 +360,8 @@ fn unnamed_csv_headers_keep_their_source_identity_and_named_ioc_bindings_after_e
             vec![cell(column(&first, "column 2"), "right")],
         )
         .unwrap();
-    let export = |name: &str, columns, include_annotations| {
-        let destination = fixture.root.join(name);
-        let result = export_project(
-            &fixture.store,
-            ExportProjectPayload {
-                project_id: first.id,
-                destination: destination.to_string_lossy().into_owned(),
-                allow_overwrite: false,
-                scope: None,
-                spec: Default::default(),
-                columns,
-                row_indices: None,
-                include_annotations,
-            },
-        )
-        .unwrap();
-        let imported = create_project(
-            &fixture.store,
-            CreateProjectPayload {
-                path: destination.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: include_annotations,
-                import_options: None,
-            },
-        )
-        .unwrap()
-        .meta;
-        (destination, result, imported)
-    };
     for (name, annotated) in [("plain.csv", false), ("annotated.csv", true)] {
-        let (_, result, imported) = export(name, None, Some(annotated));
+        let (_, result, imported) = fixture.round_trip(first.id, name, None, annotated);
         assert!(result
             .columns
             .ends_with(&["id".into(), "".into(), "column 2".into()]));
@@ -356,10 +376,11 @@ fn unnamed_csv_headers_keep_their_source_identity_and_named_ioc_bindings_after_e
             })
         );
     }
-    let (path, result, imported) = export(
+    let (path, result, imported) = fixture.round_trip(
+        first.id,
         "unnamed-only.csv",
         Some(vec![column(&first, "").into()]),
-        Some(false),
+        false,
     );
     assert_eq!(result.columns, [""]);
     assert_eq!(fs::read_to_string(path).unwrap(), "\"\"\nleft\n");
@@ -379,20 +400,7 @@ fn group_headers_do_not_bind_omitted_source_rules_to_metrics_or_unnamed_columns(
             "Y,none,key,2,a,b,c,2026-01-01T00:02:00Z\n",
         ),
     );
-    let group = |names: &[&str]| {
-        let request = serde_json::json!({
-            "projectId": source.id,
-            "groupColumns": names.iter().map(|name| column(&source, name)).collect::<Vec<_>>(),
-            "timeColumn": column(&source, "time")
-        });
-        open_group_csv(
-            &fixture.store,
-            serde_json::from_value(request).unwrap(),
-            &JobContext::none(),
-        )
-        .unwrap()
-        .meta
-    };
+    let group = |names: &[&str]| fixture.group(&source, names, Some("time"));
     let omitted = group(&["category", ""]);
     assert_eq!(
         omitted
@@ -419,6 +427,77 @@ fn group_headers_do_not_bind_omitted_source_rules_to_metrics_or_unnamed_columns(
         let entries = fixture.import(retained.id, &path).unwrap();
         assert_eq!(entries[0].cell, cell(column(&retained, name), value).cell);
     }
+}
+
+#[test]
+fn projected_annotation_exports_do_not_reuse_omitted_source_names() {
+    let fixture = Fixture::new();
+    let source = fixture.case(
+        "events.csv",
+        "event,trivium-memo,trivium-memo_3\nX,no,other\nY,manual note,no\n",
+    );
+    let rule = fixture.root.join("rule.csv");
+    fixture
+        .export(
+            source.id,
+            &rule,
+            vec![cell(column(&source, "trivium-memo"), "manual note")],
+        )
+        .unwrap();
+    let (_, _, result) = fixture.round_trip(
+        source.id,
+        "subset.csv",
+        Some(vec![column(&source, "event").into()]),
+        true,
+    );
+    assert_eq!(result.columns[3].source, "trivium-memo_4");
+    assert!(fixture.import(result.id, &rule).is_err());
+    let (_, _, repeat) = fixture.round_trip(
+        result.id,
+        "again.csv",
+        Some(vec![column(&result, "event").into()]),
+        true,
+    );
+    assert_eq!(repeat.columns[3].source, "trivium-memo_5");
+    assert!(fixture.import(repeat.id, &rule).is_err());
+}
+
+#[test]
+fn nested_group_metrics_do_not_recycle_source_names() {
+    let fixture = Fixture::new();
+    let source = fixture.case(
+        "events.csv",
+        "category,event,Count,Count (3)\nX,x,5,4\nX,y,4,5\nY,z,2,2\n",
+    );
+    let first = fixture.group(&source, &["category", "event"], None);
+    let second = fixture.group(&first, &["category"], None);
+    assert_eq!(first.columns[2].source, "Count (4)");
+    assert_eq!(second.columns[1].source, "Count (5)");
+    let path = fixture.root.join("rule.csv");
+    for name in ["Count", "Count (3)"] {
+        write_cell_csv(&path, name, "2");
+        assert!(fixture.import(second.id, &path).is_err());
+    }
+}
+
+#[test]
+fn json_empty_keys_keep_their_distinct_pointer_headers() {
+    let fixture = Fixture::new();
+    let source = fixture.case(
+        "events.jsonl",
+        r#"{"host":"a","":{"host":"b","":{"host":"c"}}}"#,
+    );
+    let names = ["/host", "//host", "///host"];
+    let all = fixture.group(&source, &names, None);
+    let subset = fixture.group(&source, &names[1..], None);
+    let rule = fixture.root.join("rule.csv");
+    for (i, name) in names.iter().enumerate() {
+        write_cell_csv(&rule, name, "a");
+        let imported = fixture.import(all.id, &rule).unwrap();
+        assert_eq!(imported[0].cell, cell(&all.columns[i].id, "a").cell);
+    }
+    write_cell_csv(&rule, "/host", "a");
+    assert!(fixture.import(subset.id, &rule).is_err());
 }
 
 fn query_rule(query: &str) -> IocEntry {
