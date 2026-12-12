@@ -1,6 +1,5 @@
 use std::{collections::HashMap, sync::Arc};
 
-use polars::prelude::DataFrame;
 use uuid::Uuid;
 
 use super::{
@@ -10,14 +9,15 @@ use super::{
     result_cache::{self, CachedResult},
     search::PreparedQuery,
     singleflight,
-    stream::{candidate_mask, resolve_source_order},
-    target::{count_flagged_rows, record_resolution, resolve_target_prepared, QuerySpec},
+    sort::BatchSort,
+    stream::resolve_batches,
+    target::{count_flagged_rows, QuerySpec},
 };
 use crate::{
     error::AppError,
     jobs::JobContext,
     models::{FlagEntry, ProjectMeta},
-    project_io::{read_project_columns_with_job, record_column_read_projection},
+    project_io::record_column_read_projection,
     storage::{load_flag_snapshot, AnnotationVersion},
     store::ProjectsStore,
 };
@@ -142,64 +142,37 @@ pub(super) fn resolve_project_target_with_metadata(
             }
             _ => None,
         };
-        let candidates = candidates.as_deref();
         prepared.configure_project_formats(meta, &columns)?;
         let mut projection = prepared.projection();
-        job.report_progress(1, Some(3), Some("Evaluating query".into()));
-        let (filtered, annotated_filtered) = if candidates.is_some_and(Vec::is_empty) {
-            record_resolution();
-            (Vec::new(), 0)
-        } else if let Some(sort_key) = spec
+        let sort = if let Some(sort_key) = spec
             .sort_key
             .as_deref()
-            .filter(|key| !key.trim().is_empty())
+            .filter(|key| candidates.is_none() && !key.trim().is_empty())
         {
-            // Validate the physical schema as well as metadata. Only a fresh
-            // sort needs to project the sort key: refinement keeps cached order.
             let key = columns
                 .iter()
                 .find(|column| column.eq_ignore_ascii_case(sort_key))
                 .ok_or_else(|| unknown_sort_column(sort_key))?;
-            if candidates.is_none() && !projection.contains(key) {
+            if !projection.contains(key) {
                 projection.push(key.clone());
             }
-            let datetime_format = if candidates.is_none() {
-                meta.datetime_format(key)?
-            } else {
-                None
-            };
-            let frame = if projection.is_empty() {
-                record_column_read_projection(&projection);
-                DataFrame::empty_with_height(total_rows)
-            } else {
-                read_project_columns_with_job(&path, &projection, job).map_err(AppError::from)?
-            };
-            let ordered_candidates =
-                candidates.map(|rows| (rows.as_slice(), candidate_mask(rows, 0, total_rows)));
-            resolve_target_prepared(
-                &frame,
-                spec,
-                &flags,
-                &prepared,
-                ordered_candidates,
-                datetime_format.as_ref(),
-                job,
-            )?
+            Some(BatchSort::new(key, meta.datetime_format(key)?))
         } else {
-            record_column_read_projection(&projection);
-            resolve_source_order(
-                &path,
-                total_rows,
-                &projection,
-                spec,
-                &prepared,
-                &flags,
-                candidates
-                    .filter(|ids| ids.len() < total_rows)
-                    .map(Vec::as_slice),
-                job,
-            )?
+            None
         };
+        job.report_progress(1, Some(3), Some("Evaluating query".into()));
+        record_column_read_projection(&projection);
+        let (filtered, annotated_filtered) = resolve_batches(
+            &path,
+            total_rows,
+            &projection,
+            spec,
+            &prepared,
+            &flags,
+            candidates.as_deref().map(Vec::as_slice),
+            sort,
+            job,
+        )?;
         job.check_cancelled()?;
         if store
             .try_find(&project_id)

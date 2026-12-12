@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use polars::prelude::DataFrame;
 use serde::{Deserialize, Serialize};
 
-use crate::analysis::datetime::DateTimeFormat;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
@@ -120,8 +119,18 @@ pub fn resolve_target(
         spec.filters.search.as_deref(),
         spec.filters.condition.as_ref(),
     )?;
-    let (filtered, annotated_filtered) =
-        resolve_target_prepared(df, spec, flags, &prepared, None, None, job)?;
+    record_resolution();
+    let mut filtered = Vec::new();
+    let annotated_filtered =
+        append_matching_rows(df, 0, spec, &prepared, flags, None, &mut filtered, job)?;
+    let filtered = sort_row_indices(
+        df,
+        filtered,
+        spec.sort_key.as_deref(),
+        spec.sort_direction.as_deref(),
+        None,
+        job,
+    )?;
     Ok(ResolvedTarget {
         filtered,
         annotated_filtered,
@@ -134,56 +143,6 @@ pub(super) fn count_flagged_rows(flags: &HashMap<usize, FlagEntry>, total_rows: 
         .iter()
         .filter(|(index, entry)| **index < total_rows && entry.is_flagged())
         .count()
-}
-
-/// Resolve display-ordered IDs and their filtered annotation count.
-pub(super) fn resolve_target_prepared(
-    df: &DataFrame,
-    spec: &QuerySpec,
-    flags: &HashMap<usize, FlagEntry>,
-    prepared: &PreparedQuery,
-    ordered_candidates: Option<(&[usize], Vec<bool>)>,
-    datetime_format: Option<&DateTimeFormat>,
-    job: &JobContext,
-) -> Result<(Vec<usize>, usize), AppError> {
-    record_resolution();
-    let mut filtered = Vec::new();
-    let candidates = ordered_candidates.as_ref().map(|(_, mask)| mask.as_slice());
-    let annotated_filtered =
-        append_matching_rows(df, 0, spec, prepared, flags, candidates, &mut filtered, job)?;
-    if let Some((order, mut matching)) = ordered_candidates {
-        // The cache certified the same sort and data revision. Filter its
-        // order to keep the comparator's existing source-order ties.
-        if !filtered.is_empty() {
-            matching.fill(false);
-            for (position, &id) in filtered.iter().enumerate() {
-                if position.is_multiple_of(4096) {
-                    job.check_cancelled()?;
-                }
-                matching[id] = true;
-            }
-            filtered.clear();
-            for (position, &id) in order.iter().enumerate() {
-                if position.is_multiple_of(4096) {
-                    job.check_cancelled()?;
-                }
-                if matching[id] {
-                    filtered.push(id);
-                }
-            }
-        }
-        job.check_cancelled()?;
-    } else {
-        filtered = sort_row_indices(
-            df,
-            filtered,
-            spec.sort_key.as_deref(),
-            spec.sort_direction.as_deref(),
-            datetime_format,
-            job,
-        )?;
-    }
-    Ok((filtered, annotated_filtered))
 }
 
 pub(super) fn record_resolution() {

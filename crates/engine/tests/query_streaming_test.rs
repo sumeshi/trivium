@@ -344,6 +344,81 @@ fn streaming_search_matches_full_frame_across_batch_boundaries_and_annotation_re
 }
 
 #[test]
+fn sorted_search_streams_keys_and_refines_in_display_order_across_batches() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    const ROWS: usize = DEFAULT_BATCH_ROWS + PROJECT_BATCH_ROWS + 7;
+    let mut contents = String::from("rank,command,status,unused\n");
+    for row in 0..ROWS {
+        let (rank, command, status) = match row {
+            1 => ("9007199254740993.1", "match", "keep"),
+            PROJECT_BATCH_ROWS => ("9007199254740993.2", "match", "drop"),
+            DEFAULT_BATCH_ROWS => ("zebra", "match", "keep"),
+            _ if row == ROWS - 1 => ("9007199254740993.10", "match", "keep"),
+            _ => ("0", "skip", "drop"),
+        };
+        contents.push_str(&format!("{rank},{command},{status},noise-{row}\n"));
+    }
+    let fixture = Fixture::new("csv", &contents);
+    let command = common::id(&fixture.columns, "command");
+    let rank = common::id(&fixture.columns, "rank");
+    let status = common::id(&fixture.columns, "status");
+    let mut spec = QuerySpec {
+        filters: QueryFilters {
+            search: Some("match".into()),
+            search_columns: Some(vec![command.clone()]),
+            ..Default::default()
+        },
+        sort_key: Some(rank.clone()),
+        sort_direction: Some("desc".into()),
+    };
+    let resolve = |spec: &QuerySpec, job: &JobContext| {
+        resolve_project_target(&fixture.store, fixture.id, spec, job)
+    };
+    // Cancel after the final batch and before publishing the permutation.
+    let guard = queue_job(JobKind::Query, Some(fixture.id)).unwrap();
+    let context = JobContext::with_job(
+        guard,
+        Some(Arc::new(|progress| {
+            if progress.done == ROWS as u64 {
+                request_cancel(progress.id);
+            }
+        })),
+    );
+    let error = resolve(&spec, &context)
+        .err()
+        .expect("sorted scan was not cancelled");
+    assert_eq!(error.to_string(), "Cancelled.");
+    drop(context);
+
+    reset_project_read_counters();
+    let result = resolve(&spec, &JobContext::none()).unwrap();
+    assert_eq!(
+        result.ids.as_slice(),
+        [DEFAULT_BATCH_ROWS, PROJECT_BATCH_ROWS, 1, ROWS - 1]
+    );
+    assert_eq!(last_column_read_projection(), [command, rank]);
+    let stats = project_read_stats();
+    assert_eq!(stats.decoded_rows, ROWS as u64);
+    assert!(stats.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
+
+    spec.filters.condition = Some(Node::Condition(Condition {
+        column: status.clone(),
+        op: Op::Eq,
+        values: vec!["keep".into()],
+        negated: false,
+    }));
+    reset_project_read_counters();
+    let refined = resolve(&spec, &JobContext::none()).unwrap();
+    assert_eq!(last_column_read_projection(), [status]);
+    assert_eq!(refined.ids.as_slice(), [DEFAULT_BATCH_ROWS, 1, ROWS - 1]);
+    clear_result_cache();
+    assert_eq!(
+        resolve(&spec, &JobContext::none()).unwrap().ids,
+        refined.ids
+    );
+}
+
+#[test]
 fn cancellation_after_decoding_never_publishes_a_partial_streamed_result() {
     let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     const ROWS: usize = PROJECT_BATCH_ROWS * 4;

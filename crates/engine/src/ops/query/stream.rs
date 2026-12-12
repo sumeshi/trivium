@@ -1,4 +1,4 @@
-//! Source-order search keeps one decoded batch and matching source IDs only.
+//! Keep one decoded batch, matching source IDs and any required sort keys.
 use std::{collections::HashMap, path::Path};
 
 use polars::prelude::{DataFrame, DataType, Series};
@@ -12,21 +12,36 @@ use crate::{
 
 use super::{
     search::PreparedQuery,
+    sort::{source_order, BatchSort},
     target::{append_matching_rows, record_resolution, QuerySpec},
 };
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn resolve_source_order(
+pub(super) fn resolve_batches(
     path: &Path,
     total_rows: usize,
     columns: &[String],
     spec: &QuerySpec,
     prepared: &PreparedQuery,
     flags: &HashMap<usize, FlagEntry>,
-    candidates: Option<&[usize]>,
+    cached_order: Option<&[usize]>,
+    mut sort: Option<BatchSort<'_>>,
     job: &JobContext,
 ) -> Result<(Vec<usize>, usize), AppError> {
     record_resolution();
+    if cached_order.is_some_and(<[usize]>::is_empty) {
+        return Ok((Vec::new(), 0));
+    }
+    // Partitioning a batch needs source order, even for a sorted refinement.
+    let source_ids;
+    let candidates = match cached_order {
+        Some(rows) if rows.len() == total_rows => None,
+        Some(rows) if !rows.is_sorted() => {
+            source_ids = source_order(rows, job)?;
+            Some(source_ids.as_slice())
+        }
+        rows => rows,
+    };
     let mut filtered = Vec::new();
     let mut annotated_filtered = 0;
     if columns.is_empty() {
@@ -72,6 +87,7 @@ pub(super) fn resolve_source_order(
             }
             let eligible =
                 selected.map(|rows| candidate_mask(rows, batch.offset, batch.frame.height()));
+            let start = filtered.len();
             annotated_filtered += append_matching_rows(
                 &batch.frame,
                 batch.offset,
@@ -82,6 +98,9 @@ pub(super) fn resolve_source_order(
                 &mut filtered,
                 job,
             )?;
+            if let Some(sort) = &mut sort {
+                sort.append(&batch.frame, batch.offset, &filtered[start..], job)?;
+            }
             job.report_progress(
                 (batch.offset + batch.frame.height()) as u64,
                 Some(total_rows as u64),
@@ -89,6 +108,29 @@ pub(super) fn resolve_source_order(
             );
             // `batch` (and its mask/borrowed cells) is released here, before
             // the reader decodes the next batch. No vstack materialization.
+        }
+    }
+    if let Some(sort) = sort {
+        filtered = sort.finish(filtered, spec.sort_direction.as_deref(), job)?;
+    } else if let Some(order) =
+        cached_order.filter(|order| filtered.len() > 1 && !order.is_sorted())
+    {
+        // Refinement preserves the certified order, including source-order ties.
+        let mut matching = vec![false; total_rows];
+        for (position, &id) in filtered.iter().enumerate() {
+            if position.is_multiple_of(4096) {
+                job.check_cancelled()?;
+            }
+            matching[id] = true;
+        }
+        filtered.clear();
+        for (position, &id) in order.iter().enumerate() {
+            if position.is_multiple_of(4096) {
+                job.check_cancelled()?;
+            }
+            if matching[id] {
+                filtered.push(id);
+            }
         }
     }
     job.check_cancelled()?;
@@ -109,7 +151,7 @@ fn batch_candidates(
     })
 }
 
-pub(super) fn candidate_mask(rows: &[usize], offset: usize, height: usize) -> Vec<bool> {
+fn candidate_mask(rows: &[usize], offset: usize, height: usize) -> Vec<bool> {
     let mut eligible = vec![false; height];
     for &row in rows {
         eligible[row - offset] = true;

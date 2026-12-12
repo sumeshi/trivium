@@ -126,6 +126,71 @@ fn key_rank(key: &SortKey<'_>) -> u8 {
     }
 }
 
+/// Matches outlive their decoded batch. Retain just their comparison keys.
+pub(super) struct BatchSort<'a> {
+    column: &'a str,
+    format: Option<DateTimeFormat>,
+    keys: Vec<SortKey<'static>>,
+}
+
+impl<'a> BatchSort<'a> {
+    pub(super) fn new(column: &'a str, format: Option<DateTimeFormat>) -> Self {
+        Self {
+            column,
+            format,
+            keys: Vec::new(),
+        }
+    }
+
+    pub(super) fn append(
+        &mut self,
+        frame: &DataFrame,
+        offset: usize,
+        rows: &[usize],
+        job: &JobContext,
+    ) -> Result<(), AppError> {
+        let series = frame
+            .column(self.column)
+            .map_err(|_| unknown_sort_column(self.column))?
+            .as_materialized_series();
+        for (position, &row) in rows.iter().enumerate() {
+            if position.is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            let key = build_sort_key(series, row - offset, self.format.as_ref());
+            self.keys.push(match key {
+                SortKey::Int(value) => SortKey::Int(value),
+                SortKey::Number(value) => SortKey::Number(value),
+                SortKey::Datetime(value) => SortKey::Datetime(value),
+                SortKey::Missing => SortKey::Missing,
+                SortKey::Text(text) => SortKey::Text(Cow::Owned(text.into_owned())),
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(
+        self,
+        indices: Vec<usize>,
+        direction: Option<&str>,
+        job: &JobContext,
+    ) -> Result<Vec<usize>, AppError> {
+        sort_by_keys(indices, &self.keys, direction, job)
+    }
+}
+
+pub(super) fn source_order(indices: &[usize], job: &JobContext) -> Result<Vec<usize>, AppError> {
+    let order = cancellable_order(
+        indices.len(),
+        |a, b| indices[a].cmp(&indices[b]),
+        || job.check_cancelled(),
+    )?;
+    Ok(order
+        .into_iter()
+        .map(|position| indices[position])
+        .collect())
+}
+
 /// Sort only the selected original row ids, retaining source order for ties.
 pub fn sort_row_indices(
     df: &DataFrame,
@@ -154,15 +219,7 @@ pub fn sort_row_indices(
     // caller-provided subset, then stable value comparisons retain that order
     // without making every equal value a distinct key.
     if !indices.is_sorted() {
-        let source_order = cancellable_order(
-            indices.len(),
-            |a, b| indices[a].cmp(&indices[b]),
-            || job.check_cancelled(),
-        )?;
-        indices = source_order
-            .into_iter()
-            .map(|position| indices[position])
-            .collect();
+        indices = source_order(&indices, job)?;
     }
     let mut keys = Vec::with_capacity(indices.len());
     for (position, &row) in indices.iter().enumerate() {
@@ -171,6 +228,16 @@ pub fn sort_row_indices(
         }
         keys.push(build_sort_key(series, row, datetime_format));
     }
+    sort_by_keys(indices, &keys, sort_direction, job)
+}
+
+fn sort_by_keys(
+    indices: Vec<usize>,
+    keys: &[SortKey<'_>],
+    sort_direction: Option<&str>,
+    job: &JobContext,
+) -> Result<Vec<usize>, AppError> {
+    debug_assert_eq!(indices.len(), keys.len());
     let descending = sort_direction == Some("desc");
     let compare = |a: usize, b: usize| {
         let order = compare_keys(&keys[a], &keys[b]);
