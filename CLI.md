@@ -108,7 +108,7 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 | `export_import_report` | **`projectId`**, **`destination`**, `allowOverwrite=false` | `{destination,issuesWritten,complete}`; writes JSONL diagnostics |
 | `load` | **`projectId`** | Case and column metadata described above |
 | `query` | **`projectId`**, Query, `offset=0`, `limit=250`, `pageColumns?` (array of IDs) | Paged rows and counts described above |
-| `locate` | **`projectId`**, **`rowIndex`**, Query | `{position,total_rows,total_filtered_rows}`; `position` is a result offset or `null` if absent |
+| `locate` | **`projectId`**, **`rowIndex`**, Query | `{position,total_rows,total_filtered_rows,result_token?}` where `position` is a result offset or `null` if absent. Compare `result_token` with the page returned by `query` to detect a change in membership or order. |
 | `cell` | **`projectId`**, **`rowIndex`**, **`columnId`** | One full cell; `truncated:false` |
 | `update_flag` | **`projectId`**, **`row_index`**, `expectedMemo?`, Patch | `{entry,revision,flaggedRecords,change}`; `entry` is the resulting annotation or `null`, and `change` is `null` if the annotation stayed the same |
 | `bulk_preview` | **`projectId`**, **`target`**, `rowIndices?`, `expectedResultToken?`, Query, Patch | `{count,previewToken}` |

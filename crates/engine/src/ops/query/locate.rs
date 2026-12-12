@@ -25,6 +25,10 @@ pub struct LocateRowPayload {
 pub struct LocateRowResponse {
     /// Zero-based position inside the current filtered/sorted result, if any.
     pub position: Option<usize>,
+    /// Same ordered result identifier as the corresponding page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result_token: Option<String>,
     pub total_rows: usize,
     pub total_filtered_rows: usize,
 }
@@ -54,6 +58,7 @@ pub fn locate_project_row_with_job(
         job.report_progress(3, Some(3), Some("Row location ready".into()));
         return Ok(LocateRowResponse {
             position: (payload.row_index < total_rows).then_some(payload.row_index),
+            result_token: None,
             total_rows,
             total_filtered_rows: total_rows,
         });
@@ -71,16 +76,16 @@ pub fn locate_project_row_with_job(
         meta.datetime_formats.as_ref(),
         annotation_token,
     );
-    let ids = match cache_key
+    let (ids, result_token) = match cache_key
         .as_ref()
         .and_then(result_cache::cache_lookup_if_present)
     {
-        Some(cached) => cached.ids,
+        Some(cached) => (cached.ids, cached.result_token),
         None => {
             let target =
                 resolve_project_target_with_resolved_labels(store, &meta, &payload.spec, job)?;
             job.check_cancelled()?;
-            target.ids
+            (target.ids, target.result_token)
         }
     };
 
@@ -111,6 +116,7 @@ pub fn locate_project_row_with_job(
     job.report_progress(3, Some(3), Some("Row location ready".into()));
     Ok(LocateRowResponse {
         position,
+        result_token,
         total_rows,
         total_filtered_rows: ids.len(),
     })

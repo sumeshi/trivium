@@ -108,6 +108,7 @@ fn lookup_5199_source_rows_and_bounds_needs_no_frame_page_or_resolution() {
     for row in [0, 2599, 5198] {
         let found = locate(&store, id, row, QuerySpec::default());
         assert_eq!(found.position, Some(row));
+        assert!(found.result_token.is_none());
         assert_eq!((found.total_rows, found.total_filtered_rows), (5199, 5199));
     }
     for row in [5199, usize::MAX] {
@@ -162,6 +163,8 @@ fn filtered_descending_lookup_matches_actual_pages_and_reuses_their_ids() {
         },
     )
     .unwrap();
+    assert!(first.result_token.is_some());
+    assert_eq!(first.result_token, page.result_token);
     let ordered: Vec<usize> = page.rows.iter().map(|row| row.row_index).collect();
     assert_eq!(
         ordered,
@@ -178,6 +181,7 @@ fn filtered_descending_lookup_matches_actual_pages_and_reuses_their_ids() {
             ordered.iter().position(|original| *original == row)
         );
         assert_eq!(found.total_filtered_rows, page.total_filtered_rows);
+        assert_eq!(found.result_token, page.result_token);
     }
     assert_eq!(
         resolve_count(),

@@ -329,6 +329,32 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   workspace.dispose();
 });
 
+test("original-row jumps replace cached pages when an external datetime setting changes the order", async () => {
+  let order = [0, 1, 2];
+  let reads = 0;
+  const { workspace, queries, backend } = setup({
+    locateProjectRow: async ({ rowIndex }) => ({
+      position: order.indexOf(rowIndex), total_rows: 3, total_filtered_rows: 3, result_token: order.join(),
+    }),
+    queryProjectRows: async () => {
+      reads += 1;
+      return { ...response(0, order.map(id => row(id)), 3), result_token: order.join() };
+    },
+  }, "datetime-jump", 3);
+  workspace.sortKey.set("c1");
+  queries.initialize(filters());
+  await queries.requestPage(0);
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: assert.fail,
+  });
+  order = [1, 0, 2];
+  assert.equal(await navigation.jumpToEnteredRow(1), true);
+  assert.equal(get(workspace.positionToRowIndex).get(1), 0);
+  assert.equal(await navigation.jumpToEnteredRow(1), true);
+  assert.equal(reads, 2);
+  workspace.dispose();
+});
+
 test("a missing bookmark leaves bookmarked-only filtering and the viewport intact", async () => {
   const { workspace, queries, backend } = setup({
     locateProjectRow: async () => ({ position: null, total_rows: 5199, total_filtered_rows: 30 }),

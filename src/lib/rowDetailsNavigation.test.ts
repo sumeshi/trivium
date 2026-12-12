@@ -153,10 +153,10 @@ test('changed flag filters and annotation versions use fresh positions and row c
         : { position: 1, total_rows: 100, total_filtered_rows: 3 };
     },
     async read(_request, offset, limit) {
-      assert.equal(offset, 0);
-      assert.equal(limit, 2);
+      assert.equal(offset, 1);
+      assert.equal(limit, 1);
       reads += 1;
-      return result(0, [41, 87], 2);
+      return result(1, [87], 2);
     },
     cancel() {}, changed(next) { state = next; },
     open(next) { opened.push(next.row_index); current = { ...current, rowIndex: next.row_index }; },
@@ -192,9 +192,9 @@ test('first open after an annotation change ignores stale table positions and la
       return { position: 0, total_rows: 3, total_filtered_rows: 2 };
     },
     async read(_request, offset, limit) {
-      assert.equal(limit, 2);
+      assert.equal(limit, 1);
       reads.push(offset);
-      return result(offset, [1, 2], 2);
+      return result(offset, [2], 2);
     },
     cancel() {}, changed(next) { state = next; },
     open(next) { opened.push(next.row_index); current = { ...current, rowIndex: next.row_index }; },
@@ -211,21 +211,23 @@ test('first open after an annotation change ignores stale table positions and la
   await navigation.move(1);
   await navigation.load({ projectId: 'case-a', rowIndex: 2, columnId: 'message' }, { ...staleScope, total: 2 });
   assert.deepEqual(opened, [2]);
-  assert.deepEqual(reads, [0]);
+  assert.deepEqual(reads, [1]);
   assert.equal(locates, 1, 'own Next response and table count updates do not relaunch locate');
   navigation.dispose();
 });
 
 for (const scenario of [
-  { name: 'added earlier bookmark', after: [0, 4, 7, 8, 11], direction: 1, opened: [8], offsets: [1, 2], position: 3 },
-  { name: 'removed earlier bookmark', after: [7, 8, 11], direction: 1, opened: [8], offsets: [1, 0], position: 1 },
+  { name: 'added earlier bookmark', after: [0, 4, 7, 8, 11], direction: 1, opened: [8], offsets: [2, 3], position: 3 },
+  { name: 'removed earlier bookmark', after: [7, 8, 11], direction: 1, opened: [8], offsets: [2, 1], position: 1 },
   { name: 'moved to the first row', after: [7, 8, 11], direction: -1, opened: [], offsets: [0], position: 0 },
-  { name: 'removed anchor bookmark', after: [4, 8, 11], direction: 1, opened: [], offsets: [1], position: null },
-  { name: 'removed all later bookmarks', after: [4, 7], direction: 1, opened: [], offsets: [1], position: 1 },
+  { name: 'removed anchor bookmark', after: [4, 8, 11], direction: 1, opened: [], offsets: [2], position: null },
+  { name: 'removed all later bookmarks', after: [4, 7], direction: 1, opened: [], offsets: [2], position: 1 },
+  { name: 'changed date order', after: [4, 8, 7, 11], direction: 1, opened: [11], offsets: [2, 3], position: 3, sort: 'date' },
 ] as const) {
   test(`adjacent row remains relative to its original row after an external update: ${scenario.name}`, async () => {
-    const bookmarkScope: DetailResultScope = { ...scope, query: { ...scope.query, bookmarkedOnly: true } };
-    let current = { scope: bookmarkScope.key, projectId: scope.projectId, rowIndex: 7 };
+    const sortKey = 'sort' in scenario ? scenario.sort : null;
+    const activeScope = { ...scope, query: { ...scope.query, sortKey, bookmarkedOnly: !sortKey } };
+    let current = { scope: activeScope.key, projectId: scope.projectId, rowIndex: 7 };
     let order: readonly number[] = [4, 7, 8, 11];
     const opened: number[] = [], offsets: number[] = [];
     let state: DetailNavigationState | undefined;
@@ -236,22 +238,22 @@ for (const scenario of [
         locates += 1;
         assert.equal(id, 7);
         const position = order.indexOf(id);
-        return { position: position < 0 ? null : position, total_filtered_rows: order.length, total_rows: 100 };
+        return { result_token: order.join(), position: position < 0 ? null : position, total_filtered_rows: order.length, total_rows: 100 };
       },
       async read(_request, offset, limit) {
-        assert.equal(limit, 2);
+        assert.equal(limit, 1);
         offsets.push(offset);
-        return result(offset, order.slice(offset, offset + limit), order.length);
+        return { ...result(offset, order.slice(offset, offset + limit), order.length), result_token: order.join() };
       },
       cancel() {}, changed(next) { state = next; },
       open(next) { opened.push(next.row_index); current = { ...current, rowIndex: next.row_index }; },
     });
-    await navigation.load({ projectId: scope.projectId, rowIndex: 7, columnId: 'message' }, bookmarkScope);
+    await navigation.load({ projectId: scope.projectId, rowIndex: 7, columnId: 'message' }, activeScope);
     order = scenario.after;
     await navigation.move(scenario.direction);
     assert.deepEqual(opened, scenario.opened);
     assert.deepEqual(offsets, scenario.offsets);
-    assert.equal(locates, scenario.name === 'removed all later bookmarks' ? 1 : 2);
+    assert.equal(locates, 2);
     assert.equal(state?.position, scenario.position);
     assert.equal(state?.total, order.length);
     assert.equal(state?.busy, false);

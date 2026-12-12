@@ -106,7 +106,7 @@ export function createWorkspaceNavigation(
       const isFresh = () => isCurrent()
         && (!(showContext || readsAnnotations) || writeVersion === annotationWriteVersion(projectId));
       let contextOpened = false;
-      for (let attempt = 0; attempt < (readsAnnotations ? 2 : 1); attempt += 1) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!isFresh()) return;
         const annotationRevision = workspace.annotationRevision();
         const result = await queries.runLookup(isFresh, requestId =>
@@ -118,16 +118,18 @@ export function createWorkspaceNavigation(
           options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
           return;
         }
-        if (showContext && query.bookmarkedOnly && !contextOpened) {
-          // Resolve the row in context before changing the displayed query.
-          const reload = showContext(centeredTop(position));
+        const openContext = showContext && query.bookmarkedOnly && !contextOpened;
+        if (openContext || result.result_token !== get(workspace.resultToken)) {
+          const top = centeredTop(position);
+          const reload = openContext ? showContext(top) : queries.applyFilters(get(workspace.appliedFilters), false, true, top);
           revision = queries.revision;
           signature = JSON.stringify(contextQuery);
           await reload;
           if (!isFresh() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
           contextOpened = true;
+          if (result.result_token !== get(workspace.resultToken)) continue;
         }
-        const needsPageCheck = readsAnnotations && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
+        const needsPageCheck = (readsAnnotations || !!result.result_token) && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
           || get(workspace.positionToRowIndex).get(position) !== rowIndex);
         if (needsPageCheck) {
           const delivered = await queries.readRowAtPosition(position);

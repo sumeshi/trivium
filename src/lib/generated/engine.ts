@@ -277,7 +277,11 @@ export type LocateRowResponse = {
 /**
  * Zero-based position inside the current filtered/sorted result, if any.
  */
-position: number | null, total_rows: number, total_filtered_rows: number, };
+position: number | null,
+/**
+ * Same ordered result identifier as the corresponding page.
+ */
+result_token?: string, total_rows: number, total_filtered_rows: number, };
 export type ValueCount = { value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
 export type HistogramPayload = { projectId: string, column: string,

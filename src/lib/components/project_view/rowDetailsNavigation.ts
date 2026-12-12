@@ -2,7 +2,6 @@ import type { LocateProjectRowResponse, QueryProjectRowsResponse } from "../../b
 import type { ProjectRow, QuerySpec } from "../../types";
 import type { DetailTarget } from "./rowDetails";
 import { errorMessage } from "../../errors.ts";
-import { annotationChangeAffectsResult } from "../../workspaceAnnotations.ts";
 
 export interface DetailResultScope {
   /** Includes project, result generation, filters, sort and annotation version. */
@@ -34,6 +33,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
   let disposed = false;
   let scope: DetailResultScope | null = null;
   let target: DetailTarget | null = null;
+  let resultToken: string | undefined;
   let state: DetailNavigationState = { busy: false, position: null, total: 0, error: "" };
   const publish = () => options.changed({ ...state });
   const isCurrent = (ticket: number) => {
@@ -47,8 +47,15 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
     options.cancel();
     scope = null;
     target = null;
+    resultToken = undefined;
     state = { busy: false, position: null, total: 0, error: "" };
     publish();
+  };
+  const setLocation = (located: LocateProjectRowResponse) => {
+    resultToken = located.result_token;
+    state.position = located.position;
+    state.total = located.total_filtered_rows;
+    if (located.position === null) state.error = "This row is not in the current results.";
   };
 
   return {
@@ -66,9 +73,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       try {
         const located = await options.locate(result, next.rowIndex);
         if (!isCurrent(ticket)) return;
-        state.position = located.position;
-        state.total = located.total_filtered_rows;
-        if (located.position === null) state.error = "This row is not in the current results.";
+        setLocation(located);
       } catch (error) {
         if (!isCurrent(ticket)) return;
         state.error = errorMessage(error, "Failed to locate this row in the current results.");
@@ -78,43 +83,30 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
     },
     async move(direction: -1 | 1) {
       if (!scope || !target || state.busy || state.position === null || !isCurrent(generation)) return;
-      let anchor = state.position;
-      if (anchor + direction < 0 || anchor + direction >= state.total) return;
+      if (state.position + direction < 0 || state.position + direction >= state.total) return;
       const anchorRow = target.rowIndex;
       const ticket = generation;
       const activeScope = scope;
-      const verifyAnchor = annotationChangeAffectsResult(activeScope.query);
       state.busy = true;
       state.error = "";
       publish();
       try {
-        const limit = verifyAnchor ? 2 : 1;
-        for (let attempt = 0; attempt < (verifyAnchor ? 2 : 1); attempt += 1) {
-          const position = anchor + direction;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const position = state.position + direction;
           if (position < 0 || position >= state.total) return;
-          const offset = verifyAnchor ? Math.min(anchor, position) : position;
-          const response = await options.read(activeScope, offset, limit);
+          const response = await options.read(activeScope, position, 1);
           if (!isCurrent(ticket)) return;
-          if (response.offset !== offset || response.rows.length > limit) break;
-          state.total = response.total_filtered_rows;
-          if (verifyAnchor && response.rows[anchor - offset]?.row_index !== anchorRow) {
+          if (response.result_token !== resultToken) {
             if (attempt > 0) break;
             const located = await options.locate(activeScope, anchorRow);
             if (!isCurrent(ticket)) return;
-            state.position = located.position;
-            state.total = located.total_filtered_rows;
-            if (located.position === null) {
-              state.error = "This row is not in the current results.";
-              return;
-            }
-            anchor = located.position;
+            setLocation(located);
+            if (located.position === null) return;
             continue;
           }
-          const row = response.rows[position - offset];
-          if (!row) {
-            if (verifyAnchor && position >= state.total) return;
-            break;
-          }
+          if (response.offset !== position || response.rows.length !== 1) break;
+          const row = response.rows[0];
+          state.total = response.total_filtered_rows;
           target = { ...target, rowIndex: row.row_index };
           state.position = position;
           state.busy = false;

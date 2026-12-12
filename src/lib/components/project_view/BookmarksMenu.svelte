@@ -53,6 +53,10 @@
         ...query, offset, limit: pageSize, requestId,
       }));
       if (!isCurrent()) return;
+      if (offset > 0 && offset >= page.total_filtered_rows) {
+        pageStart = Math.max(0, Math.ceil(page.total_filtered_rows / pageSize) - 1) * pageSize;
+        return;
+      }
       bookmarks = page.rows.map(row => ({ rowIndex: row.row_index, note: row.memo?.slice(0, 160).replace(/\s+/g, ' ').trim() ?? '' }));
       total = page.total_filtered_rows;
     } catch (err) {
