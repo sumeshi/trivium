@@ -63,6 +63,7 @@ pub fn load_project_with_job(
         project: ProjectSummary { meta: meta.clone() },
         columns: columns.ids(),
         columns_meta: columns.columns().to_vec(),
+        annotation_source_columns: crate::annotation_columns::annotation_source_columns(&meta),
         column_max_chars: profile.widths,
         column_kinds: effective_kinds(&meta, profile.kinds),
         iocs,

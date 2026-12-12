@@ -115,6 +115,10 @@ test('import status distinguishes repairs and known skips from an unreadable, un
   assert.equal(importReportSummary(report), '3 skipped · unreadable remainder');
   assert.equal(importNeedsAttention({ ...report, skippedRecords: 0, unreadableTail: false }), false);
   assert.equal(importReportSummary({ ...report, skippedRecords: 0, unreadableTail: false }), '5 rows imported');
+  const warning = { ...report, skippedRecords: 0, unreadableTail: false, issueCount: 0,
+    warnings: ['No Trivium annotation columns found.'] };
+  assert.equal(importNeedsAttention(warning), true);
+  assert.equal(importReportSummary(warning), warning.warnings[0]);
 });
 
 test('import controls emit independent choices without changing the selected options object', () => runSvelteTest(String.raw`

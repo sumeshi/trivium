@@ -2,6 +2,7 @@
 use std::{fs, path::Path};
 
 use trivium_engine::{
+    annotation::AnnotationPatch,
     import::{
         csv::{BatchLimits, CsvImporter, DEFAULT_BATCH_ROWS},
         options::{ImportIssueAction, ImportOptions},
@@ -9,6 +10,8 @@ use trivium_engine::{
     jobs::JobContext,
     ops::{
         export::{export_project, ExportProjectPayload},
+        flags::{update_annotation, UpdateAnnotationPayload},
+        import_preview::{preview_import, PreviewImportPayload},
         projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
     },
     store::ProjectsStore,
@@ -47,6 +50,87 @@ fn assert_no_case(store: &ProjectsStore) {
 }
 
 #[test]
+fn restoring_without_recognized_columns_warns_without_inventing_row_issues() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("typo.csv");
+    fs::write(&path, "name,trivium-critical \nAlice,1\n").unwrap();
+    let preview = preview_import(PreviewImportPayload {
+        path: path.to_string_lossy().into(),
+        restore_annotations: Some(true),
+        delimiter: None,
+        import_options: None,
+    })
+    .unwrap();
+    let project = create_project(&store, payload(&path, true)).unwrap();
+    let report = project.meta.import_report.unwrap();
+    assert_eq!(preview.warnings, report.warnings);
+    assert!(report.warnings[0].contains("No Trivium annotation columns"));
+    assert_eq!(report.issue_count, 0);
+    assert_eq!(report.repaired_records, 0);
+    assert_eq!(report.skipped_records, 0);
+    assert_eq!(report.imported_records, 1);
+    let ordinary = create_project(&store, payload(&path, false)).unwrap();
+    assert!(ordinary.meta.import_report.unwrap().warnings.is_empty());
+}
+
+#[test]
+fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("notes.csv");
+    fs::write(&path, concat!(
+        "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo_2,trivium-tags-json,trivium-bookmarked,name,trivium-memo\n",
+        "0,0,0,old note,[],0,Alice,source data\n"
+    )).unwrap();
+    let project_id = create_project(&store, payload(&path, true))
+        .unwrap()
+        .meta
+        .id;
+    update_annotation(
+        &store,
+        UpdateAnnotationPayload {
+            project_id,
+            row_index: 0,
+            patch: AnnotationPatch {
+                memo: Some(None),
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(common::rows(&store, project_id)[0].memo, None);
+    let loaded = load_project(&store, ProjectRequest { project_id }).unwrap();
+    assert_eq!(loaded.annotation_source_columns, loaded.columns[..6]);
+    let export = |path: &Path, columns| {
+        export_project(
+            &store,
+            ExportProjectPayload {
+                project_id,
+                destination: path.to_string_lossy().into_owned(),
+                allow_overwrite: false,
+                scope: None,
+                spec: Default::default(),
+                columns,
+                row_indices: None,
+                include_annotations: Some(false),
+            },
+        )
+        .unwrap()
+    };
+    let full = root.path().join("full.csv");
+    assert!(export(&full, None).warnings[0].contains("Original Trivium annotation columns"));
+    assert!(fs::read_to_string(full).unwrap().contains("old note"));
+    let filtered = root.path().join("filtered.csv");
+    assert!(export(&filtered, Some(loaded.columns[6..].to_vec()))
+        .warnings
+        .is_empty());
+    let output = fs::read_to_string(filtered).unwrap();
+    assert!(output.contains("Alice,source data"));
+    assert!(!output.contains("old note"));
+}
+
+#[test]
 fn boolean_spellings_restore_consistently_without_altering_source_cells() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
@@ -72,6 +156,7 @@ fn boolean_spellings_restore_consistently_without_altering_source_cells() {
     .unwrap();
 
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
+    assert_eq!(loaded.annotation_source_columns, loaded.columns[1..]);
     assert_eq!(loaded_rows.len(), rows.len());
     for (index, ((row, expected), bookmark)) in loaded_rows
         .iter()

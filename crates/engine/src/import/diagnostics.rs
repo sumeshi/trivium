@@ -8,6 +8,7 @@ use std::{
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use super::options::{ImportIssue, ImportIssueAction, ImportReport};
 use crate::error::AppError;
@@ -46,6 +47,8 @@ impl SkippedRecordPreview {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct JournalEntry {
+    #[serde(rename = "projectId", default)]
+    pub project_id: Option<Uuid>,
     #[serde(flatten)]
     pub issue: ImportIssue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,7 +56,10 @@ pub(crate) struct JournalEntry {
 }
 
 #[derive(Clone)]
-pub struct IssueSink(Arc<Mutex<Journal>>);
+pub struct IssueSink {
+    journal: Arc<Mutex<Journal>>,
+    project_id: Uuid,
+}
 
 struct Journal {
     path: PathBuf,
@@ -66,7 +72,7 @@ struct Journal {
 impl IssueSink {
     /// The path is inside the case's staging directory. A clean import creates
     /// no empty diagnostic file; the first issue claims its name atomically.
-    pub fn create(path: &Path) -> Result<Self, AppError> {
+    pub fn create(path: &Path, project_id: Uuid) -> Result<Self, AppError> {
         match fs::symlink_metadata(path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Ok(_) => {
@@ -76,17 +82,21 @@ impl IssueSink {
             }
             Err(error) => return Err(failure(error)),
         }
-        Ok(Self(Arc::new(Mutex::new(Journal {
+        let journal = Journal {
             path: path.to_path_buf(),
             writer: None,
             count: 0,
             error: None,
             finished: false,
-        }))))
+        };
+        Ok(Self {
+            journal: Arc::new(Mutex::new(journal)),
+            project_id,
+        })
     }
 
     fn record(&self, entry: &JournalEntry) {
-        let mut journal = self.0.lock();
+        let mut journal = self.journal.lock();
         if journal.error.is_some() {
             return;
         }
@@ -116,7 +126,7 @@ impl IssueSink {
     /// A failed journal is an import failure, never an apparently complete
     /// report. Flush and close before the staging directory is published.
     pub fn finish(&self, expected_issues: usize) -> Result<(), AppError> {
-        let mut journal = self.0.lock();
+        let mut journal = self.journal.lock();
         if let Some(error) = &journal.error {
             return Err(failure(error));
         }
@@ -195,6 +205,7 @@ fn record_issue(
     report.issue(entry.source_record, entry.action.clone(), &entry.reason);
     if let Some(sink) = sink {
         sink.record(&JournalEntry {
+            project_id: Some(sink.project_id),
             issue: entry,
             preview,
         });

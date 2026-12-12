@@ -33,6 +33,8 @@ pub const DEFAULT_BATCH_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_CSV_COLUMNS: usize = 4_096;
 /// Read buffer for the CSV reader.
 pub const DEFAULT_READ_BUFFER_BYTES: usize = 64 * 1024;
+pub(crate) const NO_ANNOTATIONS: &str =
+    "No Trivium annotation columns found. Check the CSV headers and delimiter.";
 
 /// Batch and buffer sizing for one CSV import.
 #[derive(Debug, Clone, Copy)]

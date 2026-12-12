@@ -14,6 +14,15 @@
   let scope: ExportOptions['scope'] = 'filtered';
   let columnMode: 'all' | 'visible' = 'all';
   let includeAnnotations = true;
+  let excludeOriginalAnnotations = false;
+  $: selectedColumns = columnMode === 'visible' ? snapshot.visibleColumns : snapshot.allColumns;
+  $: originalLabels = selectedColumns
+    .filter(id => snapshot.annotationSourceLabels.has(id))
+    .map(id => snapshot.annotationSourceLabels.get(id));
+  $: outputColumns = excludeOriginalAnnotations && originalLabels.length
+    ? selectedColumns.filter(id => !snapshot.annotationSourceLabels.has(id))
+    : selectedColumns;
+  $: canExport = includeAnnotations || outputColumns.length > 0;
   let dialogEl: HTMLDivElement;
   let closeButton: HTMLButtonElement;
   let previousFocus: HTMLElement | null = null;
@@ -58,9 +67,10 @@
   };
 
   const submit = () => {
+    if (!canExport) return;
     dispatch('export', {
       scope,
-      useVisibleColumns: columnMode === 'visible',
+      ...(outputColumns === snapshot.allColumns ? {} : { columns: outputColumns }),
       includeAnnotations
     });
   };
@@ -128,6 +138,20 @@
           />
           <span>Visible columns ({snapshot.visibleColumns.length})</span>
         </label>
+        {#if originalLabels.length}
+          <label class="export-option">
+            <input type="checkbox" bind:checked={excludeOriginalAnnotations} />
+            <span>Exclude original annotation columns ({originalLabels.length})</span>
+          </label>
+          <p class="export-hint">
+            {originalLabels.slice(0, 6).join(', ')}{originalLabels.length > 6 ? ` and ${originalLabels.length - 6} more` : ''}
+          </p>
+          {#if !excludeOriginalAnnotations}
+            <p class="export-hint" role="status">
+              These columns may export previous notes, flags, tags and bookmarks even when “Include annotations” is off.
+            </p>
+          {/if}
+        {/if}
       </div>
     </fieldset>
 
@@ -138,8 +162,11 @@
     <p class="export-hint">
       {includeAnnotations
         ? 'Adds independent trivium-* columns. Tags are separate from the note.'
-        : 'Writes data columns only.'}
+        : 'Adds no current annotations.'}
     </p>
+    {#if !canExport}
+      <p class="export-hint" role="alert">Choose at least one column or include annotations.</p>
+    {/if}
     <p class="export-hint"
       title="Values starting with =, +, -, or @ can be treated as formulas by spreadsheet software.">
       CSV preserves original values. Spreadsheet apps may interpret formulas.
@@ -149,7 +176,7 @@
       <button type="button" class="ghost" on:click={() => dispatch('close')}>
         Cancel
       </button>
-      <button type="button" class="primary" on:click={submit}>
+      <button type="button" class="primary" disabled={!canExport} on:click={submit}>
         Export…
       </button>
     </div>

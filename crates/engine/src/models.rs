@@ -288,6 +288,10 @@ pub struct LoadProjectResponse {
     pub columns: Vec<String>,
     /// Display and source metadata for `columns`.
     pub columns_meta: Vec<ColumnMeta>,
+    /// Source columns containing annotations from a previous CSV export.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub annotation_source_columns: Vec<String>,
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,

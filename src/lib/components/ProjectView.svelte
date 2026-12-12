@@ -685,6 +685,9 @@
       totalRows: projectDetail.project.meta.total_records,
       totalFilteredRows: $totalFilteredRows,
       selectedCount: $selectedRowIds.size,
+      allColumns: [...projectDetail.columns],
+      annotationSourceLabels: new Map((projectDetail.annotation_source_columns ?? [])
+        .map(id => [id, $columnLabels.get(id) ?? id])),
       visibleColumns: [...$visibleColumns]
     };
   };

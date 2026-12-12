@@ -132,6 +132,62 @@ fn full_streamed_diagnostics_survive_reopen_without_duplicating_json_passes() {
 }
 
 #[test]
+fn journal_identity_is_checked_on_every_page_and_before_replacing_an_export() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let import = |name: &str| {
+        let path = root.path().join(format!("{name}.jsonl"));
+        fs::write(
+            &path,
+            format!("{}\"{name}\"\n{{\"value\":1}}\n", "not-json\n".repeat(30)),
+        )
+        .unwrap();
+        create(&store, &path, None, true)
+    };
+    let a = import("Alice");
+    let b = import("Bobby");
+    assert_eq!(
+        a.meta.import_report.unwrap().issues,
+        b.meta.import_report.unwrap().issues
+    );
+    let project_id = a.meta.id;
+    let journal = store.project_dir(&project_id).join(ISSUES_FILE);
+    let original = lines(&journal);
+    let preview = |cursor| {
+        preview_skipped_records(
+            &store,
+            PreviewSkippedRecordsPayload { project_id, cursor },
+            &JobContext::none(),
+        )
+    };
+    let next = preview(None).unwrap().next_cursor.unwrap();
+    let destination = root.path().join("report.jsonl");
+    fs::write(&destination, "previous output").unwrap();
+    let write = || export_import_report(&store, export(project_id, &destination, true));
+    fs::copy(store.project_dir(&b.meta.id).join(ISSUES_FILE), &journal).unwrap();
+    assert!(preview(None).is_err());
+    assert!(preview(Some(next)).is_err());
+    assert!(write().is_err());
+    assert_eq!(fs::read_to_string(&destination).unwrap(), "previous output");
+
+    let mut legacy = String::new();
+    for mut entry in original {
+        entry.as_object_mut().unwrap().remove("projectId");
+        legacy.push_str(&entry.to_string());
+        legacy.push('\n');
+    }
+    fs::write(&journal, legacy).unwrap();
+    assert!(preview(None).is_err());
+    assert!(write().is_err());
+    update_project_meta(&store.project_dir(&project_id), |meta| {
+        meta.import_report.as_mut().unwrap().diagnostics_project_id = None;
+    })
+    .unwrap();
+    assert_eq!(preview(None).unwrap().records.len(), 20);
+    assert_eq!(write().unwrap().issues_written, 31);
+}
+
+#[test]
 fn actual_csv_settings_are_saved_and_clean_imports_leave_no_empty_journal() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
@@ -256,7 +312,7 @@ fn corrupted_or_missing_complete_journal_never_exports_an_apparently_complete_re
 fn journal_write_failures_and_incorrect_counts_cannot_be_finalized() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join(ISSUES_FILE);
-    let sink = IssueSink::create(&path).unwrap();
+    let sink = IssueSink::create(&path, uuid::Uuid::new_v4()).unwrap();
     fs::create_dir(&path).unwrap();
     let mut report = ImportReport::default();
     issue(
@@ -273,7 +329,7 @@ fn journal_write_failures_and_incorrect_counts_cannot_be_finalized() {
         .to_string()
         .contains("diagnostics"));
     fs::remove_dir(path).unwrap();
-    let sink = IssueSink::create(&root.path().join("count.jsonl")).unwrap();
+    let sink = IssueSink::create(&root.path().join("count.jsonl"), uuid::Uuid::new_v4()).unwrap();
     assert!(sink.finish(1).is_err());
     assert!(sink.finish(0).is_ok());
 }

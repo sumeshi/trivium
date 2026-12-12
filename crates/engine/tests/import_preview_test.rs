@@ -285,10 +285,13 @@ fn headerless_first_row_is_data_and_empty_cells_remain_distinct_from_missing() {
         })
         .unwrap();
         assert_eq!(result.rows, [vec![Some("first".into()), Some("".into())]]);
-        assert_eq!(
-            result.warnings,
-            ["CSV record at line 3 has 1 fields; expected 2."]
-        );
+        let mut expected = Vec::new();
+        if restore_annotations == Some(true) {
+            expected
+                .push("No Trivium annotation columns found. Check the CSV headers and delimiter.");
+        }
+        expected.push("CSV record at line 3 has 1 fields; expected 2.");
+        assert_eq!(result.warnings, expected);
         assert!(result.truncated);
     }
 }

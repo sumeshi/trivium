@@ -55,7 +55,7 @@ delimiter?: string, recover?: boolean, restoreAnnotations?: boolean,
 /**
  * True only after the complete, streamed diagnostic journal was finalized.
  */
-fullDiagnostics?: boolean, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
+fullDiagnostics?: boolean, diagnosticsProjectId?: string, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
 export type ImportPreview = { columns: Array<string>, rows: Array<Array<string | null>>, encoding: string, bom: boolean, truncated: boolean, suggestedDelimiter: string | null, warnings: Array<string>, };
 export type ExportImportReportResult = { destination: string, issuesWritten: number,
 /**
@@ -177,7 +177,11 @@ columns: Array<string>,
 /**
  * Display and source metadata for `columns`.
  */
-columns_meta: Array<ColumnMeta>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
+columns_meta: Array<ColumnMeta>,
+/**
+ * Source columns containing annotations from a previous CSV export.
+ */
+annotation_source_columns?: Array<string>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };

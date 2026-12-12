@@ -15,7 +15,7 @@ export function importFileName(path: string): string {
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });
 
 export const importNeedsAttention = (report: ImportReport | null | undefined): boolean => Boolean(report && (
-  report.skippedRecords || report.repairedRecords || report.generatedColumns || report.unreadableTail
+  report.skippedRecords || report.repairedRecords || report.generatedColumns || report.unreadableTail || report.warnings?.length
 ));
 
 export function importReportSummary(report: ImportReport): string {
@@ -24,5 +24,6 @@ export function importReportSummary(report: ImportReport): string {
   if (report.repairedRecords) parts.push(`${report.repairedRecords.toLocaleString()} repaired`);
   if (report.generatedColumns) parts.push(`${report.generatedColumns.toLocaleString()} ${report.generatedColumns === 1 ? 'column' : 'columns'} named`);
   if (report.unreadableTail) parts.push('unreadable remainder');
+  if (report.warnings?.length) parts.push(...report.warnings);
   return parts.join(' · ') || `${report.importedRecords.toLocaleString()} ${report.importedRecords === 1 ? 'row' : 'rows'} imported`;
 }

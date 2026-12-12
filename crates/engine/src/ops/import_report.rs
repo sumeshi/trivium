@@ -92,8 +92,7 @@ pub fn preview_skipped_records(
             }
             records.push(skipped(issue, None));
         }
-    } else if let Some(mut reader) = open_journal(&store.project_dir(&meta.id), report.issue_count)?
-    {
+    } else if let Some(mut reader) = open_journal(&store.project_dir(&meta.id), meta.id, &report)? {
         if offset > 0 {
             reader
                 .seek(SeekFrom::Start(offset - 1))
@@ -107,7 +106,7 @@ pub fn preview_skipped_records(
         }
         let mut position = offset;
         let mut line = Vec::new();
-        while let Some(entry) = read_saved_issue(&mut reader, &mut line, job)? {
+        while let Some(entry) = read_saved_issue(&mut reader, &mut line, &report, job)? {
             let start = position;
             position += line.len() as u64;
             if is_skipped(&entry.issue) {
@@ -179,7 +178,7 @@ pub fn export_import_report_with_job(
                     "report": summary_report,
                 }),
             )?;
-            match open_journal(&store.project_dir(&meta.id), report.issue_count)? {
+            match open_journal(&store.project_dir(&meta.id), meta.id, report)? {
                 Some(reader) => write_journal(reader, writer, report, job),
                 None => Ok(0),
             }
@@ -192,10 +191,20 @@ pub fn export_import_report_with_job(
     })
 }
 
-fn open_journal(directory: &Path, issue_count: usize) -> Result<Option<BufReader<File>>, AppError> {
+fn open_journal(
+    directory: &Path,
+    project_id: Uuid,
+    report: &ImportReport,
+) -> Result<Option<BufReader<File>>, AppError> {
+    if report
+        .diagnostics_project_id
+        .is_some_and(|id| id != project_id)
+    {
+        return Err(invalid_journal());
+    }
     let path = directory.join(ISSUES_FILE);
     let metadata = match std::fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound && issue_count == 0 => {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && report.issue_count == 0 => {
             return Ok(None);
         }
         result => result.context("failed to inspect saved import diagnostics")?,
@@ -213,6 +222,7 @@ fn open_journal(directory: &Path, issue_count: usize) -> Result<Option<BufReader
 fn read_saved_issue(
     reader: &mut impl BufRead,
     line: &mut Vec<u8>,
+    report: &ImportReport,
     job: &JobContext,
 ) -> Result<Option<JournalEntry>, AppError> {
     job.check_cancelled()?;
@@ -228,7 +238,9 @@ fn read_saved_issue(
         return Err(invalid_journal());
     }
     let entry: JournalEntry = serde_json::from_slice(line).map_err(|_| invalid_journal())?;
-    if entry.issue.reason.chars().count() > 320 {
+    // Check every entry, including pages read by seeking directly to a cursor.
+    if entry.project_id != report.diagnostics_project_id || entry.issue.reason.chars().count() > 320
+    {
         return Err(invalid_journal());
     }
     Ok(Some(entry))
@@ -242,7 +254,7 @@ fn write_journal(
 ) -> Result<usize, AppError> {
     let mut line = Vec::new();
     let mut count = 0;
-    while let Some(entry) = read_saved_issue(&mut reader, &mut line, job)? {
+    while let Some(entry) = read_saved_issue(&mut reader, &mut line, report, job)? {
         if count >= report.issue_count
             || report
                 .issues

@@ -74,13 +74,15 @@ export type ExportSnapshot = QueryFilters & {
   totalRows: number;
   totalFilteredRows: number;
   selectedCount: number;
+  allColumns: string[];
+  annotationSourceLabels: Map<string, string>;
   /** Visible data column ids for the "Visible columns" option. */
   visibleColumns: string[];
 };
 
 export type ExportOptions = {
   scope: "all" | "filtered" | "selected";
-  useVisibleColumns: boolean;
+  columns?: string[];
   includeAnnotations: boolean;
 };
 

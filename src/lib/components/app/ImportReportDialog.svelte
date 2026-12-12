@@ -183,6 +183,9 @@
           <dt>Repaired records</dt><dd>{report.repairedRecords.toLocaleString()}</dd>
           {#if report.generatedColumns}<dt>Generated column names</dt><dd>{report.generatedColumns.toLocaleString()}</dd>{/if}
         </dl>
+        {#each report.warnings ?? [] as warning}
+          <p class="report-warning" role="status">{warning}</p>
+        {/each}
         {#if report.unreadableTail}
           <p class="report-warning" role="status">An unreadable remainder was not imported. Its record count is unknown.</p>
         {/if}

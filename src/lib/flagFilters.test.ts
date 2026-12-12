@@ -45,8 +45,8 @@ test("export and bulk keep the same composite flag query unchanged", () => {
   const exported = buildExportArgs("project", { search: filters.search,
     searchColumns: filters.searchColumns, flagFilter: flag, bookmarkedOnly: true, condition: null,
     sortKey: "rank", sortDirection: "desc", rowIndices: [], totalRows: 40, totalFilteredRows: 8,
-    selectedCount: 0, visibleColumns: ["rank"] },
-  { scope: "filtered", useVisibleColumns: true, includeAnnotations: true }, "result.csv");
+    selectedCount: 0, allColumns: ["rank", "hidden"], annotationSourceLabels: new Map(), visibleColumns: ["rank"] },
+  { scope: "filtered", columns: ["rank"], includeAnnotations: true }, "result.csv");
   assert.equal(bulk.flagFilter, flag);
   assert.equal(exported.flagFilter, flag);
   assert.deepEqual(bulk.searchColumns, exported.searchColumns);

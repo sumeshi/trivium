@@ -79,6 +79,12 @@ pub struct ImportReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub full_diagnostics: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub diagnostics_project_id: Option<uuid::Uuid>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub warnings: Vec<String>,
     pub source_records: usize,
     pub imported_records: usize,
     pub skipped_records: usize,

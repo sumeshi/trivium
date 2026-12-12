@@ -18,7 +18,8 @@ const element=new HTMLElement('dialog');
 element.contains=target=>controls.includes(target);
 element.querySelectorAll=selector=>selector.includes(':not(:disabled)')?controls.filter(item=>!item.disabled):controls;
 const snapshot={search:'evidence',searchColumns:['c1'],condition:null,flagFilter:'all',bookmarkedOnly:false,
- sortKey:null,sortDirection:'asc',rowIndices:[4,9],totalRows:100,totalFilteredRows:10,selectedCount:2,visibleColumns:['c1']};
+ sortKey:null,sortDirection:'asc',rowIndices:[4,9],totalRows:100,totalFilteredRows:10,selectedCount:2,
+ allColumns:['c1','c2','c3'],visibleColumns:['c1'],annotationSourceLabels:new Map([['c2','trivium-memo_2']])};
 const original=structuredClone(snapshot);
 const Dialog=await compileHeadless('ExportDialog');
 const dialog=await mountHeadless(Dialog,{snapshot});
@@ -93,14 +94,34 @@ dialog.$destroy();
 
 test('export keeps the captured scope, column and annotation options when submitted', () => runSvelteTest(fixture + String.raw`
 dialog.$capture_state().submit();
-assert.deepEqual(events.pop(),['export',{scope:'filtered',useVisibleColumns:false,includeAnnotations:true}]);
+assert.deepEqual(events.pop(),['export',{scope:'filtered',includeAnnotations:true}]);
 dialog.$inject_state({scope:'selected',columnMode:'visible',includeAnnotations:false});await tick();
 dialog.$capture_state().submit();
-assert.deepEqual(events.pop(),['export',{scope:'selected',useVisibleColumns:true,includeAnnotations:false}]);
+assert.deepEqual(events.pop(),['export',{scope:'selected',columns:['c1'],includeAnnotations:false}]);
 dialog.$inject_state({scope:'all',columnMode:'all',includeAnnotations:true});await tick();
 dialog.$capture_state().submit();
-assert.deepEqual(events.pop(),['export',{scope:'all',useVisibleColumns:false,includeAnnotations:true}]);
+assert.deepEqual(events.pop(),['export',{scope:'all',includeAnnotations:true}]);
 assert.deepEqual(snapshot,original,'focus and option changes must not mutate the applied-query snapshot');
+dialog.$destroy();
+`));
+
+test('original annotation columns are only excluded on request and cannot leave an empty CSV', () => runSvelteTest(fixture + String.raw`
+dialog.$inject_state({includeAnnotations:false});await tick();
+assert.deepEqual(dialog.$capture_state().originalLabels,['trivium-memo_2']);
+dialog.$capture_state().submit();
+assert.deepEqual(events.pop(),['export',{scope:'filtered',includeAnnotations:false}]);
+dialog.$inject_state({excludeOriginalAnnotations:true});await tick();
+dialog.$capture_state().submit();
+assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:['c1','c3'],includeAnnotations:false}]);
+dialog.$inject_state({columnMode:'visible'});await tick();
+assert.deepEqual(dialog.$capture_state().originalLabels,[]);
+dialog.$set({snapshot:{...snapshot,visibleColumns:['c2']}});await tick();
+assert.equal(dialog.$capture_state().canExport,false);
+dialog.$capture_state().submit();
+assert.equal(events.length,0);
+dialog.$inject_state({includeAnnotations:true});await tick();
+dialog.$capture_state().submit();
+assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:[],includeAnnotations:true}]);
 dialog.$destroy();
 `));
 
@@ -129,7 +150,7 @@ const notifications=[];
 view.$on('notify',event=>notifications.push(event.detail));
 await new Promise(resolve=>setImmediate(resolve));await tick();
 const state=view.$capture_state();
-const options={scope:'filtered',useVisibleColumns:true,includeAnnotations:false};
+const options={scope:'filtered',columns:['c1'],includeAnnotations:false};
 assert.equal(view.canAutoNavigate(),true);
 state.openExportDialog();await tick();
 assert.equal(view.canAutoNavigate(),false,'keep the source while export options are visible');

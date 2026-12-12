@@ -301,6 +301,7 @@ fn create_project_impl(
     };
     let diagnostics = crate::import::diagnostics::IssueSink::create(
         &staging.path().join(crate::import::diagnostics::ISSUES_FILE),
+        project_id,
     )?;
     let imported = parse::import_batches(
         &prepared.path,
@@ -321,6 +322,7 @@ fn create_project_impl(
     let mut imported = imported?;
     diagnostics.finish(imported.report.issue_count)?;
     imported.report.full_diagnostics = Some(true);
+    imported.report.diagnostics_project_id = Some(project_id);
     imported.report.delimiter = if source_format == "csv" {
         Some(
             char::from(

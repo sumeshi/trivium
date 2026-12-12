@@ -73,6 +73,33 @@ pub(crate) fn leading_annotation_width<'a>(
         * width
 }
 
+pub(crate) fn annotation_source_columns(meta: &crate::models::ProjectMeta) -> Vec<String> {
+    if meta.source_format.as_deref() != Some("csv") {
+        return Vec::new();
+    }
+    let leading =
+        leading_annotation_width(meta.columns.iter().map(|column| column.source.as_str()));
+    if leading > 0 {
+        return meta.columns[..leading]
+            .iter()
+            .map(|column| column.id.clone())
+            .collect();
+    }
+    if meta
+        .import_report
+        .as_ref()
+        .and_then(|report| report.restore_annotations)
+        != Some(true)
+    {
+        return Vec::new();
+    }
+    meta.columns
+        .iter()
+        .filter(|column| ANNOTATION_COLUMNS.contains(&column.source.as_str()))
+        .map(|column| column.id.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

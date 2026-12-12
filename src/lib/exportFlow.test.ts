@@ -19,6 +19,8 @@ const snapshot: ExportSnapshot = {
   totalRows: 10,
   totalFilteredRows: 3,
   selectedCount: 2,
+  allColumns: ["c000001", "c000002", "c000003"],
+  annotationSourceLabels: new Map([["c000003", "trivium-critical"]]),
   visibleColumns: ["c000001", "c000002"],
 };
 
@@ -26,7 +28,7 @@ test("filtered export sends the query scope but no selection ids", () => {
   const args = buildExportArgs(
     "p1",
     snapshot,
-    { scope: "filtered", useVisibleColumns: false, includeAnnotations: true },
+    { scope: "filtered", includeAnnotations: true },
     "/tmp/out.csv"
   );
   assert.equal(args.scope, "filtered");
@@ -41,7 +43,7 @@ test("selected export sends the frozen row ids and optional output columns", () 
   const args = buildExportArgs(
     "p1",
     snapshot,
-    { scope: "selected", useVisibleColumns: true, includeAnnotations: false },
+    { scope: "selected", columns: snapshot.visibleColumns, includeAnnotations: false },
     "/tmp/out.csv"
   );
   assert.deepEqual(args.rowIndices, [4, 2]);

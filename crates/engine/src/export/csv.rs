@@ -161,6 +161,13 @@ pub fn export_project_with_job(
         })
         .collect();
     let mut warnings = Vec::new();
+    if !include_annotations
+        && crate::annotation_columns::annotation_source_columns(&source.meta)
+            .iter()
+            .any(|id| columns.contains(id))
+    {
+        warnings.push("Original Trivium annotation columns are still included. They may contain previous memos, flags, tags or bookmarks. Exclude those columns to omit them.".into());
+    }
     if !columns.is_empty()
         && matches!(
             source.meta.source_format.as_deref(),

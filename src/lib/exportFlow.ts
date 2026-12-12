@@ -44,9 +44,7 @@ export function buildExportArgs(
     ...(options.scope === "selected"
       ? { rowIndices: snapshot.rowIndices }
       : {}),
-    ...(options.useVisibleColumns
-      ? { columns: snapshot.visibleColumns }
-      : {}),
+    ...(options.columns ? { columns: options.columns } : {}),
     includeAnnotations: options.includeAnnotations,
   };
 }

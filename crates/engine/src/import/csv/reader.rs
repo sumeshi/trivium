@@ -251,6 +251,9 @@ pub(super) fn prepare(
         has_headers: Some(options.has_headers),
         ..ImportReport::default()
     };
+    if columns.restore_annotations && !flag_columns.any() {
+        report.warnings.push(super::NO_ANNOTATIONS.into());
+    }
     let columns = headers
         .iter()
         .enumerate()
