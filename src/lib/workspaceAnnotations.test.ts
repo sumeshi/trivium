@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { get } from "svelte/store";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "./workspaceAnnotations.ts";
-import { forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged } from "./annotationVersions.ts";
+import { annotationVersions, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged } from "./annotationVersions.ts";
 import type { QueryFilters } from "./types.ts";
 import type { AnnotationChange } from "./generated/engine.ts";
 
@@ -41,6 +41,27 @@ test("restoring an existing revision baseline does not publish a refresh or repl
   assert.deepEqual(calls, ["single"]);
   forgetAnnotationVersion(projectId);
   forgetAnnotationVersion("another-case");
+});
+
+test("reopening an older backup accepts its lower revision and subsequent edits exactly once", () => {
+  const projectId = "restored-backup";
+  const version = () => get(annotationVersions)[projectId];
+  const workspace = createWorkspaceController();
+  workspace.currentProjectId.set(projectId);
+  workspace.observeAnnotationRevision(8);
+  workspace.observeAnnotationRevision(2);
+  assert.equal(version(), 1, "a late page in the same view is stale");
+  workspace.invalidateViewRequests();
+  workspace.observeAnnotationRevision(2);
+  assert.equal(version(), 2);
+  markAnnotationsChanged(projectId, flagChange("", "safe"), 3);
+  workspace.observeAnnotationRevision(3);
+  assert.equal(version(), 3);
+  workspace.observeAnnotationRevision(4);
+  markBulkAnnotationsChanged(projectId, 4);
+  assert.equal(version(), 4);
+  workspace.dispose();
+  forgetAnnotationVersion(projectId);
 });
 
 test("active observers receive only their own case's changes, with one notification for a bulk write", () => {

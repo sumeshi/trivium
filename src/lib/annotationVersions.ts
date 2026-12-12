@@ -20,7 +20,8 @@ export const annotationWriteVersion = (projectId: string) => writes.get(projectI
 const publishedRevisions = new Map<string, number>();
 export function invalidateAnnotationAnalyses(projectId: string, revision?: number): void {
   if (revision !== undefined) {
-    if (revision <= (publishedRevisions.get(projectId) ?? 0)) return;
+    // Reopening an older backup can move a project's revision backwards.
+    if (revision === (publishedRevisions.get(projectId) ?? 0)) return;
     publishedRevisions.set(projectId, revision);
   }
   versions.update(current => ({ ...current, [projectId]: (current[projectId] ?? 0) + 1 }));
