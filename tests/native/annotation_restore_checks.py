@@ -57,7 +57,14 @@ def _export_gui(web, destination: Path, scope: str = "filtered") -> dict:
     checkpoint = web.checkpoint()
     approve_test_output(web, destination, "project", project_id)
     web.named("Export rows")
-    assert web.script("return document.querySelector('.export-annotations input').checked;")
+    assert web.script("return arguments[0].checked;", web.node(".export-annotations input"))
+    assert web.script("""
+        const dialog=document.querySelector('.export-dialog');
+        const button=dialog.querySelector('.export-actions .primary');
+        const rect=button.getBoundingClientRect(), bounds=dialog.getBoundingClientRect();
+        return rect.top>=bounds.top && rect.bottom<=bounds.bottom &&
+          button.contains(document.elementFromPoint(rect.left+rect.width/2, rect.top+rect.height/2));
+    """), "Export must stay visible when the dialog lists original and possible annotation columns"
     web.tap(web.node(f'.export-section input[type="radio"][value="{scope}"]'))
     web.script("window.__annotationRestorePicker.path=arguments[0];", str(destination))
     web.named("Export…", ".export-dialog")
@@ -344,11 +351,13 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;delete window.__annotationRestoreHoldNextQuery;")
         web.script("window.__annotationRestorePicker?.restore();delete window.__annotationRestorePicker;")
-        web.close_drawer()
-        open_project(web, data["name"])
-        web.applied(**outer_query)
-        web.results(outer_total)
-        for project_id, filename in created:
-            if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
-                web.named(f"Close {filename}")
-            delete_fixture_project(web, project_id)
+
+    # Leave the failing dialog in place for the runner's screenshot and original traceback.
+    web.close_drawer()
+    open_project(web, data["name"])
+    web.applied(**outer_query)
+    web.results(outer_total)
+    for project_id, filename in created:
+        if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
+            web.named(f"Close {filename}")
+        delete_fixture_project(web, project_id)

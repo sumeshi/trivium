@@ -96,91 +96,93 @@
       </button>
     </div>
 
-    <fieldset class="export-section">
-      <legend>Rows</legend>
-      <div class="export-options">
-        <label class="export-option">
-          <input type="radio" value="all" bind:group={scope} />
-          <span>All rows ({snapshot.totalRows})</span>
-        </label>
-        <label class="export-option">
-          <input type="radio" value="filtered" bind:group={scope} />
-          <span>Current results ({snapshot.totalFilteredRows})</span>
-        </label>
-        <label class="export-option" class:disabled={snapshot.selectedCount === 0}>
-          <input
-            type="radio"
-            value="selected"
-            bind:group={scope}
-            disabled={snapshot.selectedCount === 0}
-          />
-          <span>Selected rows ({snapshot.selectedCount})</span>
-        </label>
-        {#if snapshot.selectedCount === 0}
-          <p class="export-hint">
-            Select rows in the table to export an explicit selection.
-          </p>
-        {/if}
-      </div>
-    </fieldset>
-
-    <fieldset class="export-section">
-      <legend>Columns</legend>
-      <div class="export-options">
-        <label class="export-option">
-          <input type="radio" value="all" bind:group={columnMode} />
-          <span>All data columns</span>
-        </label>
-        <label class="export-option">
-          <input
-            type="radio"
-            value="visible"
-            bind:group={columnMode}
-            disabled={snapshot.visibleColumns.length === 0}
-          />
-          <span>Visible columns ({snapshot.visibleColumns.length})</span>
-        </label>
-        {#if originalLabels.length}
+    <div class="export-body">
+      <fieldset class="export-section">
+        <legend>Rows</legend>
+        <div class="export-options">
           <label class="export-option">
-            <input type="checkbox" bind:checked={excludeOriginalAnnotations} />
-            <span>Exclude original annotation columns ({originalLabels.length})</span>
+            <input type="radio" value="all" bind:group={scope} />
+            <span>All rows ({snapshot.totalRows})</span>
           </label>
-          <p class="export-hint export-column-names">{originalLabels.join(', ')}</p>
-          {#if !excludeOriginalAnnotations}
-            <p class="export-hint" role="status">
-              These columns may export previous notes, flags, tags and bookmarks even when “Include annotations” is off.
+          <label class="export-option">
+            <input type="radio" value="filtered" bind:group={scope} />
+            <span>Current results ({snapshot.totalFilteredRows})</span>
+          </label>
+          <label class="export-option" class:disabled={snapshot.selectedCount === 0}>
+            <input
+              type="radio"
+              value="selected"
+              bind:group={scope}
+              disabled={snapshot.selectedCount === 0}
+            />
+            <span>Selected rows ({snapshot.selectedCount})</span>
+          </label>
+          {#if snapshot.selectedCount === 0}
+            <p class="export-hint">
+              Select rows in the table to export an explicit selection.
             </p>
           {/if}
-        {/if}
-        {#if possibleLabels.length}
-          <label class="export-option">
-            <input type="checkbox" bind:checked={excludePossibleAnnotations} />
-            <span>Exclude possible annotation columns ({possibleLabels.length})</span>
-          </label>
-          <p class="export-hint export-column-names">{possibleLabels.join(', ')}</p>
-          <p class="export-hint" role="status">
-            These names may belong to older annotations or ordinary source data. Review them before sharing.
-          </p>
-        {/if}
-      </div>
-    </fieldset>
+        </div>
+      </fieldset>
 
-    <label class="export-option export-annotations">
-      <input type="checkbox" bind:checked={includeAnnotations} />
-      <span>Include annotations (flags, note, tags, bookmark)</span>
-    </label>
-    <p class="export-hint">
-      {includeAnnotations
-        ? 'Adds independent trivium-* columns. Tags are separate from the note.'
-        : 'Adds no current annotations.'}
-    </p>
-    {#if !canExport}
-      <p class="export-hint" role="alert">Choose at least one column or include annotations.</p>
-    {/if}
-    <p class="export-hint"
-      title="Values starting with =, +, -, or @ can be treated as formulas by spreadsheet software.">
-      CSV preserves original values. Spreadsheet apps may interpret formulas.
-    </p>
+      <fieldset class="export-section">
+        <legend>Columns</legend>
+        <div class="export-options">
+          <label class="export-option">
+            <input type="radio" value="all" bind:group={columnMode} />
+            <span>All data columns</span>
+          </label>
+          <label class="export-option">
+            <input
+              type="radio"
+              value="visible"
+              bind:group={columnMode}
+              disabled={snapshot.visibleColumns.length === 0}
+            />
+            <span>Visible columns ({snapshot.visibleColumns.length})</span>
+          </label>
+          {#if originalLabels.length}
+            <label class="export-option">
+              <input type="checkbox" bind:checked={excludeOriginalAnnotations} />
+              <span>Exclude original annotation columns ({originalLabels.length})</span>
+            </label>
+            <p class="export-hint export-column-names">{originalLabels.join(', ')}</p>
+            {#if !excludeOriginalAnnotations}
+              <p class="export-hint" role="status">
+                These columns may export previous notes, flags, tags and bookmarks even when “Include annotations” is off.
+              </p>
+            {/if}
+          {/if}
+          {#if possibleLabels.length}
+            <label class="export-option">
+              <input type="checkbox" bind:checked={excludePossibleAnnotations} />
+              <span>Exclude possible annotation columns ({possibleLabels.length})</span>
+            </label>
+            <p class="export-hint export-column-names">{possibleLabels.join(', ')}</p>
+            <p class="export-hint" role="status">
+              These names may belong to older annotations or ordinary source data. Review them before sharing.
+            </p>
+          {/if}
+        </div>
+      </fieldset>
+
+      <label class="export-option export-annotations">
+        <input type="checkbox" bind:checked={includeAnnotations} />
+        <span>Include annotations (flags, note, tags, bookmark)</span>
+      </label>
+      <p class="export-hint">
+        {includeAnnotations
+          ? 'Adds independent trivium-* columns. Tags are separate from the note.'
+          : 'Adds no current annotations.'}
+      </p>
+      {#if !canExport}
+        <p class="export-hint" role="alert">Choose at least one column or include annotations.</p>
+      {/if}
+      <p class="export-hint"
+        title="Values starting with =, +, -, or @ can be treated as formulas by spreadsheet software.">
+        CSV preserves original values. Spreadsheet apps may interpret formulas.
+      </p>
+    </div>
 
     <div class="cell-dialog-actions export-actions dialog-actions">
       <button type="button" class="ghost" on:click={() => dispatch('close')}>
@@ -195,16 +197,20 @@
 
 <style>
   .export-dialog {
-    /* WebKit shifts fieldset controls on hover when the dialog uses flex sizing. */
-    display: block;
     width: min(520px, 92vw);
   }
 
-  .export-dialog > :not(:first-child) {
+  .export-body {
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .export-body > :not(:first-child) {
     margin-top: 16px;
   }
 
   .export-section {
+    min-width: 0;
     margin: 0;
     padding: 12px 14px;
     border: 1px solid var(--border);
