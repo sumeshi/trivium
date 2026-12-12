@@ -173,6 +173,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     selectionRevision += 1;
     workspace.selectionNeedsValidation.set(true);
   };
+  const requireSelectionCheck = () => {
+    if (get(workspace.selectedRowIds).size > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
+  };
 
   const loadPage = async (pageIndex: number, force = false, explicit = true, observe?: PageObserver): Promise<void> => {
     const detail = get(workspace.projectDetail);
@@ -233,10 +236,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               if (!isCurrent()) return true;
               if (!isFresh()) return false;
               workspace.observeAnnotationRevision(response.annotation_revision);
-              // A newer revision already cleared the pages. Never mix two orders at the same revision.
-              if (get(workspace.resultToken) !== response.result_token && get(workspace.rowsCache).size > 0) {
-                void applyFilters(filters, false, true);
-                return true;
+              if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
+                if (get(workspace.rowsCache).size > 0) {
+                  void applyFilters(filters, false, true);
+                  return true;
+                }
+                // A column change can discard the pages without discarding the selection.
+                requireSelectionCheck();
               }
               const needsMembershipCheck = () => {
                 if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
@@ -425,9 +431,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const normalized = normalize(filters);
     const sameScope = signatureFor(normalized) === signature;
     if (!force && sameScope) return Promise.resolve();
-    if (sameScope && get(workspace.selectedRowIds).size > 0 && !get(workspace.selectionNeedsValidation)) {
-      invalidateSelection();
-    }
+    if (sameScope) requireSelectionCheck();
     const body = get(workspace.bodyScrollEl);
     const row = resetScroll ? 0 : restoredRow ?? logicalRowAt(
       body?.isConnected ? body.scrollTop : get(workspace.scrollTop),

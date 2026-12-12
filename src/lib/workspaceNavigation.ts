@@ -114,13 +114,10 @@ export function createWorkspaceNavigation(
         if (!result || !isFresh()) return;
         if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(annotationRevision)) continue;
         const position = result.position;
-        if (position === null) {
-          options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
-          return;
-        }
         const openContext = showContext && query.bookmarkedOnly && !contextOpened;
-        if (openContext || result.result_token !== get(workspace.resultToken)) {
-          const top = centeredTop(position);
+        // A context lookup uses a different filter until the bookmark is found.
+        if (openContext ? position !== null : result.result_token !== get(workspace.resultToken)) {
+          const top = position === null ? rowOffset() : centeredTop(position);
           const reload = openContext ? showContext(top) : queries.applyFilters(get(workspace.appliedFilters), false, true, top);
           revision = queries.revision;
           signature = JSON.stringify(contextQuery);
@@ -128,6 +125,10 @@ export function createWorkspaceNavigation(
           if (!isFresh() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
           contextOpened = true;
           if (result.result_token !== get(workspace.resultToken)) continue;
+        }
+        if (position === null) {
+          options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
+          return;
         }
         const needsPageCheck = (readsAnnotations || !!result.result_token) && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
           || get(workspace.positionToRowIndex).get(position) !== rowIndex);

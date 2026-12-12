@@ -355,11 +355,41 @@ test("original-row jumps replace cached pages when an external datetime setting 
   workspace.dispose();
 });
 
+test("a jump to a removed bookmark refreshes the filtered result before reporting the missing row", async () => {
+  let ids = [0, 1];
+  const { workspace, queries, backend } = setup({
+    locateProjectRow: async () => ({
+      position: null, total_rows: 2, total_filtered_rows: ids.length, result_token: ids.join(),
+    }),
+    queryProjectRows: async ({ selectedRowIds }) => ({
+      ...response(0, ids.map(id => row(id)), 2), total_filtered_rows: ids.length, result_token: ids.join(),
+      matching_selected_row_ids: selectedRowIds?.filter(id => ids.includes(id)),
+    }),
+  }, "removed-bookmark", 2);
+  workspace.bookmarkedOnly.set(true);
+  queries.initialize({ ...filters(), bookmarkedOnly: true });
+  await queries.requestPage(0);
+  workspace.toggleRowSelection(0);
+  workspace.toggleRowSelection(1);
+  const notices: string[] = [];
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: () => {}, notify: message => notices.push(message),
+  });
+  ids = [1];
+  await navigation.jumpToEnteredRow(1);
+  assert.match(notices[0], /not in the current filtered result/);
+  assert.equal(get(workspace.totalFilteredRows), 1);
+  assert.deepEqual([...get(workspace.positionToRowIndex)], [[0, 1]]);
+  assert.deepEqual([...get(workspace.selectedRowIds)], [1]);
+  workspace.dispose();
+});
+
 test("a missing bookmark leaves bookmarked-only filtering and the viewport intact", async () => {
   const { workspace, queries, backend } = setup({
-    locateProjectRow: async () => ({ position: null, total_rows: 5199, total_filtered_rows: 30 }),
+    locateProjectRow: async () => ({ position: null, total_rows: 5199, total_filtered_rows: 100, result_token: "context" }),
   }, "missing-bookmark");
   workspace.totalFilteredRows.set(30);
+  workspace.resultToken.set("bookmarks");
   workspace.bookmarkedOnly.set(true);
   const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
@@ -368,6 +398,7 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
 
   await navigation.jumpToBookmark(100, async () => assert.fail("no context to open"));
   assert.equal(get(workspace.bookmarkedOnly), true);
+  assert.equal(get(workspace.resultToken), "bookmarks");
   assert.equal(get(workspace.scrollTop), 0);
   assert.equal(get(navigation.bookmarkRowIndex), null);
   assert.match(notices[0], /not in the current filtered result/);

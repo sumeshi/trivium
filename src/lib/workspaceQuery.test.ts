@@ -85,6 +85,33 @@ test("pages with changed membership restart the result before publishing a new t
   await finish();
 });
 
+test("revealing a column rechecks selections when the result changed while the cache was empty", async () => {
+  const { workspace, queries, calls, finish } = setup(["c1", "c2"]);
+  workspace.hiddenColumns.set(new Set(["c2"]));
+  const initial = queries.requestPage(0);
+  await settle();
+  calls[0].resolve(undefined, "original");
+  await initial;
+  workspace.toggleRowSelection(0);
+  workspace.toggleRowSelection(PAGE_SIZE);
+
+  workspace.hiddenColumns.set(new Set());
+  await settle();
+  assert.equal(get(workspace.rowsCache).size, 0);
+  assert.equal(calls[1].args.selectedRowIds, undefined);
+  calls[1].resolve(undefined, "changed");
+  await settle();
+  assert.equal(get(workspace.selectionNeedsValidation), true);
+  assert.deepEqual(calls[2].args.selectedRowIds, [0, PAGE_SIZE]);
+  calls[2].resolve([0], "changed");
+  await settle();
+  assert.equal(get(workspace.resultToken), "changed");
+  assert.deepEqual([...get(workspace.selectedRowIds)], [0]);
+  assert.equal(get(workspace.selectionNeedsValidation), false);
+  assert.equal(calls.length, 3);
+  await finish();
+});
+
 test("annotation refresh keeps only current result selections, including other pages", async () => {
   const { workspace, queries, calls, finish } = setup();
   const retained = PAGE_SIZE + 2;
