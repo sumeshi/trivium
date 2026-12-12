@@ -207,7 +207,14 @@ type FilteredRequest<T> = Omit<T, keyof QueryFilters> & Partial<QueryFilters> & 
 
 export type HistogramArgs = FilteredRequest<Wire.HistogramPayload>;
 
-export interface SurroundingRowsArgs extends RequestOwned {
+interface PageArgs {
+  offset?: number;
+  limit?: number;
+  /** Materialized cells only; independent of search scope and saved visibility. */
+  pageColumns?: string[];
+}
+
+export interface SurroundingRowsArgs extends RequestOwned, PageArgs {
   projectId: string;
   rowIndex: number;
   column: string;
@@ -217,12 +224,8 @@ export interface SurroundingRowsArgs extends RequestOwned {
 
 export type TimeAnalysisArgs = FilteredRequest<Wire.TimeAnalysisPayload>;
 
-export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned {
+export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned, PageArgs {
   projectId: string;
-  offset?: number;
-  limit?: number;
-  /** Materialized cells only; independent of search scope and saved visibility. */
-  pageColumns?: string[];
   /** Check these IDs against the whole result independently of the requested page. */
   selectedRowIds?: number[];
 }
@@ -546,6 +549,9 @@ class NativeBackend implements Backend {
         column: args.column,
         mode: args.mode,
         count: args.count,
+        offset: args.offset,
+        limit: args.limit,
+        pageColumns: args.pageColumns,
       },
     }, args);
   }

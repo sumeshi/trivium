@@ -4,13 +4,11 @@ use uuid::Uuid;
 use crate::analysis::dupes::DuplicateIndex;
 use crate::error::AppError;
 use crate::jobs::JobContext;
-use crate::models::ProjectRow;
-use crate::project_io::{is_internal_column, ProjectBatchReader, ProjectColumns};
-use crate::storage::load_flags;
+use crate::project_io::{is_internal_column, ProjectBatchReader};
 use crate::store::ProjectsStore;
-use polars::prelude::*;
 
-use super::query::materialize_page_rows;
+use super::rows::AnalysisRequest;
+pub use super::rows::AnalysisRowsResponse as DupesResponse;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -27,11 +25,6 @@ pub struct DupesPayload {
     pub mode: DupeMode,
 }
 
-#[derive(Debug, Serialize)]
-pub struct DupesResponse {
-    pub rows: Vec<ProjectRow>,
-}
-
 /// Rows whose key is repeated, or rows whose key appears once. Repeated keys keep every row.
 pub fn duplicate_rows(
     store: &ProjectsStore,
@@ -45,6 +38,18 @@ pub fn duplicate_rows_with_job(
     payload: DupesPayload,
     job: &JobContext,
 ) -> Result<DupesResponse, AppError> {
+    duplicate_rows_page(store, payload.into(), job)
+}
+
+pub fn duplicate_rows_page(
+    store: &ProjectsStore,
+    request: AnalysisRequest<DupesPayload>,
+    job: &JobContext,
+) -> Result<DupesResponse, AppError> {
+    let AnalysisRequest {
+        selection: payload,
+        page,
+    } = request;
     job.check_cancelled()?;
     if payload.columns.is_empty()
         || payload
@@ -60,15 +65,14 @@ pub fn duplicate_rows_with_job(
     if payload.columns.iter().any(|name| !schema.contains(name)) {
         return Err(AppError::Message("Column not found.".into()));
     }
-    let mut projection = payload.columns.clone();
+    let mut projection = payload.columns;
     projection.sort();
     projection.dedup();
     let mut keys = ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
     let mut index = DuplicateIndex::default();
     while let Some(batch) = keys.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        let columns = payload
-            .columns
+        let columns = projection
             .iter()
             .map(|name| {
                 batch
@@ -86,42 +90,5 @@ pub fn duplicate_rows_with_job(
         );
     }
     let indices = index.finish(payload.mode == DupeMode::Duplicates, job)?;
-    let project_columns = ProjectColumns::from_meta(&meta);
-    let flags = load_flags(&store.database_path(&meta.id)).map_err(AppError::from)?;
-    // Keys use only projected columns. Full row payloads are decoded one bounded
-    // batch at a time and retain their original source IDs.
-    let mut reader =
-        ProjectBatchReader::for_rows(&parquet_path, &schema, &indices).map_err(AppError::from)?;
-    let mut rows = Vec::with_capacity(indices.len());
-    while let Some(batch) = reader.next_with_job(job) {
-        let batch = batch.map_err(AppError::from)?;
-        let start = indices.partition_point(|id| *id < batch.offset);
-        let end = indices.partition_point(|id| *id < batch.offset + batch.frame.height());
-        let selected = &indices[start..end];
-        if !selected.is_empty() {
-            let local = selected
-                .iter()
-                .map(|id| (id - batch.offset) as u32)
-                .collect::<Vec<_>>();
-            let frame = batch
-                .frame
-                .take(&UInt32Chunked::from_vec("rows".into(), local))
-                .map_err(|error| AppError::from(anyhow::Error::from(error)))?;
-            rows.extend(materialize_page_rows(
-                &frame,
-                selected,
-                project_columns.columns(),
-                &flags,
-                &meta,
-            )?);
-        }
-        if indices[end..]
-            .first()
-            .is_none_or(|id| *id >= reader.current_row_group_end())
-        {
-            reader.skip_current_row_group();
-        }
-    }
-    job.check_cancelled()?;
-    Ok(DupesResponse { rows })
+    page.read(store, &meta, indices.into_iter(), job)
 }

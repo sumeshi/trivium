@@ -14,7 +14,7 @@ pub(super) use labels::{resolve_search_column, rewrite_search_scopes};
 pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
-pub(crate) use page::materialize_page_rows;
+pub(crate) use page::{materialize_row, page_projection};
 pub(super) use project_target::resolve_project_target_and_meta;
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::cache_remove_project;
@@ -31,10 +31,10 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectRow},
+    models::ProjectRow,
     project_io::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
-        ProjectColumns, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
+        INTERNAL_ROW_ID,
     },
     storage::{annotation_version_on, load_flags_on, load_page_flag_snapshot_on},
     store::ProjectsStore,
@@ -135,53 +135,8 @@ pub fn query_project_rows_with_selection(
         .filter(|name| !is_internal_column(name))
         .cloned()
         .collect();
-    // CSV originals are arrays of source strings and CSV cells are never null,
-    // so the page does not need `__original` to classify them. JSON cells use
-    // the original object to separate null from a missing key and preserve
-    // the per-cell JSON type.
-    let needs_original = meta.source_format.as_deref() != Some("csv");
-    let project_columns = ProjectColumns::from_meta(&meta);
-    let known_columns: std::collections::HashSet<&str> =
-        columns.iter().map(String::as_str).collect();
-    let requested = page_columns
-        .map(|names| {
-            let mut requested = std::collections::HashSet::new();
-            for name in names {
-                if !known_columns.contains(name.as_str()) {
-                    return Err(AppError::Message(format!("Unknown page column: {name:?}.")));
-                }
-                if !requested.insert(name.as_str()) {
-                    return Err(AppError::Message(format!(
-                        "Duplicate page column: {name:?}."
-                    )));
-                }
-            }
-            Ok(requested)
-        })
-        .transpose()?;
-    // Hidden columns are presentation-only. The page captures the visible
-    // columns, then `__original` (for missing/null cell kinds) and `__rowid`
-    // (to keep a non-empty projection when every data column is hidden).
-    let visible_columns: Vec<ColumnMeta> = project_columns
-        .columns()
-        .iter()
-        .filter(|column| known_columns.contains(column.id.as_str()))
-        .filter(|column| {
-            requested
-                .as_ref()
-                .is_none_or(|ids| ids.contains(column.id.as_str()))
-        })
-        .cloned()
-        .collect();
-
+    let (visible_columns, mut page_projection) = page_projection(&meta, page_columns)?;
     let color_rules = load_page_color_rules(&db, &project_dir, &columns);
-    let mut page_projection: Vec<String> = visible_columns
-        .iter()
-        .map(|column| column.id.clone())
-        .collect();
-    if needs_original && !visible_columns.is_empty() {
-        page_projection.push(INTERNAL_ORIGINAL.to_string());
-    }
     // Color rules may read a hidden column. Add only rule columns that are not
     // already part of the visible projection; they are evaluated separately
     // and never become row data or cells.

@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue, Value};
 use trivium_engine::import::parse_json_value;
 use trivium_engine::store::ProjectsStore;
@@ -38,11 +38,26 @@ impl Failure {
     }
 }
 
-pub(super) fn error(id: Option<Value>, code: &str, message: &str) -> Value {
-    json!({"version":1, "id":id, "ok":false, "error":{"code":code,"message":message}})
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Response {
+    Success {
+        version: u8,
+        id: Option<Value>,
+        ok: bool,
+        #[serde(flatten)]
+        output: dispatch::Output,
+    },
+    Error(Value),
 }
 
-pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Value {
+pub(super) fn error(id: Option<Value>, code: &str, message: &str) -> Response {
+    Response::Error(
+        json!({"version":1, "id":id, "ok":false, "error":{"code":code,"message":message}}),
+    )
+}
+
+pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
     // Deserialize the envelope directly so duplicate fields cannot be
     // collapsed into one key before serde validates the request structure.
     let request: Request<'_> = match serde_json::from_slice(line) {
@@ -95,15 +110,12 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Value {
         Err(failure) => return error(request.id, "invalid_params", &failure.to_string()),
     };
     match dispatch::dispatch(store, &request.method, params) {
-        Ok(output) => {
-            let mut response = json!({"version":1, "id":request.id, "ok":true});
-            // json! would serialize and copy the entire result tree again.
-            response["result"] = output.result;
-            if !output.warnings.is_empty() {
-                response["warnings"] = json!(output.warnings);
-            }
-            response
-        }
+        Ok(output) => Response::Success {
+            version: 1,
+            id: request.id,
+            ok: true,
+            output,
+        },
         Err(failure) => error(request.id, failure.code, &failure.message),
     }
 }

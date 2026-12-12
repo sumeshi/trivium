@@ -10,6 +10,8 @@ use std::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+mod analysis_pages;
+
 struct Session {
     child: Child,
     input: Option<ChildStdin>,

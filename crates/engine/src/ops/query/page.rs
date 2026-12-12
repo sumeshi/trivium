@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use polars::prelude::*;
 
 use crate::error::AppError;
 use crate::flags::normalize_flag_value;
 use crate::models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow};
+use crate::project_io::INTERNAL_ORIGINAL;
 use crate::value_utils::CellColumns;
 
 /// Parse once per query population, rather than splitting a combination for
@@ -69,6 +70,40 @@ pub(super) fn is_unrestricted_flag_filter(filter: Option<&str>) -> bool {
     FlagFilterMask::parse(filter).is_ok_and(|filter| filter.is_unrestricted())
 }
 
+pub(crate) fn page_projection(
+    meta: &ProjectMeta,
+    page_columns: Option<&[String]>,
+) -> Result<(Vec<ColumnMeta>, Vec<String>), AppError> {
+    let visible: Vec<_> = match page_columns {
+        None => meta.columns.clone(),
+        Some(names) => {
+            let known: HashSet<_> = meta.columns.iter().map(|column| &column.id).collect();
+            let mut requested = HashSet::new();
+            for name in names {
+                if !known.contains(name) {
+                    return Err(AppError::Message(format!("Unknown page column: {name:?}.")));
+                }
+                if !requested.insert(name) {
+                    return Err(AppError::Message(format!(
+                        "Duplicate page column: {name:?}."
+                    )));
+                }
+            }
+            meta.columns
+                .iter()
+                .filter(|column| requested.contains(&column.id))
+                .cloned()
+                .collect()
+        }
+    };
+    let mut projection: Vec<_> = visible.iter().map(|column| column.id.clone()).collect();
+    // JSON cell kinds distinguish missing keys from explicit nulls using the source record.
+    if !visible.is_empty() && meta.source_format.as_deref() != Some("csv") {
+        projection.push(INTERNAL_ORIGINAL.to_owned());
+    }
+    Ok((visible, projection))
+}
+
 /// Materializes a page from an already page-sized frame in display order.
 ///
 /// `row_ids[position]` is the original row id for `df`'s row `position`.
@@ -89,21 +124,33 @@ pub fn materialize_page_rows(
     let cell_columns = CellColumns::for_project(df, columns, meta)?;
     let mut rows = Vec::with_capacity(row_ids.len());
     for (position, &row_idx) in row_ids.iter().enumerate() {
-        let cells = cell_columns.build_row(position);
-        let entry = flags.get(&row_idx);
-        rows.push(ProjectRow {
-            row_index: row_idx,
-            cells,
-            flag: entry
-                .map(|entry| normalize_flag_value(&entry.flag))
-                .unwrap_or_default(),
-            memo: entry
-                .and_then(|entry| entry.memo.clone())
-                .filter(|memo| !memo.is_empty()),
-            tags: entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
-            bookmarked: entry.is_some_and(|entry| entry.bookmarked),
-            color: None,
-        });
+        rows.push(materialize_row(
+            &cell_columns,
+            position,
+            row_idx,
+            flags.get(&row_idx),
+        ));
     }
     Ok(rows)
+}
+
+pub(crate) fn materialize_row(
+    columns: &CellColumns,
+    position: usize,
+    row_idx: usize,
+    entry: Option<&FlagEntry>,
+) -> ProjectRow {
+    ProjectRow {
+        row_index: row_idx,
+        cells: columns.build_row(position),
+        flag: entry
+            .map(|entry| normalize_flag_value(&entry.flag))
+            .unwrap_or_default(),
+        memo: entry
+            .and_then(|entry| entry.memo.clone())
+            .filter(|memo| !memo.is_empty()),
+        tags: entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
+        bookmarked: entry.is_some_and(|entry| entry.bookmarked),
+        color: None,
+    }
 }

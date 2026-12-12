@@ -1,11 +1,17 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{
+    json,
+    value::{to_raw_value, RawValue},
+    Value,
+};
 use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStore};
 
 use super::protocol::Failure;
 
+#[derive(Serialize)]
 pub(super) struct Output {
-    pub result: Value,
+    pub result: Box<RawValue>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<trivium_engine::models::ProjectWarning>,
 }
 
@@ -13,6 +19,7 @@ type Operation = fn(&ProjectsStore, Value) -> Result<Output, Failure>;
 type Method = (&'static str, &'static [&'static [&'static str]], Operation);
 
 const PROJECT: &[&str] = &["projectId"];
+const PAGE: &[&str] = &["offset", "limit", "pageColumns"];
 const FILTERS: &[&str] = &[
     "search",
     "searchColumns",
@@ -82,20 +89,16 @@ static METHODS: &[Method] = &[
     ("load", &[PROJECT], |store, params| {
         operation(store, params, ops::projects::load_project)
     }),
-    (
-        "query",
-        &[PROJECT, FILTERS, SORT, &["offset", "limit", "pageColumns"]],
-        |store, params| {
-            operation(store, params, |store, page: PageRequest| {
-                ops::rows::query_project_rows_with_projection(
-                    store,
-                    page.query,
-                    page.page_columns.as_deref(),
-                    &JobContext::none(),
-                )
-            })
-        },
-    ),
+    ("query", &[PROJECT, FILTERS, SORT, PAGE], |store, params| {
+        operation(store, params, |store, page: PageRequest| {
+            ops::rows::query_project_rows_with_projection(
+                store,
+                page.query,
+                page.page_columns.as_deref(),
+                &JobContext::none(),
+            )
+        })
+    }),
     (
         "locate",
         &[PROJECT, FILTERS, SORT, &["rowIndex"]],
@@ -195,13 +198,21 @@ static METHODS: &[Method] = &[
     ),
     (
         "surround",
-        &[PROJECT, &["rowIndex", "column", "mode", "count"]],
-        |store, params| operation(store, params, ops::surround::surrounding_rows),
+        &[PROJECT, PAGE, &["rowIndex", "column", "mode", "count"]],
+        |store, params| {
+            operation(store, params, |store, request| {
+                ops::surround::surrounding_rows_page(store, request, &JobContext::none())
+            })
+        },
     ),
     (
         "dupes",
-        &[PROJECT, &["columns", "mode"]],
-        |store, params| operation(store, params, ops::dupes::duplicate_rows),
+        &[PROJECT, PAGE, &["columns", "mode"]],
+        |store, params| {
+            operation(store, params, |store, request| {
+                ops::dupes::duplicate_rows_page(store, request, &JobContext::none())
+            })
+        },
     ),
     (
         "diff",
@@ -217,7 +228,7 @@ static METHODS: &[Method] = &[
 ];
 
 fn encode(result: impl Serialize) -> Result<Output, Failure> {
-    let result = serde_json::to_value(result)
+    let result = to_raw_value(&result)
         .map_err(|error| Failure::new("encoding_failed", error.to_string()))?;
     Ok(Output {
         result,

@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::analysis::{
@@ -7,14 +7,11 @@ use crate::analysis::{
 };
 use crate::error::AppError;
 use crate::jobs::JobContext;
-use crate::models::ProjectRow;
-use crate::project_io::{
-    is_internal_column, read_page_rows_dataframe_with_job, ProjectBatchReader, ProjectColumns,
-};
-use crate::storage::load_flags;
+use crate::project_io::{is_internal_column, ProjectBatchReader};
 use crate::store::ProjectsStore;
 
-use super::query::materialize_page_rows;
+use super::rows::AnalysisRequest;
+pub use super::rows::AnalysisRowsResponse as SurroundingRowsResponse;
 
 /// `neighbors` takes `count` parsed rows before and after the anchor in time order.
 /// `window` takes parsed rows within `count` seconds of the anchor, inclusive.
@@ -36,11 +33,6 @@ pub struct SurroundingRowsPayload {
     pub count: u64,
 }
 
-#[derive(Debug, Serialize)]
-pub struct SurroundingRowsResponse {
-    pub rows: Vec<ProjectRow>,
-}
-
 struct TimedRow {
     index: usize,
     nanos: i64,
@@ -59,6 +51,18 @@ pub fn surrounding_rows_with_job(
     payload: SurroundingRowsPayload,
     job: &JobContext,
 ) -> Result<SurroundingRowsResponse, AppError> {
+    surrounding_rows_page(store, payload.into(), job)
+}
+
+pub fn surrounding_rows_page(
+    store: &ProjectsStore,
+    request: AnalysisRequest<SurroundingRowsPayload>,
+    job: &JobContext,
+) -> Result<SurroundingRowsResponse, AppError> {
+    let AnalysisRequest {
+        selection: payload,
+        page,
+    } = request;
     job.check_cancelled()?;
     if is_internal_column(&payload.column) {
         return Err(AppError::Message("Column not found.".into()));
@@ -75,7 +79,6 @@ pub fn surrounding_rows_with_job(
     if payload.row_index >= reader.total_rows() {
         return Err(AppError::Message("Row not found.".into()));
     }
-    let project_columns = ProjectColumns::from_meta(&meta);
     let mut timed = Vec::new();
     let mut kind = None;
     let mut inferred = KindFlags::default();
@@ -115,7 +118,7 @@ pub fn surrounding_rows_with_job(
         return Err(AppError::Message("Column is not datetime.".into()));
     }
     job.check_cancelled()?;
-    timed.sort_by(|left, right| {
+    timed.sort_unstable_by(|left, right| {
         left.nanos
             .cmp(&right.nanos)
             .then(left.index.cmp(&right.index))
@@ -125,45 +128,20 @@ pub fn surrounding_rows_with_job(
         .iter()
         .position(|row| row.index == payload.row_index)
         .ok_or_else(|| AppError::Message("Anchor row has no datetime.".into()))?;
-    let anchor_nanos = timed[anchor_at].nanos;
-    let selected: Vec<usize> = match payload.mode {
+    let selected = match payload.mode {
         SurroundMode::Neighbors => {
             let count = usize::try_from(payload.count).unwrap_or(usize::MAX);
             let start = anchor_at.saturating_sub(count);
             let end = anchor_at.saturating_add(count).min(timed.len() - 1);
-            timed[start..=end].iter().map(|row| row.index).collect()
+            &timed[start..=end]
         }
         SurroundMode::Window => {
+            let anchor = i128::from(timed[anchor_at].nanos);
             let window = i128::from(payload.count) * 1_000_000_000;
-            timed
-                .iter()
-                .filter(|row| (i128::from(row.nanos) - i128::from(anchor_nanos)).abs() <= window)
-                .map(|row| row.index)
-                .collect()
+            let start = timed.partition_point(|row| i128::from(row.nanos) < anchor - window);
+            let end = timed.partition_point(|row| i128::from(row.nanos) <= anchor + window);
+            &timed[start..end]
         }
     };
-    job.check_cancelled()?;
-    let selected_frame = read_page_rows_dataframe_with_job(&parquet_path, &schema, &selected, job)
-        .map_err(AppError::from)?;
-    let flags = load_flags(&store.database_path(&meta.id)).map_err(AppError::from)?;
-    let mut rows = Vec::with_capacity(selected.len());
-    for (batch, ids) in selected
-        .chunks(crate::project_io::PROJECT_BATCH_ROWS)
-        .enumerate()
-    {
-        job.check_cancelled()?;
-        let frame = selected_frame.slice(
-            (batch * crate::project_io::PROJECT_BATCH_ROWS) as i64,
-            ids.len(),
-        );
-        rows.extend(materialize_page_rows(
-            &frame,
-            ids,
-            project_columns.columns(),
-            &flags,
-            &meta,
-        )?);
-    }
-    job.check_cancelled()?;
-    Ok(SurroundingRowsResponse { rows })
+    page.read(store, &meta, selected.iter().map(|row| row.index), job)
 }
