@@ -4,8 +4,13 @@ use chrono::SecondsFormat;
 use serde::Deserialize;
 
 use crate::{
-    analysis::group_time::GroupGranularity, error::AppError, jobs::JobContext,
-    models::ProjectSummary, project_io::ProjectColumns, store::ProjectsStore,
+    analysis::group_time::GroupGranularity,
+    error::AppError,
+    export::csv::data_headers,
+    jobs::JobContext,
+    models::{ProjectMeta, ProjectSummary},
+    search::fold_case,
+    store::ProjectsStore,
 };
 
 use super::{build_tree, BTreeMap, GroupTreeNode, GroupTreePayload, ResultRequest};
@@ -75,13 +80,7 @@ pub fn open_group_csv(
         SecondsFormat::Nanos,
     )?;
     sort_tree(&mut result.nodes, payload.sort_by, payload.sort_direction);
-    let columns = ProjectColumns::from_meta(&source);
-    let mut headers: Vec<_> = result.columns.iter().map(|id| columns.label(id)).collect();
-    append_metric_header(&mut headers, "Count");
-    if include_times {
-        append_metric_header(&mut headers, "First seen");
-        append_metric_header(&mut headers, "Last seen");
-    }
+    let headers = group_headers(&source, &result.columns, include_times);
     let missing_labels = missing_labels(&result.nodes, result.columns.len());
     let source_name = source.source_file_name.as_deref().unwrap_or(&source.name);
     let filename = format!("groups-{}.csv", derived_csv::safe_name(&source.name));
@@ -125,17 +124,29 @@ pub fn open_group_csv(
     derived_csv::finish_result(store, &source, grouped, source_columns, None, job)
 }
 
-fn append_metric_header(headers: &mut Vec<String>, label: &str) {
-    let mut header = label.to_owned();
-    let mut suffix = 2;
-    while headers
+fn group_headers(source: &ProjectMeta, columns: &[String], include_times: bool) -> Vec<String> {
+    let mut headers = data_headers(source, columns);
+    // A portable rule for an omitted source column must not bind to a metric.
+    let reserved: HashSet<_> = source
+        .columns
         .iter()
-        .any(|existing| existing.eq_ignore_ascii_case(&header))
-    {
-        header = format!("{label} ({suffix})");
-        suffix += 1;
+        .flat_map(|column| [fold_case(&column.label), fold_case(&column.source)])
+        .collect();
+    let metric = |label: &str| {
+        let mut header = label.to_owned();
+        let mut suffix = 2;
+        while reserved.contains(&fold_case(&header)) {
+            header = format!("{label} ({suffix})");
+            suffix += 1;
+        }
+        header
+    };
+    headers.push(metric("Count"));
+    if include_times {
+        headers.push(metric("First seen"));
+        headers.push(metric("Last seen"));
     }
-    headers.push(header);
+    headers
 }
 
 fn is_missing(node: &GroupTreeNode) -> bool {

@@ -12,18 +12,24 @@ use crate::{
     error::AppError,
     import::csv::{validate_width, MAX_CSV_COLUMNS},
     jobs::JobContext,
+    models::ProjectMeta,
     ops::{
         analysis_data::AnalysisSource,
         query::{QuerySpec, ResultRequest},
     },
-    project_io::{ProjectColumns, INTERNAL_ROW_ID},
+    project_io::INTERNAL_ROW_ID,
     store::ProjectsStore,
     value_utils::anyvalue_text,
 };
 use anyhow::Context;
 use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, SerWriter};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+    path::PathBuf,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 /// Export selection.
@@ -150,26 +156,7 @@ pub fn export_project_with_job(
             "Select at least one output column.".into(),
         ));
     }
-    let project_columns = ProjectColumns::from_meta(&source.meta);
-    let data_headers: Vec<String> = columns
-        .iter()
-        .map(|id| {
-            project_columns
-                .columns()
-                .iter()
-                .find(|column| &column.id == id)
-                .map(|column| {
-                    // The importer gives an unnamed CSV column a display
-                    // label while keeping its empty source header.
-                    if column.source.is_empty() {
-                        String::new()
-                    } else {
-                        column.label.clone()
-                    }
-                })
-                .unwrap_or_else(|| id.clone())
-        })
-        .collect();
+    let data_headers = data_headers(&source.meta, &columns);
     let mut warnings = Vec::new();
     if !include_annotations {
         let annotations = crate::annotation_columns::annotation_sources(&source.meta);
@@ -405,6 +392,26 @@ fn export_ids(
         }
         other => Err(AppError::Message(format!("Unknown export scope: {other}."))),
     }
+}
+
+pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<String> {
+    // Generated labels for unnamed CSV fields must never become source names.
+    let headers: HashMap<_, _> = source
+        .columns
+        .iter()
+        .map(|column| {
+            let header = if column.source.is_empty() {
+                &column.source
+            } else {
+                &column.label
+            };
+            (&column.id, header)
+        })
+        .collect();
+    columns
+        .iter()
+        .map(|id| headers.get(id).copied().unwrap_or(id).clone())
+        .collect()
 }
 
 fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppError> {

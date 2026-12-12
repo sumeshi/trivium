@@ -9,10 +9,12 @@ use serde_json::Value;
 use trivium_engine::{
     error::AppError,
     ioc::read_ioc_csv,
+    jobs::JobContext,
     models::{IocCellMatch, IocEntry, ProjectMeta},
     ops::{
         export::{export_project, ExportProjectPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
+        group::open_group_csv,
         iocs::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
@@ -363,6 +365,60 @@ fn unnamed_csv_headers_keep_their_source_identity_and_named_ioc_bindings_after_e
     assert_eq!(fs::read_to_string(path).unwrap(), "\"\"\nleft\n");
     assert_eq!(imported.columns[0].source, "");
     assert_eq!(imported.total_records, 1);
+}
+
+#[test]
+fn group_headers_do_not_bind_omitted_source_rules_to_metrics_or_unnamed_columns() {
+    let fixture = Fixture::new();
+    let source = fixture.case(
+        "events.csv",
+        concat!(
+            "category,,column 2,Count,count (2),First seen,Last seen,time\n",
+            "X,key,none,5,a,b,c,2026-01-01T00:00:00Z\n",
+            "X,key,none,4,a,b,c,2026-01-01T00:01:00Z\n",
+            "Y,none,key,2,a,b,c,2026-01-01T00:02:00Z\n",
+        ),
+    );
+    let group = |names: &[&str]| {
+        let request = serde_json::json!({
+            "projectId": source.id,
+            "groupColumns": names.iter().map(|name| column(&source, name)).collect::<Vec<_>>(),
+            "timeColumn": column(&source, "time")
+        });
+        open_group_csv(
+            &fixture.store,
+            serde_json::from_value(request).unwrap(),
+            &JobContext::none(),
+        )
+        .unwrap()
+        .meta
+    };
+    let omitted = group(&["category", ""]);
+    assert_eq!(
+        omitted
+            .columns
+            .iter()
+            .map(|c| c.source.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "category",
+            "",
+            "Count (3)",
+            "First seen (2)",
+            "Last seen (2)"
+        ]
+    );
+    let retained = group(&["category", "", "column 2", "Count"]);
+    let path = fixture.root.join("rule.csv");
+    for (name, value) in [("Count", "2"), ("column 2", "key")] {
+        fixture
+            .export(source.id, &path, vec![cell(column(&source, name), value)])
+            .unwrap();
+        let error = fixture.import(omitted.id, &path).unwrap_err().to_string();
+        assert!(error.contains("was not found"), "{error}");
+        let entries = fixture.import(retained.id, &path).unwrap();
+        assert_eq!(entries[0].cell, cell(column(&retained, name), value).cell);
+    }
 }
 
 fn query_rule(query: &str) -> IocEntry {
