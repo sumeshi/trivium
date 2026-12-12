@@ -170,7 +170,7 @@ fn missing_profile_is_built_once_then_invalidated_by_data_signature() {
 
     // Changed data invalidates the cached profile for the same column IDs.
     let values = ["changed", "text", "rows"];
-    let mut replacement = DataFrame::new_infer_height(vec![
+    let replacement = DataFrame::new_infer_height(vec![
         Series::new(meta.columns[0].id.as_str().into(), values).into(),
         Series::new(
             "__original".into(),
@@ -181,9 +181,7 @@ fn missing_profile_is_built_once_then_invalidated_by_data_signature() {
         Series::new("__trivium_source_record".into(), [2_i64, 3, 4]).into(),
     ])
     .unwrap();
-    ParquetWriter::new(File::create(dir.join("data.parquet")).unwrap())
-        .finish(&mut replacement)
-        .unwrap();
+    common::rewrite_case_data(&store, meta.id, &replacement);
     reset_project_read_counters();
     let changed = load_project_with_job(
         &store,
@@ -333,3 +331,5 @@ fn stale_parser_profile_refreshes_once_without_changing_widths_or_investigation(
     assert_eq!(project_read_stats().decoded_rows, 0);
     assert_eq!(project_full_reads(), 0);
 }
+
+mod common;

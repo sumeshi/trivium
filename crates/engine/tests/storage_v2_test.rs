@@ -342,7 +342,7 @@ fn unsupported_storage_versions_are_rejected() {
     let (store, id) = create_project_fixture(&root);
     let mut meta = store.try_find(&id).unwrap().unwrap();
     validate_project_storage(&meta).unwrap();
-    for version in [0, 1, 3] {
+    for version in [0, 1, 4] {
         meta.storage_version = version;
         let error = validate_project_storage(&meta).unwrap_err();
         assert!(error
@@ -363,4 +363,23 @@ fn column_mapping_uses_only_recorded_metadata() {
         assert!(is_internal_column(name));
     }
     let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn unmarked_data_needs_matching_legacy_metadata_and_cannot_replace_a_new_case() {
+    let root = tempfile::tempdir().unwrap();
+    let (store, id) = create_project_fixture(root.path());
+    let dir = store.project_dir(&id);
+    let load = || load_project(&store, ProjectRequest { project_id: id });
+    load().unwrap();
+    let original = store.try_find(&id).unwrap().unwrap();
+    let check = |change: fn(&mut ProjectMeta), expected: &str| {
+        let mut meta = original.clone();
+        change(&mut meta);
+        trivium_engine::storage::update_project_meta(&dir, |m| *m = meta).unwrap();
+        assert!(load().unwrap_err().to_string().contains(expected));
+    };
+    check(|m| m.total_records += 1, "row count");
+    check(|m| m.columns[0].id = "unknown".into(), "columns");
+    check(|m| m.storage_version = 3, "data ID");
 }

@@ -19,7 +19,7 @@ use trivium_engine::{
     },
     project_io::{
         last_column_read_projection, project_full_reads, project_page_reads, project_read_stats,
-        read_project_dataframe, reset_project_read_counters, write_project_dataframe,
+        read_project_dataframe, reset_project_read_counters,
     },
     store::ProjectsStore,
 };
@@ -690,7 +690,7 @@ fn changed_data_rejects_both_exact_and_refinement_results_without_reassigning_ro
             Series::new(f.col("command").into(), ["powershell"; 8]).into(),
         )
         .unwrap();
-    write_project_dataframe(&path, &mut frame).unwrap();
+    common::rewrite_case_data(&f.store, f.id, &frame);
     fs::OpenOptions::new()
         .write(true)
         .open(&path)
@@ -846,3 +846,5 @@ fn sparse_refinement_preserves_original_ids_across_decoded_batch_boundaries() {
     assert_eq!(f.locate(8195, &spec).position, None);
     compare_fresh(&f, &spec, &[1, 16409]);
 }
+
+mod common;

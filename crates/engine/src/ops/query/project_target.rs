@@ -17,10 +17,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::{FlagEntry, ProjectMeta},
-    project_io::{
-        is_internal_column, read_project_columns_with_job, read_project_schema_and_row_count,
-        record_column_read_projection,
-    },
+    project_io::{read_project_columns_with_job, record_column_read_projection},
     storage::load_flag_snapshot,
     store::ProjectsStore,
 };
@@ -56,10 +53,7 @@ pub(in crate::ops) fn resolve_project_target_and_meta(
     job: &JobContext,
 ) -> Result<(ProjectMeta, ResolvedProjectTarget), AppError> {
     job.check_cancelled()?;
-    let meta = store
-        .try_find(&project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (meta, _) = store.project_data(&project_id)?;
     job.check_cancelled()?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
@@ -74,15 +68,11 @@ pub(super) fn resolve_project_target_with_resolved_labels(
     spec: &QuerySpec,
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
-    let path = store.project_dir(&meta.id).join("data.parquet");
-    if !path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-    let (schema, total_rows) = read_project_schema_and_row_count(&path).map_err(AppError::from)?;
-    let columns: Vec<String> = schema
+    let total_rows = meta.total_records;
+    let columns = meta
+        .columns
         .iter()
-        .filter(|name| !is_internal_column(name))
-        .cloned()
+        .map(|column| column.id.clone())
         .collect();
     job.check_cancelled()?;
     let snapshot = load_flag_snapshot(&store.database_path(&meta.id)).map_err(AppError::from)?;

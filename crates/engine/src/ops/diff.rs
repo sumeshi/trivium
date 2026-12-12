@@ -13,7 +13,7 @@ use crate::export::write_checked_csv;
 use crate::import::csv::MAX_CSV_COLUMNS;
 use crate::jobs::JobContext;
 use crate::models::ProjectMeta;
-use crate::project_io::{is_internal_column, read_project_schema_columns, ProjectBatchReader};
+use crate::project_io::{is_internal_column, ProjectBatchReader};
 use crate::store::ProjectsStore;
 use crate::value_utils::analysis_key;
 
@@ -208,15 +208,8 @@ fn load_keys(
     job: &JobContext,
 ) -> Result<(ProjectMeta, ProjectBatchReader, Vec<String>), AppError> {
     job.check_cancelled()?;
-    let meta = store
-        .try_find(id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (meta, schema) = store.project_data(id)?;
     let path = store.project_dir(&meta.id).join("data.parquet");
-    if !path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-    let schema = read_project_schema_columns(&path).map_err(AppError::from)?;
     let lookup = schema
         .iter()
         .filter(|name| !is_internal_column(name))

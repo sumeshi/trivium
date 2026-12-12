@@ -105,7 +105,7 @@ source_path: string | null,
  */
 import_report?: ImportReport,
 /**
- * Version 2 stores internal column ids and the original record.
+ * Version 3 also binds the Parquet footer to the case ID.
  */
 storage_version: number, columns: Array<ColumnMeta>, datetime_formats?: { [key in string]?: string }, };
 export type ProjectSummary = { meta: ProjectMeta, };

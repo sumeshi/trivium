@@ -298,9 +298,7 @@ fn inactive_cases_retain_no_database_handles() {
 #[test]
 fn unknown_flags_are_unflagged_without_losing_raw_annotations() {
     let fixture = Fixture::new();
-    let id = Uuid::new_v4();
-    let store = ProjectsStore::new(fixture.path().into()).unwrap();
-    store.insert(meta(id)).unwrap();
+    let (store, id) = fixture.import_csv("name\nAlice\n");
     let update = |flag: &str| {
         crate::ops::flags::update_annotation(
             &store,

@@ -86,10 +86,7 @@ pub fn open_nearby_csv(
     if payload.minutes == 0 {
         return Err(AppError::Message("Choose a positive time window.".into()));
     }
-    let source = store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (source, _) = store.project_data(&payload.project_id)?;
     let datetime_format = source.datetime_format(&payload.column_id)?;
     let anchor = get_cell_with_meta(store, &source, payload.row_index, &payload.column_id, job)?
         .datetime_nanos

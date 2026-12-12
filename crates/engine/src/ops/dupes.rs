@@ -5,9 +5,7 @@ use crate::analysis::dupes::DuplicateIndex;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::ProjectRow;
-use crate::project_io::{
-    is_internal_column, read_project_schema_columns, ProjectBatchReader, ProjectColumns,
-};
+use crate::project_io::{is_internal_column, ProjectBatchReader, ProjectColumns};
 use crate::storage::load_flags;
 use crate::store::ProjectsStore;
 use polars::prelude::*;
@@ -56,16 +54,9 @@ pub fn duplicate_rows_with_job(
     {
         return Err(AppError::Message("Column not found.".into()));
     }
-    let meta = store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (meta, schema) = store.project_data(&payload.project_id)?;
     let project_dir = store.project_dir(&meta.id);
     let parquet_path = project_dir.join("data.parquet");
-    if !parquet_path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-    let schema = read_project_schema_columns(&parquet_path).map_err(AppError::from)?;
     if payload.columns.iter().any(|name| !schema.contains(name)) {
         return Err(AppError::Message("Column not found.".into()));
     }

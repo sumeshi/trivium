@@ -11,7 +11,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::{ColumnMeta, ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
-    project_io::read_project_schema_columns,
+    project_io::project_data_schema,
     storage::{save_column_metrics, save_flags},
     store::ProjectsStore,
 };
@@ -164,12 +164,15 @@ pub fn list_projects(store: &ProjectsStore) -> Result<ProjectListing, AppError> 
             continue;
         }
         let directory = store.project_dir(&meta.id);
-        match directory.try_exists() {
-            Ok(true) => result.push(ProjectSummary { meta }),
-            Ok(false) => (),
+        match project_data_schema(&directory.join("data.parquet"), &meta) {
+            Ok(_) => result.push(ProjectSummary { meta }),
+            Err(_) if matches!(directory.try_exists(), Ok(false)) => (),
             Err(error) => warnings.push(ProjectWarning {
                 project_id: Some(meta.id),
-                message: format!("Cannot verify saved case {}: {error}", directory.display()),
+                message: format!(
+                    "Cannot verify saved case {}. Its files were preserved. {error:#}",
+                    directory.display()
+                ),
             }),
         }
     }
@@ -303,6 +306,7 @@ fn create_project_impl(
         &prepared.path,
         &parquet_path,
         parse::ParseOptions {
+            project_id,
             format: source_format,
             delimiter: payload.delimiter.as_deref(),
             restore_annotations,
@@ -380,7 +384,7 @@ fn create_project_impl(
         save_column_metrics(staging.path(), column_max_chars).map_err(AppError::from)?;
     }
 
-    let schema = read_project_schema_columns(&parquet_path).map_err(AppError::from)?;
+    let schema = project_data_schema(&parquet_path, &metadata).map_err(AppError::from)?;
     save_import_profile(
         staging.path(),
         metadata.total_records,

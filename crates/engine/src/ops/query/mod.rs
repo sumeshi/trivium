@@ -34,7 +34,7 @@ use crate::{
     models::{ColumnMeta, ProjectRow},
     project_io::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
-        read_project_schema_and_row_count, ProjectColumns, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
+        ProjectColumns, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
     },
     storage::{load_flag_snapshot_on, load_page_flag_snapshot_on, project_revision_on},
     store::ProjectsStore,
@@ -125,19 +125,11 @@ pub fn query_project_rows_with_selection(
 ) -> Result<QueryRowsResponse, AppError> {
     job.check_cancelled()?;
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
-    let (meta, mut db) = store
-        .open_project(&payload.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (meta, schema_columns, mut db) = store.open_project_data(&payload.project_id)?;
     payload.spec.resolve_search_labels(&meta.columns)?;
     let project_dir = store.project_dir(&meta.id);
     let parquet_path = project_dir.join("data.parquet");
-    if !parquet_path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-
-    let (schema_columns, total_rows) =
-        read_project_schema_and_row_count(&parquet_path).map_err(AppError::from)?;
+    let total_rows = meta.total_records;
     let columns: Vec<String> = schema_columns
         .iter()
         .filter(|name| !is_internal_column(name))

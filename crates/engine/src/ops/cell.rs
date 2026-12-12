@@ -140,10 +140,7 @@ pub fn get_row_cells_with_job(
 }
 
 fn project_meta(store: &ProjectsStore, project_id: Uuid) -> Result<ProjectMeta, AppError> {
-    store
-        .try_find(&project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))
+    Ok(store.project_data(&project_id)?.0)
 }
 
 fn read_cell_row(
@@ -154,9 +151,6 @@ fn read_cell_row(
     job: &JobContext,
 ) -> Result<DataFrame, AppError> {
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");
-    if !parquet_path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
     if row_index >= meta.total_records {
         return Err(AppError::Message("Row not found.".into()));
     }

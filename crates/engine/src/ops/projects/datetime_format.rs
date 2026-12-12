@@ -11,7 +11,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::ProjectMeta,
-    project_io::{read_project_schema_and_row_count, ProjectBatchReader, ProjectColumns},
+    project_io::{ProjectBatchReader, ProjectColumns},
     storage::update_project_meta,
     store::ProjectsStore,
     value_utils::anyvalue_text,
@@ -58,7 +58,7 @@ pub fn preview_datetime_format(
         .as_deref()
         .map(DateTimeFormat::compile)
         .transpose()?;
-    let meta = project_column(store, &request)?;
+    let (meta, _) = project_column(store, &request)?;
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut samples = Vec::with_capacity(SAMPLE_LIMIT);
     for batch in ProjectBatchReader::for_range(
@@ -99,18 +99,23 @@ pub fn save_datetime_format(
     store: &ProjectsStore,
     request: DateTimeFormatRequest,
 ) -> Result<DateTimeFormatSetting, AppError> {
-    let meta = project_column(store, &request)?;
+    let (meta, schema) = project_column(store, &request)?;
     let dir = store.project_dir(&meta.id);
     let column_kind = if let Some(pattern) = &request.pattern {
         DateTimeFormat::compile(pattern)?;
         "datetime".into()
     } else {
-        let (schema, rows) = read_project_schema_and_row_count(&dir.join("data.parquet"))?;
         let columns = ProjectColumns::from_meta(&meta);
-        load_profile(&dir, rows, &schema, &columns, &JobContext::none())?
-            .kinds
-            .remove(&request.column_id)
-            .unwrap_or_else(|| "null".into())
+        load_profile(
+            &dir,
+            meta.total_records,
+            &schema,
+            &columns,
+            &JobContext::none(),
+        )?
+        .kinds
+        .remove(&request.column_id)
+        .unwrap_or_else(|| "null".into())
     };
 
     let mut committed = None;
@@ -133,10 +138,8 @@ pub fn save_datetime_format(
 fn project_column(
     store: &ProjectsStore,
     request: &DateTimeFormatRequest,
-) -> Result<ProjectMeta, AppError> {
-    let meta = store
-        .try_find(&request.project_id)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+) -> Result<(ProjectMeta, Vec<String>), AppError> {
+    let (meta, schema) = store.project_data(&request.project_id)?;
     if !meta
         .columns
         .iter()
@@ -144,5 +147,5 @@ fn project_column(
     {
         return Err(AppError::Message("Column not found.".into()));
     }
-    Ok(meta)
+    Ok((meta, schema))
 }

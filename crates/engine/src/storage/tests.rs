@@ -29,6 +29,25 @@ impl Fixture {
         insert_project_meta(fixture.path(), &meta(Uuid::new_v4())).unwrap();
         fixture
     }
+    fn import_csv(&self, csv: &str) -> (ProjectsStore, Uuid) {
+        use crate::ops::projects::{create_project, CreateProjectPayload};
+
+        let store = ProjectsStore::new(self.path().into()).unwrap();
+        let source = self.path().join("events.csv");
+        fs::write(&source, csv).unwrap();
+        let project = create_project(
+            &store,
+            CreateProjectPayload {
+                path: source.to_string_lossy().into_owned(),
+                description: None,
+                delimiter: None,
+                restore_annotations: None,
+                import_options: None,
+            },
+        )
+        .unwrap();
+        (store, project.meta.id)
+    }
     fn path(&self) -> &Path {
         &self.0
     }

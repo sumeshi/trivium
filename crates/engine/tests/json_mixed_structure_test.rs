@@ -13,7 +13,7 @@ use trivium_engine::{
         projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
-    project_io::{read_original_records, read_project_dataframe, write_project_dataframe},
+    project_io::{read_original_records, read_project_dataframe},
     store::ProjectsStore,
 };
 use uuid::Uuid;
@@ -64,7 +64,7 @@ fn existing_case_reads_preserve_storage_original_records_and_saved_annotations()
             Series::new(parent.as_str().into(), [None, Some("bar")]).into(),
         )
         .unwrap();
-    write_project_dataframe(&path, &mut frame).unwrap();
+    common::rewrite_case_data(&store, meta.id, &frame);
     let original_bytes = fs::read(&path).unwrap();
     update_annotation(
         &store,

@@ -7,7 +7,7 @@ use crate::{
     ioc::load_ioc_entries,
     jobs::JobContext,
     models::{LoadProjectResponse, ProjectSummary},
-    project_io::{read_project_schema_and_row_count, ProjectColumns},
+    project_io::ProjectColumns,
     storage::load_color_rules,
     store::ProjectsStore,
 };
@@ -28,13 +28,9 @@ pub fn load_column_kinds_with_job(
     job: &JobContext,
 ) -> Result<HashMap<String, String>, AppError> {
     job.check_cancelled()?;
-    let meta = store
-        .try_find(&project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (meta, schema) = store.project_data(&project_id)?;
     let dir = store.project_dir(&meta.id);
-    let path = dir.join("data.parquet");
-    let (schema, rows) = read_project_schema_and_row_count(&path).map_err(AppError::from)?;
+    let rows = meta.total_records;
     let columns = ProjectColumns::from_meta(&meta);
     Ok(effective_kinds(
         &meta,
@@ -48,16 +44,9 @@ pub fn load_project_with_job(
     job: &JobContext,
 ) -> Result<LoadProjectResponse, AppError> {
     job.check_cancelled()?;
-    let meta = store
-        .try_find(&request.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (meta, schema) = store.project_data(&request.project_id)?;
     let dir = store.project_dir(&meta.id);
-    let path = dir.join("data.parquet");
-    if !path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-    let (schema, rows) = read_project_schema_and_row_count(&path).map_err(AppError::from)?;
+    let rows = meta.total_records;
     let columns = ProjectColumns::from_meta(&meta);
     let profile = load_profile(&dir, rows, &schema, &columns, job)?;
     job.check_cancelled()?;

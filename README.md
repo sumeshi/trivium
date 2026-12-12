@@ -194,7 +194,9 @@ The Windows version requires [Microsoft Edge WebView2 Runtime](https://developer
 
 ### Upgrading to 0.5
 
-Use the 0.5 desktop and CLI together. Before opening an existing workspace with 0.5, keep a backup if you plan to use an earlier version again. Earlier versions can fail to read a workspace written by 0.5 or overwrite its annotation count.
+Use matching desktop and CLI builds. New imports store the case ID in both the database and the data file. Trivium 0.5.0 and earlier cannot open these new cases. Existing 0.5.0 cases remain readable without conversion.
+
+Back up and restore each case directory as a unit. Trivium checks the row count and column IDs when opening older cases, but those checks cannot distinguish files with the same layout and row count.
 
 If Trivium reports that a saved Groups filter is obsolete, rebuild the affected rule in **Filter → Rules**. If a saved pattern uses an obsolete built-in definition, select the current built-in separately and review the matches before saving it.
 

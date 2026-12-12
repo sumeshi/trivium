@@ -24,6 +24,7 @@ pub(super) struct ImportedSource {
 }
 
 pub(super) struct ParseOptions<'a> {
+    pub project_id: uuid::Uuid,
     pub format: &'a str,
     pub delimiter: Option<&'a str>,
     pub restore_annotations: bool,
@@ -60,7 +61,8 @@ pub(super) fn import_batches(
         json_columns,
     )?;
     let columns = importer.columns().to_vec();
-    let mut writer = BatchDataWriter::create(parquet_path, &columns).map_err(AppError::from)?;
+    let mut writer = BatchDataWriter::create(parquet_path, &columns, config.project_id)
+        .map_err(AppError::from)?;
     let ids = columns
         .iter()
         .map(|column| column.id.clone())
@@ -110,7 +112,8 @@ fn import_csv(
         },
     )?;
     let columns = importer.columns().to_vec();
-    let mut writer = BatchDataWriter::create(parquet_path, &columns).map_err(AppError::from)?;
+    let mut writer = BatchDataWriter::create(parquet_path, &columns, config.project_id)
+        .map_err(AppError::from)?;
     let ids = columns
         .iter()
         .map(|column| column.id.clone())

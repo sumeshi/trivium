@@ -3,9 +3,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{
-    error::AppError, jobs::JobContext, project_io::read_project_row_count, store::ProjectsStore,
-};
+use crate::{error::AppError, jobs::JobContext, store::ProjectsStore};
 
 use super::{
     page_read::is_unconditional_page, project_target::resolve_project_target_with_resolved_labels,
@@ -45,20 +43,12 @@ pub fn locate_project_row_with_job(
     job: &JobContext,
 ) -> Result<LocateRowResponse, AppError> {
     job.check_cancelled()?;
-    let meta = store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    let (meta, _) = store.project_data(&payload.project_id)?;
     payload.spec.resolve_search_labels(&meta.columns)?;
     let project_dir = store.project_dir(&meta.id);
     let parquet_path = project_dir.join("data.parquet");
-    if !parquet_path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
-    let total_rows = read_project_row_count(&parquet_path).map_err(AppError::from)?;
-    // The ordinary source-order view needs no schema scan or resolved-id vector.
+    let total_rows = meta.total_records;
     if is_unconditional_page(&payload.spec) {
         job.check_cancelled()?;
         job.report_progress(3, Some(3), Some("Row location ready".into()));

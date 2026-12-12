@@ -52,7 +52,7 @@ impl Session {
             .unwrap_or_else(|error| panic!("stdout is not JSON protocol: {line:?}: {error}"))
     }
 
-    fn call(&mut self, method: &str, params: Value) -> Value {
+    fn request(&mut self, method: &str, params: Value) -> Value {
         self.id += 1;
         let mut request =
             serde_json::to_vec(&json!({"version":1,"id":self.id,"method":method,"params":params}))
@@ -61,6 +61,11 @@ impl Session {
         let response = self.raw(&request);
         assert_eq!(response["version"], 1);
         assert_eq!(response["id"], self.id);
+        response
+    }
+
+    fn call(&mut self, method: &str, params: Value) -> Value {
+        let response = self.request(method, params);
         assert_eq!(response["ok"], true, "{response}");
         response["result"].clone()
     }
@@ -829,5 +834,68 @@ fn listing_reports_each_unreadable_directory_alongside_healthy_projects() {
     let rows = cli.call("query", json!({"projectId":good["meta"]["id"]}));
     assert_eq!(rows["total_rows"], 2);
     assert_eq!(fs::read(corrupt).unwrap(), b"invalid database");
+    cli.finish();
+}
+
+#[test]
+fn restored_data_must_belong_to_the_case_before_reading_or_annotating_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cli = Session::start(root.path());
+    let import = |cli: &mut Session, name: &str| {
+        let path = root.path().join(format!("{name}.csv"));
+        fs::write(&path, format!("name\n{name}\n")).unwrap();
+        cli.call("import", json!({"path":path}))["meta"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let a = import(&mut cli, "Alice");
+    let b = import(&mut cli, "Carol");
+    let data = |id: &str| root.path().join("projects").join(id).join("data.parquet");
+    let output = root.path().join("out.csv");
+    let project = json!({"projectId":a});
+    cli.call(
+        "update_flag",
+        json!({"projectId":a,"row_index":0,"memo":"Alice only","flag":"critical"}),
+    );
+    let warm = json!({"projectId":a, "search":"Alice"});
+    let before = cli.call("query", warm.clone());
+    let saved = fs::read(data(&a)).unwrap();
+    fs::copy(data(&b), data(&a)).unwrap();
+    let listing = cli.request("list", json!({}));
+    assert_eq!(listing["result"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["result"][0]["meta"]["id"], b);
+    assert_eq!(listing["warnings"][0]["project_id"], a);
+    for (method, params) in [
+        ("load", project.clone()),
+        ("query", project.clone()),
+        ("query", warm.clone()),
+        (
+            "cell",
+            json!({"projectId":a,"columnId":"c000001","rowIndex":0}),
+        ),
+        (
+            "update_flag",
+            json!({"projectId":a,"row_index":0,"flag":"safe"}),
+        ),
+        (
+            "bulk_preview",
+            json!({"projectId":a,"target":"all","memo":"changed"}),
+        ),
+        ("export", json!({"projectId":a,"destination":output})),
+    ] {
+        let response = cli.request(method, params);
+        assert_eq!(response["error"]["code"], "operation_failed", "{response}");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("data ID"),
+            "{response}"
+        );
+    }
+    assert!(!output.exists());
+    fs::write(data(&a), saved).unwrap();
+    assert_eq!(cli.call("query", warm), before);
     cli.finish();
 }

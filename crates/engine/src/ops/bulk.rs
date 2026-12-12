@@ -13,7 +13,8 @@ use crate::{
 };
 
 use super::query::{
-    is_unconditional_page, resolve_project_target, selected_in_result, spec_token_json, QuerySpec,
+    is_unconditional_page, resolve_project_target, resolve_project_target_and_meta,
+    selected_in_result, spec_token_json, QuerySpec,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,25 +69,17 @@ fn resolve_bulk_target(
     job.check_cancelled()?;
     payload.patch.validate()?;
     payload.spec.validate_filter()?;
-    let meta = store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
     let mut spec = payload.spec.clone();
-    if payload.target == "filtered" {
-        spec.resolve_search_labels(&meta.columns)?;
-    }
     let (ids, revision) = match payload.target.as_str() {
         "filtered" => {
-            let resolved = resolve_project_target(store, payload.project_id, &payload.spec, job)?;
+            let (meta, resolved) =
+                resolve_project_target_and_meta(store, payload.project_id, &payload.spec, job)?;
+            spec.resolve_search_labels(&meta.columns)?;
             (resolved.ids, resolved.annotation_revision)
         }
         "all" | "selection" => {
-            let data = store.project_dir(&payload.project_id).join("data.parquet");
-            if !data.exists() {
-                return Err(AppError::Message("Project data file missing.".into()));
-            }
-            let total = crate::project_io::read_project_row_count(&data).map_err(AppError::from)?;
+            let (meta, _) = store.project_data(&payload.project_id)?;
+            let total = meta.total_records;
             let ids = if payload.target == "all" {
                 (0..total).collect()
             } else {
@@ -236,13 +229,7 @@ pub fn bulk_undo_with_job(
     job: &JobContext,
 ) -> Result<BulkApplied, AppError> {
     job.check_cancelled()?;
-    if store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-        .is_none()
-    {
-        return Err(AppError::Message("Project not found.".into()));
-    }
+    store.project_data(&payload.project_id)?;
     let updated = undo_bulk_patch(&store.database_path(&payload.project_id), job).map_err(
         |error| match error.downcast::<BulkUndoRejection>() {
             Ok(rejection) => AppError::from(rejection),

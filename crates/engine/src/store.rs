@@ -5,13 +5,14 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
 use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::{
     models::{ProjectMeta, ProjectWarning},
+    project_io::project_data_schema,
     storage::{self, PROJECT_DATABASE},
 };
 
@@ -112,7 +113,23 @@ impl ProjectsStore {
         Ok(self.open_project(id)?.map(|(meta, _)| meta))
     }
 
-    pub(crate) fn open_project(&self, id: &Uuid) -> Result<Option<(ProjectMeta, Connection)>> {
+    pub(crate) fn project_data(&self, id: &Uuid) -> Result<(ProjectMeta, Vec<String>)> {
+        let (meta, schema, _) = self.open_project_data(id)?;
+        Ok((meta, schema))
+    }
+
+    pub(crate) fn open_project_data(
+        &self,
+        id: &Uuid,
+    ) -> Result<(ProjectMeta, Vec<String>, Connection)> {
+        let (meta, db) = self
+            .open_project(id)?
+            .ok_or_else(|| anyhow!("Project not found."))?;
+        let schema = project_data_schema(&self.project_dir(id).join("data.parquet"), &meta)?;
+        Ok((meta, schema, db))
+    }
+
+    fn open_project(&self, id: &Uuid) -> Result<Option<(ProjectMeta, Connection)>> {
         let directory = self.project_dir(id);
         if directory.exists() && !directory.join(PROJECT_DATABASE).exists() {
             bail!("Unsupported saved case {directory:?}: project.sqlite is required; files were preserved");

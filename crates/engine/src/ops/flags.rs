@@ -25,12 +25,7 @@ pub fn update_annotation(
     payload: UpdateAnnotationPayload,
 ) -> Result<UpdateFlagResponse, AppError> {
     payload.patch.validate()?;
-    let Some(meta) = store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-    else {
-        return Err(AppError::Message("Project not found.".into()));
-    };
+    let (meta, _) = store.project_data(&payload.project_id)?;
     if payload.row_index >= meta.total_records {
         return Err(AppError::Message("Row index out of range.".into()));
     }

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use anyhow::{bail, Context, Result};
-use polars::io::parquet::write::BatchedWriter;
+use polars::io::parquet::write::{BatchedWriter, KeyValueMetadata};
 use polars::prelude::{
     AnyValue, DataFrame, DataType, Field, ParquetReader, ParquetWriter, Schema, SerReader,
 };
@@ -35,13 +35,14 @@ pub const INTERNAL_ORIGINAL: &str = "__original";
 /// embedded newlines make the row id differ from the source location.
 pub const INTERNAL_SOURCE_RECORD: &str = "__trivium_source_record";
 
-pub const PROJECT_STORAGE_VERSION: u32 = 2;
+pub const PROJECT_STORAGE_VERSION: u32 = 3;
+const PROJECT_ID_KEY: &str = "trivium.project_id";
 
 /// Reject unsupported project formats before reading or changing case data.
 pub fn validate_project_storage(meta: &ProjectMeta) -> Result<()> {
-    if meta.storage_version != PROJECT_STORAGE_VERSION {
+    if !matches!(meta.storage_version, 2 | PROJECT_STORAGE_VERSION) {
         bail!(
-            "Unsupported project storage version {}. This application supports version {}.",
+            "Unsupported project storage version {}. This application supports versions 2 and {}.",
             meta.storage_version,
             PROJECT_STORAGE_VERSION
         );
@@ -186,6 +187,55 @@ pub fn read_project_schema_and_row_count(path: &Path) -> Result<(Vec<String>, us
     Ok((columns, rows))
 }
 
+/// Check the immutable evidence against its SQLite registration before using row IDs.
+pub(crate) fn project_data_schema(path: &Path, meta: &ProjectMeta) -> Result<Vec<String>> {
+    let mut file = match File::open(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            bail!("Project data file missing.")
+        }
+        file => file?,
+    };
+    let footer = polars_parquet::read::read_metadata(&mut file)
+        .context("Cannot read the project data footer.")?;
+    let mut ids = footer
+        .key_value_metadata
+        .iter()
+        .flatten()
+        .filter(|kv| kv.key == PROJECT_ID_KEY);
+    let matches_id = match ids.next() {
+        None => meta.storage_version == 2,
+        Some(pair) => pair.value.as_deref() == Some(&meta.id.to_string()) && ids.next().is_none(),
+    };
+    if !matches_id {
+        bail!(
+            "Project data ID does not match project.sqlite. Restore both files from the same case."
+        );
+    }
+    if footer.num_rows != meta.total_records {
+        bail!("Project data row count does not match project.sqlite.");
+    }
+    let schema: Vec<_> = footer
+        .schema()
+        .fields()
+        .iter()
+        .map(|f| f.name().to_owned())
+        .collect();
+    let columns = schema.iter().filter(|name| !is_internal_column(name));
+    if !columns.eq(meta.columns.iter().map(|col| &col.id))
+        || !schema.iter().any(|field| field == INTERNAL_ORIGINAL)
+        || !schema.iter().any(|field| field == INTERNAL_ROW_ID)
+        || (meta.storage_version >= 3
+            && !schema.iter().any(|field| field == INTERNAL_SOURCE_RECORD))
+    {
+        bail!("Project data columns do not match project.sqlite.");
+    }
+    Ok(schema)
+}
+
+fn project_identity(id: uuid::Uuid) -> KeyValueMetadata {
+    KeyValueMetadata::from_static(vec![(PROJECT_ID_KEY.to_owned(), id.to_string())])
+}
+
 /// Materialize a projected frame with cancellation between bounded batches.
 /// Streaming callers should consume [`ProjectBatchReader`] directly instead.
 pub fn read_project_columns_with_job(
@@ -224,7 +274,7 @@ pub struct BatchDataWriter {
 }
 
 impl BatchDataWriter {
-    pub fn create(path: &Path, columns: &[ColumnMeta]) -> Result<Self> {
+    pub fn create(path: &Path, columns: &[ColumnMeta], project_id: uuid::Uuid) -> Result<Self> {
         let fields: Vec<Field> = columns
             .iter()
             .map(|column| Field::new(column.id.clone().into(), DataType::String))
@@ -238,6 +288,7 @@ impl BatchDataWriter {
         let file = File::create(path)
             .with_context(|| format!("failed to create parquet file {:?}", path))?;
         let inner = ParquetWriter::new(BufWriter::new(file))
+            .with_key_value_metadata(Some(project_identity(project_id)))
             .batched(&schema)
             .context("failed to create parquet writer")?;
         Ok(Self { inner })
