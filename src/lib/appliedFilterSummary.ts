@@ -2,6 +2,7 @@ import { appendConditionsAnd } from "./conditionFilters.ts";
 import type { ConditionNode, QueryFilters } from "./types";
 import type { WorkspaceController } from "./workspaceController";
 import { parseFlagFilter } from "./flagFilters.ts";
+import { normalizeSearchText, ruleUsesSearchScope } from "./searchScope.ts";
 
 const operators: Record<string, string> = {
   eq: "=", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
@@ -16,8 +17,8 @@ const flagNames: Record<string, string> = {
 export function describeCondition(node: ConditionNode | null, labels: ReadonlyMap<string, string>): string {
   if (!node) return "";
   if ("children" in node) {
-    const children = node.children.map((child) => describeCondition(child, labels)).filter(Boolean);
-    if (children.length === 0) return "";
+    if (!node.children.length) return node.kind === "and" ? "Matches all rows" : "Matches no rows";
+    const children = node.children.map((child) => describeCondition(child, labels));
     if (children.length === 1) return children[0];
     return `(${children.join(` ${node.kind.toUpperCase()} `)})`;
   }
@@ -47,8 +48,10 @@ export interface AppliedFilterDescription {
 /** Search scope alone does not hide rows; all four flag selections are unrestricted. */
 export function describeAppliedFilters(filters: QueryFilters, labels: ReadonlyMap<string, string>): AppliedFilterDescription {
   const result: AppliedFilterDescription["filters"] = [];
-  if (filters.search.trim()) {
-    result.push({ label: "Search", value: filters.search });
+  const { condition } = filters;
+  const hasSearch = Boolean(normalizeSearchText(filters.search));
+  if (hasSearch) result.push({ label: "Search", value: filters.search });
+  if (hasSearch || ruleUsesSearchScope(condition)) {
     result.push({ label: "Search in", value: filters.searchColumns.length
       ? filters.searchColumns.map((id) => labels.get(id) ?? id).join(", ") : "All data columns" });
   }
@@ -57,8 +60,8 @@ export function describeAppliedFilters(filters: QueryFilters, labels: ReadonlyMa
     result.push({ label: "Flags", value: selectedFlags.map((flag) => flagNames[flag]).join(" + ") });
   }
   if (filters.bookmarkedOnly) result.push({ label: "Bookmarks", value: "Bookmarked rows only" });
-  const rules = describeCondition(filters.condition, labels);
-  if (rules) result.push({ label: "Rules", value: rules });
+  const emptyRoot = condition && "children" in condition && condition.kind === "and" && !condition.children.length;
+  if (condition && !emptyRoot) result.push({ label: "Rules", value: describeCondition(condition, labels) });
   return { filters: result, active: result.length > 0,
     text: result.length ? result.map(({ label, value }) => `${label}: ${value}`).join(" · ") : "No filters applied" };
 }

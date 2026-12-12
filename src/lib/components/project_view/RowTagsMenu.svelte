@@ -2,7 +2,7 @@
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { isTabKey } from '../../keyboard';
   import { protectRecycledActivation } from '../../recycledActivation';
-  import { tagLabel } from '../../tagSearch';
+  import { tagLabel, tagSearch } from '../../tagSearch';
 
   export let projectId: string;
   export let rowIndex: number;
@@ -10,7 +10,7 @@
   export let trigger: HTMLButtonElement;
   export let menuId: string;
   const dispatch = createEventDispatcher<{
-    choose: { tag: string };
+    choose: { tag: string; query: string | null };
     close: { restoreFocus: boolean; tab?: KeyboardEvent };
   }>();
   let menu: HTMLDivElement;
@@ -71,11 +71,12 @@
   <div class="row-tags-list">
     {#each tags as tag}
       {@const label = tagLabel(tag)}
-      {@const action = tag ? `Search tag ${label}` : `Add tag filter ${label}`}
+      {@const query = tagSearch(tag)}
+      {@const action = query ? `Search tag ${label}` : `Add tag filter ${label}`}
       <button type="button" role="menuitem" class="row-tag-item" aria-label={action}
-        title={action} on:click={() => dispatch('choose', { tag })}>
+        title={action} on:click={() => dispatch('choose', { tag, query })}>
         <svg class="tag-search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-          {#if tag}<circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" />
+          {#if query}<circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" />
           {:else}<path d="M4 4h16v4l-6 6v5l-4 2v-7L4 8Z" />{/if}
         </svg>
         <span>{label}</span>

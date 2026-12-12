@@ -7,6 +7,7 @@ import type { SelectionScope } from "./selection";
 import { pageColumnWindow } from "./columnWindow.ts";
 import type { TableColumn } from "./columnWindow";
 import { displayColumnOrder } from "./columnLayoutActions.ts";
+import { columnPickerLabels } from "./columnLabelFilter.ts";
 import type { ColumnDisplayFormat } from "./dateDisplay";
 import { virtualWindow } from "./virtualScroll.ts";
 import { tableRowHeight } from "./tableTextSize.ts";
@@ -38,12 +39,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     for (const meta of detail?.columns_meta ?? []) {
       labels.set(meta.id, meta.label);
     }
-    for (const id of detail?.columns ?? []) {
-      if (!labels.has(id)) {
-        labels.set(id, id);
-      }
-    }
-    set(labels);
+    set(columnPickerLabels(detail?.columns ?? [], labels));
   }, new Map<string, string>());
 
   const currentProjectId = writable<string | null>(null);

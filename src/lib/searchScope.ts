@@ -1,5 +1,11 @@
 import type { ConditionNode } from "./types.ts";
 
+export const MAX_SEARCH_BYTES = 64 * 1024;
+
+export function fitsSearchLimit(text: string): boolean {
+  return text.length <= MAX_SEARCH_BYTES && new TextEncoder().encode(text).byteLength <= MAX_SEARCH_BYTES;
+}
+
 /** Strip Unicode whitespace and the BOM accepted as padding by the search box. */
 export function normalizeSearchText(search: string): string {
   let start = 0, end = search.length;
@@ -9,7 +15,8 @@ export function normalizeSearchText(search: string): string {
   return search.slice(start, end);
 }
 
-function ruleUsesSearchScope(rule: ConditionNode): boolean {
+export function ruleUsesSearchScope(rule: ConditionNode | null | undefined): boolean {
+  if (!rule) return false;
   if ("children" in rule) return rule.children.some(ruleUsesSearchScope);
   return "column" in rule && rule.column === "";
 }
@@ -24,7 +31,7 @@ export function orderSearchColumns(selected: readonly string[], columnOrder: rea
 
 /** The search box and unscoped Rules share the Search in selection. */
 export function effectiveSearchColumns(search: string, columns: readonly string[], condition?: ConditionNode | null): string[] {
-  const usesScope = normalizeSearchText(search).length > 0 || (condition != null && ruleUsesSearchScope(condition));
+  const usesScope = normalizeSearchText(search).length > 0 || ruleUsesSearchScope(condition);
   return usesScope ? [...columns] : [];
 }
 

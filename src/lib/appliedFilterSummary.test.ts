@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
+import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 import { describeCondition, describeAppliedFilters, clearFilterInputs, appendEmptyColumnRule } from "./appliedFilterSummary.ts";
 import { createWorkspaceController } from "./workspaceController.ts";
 import { normalizeRow } from "./components/project_view/state.ts";
@@ -38,6 +39,47 @@ test("all flag populations and a column scope without text do not falsely report
   assert.equal(allFlags.active, false);
   assert.equal(describeAppliedFilters({ ...base(), flagFilter: "suspicious|critical" }, labels).filters[0].value, "Suspicious + Critical");
 });
+
+test("empty groups retain their truth values inside other rules", () => {
+  const term: ConditionNode = { column: "c1", op: "eq", values: ["server-a"], negated: false };
+  assert.equal(describeCondition({ kind: "or", children: [{ kind: "and", children: [] }, term] }, labels),
+    '(Matches all rows OR Host = "server-a")');
+  assert.equal(describeCondition({ kind: "and", children: [{ kind: "or", children: [] }, term] }, labels),
+    '(Matches no rows AND Host = "server-a")');
+});
+
+test("only rules using the search scope show Search in without search text", () => {
+  const term: ConditionNode = { column: "c1", op: "contains", values: ["alpha"], negated: false };
+  const scoped = { ...base(), search: "\u0085", searchColumns: ["c3", "c1"] };
+  const condition: ConditionNode = { kind: "or", children: [term, { ...term, column: "" }] };
+  assert.deepEqual(describeAppliedFilters({ ...scoped, condition: term }, labels).filters.map(part => part.label), ["Rules"]);
+  assert.deepEqual(describeAppliedFilters({ ...scoped, condition }, labels).filters[0],
+    { label: "Search in", value: "Message, Host" });
+  assert.equal(describeAppliedFilters({ ...base(), condition }, labels).filters[0].value, "All data columns");
+});
+
+test("filter status can clear an empty OR and identifies duplicate headers by source position", () => runSvelteTest(String.raw`
+const { createWorkspaceController } = await import('./src/lib/workspaceController.ts');
+const workspace = globalThis.__workspace = createWorkspaceController();
+const columns = ['c1', 'c2'];
+workspace.projectDetail.set({ columns, columns_meta: columns.map(id => ({ id, label: 'event' })) });
+workspace.columnOrder.set(['c2', 'c1']);
+const panel = await mountHeadless(await compileHeadless('FilterStatus'));
+const apply = async condition => {
+  workspace.appliedFilters.update(filters => ({ ...filters, condition }));
+  await tick();
+  return panel.$capture_state();
+};
+const empty = await apply({ kind: 'or', children: [] });
+assert.equal(empty.description.text, 'Rules: Matches no rows');
+assert.equal(empty.canClear, true);
+for (const [index, column] of columns.entries()) {
+  const status = await apply({ column, op: 'eq', values: ['alpha'], negated: false });
+  assert.equal(status.description.text, 'Rules: event (column ' + (index + 1) + ') = "alpha"');
+}
+panel.$destroy();
+workspace.dispose();
+`));
 
 test("applied status remains the requested snapshot while live inputs and editor change", () => {
   const workspace = createWorkspaceController();

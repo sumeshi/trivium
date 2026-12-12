@@ -3,7 +3,6 @@
   import { get } from 'svelte/store';
   import { NEARBY_DURATIONS } from '../../nearbyEvents';
   import type { NearbyIntent, NearbyMinutes } from '../../nearbyEvents';
-  import { columnPickerLabels } from '../../columnLabelFilter';
   import { useWorkspace } from '../../workspaceContext';
 
   export let projectId: string;
@@ -23,7 +22,6 @@
   let active = true;
   let reads: ReturnType<typeof createReadScope> | undefined;
 
-  $: labels = columnPickerLabels($projectDetail?.columns ?? timeColumns, $columnLabels);
   $: choices = timeColumns.filter(column => availableColumns.has(column));
 
   const resolveTimeColumn = async () => {
@@ -89,7 +87,7 @@
       Time column
       <select aria-label="Time column" bind:value={columnId} disabled={checking || !choices.length}>
         {#each choices as column}
-          <option value={column}>{labels.get(column) ?? column}</option>
+          <option value={column}>{$columnLabels.get(column) ?? column}</option>
         {/each}
       </select>
     </label>

@@ -3,7 +3,7 @@
   import { useWorkspace } from '../../workspaceContext';
   import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../searchHelp';
   import { createCompositionGuard } from '../../keyboard';
-  import { columnPickerLabels, filterColumnLabels } from '../../columnLabelFilter';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
   import PatternPicker from './PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
@@ -25,9 +25,8 @@
   let popoverAbove = false;
   let popoverBounds = '';
   $: columns = $projectDetail?.columns ?? [];
-  $: pickerLabels = columnPickerLabels(columns, $columnLabels);
-  $: scopeColumns = filterColumnLabels(columns, pickerLabels, scopeSearch);
-  $: selectedNames = $searchColumns.map((column) => pickerLabels.get(column) ?? column);
+  $: scopeColumns = filterColumnLabels(columns, $columnLabels, scopeSearch);
+  $: selectedNames = $searchColumns.map((column) => $columnLabels.get(column) ?? column);
   $: scopeLabel = selectedNames.length === 0 ? 'All columns' : selectedNames.length === 1
     ? selectedNames[0] : `${selectedNames.length} columns`;
   $: scopeTitle = `Search columns: ${selectedNames.length ? selectedNames.join(', ') : 'all data columns'}. Applies to text and patterns.`;
@@ -161,9 +160,9 @@
       <input type="search" class="column-search" aria-label="Find a search column" placeholder="Find column" bind:value={scopeSearch} />
       <div class="search-column-list">
         {#each scopeColumns as column}
-          <label title={pickerLabels.get(column)}>
+          <label title={$columnLabels.get(column)}>
             <input type="checkbox" checked={$searchColumns.includes(column)} on:change={() => toggleSearchColumn(column)} />
-            <span>{pickerLabels.get(column)}</span>
+            <span>{$columnLabels.get(column)}</span>
           </label>
         {/each}
         {#if scopeColumns.length === 0}<p>No matching columns</p>{/if}

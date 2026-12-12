@@ -11,7 +11,6 @@
   import { formatIsoCell } from '../../dateDisplay';
   import { isVisibleNearbyTimestamp } from '../../nearbyEvents';
   import { copyText } from '../../ipcValues';
-  import { tagSearch } from '../../tagSearch';
   import RowTagsMenu from './RowTagsMenu.svelte';
   import { displayRowColor } from '../../skin';
   import { useWorkspace } from '../../workspaceContext';
@@ -72,17 +71,16 @@
       else columnTab(detail.tab, -1, position);
     } else if (detail.restoreFocus && owner.trigger.isConnected) owner.trigger.focus({ preventScroll: true });
   };
-  const chooseTag = (tag: string) => {
+  const chooseTag = ({ tag, query }: { tag: string; query: string | null }) => {
     const owner = tagMenu;
     tagMenu = null;
     if (!owner || !ownsTagMenu(owner) || !row?.tags.includes(tag)) return;
-    if (tag === '') {
-      // Text search requires an operand. A structured rule can match an empty label.
+    if (!query) {
       addTagFilter(tag);
       owner.trigger.focus({ preventScroll: true });
       return;
     }
-    search.set(tagSearch(tag));
+    search.set(query);
     document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
   };
   let renderedRowIndex = row?.row_index ?? null;
@@ -294,6 +292,6 @@
   {#key `${tagMenu.projectId}:${tagMenu.rowIndex}`}
     <RowTagsMenu projectId={tagMenu.projectId} rowIndex={tagMenu.rowIndex} tags={tagMenu.tags}
       trigger={tagMenu.trigger} menuId={`row-tags-${tagMenu.projectId}-${tagMenu.rowIndex}`}
-      on:close={(event) => closeTags(event.detail)} on:choose={(event) => chooseTag(event.detail.tag)} />
+      on:close={(event) => closeTags(event.detail)} on:choose={(event) => chooseTag(event.detail)} />
   {/key}
 {/if}

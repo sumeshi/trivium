@@ -4,12 +4,11 @@
 
   import { copyText } from '../../ipcValues';
   import { writeClipboard } from '../../clipboard';
-  import { normalizeSearchText } from '../../searchScope';
+  import { fitsSearchLimit, normalizeSearchText } from '../../searchScope';
   import { useWorkspace } from "../../workspaceContext";
   const { backend, projectDetail, addFilterCondition, createReadScope } = useWorkspace();
 
   const reads = createReadScope();
-  const MAX_SEARCH_BYTES = 64 * 1024;
   const NO_SEARCH_TEXT = 'This cell has no text to search.';
 
   export let projectId: string;
@@ -209,7 +208,7 @@
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
         return;
       }
-      if (value.length > MAX_SEARCH_BYTES || new TextEncoder().encode(value).byteLength > MAX_SEARCH_BYTES) {
+      if (!fitsSearchLimit(value)) {
         dispatch('notify', { message: 'This cell exceeds the 64 KiB search query limit.', tone: 'error' });
         return;
       }

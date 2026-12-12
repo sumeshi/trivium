@@ -2,7 +2,7 @@
   import { createEventDispatcher, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { useWorkspace } from '../../workspaceContext';
-  import { columnPickerLabels, filterColumnLabels } from '../../columnLabelFilter';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patternCatalog';
   import type { FormatDefinition } from '../../formats';
   import type { ExtractIntent, ExtractPending } from '../../extractTypes';
@@ -24,8 +24,7 @@
   let columnMenuHeight = 320;
   $: columns = $projectDetail?.columns ?? [];
   $: selected = selectedColumns === null ? columns : columns.filter(column => selectedColumns?.includes(column));
-  $: pickerLabels = columnPickerLabels(columns, $columnLabels);
-  $: matchingColumns = filterColumnLabels(columns, pickerLabels, columnSearch);
+  $: matchingColumns = filterColumnLabels(columns, $columnLabels, columnSearch);
   $: patterns = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(patternSearch.trim().toLocaleLowerCase()));
   $: if (open && $backend) void ensureFormatsLoaded($backend).catch(() => {});
   $: cannotRun = !selected.length || Boolean(pending) || (scope === 'filtered' && !$queryCountKnown);
@@ -103,9 +102,9 @@
         <input type="search" aria-label="Find an extraction column" placeholder="Find column" bind:this={columnInput} bind:value={columnSearch} />
         <div class="column-list">
           {#each matchingColumns as column}
-            <label title={pickerLabels.get(column)}>
+            <label title={$columnLabels.get(column)}>
               <input type="checkbox" checked={selected.includes(column)} disabled={Boolean(pending)} on:change={() => toggleColumn(column)} />
-              <span>{pickerLabels.get(column)}</span>
+              <span>{$columnLabels.get(column)}</span>
             </label>
           {/each}
           {#if !matchingColumns.length}<p class="extract-help">No matching columns.</p>{/if}

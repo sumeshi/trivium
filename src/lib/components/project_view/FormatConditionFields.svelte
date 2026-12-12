@@ -3,13 +3,12 @@
   import { useWorkspace } from '../../workspaceContext';
   import { formats } from '../../patternCatalog';
   import { formatDefinitionKey } from '../../formats';
-  import { columnPickerLabels, filterColumnLabels } from '../../columnLabelFilter';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   export let node: EditorFormatCondition;
   export let columns: string[] = [];
   const { patchFormatCondition, columnLabels } = useWorkspace();
   let find = '';
-  $: pickerLabels = columnPickerLabels(columns, $columnLabels);
-  $: options = filterColumnLabels(columns, pickerLabels, find);
+  $: options = filterColumnLabels(columns, $columnLabels, find);
   $: snapshot = formatDefinitionKey(node.format);
   $: selected = $formats.find(entry => formatDefinitionKey(entry.definition) === snapshot)?.definition.id ?? '__saved';
   const choose = (id: string) => {
@@ -23,7 +22,7 @@
 
 <div class="format-fields">
   <details class="format-columns">
-    <summary title={node.columns.map(column => pickerLabels.get(column) ?? column).join(', ')} aria-label="Choose format columns">
+    <summary title={node.columns.map(column => $columnLabels.get(column) ?? column).join(', ')} aria-label="Choose format columns">
       {node.columns.length === columns.length && node.columns.length ? 'All columns' : `${node.columns.length} columns`} <span aria-hidden="true">▾</span>
     </summary>
     <div class="format-column-menu" role="group" aria-label="Format columns">
@@ -34,7 +33,7 @@
       </div>
       <div class="format-column-list">
         {#each options as column}
-          <label title={pickerLabels.get(column)}><input type="checkbox" checked={node.columns.includes(column)} on:change={() => toggle(column)} /><span>{pickerLabels.get(column)}</span></label>
+          <label title={$columnLabels.get(column)}><input type="checkbox" checked={node.columns.includes(column)} on:change={() => toggle(column)} /><span>{$columnLabels.get(column)}</span></label>
         {/each}
       </div>
     </div>

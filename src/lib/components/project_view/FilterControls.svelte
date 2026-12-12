@@ -2,13 +2,12 @@
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { FLAG_FILTER_OPTIONS } from './state';
   import { appendEmptyColumnRule } from '../../appliedFilterSummary';
-  import { columnPickerLabels, filterColumnLabels } from '../../columnLabelFilter';
+  import { filterColumnLabels } from '../../columnLabelFilter';
   import { MAX_GROUP_LEVELS } from '../../grouping';
   import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../grouping';
   import type { FlagFilterSelection } from '../../types';
   import { parseFlagFilter, toggleFlagFilter } from '../../flagFilters';
   import { showToast } from '../../utils/toast';
-  import { tagSearch } from '../../tagSearch';
   import ConditionEditor from './ConditionEditor.svelte';
   import BookmarksMenu from './BookmarksMenu.svelte';
   import SearchControls from './SearchControls.svelte';
@@ -151,8 +150,8 @@
     if (!owner || !await jumpToGroupOccurrence(event.detail)) return;
     if (activeTool === 'groups' && groupingPanel === owner) closeTool();
   };
-  const searchByTag = (tag: string) => {
-    search.set(tagSearch(tag));
+  const searchByTag = (query: string) => {
+    search.set(query);
     closeTool(false);
     searchControls?.focusInput();
   };
@@ -252,8 +251,7 @@
   $: selectedFlagNames = FLAG_FILTER_OPTIONS
     .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label);
   $: pickerColumns = $projectDetail?.columns ?? [];
-  $: pickerLabels = columnPickerLabels(pickerColumns, $columnLabels);
-  $: matchingColumns = filterColumnLabels(pickerColumns, pickerLabels, columnSearch);
+  $: matchingColumns = filterColumnLabels(pickerColumns, $columnLabels, columnSearch);
 
   const toggleFlagMenu = () => {
     flagMenuOpen = !flagMenuOpen;
@@ -498,7 +496,7 @@
                   checked={!$hiddenColumns.has(column)}
                   on:change={() => toggleColumn(column)}
                 />
-                <label for="column-{column}" title={pickerLabels.get(column)}>{pickerLabels.get(column)}</label>
+                <label for="column-{column}" title={$columnLabels.get(column)}>{$columnLabels.get(column)}</label>
               </li>
             {/each}
           </ul>
@@ -564,7 +562,7 @@
         {:else if activeTool === 'bulk'}
           <BulkControls on:refresh />
         {:else if activeTool === 'tags'}
-          <TagsPanel on:search={(event) => searchByTag(event.detail.tag)}
+          <TagsPanel on:search={(event) => searchByTag(event.detail.query)}
             on:filter={(event) => filterByTag(event.detail.tag)} />
         {:else}
           <IocRulesPanel bind:this={iocPanel} />

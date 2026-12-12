@@ -6,11 +6,11 @@
   import { errorMessage } from '../../errors';
   import type { TagInventory } from '../../generated/engine';
   import { createLatestRequest } from '../../latestRequest';
-  import { tagLabel } from '../../tagSearch';
+  import { tagLabel, tagSearch } from '../../tagSearch';
   import { useWorkspace } from '../../workspaceContext';
 
   const { backend, currentProjectId, createReadScope } = useWorkspace();
-  const dispatch = createEventDispatcher<{ search: { tag: string }; filter: { tag: string } }>();
+  const dispatch = createEventDispatcher<{ search: { query: string }; filter: { tag: string } }>();
   const reads = createReadScope();
   const requests = createLatestRequest();
   let inventory: TagInventory | null = null;
@@ -92,15 +92,18 @@
       <tbody>
         {#each inventory.tags as entry (entry.tag)}
           {@const label = tagLabel(entry.tag)}
+          {@const query = tagSearch(entry.tag)}
           <tr class="tag-count-row">
             <td class="tag-label">
-              {#if entry.tag}
+              {#if query}
                 <button type="button" class="tag-search" aria-label={`Search tag ${label}`}
-                  title={`Search rows tagged ${label}`} on:click={() => dispatch('search', { tag: entry.tag })}>
+                  title={`Search rows tagged ${label}`} on:click={() => dispatch('search', { query })}>
                   <svg class="tag-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 11 22 2 13V2h11l9 9Z" /><circle cx="7.5" cy="7.5" r="1" /></svg>
                   <span class="tag-name">{label}</span>
                 </button>
-              {:else}<span class="empty-tag">{label}</span>{/if}
+              {:else}
+                <span class="tag-name filter-only" title={entry.tag ? 'Too long for search. Use the tag filter.' : undefined}>{label}</span>
+              {/if}
             </td>
             <td class="tag-count">
               <div class="tag-actions">
@@ -142,7 +145,7 @@
   .tag-search { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 3px 7px; border: 1px solid transparent; border-radius: 4px; background: var(--surface-weak); color: var(--fg); font: inherit; text-align: left; }
   .tag-icon { flex: 0 0 12px; color: var(--muted); }
   .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-  .empty-tag { color: var(--muted); }
+  .filter-only { display: block; color: var(--muted); }
   .tag-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
   .tag-filter { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 23px; width: 23px; height: 23px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--muted); }
   .tag-search, .tag-filter { cursor: pointer; }
