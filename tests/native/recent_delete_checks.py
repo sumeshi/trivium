@@ -112,7 +112,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         pending = web.script("const row=arguments[0];return {busy:row?.getAttribute('aria-busy'),disabled:row?.querySelector('.project-card').disabled,trashDisabled:row?.querySelector('.delete-button').disabled,text:row?.textContent};", _recent(web, name))
         assert pending["busy"] == "true" and pending["disabled"] and pending["trashDisabled"] and "Deleting" in pending["text"], pending
         assert not web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{owner}"), "Only a confirmed delete closes its tab"
-        assert not any(project["meta"]["id"] == owner for project in web.command("list_projects")), "The held reply follows the real storage deletion"
+        assert not any(project["meta"]["id"] == owner for project in web.saved_projects()), "The held reply follows the real storage deletion"
         refresh_start = web.checkpoint()
         web.named("Refresh projects", ".workspace-drawer")
         wait_for(lambda: [entry for entry in web.trace(after=refresh_start) if entry["name"] == "list_projects" and "result" in entry],
@@ -123,7 +123,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         web.screenshot(evidence / "recent-delete-pending.png")
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
         wait_for(lambda: _recent(web, name), lambda row: row is None, "only the acknowledged case leaves Recent")
-        assert any(project["meta"]["id"] == data["id"] for project in web.command("list_projects"))
+        assert any(project["meta"]["id"] == data["id"] for project in web.saved_projects())
         assert source.read_bytes() == original, "Deleting a saved investigation leaves its original source intact"
         report["recent_delete"] = {"confirmation_before_mutation": True, "cancel_preserves_case_and_annotations": True,
             "escape_cancels": True, "recent_refresh_keeps_rows": True, "row_retained_until_delete_ack": True,
@@ -139,5 +139,5 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         web.results(outer_total)
         if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{owner}"):
             web.named(f"Close {source.name}")
-        if not deleted and any(project["meta"]["id"] == owner for project in web.command("list_projects")):
+        if not deleted and any(project["meta"]["id"] == owner for project in web.saved_projects()):
             delete_fixture_project(web, owner)

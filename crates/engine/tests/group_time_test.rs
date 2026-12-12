@@ -422,7 +422,7 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
         &store,
         &project.meta.id
     ));
-    assert_eq!(ops::projects::list_projects(&store).unwrap().len(), 1);
+    assert_eq!(ops::projects::list_projects(&store).unwrap().projects.len(), 1);
     assert_eq!(project.meta.total_records, 5);
     assert_eq!(
         project.meta.source_file_name.as_deref(),

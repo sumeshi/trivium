@@ -219,7 +219,7 @@ def _import_preserves_note(web, path: Path, pointer: NativePointer, evidence: Pa
     try:
         web.tap(web.node(".workspace-drawer .button.primary"))
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real import finishes while its UI response is held")
-        meta = next(item["meta"] for item in web.command("list_projects") if item["meta"].get("source_file_name") == path.name)
+        meta = next(item["meta"] for item in web.saved_projects() if item["meta"].get("source_file_name") == path.name)
         created.append(meta)
         web.named("Close workspace menu", ".workspace-drawer")
         wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "close the import drawer while the response is pending")
@@ -294,7 +294,7 @@ def _import_preserves_later_drawer(web, path: Path, pointer: NativePointer, evid
     try:
         web.tap(web.node(".workspace-drawer .button.primary"))
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real import response is held")
-        imported = next(item["meta"] for item in web.command("list_projects") if item["meta"].get("source_path") == str(path))
+        imported = next(item["meta"] for item in web.saved_projects() if item["meta"].get("source_path") == str(path))
         created.append(imported)
         open_project(web, destination["name"])
         web.applied(projectId=destination["id"])
@@ -396,7 +396,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.tap(web.node(".workspace-drawer .button.primary"))
         wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "trusted Import and open completes both dropped files")
         web.results(2)
-        projects = web.command("list_projects")
+        projects = web.saved_projects()
         for path, hosts in [(csv, ["alpha", "beta"]), (jsonl, ["gamma", "delta"])]:
             meta = next(item["meta"] for item in projects if item["meta"].get("source_file_name") == path.name)
             created.append(meta)

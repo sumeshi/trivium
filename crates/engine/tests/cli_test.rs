@@ -796,3 +796,38 @@ fn diff_distinct_limit_applies_across_both_projects_before_publishing() {
     assert_eq!(fs::read_to_string(destination).unwrap(), "previous");
     cli.finish();
 }
+
+#[test]
+fn listing_reports_each_unreadable_directory_alongside_healthy_projects() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let source = root.path().join("input.csv");
+    fs::write(&source, "value\none\ntwo\n").unwrap();
+    let mut cli = Session::start(&workspace);
+    let good = cli.call("import", json!({"path": source}));
+    let bad = cli.call("import", json!({"path": source}));
+    cli.finish();
+
+    let projects = workspace.join("projects");
+    let id = bad["meta"]["id"].as_str().unwrap();
+    let corrupt = projects.join(id).join("project.sqlite");
+    let missing = projects.join(Uuid::new_v4().to_string());
+    fs::write(&corrupt, b"invalid database").unwrap();
+    fs::create_dir(&missing).unwrap();
+
+    let mut cli = Session::start(&workspace);
+    let response = cli.raw(b"{\"method\":\"list\"}\n");
+    assert_eq!(response["ok"], true);
+    assert_eq!(response["result"], json!([good]));
+    let warnings = response["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 2);
+    for (directory, reason) in [(projects.join(id), "database"), (missing, "project.sqlite is required")] {
+        let warning = warnings.iter().find(|warning| warning["project_id"] == directory.file_name().unwrap().to_str().unwrap()).unwrap();
+        let message = warning["message"].as_str().unwrap();
+        assert!(message.contains(directory.to_str().unwrap()) && message.contains(reason), "{message}");
+    }
+    let rows = cli.call("query", json!({"projectId":good["meta"]["id"]}));
+    assert_eq!(rows["total_rows"], 2);
+    assert_eq!(fs::read(corrupt).unwrap(), b"invalid database");
+    cli.finish();
+}

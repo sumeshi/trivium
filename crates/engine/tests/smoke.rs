@@ -170,7 +170,7 @@ fn create_and_load_project() {
         Some("string")
     );
 
-    let listed = ops::projects::list_projects(&store).expect("list failed");
+    let listed = ops::projects::list_projects(&store).expect("list failed").projects;
     assert!(listed.iter().any(|s| s.meta.id == id));
     let _ = fs::remove_dir_all(root);
 }
@@ -1477,7 +1477,7 @@ fn delete_project_removes_files_and_meta() {
         .expect("delete failed");
 
     assert!(!project_dir.exists());
-    let listed = ops::projects::list_projects(&store).expect("list failed");
+    let listed = ops::projects::list_projects(&store).expect("list failed").projects;
     assert!(listed.iter().all(|s| s.meta.id != id));
     let _ = fs::remove_dir_all(root);
 }

@@ -129,7 +129,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         calls = web.trace(after=checkpoint)
         assert not any(item["name"] == "load_project" and item["request"].get("projectId") in {b["id"], c["id"]} for item in calls), "A batch must not load a tab that it is closing"
         assert not any(item["name"] == "delete_project" for item in calls), "Closing saved tabs never deletes their cases"
-        saved = {case["meta"]["id"] for case in web.command("list_projects")}
+        saved = {case["meta"]["id"] for case in web.saved_projects()}
         assert set(expected).issubset(saved)
         assert all(case["source"].read_bytes() == case["bytes"] for case in cases)
 
@@ -140,7 +140,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         wait_for(lambda: _tabs(web), lambda tabs: tabs == [], "Close all leaves no open tabs")
         wait_for_tab_closed(web, base)
         _settle(web)
-        assert set(expected).issubset({case["meta"]["id"] for case in web.command("list_projects")})
+        assert set(expected).issubset({case["meta"]["id"] for case in web.saved_projects()})
         open_project(web, data["name"])
         web.applied(**outer_query); web.results(outer_total)
         assert web.query() == outer_query and annotation() == original_annotation
@@ -169,5 +169,5 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         for case in cases:
             if case["id"] in _tabs(web):
                 web.named(f"Close {case['source'].name}")
-            if any(item["meta"]["id"] == case["id"] for item in web.command("list_projects")):
+            if any(item["meta"]["id"] == case["id"] for item in web.saved_projects()):
                 delete_fixture_project(web, case["id"])

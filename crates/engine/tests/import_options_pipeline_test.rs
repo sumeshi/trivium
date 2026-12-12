@@ -131,7 +131,7 @@ fn unicode_bom_decodes_for_all_formats_without_changing_source_identity() {
             .join("decoded-source")
             .exists());
         assert_eq!(
-            list_projects(&store).unwrap()[0].meta.import_report,
+            list_projects(&store).unwrap().projects[0].meta.import_report,
             project.meta.import_report
         );
     }
@@ -202,7 +202,7 @@ fn recovered_report_survives_reopen_and_ids_remain_dense() {
     assert_eq!(report.issues[0].source_record, Some(2));
     drop(store);
     let store = ProjectsStore::new(cases).unwrap();
-    let saved = list_projects(&store).unwrap().remove(0);
+    let saved = list_projects(&store).unwrap().projects.remove(0);
     assert_eq!(saved.meta.import_report, Some(report));
     let rows = query_project_rows(
         &store,

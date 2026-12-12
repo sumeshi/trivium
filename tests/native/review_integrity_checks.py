@@ -65,7 +65,7 @@ def verify_review_integrity(web, data: dict, root: Path, evidence: Path, report:
         web.script("window.__recoveryPicker?.restore();delete window.__recoveryPicker;")
         open_project(web, data["name"])
         web.results(data["total"])
-        for item in web.command("list_projects"):
+        for item in web.saved_projects():
             meta = item["meta"]
             if meta.get("source_file_name") == source.name:
                 if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'):

@@ -9,7 +9,7 @@ use crate::commands::storage_worker::{run_storage, run_storage_read};
 use crate::state::AppState;
 use trivium_engine::error::AppError;
 use trivium_engine::jobs::JobKind;
-use trivium_engine::models::{LoadProjectResponse, ProjectSummary};
+use trivium_engine::models::{LoadProjectResponse, ProjectListing, ProjectSummary};
 use trivium_engine::ops;
 use trivium_engine::ops::projects::datetime_format::{
     self, DateTimeFormatPreview, DateTimeFormatRequest, DateTimeFormatSetting,
@@ -18,7 +18,7 @@ use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
 
 /// Lists saved projects ordered by creation time (newest first).
 #[tauri::command]
-pub async fn list_projects(state: State<'_, AppState>) -> Result<Vec<ProjectSummary>, String> {
+pub async fn list_projects(state: State<'_, AppState>) -> Result<ProjectListing, String> {
     let store = state.projects.clone();
     run_storage_read(uuid::Uuid::nil(), move || {
         ops::projects::list_projects(&store)

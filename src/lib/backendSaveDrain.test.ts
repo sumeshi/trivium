@@ -367,11 +367,12 @@ test("an accepted view queue dispatches its deferred native save after admission
 
 test("sealing save admission leaves lifecycle reads available", async () => {
   await withBackend(async command => {
-    assert.ok(command === "list_projects" || command === "active_jobs");
+    if (command === "list_projects") return { projects: [], warnings: [] };
+    assert.equal(command, "active_jobs");
     return [];
   }, async backend => {
     sealSaveAdmission();
-    assert.deepEqual(await backend.listProjects(), []);
+    assert.deepEqual(await backend.listProjects(), { projects: [], warnings: [] });
     assert.deepEqual(await backend.activeJobs(), []);
     await flushAllSaves();
   });

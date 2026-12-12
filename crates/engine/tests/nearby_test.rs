@@ -281,7 +281,7 @@ fn nearby_csv_keeps_exact_time_order_source_values_annotations_and_normal_export
     assert_eq!(result.meta.total_records, 6);
     assert_eq!(result.meta.flagged_records, 2);
     assert!(is_temporary_project(&case.store, &result.meta.id));
-    assert_eq!(list_projects(&case.store).unwrap().len(), 1);
+    assert_eq!(list_projects(&case.store).unwrap().projects.len(), 1);
     let csv_path = result.meta.source_path.as_ref().unwrap();
     assert!(std::path::Path::new(csv_path).exists());
     let mut csv = csv::Reader::from_path(csv_path).unwrap();
@@ -418,7 +418,7 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
             .unwrap()
             .ends_with(".jsonl"));
         assert!(is_temporary_project(&store, &result.meta.id));
-        assert_eq!(list_projects(&store).unwrap().len(), 1);
+        assert_eq!(list_projects(&store).unwrap().projects.len(), 1);
         assert_eq!(result.meta.columns[0].source, "/Source row (2)");
         let ids = common::column_ids(&store, result.meta.id);
         let output = common::rows(&store, result.meta.id);

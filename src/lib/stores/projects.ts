@@ -2,7 +2,7 @@ import { derived, get, writable } from "svelte/store";
 import { createOwnedRequests } from "../workspaceRequests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend } from "../backend";
-import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectSummary } from "../types";
+import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
 import { defaultImportOptions, importFileName, isCsvSource } from "../importOptions.ts";
 
 export interface ProjectsState {
@@ -121,9 +121,9 @@ export function createProjectController(backend: Backend) {
     if (get(state).projectsLoaded && !force) return;
     const generation = ++listGeneration;
     state.update((value) => ({ ...value, isLoadingProjects: true, projectsError: "" }));
-    let savedProjects: ProjectSummary[];
+    let listing: ProjectListing;
     try {
-      savedProjects = await backend.listProjects();
+      listing = await backend.listProjects();
     } catch (error) {
       if (disposed || generation !== listGeneration) return;
       state.update((value) => ({ ...value, isLoadingProjects: false,
@@ -132,12 +132,12 @@ export function createProjectController(backend: Backend) {
     }
     if (disposed || generation !== listGeneration) return;
     const current = get(state);
-    const projects = [...savedProjects.filter(project => !temporaryProjects.has(project.meta.id)), ...temporaryProjects.values()];
+    const unreadable = new Set(listing.warnings.map(warning => warning.project_id));
+    const projects = [...listing.projects.filter(project => !temporaryProjects.has(project.meta.id)), ...temporaryProjects.values()];
     const discovered = new Set(projects.map(project => project.meta.id));
-    // A native delete may have committed while its response is still pending.
-    // Keep its existing row in place until this controller acknowledges it.
+    // A read failure or a pending delete is not confirmation that a case is gone.
     current.projects.forEach((project, index) => {
-      if (deletingProjects.has(project.meta.id) && !discovered.has(project.meta.id)) {
+      if ((deletingProjects.has(project.meta.id) || unreadable.has(project.meta.id)) && !discovered.has(project.meta.id)) {
         projects.splice(Math.min(index, projects.length), 0, project);
       }
     });
@@ -152,6 +152,7 @@ export function createProjectController(backend: Backend) {
     }
     state.update((value) => ({
       ...value, projects, openProjectIds, projectsLoaded: true, isLoadingProjects: false,
+      projectsError: listing.warnings.map(warning => warning.message).join("\n"),
       selectedProjectId: nextId,
       projectDetail: selectedExists ? value.projectDetail : null,
       isLoadingDetail: selectedExists ? value.isLoadingDetail : !!nextId,

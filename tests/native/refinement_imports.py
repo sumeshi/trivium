@@ -59,11 +59,11 @@ def _cancel_import_and_retry(web, source: Path, report: dict) -> dict:
         failures:document.querySelectorAll('.import-failures li').length};
     """), bool, "cancelled import is ready to retry")
     assert preserved == {"file": source.name, "delimiter": ";", "failures": 0}, preserved
-    assert not any(item["meta"].get("source_file_name") == source.name for item in web.command("list_projects"))
+    assert not any(item["meta"].get("source_file_name") == source.name for item in web.saved_projects())
 
     web.named("Import and open", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "retry opens the saved case")
-    meta = next(item["meta"] for item in web.command("list_projects") if item["meta"].get("source_file_name") == source.name)
+    meta = next(item["meta"] for item in web.saved_projects() if item["meta"].get("source_file_name") == source.name)
     web.applied(projectId=meta["id"])
     web.results(2)
     report["cancelled_import"] = {"scoped_request": True, "no_saved_case_before_retry": True,
@@ -146,7 +146,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
             web.named("Import and open", ".workspace-drawer")
             wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "real native import opens the saved case")
             web.results(2)
-            projects = web.command("list_projects")
+            projects = web.saved_projects()
             meta = next(item["meta"] for item in projects if item["meta"].get("source_file_name") == source.name)
             created.append((meta["id"], source))
             web.applied(projectId=meta["id"])
@@ -221,7 +221,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
         for request, delimiter in zip(requests, ["\t", "", ";", ""]):
             assert request["request"]["restore_annotations"] is bool(delimiter), request
             assert request["request"]["delimiter"] == delimiter, request
-        projects = web.command("list_projects")
+        projects = web.saved_projects()
         imported = []
         for source in [batch_csv, batch_semicolon, batch_ndjson]:
             meta = next(item["meta"] for item in projects if item["meta"].get("source_file_name") == source.name)
@@ -258,14 +258,14 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
         web.results(data["total"])
         known = {project_id for project_id, _ in created}
         sources_by_name = {source.name: source for source in source_paths}
-        for project in web.command("list_projects"):
+        for project in web.saved_projects():
             meta = project["meta"]
             if meta.get("source_file_name") in sources_by_name and meta["id"] not in known:
                 created.append((meta["id"], sources_by_name[meta["source_file_name"]]))
         for project_id, source in created:
             if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
                 web.named(f"Close {source.name}")
-            if any(item["meta"]["id"] == project_id for item in web.command("list_projects")):
+            if any(item["meta"]["id"] == project_id for item in web.saved_projects()):
                 delete_fixture_project(web, project_id)
         for source in source_paths:
             source.unlink(missing_ok=True)

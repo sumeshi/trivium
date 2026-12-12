@@ -5,13 +5,13 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use parking_lot::Mutex;
 use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::{
-    models::ProjectMeta,
+    models::{ProjectMeta, ProjectWarning},
     storage::{self, PROJECT_DATABASE},
 };
 
@@ -76,41 +76,36 @@ impl ProjectsStore {
     }
 
     pub fn try_all(&self) -> Result<Vec<ProjectMeta>> {
-        let mut projects = Vec::new();
-        for entry in fs::read_dir(self.root_dir.join("projects"))? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let directory = entry.path();
-            if !directory.join(PROJECT_DATABASE).try_exists()? {
-                // Case removal is published by moving the whole directory.
-                // A concurrent removal may invalidate a read_dir entry.
-                if !directory.try_exists()? {
-                    continue;
-                }
-                bail!(
-                    "Unsupported saved case {:?}: project.sqlite is required; files were preserved",
-                    directory
-                );
-            }
-            let metadata = match storage::read_project_meta(&directory) {
-                Err(_) if !directory.try_exists()? => continue,
-                result => result.with_context(|| {
-                    format!("cannot read saved case {directory:?}; its files were preserved")
-                })?,
-            };
-            if let Some(meta) = metadata {
-                let folder = entry.file_name();
-                if folder.to_str() != Some(meta.id.to_string().as_str()) {
-                    bail!("Saved case metadata ID does not match its directory {:?}; files were preserved", entry.path());
-                }
-                projects.push(meta);
-            } else if directory.try_exists()? && !storage::project_was_registered(&directory)? {
-                eprintln!("[store] case {directory:?} has a settings database without registered metadata; preserving its files and skipping it");
-            }
+        let (projects, warnings) = self.scan_projects()?;
+        if let Some(warning) = warnings.first() {
+            bail!("{}", warning.message);
         }
         Ok(projects)
+    }
+
+    pub(crate) fn scan_projects(&self) -> Result<(Vec<ProjectMeta>, Vec<ProjectWarning>)> {
+        let mut projects = Vec::new();
+        let mut warnings = Vec::new();
+        for entry in fs::read_dir(self.root_dir.join("projects"))? {
+            let entry = entry?;
+            match read_saved_case(&entry) {
+                Ok(Some(meta)) => projects.push(meta),
+                Ok(None) => (),
+                // A concurrent delete moves the whole directory out of projects.
+                Err(_) if matches!(entry.path().try_exists(), Ok(false)) => continue,
+                Err(error) => warnings.push(ProjectWarning {
+                    project_id: entry
+                        .file_name()
+                        .to_str()
+                        .and_then(|name| name.parse().ok()),
+                    message: format!(
+                        "cannot read saved case {}: {error:#}. Its files were preserved.",
+                        entry.path().display()
+                    ),
+                }),
+            }
+        }
+        Ok((projects, warnings))
     }
 
     pub fn try_find(&self, id: &Uuid) -> Result<Option<ProjectMeta>> {
@@ -168,4 +163,23 @@ impl ProjectsStore {
     pub(crate) fn temporary_leases_dir(&self) -> PathBuf {
         self.root_dir.join(".temporary-leases")
     }
+}
+
+fn read_saved_case(entry: &fs::DirEntry) -> Result<Option<ProjectMeta>> {
+    if !entry.file_type()?.is_dir() {
+        return Ok(None);
+    }
+    let directory = entry.path();
+    if !directory.join(PROJECT_DATABASE).try_exists()? {
+        bail!("project.sqlite is required");
+    }
+    let metadata = storage::read_project_meta(&directory)?;
+    if let Some(meta) = &metadata {
+        if entry.file_name().to_str() != Some(meta.id.to_string().as_str()) {
+            bail!("metadata ID does not match its directory");
+        }
+    } else if directory.try_exists()? && !storage::project_was_registered(&directory)? {
+        eprintln!("[store] case {directory:?} has a settings database without registered metadata; preserving its files and skipping it");
+    }
+    Ok(metadata)
 }

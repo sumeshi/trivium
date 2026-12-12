@@ -471,7 +471,7 @@
     background: var(--accent-soft);
   }
   .import-failures { color: var(--danger); overflow-wrap: anywhere; }
-  .project-load-error { margin: 0; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
+  .project-load-error { max-height: 9rem; flex-shrink: 0; overflow-y: auto; white-space: pre-line; margin: 0; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
   .project-refresh-state { margin-left: auto; color: var(--muted); font-size: 10px; }
   .project-card:disabled, .delete-button:disabled { opacity: .6; cursor: progress; }
 

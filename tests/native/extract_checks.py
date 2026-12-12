@@ -402,7 +402,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.write('[aria-label="Search rows"]', "cohort:keep"); _key(web, "\ue007")
         web.applied(search="cohort:keep"); web.results(2)
         saved_query = web.query()
-        project_ids = {item["meta"]["id"] for item in web.command("list_projects")}
+        project_ids = {item["meta"]["id"] for item in web.saved_projects()}
 
         _extract_panel(web)
         presentation = web.script("""
@@ -460,7 +460,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         generated.append(first)
         assert set(first["request"]["columns"]) == set(columns.values())
         assert first["request"]["search"] == "cohort:keep" and first["request"]["scope"] == "filtered"
-        assert {item["meta"]["id"] for item in web.command("list_projects")} == project_ids
+        assert {item["meta"]["id"] for item in web.saved_projects()} == project_ids
         assert Path(first["meta"]["source_path"]).is_file()
         assert web.script("return document.querySelectorAll('.project-tabs [role=tab][aria-selected=true]').length;") == 1
         assert web.query() == saved_query
@@ -524,7 +524,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         app.end_session(captured_diagnostics=before_close)
         web = app.start()
         assert all(not Path(item["meta"]["source_path"]).exists() for item in generated)
-        assert {item["meta"]["id"] for item in web.command("list_projects")} == project_ids
+        assert {item["meta"]["id"] for item in web.saved_projects()} == project_ids
         assert source.read_bytes() == original and source.is_file()
         report["extract"] = {"named_pattern_search": True, "shared_search_columns": True,
             "subtle_search_expression": True, "example_values_and_custom_markers": True,

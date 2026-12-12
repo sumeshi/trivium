@@ -183,12 +183,11 @@ fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_f
         format!("{error:#}").contains("cannot read saved case"),
         "{error:#}"
     );
-    let error = trivium_engine::ops::projects::list_projects(&reopened)
-        .expect_err("the desktop's checked listing must report the same failure");
-    assert!(
-        error.to_string().contains("cannot read saved case"),
-        "{error}"
-    );
+    let listing = trivium_engine::ops::projects::list_projects(&reopened).unwrap();
+    assert!(listing.projects.is_empty());
+    assert_eq!(listing.warnings.len(), 1);
+    assert_eq!(listing.warnings[0].project_id, Some(id));
+    assert!(listing.warnings[0].message.contains("cannot read saved case"));
     assert_eq!(fs::read(&database).unwrap(), corrupt);
     assert_eq!(fs::read(project.join("data.parquet")).unwrap(), parquet);
     assert_eq!(
@@ -222,14 +221,11 @@ fn checked_listing_rejects_case_id_mismatch_without_rewriting_or_moving_the_case
     let saved_database = fs::read(&database).unwrap();
 
     let reopened = ProjectsStore::new(root.clone()).expect("setup must defer the full scan");
-    let error = trivium_engine::ops::projects::list_projects(&reopened)
-        .expect_err("a mismatched ID must not be listed under either identity");
-    assert!(
-        error
-            .to_string()
-            .contains("metadata ID does not match its directory"),
-        "{error}"
-    );
+    let listing = trivium_engine::ops::projects::list_projects(&reopened).unwrap();
+    assert!(listing.projects.is_empty());
+    assert_eq!(listing.warnings.len(), 1);
+    assert_eq!(listing.warnings[0].project_id, Some(id));
+    assert!(listing.warnings[0].message.contains("metadata ID does not match its directory"));
     assert!(reopened.try_all().is_err());
     assert_eq!(fs::read(database).unwrap(), saved_database);
     assert_eq!(fs::read(project.join("data.parquet")).unwrap(), parquet);

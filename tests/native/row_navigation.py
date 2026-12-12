@@ -174,6 +174,11 @@ class WebView:
         assert value["ok"], (name, value)
         return value.get("result")
 
+    def saved_projects(self) -> list[dict[str, Any]]:
+        listing = self.command("list_projects")
+        assert not listing["warnings"], listing["warnings"]
+        return listing["projects"]
+
     def element(self, selector: str) -> dict[str, str]:
         return self.request("POST", self.route("element"), {"using": "css selector", "value": selector})
 

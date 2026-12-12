@@ -85,7 +85,7 @@ impl Case {
     }
     fn recent(&self) -> Vec<uuid::Uuid> {
         list_projects(&self.store)
-            .unwrap()
+            .unwrap().projects
             .iter()
             .map(|project| project.meta.id)
             .collect()
@@ -424,7 +424,7 @@ fn a_normal_case_named_like_an_extraction_stays_in_recent_and_temporary_cases_su
     assert!(reopened.try_find(&result.meta.id).unwrap().is_some());
     assert_eq!(
         list_projects(&reopened)
-            .unwrap()
+            .unwrap().projects
             .iter()
             .map(|summary| summary.meta.id)
             .collect::<Vec<_>>(),

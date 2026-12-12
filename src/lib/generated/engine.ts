@@ -109,6 +109,8 @@ import_report?: ImportReport,
  */
 storage_version: number, columns: Array<ColumnMeta>, datetime_formats?: { [key in string]?: string }, };
 export type ProjectSummary = { meta: ProjectMeta, };
+export type ProjectWarning = { project_id: string | null, message: string, };
+export type ProjectListing = { projects: Array<ProjectSummary>, warnings: Array<ProjectWarning>, };
 export type ViewState = { version: number, search: string, searchColumns: Array<string>, condition: JsonValue | null, flagFilter: string, bookmarkedOnly: boolean, sortKey: string | null, sortDirection: string, hiddenColumns: Array<string>,
 /**
  * Missing keeps first-visible-column freezing; empty unfreezes data.

@@ -16,7 +16,7 @@ const failReads=new Set(),heldReads=new Map();
 const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],deleteJobs=[],cancelledRequests=[];
 let failDelete=false,holdDeletes=false,finished=0;
 mockIPC((command,args)=>{
-  if(command==='list_projects') return [summary('a'),summary('b')];
+  if(command==='list_projects') return {projects:[summary('a'),summary('b')],warnings:[]};
   if(command==='load_project') {
     const id=args.request.projectId;
     loaded.push(id);
@@ -169,7 +169,7 @@ mockIPC(async(command,args)=>{
  }
  if(command==='list_projects'){
   lists++;
-  return Object.entries(counts).map(([id,count])=>({meta:{...summary(id).meta,flagged_records:count}}));
+  return {projects:Object.entries(counts).map(([id,count])=>({meta:{...summary(id).meta,flagged_records:count}})),warnings:[]};
  }
  if(command==='load_project') return detail(args.request.projectId);
  if(command==='cancel_request_jobs') return 0;
@@ -198,7 +198,7 @@ test('refreshing Recent selects an existing tab when the selected case has disap
 await state.handleSelectProject('a');
 await state.handleSelectProject('b');
 mockIPC((command,args)=>{
- if(command==='list_projects') return [summary('a')];
+ if(command==='list_projects') return {projects:[summary('a')],warnings:[]};
  if(command==='load_project') {
   const id=args.request.projectId;
   loaded.push(id);
@@ -250,7 +250,7 @@ mockIPC((command,args)=>{
   if(fail) throw Error('Project metadata offline');
   return detail(args.request.projectId);
  }
- if(command==='list_projects') return [summary('a'),summary('b')];
+ if(command==='list_projects') return {projects:[summary('a'),summary('b')],warnings:[]};
  if(command==='cancel_request_jobs') return 0;
  throw Error('Unexpected command '+command);
 });
@@ -283,7 +283,7 @@ mockIPC((command,args)=>{
   }
   return {...detail(id),loadedBy:'tab selection'};
  }
- if(command==='list_projects')return [summary('a'),summary('b')];
+ if(command==='list_projects')return {projects:[summary('a'),summary('b')],warnings:[]};
  if(command==='cancel_request_jobs')return 0;
  throw Error('Unexpected command '+command);
 });
@@ -341,7 +341,7 @@ const snapshot=tabSession('a',{search:'held edits'});
 const writes=[];
 let writeFails=true;
 mockIPC((command,args)=>{
- if(command==='list_projects') return [summary('a'),summary('b')];
+ if(command==='list_projects') return {projects:[summary('a'),summary('b')],warnings:[]};
  if(command==='load_project') return detail(args.request.projectId);
  if(command==='save_view_state') {
   writes.push(args.payload);
@@ -373,7 +373,7 @@ const {saveWorkspaceView}=await import('./src/lib/workspaceSession.ts');
 const writes=[];
 let writeFails=true;
 mockIPC((command,args)=>{
- if(command==='list_projects')return [summary('a'),summary('b'),summary('c')];
+ if(command==='list_projects')return {projects:[summary('a'),summary('b'),summary('c')],warnings:[]};
  if(command==='load_project')return detail(args.request.projectId);
  if(command==='save_view_state'){
   writes.push([args.payload.projectId,args.payload.state.search]);
@@ -597,7 +597,7 @@ assert.deepEqual(loaded,['a']);
 
 mockIPC(command=>{
  if(command==='create_project') return summary('imported');
- if(command==='list_projects') return [summary('a'),summary('b'),summary('imported')];
+ if(command==='list_projects') return {projects:[summary('a'),summary('b'),summary('imported')],warnings:[]};
  throw new Error('Unexpected IPC '+command);
 });
 state.projectController.setPendingFiles(['imported.csv']);
@@ -624,7 +624,7 @@ mockIPC((command,args)=>{
   loaded.push(id);
   return detail(id);
  }
- if(command==='list_projects') return [summary('a'),summary('b'),summary('imported')];
+ if(command==='list_projects') return {projects:[summary('a'),summary('b'),summary('imported')],warnings:[]};
  throw new Error('Unexpected IPC '+command);
 });
 app.$inject_state({sidebarOpen:true});
@@ -766,7 +766,7 @@ mockIPC((command,args)=>{
   loaded.push(id);
   return detail(id);
  }
- if(command==='list_projects') return [summary('a'),summary('b'),...(importedOnDisk?[summary('imported')]:[])];
+ if(command==='list_projects') return {projects:[summary('a'),summary('b'),...(importedOnDisk?[summary('imported')]:[])],warnings:[]};
  throw new Error('Unexpected IPC '+command);
 });
 app.$inject_state({sidebarOpen:true});

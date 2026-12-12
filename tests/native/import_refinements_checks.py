@@ -266,7 +266,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         web.script("window.__refinementSave?.restore();delete window.__refinementSave;window.__recoveryPicker?.restore();delete window.__recoveryPicker;")
         open_project(web, data["name"])
         web.results(data["total"])
-        saved = [item["meta"] for item in web.command("list_projects")
+        saved = [item["meta"] for item in web.saved_projects()
                  if item["meta"].get("source_file_name") in {path.name for path in paths}]
         for meta in saved:
             if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'):

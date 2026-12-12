@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectMeta, ProjectSummary},
+    models::{ColumnMeta, ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
     project_io::read_project_schema_columns,
     storage::{save_column_metrics, save_flags},
     store::ProjectsStore,
@@ -150,8 +150,8 @@ pub struct CreateProjectPayload {
 }
 
 /// Lists saved projects ordered by creation time (newest first).
-pub fn list_projects(store: &ProjectsStore) -> Result<Vec<ProjectSummary>, AppError> {
-    let metas = store.try_all().map_err(AppError::from)?;
+pub fn list_projects(store: &ProjectsStore) -> Result<ProjectListing, AppError> {
+    let (metas, mut warnings) = store.scan_projects()?;
     let mut result = Vec::with_capacity(metas.len());
     for meta in metas {
         if is_temporary_project(store, &meta.id) {
@@ -163,16 +163,21 @@ pub fn list_projects(store: &ProjectsStore) -> Result<Vec<ProjectSummary>, AppEr
             }
             continue;
         }
-        if store
-            .project_dir(&meta.id)
-            .try_exists()
-            .context("failed to verify saved case directory")?
-        {
-            result.push(ProjectSummary { meta });
+        let directory = store.project_dir(&meta.id);
+        match directory.try_exists() {
+            Ok(true) => result.push(ProjectSummary { meta }),
+            Ok(false) => (),
+            Err(error) => warnings.push(ProjectWarning {
+                project_id: Some(meta.id),
+                message: format!("Cannot verify saved case {}: {error}", directory.display()),
+            }),
         }
     }
     result.sort_by_key(|summary| std::cmp::Reverse(summary.meta.created_at));
-    Ok(result)
+    Ok(ProjectListing {
+        projects: result,
+        warnings,
+    })
 }
 
 /// Creates a new project from a CSV, JSON, JSONL, or NDJSON file and persists

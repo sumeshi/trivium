@@ -6,6 +6,7 @@ export type ImportOptions = Wire.ImportOptions;
 export type ImportReport = Wire.ImportReport;
 export type ImportPreview = Wire.ImportPreview;
 export type TextEncoding = Wire.TextEncoding;
+export type ProjectListing = Wire.ProjectListing;
 export type ProjectMeta = Wire.ProjectMeta;
 export type ProjectSummary = Omit<Wire.ProjectSummary, "meta"> & { meta: ProjectMeta };
 export type FlagSymbol = "safe" | "suspicious" | "critical";

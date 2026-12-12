@@ -25,8 +25,8 @@ fn inspect_without_blocking(store: &ProjectsStore, id: uuid::Uuid, fifo: &Path) 
     let (send, receive) = mpsc::channel();
     let worker = thread::spawn(move || {
         let temporary = is_temporary_project(&worker_store, &id);
-        let listed = list_projects(&worker_store).map(|projects| {
-            projects
+        let listed = list_projects(&worker_store).map(|listing| {
+            listing.projects
                 .into_iter()
                 .map(|project| project.meta.id)
                 .collect::<Vec<_>>()
@@ -101,10 +101,10 @@ fn fifo_markers_and_symlinks_to_them_do_not_block_or_hide_saved_cases() {
     fs::write(&regular, b"trivium-extract-result-v1\n").unwrap();
     symlink(&regular, &marker).unwrap();
     assert!(is_temporary_project(&store, &id));
-    assert!(list_projects(&store).unwrap().is_empty());
+    assert!(list_projects(&store).unwrap().projects.is_empty());
     fs::remove_file(&marker).unwrap();
     fs::create_dir(&marker).unwrap();
     assert!(!is_temporary_project(&store, &id));
-    assert_eq!(list_projects(&store).unwrap().len(), 1);
+    assert_eq!(list_projects(&store).unwrap().projects.len(), 1);
     assert_eq!(fs::read(source).unwrap(), b"message\nexact source\n");
 }

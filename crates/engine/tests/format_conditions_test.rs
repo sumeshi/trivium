@@ -234,7 +234,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
             Some(source_rows)
         );
         assert_eq!(
-            ops::projects::list_projects(&fixture.store).unwrap().len(),
+            ops::projects::list_projects(&fixture.store).unwrap().projects.len(),
             1
         );
         let exported = fixture.root.join("extracted.csv");

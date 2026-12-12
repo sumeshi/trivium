@@ -51,7 +51,7 @@ fn reap_abandoned_results_without_removing_live_results_or_ordinary_cases() {
     let observer = ProjectsStore::new(workspace.clone()).unwrap();
     let saved = import_source(&owner, &source);
     let temporary = open_result(&owner, saved);
-    assert_eq!(list_projects(&observer).unwrap()[0].meta.id, saved);
+    assert_eq!(list_projects(&observer).unwrap().projects[0].meta.id, saved);
     assert!(observer
         .project_dir(&temporary)
         .join("source.csv")
@@ -64,8 +64,8 @@ fn reap_abandoned_results_without_removing_live_results_or_ordinary_cases() {
     assert!(observer.project_dir(&temporary).is_dir());
     drop(worker);
     let second = observer.clone();
-    let listing = std::thread::spawn(move || list_projects(&second).unwrap());
-    let remaining = list_projects(&observer).unwrap();
+    let listing = std::thread::spawn(move || list_projects(&second).unwrap().projects);
+    let remaining = list_projects(&observer).unwrap().projects;
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].meta.id, saved);
     let also_remaining = listing.join().unwrap();
@@ -80,7 +80,7 @@ fn reap_abandoned_results_without_removing_live_results_or_ordinary_cases() {
         fs::read_to_string(source).unwrap(),
         "message\noriginal evidence\n"
     );
-    assert_eq!(list_projects(&observer).unwrap().len(), 1);
+    assert_eq!(list_projects(&observer).unwrap().projects.len(), 1);
 }
 
 #[test]
@@ -98,6 +98,6 @@ fn preserve_legacy_temporary_cases_and_release_leases_on_normal_delete() {
     fs::remove_file(leases.join(legacy.to_string())).unwrap();
 
     let restarted = ProjectsStore::new(workspace).unwrap();
-    assert_eq!(list_projects(&restarted).unwrap().len(), 1);
+    assert_eq!(list_projects(&restarted).unwrap().projects.len(), 1);
     assert!(restarted.project_dir(&legacy).is_dir());
 }

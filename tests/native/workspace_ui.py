@@ -1000,7 +1000,7 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     web.named(f'Close {data["filename"]}')
     wait_for_tab_closed(web, data["id"])
     wait_for(lambda: web.state()["tabs"], lambda count: count == 1, "inactive tab closes")
-    saved = web.command("list_projects")
+    saved = web.saved_projects()
     assert {data["id"], second_id}.issubset({project["meta"]["id"] for project in saved})
     annotation = web.command("query_project_rows", {"projectId": data["id"], "offset": 9, "limit": 1})["rows"][0]
     assert annotation["flag"] == "critical" and annotation["memo"] == "Persist native audit", annotation
@@ -1014,7 +1014,7 @@ def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence
     wait_for(lambda: web.state()["active"], lambda value: value == f'project-tab-{data["id"]}', "closing active tab selects remaining project")
     web.applied(projectId=data["id"], search="never-present")
     assert web.results(0)["views"] == 1
-    assert len(web.command("list_projects")) == 2
+    assert len(web.saved_projects()) == 2
     report["tabs"] = {"csv_and_json": True, "restored_search_condition_sort_columns_scroll_selection": True,
                       "restored_visible_column_source_ids": configured_after,
                       "restored_scroll": {"before": {axis: before[axis] for axis in ["scrollTop", "scrollLeft"]},

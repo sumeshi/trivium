@@ -4,7 +4,12 @@ use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStor
 
 use super::protocol::Failure;
 
-type Operation = fn(&ProjectsStore, Value) -> Result<Value, Failure>;
+pub(super) struct Output {
+    pub result: Value,
+    pub warnings: Vec<trivium_engine::models::ProjectWarning>,
+}
+
+type Operation = fn(&ProjectsStore, Value) -> Result<Output, Failure>;
 type Method = (&'static str, &'static [&'static [&'static str]], Operation);
 
 const PROJECT: &[&str] = &["projectId"];
@@ -39,7 +44,9 @@ struct PageRequest {
 static METHODS: &[Method] = &[
     ("hello", &[], |_, _| {
         let methods: Vec<_> = METHODS.iter().map(|method| method.0).collect();
-        Ok(json!({"protocolVersion":1,"engineVersion":env!("CARGO_PKG_VERSION"),"methods":methods}))
+        encode(
+            json!({"protocolVersion":1,"engineVersion":env!("CARGO_PKG_VERSION"),"methods":methods}),
+        )
     }),
     (
         "import",
@@ -67,7 +74,10 @@ static METHODS: &[Method] = &[
         |store, params| operation(store, params, ops::import_report::export_import_report),
     ),
     ("list", &[], |store, _| {
-        encode(ops::projects::list_projects(store).map_err(operation_error)?)
+        let listing = ops::projects::list_projects(store).map_err(operation_error)?;
+        let mut output = encode(listing.projects)?;
+        output.warnings = listing.warnings;
+        Ok(output)
     }),
     ("load", &[PROJECT], |store, params| {
         operation(store, params, ops::projects::load_project)
@@ -206,8 +216,13 @@ static METHODS: &[Method] = &[
     ),
 ];
 
-fn encode(result: impl Serialize) -> Result<Value, Failure> {
-    serde_json::to_value(result).map_err(|error| Failure::new("encoding_failed", error.to_string()))
+fn encode(result: impl Serialize) -> Result<Output, Failure> {
+    let result = serde_json::to_value(result)
+        .map_err(|error| Failure::new("encoding_failed", error.to_string()))?;
+    Ok(Output {
+        result,
+        warnings: Vec::new(),
+    })
 }
 
 fn operation_error(error: AppError) -> Failure {
@@ -218,7 +233,7 @@ fn operation<P: DeserializeOwned, R: Serialize>(
     store: &ProjectsStore,
     params: Value,
     call: impl FnOnce(&ProjectsStore, P) -> Result<R, AppError>,
-) -> Result<Value, Failure> {
+) -> Result<Output, Failure> {
     let payload = serde_json::from_value(params)
         .map_err(|error| Failure::new("invalid_params", error.to_string()))?;
     encode(call(store, payload).map_err(operation_error)?)
@@ -228,7 +243,7 @@ pub(super) fn dispatch(
     store: &ProjectsStore,
     method: &str,
     params: Value,
-) -> Result<Value, Failure> {
+) -> Result<Output, Failure> {
     let (_, fields, call) = METHODS
         .iter()
         .find(|entry| entry.0 == method)

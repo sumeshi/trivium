@@ -5,7 +5,7 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { createBackend, type Backend, type CreateProjectArgs } from './backend.ts';
 import { createProjectController } from './stores/projects.ts';
 import { defaultImportOptions, importNeedsAttention, importReportSummary } from './importOptions.ts';
-import type { ImportOptions, ImportReport, LoadProjectResponse, ProjectSummary } from './types';
+import type { ImportOptions, ImportReport, LoadProjectResponse, ProjectListing, ProjectSummary } from './types';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
 function fixture(onCreate?: (args: CreateProjectArgs) => void) {
@@ -22,7 +22,7 @@ function fixture(onCreate?: (args: CreateProjectArgs) => void) {
       projects.push(project);
       return project;
     },
-    listProjects: async () => projects,
+    listProjects: async (): Promise<ProjectListing> => ({ projects, warnings: [] }),
     loadProject: async (id: string): Promise<LoadProjectResponse> => ({ project: projects.find(p => p.meta.id === id)!,
       columns: [], columns_meta: [], column_max_chars: {}, column_kinds: {}, color_rules: [], iocs: [] }),
   } as Backend;

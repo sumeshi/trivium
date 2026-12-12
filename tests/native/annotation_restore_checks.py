@@ -160,7 +160,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             web.named("Import and open", ".workspace-drawer")
             wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "GUI import opens the saved investigation")
             known = {project_id for project_id, _ in created}
-            project_id = next(item["meta"]["id"] for item in web.command("list_projects")
+            project_id = next(item["meta"]["id"] for item in web.saved_projects()
                 if item["meta"].get("source_file_name") == exported.name and item["meta"]["id"] not in known)
             created.append((project_id, exported.name))
             if restore:
@@ -239,7 +239,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         start = web.checkpoint()
         web.named("Import and open", ".workspace-drawer")
         wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "second exported CSV opens as an investigation")
-        second_id = next(item["meta"]["id"] for item in web.command("list_projects") if item["meta"].get("source_file_name") == second.name)
+        second_id = next(item["meta"]["id"] for item in web.saved_projects() if item["meta"].get("source_file_name") == second.name)
         created.append((second_id, second.name))
         web.applied(projectId=second_id)
         web.results(len(records))
@@ -317,7 +317,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
                      bool, "subset CSV restoration is explicitly enabled")
             web.named("Import and open", ".workspace-drawer")
             wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "the exported subset opens as an investigation")
-            restored = next(item for item in web.command("list_projects") if item["meta"].get("source_file_name") == destination.name)
+            restored = next(item for item in web.saved_projects() if item["meta"].get("source_file_name") == destination.name)
             restored_id = restored["meta"]["id"]
             created.append((restored_id, destination.name))
             web.applied(projectId=restored_id)

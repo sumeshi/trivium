@@ -190,7 +190,7 @@ def _disappeared_import_source(app, root: Path, report: dict) -> None:
     web = app.web
     source = root / f"close-missing-import-{uuid.uuid4().hex[:8]}.csv"
     source.write_text("id,message\n1,synthetic input\n", encoding="utf-8")
-    projects_before = {item["meta"]["id"] for item in web.command("list_projects")}
+    projects_before = {item["meta"]["id"] for item in web.saved_projects()}
     _install_picker(web)
     try:
         _pick(web, source, csv=True)
@@ -214,7 +214,7 @@ def _disappeared_import_source(app, root: Path, report: dict) -> None:
     target = NormalWindowClose(app.application)
     target.request()
     web = _restart(app, target, diagnostic)
-    assert {item["meta"]["id"] for item in web.command("list_projects")} == projects_before
+    assert {item["meta"]["id"] for item in web.saved_projects()} == projects_before
     report["normal_close_disappeared_import_source"] = {
         "native_picker_granted_source": True, "missing_file_rejected": True,
         "process_exited_on_first_close": True, "no_project_written": True}

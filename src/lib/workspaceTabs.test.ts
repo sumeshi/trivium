@@ -5,7 +5,7 @@ import { createProjectController } from "./stores/projects.ts";
 import { copyWorkspaceSession, saveWorkspaceView, waitForWorkspaceSave } from "./workspaceSession.ts";
 import type { WorkspaceSession } from "./workspaceSession.ts";
 import type { Backend } from "./backend.ts";
-import type { LoadProjectResponse, ProjectSummary, ViewState } from "./types.ts";
+import type { LoadProjectResponse, ProjectListing, ProjectSummary, ViewState } from "./types.ts";
 import { initialAnalysisInputs } from "./analysisInputs.ts";
 
 function deferred<T>() {
@@ -28,7 +28,7 @@ function fixture(overrides: Partial<Backend> = {}) {
   let deleted = 0;
   const projects = [summary("a"), summary("b"), summary("c")];
   const backend = {
-    listProjects: async () => projects,
+    listProjects: async () => ({ projects, warnings: [] }),
     loadProject: async (id: string) => detail(id),
     deleteProject: async () => { deleted += 1; },
     ...overrides,
@@ -40,7 +40,7 @@ test("saved-case discovery failures remain visible until a successful retry with
   let failed = true;
   const { controller, projects } = fixture({ listProjects: async () => {
     if (failed) throw new Error("Cannot read saved case; its files were preserved.");
-    return [summary("a"), summary("b"), summary("c")];
+    return { projects: [summary("a"), summary("b"), summary("c")], warnings: [] };
   } });
   await assert.rejects(controller.loadProjects(), /Cannot read saved case/);
   assert.match(get(controller.state).projectsError, /files were preserved/);
@@ -61,9 +61,9 @@ test("saved-case discovery failures remain visible until a successful retry with
 });
 
 test("a late discovery failure cannot replace a newer successful project list", async () => {
-  const old = deferred<ProjectSummary[]>();
+  const old = deferred<ProjectListing>();
   let calls = 0;
-  const { controller, projects } = fixture({ listProjects: () => ++calls === 1 ? old.promise : Promise.resolve([summary("a"), summary("b"), summary("c")]) });
+  const { controller, projects } = fixture({ listProjects: () => ++calls === 1 ? old.promise : Promise.resolve({ projects: [summary("a"), summary("b"), summary("c")], warnings: [] }) });
   const first = controller.loadProjects();
   await controller.loadProjects(true);
   old.reject(new Error("stale discovery failure"));
@@ -134,7 +134,7 @@ test("an unreadable selected case retains an owned error and retries without ano
   const loads: string[] = [];
   let lists = 0, failed = true;
   const f = fixture({
-    listProjects: async () => { lists += 1; return [summary("a"), summary("b")]; },
+    listProjects: async () => { lists += 1; return { projects: [summary("a"), summary("b")], warnings: [] }; },
     loadProject: async id => {
       loads.push(id);
       if (id === "b") return detail(id);
@@ -364,7 +364,7 @@ test("Recent retains pending deletions and removes only the acknowledged case wi
   const deletion = deferred<void>();
   let lists = 0;
   const f = fixture({
-    listProjects: async () => { lists += 1; return [summary("a"), summary("b"), summary("c")]; },
+    listProjects: async () => { lists += 1; return { projects: [summary("a"), summary("b"), summary("c")], warnings: [] }; },
     deleteProject: () => deletion.promise,
   });
   await f.controller.loadProjects();
@@ -384,10 +384,10 @@ test("Recent retains pending deletions and removes only the acknowledged case wi
 
 test("a delayed Recent refresh cannot resurrect a case after its deletion commits", async () => {
   const deletion = deferred<void>();
-  const staleList = deferred<ProjectSummary[]>();
+  const staleList = deferred<ProjectListing>();
   let lists = 0;
   const f = fixture({
-    listProjects: () => ++lists === 1 ? Promise.resolve([summary("a"), summary("b"), summary("c")]) : staleList.promise,
+    listProjects: () => ++lists === 1 ? Promise.resolve({ projects: [summary("a"), summary("b"), summary("c")], warnings: [] }) : staleList.promise,
     deleteProject: () => deletion.promise,
   });
   await f.controller.loadProjects();
@@ -400,7 +400,7 @@ test("a delayed Recent refresh cannot resurrect a case after its deletion commit
   assert.equal(get(f.controller.state).projects.length, 3);
   deletion.resolve();
   await deleting;
-  staleList.resolve([summary("a"), summary("b"), summary("c")]);
+  staleList.resolve({ projects: [summary("a"), summary("b"), summary("c")], warnings: [] });
   await refreshing;
   assert.deepEqual(get(f.controller.state).projects.map(project => project.meta.id), ["b", "c"]);
   assert.equal(get(f.controller.state).selectedProjectId, "b");
@@ -414,9 +414,10 @@ test("discovery keeps an in-flight deletion in place even if storage has already
   const deletion = deferred<void>();
   let lists = 0;
   const f = fixture({
-    listProjects: async () => ++lists === 1
-      ? [summary("a"), summary("b"), summary("c")]
-      : [summary("b"), summary("c")],
+    listProjects: async () => ({
+      projects: ++lists === 1 ? [summary("a"), summary("b"), summary("c")] : [summary("b"), summary("c")],
+      warnings: [],
+    }),
     deleteProject: () => deletion.promise,
   });
   await f.controller.loadProjects();
@@ -497,4 +498,31 @@ test("an unreadable adjacent case does not prevent deleting the closed target an
   await f.controller.selectProject("b");
   assert.equal(get(f.controller.state).projectDetail?.project.meta.id, "b", "the adjacent saved case remains reopenable");
   f.controller.dispose();
+});
+
+test("partial discovery shows readable cases and preserves an open unreadable case until a clean refresh", async () => {
+  const warning = { project_id: "b", message: "Cannot read /projects/b: invalid database" };
+  let listing: ProjectListing = { projects: [summary("a")], warnings: [warning] };
+  const { controller } = fixture({ listProjects: async () => listing });
+  const refresh = async () => {
+    await controller.loadProjects(true);
+    return get(controller.state);
+  };
+  const startup = await refresh();
+  assert.deepEqual(startup.projects, [summary("a")]);
+  assert.equal(startup.projectsError, warning.message);
+  listing = { projects: [summary("a"), summary("b")], warnings: [] };
+  assert.equal((await refresh()).projectsError, "");
+  await controller.selectProject("b");
+  const before = get(controller.state).projectDetail;
+  listing = { projects: [summary("c")], warnings: [warning] };
+  const partial = await refresh();
+  assert.deepEqual(partial.projects.map(project => project.meta.id), ["c", "b"]);
+  assert.deepEqual(partial.openProjectIds, ["b"]);
+  assert.equal(partial.projectDetail, before);
+  listing = { projects: [summary("c")], warnings: [] };
+  const removed = await refresh();
+  assert.deepEqual(removed.openProjectIds, []);
+  assert.equal(removed.projectsError, "");
+  controller.dispose();
 });

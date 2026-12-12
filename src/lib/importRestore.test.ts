@@ -20,7 +20,7 @@ function fixture() {
       if (fail) throw new Error("import failed");
       return summary;
     },
-    listProjects: async () => [summary], loadProject: async () => detail,
+    listProjects: async () => ({ projects: [summary], warnings: [] }), loadProject: async () => detail,
   };
   return { controller: createProjectController(backend as Backend), args, fail: (value: boolean) => { fail = value; } };
 }

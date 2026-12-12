@@ -45,6 +45,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         models::ColumnMeta,
         models::ProjectMeta,
         models::ProjectSummary,
+        models::ProjectWarning,
+        models::ProjectListing,
         models::ViewState,
         models::Cell,
         models::ProjectRow,

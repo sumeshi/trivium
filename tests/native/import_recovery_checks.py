@@ -66,7 +66,7 @@ def _import(web, path: Path, total: int, created: list[dict]) -> dict:
              bool, "real import opens its saved investigation")
     web.results(total)
     known = {meta["id"] for meta in created}
-    meta = next(item["meta"] for item in web.command("list_projects")
+    meta = next(item["meta"] for item in web.saved_projects()
                 if item["meta"].get("source_file_name") == path.name and item["meta"]["id"] not in known)
     created.append(meta)
     assert meta["total_records"] == total
@@ -131,7 +131,7 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
         wait_for(lambda: web.script("return document.querySelector('.import-failures')?.textContent??'';"),
                  lambda text: ragged.name in text and error["error"] in text, "strict import explains the failure")
         assert not error["request"]["importOptions"]["recover"], error
-        assert not any(item["meta"].get("source_file_name") == ragged.name for item in web.command("list_projects"))
+        assert not any(item["meta"].get("source_file_name") == ragged.name for item in web.saved_projects())
         report.setdefault("boundary_expected_errors", []).append(
             {key: error[key] for key in ("name", "request", "error")})
 
@@ -202,7 +202,7 @@ def verify_import_recovery(web, data: dict, root: Path, evidence: Path, report: 
         web.results(data["total"])
         # Discover a case even if an assertion failed before _import recorded it.
         by_name = {path.name: path for path in paths}
-        saved = [item["meta"] for item in web.command("list_projects") if item["meta"].get("source_file_name") in by_name]
+        saved = [item["meta"] for item in web.saved_projects() if item["meta"].get("source_file_name") in by_name]
         for meta in saved:
             if web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'):
                 web.named(f'Close {meta["source_file_name"]}')

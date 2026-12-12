@@ -6,7 +6,7 @@ import { createBackend } from "./backend.ts";
 import type { Backend, CreateProjectArgs } from "./backend.ts";
 import { acceptSave, flushAllSaves, reopenSaveAdmission } from "./saveDrain.ts";
 import { createProjectController } from "./stores/projects.ts";
-import type { LoadProjectResponse, ProjectSummary } from "./types.ts";
+import type { LoadProjectResponse, ProjectListing, ProjectSummary } from "./types.ts";
 
 const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 function deferred<T = void>() {
@@ -32,7 +32,7 @@ function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () =
       calls.push(args); await create(args);
       const project = summary(args.path); projects.push(project); return project;
     },
-    listProjects: async () => { lists += 1; return [...projects]; },
+    listProjects: async (): Promise<ProjectListing> => { lists += 1; return { projects: [...projects], warnings: [] }; },
     loadProject: async (id: string) => { loaded.push(id); return detail(projects.find((p) => p.meta.id === id) ?? summary(id)); },
   } as Backend;
   return { controller: createProjectController(backend), backend, projects, calls, loaded, lists: () => lists };
@@ -358,7 +358,7 @@ for (const saving of [false, true]) test(`a ${saving ? "saving" : "draft"} note 
 });
 
 test("a project-list response started before import cannot erase the newly opened tabs", async () => {
-  const stale = deferred<ProjectSummary[]>();
+  const stale = deferred<ProjectListing>();
   const f = fixture();
   const originalList = f.backend.listProjects;
   let first = true;
@@ -366,7 +366,7 @@ test("a project-list response started before import cannot erase the newly opene
   const old = f.controller.loadProjects();
   f.controller.setPendingFiles(["a.csv", "b.json"]);
   await f.controller.createProjects();
-  stale.resolve([]); await old;
+  stale.resolve({ projects: [], warnings: [] }); await old;
   assert.deepEqual(get(f.controller.state).openProjectIds, ["a.csv", "b.json"]);
   assert.equal(get(f.controller.state).selectedProjectId, "b.json");
   assert.equal(get(f.controller.state).isLoadingProjects, false);
@@ -410,7 +410,7 @@ test("normal close drains the whole accepted batch through the actual native bac
       const imported = summary(path); projects.push(imported); return imported;
     }
     if (command === "load_project") return detail(projects.at(-1)!);
-    if (command === "list_projects") return [...projects];
+    if (command === "list_projects") return { projects: [...projects], warnings: [] };
     throw new Error(`Unexpected IPC command: ${command}`);
   });
   try {

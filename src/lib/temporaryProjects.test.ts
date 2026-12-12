@@ -15,7 +15,7 @@ function detail(id: string): LoadProjectResponse {
 }
 function fixture(overrides: Partial<Backend> = {}) {
   const loaded: string[] = [], deleted: string[] = [];
-  const backend = { listProjects: async () => [summary('source')],
+  const backend = { listProjects: async () => ({ projects: [summary('source')], warnings: [] }),
     loadProject: async (id: string) => { loaded.push(id); return detail(id); },
     deleteProject: async (id: string) => { deleted.push(id); }, ...overrides } as Backend;
   return { controller: createProjectController(backend), loaded, deleted };

@@ -272,7 +272,7 @@ export interface Backend extends ExtractBackend {
   listFormats(): Promise<FormatCatalogEntry[]>;
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry>;
   deleteFormat(id: string): Promise<void>;
-  listProjects(): Promise<ProjectSummary[]>;
+  listProjects(): Promise<Wire.ProjectListing>;
   createProject(args: CreateProjectArgs): Promise<ProjectSummary>;
   previewImport(args: PreviewImportArgs): Promise<ImportPreview>;
   previewSkippedRecords(args: PreviewSkippedRecordsArgs): Promise<Wire.SkippedRecordsPage>;
@@ -404,7 +404,7 @@ class NativeBackend implements Backend {
       () => token.cancelled, label,
     ).finally(() => { if (requestId) this.pendingAnalysisReads.delete(requestId); });
   }
-  listProjects(): Promise<ProjectSummary[]> {
+  listProjects(): Promise<Wire.ProjectListing> {
     return invoke("list_projects");
   }
 

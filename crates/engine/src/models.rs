@@ -71,6 +71,18 @@ pub struct ProjectSummary {
     pub meta: ProjectMeta,
 }
 
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct ProjectWarning {
+    pub project_id: Option<Uuid>,
+    pub message: String,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct ProjectListing {
+    pub projects: Vec<ProjectSummary>,
+    pub warnings: Vec<ProjectWarning>,
+}
+
 /// Current on-disk version of the per-project view state.
 pub const VIEW_STATE_VERSION: u32 = 1;
 

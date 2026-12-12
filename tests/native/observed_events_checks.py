@@ -154,7 +154,7 @@ def _groups(web, project_id, columns, evidence):
 
     checkpoint = web.checkpoint()
     tabs = set(web.script("return [...document.querySelectorAll('.project-tabs [role=tab]')].map(e=>e.id);"))
-    project_ids = {item["meta"]["id"] for item in web.command("list_projects")}
+    project_ids = {item["meta"]["id"] for item in web.saved_projects()}
     open_button = web.node('.grouping-panel button[aria-label="Open group results in a new tab"]:not(:disabled)')
     assert web.script("""
       const button=arguments[0],r=button.getBoundingClientRect(),drawer=button.closest('#analysis-drawer').getBoundingClientRect();
@@ -172,7 +172,7 @@ def _groups(web, project_id, columns, evidence):
                  "the newly opened Groups result tab is active")
         entry = next(item for item in web.trace(after=checkpoint) if item["name"] == "open_group_csv")
         assert entry["request"]["search"] == "powershell" and entry["request"]["timeColumn"] == columns["Timestamp"], entry
-        assert {item["meta"]["id"] for item in web.command("list_projects")} == project_ids
+        assert {item["meta"]["id"] for item in web.saved_projects()} == project_ids
 
         detail = web.command("load_project", {"projectId": derived_id}, request=True)
         derived = {"id": derived_id, "meta": detail["project"]["meta"]}
@@ -286,7 +286,7 @@ def _nearby(web, project_id, original, columns, evidence):
     before = wait_for(web.state, lambda state: state["selectedIds"] == [ANCHOR_ID + 1],
                       "original event is selected")
     assert before["scrollTop"] > 32
-    project_ids = {item["meta"]["id"] for item in web.command("list_projects")}
+    project_ids = {item["meta"]["id"] for item in web.saved_projects()}
 
     def open_window(minutes, timestamp, expected, check_menu=False):
         _settle(web)
@@ -362,7 +362,7 @@ def _nearby(web, project_id, original, columns, evidence):
         web.results(len(expected))
         rows = web.command("query_project_rows", {"projectId": derived_id, "offset": 0, "limit": 20})["rows"]
         assert [int(row["cells"][output["Source row"]]["text"]) - 1 for row in rows] == expected
-        assert {item["meta"]["id"] for item in web.command("list_projects")} == project_ids
+        assert {item["meta"]["id"] for item in web.saved_projects()} == project_ids
         assert web.script("return !!document.querySelector('.applied-filter-status .temporary-result');")
         web.screenshot(evidence / "nearby-observed-events.png")
         web.tab(project_id)

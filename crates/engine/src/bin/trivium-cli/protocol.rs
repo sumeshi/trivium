@@ -95,10 +95,13 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Value {
         Err(failure) => return error(request.id, "invalid_params", &failure.to_string()),
     };
     match dispatch::dispatch(store, &request.method, params) {
-        Ok(result) => {
+        Ok(output) => {
             let mut response = json!({"version":1, "id":request.id, "ok":true});
             // json! would serialize and copy the entire result tree again.
-            response["result"] = result;
+            response["result"] = output.result;
+            if !output.warnings.is_empty() {
+                response["warnings"] = json!(output.warnings);
+            }
             response
         }
         Err(failure) => error(request.id, failure.code, &failure.message),
