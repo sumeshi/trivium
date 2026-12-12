@@ -272,13 +272,17 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     return entry;
   }
 
-  function pendingFlagDelta(filtered = false): number {
+  function pendingFlagDelta(filtered = false, revision?: number): number {
     let delta = 0;
     const scopeKey = filtered ? annotationScopeKey() : null;
     for (const state of pendingAnnotations.values()) {
-      if (!filtered || state.scopeKey === scopeKey) {
-        delta += Number(Boolean(state.displayedFlag)) - Number(Boolean(state.confirmed.flag));
-      }
+      if (filtered && state.scopeKey !== scopeKey) continue;
+      const change = Number(Boolean(state.displayedFlag)) - Number(Boolean(state.confirmed.flag));
+      if (!change) continue;
+      // A newer page can count a committed edit without returning its row.
+      // Trust those counts until the outstanding saves settle, then recount.
+      if (revision !== undefined && revision > state.revision) needsAnnotationRefresh = true;
+      else delta += change;
     }
     return delta;
   }
@@ -304,8 +308,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   function applyAnnotationCounts(total: number, filtered: number, revision?: number): void {
     if (!isAnnotationRevisionCurrent(revision)) return;
     observeAnnotationRevision(revision);
-    flaggedCount.set(Math.max(0, total + pendingFlagDelta()));
-    filteredFlaggedCount.set(Math.max(0, filtered + pendingFlagDelta(true)));
+    flaggedCount.set(Math.max(0, total + pendingFlagDelta(false, revision)));
+    filteredFlaggedCount.set(Math.max(0, filtered + pendingFlagDelta(true, revision)));
   }
 
   function publishAnnotation(rowIndex: number, state: PendingAnnotation): void {
@@ -348,7 +352,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       const baseline = get(rowsCache).get(rowIndex) ?? row;
       state = {
         confirmed: annotationEntry(baseline),
-        patches: new Map(), displayedFlag: normalizeFlag(baseline.flag), revision: -1,
+        patches: new Map(), displayedFlag: normalizeFlag(baseline.flag), revision: Math.max(0, lastAnnotationRevision),
         scopeKey: annotationScopeKey(),
       };
       pendingAnnotations.set(rowIndex, state);

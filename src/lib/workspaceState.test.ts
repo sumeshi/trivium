@@ -279,6 +279,29 @@ for (const succeeds of [true, false]) {
   });
 }
 
+for (const initialFlag of ["", "critical"]) {
+  test(`a page counting a pending flag ${initialFlag ? "removal" : "addition"} before its save reply reconciles once`, async () => {
+    const { workspace, gates } = setup(`flag-across-pages-${initialFlag}`, new Map([
+      [2, { ...baseline, flag: initialFlag }], [3, { ...baseline, flag: "safe" }],
+    ]));
+    const before = initialFlag ? 2 : 1, after = initialFlag ? 1 : 2;
+    workspace.applyAnnotationCounts(before, before, 0);
+    const saving = workspace.setFlag(get(workspace.rowsCache).get(2)!, "critical");
+    workspace.applyAnnotationCounts(before, before, 0);
+    assert.equal(get(workspace.filteredFlaggedCount), after);
+    workspace.registerLoadedPage(1, 250, [normalizeRow(row(250))], 1);
+    workspace.applyAnnotationCounts(after, after, 1);
+    assert.equal(get(workspace.flaggedCount), after);
+    assert.equal(get(workspace.filteredFlaggedCount), after);
+    gates[0].resolve();
+    await saving;
+    assert.equal(get(workspace.flaggedCount), after);
+    assert.equal(get(workspace.filteredFlaggedCount), after);
+    assert.equal(get(workspace.annotationRefreshRequested), 1);
+    workspace.dispose();
+  });
+}
+
 for (const externalFlag of ["critical", ""]) {
   test(`fresh page becomes the rollback baseline after an external ${externalFlag || "clear"} while a note is pending`, async () => {
     const state = setup(`flag-external-${externalFlag || "clear"}`);
