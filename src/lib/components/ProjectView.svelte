@@ -487,6 +487,11 @@
     }
     annotationObserver.initialize();
     initialized = true;
+    if (saved) {
+      await tick();
+      if (destroyed || generation !== get(viewGeneration)) return;
+      view.markRestored(tabSession);
+    }
     schedulePersist();
     applyingProjectId = null;
     if (!closing && canLoadRows) queries.requestViewportPage(0).catch((error) => {

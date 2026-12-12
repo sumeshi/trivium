@@ -202,6 +202,39 @@ assert.equal([...timers.values()].filter(timer=>timer.delay===160).length,0);
 project.$destroy();
 `));
 
+test('an unchanged view preserves newer external settings across tab switches and close', () => runSvelteTest(projectFixture + String.raw`
+const {tabViewSaves}=await import('./src/lib/workspaceSession.ts');
+const detail={project:{meta:{id:'external-view',total_records:50}},columns:['c1','c2'],
+ columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[],color_rules:[]};
+let disk={version:1,search:'restored',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
+ sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:0,
+ condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]}};
+const writes=[];
+const backend={loadViewState:async()=>({status:'ok',state:disk}),cancelRequest:async()=>0,
+ saveViewState:async({state})=>{disk=state;writes.push(state.search);},
+ queryProjectRows:async()=>({rows:[],offset:0,total_rows:50,total_filtered_rows:50,
+  annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+let session;
+const project=await mountHeadless(Project,{projectDetail:detail,backend,onSessionSnapshot:(snapshot,saving)=>{
+ session=snapshot;tabViewSaves.set(snapshot,saving);
+}});
+await settle();
+const {workspace,flushPersist}=project.$capture_state();
+await flushPersist(detail.project.meta.id);
+assert.deepEqual(writes,[]);
+workspace.search.set('local');await settle();
+await flushPersist(detail.project.meta.id);
+disk={...disk,search:'saved externally',hiddenColumns:['c2']};
+project.$destroy();await settle();
+const restored=await mountHeadless(Project,{projectDetail:detail,backend,session});
+await settle();
+assert.equal(get(restored.$capture_state().workspace.search),'local');
+await restored.saveBeforeTabClose();restored.markTabViewSaved();restored.$destroy();
+assert.deepEqual(writes,['local']);
+assert.equal(disk.search,'saved externally');
+assert.deepEqual(disk.hiddenColumns,['c2']);
+`));
+
 test('visible evidence cells follow the saved view and visibility controls while view saving is pending', () => runSvelteTest(projectFixture + String.raw`
 const Controls=await compileHeadless('FilterControls');
 for(const action of ['toggle','show-all','save-failure']){

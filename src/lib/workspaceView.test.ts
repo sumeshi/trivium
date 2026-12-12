@@ -345,6 +345,30 @@ test("scroll and control changes save one latest view after idle and unsubscribe
   assert.equal(writes.length, 1);
 });
 
+test("strict close waits for identical saves and preserves a revert queued during another write", async () => {
+  const id = "pending-view";
+  const writes: string[] = [];
+  const held = deferred<void>();
+  const { workspace, view } = setup({ saveViewState: async ({ state }) => {
+    writes.push(state.search);
+    await held.promise;
+  } }, id);
+  view.markRestored(null);
+  workspace.search.set("in flight");
+  const idle = view.flushPersist(id);
+  let closed = false;
+  const close = view.flushPersist(id, false, true).then(() => { closed = true; });
+  workspace.search.set("");
+  const reverted = view.flushPersist(id, false, true);
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(closed, false);
+  assert.deepEqual(writes, ["in flight"]);
+  held.resolve();
+  await Promise.all([idle, close, reverted]);
+  assert.deepEqual(writes, ["in flight", ""]);
+  workspace.dispose();
+});
+
 test("tab teardown preserves the last live viewport ahead of its published stores", async () => {
   const workspace = createWorkspaceController(), writes: ViewState[] = [];
   workspace.currentProjectId.set("detach");
@@ -429,8 +453,9 @@ test("a strict close flush exposes storage failure and retries a newly captured 
   await flushAllSaves().catch(() => {});
   assert.deepEqual(notices, [], "the close coordinator owns the persistent failure dialog");
   fail = false;
+  await view.flushPersist("strict-close-view", false, true);
   workspace.search.set("reviewed latest");
   await view.flushPersist("strict-close-view", false, true);
-  assert.deepEqual(writes.map(state => state.search), ["reviewed latest"]);
+  assert.deepEqual(writes.map(state => state.search), ["unsaved", "reviewed latest"]);
   workspace.dispose();
 });

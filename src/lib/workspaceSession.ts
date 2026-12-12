@@ -49,6 +49,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
   };
 }
 
+export const tabViewSaves = new WeakMap<WorkspaceSession, Promise<void>>();
 const pendingSaves = new Map<string, Promise<void>>();
 
 /** Serialize writes across old/new component instances for the same project. */

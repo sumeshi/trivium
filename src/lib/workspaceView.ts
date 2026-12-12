@@ -5,7 +5,7 @@ import type { WorkspaceController } from "./workspaceController";
 import type { WorkspaceSession, WorkspaceViewport } from "./workspaceSession";
 import type { SavedView } from "./viewState";
 import { cloneTree } from "./viewState.ts";
-import { saveWorkspaceView, waitForWorkspaceSave } from "./workspaceSession.ts";
+import { saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./workspaceSession.ts";
 import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
 import type { GroupPanelState } from "./grouping";
 import type { EditorCondition } from "./stores/condition";
@@ -105,11 +105,26 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
+  let latestSave: { signature: string; saving: Promise<void> } | undefined;
+  const rememberSave = (signature: string, saving: Promise<void>) => {
+    latestSave = { signature, saving };
+    void saving.catch(() => { if (latestSave?.saving === saving) latestSave = undefined; });
+    return saving;
+  };
+  const markRestored = (session: WorkspaceSession | null) => {
+    const saving = session ? tabViewSaves.get(session) : Promise.resolve();
+    if (saving) rememberSave(JSON.stringify(buildViewState()), saving);
+  };
   const flushPersist = async (projectId: string | null, notifyOnError = true, strict = false) => {
     if (disposed || !projectId || !writable || hasObsoleteGroupRules() || !options.isReady() || projectId !== get(workspace.currentProjectId)) return;
     const state = buildViewState();
-    try { await saveWorkspaceView(options.backend, projectId, state); }
-    catch (error) {
+    const signature = JSON.stringify(state);
+    try {
+      // An unchanged tab must wait for its own write without overwriting a
+      // newer view saved by another process.
+      await (latestSave?.signature === signature ? latestSave.saving
+        : rememberSave(signature, saveWorkspaceView(options.backend, projectId, state)));
+    } catch (error) {
       console.error("[view] failed to save view state:", error);
       if (notifyOnError) notify("Failed to save view settings. Evidence and annotations are unchanged.");
       if (strict) throw error;
@@ -147,6 +162,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     isCurrent: () => boolean,
   ): Promise<SavedView | null | undefined> => {
     cancelScheduled();
+    latestSave = undefined;
     writable = session?.obsoleteGroups?.writable ?? session?.writable ?? true;
     obsoleteGroupRules = [];
     retryViewLoad = session?.retryViewLoad ?? false;
@@ -202,5 +218,5 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (value) cancelScheduled();
   };
   return { buildViewState, snapshotSession, flushPersist, schedulePersist, watch, cancelScheduled,
-    suspendPersistence, loadSavedView, obsoleteGroupWarning };
+    suspendPersistence, loadSavedView, markRestored, obsoleteGroupWarning };
 }

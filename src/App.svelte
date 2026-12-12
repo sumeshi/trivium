@@ -32,7 +32,7 @@
   import { initTableTextSize } from './lib/tableTextSize';
   import { createProjectController } from './lib/stores/projects';
   import { errorMessage } from './lib/errors';
-  import { copyWorkspaceSession, saveWorkspaceView } from './lib/workspaceSession';
+  import { copyWorkspaceSession, saveWorkspaceView, tabViewSaves } from './lib/workspaceSession';
   import type { WorkspaceSession } from './lib/workspaceSession';
 
   // The window's native close guard is installed before any editable UI opens.
@@ -154,7 +154,6 @@
   $: if (closing) fileDrop.clear();
   $: if (closing) deleteCandidate = null;
   const sessions = new Map<string, WorkspaceSession>();
-  const tabViewSaves = new WeakMap<WorkspaceSession, Promise<void>>();
   const pendingDeletions = new Set<string>();
   $: openProjects = $projectState.openProjectIds.flatMap((id) => {
     const project = $projectState.projects.find((item) => item.meta.id === id);
