@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { runSvelteTest } from '../../tests/ui/headlessSvelte.ts';
 
-test('the actual table waits for the first result and reloads unblocked visible pages once', () => runSvelteTest(String.raw`
+const tableSetup = String.raw`
   // Run the real reactive component/controller/query with no-op DOM rendering.
 import { get } from 'svelte/store';
 import { createWorkspaceController } from './src/lib/workspaceController.ts';
@@ -12,7 +12,9 @@ import { normalizeRow } from './src/lib/components/project_view/state.ts';
 globalThis.document={dispatchEvent:()=>true,activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.HTMLElement=class {};globalThis.Element=class {};
 const Table=await compileHeadless('DataTable');
-const settle=async()=>{for(let step=0;step<24;step++){await Promise.resolve();await tick();}};
+const settle=async()=>{for(let step=0;step<24;step++){await Promise.resolve();await tick();}};`;
+
+test('the actual table waits for the first result and reloads unblocked visible pages once', () => runSvelteTest(tableSetup + String.raw`
 {
  const offsets=[];let revision=0;let release;const held=new Promise(resolve=>{release=resolve;});
  const row=id=>({row_index:id,cells:{c1:{kind:'string',text:String(id)}},flag:'',memo:revision?'reviewed externally':'',tags:[],bookmarked:false});
@@ -124,6 +126,98 @@ for(const succeeds of [false,true]){
  assert.ok(slots.length>0,'the adjacent page remains inside the rendered range');
  assert.ok(succeeds||slots.every(item=>item.row),'a recovered page must not remain blank/loading');
  await settle();assert.equal(offsets.length,2,'a genuinely oversized stored page remains blocked without repeated reads');
+ table.$destroy();workspace.dispose();
+}
+`, 15_000));
+
+test('horizontal paging preserves all visible rows and retries viewport overflow after scrolling', () => runSvelteTest(tableSetup + String.raw`
+{
+ const columns=Array.from({length:2048},(_,i)=>'c'+i);
+ const value=(id,column)=>(id+' '+column).padEnd(256,'!');
+ const calls=[];
+ let release;
+ const held=new Promise(resolve=>{release=resolve;});
+ const api={queryProjectRows:async args=>{
+   calls.push(args);
+   if (calls.length===2) await held;
+   const rows=Array.from({length:Math.min(args.limit,30-args.offset)},(_,i)=>{
+     const id=29-args.offset-i;
+     return {row_index:id,cells:Object.fromEntries(args.pageColumns.map(column=>[column,
+       {kind:'string',text:value(id,column),length:256,truncated:false}])),flag:'',memo:'',tags:[],bookmarked:false};
+   });
+   return {rows,offset:args.offset,total_rows:30,total_filtered_rows:30,annotated_total:0,annotated_filtered:0,annotation_revision:1};
+ }};
+ const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+ workspace.projectDetail.set({project:{meta:{id:'dense',total_records:30}},columns,columns_meta:[],column_kinds:{},
+   column_max_chars:Object.fromEntries(columns.map(id=>[id,256])),iocs:[]});
+ workspace.currentProjectId.set('dense');workspace.backend.set(api);
+ workspace.viewportHeight.set(640);workspace.tableWidth.set(1200);
+ const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},
+   scopeChanged(){},summary(){},notify:assert.fail});
+ queries.initialize({search:'!',searchColumns:['c999'],flagFilter:'all',bookmarkedOnly:false,condition:null});
+ const table=await mountHeadless(Table,{ensureRangeLoaded:queries.ensureRangeLoaded});
+ const state=()=>table.$capture_state();
+ const check=async()=>{
+   await settle();
+   assert.equal(get(workspace.pendingPages).size,0);
+   assert.ok(estimatePageBytes([...get(workspace.rowsCache).values()])<=PAGE_CACHE_MAX_BYTES);
+   assert.ok(state().virtualRows.length>=20);
+   for(const {row,position} of state().virtualRows){
+     assert.equal(row?.row_index,29-position);
+     for(const {id} of state().renderedColumns) assert.equal(row.displayCache[id],value(29-position,id));
+   }
+ };
+ await queries.requestPage(0);await check();
+ workspace.toggleRowSelection(0);
+ workspace.scrollTop.set(maxScrollTop(30,640,get(workspace.rowHeight)));
+ workspace.scrollLeft.set(80);await check();
+ assert.equal(calls.length,1,'small scrolls reuse the page');
+ table.$inject_state({focusedColumnId:'c10'});
+ workspace.scrollLeft.set(80*250);await settle();
+ assert.equal(calls.length,2);
+ assert.equal(state().virtualRows.at(-1).row.displayCache.c10,value(0,'c10'));
+ workspace.scrollLeft.set(state().horizontalMaximum);await settle();
+ release();await check();
+ const last=state().virtualRows.at(-1).row;
+ for(const column of ['c0','c10','c2047']) assert.equal(last.displayCache[column],value(0,column));
+ assert.equal(last.cells.c250,undefined,'the abandoned projection cannot replace the last window');
+ assert.equal(get(workspace.visibleColumns).length,2048,'the export projection is independent');
+ assert.deepEqual([...get(workspace.selectedRowIds)],[0]);
+ assert.ok(calls.every(args=>args.pageColumns.length<columns.length&&args.searchColumns[0]==='c999'));
+ workspace.hiddenColumns.set(new Set(columns.filter(id=>id!=='c999')));await check();
+ assert.equal(state().virtualRows.at(-1).row.displayCache.c999,value(0,'c999'));
+ workspace.hiddenColumns.set(new Set());await check();
+ const count=calls.length;
+ await settle();assert.equal(calls.length,count);
+ table.$destroy();workspace.dispose();
+}
+{
+ const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+ const memo='n'.repeat(PAGE_CACHE_MAX_BYTES/4);
+ let reads=0;
+ const api={queryProjectRows:async ({offset,limit})=>{
+   reads++;
+   const rows=Array.from({length:Math.min(limit,5-offset)},(_,i)=>({
+     row_index:offset+i,cells:{},flag:'',memo,tags:[],bookmarked:false
+   }));
+   return {rows,offset,total_rows:5,total_filtered_rows:5,annotated_total:0,annotated_filtered:0,annotation_revision:1};
+ }};
+ workspace.projectDetail.set({project:{meta:{id:'notes',total_records:5}},columns:[],columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[]});
+ workspace.currentProjectId.set('notes');workspace.backend.set(api);
+ const height=get(workspace.rowHeight);
+ workspace.viewportHeight.set(5*height);
+ const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},
+   scopeChanged(){},summary(){},notify:assert.fail});
+ queries.initialize({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
+ const table=await mountHeadless(Table,{ensureRangeLoaded:queries.ensureRangeLoaded});
+ await queries.requestPage(0);await settle();
+ assert.deepEqual([...get(workspace.overflowPages)],[3,4],'only visibly evicted pages show a cache notice');
+ assert.equal(get(workspace.largePages).size,0,'each page alone fits');
+ const idle=reads;await settle();assert.equal(reads,idle);
+ workspace.viewportHeight.set(2*height);
+ workspace.scrollTop.set(3*height);await settle();
+ assert.deepEqual(table.$capture_state().virtualRows.slice(3).map(item=>item.row?.row_index),[3,4]);
+ assert.equal(get(workspace.overflowPages).size,0);
  table.$destroy();workspace.dispose();
 }
 `, 15_000));

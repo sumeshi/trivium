@@ -117,9 +117,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     JSON.stringify([normalizeSearchText(filters.search), filters.flagFilter, filters.bookmarkedOnly,
       searchScope(filters),
       get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
-  const clearPages = () => {
+  const clearPages = (keepRows = false) => {
     workspace.pendingPages.set(new Set());
-    workspace.resetPageCache();
+    workspace.resetPageCache(keepRows);
     failedPages.clear();
     publishError();
   };
@@ -147,7 +147,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     direction = 1;
   };
   const sizeForProjection = () => projectedPageSize(
-    get(workspace.visibleColumns), get(workspace.projectDetail)?.column_max_chars ?? {},
+    get(workspace.pageColumns), get(workspace.projectDetail)?.column_max_chars ?? {},
   );
   const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
     revision += 1;
@@ -155,7 +155,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     retirePageReads();
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
     projectionProject = get(workspace.currentProjectId);
-    projectedColumns = new Set(get(workspace.visibleColumns));
+    projectedColumns = new Set(get(workspace.pageColumns));
     workspace.pageSize.set(sizeForProjection());
     const applied = normalize(filters);
     signature = signatureFor(applied);
@@ -195,7 +195,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     failedPages.delete(page);
     publishError();
     if (!get(workspace.queryCountKnown)) workspace.appliedResultLoading.set(true);
-    const pageColumns = [...get(workspace.visibleColumns)];
+    const pageColumns = [...get(workspace.pageColumns)];
     const request: PageRequest = { key, page, explicit, running: false, cancelled: false, pageColumns,
       priority: explicit ? 0 : 1, promise: Promise.resolve() };
     if (observe) request.observers = [observe];
@@ -258,12 +258,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               publishError();
               timing?.rows(response.rows.length, Object.keys(response.rows[0]?.cells ?? {}).length);
               timing?.mark("normalizeStarted");
-              const visibleColumns = get(workspace.visibleColumns);
+              const currentColumns = get(workspace.pageColumns);
               // A wider read may finish after columns were hidden. Cache its
               // requested subset without a second IPC or charging hidden cells.
-              const rows = visibleColumns.length < pageColumns.length
+              const rows = currentColumns.length < pageColumns.length
                 ? response.rows.map(row => normalizeRow({ ...row, cells: Object.fromEntries(
-                    visibleColumns.filter(column => Object.hasOwn(row.cells, column))
+                    currentColumns.filter(column => Object.hasOwn(row.cells, column))
                       .map(column => [column, row.cells[column]]),
                   ) }))
                 : response.rows.map(normalizeRow);
@@ -317,17 +317,17 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const readRowAtPosition = async (position: number) => {
     let delivered: { rowIndex: number | undefined; annotationRevision: number } | undefined;
     const query = revision;
-    let size: number;
+    let epoch: number;
     do {
-      size = get(workspace.pageSize);
+      epoch = pageEpoch;
       await loadPage(workspace.pageAt(position), true, true, response => {
         delivered = {
           rowIndex: response.rows[position - response.offset]?.row_index,
           annotationRevision: response.annotation_revision,
         };
       });
-      // A denser neighbor can retire this lookup's page without changing the result.
-    } while (!delivered && query === revision && get(workspace.pageSize) < size);
+      // Resizing pages and scrolling horizontally preserve result membership.
+    } while (!delivered && query === revision && pageEpoch !== epoch);
     return delivered;
   };
   const requestViewportPage = (page: number) => {
@@ -441,7 +441,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {
     if (sequence > 0 && !disposed && options.isReady()) void requestPage(workspace.currentVisiblePage(), true);
   });
-  const stopProjectionRefresh = workspace.visibleColumns.subscribe(columns => {
+  const stopProjectionRefresh = workspace.pageColumns.subscribe(columns => {
     const projectId = get(workspace.currentProjectId);
     if (disposed || !projectId || projectId !== projectionProject) return;
     // Display order does not change which cells a page contains.
@@ -458,16 +458,19 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (cachedComplete && pendingComplete) {
       // The size limit applies to the previous set of columns. Let the
       // viewport request discarded pages again while keeping all usable rows.
-      if (get(workspace.largePages).size && [...previous].some(column => !projectedColumns.has(column))) {
+      if ((get(workspace.largePages).size || get(workspace.overflowPages).size)
+        && [...previous].some(column => !projectedColumns.has(column))) {
+        workspace.overflowPages.set(new Set());
         workspace.largePages.set(new Set());
       }
       return;
     }
-    // Membership, counts, selection and viewport still describe the same
-    // query. Only cached cells and in-flight page projections are obsolete.
     retirePageReads();
-    clearPages();
-    workspace.pageSize.set(sizeForProjection());
+    // Horizontal shifts keep the same row positions, page boundaries and
+    // keyboard focus while the new columns load. Dense responses still split.
+    const windowed = columns.length < get(workspace.visibleColumns).length;
+    clearPages(windowed);
+    if (!windowed) workspace.pageSize.set(sizeForProjection());
     void requestPage(workspace.currentVisiblePage(), true);
   });
   const cancelResult = () => {

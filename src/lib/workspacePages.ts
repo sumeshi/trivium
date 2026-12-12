@@ -19,6 +19,8 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
    * explicit notice instead of "Loading…". Reset when the result set changes.
    */
   const largePages = writable<Set<number>>(new Set());
+  // Unlike a single oversized page, these pages can fit after scrolling.
+  const overflowPages = writable<Set<number>>(new Set());
 
   // Maps display position (offset + i) to backend row_index to preserve backend ordering
   const positionToRowIndex = writable<Map<number, number>>(new Map());
@@ -114,12 +116,13 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
   /** Evicts pages past the page-count or byte bound, protecting the current page. */
   function evictPages(): void {
     const { visibleStart, visibleEnd } = viewport();
+    const first = pageAt(visibleStart), last = pageAt(Math.max(visibleStart, visibleEnd - 1));
     const evicted = selectEvictions(
       pageCacheMeta,
-      pageAt(visibleStart),
+      first,
       Math.floor(PAGE_CACHE_MAX_ROWS / get(pageSize)),
       PAGE_CACHE_MAX_BYTES,
-      pageAt(Math.max(visibleStart, visibleEnd - 1)),
+      last,
     );
     if (evicted.length === 0) return;
 
@@ -128,6 +131,8 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
       const entry = pageCacheMeta.get(page);
       if (entry && entry.bytes > PAGE_CACHE_MAX_BYTES) {
         oversized.add(page);
+      } else if (page >= first && page <= last) {
+        overflowPages.update(pages => new Set([...pages, page].filter(p => p >= first && p <= last)));
       }
       dropPage(page);
     }
@@ -179,27 +184,32 @@ export function createWorkspacePages(viewport: () => { visibleStart: number; vis
       at: pageAccessClock,
       bytes: estimatePageBytes(rows),
     });
-    if (get(largePages).has(page)) largePages.update((pages) => {
-      const next = new Set(pages);
-      next.delete(page);
-      return next;
-    });
+    for (const markers of [largePages, overflowPages]) {
+      if (get(markers).has(page)) markers.update(pages => {
+        const next = new Set(pages);
+        next.delete(page);
+        return next;
+      });
+    }
 
     evictPages();
   }
 
-  /** Discard delivered rows and their positions together. In-flight reads retain their owners. */
-  function resetPageCache(): void {
-    rowsCache.set(new Map());
-    positionToRowIndex.set(new Map());
+  /** A horizontal shift can retain shared cells until new projections arrive. */
+  function resetPageCache(keepRows = false): void {
+    if (!keepRows) {
+      rowsCache.set(new Map());
+      positionToRowIndex.set(new Map());
+      pageCacheMeta = new Map();
+      pageAccessClock = 0;
+    }
     loadedPages.set(new Set());
-    pageCacheMeta = new Map();
-    pageAccessClock = 0;
     largePages.set(new Set());
+    overflowPages.set(new Set());
   }
 
   return {
-    rowsCache, positionToRowIndex, pendingPages, loadedPages, largePages, updateCachedRow,
+    rowsCache, positionToRowIndex, pendingPages, loadedPages, largePages, overflowPages, updateCachedRow,
     pageSize, pageAt, currentVisiblePage, touchPage, registerLoadedPage, resetPageCache,
   };
 }

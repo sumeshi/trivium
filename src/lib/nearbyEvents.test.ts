@@ -138,6 +138,40 @@ table.$destroy();
 workspace.dispose();
 `));
 
+test("Nearby checks offscreen mixed timestamps only when the user opens the dialog", () => runSvelteTest(String.raw`
+import { createWorkspaceController } from './src/lib/workspaceController.ts';
+globalThis.document.documentElement = {style: {setProperty(){}}};
+globalThis.MouseEvent = class {};
+const workspace = createWorkspaceController();
+globalThis.__workspace = workspace;
+const columns = Array.from({length: 200}, (_,i) => 'c' + i);
+const column_kinds = Object.fromEntries(columns.map(id => [id, 'int']));
+Object.assign(column_kinds, {c0:'string', c195:'string', c198:'string', c199:'string'});
+workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}}, columns, columns_meta:[],
+  column_max_chars:{}, column_kinds, iocs:[]});
+workspace.hiddenColumns.set(new Set(['c199']));
+workspace.currentProjectId.set('case');
+const blank = {kind:'string',text:'blank',length:5,truncated:false};
+const calls = [];
+workspace.backend.set({getRowCells:async args=>{
+  calls.push(args.columnIds);
+  return {c195:blank, c198:{...blank,datetime_nanos:'0'}};
+}});
+const table = await mountHeadless(await compileHeadless('DataTable'));
+assert.ok(table.$capture_state().hasDatetimeColumn);
+const trigger = {getBoundingClientRect:()=>({left:0,bottom:0})};
+table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}},
+  {row_index:0,cells:{c0:blank}}, 'c0');
+assert.deepEqual(calls,[]);
+table.$capture_state().openNearbyDialog();
+const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), table.$capture_state().nearbyDialog);
+await dialog.$capture_state().resolveTimeColumn(); await tick();
+assert.deepEqual(calls,[['c195','c198']]);
+assert.deepEqual(dialog.$capture_state().choices,['c198']);
+assert.equal(dialog.$capture_state().columnId,'c198');
+dialog.$destroy(); table.$destroy(); workspace.dispose();
+`));
+
 test("Nearby with no valid timestamp stays open without submitting", () => runSvelteTest(String.raw`
 const projectDetail = writable({project: {meta: {id: 'case'}}, columns: ['Created', 'Received']});
 const blank = {kind: 'string', text: '', length: 0, truncated: false};

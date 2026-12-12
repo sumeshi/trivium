@@ -67,3 +67,14 @@ export function visibleTableColumns(
   // Reuse row props while small horizontal movements keep the same window.
   return next.length === previous.length && next.every((column, index) => column === previous[index]) ? previous : next;
 }
+
+// Read neighboring columns together so horizontal scrolling within a block
+// doesn't request another page. The window includes pinned and focused cells.
+const COLUMN_BLOCK = 32;
+
+export function pageColumnWindow(visible: string[], rendered: readonly TableColumn[]): string[] {
+  if (visible.length <= 5 * COLUMN_BLOCK) return visible;
+  if (!rendered.length) return visible.slice(0, COLUMN_BLOCK);
+  const blocks = new Set(rendered.map(column => Math.floor(column.index / COLUMN_BLOCK)));
+  return visible.filter((_, index) => blocks.has(Math.floor(index / COLUMN_BLOCK)));
+}

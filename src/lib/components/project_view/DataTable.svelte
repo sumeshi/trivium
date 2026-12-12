@@ -23,7 +23,7 @@
   import { headerSelectionState } from '../../selection';
   import CellContextMenu from './CellContextMenu.svelte';
   import NearbyEventsDialog from './NearbyEventsDialog.svelte';
-  import { nearbyTimeColumns } from '../../nearbyEvents';
+  import { deferredTimeColumns, nearbyTimeColumns } from '../../nearbyEvents';
   import type { NearbyIntent } from '../../nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
   import DateTimeFormatDialog from './DateTimeFormatDialog.svelte';
@@ -40,10 +40,10 @@
   import { tableTextSize } from '../../tableTextSize';
   const {
     rowsCache, pendingPages, totalRows, totalFilteredRows, filteredFlaggedCount, visibleColumns,
-    orderedColumns, columnOrder, columnFormats,
+    orderedColumns, columnOrder, columnFormats, columnWindow, pageColumns,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
-    positionToRowIndex, largePages, pageSize, selectedRowIds, selectedCount, selectionNeedsValidation,
+    positionToRowIndex, largePages, overflowPages, pageSize, selectedRowIds, selectedCount, selectionNeedsValidation,
     selectVisibleRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
@@ -117,7 +117,8 @@
     const next = $projectDetail?.column_kinds ?? emptyColumnKinds;
     if (next !== columnKinds) columnKinds = next;
   }
-  $: hasDatetimeColumn = Object.values(columnKinds).includes('datetime');
+  $: deferredTimes = deferredTimeColumns($visibleColumns, $pageColumns, columnKinds);
+  $: hasDatetimeColumn = Boolean(deferredTimes?.size) || Object.values(columnKinds).includes('datetime');
 
   const resizeRows = async (height: number) => {
     const previous = previousRowHeight;
@@ -169,7 +170,10 @@
     const next = visibleTableColumns(columnLayout, $scrollLeft, $tableWidth,
       { ...frozenViewport, pinnedWidth: stickyWidth }, renderedColumns, 2,
       [focusedColumnId, columnDrag?.columnId ?? null, resizingColumnId]);
-    if (next !== renderedColumns) renderedColumns = next;
+    if (next !== renderedColumns) {
+      renderedColumns = next;
+      columnWindow.set(next);
+    }
   }
   $: effectiveTableWidth = Math.max(columnLayout.width, $tableWidth);
   $: horizontalMaximum = Math.max(0, effectiveTableWidth - $tableWidth);
@@ -208,11 +212,13 @@
   $: endIndex = windowGeometry.end;
   $: offsetY = windowGeometry.innerTop;
   $: totalHeight = windowGeometry.height;
+  $: visiblePage = Math.floor(windowGeometry.visibleStart / $pageSize);
   $: if (!resizingRows && $queryCountKnown) {
     // The explicit first query establishes the result count. Once known, a
     // settled edit can unblock an adjacent page without changing this range.
     $largePages;
     $pageSize;
+    visiblePage;
     ensureRangeLoaded(startIndex, endIndex);
   }
   $: if (!resizingRows && !pendingScrollEl && $bodyScrollEl
@@ -293,7 +299,8 @@
     event.stopPropagation();
     if (!projectId) return;
     const cell = row.cells[column];
-    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], columnKinds, column, row.cells, $hiddenColumns);
+    if (column && !cell) return;
+    const timeColumns = nearbyTimeColumns($projectDetail?.columns ?? [], columnKinds, column, row.cells, $hiddenColumns, deferredTimes);
     focusedColumnId = column || null;
     columnMenu = null;
     if ((!cell || cell.kind === 'missing') && !timeColumns.length) {
@@ -1048,7 +1055,9 @@
           <div class="virtual-inner" style={`top: ${offsetY}px;`}>
             {#each rowSlots as entry (entry.slot)}
               {@const item = entry.value}
-              {@const largePage = !item.row && $largePages.has(Math.floor(item.position / $pageSize))}
+              {@const page = Math.floor(item.position / $pageSize)}
+              {@const largePage = !item.row && ($largePages.has(page)
+                || (!$queryError && !$pendingPages.size && $overflowPages.has(page)))}
               <TableRow
                 row={item.row} position={item.position} {projectId}
                 bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}

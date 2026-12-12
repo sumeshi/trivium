@@ -4,6 +4,8 @@ import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, Query
 import { createWorkspacePages } from "./workspacePages.ts";
 import { emptySelection, selectionAfterScopeChange, setRowsSelected, toggleRowId } from "./selection.ts";
 import type { SelectionScope } from "./selection";
+import { pageColumnWindow } from "./columnWindow.ts";
+import type { TableColumn } from "./columnWindow";
 import { displayColumnOrder } from "./columnLayoutActions.ts";
 import type { ColumnDisplayFormat } from "./dateDisplay";
 import { virtualWindow } from "./virtualScroll.ts";
@@ -421,6 +423,10 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     }
   );
 
+  const columnWindow = writable<readonly TableColumn[]>([]);
+  const pageColumns = derived([visibleColumns, columnWindow],
+    ([visible, rendered]) => pageColumnWindow(visible, rendered));
+
   const toggleSort = (column: string) => {
     if (get(sortKey) === column) {
       if (get(sortDirection) === "asc") {
@@ -521,6 +527,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     pendingPages,
     loadedPages,
     largePages,
+    overflowPages: pages.overflowPages,
     pendingPageKey,
     invalidateViewRequests,
     totalRows,
@@ -561,6 +568,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     registerLoadedPage,
     resetPageCache,
     visibleColumns,
+    columnWindow,
+    pageColumns,
     frozenThrough,
     columnOrder,
     columnFormats,

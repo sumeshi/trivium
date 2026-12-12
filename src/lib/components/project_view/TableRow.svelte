@@ -119,9 +119,9 @@
     {#if showLargeNotice}
       <div
         class="cell large-page-notice"
-        title="This page exceeds the page-cache byte limit and is not retained in memory."
+        title="The visible rows exceed the table cache limit."
       >
-        Page too large to cache. Hide columns or narrow the results.
+        Cache limit reached. Hide columns or narrow the results.
       </div>
     {:else}
       <div class="large-page-blank" aria-hidden="true"></div>
@@ -254,7 +254,7 @@
             : formatted?.error ? `${cellValue}\n${formatted.error}` : cellValue
         }
         on:click={() => {
-          if (!row || !projectId) return;
+          if (!row || !projectId || cellValue === null) return;
           openCell(projectId, column.id, copyText(row.cells[column.id]), row);
         }}
         on:contextmenu={(event) => {
@@ -263,7 +263,7 @@
         }}
         on:keydown={(event) => {
           columnTab(event, column.index, position);
-          if (event.defaultPrevented || !row || !projectId) return;
+          if (event.defaultPrevented || !row || !projectId || cellValue === null) return;
           if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
             openCellMenu(event, row, column.id);
             return;
@@ -276,7 +276,7 @@
             row
           );
         }}
-        disabled={!row}
+        disabled={!row} aria-disabled={cellValue === null}
       >
         <span class="cell-text">
           {#if !row || cellValue === null}
