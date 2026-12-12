@@ -181,7 +181,7 @@
         </div>
 
         {#if csvSettingsRelevant}
-          <label class="restore-annotations" title="Read flags, notes, tags and bookmarks from Trivium's exported CSV columns. Leave off for ordinary source data.">
+          <label class="restore-annotations" title="Restore flags, notes, tags and bookmarks from the first six columns in Trivium's CSV export order. Leave off for ordinary source data.">
             <input type="checkbox" aria-label="Restore Trivium annotations"
               checked={pendingRestoreAnnotations} disabled={creating || !pendingImportOptions.hasHeaders}
               on:change={(event) => dispatch('restoreAnnotationsChange', event.currentTarget.checked)} />

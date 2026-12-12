@@ -359,7 +359,11 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
 fn restore_annotations_is_explicit_and_keeps_the_columns() {
     let root = temp_root();
     let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_csv(&root);
+    let path = root.join("annotated.csv");
+    fs::write(&path, concat!(
+        "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,msg\n",
+        "0,0,1,memo one,[],0,first\n0,0,0,,[],0,second\n"
+    )).unwrap();
 
     let without = create(&store, &path, None);
     assert_eq!(without.meta.flagged_records, 0);

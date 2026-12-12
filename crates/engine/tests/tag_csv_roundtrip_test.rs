@@ -1,8 +1,8 @@
 //! Annotation CSV uses an explicit JSON-array column for exact tag roundtrips.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::ops::{
@@ -14,6 +14,15 @@ use trivium_engine::ops::{
 use trivium_engine::storage::load_flags;
 use trivium_engine::store::ProjectsStore;
 use uuid::Uuid;
+
+const ANNOTATION_HEADERS: [&str; 6] = [
+    "trivium-safe",
+    "trivium-suspicious",
+    "trivium-critical",
+    "trivium-memo",
+    "trivium-tags-json",
+    "trivium-bookmarked",
+];
 
 struct Fixture(PathBuf);
 
@@ -182,12 +191,22 @@ fn only_json_tag_columns_restore_annotations_and_other_source_columns_remain_dat
     );
 
     let mixed = fixture.0.join("mixed.csv");
+    let mut headers = ANNOTATION_HEADERS.to_vec();
+    headers.push("trivium-tags");
     write_csv(
         &mixed,
-        &["id", "trivium-tags", "trivium-tags-json"],
+        &headers,
         &[
-            vec!["0", "old;ignored", r#"["new;exact"," padded "]"#],
-            vec!["1", "old;ignored", "[]"],
+            vec![
+                "0",
+                "0",
+                "0",
+                "",
+                r#"["new;exact"," padded "]"#,
+                "0",
+                "old;ignored",
+            ],
+            vec!["0", "0", "0", "", "[]", "0", "old;ignored"],
         ],
     );
     let id = import(&store, &mixed, true).unwrap();
@@ -204,8 +223,11 @@ fn invalid_explicit_tag_json_rejects_restore_with_record_number_and_no_partial_c
         let source = fixture.0.join("invalid.csv");
         write_csv(
             &source,
-            &["id", "trivium-tags-json"],
-            &[vec!["0", r#"["valid"]"#], vec!["1", text]],
+            &ANNOTATION_HEADERS,
+            &[
+                vec!["0", "0", "0", "", r#"["valid"]"#, "0"],
+                vec!["0", "0", "0", "", text, "0"],
+            ],
         );
         let before = fs::read(&source).unwrap();
         let error = import(&store, &source, true).unwrap_err();
@@ -224,25 +246,17 @@ fn invalid_explicit_tag_json_rejects_restore_with_record_number_and_no_partial_c
 
 #[test]
 fn repeated_exports_restore_latest_annotations_despite_canonical_and_suffixed_source_columns() {
-    let canonical = [
-        "trivium-safe",
-        "trivium-suspicious",
-        "trivium-critical",
-        "trivium-memo",
-        "trivium-tags-json",
-        "trivium-bookmarked",
-    ];
     for existing_suffix in [false, true] {
         let fixture = Fixture::new();
         let store = ProjectsStore::new(fixture.0.join("store")).unwrap();
         let source = fixture.0.join("source.csv");
         let mut headers = vec!["id".to_owned()];
-        headers.extend(canonical.map(str::to_owned));
+        headers.extend(ANNOTATION_HEADERS.map(str::to_owned));
         let source_annotations = ["0", "0", "1", "source note", r#"["source tag"]"#, "1"];
         let mut first_row = vec!["0".to_owned()];
         first_row.extend(source_annotations.map(str::to_owned));
         if existing_suffix {
-            headers.extend(canonical.map(|name| format!("{name}_2")));
+            headers.extend(ANNOTATION_HEADERS.map(|name| format!("{name}_2")));
             first_row.extend(source_annotations.map(str::to_owned));
         }
         let mut second_row = first_row.clone();
@@ -411,17 +425,14 @@ fn partial_annotation_blocks_do_not_guess_suffixed_source_columns() {
             _ => unreachable!(),
         }
         write_csv(&path, &headers, std::slice::from_ref(&record));
-        let id = import(&store, &path, true).unwrap();
-        assert!(
-            load_flags(&store.database_path(&id)).unwrap().is_empty(),
-            "{malformed}"
-        );
+        let error = import(&store, &path, true).unwrap_err();
+        assert!(error.contains("all six"), "{malformed}: {error}");
 
         headers.extend(["trivium-safe", "trivium-memo", "trivium-tags-json"]);
         record.extend(["1", "canonical note", r#"["canonical tag"]"#]);
         write_csv(&path, &headers, &[record]);
         let error = import(&store, &path, true).unwrap_err();
-        assert!(error.contains("multiple possible"), "{malformed}: {error}");
+        assert!(error.contains("all six"), "{malformed}: {error}");
     }
 
     let path = fixture.0.join("missing-earlier-suffix.csv");
@@ -449,8 +460,5 @@ fn partial_annotation_blocks_do_not_guess_suffixed_source_columns() {
         ]],
     );
     let error = import(&store, &path, true).unwrap_err();
-    assert!(
-        error.contains("multiple possible") && error.contains("trivium-memo"),
-        "{error}"
-    );
+    assert!(error.contains("all six"), "{error}");
 }

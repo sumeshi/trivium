@@ -112,25 +112,60 @@ fn complete_blocks_after_a_data_column_and_beyond_the_width_allowance_are_exclud
 }
 
 #[test]
-fn restored_partial_columns_follow_source_ids_into_nearby_and_group_results() {
+fn legacy_tag_columns_are_data_with_a_sharing_warning() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("old.csv");
+    fs::write(
+        &source,
+        "name,trivium-tags,trivium-tags_2\nAlice,private;internal,secret\n",
+    )
+    .unwrap();
+    let detail = load(&store, import(&store, &source, false));
+    assert!(detail.annotation_source_columns.is_empty());
+    assert_eq!(detail.possible_annotation_columns, detail.columns[1..]);
+    let result = export_project(
+        &store,
+        ExportProjectPayload {
+            project_id: detail.project.meta.id,
+            destination: root
+                .path()
+                .join("shared.csv")
+                .to_string_lossy()
+                .into_owned(),
+            allow_overwrite: false,
+            scope: None,
+            spec: Default::default(),
+            columns: None,
+            row_indices: None,
+            include_annotations: Some(false),
+        },
+    )
+    .unwrap();
+    assert!(result
+        .warnings
+        .iter()
+        .any(|message| message.contains("older Trivium annotations")));
+}
+
+#[test]
+fn restored_columns_follow_source_ids_into_nearby_and_group_results() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let source = root.path().join("restored.csv");
     fs::write(
         &source,
-        "date,trivium-memo,name\n2026-01-01T00:00:00Z,private,Alice\n",
+        concat!("trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,date,name\n",
+            "0,0,0,private,[],0,2026-01-01T00:00:00Z,Alice\n"),
     )
     .unwrap();
-    let ordinary = load(&store, import(&store, &source, false));
-    assert!(ordinary.annotation_source_columns.is_empty());
-    assert_eq!(ordinary.possible_annotation_columns, ordinary.columns[1..2]);
     let restored = load(&store, import(&store, &source, true));
     let nearby = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
             expected_datetime_formats: Default::default(),
             project_id: restored.project.meta.id,
-            column_id: restored.columns[0].clone(),
+            column_id: restored.columns[6].clone(),
             row_index: 0,
             minutes: 5,
         },
@@ -138,7 +173,7 @@ fn restored_partial_columns_follow_source_ids_into_nearby_and_group_results() {
     )
     .unwrap();
     let detail = load(&store, nearby.meta.id);
-    assert_eq!(detail.annotation_source_columns, detail.columns[2..3]);
+    assert_eq!(detail.annotation_source_columns, detail.columns[1..7]);
     let text = export_without_history(&store, &detail, &root.path().join("nearby.csv"));
     assert!(!text.contains("private"));
     assert!(text.contains("Alice"));
@@ -146,7 +181,7 @@ fn restored_partial_columns_follow_source_ids_into_nearby_and_group_results() {
         &store,
         serde_json::from_value(json!({
             "projectId": nearby.meta.id,
-            "groupColumns": [detail.columns[2], detail.columns[3]]
+            "groupColumns": [detail.columns[4], detail.columns[8]]
         }))
         .unwrap(),
         &JobContext::none(),

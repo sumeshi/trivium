@@ -30,7 +30,7 @@ Let's spend as little time as possible on the trivial stuff.
 
 View CSV, JSON, JSONL, and NDJSON logs in a table, including nested JSON records. Click a cell to inspect the full record without scrolling through all its columns.
 
-CSV and JSON imports support up to 4,096 data columns. CSV can also include one leading Trivium annotation block. For JSON, flattened column paths can total up to 8 MiB. Imports exceeding these limits report an error.
+CSV and JSON imports support up to 4,096 data columns. CSV can also include leading Trivium annotation blocks. For JSON, flattened column paths can total up to 8 MiB. Imports exceeding these limits report an error.
 
 Imports are strict by default. **Import options** lets you open CSV without a header row, select an encoding, or choose **Recover readable records**. Unicode BOMs are recognized automatically; BOM-less Windows-1252 and Shift JIS require a selection. Recovery retains extra CSV fields, fills missing trailing fields with null, and skips invalid CSV/JSONL records where boundaries are known. A broken JSON array stops at its unreadable remainder. The saved import report shows repair/skip counts and up to 30 issue locations and reasons; the original file and its SHA-256 remain unchanged.
 
@@ -85,7 +85,7 @@ Custom pattern JSON files can be imported through the pattern picker.
 
 ### Extract
 
-Open **Filter → Extract**, choose whether to scan all rows or the current results, select the source columns, and then pick a pattern. Trivium opens the extracted values in a temporary CSV tab with **Value**, **Count** (occurrences), and **Rows** (source rows containing the value). Three occurrences in a single row count as **Count: 3 / Rows: 1**. Hidden source columns can also be included.
+Open **Filter → Extract**, choose whether to scan all rows or the current results, select the source columns, and then pick a pattern. Trivium opens the extracted values in a temporary CSV tab with **Value**, **Count** (occurrences), and **Rows** (source rows containing the value). Three occurrences in a single row count as **Count: 3 / Rows: 1**. Hidden source columns can also be included. If a result column shares a name with a source field, Trivium adds a number to the result name, such as **Count (2)**.
 
 Pattern filters and extraction read decoded JSON primitive values and exclude object keys. Extraction counts each primitive once across overlapping parent and child selections.
 
@@ -143,7 +143,7 @@ When sharing a CSV without annotations, turn off **Include annotations** and sel
 
 For JSON data, hiding a nested field can leave its value in a parent column. When the export dialog lists parent columns, hide those columns too before sharing the file.
 
-To restore annotations from an exported CSV, keep the six annotation columns together at the front. If the headers are ambiguous, you can import the file without restoring annotations to inspect the original values.
+To restore annotations from an exported CSV, keep all six annotation columns first in their original order. If any are missing, reordered or ambiguous, turn off **Restore Trivium annotations** to import the file as ordinary data.
 
 CSV exports preserve source values. Spreadsheet software can interpret cells starting with `=`, `+`, `-`, or `@` as formulas; review untrusted exports in a text viewer.
 

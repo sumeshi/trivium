@@ -7,7 +7,8 @@ use std::{
 };
 
 use super::{
-    flag_entry, invalid_delimiter, valid_delimiter, BatchLimits, ColumnOptions, FlagColumns,
+    check_annotation_headers, flag_entry, invalid_delimiter, valid_delimiter, BatchLimits,
+    ColumnOptions,
 };
 use crate::{
     annotation_columns::{leading_annotation_width, ANNOTATION_COLUMNS},
@@ -29,7 +30,7 @@ pub(crate) use quotes::{complete_prefix, QuoteCheckedReader};
 pub(super) struct Prepared {
     pub reader: csv::Reader<Box<dyn Read>>,
     pub columns: Vec<ColumnMeta>,
-    pub flag_columns: FlagColumns,
+    pub restore_annotations: bool,
     pub report: ImportReport,
     pub positions: PhysicalPositions,
     pub header_line: Option<usize>,
@@ -65,13 +66,13 @@ pub(crate) fn validate_recovery_record(
     record: Option<&csv::StringRecord>,
     width: usize,
     line: usize,
-    flags: FlagColumns,
+    restore_annotations: bool,
     annotation_width: usize,
     max_columns: usize,
 ) -> Result<Option<AppError>, AppError> {
     if let Some(error) = record
-        .filter(|_| flags.any())
-        .and_then(|r| flag_entry(flags, r).err())
+        .filter(|_| restore_annotations)
+        .and_then(|r| flag_entry(r).err())
     {
         return Ok(Some(error));
     }
@@ -185,12 +186,10 @@ pub(super) fn prepare(
         has_headers: Some(options.has_headers),
         ..ImportReport::default()
     };
-    let flag_columns = if columns.restore_annotations {
-        FlagColumns::from_headers(headers.iter(), |warning| report.warnings.push(warning))
-            .map_err(AppError::InvalidImportSource)?
-    } else {
-        FlagColumns::default()
-    };
+    let restore_annotations = columns.restore_annotations
+        && check_annotation_headers(&headers, annotations, |warning| {
+            report.warnings.push(warning.into())
+        })?;
     if options.recover {
         let mut width = original_width;
         // The leading annotation columns keep the same allowance as the
@@ -214,7 +213,7 @@ pub(super) fn prepare(
                 readable.as_ref(),
                 record_width,
                 start.line,
-                flag_columns,
+                restore_annotations,
                 annotations,
                 max_columns,
             )?
@@ -280,7 +279,7 @@ pub(super) fn prepare(
     Ok(Prepared {
         reader,
         columns,
-        flag_columns,
+        restore_annotations,
         report,
         positions,
         header_line: header_line.filter(|_| options.has_headers),

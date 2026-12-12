@@ -83,12 +83,12 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
     fs::write(
         &path,
         concat!(
-            "id,trivium-critical,trivium-tags-json\r\n",
-            "\"keep\r\nthis\",0,[]\r\n",
-            "excluded,2,[],phantom\r\n",
-            "without-tags,1\r\n",
-            "invalid-tags,0,\r\n",
-            "last,0,[]\r\n",
+            "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id\r\n",
+            "0,0,0,,[],0,\"keep\r\nthis\"\r\n",
+            "0,0,2,,[],0,excluded,phantom\r\n",
+            "0,0,1,without-tags\r\n",
+            "0,0,0,,,0,invalid-tags\r\n",
+            "0,0,0,,[],0,last\r\n",
         ),
     )
     .unwrap();
@@ -98,7 +98,7 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
     };
     let omitted = preview_import(payload(&path, options.clone())).unwrap();
     assert_eq!(omitted.rows.len(), 5);
-    assert_eq!(omitted.columns[3], "column 4");
+    assert_eq!(omitted.columns[7], "column 8");
     let request = serde_json::from_value(serde_json::json!({
         "path": path,
         "restore_annotations": true,
@@ -108,7 +108,15 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
     let preview = preview_import(request).unwrap();
     assert_eq!(
         preview.columns,
-        ["id", "trivium-critical", "trivium-tags-json"]
+        [
+            "trivium-safe",
+            "trivium-suspicious",
+            "trivium-critical",
+            "trivium-memo",
+            "trivium-tags-json",
+            "trivium-bookmarked",
+            "id"
+        ]
     );
     assert!(!preview.truncated);
 
@@ -148,7 +156,7 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
         .collect();
     assert_eq!(preview.rows, imported_rows);
     assert_eq!(preview.rows.len(), 3);
-    assert!(preview.rows[1][2].is_none());
+    assert!(preview.rows[1][4].is_none());
     let report = imported.import_report.unwrap();
     assert_eq!(report.skipped_records, 2);
     for issue in report
@@ -172,15 +180,15 @@ fn strict_annotation_preview_stops_and_ambiguous_headers_fail_before_sampling() 
         restore_annotations: Some(true),
         ..payload(&path, ImportOptions::default())
     };
-    fs::write(&path, b"id,trivium-critical\nkeep,0\nexcluded,2\nlast,0\n").unwrap();
+    fs::write(&path, concat!("trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id\n", "0,0,0,,[],0,keep\n0,0,2,,[],0,excluded\n0,0,0,,[],0,last\n")).unwrap();
     let preview = preview_import(request()).unwrap();
     assert_eq!(preview.rows.len(), 1);
     assert!(preview.truncated);
     assert!(preview.warnings[0].contains("Invalid annotation at CSV record 2 (line 3)"));
 
-    fs::write(&path, b"id,trivium-critical,trivium-critical\nx,0,1\n").unwrap();
+    fs::write(&path, concat!("trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,trivium-critical\n","0,0,0,,[],0,1\n")).unwrap();
     let error = preview_import(request()).unwrap_err().to_string();
-    assert!(error.contains("Cannot restore annotations") && error.contains("columns 2 and 3"));
+    assert!(error.contains("Cannot restore annotations") && error.contains("columns 3 and 7"));
 }
 
 #[test]

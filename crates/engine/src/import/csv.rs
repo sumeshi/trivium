@@ -14,7 +14,7 @@ mod annotations;
 mod batch_budget;
 mod open;
 mod reader;
-pub(crate) use annotations::{flag_entry, FlagColumns};
+pub(crate) use annotations::{check_annotation_headers, flag_entry};
 pub(crate) use open::ColumnOptions;
 pub(crate) use reader::{
     complete_prefix, strict_min_fields, validate_recovery_record, validate_width,
@@ -110,7 +110,7 @@ pub struct CsvImporter {
     positions: reader::PhysicalPositions,
     pending: Option<csv::StringRecord>,
     columns: Vec<ColumnMeta>,
-    flag_columns: FlagColumns,
+    restore_annotations: bool,
     recover: bool,
     strict_min_fields: usize,
     header_line: Option<usize>,
@@ -146,7 +146,7 @@ impl CsvImporter {
             positions,
             pending,
             columns: column_meta,
-            flag_columns,
+            restore_annotations,
             recover,
             strict_min_fields,
             report,
@@ -160,7 +160,6 @@ impl CsvImporter {
             ..
         } = self;
 
-        let flag_columns = flag_columns.any().then_some(*flag_columns);
         let mut cells: Vec<Vec<Option<String>>> = vec![Vec::new(); column_meta.len()];
         let mut originals: Vec<String> = Vec::new();
         let mut row_ids: Vec<i64> = Vec::new();
@@ -234,8 +233,8 @@ impl CsvImporter {
                     )));
                 }
                 let row_index = *rows_read;
-                let annotation = if let Some(columns) = flag_columns {
-                    match flag_entry(columns, &record) {
+                let annotation = if *restore_annotations {
+                    match flag_entry(&record) {
                         Ok(entry) => entry,
                         Err(error) if *recover => {
                             diagnostics::skipped_record_with_preview(

@@ -4,8 +4,9 @@ use crate::{
     error::AppError,
     import::{
         csv::{
-            complete_prefix, flag_entry, strict_min_fields, validate_recovery_record,
-            validate_width, FlagColumns, PhysicalPositions, QuoteCheckedReader, MAX_CSV_COLUMNS,
+            check_annotation_headers, complete_prefix, flag_entry, strict_min_fields,
+            validate_recovery_record, validate_width, PhysicalPositions, QuoteCheckedReader,
+            MAX_CSV_COLUMNS,
         },
         options::ImportOptions,
     },
@@ -101,7 +102,7 @@ pub(super) fn preview(
     let mut headers = Vec::new();
     let mut expected = 0;
     let mut annotation_width = 0;
-    let mut flag_columns = FlagColumns::default();
+    let mut restore = false;
     if has_headers {
         let mut record = csv::StringRecord::new();
         if reader
@@ -120,11 +121,10 @@ pub(super) fn preview(
                 MAX_CSV_COLUMNS,
                 format_args!("CSV header at line {}", start.line),
             )?;
-            if restore_annotations {
-                flag_columns =
-                    FlagColumns::from_headers(record.iter(), |warning| result.warning(warning))
-                        .map_err(AppError::Message)?;
-            }
+            restore = restore_annotations
+                && check_annotation_headers(&record, annotation_width, |warning| {
+                    result.warning(warning)
+                })?;
             headers = record.iter().take(MAX_COLUMNS).map(str::to_owned).collect();
         }
     }
@@ -163,7 +163,7 @@ pub(super) fn preview(
                 record.as_ref().ok(),
                 record_width,
                 start.line,
-                flag_columns,
+                restore,
                 annotation_width,
                 MAX_CSV_COLUMNS,
             )? {
@@ -203,8 +203,8 @@ pub(super) fn preview(
                 result.truncated = true;
                 break;
             }
-            if flag_columns.any() {
-                if let Err(error) = flag_entry(flag_columns, &record) {
+            if restore {
+                if let Err(error) = flag_entry(&record) {
                     result.warning(format!(
                         "Invalid annotation at CSV record {} (line {}): {error}",
                         rows.len() + 1,

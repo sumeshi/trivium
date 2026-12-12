@@ -19,7 +19,7 @@ pub(crate) const ANNOTATION_COLUMNS: [&str; 6] = [
 /// Each annotated re-export can prepend one more complete block.
 pub(crate) const MAX_LEADING_ANNOTATION_COLUMNS: usize = 16 * ANNOTATION_COLUMNS.len();
 
-pub(crate) fn matches_header(actual: &str, canonical: &str) -> bool {
+fn matches_header(actual: &str, canonical: &str) -> bool {
     actual == canonical
         || actual
             .strip_prefix(canonical)
@@ -31,17 +31,18 @@ pub(crate) fn matches_header(actual: &str, canonical: &str) -> bool {
             .is_some_and(|index| index >= 2)
 }
 
-/// Recognize a complete export block. Restore checks only the leading one.
-pub(crate) fn leading_block(headers: &[&str]) -> Option<()> {
-    if headers.len() != ANNOTATION_COLUMNS.len()
-        || headers
+pub(crate) fn is_annotation_header(header: &str) -> bool {
+    ANNOTATION_COLUMNS
+        .iter()
+        .any(|name| matches_header(header, name))
+}
+
+fn leading_block(headers: &[&str]) -> bool {
+    headers.len() == ANNOTATION_COLUMNS.len()
+        && headers
             .iter()
             .zip(ANNOTATION_COLUMNS)
-            .any(|(actual, canonical)| !matches_header(actual, canonical))
-    {
-        return None;
-    }
-    Some(())
+            .all(|(actual, canonical)| matches_header(actual, canonical))
 }
 
 fn duplicate_headers<'a>(headers: impl Iterator<Item = &'a str>) -> HashSet<&'a str> {
@@ -59,7 +60,7 @@ pub(crate) fn leading_annotation_width<'a>(
         .collect();
     let complete = prefix
         .chunks_exact(width)
-        .take_while(|block| leading_block(block).is_some())
+        .take_while(|block| leading_block(block))
         .count()
         * width;
     if complete <= width {
@@ -97,9 +98,8 @@ pub(crate) fn annotation_sources(meta: &ProjectMeta) -> AnnotationSources {
     for column in &meta.columns {
         if known.contains(column.id.as_str()) {
             sources.known.push(column.id.clone());
-        } else if ANNOTATION_COLUMNS
-            .iter()
-            .any(|name| matches_header(&column.source, name))
+        } else if is_annotation_header(&column.source)
+            || matches_header(&column.source, "trivium-tags")
         {
             sources.possible.push(column.id.clone());
         }
@@ -119,28 +119,13 @@ fn original_annotation_ids(meta: &ProjectMeta) -> HashSet<&str> {
     let mut ids = HashSet::new();
     let width = ANNOTATION_COLUMNS.len();
     for (start, block) in headers.windows(width).enumerate() {
-        if leading_block(block).is_some() && !block.iter().any(|name| duplicates.contains(name)) {
+        if leading_block(block) && !block.iter().any(|name| duplicates.contains(name)) {
             ids.extend(
                 meta.columns[start..start + width]
                     .iter()
                     .map(|column| column.id.as_str()),
             );
         }
-    }
-    // Restore also accepts partial canonical headers when there is no leading block.
-    if meta
-        .import_report
-        .as_ref()
-        .and_then(|r| r.restore_annotations)
-        == Some(true)
-        && headers.get(..width).and_then(leading_block).is_none()
-    {
-        ids.extend(
-            meta.columns
-                .iter()
-                .filter(|column| ANNOTATION_COLUMNS.contains(&column.source.as_str()))
-                .map(|column| column.id.as_str()),
-        );
     }
     ids
 }

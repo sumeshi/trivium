@@ -131,7 +131,10 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
     unicode_lines = root / f"encoded-recovery-{token}.jsonl"
     exported = root / f"import-report-{token}.jsonl"
     tabbed.write_bytes(b"name\tvalue\nalpha\t00123\nbeta\t00045\n")
-    annotated.write_bytes(b"id,trivium-critical\nkeep,0\nexcluded,2\nlast,0\n")
+    annotated.write_bytes(
+        b"trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id\n"
+        b"0,0,0,,[],0,keep\n0,0,2,,[],0,excluded\n0,0,0,,[],0,last\n"
+    )
     rejected = "not-json <b>preview evidence</b>"
     broken.write_bytes(b'{"message":"first"}\n' + f"{rejected}\n".encode("utf-8")
                        + b"not-json\n" * 34 + b'{"message":"last"}\n')
@@ -186,7 +189,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         _set_checkbox(web, "Recover readable records", True)
         web.named("Preview import", ".workspace-drawer")
         def sampled_ids():
-            return web.script("return [...document.querySelectorAll('.preview-table tbody tr')].map(row=>row.cells[0].textContent);")
+            return web.script("return [...document.querySelectorAll('.preview-table tbody tr')].map(row=>row.cells[6].textContent);")
         wait_for(sampled_ids, lambda ids: ids == ["keep", "excluded", "last"],
                  "preview includes raw CSV rows when annotation restoration is off")
         _set_checkbox(web, "Restore Trivium annotations", True)
@@ -194,7 +197,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
                  "toggling annotation restoration refreshes the preview")
         warning = web.script("return document.querySelector('.preview-warning')?.textContent;")
         restored = _import(web, annotated, 2, created)
-        assert _values(web, restored) == [["keep", "0"], ["last", "0"]]
+        assert [row[6] for row in _values(web, restored)] == ["keep", "last"]
         restored_report = restored["import_report"]
         assert restored_report["restoreAnnotations"] and restored_report["skippedRecords"] == 1
         issue = restored_report["issues"][0]

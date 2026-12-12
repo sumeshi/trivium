@@ -79,7 +79,7 @@ impl CsvImporter {
             positions: prepared.positions,
             pending: None,
             columns: prepared.columns,
-            flag_columns: prepared.flag_columns,
+            restore_annotations: prepared.restore_annotations,
             recover: options.recover,
             strict_min_fields: prepared.strict_min_fields,
             header_line: prepared.header_line,

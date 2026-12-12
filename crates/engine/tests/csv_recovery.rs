@@ -1,7 +1,7 @@
 //! Recovery is explicit, bounded, and preserves source values and positions.
-use trivium_engine::annotation::AnnotationPatch;
 use polars::prelude::DataFrame;
 use std::{fs, path::Path};
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::{
     import::{
         csv::{BatchLimits, CsvImportSummary, CsvImporter, MAX_CSV_COLUMNS},
@@ -657,7 +657,7 @@ fn csv_export_and_reimport_keep_trailing_nulls_distinct_from_empty_text() {
     for (header, row) in [
         (complete, "0,0,0,,[]"),
         (complete, "0,0,0,,[],0,id,note,extra"),
-        ("trivium-memo,id,note", "memo,id"),
+        ("id,event,note", "12,click"),
     ] {
         fs::write(&damaged, format!("{header}\n{row}\n")).unwrap();
         assert!(import(&damaged, true, false, true)

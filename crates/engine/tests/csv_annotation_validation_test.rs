@@ -17,12 +17,14 @@ use trivium_engine::{
     store::ProjectsStore,
 };
 
-const HEADERS: [&str; 5] = [
-    "value",
+const HEADERS: [&str; 7] = [
     "trivium-safe",
     "trivium-suspicious",
     "trivium-critical",
+    "trivium-memo",
+    "trivium-tags-json",
     "trivium-bookmarked",
+    "value",
 ];
 
 fn payload(path: &Path, restore: bool) -> CreateProjectPayload {
@@ -44,7 +46,7 @@ fn preview_payload(request: &CreateProjectPayload) -> PreviewImportPayload {
     }
 }
 
-fn write_csv(path: &Path, rows: &[[&str; 5]]) {
+fn write_csv(path: &Path, rows: &[[&str; 7]]) {
     let mut writer = csv::Writer::from_path(path).unwrap();
     writer.write_record(HEADERS).unwrap();
     for row in rows {
@@ -79,15 +81,15 @@ fn restoring_without_recognized_columns_warns_without_inventing_row_issues() {
 }
 
 #[test]
-fn partial_restoration_names_suffixed_columns_kept_as_data_in_preview_and_import() {
+fn partial_exports_never_use_source_columns_to_restore_or_skip_rows() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let path = root.path().join("partial.csv");
     fs::write(
         &path,
         concat!(
-            "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo_2,trivium-tags-json,event\n",
-            "0,0,1,real memo,[],click\n"
+            "trivium-safe,trivium-suspicious,trivium-tags-json,trivium-bookmarked,event,trivium-critical,trivium-memo\n",
+            "0,0,[],0,alpha,high,ordinary\n0,0,[],0,beta,0,other\n0,0,[],0,gamma,1,source\n"
         ),
     )
     .unwrap();
@@ -97,32 +99,20 @@ fn partial_restoration_names_suffixed_columns_kept_as_data_in_preview_and_import
             recover,
             ..Default::default()
         });
-        let preview = preview_import(preview_payload(&request)).unwrap();
-        let project = create_project(&store, request).unwrap();
-        let report = project.meta.import_report.unwrap();
-        assert_eq!(preview.warnings, report.warnings);
-        assert_eq!(report.warnings.len(), 1);
-        assert!(report.warnings[0].contains("trivium-memo_2"));
-        assert_eq!(report.issue_count, 0);
-        let rows = common::rows(&store, project.meta.id);
-        assert_eq!(rows[0].flag, "critical");
-        assert_eq!(rows[0].memo, None);
-        assert_eq!(common::cell_text(&rows[0], "c000004"), Some("real memo"));
+        let preview = preview_import(preview_payload(&request)).unwrap_err();
+        let error = create_project(&store, request).unwrap_err();
+        assert_eq!(preview.to_string(), error.to_string());
+        assert!(error.to_string().contains("all six"), "{error}");
+        assert_no_case(&store);
     }
     let ordinary = create_project(&store, payload(&path, false)).unwrap();
-    assert!(ordinary.meta.import_report.unwrap().warnings.is_empty());
-
-    fs::write(
-        &path,
-        "event,trivium-memo_2,trivium-bookmarked_3,trivium-safe_02,trivium-memo_2\nclick,real memo,1,1,old memo\n",
-    )
-    .unwrap();
-    let project = create_project(&store, payload(&path, true)).unwrap();
-    let warnings = project.meta.import_report.unwrap().warnings;
-    assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].matches("trivium-memo_2").count(), 1);
-    assert!(warnings[0].contains("trivium-bookmarked_3"));
-    assert!(!warnings[0].contains("trivium-safe_02"));
+    let rows = common::rows(&store, ordinary.meta.id);
+    assert_eq!(rows.len(), 3);
+    assert!(rows
+        .iter()
+        .all(|row| row.flag.is_empty() && row.memo.is_none()));
+    assert_eq!(common::cell_text(&rows[0], "c000006"), Some("high"));
+    assert_eq!(common::cell_text(&rows[2], "c000007"), Some("source"));
 }
 
 #[test]
@@ -186,10 +176,7 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
         let imported = create_project(&store, request);
         for error in [preview.unwrap_err(), imported.unwrap_err()] {
             let message = error.to_string();
-            assert!(
-                message.contains("multiple possible") && message.contains("trivium-memo"),
-                "{message}"
-            );
+            assert!(message.contains("all six"), "{message}");
         }
     }
     let ordinary = create_project(&store, payload(&partial, false)).unwrap();
@@ -213,12 +200,12 @@ fn boolean_spellings_restore_consistently_without_altering_source_cells() {
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let path = root.path().join("booleans.csv");
     let rows = [
-        ["safe", "1", "false", "0", "true"],
-        ["suspicious", " FALSE ", "TrUe", "", "0"],
-        ["critical", "0", "0", " true ", " FALSE "],
-        ["unflagged", "", " 0 ", "false", "1"],
-        ["unflagged", "false", "FALSE", " 0 ", " 0 "],
-        ["unflagged", "", "", "", ""],
+        ["1", "false", "0", "", "[]", "true", "safe"],
+        [" FALSE ", "TrUe", "", "", "[]", "0", "suspicious"],
+        ["0", "0", " true ", "", "[]", " FALSE ", "critical"],
+        ["", " 0 ", "false", "", "[]", "1", "unflagged"],
+        ["false", "FALSE", " 0 ", "", "[]", " 0 ", "unflagged"],
+        ["", "", "", "", "[]", "", "unflagged"],
     ];
     write_csv(&path, &rows);
     let bytes = fs::read(&path).unwrap();
@@ -233,7 +220,7 @@ fn boolean_spellings_restore_consistently_without_altering_source_cells() {
     .unwrap();
 
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
-    assert_eq!(loaded.annotation_source_columns, loaded.columns[1..]);
+    assert_eq!(loaded.annotation_source_columns, loaded.columns[..6]);
     assert_eq!(loaded_rows.len(), rows.len());
     for (index, ((row, expected), bookmark)) in loaded_rows
         .iter()
@@ -242,7 +229,7 @@ fn boolean_spellings_restore_consistently_without_altering_source_cells() {
         .enumerate()
     {
         assert_eq!(row.row_index, index);
-        assert_eq!(row.flag, if index < 3 { expected[0] } else { "" });
+        assert_eq!(row.flag, if index < 3 { expected[6] } else { "" });
         assert_eq!(row.bookmarked, bookmark);
         for (column, value) in loaded.columns_meta.iter().zip(expected) {
             assert_eq!(row.cells[&column.id].text.as_deref(), Some(*value));
@@ -252,7 +239,7 @@ fn boolean_spellings_restore_consistently_without_altering_source_cells() {
 }
 
 #[test]
-fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_enabled() {
+fn restoration_requires_a_unique_leading_block_and_ignores_unrelated_duplicates() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let path = root.path().join("duplicate.csv");
@@ -264,10 +251,7 @@ fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_en
             ..Default::default()
         });
         let error = create_project(&store, request).unwrap_err().to_string();
-        assert!(
-            error.contains("trivium-critical") && error.contains("columns 2 and 3"),
-            "{error}"
-        );
+        assert!(error.contains("all six"), "{error}");
         assert_no_case(&store);
     }
     let id = create_project(&store, payload(&path, false))
@@ -280,24 +264,6 @@ fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_en
     for (column, expected) in loaded.columns_meta.iter().zip(["a", "0", "1"]) {
         assert_eq!(common::cell_text(&rows[0], &column.id), Some(expected));
     }
-
-    fs::write(&path, "id,trivium-critical,trivium-critical_2\na,1,0\n").unwrap();
-    let error = create_project(&store, payload(&path, true))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains("multiple possible") && error.contains("trivium-critical"),
-        "{error}"
-    );
-
-    // Unrelated names are ordinary data, even with partial annotation headers.
-    fs::write(
-        &path,
-        "id,trivium-critical,trivium-critical_02,trivium-safe_2\na,1,0,1\n",
-    )
-    .unwrap();
-    let legacy = create_project(&store, payload(&path, true)).unwrap();
-    assert_eq!(common::rows(&store, legacy.meta.id)[0].flag, "critical");
 
     // A complete leading export block can identify the real flag even when
     // two ordinary data columns both have its canonical name.
@@ -328,13 +294,13 @@ fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_en
 fn unknown_annotation_booleans_fail_atomically_but_ordinary_import_keeps_raw_data() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("invalid.csv");
-    for column in 1..HEADERS.len() {
+    for column in [0, 1, 2, 5] {
         for value in ["banana", "-1", "2", "0.0", "null"] {
             let store =
                 ProjectsStore::new(root.path().join(format!("case-{column}-{value}"))).unwrap();
-            let mut invalid = ["invalid", "0", "0", "0", "0"];
+            let mut invalid = ["0", "0", "0", "", "[]", "0", "invalid"];
             invalid[column] = value;
-            write_csv(&path, &[["valid", "0", "0", "0", "0"], invalid]);
+            write_csv(&path, &[["0", "0", "0", "", "[]", "0", "valid"], invalid]);
             let bytes = fs::read(&path).unwrap();
             let error = create_project(&store, payload(&path, true))
                 .unwrap_err()
@@ -374,11 +340,11 @@ fn contradictory_flags_are_rejected_instead_of_picking_a_precedence() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let path = root.path().join("conflicting.csv");
-    for enabled in [[1, 2], [1, 3], [2, 3]] {
-        let mut invalid = ["invalid", "0", "0", "0", "0"];
+    for enabled in [[0, 1], [0, 2], [1, 2]] {
+        let mut invalid = ["0", "0", "0", "", "[]", "0", "invalid"];
         invalid[enabled[0]] = "1";
         invalid[enabled[1]] = "TRUE";
-        write_csv(&path, &[["valid", "0", "0", "0", "0"], invalid]);
+        write_csv(&path, &[["0", "0", "0", "", "[]", "0", "valid"], invalid]);
         let bytes = fs::read(&path).unwrap();
         let error = create_project(&store, payload(&path, true))
             .unwrap_err()
@@ -406,10 +372,12 @@ fn invalid_annotations_after_a_written_batch_leave_no_partial_case() {
     let mut writer = csv::Writer::from_path(&path).unwrap();
     writer.write_record(HEADERS).unwrap();
     for _ in 0..DEFAULT_BATCH_ROWS {
-        writer.write_record(["valid", "0", "0", "0", "0"]).unwrap();
+        writer
+            .write_record(["0", "0", "0", "", "[]", "0", "valid"])
+            .unwrap();
     }
     writer
-        .write_record(["invalid", "not-a-boolean", "0", "0", "0"])
+        .write_record(["not-a-boolean", "0", "0", "", "[]", "0", "invalid"])
         .unwrap();
     writer.flush().unwrap();
     drop(writer);
@@ -436,7 +404,10 @@ fn recovery_keeps_a_missing_tags_field_as_null_and_rejects_invalid_present_tags(
     let path = root.path().join("short-tags.csv");
     fs::write(
         &path,
-        b"id,trivium-critical,trivium-tags-json\ngood,0,[]\nmissing,1\nempty,0,\ninvalid,0,broken\n",
+        format!(
+            "{}\n0,0,0,,[],0,good\n0,0,1,missing\n0,0,0,,,0,empty\n0,0,0,,broken,0,invalid\n",
+            HEADERS.join(",")
+        ),
     )
     .unwrap();
     let mut request = payload(&path, true);
@@ -458,8 +429,8 @@ fn recovery_keeps_a_missing_tags_field_as_null_and_rejects_invalid_present_tags(
         issue.action == ImportIssueAction::Skipped && issue.reason.contains("trivium-tags-json")
     }));
     let rows = common::rows(&store, project.meta.id);
-    assert_eq!(common::cell_text(&rows[1], "c000001"), Some("missing"));
-    assert_eq!(common::cell_text(&rows[1], "c000003"), None);
+    assert_eq!(common::cell_text(&rows[1], "c000004"), Some("missing"));
+    assert_eq!(common::cell_text(&rows[1], "c000005"), None);
     assert_eq!(rows[1].flag, "critical");
     assert!(rows[1].tags.is_empty());
 }
@@ -471,7 +442,10 @@ fn recovery_schema_and_diagnostics_ignore_columns_only_on_skipped_annotation_row
     let path = root.path().join("bad-wide-annotation.csv");
     fs::write(
         &path,
-        b"id,trivium-critical\nfirst,0\nbad,2,phantom\nlast,0\n",
+        format!(
+            "{}\n0,0,0,,[],0,first\n0,0,2,,[],0,bad,phantom\n0,0,0,,[],0,last\n",
+            HEADERS.join(",")
+        ),
     )
     .unwrap();
     let options = ImportOptions {
@@ -481,7 +455,7 @@ fn recovery_schema_and_diagnostics_ignore_columns_only_on_skipped_annotation_row
     let mut request = payload(&path, true);
     request.import_options = Some(options.clone());
     let project = create_project(&store, request).unwrap();
-    assert_eq!(project.meta.columns.len(), 2);
+    assert_eq!(project.meta.columns.len(), HEADERS.len());
     let report = project.meta.import_report.unwrap();
     assert_eq!(report.source_records, 3);
     assert_eq!(report.imported_records, 2);
@@ -492,14 +466,14 @@ fn recovery_schema_and_diagnostics_ignore_columns_only_on_skipped_annotation_row
     assert_eq!(report.issues[0].source_record, Some(3));
     assert_eq!(report.issues[0].action, ImportIssueAction::Skipped);
     let rows = common::rows(&store, project.meta.id);
-    assert_eq!(common::cell_text(&rows[0], "c000001"), Some("first"));
-    assert_eq!(common::cell_text(&rows[1], "c000001"), Some("last"));
+    assert_eq!(common::cell_text(&rows[0], "c000007"), Some("first"));
+    assert_eq!(common::cell_text(&rows[1], "c000007"), Some("last"));
 
     let job = JobContext::none();
     let mut importer =
         CsvImporter::open_with_options(&path, None, BatchLimits::default(), &options, true, &job)
             .unwrap();
-    assert_eq!(importer.columns().len(), 2);
+    assert_eq!(importer.columns().len(), HEADERS.len());
     assert_eq!(importer.next_batch(&job).unwrap().unwrap().height(), 2);
     assert!(importer.next_batch(&job).unwrap().is_none());
     assert_eq!(importer.into_summary().report.issues, report.issues);
@@ -507,9 +481,9 @@ fn recovery_schema_and_diagnostics_ignore_columns_only_on_skipped_annotation_row
     let mut ordinary = payload(&path, false);
     ordinary.import_options = Some(options);
     let ordinary = create_project(&store, ordinary).unwrap();
-    assert_eq!(ordinary.meta.columns.len(), 3);
+    assert_eq!(ordinary.meta.columns.len(), HEADERS.len() + 1);
     let rows = common::rows(&store, ordinary.meta.id);
-    assert_eq!(common::cell_text(&rows[1], "c000003"), Some("phantom"));
+    assert_eq!(common::cell_text(&rows[1], "c000008"), Some("phantom"));
 }
 
 #[test]
@@ -556,10 +530,7 @@ fn reordering_a_colliding_trivium_export_cannot_turn_source_data_into_a_flag() {
             ..Default::default()
         });
         let error = create_project(&store, request).unwrap_err().to_string();
-        assert!(
-            error.contains("multiple possible") && error.contains("trivium-critical"),
-            "{error}"
-        );
+        assert!(error.contains("all six"), "{error}");
         assert_eq!(store.try_all().unwrap().len(), case_count);
     }
     let ordinary = create_project(&store, payload(&reordered, false)).unwrap();
