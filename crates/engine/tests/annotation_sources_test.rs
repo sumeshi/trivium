@@ -157,3 +157,109 @@ fn restored_partial_columns_follow_source_ids_into_nearby_and_group_results() {
     assert!(!text.contains("private"));
     assert!(text.contains("Alice"));
 }
+
+#[test]
+fn json_parent_warnings_follow_projections_and_generated_column_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("mixed.jsonl");
+    fs::write(
+        &source,
+        concat!(
+            r#"{"date":"2026-01-01T00:00:00Z","user":null,"user/name":"flat"}"#,
+            "\n",
+            r#"{"date":"2026-01-01T00:00:01Z","user":{"name":"Alice","note":"UNSHARED"}}"#,
+        ),
+    )
+    .unwrap();
+    let detail = load(&store, import(&store, &source, false));
+    let id = |label: &str| {
+        detail
+            .columns_meta
+            .iter()
+            .find(|column| column.label == label)
+            .unwrap()
+            .id
+            .clone()
+    };
+    assert_eq!(
+        detail.json_parents,
+        [(id("user"), vec![id("user/name"), id("user/note")])]
+    );
+
+    let group = |levels: &[&str]| {
+        let result = open_group_csv(
+            &store,
+            serde_json::from_value(json!({
+                "projectId": detail.project.meta.id,
+                "groupColumns": levels.iter().map(|label| id(label)).collect::<Vec<_>>()
+            }))
+            .unwrap(),
+            &JobContext::none(),
+        )
+        .unwrap();
+        load(&store, result.meta.id)
+    };
+    let export =
+        |detail: &LoadProjectResponse, exclude: &str, expect_warning: bool, has_value: bool| {
+            let path = root.path().join(format!("{}.csv", Uuid::new_v4()));
+            let columns: Vec<_> = detail
+                .columns_meta
+                .iter()
+                .filter(|column| column.label != exclude)
+                .map(|column| &column.id)
+                .collect();
+            let result = export_project(
+                &store,
+                serde_json::from_value(json!({
+                    "projectId": detail.project.meta.id, "destination": path, "columns": columns,
+                    "includeAnnotations":false
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                result.warnings.iter().any(|w| w.contains("JSON parent")),
+                expect_warning
+            );
+            assert_eq!(
+                fs::read_to_string(path).unwrap().contains("UNSHARED"),
+                has_value
+            );
+        };
+    let full = group(&["date", "user/name", "user", "user/note"]);
+    assert_eq!(
+        full.json_parents,
+        [(
+            full.columns[2].clone(),
+            vec![full.columns[1].clone(), full.columns[3].clone()]
+        )]
+    );
+    export(&full, "user/note", true, true);
+    export(&full, "Count", false, true);
+
+    let partial = group(&["date", "user"]);
+    assert_eq!(partial.json_parents, [(partial.columns[1].clone(), vec![])]);
+    export(&partial, "", true, true);
+    export(&partial, "user", false, false);
+    let nearby = open_nearby_csv(
+        &store,
+        OpenNearbyCsvPayload {
+            project_id: partial.project.meta.id,
+            column_id: partial.columns[0].clone(),
+            row_index: 0,
+            minutes: 5,
+        },
+        &JobContext::none(),
+    )
+    .unwrap();
+    let nearby = load(&store, nearby.meta.id);
+    assert_eq!(nearby.json_parents, [(nearby.columns[2].clone(), vec![])]);
+    export(&nearby, "", true, true);
+
+    let csv = root.path().join("ordinary.csv");
+    fs::write(&csv, "user,user/name\nAlice,Bob\n").unwrap();
+    let plain = load(&store, import(&store, &csv, false));
+    assert!(plain.json_parents.is_empty());
+    export(&plain, "user/name", false, false);
+}

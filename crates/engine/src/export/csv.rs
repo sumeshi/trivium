@@ -187,7 +187,14 @@ pub fn export_project_with_job(
         )
     {
         warnings.push("CSV does not preserve JSON types. Nulls, missing fields and empty strings all export as empty fields.".into());
-        if includes_json_parent(&project_columns, &columns) {
+    }
+    let parents = source.meta.json_parents();
+    if !parents.is_empty() {
+        let selected: HashSet<_> = columns.iter().collect();
+        if parents.iter().any(|(id, children)| {
+            selected.contains(id)
+                && (children.is_empty() || children.iter().any(|child| !selected.contains(child)))
+        }) {
             warnings.push("Excluded fields may still appear inside exported JSON parent columns. Review those columns before sharing.".into());
         }
     }
@@ -357,26 +364,6 @@ pub fn export_project_with_job(
         rows,
         columns: headers,
         warnings,
-    })
-}
-
-fn includes_json_parent(project: &ProjectColumns, columns: &[String]) -> bool {
-    if project.columns().len() == columns.len() {
-        return false;
-    }
-    let selected: HashSet<_> = columns.iter().collect();
-    let paths: HashSet<_> = project
-        .columns()
-        .iter()
-        .filter(|column| selected.contains(&column.id))
-        .map(|column| column.source.as_str())
-        .collect();
-    project.columns().iter().any(|column| {
-        !selected.contains(&column.id)
-            && column
-                .source
-                .match_indices('/')
-                .any(|(index, _)| paths.contains(&column.source[..index]))
     })
 }
 

@@ -221,7 +221,14 @@ pub(super) fn finish_result<'a>(
 ) -> Result<ProjectSummary, AppError> {
     let annotations = crate::annotation_columns::annotation_sources(source);
     let track_annotations = !annotations.known.is_empty() || !annotations.possible.is_empty();
-    if flags.is_none() && source.datetime_formats.is_none() && !track_annotations {
+    let json_parents = if result.meta.source_format.as_deref() == Some("csv") {
+        source.json_parents()
+    } else {
+        Vec::new()
+    };
+    let map_columns =
+        source.datetime_formats.is_some() || track_annotations || !json_parents.is_empty();
+    if flags.is_none() && !map_columns {
         return Ok(result);
     }
     let mut pending = PendingResult {
@@ -237,12 +244,16 @@ pub(super) fn finish_result<'a>(
         }
     }
     job.check_cancelled()?;
-    if source.datetime_formats.is_some() || track_annotations {
+    if map_columns {
         let known: HashSet<_> = annotations.known.into_iter().collect();
         let mut formats = BTreeMap::new();
         let mut mapped = Vec::new();
+        let mut remap = HashMap::new();
         for (original, derived) in source_columns.zip(&result.meta.columns) {
             let Some(id) = original else { continue };
+            if !json_parents.is_empty() {
+                remap.insert(id, &derived.id);
+            }
             if let Some(pattern) = source.datetime_formats.as_ref().and_then(|f| f.get(id)) {
                 formats.insert(derived.id.clone(), pattern.clone());
             }
@@ -250,13 +261,27 @@ pub(super) fn finish_result<'a>(
                 mapped.push(derived.id.clone());
             }
         }
-        if !formats.is_empty() || track_annotations {
+        let mut parents = Vec::new();
+        for (parent, children) in json_parents {
+            let Some(&id) = remap.get(&parent) else {
+                continue;
+            };
+            // A dropped child still exists inside its parent's original JSON text.
+            let retained = children
+                .iter()
+                .map(|child| remap.get(child).copied().cloned())
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default();
+            parents.push((id.clone(), retained));
+        }
+        if !formats.is_empty() || track_annotations || !parents.is_empty() {
             update_project_meta(&store.project_dir(&pending.id), |meta| {
                 if !formats.is_empty() {
                     meta.datetime_formats = Some(formats);
                 }
                 if let Some(report) = &mut meta.import_report {
                     report.derived_annotation_columns = track_annotations.then_some(mapped);
+                    report.derived_json_parents = parents;
                 }
             })?;
         }

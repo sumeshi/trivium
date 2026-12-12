@@ -181,8 +181,13 @@ pub(super) fn prepare(
             format_args!("{first_kind} at line {line}"),
         )?;
     }
+    let mut report = ImportReport {
+        has_headers: Some(options.has_headers),
+        ..ImportReport::default()
+    };
     let flag_columns = if columns.restore_annotations {
-        FlagColumns::from_headers(headers.iter()).map_err(AppError::InvalidImportSource)?
+        FlagColumns::from_headers(headers.iter(), |warning| report.warnings.push(warning))
+            .map_err(AppError::InvalidImportSource)?
     } else {
         FlagColumns::default()
     };
@@ -246,13 +251,6 @@ pub(super) fn prepare(
         return Err(AppError::InvalidImportSource(
             "The CSV data has no readable columns.".into(),
         ));
-    }
-    let mut report = ImportReport {
-        has_headers: Some(options.has_headers),
-        ..ImportReport::default()
-    };
-    if columns.restore_annotations && !flag_columns.any() {
-        report.warnings.push(super::NO_ANNOTATIONS.into());
     }
     let columns = headers
         .iter()

@@ -701,8 +701,9 @@
       allColumns: [...projectDetail.columns],
       annotationSourceLabels: labelsFor(projectDetail.annotation_source_columns),
       possibleAnnotationLabels: labelsFor(projectDetail.possible_annotation_columns),
-      jsonColumns: ['json', 'jsonl', 'ndjson'].includes(projectDetail.project.meta.source_format ?? '')
-        ? projectDetail.columns_meta : undefined,
+      jsonParents: projectDetail.json_parents?.map(([id, children]) => ({
+        id, children, label: $columnLabels.get(id) || id
+      })),
       visibleColumns: [...$visibleColumns]
     };
   };

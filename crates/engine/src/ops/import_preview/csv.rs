@@ -122,10 +122,8 @@ pub(super) fn preview(
             )?;
             if restore_annotations {
                 flag_columns =
-                    FlagColumns::from_headers(record.iter()).map_err(AppError::Message)?;
-                if !flag_columns.any() {
-                    result.warning(crate::import::csv::NO_ANNOTATIONS);
-                }
+                    FlagColumns::from_headers(record.iter(), |warning| result.warning(warning))
+                        .map_err(AppError::Message)?;
             }
             headers = record.iter().take(MAX_COLUMNS).map(str::to_owned).collect();
         }

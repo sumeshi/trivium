@@ -66,6 +66,7 @@ pub fn load_project_with_job(
         columns_meta: columns.columns().to_vec(),
         annotation_source_columns: annotations.known,
         possible_annotation_columns: annotations.possible,
+        json_parents: meta.json_parents(),
         column_max_chars: profile.widths,
         column_kinds: effective_kinds(&meta, profile.kinds),
         iocs,

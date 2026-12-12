@@ -56,7 +56,48 @@ pub struct ProjectMeta {
     pub datetime_formats: Option<BTreeMap<String, String>>,
 }
 
+pub type JsonParents = Vec<(String, Vec<String>)>;
+
 impl ProjectMeta {
+    pub(crate) fn json_parents(&self) -> JsonParents {
+        if !matches!(
+            self.source_format.as_deref(),
+            Some("json" | "jsonl" | "ndjson")
+        ) {
+            return self
+                .import_report
+                .as_ref()
+                .map(|report| report.derived_json_parents.clone())
+                .unwrap_or_default();
+        }
+        let paths: HashMap<_, _> = self
+            .columns
+            .iter()
+            .map(|column| (column.source.as_str(), &column.id))
+            .collect();
+        let mut parents = BTreeMap::<_, Vec<String>>::new();
+        for column in &self.columns {
+            // Only materialized ancestors have cells. Link to the closest one
+            // so a deep path costs one edge regardless of nesting depth.
+            let mut path = column.source.as_str();
+            while let Some((parent, _)) = path.rsplit_once('/') {
+                if let Some(id) = paths.get(parent) {
+                    parents
+                        .entry((parent.len(), *id))
+                        .or_default()
+                        .push(column.id.clone());
+                    break;
+                }
+                path = parent;
+            }
+        }
+        parents
+            .into_iter()
+            .rev()
+            .map(|((_, id), children)| (id.clone(), children))
+            .collect()
+    }
+
     pub(crate) fn datetime_format(&self, column: &str) -> Result<Option<DateTimeFormat>, AppError> {
         self.datetime_formats
             .as_ref()
@@ -296,6 +337,10 @@ pub struct LoadProjectResponse {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub possible_annotation_columns: Vec<String>,
+    /// JSON parent IDs and direct child IDs, deepest first. An empty list means a child was omitted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<JsonParents>", optional)]
+    pub json_parents: JsonParents,
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,

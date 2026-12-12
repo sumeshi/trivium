@@ -106,10 +106,9 @@ dialog.$destroy();
 `));
 
 test('visible JSON columns disclose hidden descendants only inside selected parents', () => runSvelteTest(fixture + String.raw`
-const jsonColumns=['/user','/user/details/note','/user~1details','/user/details/name','/username/note']
- .map((source,i)=>({id:'c'+i,source,label:source.slice(1)}));
-const detail={...snapshot,annotationSourceLabels:new Map(),jsonColumns,
- allColumns:jsonColumns.map(c=>c.id),visibleColumns:['c0','c2']};
+const detail={...snapshot,annotationSourceLabels:new Map(),
+ jsonParents:[{id:'c0',label:'user',children:['c1','c3']}],
+ allColumns:['c0','c1','c2','c3','c4'],visibleColumns:['c0','c2']};
 const parents=()=>dialog.$capture_state().jsonParentLabels;
 dialog.$set({snapshot:detail});await tick();
 assert.deepEqual(parents(),[]);
@@ -118,9 +117,17 @@ assert.deepEqual(parents(),['user']);
 dialog.$capture_state().submit();
 assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:['c0','c2'],includeAnnotations:true}]);
 dialog.$set({snapshot:{...detail,visibleColumns:['c0','c1','c3']}});await tick();
-assert.deepEqual(parents(),[],'escaped slashes and shared prefixes are not descendants');
+assert.deepEqual(parents(),[],'unrelated hidden columns do not trigger a warning');
 dialog.$set({snapshot:{...detail,visibleColumns:['c1']}});await tick();
 assert.deepEqual(parents(),[],'children do not contain parent values');
+const grouped={...detail,jsonParents:[
+ {id:'c1',label:'user/details',children:[]},
+ {id:'c0',label:'user',children:['c1','c3']}
+]};
+dialog.$set({snapshot:grouped});dialog.$inject_state({columnMode:'all'});await tick();
+assert.deepEqual(parents(),['user/details','user'],'an omitted group field remains in both ancestors');
+dialog.$set({snapshot:{...grouped,visibleColumns:['c3']}});dialog.$inject_state({columnMode:'visible'});await tick();
+assert.deepEqual(parents(),[]);
 dialog.$destroy();
 `));
 

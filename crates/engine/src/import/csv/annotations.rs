@@ -104,7 +104,10 @@ impl FlagColumns {
         Ok(Some(first))
     }
 
-    pub(crate) fn from_headers<'a>(headers: impl Iterator<Item = &'a str>) -> Result<Self, String> {
+    pub(crate) fn from_headers<'a>(
+        headers: impl Iterator<Item = &'a str>,
+        warn: impl FnOnce(String),
+    ) -> Result<Self, String> {
         let headers: Vec<_> = headers.collect();
         if let Some(block) = headers.get(..ANNOTATION_COLUMNS.len()) {
             if leading_block(block).is_some() {
@@ -122,25 +125,42 @@ impl FlagColumns {
             }
         }
         // A partial export can omit any column, including an earlier suffix.
+        let mut skipped = Vec::new();
         for canonical in ANNOTATION_COLUMNS {
-            if headers.contains(&canonical)
-                && headers
-                    .iter()
-                    .any(|&name| name != canonical && matches_header(name, canonical))
-            {
-                return Err(format!(
-                    "Cannot restore annotations: multiple possible {canonical:?} columns. Keep the complete Trivium annotation block at the front, rename ambiguous headers or import without restoring annotations."
-                ));
+            let present = headers.contains(&canonical);
+            for &name in &headers {
+                if name == canonical || !matches_header(name, canonical) {
+                    continue;
+                }
+                if present {
+                    return Err(format!(
+                        "Cannot restore annotations: multiple possible {canonical:?} columns. Keep the complete Trivium annotation block at the front, rename ambiguous headers or import without restoring annotations."
+                    ));
+                }
+                skipped.push(name);
             }
         }
-        Ok(Self {
+        let columns = Self {
             safe: Self::find(&headers, "trivium-safe")?,
             suspicious: Self::find(&headers, "trivium-suspicious")?,
             critical: Self::find(&headers, "trivium-critical")?,
             memo: Self::find(&headers, "trivium-memo")?,
             tags_json: Self::find(&headers, "trivium-tags-json")?,
             bookmarked: Self::find(&headers, "trivium-bookmarked")?,
-        })
+        };
+        if !skipped.is_empty() {
+            skipped.sort_unstable();
+            skipped.dedup();
+            warn(format!(
+                "Trivium keeps {} as data only. To restore suffixed annotations, keep all six annotation columns first in the CSV.",
+                skipped.join(", ")
+            ));
+        } else if !columns.any() {
+            warn(
+                "No Trivium annotation columns found. Check the CSV headers and delimiter.".into(),
+            );
+        }
+        Ok(columns)
     }
 
     pub(crate) fn any(self) -> bool {

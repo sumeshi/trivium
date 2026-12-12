@@ -35,6 +35,15 @@ fn payload(path: &Path, restore: bool) -> CreateProjectPayload {
     }
 }
 
+fn preview_payload(request: &CreateProjectPayload) -> PreviewImportPayload {
+    PreviewImportPayload {
+        path: request.path.clone(),
+        restore_annotations: request.restore_annotations,
+        delimiter: request.delimiter.clone(),
+        import_options: request.import_options.clone(),
+    }
+}
+
 fn write_csv(path: &Path, rows: &[[&str; 5]]) {
     let mut writer = csv::Writer::from_path(path).unwrap();
     writer.write_record(HEADERS).unwrap();
@@ -55,14 +64,9 @@ fn restoring_without_recognized_columns_warns_without_inventing_row_issues() {
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let path = root.path().join("typo.csv");
     fs::write(&path, "name,trivium-critical \nAlice,1\n").unwrap();
-    let preview = preview_import(PreviewImportPayload {
-        path: path.to_string_lossy().into(),
-        restore_annotations: Some(true),
-        delimiter: None,
-        import_options: None,
-    })
-    .unwrap();
-    let project = create_project(&store, payload(&path, true)).unwrap();
+    let request = payload(&path, true);
+    let preview = preview_import(preview_payload(&request)).unwrap();
+    let project = create_project(&store, request).unwrap();
     let report = project.meta.import_report.unwrap();
     assert_eq!(preview.warnings, report.warnings);
     assert!(report.warnings[0].contains("No Trivium annotation columns"));
@@ -75,6 +79,53 @@ fn restoring_without_recognized_columns_warns_without_inventing_row_issues() {
 }
 
 #[test]
+fn partial_restoration_names_suffixed_columns_kept_as_data_in_preview_and_import() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("partial.csv");
+    fs::write(
+        &path,
+        concat!(
+            "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo_2,trivium-tags-json,event\n",
+            "0,0,1,real memo,[],click\n"
+        ),
+    )
+    .unwrap();
+    for recover in [false, true] {
+        let mut request = payload(&path, true);
+        request.import_options = Some(ImportOptions {
+            recover,
+            ..Default::default()
+        });
+        let preview = preview_import(preview_payload(&request)).unwrap();
+        let project = create_project(&store, request).unwrap();
+        let report = project.meta.import_report.unwrap();
+        assert_eq!(preview.warnings, report.warnings);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains("trivium-memo_2"));
+        assert_eq!(report.issue_count, 0);
+        let rows = common::rows(&store, project.meta.id);
+        assert_eq!(rows[0].flag, "critical");
+        assert_eq!(rows[0].memo, None);
+        assert_eq!(common::cell_text(&rows[0], "c000004"), Some("real memo"));
+    }
+    let ordinary = create_project(&store, payload(&path, false)).unwrap();
+    assert!(ordinary.meta.import_report.unwrap().warnings.is_empty());
+
+    fs::write(
+        &path,
+        "event,trivium-memo_2,trivium-bookmarked_3,trivium-safe_02,trivium-memo_2\nclick,real memo,1,1,old memo\n",
+    )
+    .unwrap();
+    let project = create_project(&store, payload(&path, true)).unwrap();
+    let warnings = project.meta.import_report.unwrap().warnings;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].matches("trivium-memo_2").count(), 1);
+    assert!(warnings[0].contains("trivium-bookmarked_3"));
+    assert!(!warnings[0].contains("trivium-safe_02"));
+}
+
+#[test]
 fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
@@ -83,10 +134,9 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
         "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo_2,trivium-tags-json,trivium-bookmarked,name,trivium-memo\n",
         "0,0,0,old note,[],0,Alice,source data\n"
     )).unwrap();
-    let project_id = create_project(&store, payload(&path, true))
-        .unwrap()
-        .meta
-        .id;
+    let project = create_project(&store, payload(&path, true)).unwrap();
+    assert!(project.meta.import_report.unwrap().warnings.is_empty());
+    let project_id = project.meta.id;
     update_annotation(
         &store,
         UpdateAnnotationPayload {
@@ -132,12 +182,7 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
             recover,
             ..Default::default()
         });
-        let preview = preview_import(PreviewImportPayload {
-            path: request.path.clone(),
-            restore_annotations: Some(true),
-            delimiter: None,
-            import_options: request.import_options.clone(),
-        });
+        let preview = preview_import(preview_payload(&request));
         let imported = create_project(&store, request);
         for error in [preview.unwrap_err(), imported.unwrap_err()] {
             let message = error.to_string();

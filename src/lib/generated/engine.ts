@@ -57,6 +57,10 @@ delimiter?: string, recover?: boolean, restoreAnnotations?: boolean,
  */
 derivedAnnotationColumns?: Array<string>,
 /**
+ * JSON parent and child column IDs retained by a derived CSV.
+ */
+derivedJsonParents?: Array<[string, Array<string>]>,
+/**
  * True only after the complete, streamed diagnostic journal was finalized.
  */
 fullDiagnostics?: boolean, diagnosticsProjectId?: string, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
@@ -189,7 +193,11 @@ annotation_source_columns?: Array<string>,
 /**
  * Ambiguous CSV headers to review before sharing, never automatically excluded.
  */
-possible_annotation_columns?: Array<string>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
+possible_annotation_columns?: Array<string>,
+/**
+ * JSON parent IDs and direct child IDs, deepest first. An empty list means a child was omitted.
+ */
+json_parents?: Array<[string, Array<string>]>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };
