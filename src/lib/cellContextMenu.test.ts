@@ -205,48 +205,40 @@ for(const outcome of ['success','empty','failed','missing','null','truncated','c
 }
 `));
 
-test('cell Search uses the full value as the ordinary query and keeps invalid values out of the input', () => runSvelteTest(String.raw`
+test('cell Search adds the full literal to Search in without changing typed queries', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
-let focuses=0;
-globalThis.document={dispatchEvent:()=>true,querySelector:()=>({focus(){focuses++;}})};
+const {createConditionState,rootGroup}=await import('./src/lib/stores/condition.ts');
+const conditions=createConditionState();
 const search=writable('previous query');
 let read;
 globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
- projectDetail:writable({project:{meta:{id:'case'}}}),search,
- addFilterCondition(){throw Error('Search must not create a Rule');},
+ projectDetail:writable({project:{meta:{id:'case'}}}),search,...conditions,
  createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('CellContextMenu');
-const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview',truncated:true,kind:'string',x:0,y:0};
-const raw='evidence:alpha | "keep\r\nvalue"\n-exclude';
-read=async args=>{
- assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});
- return {kind:'string',text:raw,truncated:false,length:raw.length};
-};
-const menu=await mountHeadless(Menu,props);
-await menu.$capture_state().searchValue();
-assert.equal(get(search),raw);
-assert.equal(focuses,1);
-menu.$destroy();
-const whitespace=' '.repeat(600);
-read=async ()=>({kind:'string',text:whitespace,truncated:false,length:whitespace.length});
-const blank=await mountHeadless(Menu,{...props,preview:' '.repeat(256)});
-const notices=[];
-blank.$on('notify',event=>notices.push(event.detail));
-await blank.$capture_state().searchValue();
-assert.deepEqual(notices,[{message:'This cell has no text to search.',tone:'error'}]);
-assert.equal(get(search),raw);
-blank.$destroy();
-const paddedValue=' '.repeat(65536)+'needle';
-read=async ()=>({kind:'string',text:paddedValue,truncated:false,length:paddedValue.length});
-const padded=await mountHeadless(Menu,{...props,preview:' '.repeat(256)});
-await padded.$capture_state().searchValue();
-assert.equal(get(search),'needle','only the bounded and normalized query is saved');
-padded.$destroy();
-for (const [kind,preview] of [['null','null'],['missing',''],['string',' \t\r\n '],['string','あ'.repeat(24000)]]) {
- const invalid=await mountHeadless(Menu,{...props,kind,preview,truncated:false});
- await invalid.$capture_state().searchValue();
- assert.equal(get(search),'needle');
- invalid.$destroy();
+const props={projectId:'case',rowIndex:91,columnId:'c000002',kind:'string',x:0,y:0};
+for(const raw of ['https://example.com/path','-test','alpha|beta','@tag:review','  padded  ',
+ 'x'.repeat(256)+'evidence:alpha | "keep\r\nvalue"\n-exclude']) {
+ read=async args=>{
+  assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});
+  return {kind:'string',text:raw,truncated:false,length:raw.length};
+ };
+ const menu=await mountHeadless(Menu,{...props,preview:raw.slice(0,256),truncated:raw.length>256});
+ await menu.$capture_state().searchValue();
+ assert.deepEqual(get(conditions.conditionPayload),{column:'',op:'contains',values:[raw],negated:false});
+ assert.equal(get(search),'previous query');
+ conditions.conditionTree.set(rootGroup());
+ menu.$destroy();
 }
-assert.equal(focuses,2);
+const notices=[];
+for(const [kind,text] of [['null','null'],['missing',''],['string',' \t\r\n '],['string',' '.repeat(600)],
+ ['string','あ'.repeat(24000)],['string',' '.repeat(65536)+'needle']]) {
+ read=async ()=>({kind,text,truncated:false,length:text.length});
+ const menu=await mountHeadless(Menu,{...props,kind,preview:text.slice(0,256),truncated:text.length>256});
+ menu.$on('notify',event=>notices.push(event.detail.message));
+ await menu.$capture_state().searchValue();
+ assert.equal(get(conditions.conditionPayload),null);
+ assert.equal(get(search),'previous query');
+ menu.$destroy();
+}
+assert.deepEqual(notices,['This cell has no text to search.',...Array(2).fill('This cell exceeds the 64 KiB search query limit.')]);
 `));

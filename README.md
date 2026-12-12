@@ -48,7 +48,7 @@ When importing multiple files, select a file in the list to preview it or set it
 
 Search for keywords, restrict searches to selected columns, or build more complex conditions using AND, OR, and NOT. Use the back and forward buttons to revisit previous filter rules.
 
-Right-click a cell and choose **Search** to use its value in the search box.
+Right-click a cell and choose **Search** to add a **contains** rule. It looks for the full cell text literally in the **Search in** columns and keeps your current query and filters.
 
 Save filter rules, column layouts, and sort order as presets for files with matching columns.
 

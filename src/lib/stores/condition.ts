@@ -34,7 +34,7 @@ export interface EditorCondition {
   exact?: boolean;
   /** Structured preset values remain literal until the value field is edited. */
   sourceValues?: string[];
-  /** Preserve a preset rule whose empty column refers to Search in. */
+  /** An empty column refers to Search in. */
   searchScope?: true;
   negated: boolean;
 }
@@ -353,10 +353,6 @@ export function createConditionState(scope: {
     setGroupFilter(verifiedGroupFilter(root, snapshot, expected));
   }
 
-  /**
-   * Adds an exact-match condition without replacing the current tree.
-   * Used by the table's cell context menu; the value stays structured.
-   */
   function addFilterCondition(
     column: string,
     op: FilterConditionOp,

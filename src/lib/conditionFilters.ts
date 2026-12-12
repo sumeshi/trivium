@@ -5,7 +5,7 @@ import type {
 } from "./stores/condition";
 
 /** Operators exposed by the cell context menu. */
-export type FilterConditionOp = "eq" | "ne";
+export type FilterConditionOp = "eq" | "ne" | "contains";
 
 const defaultId = () => crypto.randomUUID();
 
@@ -27,14 +27,7 @@ export function appendConditionsAnd(
   };
 }
 
-/**
- * Adds one exact-match condition to the existing editor tree.
- *
- * The value is stored as its own field. It is never concatenated into a search
- * string, so quotes, colons and backslashes stay part of the value. An AND root
- * receives a new child. An OR root is wrapped in a new AND group so the
- * existing tree keeps its meaning and the new condition narrows the result.
- */
+/** Keep cell text literal, including quotes, whitespace and search operators. */
 export function appendFilterCondition(
   root: EditorGroup,
   column: string,
@@ -48,6 +41,7 @@ export function appendFilterCondition(
     column,
     op,
     value,
+    ...(op === "contains" && !column ? { searchScope: true } : {}),
     exact: true,
     negated: false,
   };

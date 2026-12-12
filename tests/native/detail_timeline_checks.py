@@ -298,12 +298,14 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
       }));
     """, search_cell)
     web.named("Search", '[aria-label="Cell actions"]')
-    web.applied(projectId=project_id, search=CELL_SEARCH_QUERY, searchColumns=[columns["nullable"]], condition=filter_out)
-    assert web.results(1)["rows"][0]["id"] == 4, "Search uses the selected scope and interprets the raw query normally"
+    literal = {"column": "", "op": "contains", "values": [CELL_SEARCH_QUERY], "negated": False}
+    web.applied(projectId=project_id, search="", searchColumns=[columns["nullable"]],
+                condition={"kind": "and", "children": [filter_out, literal]})
+    assert web.results(1)["rows"][0]["id"] == 4, "Search matches the literal value in the selected scope"
     assert web.script("""
-      return document.querySelector('[aria-label="Search rows"]').value === arguments[0]
+      return document.querySelector('[aria-label="Search rows"]').value === ""
         && !document.querySelector('.cell-context-menu,.row-detail-dialog');
-    """, CELL_SEARCH_QUERY), "Search fills the search box and closes the menu"
+    """), "Search leaves the query untouched and closes the menu"
     _open_detail(web)
     _detail_position(web, filename, 1, 1, 4)
     web.named("Close", ".row-detail-navigation")
@@ -472,7 +474,8 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
     records[2]["id"] = None
     records[1]["missing_in_first"] = "present"
     records[2]["message"] = CELL_SEARCH_QUERY
-    records[3]["nullable"] = "prefix evidence\nkeep suffix"
+    records[3]["nullable"] = f"prefix {CELL_SEARCH_QUERY} suffix"
+    records[5]["nullable"] = "prefix evidence\nkeep suffix"
     records[4]["message"] = "prefix evidence-alpha suffix"
     records[4]["nullable"] = "prefix evidence keep suffix"
     source.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")

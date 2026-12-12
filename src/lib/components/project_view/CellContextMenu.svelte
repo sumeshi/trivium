@@ -6,7 +6,7 @@
   import { writeClipboard } from '../../clipboard';
   import { normalizeSearchText } from '../../searchScope';
   import { useWorkspace } from "../../workspaceContext";
-  const { backend, projectDetail, search, addFilterCondition, createReadScope } = useWorkspace();
+  const { backend, projectDetail, addFilterCondition, createReadScope } = useWorkspace();
 
   const reads = createReadScope();
   const MAX_SEARCH_BYTES = 64 * 1024;
@@ -205,17 +205,15 @@
   const searchValue = () => {
     if (!searchable) return;
     return withFullValue(value => {
-      const query = normalizeSearchText(value);
-      if (!query) {
+      if (!normalizeSearchText(value)) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
         return;
       }
-      if (query.length > MAX_SEARCH_BYTES || new TextEncoder().encode(query).byteLength > MAX_SEARCH_BYTES) {
+      if (value.length > MAX_SEARCH_BYTES || new TextEncoder().encode(value).byteLength > MAX_SEARCH_BYTES) {
         dispatch('notify', { message: 'This cell exceeds the 64 KiB search query limit.', tone: 'error' });
         return;
       }
-      search.set(query);
-      document.querySelector<HTMLTextAreaElement>('[aria-label="Search rows"]')?.focus();
+      addFilterCondition('', 'contains', value);
     });
   };
 
@@ -245,7 +243,7 @@
       Copy value
     </button>
     <button type="button" role="menuitem" disabled={busy || !searchable}
-      title={searchable ? 'Use this value as the search query' : NO_SEARCH_TEXT} on:click={searchValue}>
+      title={searchable ? 'Add a contains rule for this literal value in the search columns' : NO_SEARCH_TEXT} on:click={searchValue}>
       Search
     </button>
     <div class="context-menu-separator" role="separator"></div>
