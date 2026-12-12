@@ -6,6 +6,7 @@ use std::{
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
+use sha2::{Digest, Sha256};
 
 pub const PROJECT_DATABASE: &str = "project.sqlite";
 
@@ -105,12 +106,72 @@ pub(crate) fn revision(db: &Connection) -> Result<u64> {
     Ok(u64::try_from(value)?)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct AnnotationVersion {
+    pub revision: u64,
+    generation: [u8; 16],
+}
+
+impl AnnotationVersion {
+    pub(crate) fn to_bytes(self) -> [u8; 24] {
+        let mut bytes = [0; 24];
+        bytes[..8].copy_from_slice(&self.revision.to_le_bytes());
+        bytes[8..].copy_from_slice(&self.generation);
+        bytes
+    }
+}
+
+pub fn annotation_version(project_dir: &Path) -> Result<AnnotationVersion> {
+    let mut db = connect_existing(project_dir)?;
+    let tx = db.transaction()?;
+    annotation_version_on(&tx)
+}
+
+pub(crate) fn annotation_version_on(db: &rusqlite::Transaction<'_>) -> Result<AnnotationVersion> {
+    let revision = revision(db)?;
+    if revision == 0 {
+        return Ok(AnnotationVersion::default());
+    }
+    if let Some(bytes) = super::settings::load_setting_bytes_on(db, "annotation_version")? {
+        if bytes.len() == 24 && bytes[..8] == revision.to_le_bytes() {
+            return Ok(AnnotationVersion {
+                revision,
+                generation: bytes[8..].try_into()?,
+            });
+        }
+    }
+    // Older writers only advanced the counter. Identify their snapshot without
+    // modifying it, until the next annotation transaction stores a generation.
+    let mut hash = Sha256::new();
+    let mut stmt = db.prepare("SELECT row_id,entry FROM annotations ORDER BY row_id")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let entry = row.get_ref(1)?.as_str()?;
+        hash.update(row.get::<_, i64>(0)?.to_le_bytes());
+        hash.update((entry.len() as u64).to_le_bytes());
+        hash.update(entry);
+    }
+    Ok(AnnotationVersion {
+        revision,
+        generation: hash.finalize()[..16].try_into()?,
+    })
+}
+
 pub(crate) fn advance_revision(db: &Connection, delta: i64) -> Result<(u64, usize)> {
     db.execute(
         "UPDATE project_state SET flagged_count=MAX(0,flagged_count+?1), revision=revision+1 WHERE singleton=1",
         [delta],
     )?;
-    revision_and_flagged_count(db)
+    let state = revision_and_flagged_count(db)?;
+    let version = AnnotationVersion {
+        revision: state.0,
+        generation: *uuid::Uuid::new_v4().as_bytes(),
+    };
+    db.execute(
+        "INSERT OR REPLACE INTO settings(key,value) VALUES('annotation_version', ?1)",
+        [version.to_bytes()],
+    )?;
+    Ok(state)
 }
 
 pub(crate) fn revision_and_flagged_count(db: &Connection) -> Result<(u64, usize)> {

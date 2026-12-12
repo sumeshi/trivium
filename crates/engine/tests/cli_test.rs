@@ -899,3 +899,77 @@ fn restored_data_must_belong_to_the_case_before_reading_or_annotating_rows() {
     assert_eq!(cli.call("query", warm), before);
     cli.finish();
 }
+
+#[test]
+fn restored_copies_with_the_same_revision_cannot_reuse_membership_counts_or_bulk_previews() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("names.csv");
+    fs::write(&source, "name\nAlice\nBob\n").unwrap();
+    let mut cli = Session::start(root.path());
+    let id = cli.call("import", json!({"path": source}))["meta"]["id"].clone();
+    let db = root
+        .path()
+        .join("projects")
+        .join(id.as_str().unwrap())
+        .join("project.sqlite");
+    let base = root.path().join("original.sqlite");
+    fs::copy(&db, &base).unwrap();
+    let critical = json!({"projectId":id, "flagFilter":"critical"});
+    let alice = json!({"projectId":id, "search":"Alice"});
+    let mut bulk =
+        json!({"projectId":id, "target":"filtered", "flagFilter":"critical", "memo":"checked"});
+
+    cli.call(
+        "update_flag",
+        json!({"projectId":id, "row_index":0, "flag":"critical"}),
+    );
+    assert_eq!(
+        cli.call("query", critical.clone())["rows"][0]["row_index"],
+        0
+    );
+    assert_eq!(cli.call("query", alice.clone())["annotated_filtered"], 1);
+    bulk["previewToken"] = cli.call("bulk_preview", bulk.clone())["previewToken"].clone();
+
+    let restore = |row| {
+        fs::copy(&base, &db).unwrap();
+        let mut editor = Session::start(root.path());
+        editor.call(
+            "update_flag",
+            json!({"projectId":id, "row_index":row, "flag":"critical", "memo":"other copy"}),
+        );
+        editor.finish();
+    };
+    restore(1);
+    cli.call("list", json!({}));
+    cli.call("load", json!({"projectId":id}));
+    assert_eq!(
+        cli.call(
+            "locate",
+            json!({"projectId":id,"rowIndex":1,"flagFilter":"critical"})
+        )["position"],
+        0
+    );
+    let page = cli.call("query", critical.clone());
+    assert_eq!(page["annotation_revision"], 1);
+    assert_eq!(page["rows"][0]["row_index"], 1);
+    assert_eq!(cli.call("query", alice)["annotated_filtered"], 0);
+    let mut current = bulk.clone();
+    current["previewToken"] = cli.call("bulk_preview", current.clone())["previewToken"].clone();
+    assert_eq!(cli.call("bulk_apply", current)["updated"], 1);
+    assert_eq!(
+        cli.call("query", critical.clone())["rows"][0]["memo"],
+        "checked"
+    );
+    cli.finish();
+
+    restore(0);
+    let mut reopened = Session::start(root.path());
+    let rejected = reopened.request("bulk_apply", bulk);
+    assert_eq!(rejected["ok"], false, "{rejected}");
+    assert!(rejected.to_string().contains("preview again"));
+    assert_eq!(
+        reopened.call("query", critical)["rows"][0]["memo"],
+        "other copy"
+    );
+    reopened.finish();
+}

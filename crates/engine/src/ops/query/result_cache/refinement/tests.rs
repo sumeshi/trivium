@@ -1,4 +1,4 @@
-use super::super::{normalized_spec_json, CachedResult, DataRevision, MAX_RESULT_BYTES};
+use super::super::{normalized_spec_json, version, CachedResult, DataRevision, MAX_RESULT_BYTES};
 use super::*;
 use crate::condition::{Condition, Group, GroupKind, Node, Op};
 use crate::ops::rows::QueryFilters;
@@ -44,7 +44,7 @@ fn group(kind: GroupKind, children: Vec<Node>) -> Node {
 
 fn cache(spec: &QuerySpec, ids: Vec<usize>) -> ResultCache {
     let mut cache = ResultCache::new(8, MAX_RESULT_BYTES);
-    cache.insert(key(spec), CachedResult::new(ids, 0, 0));
+    cache.insert(key(spec), CachedResult::new(ids, 0, Default::default()));
     cache
 }
 
@@ -239,21 +239,21 @@ fn project_data_and_annotation_revisions_must_be_compatible() {
             1 => new.data_revision.len += 1,
             2 => new.data_revision.modified_nanos += 1,
             3 => {
-                cache.entries[0].0.annotation_token = Some("7".into());
-                new.annotation_token = Some("8".into());
+                cache.entries[0].0.annotation_token = Some(version(7));
+                new.annotation_token = Some(version(8));
             }
-            _ => cache.entries[0].0.annotation_token = Some("7".into()),
+            _ => cache.entries[0].0.annotation_token = Some(version(7)),
         }
         assert!(cache.refinement(&new, 100).is_none(), "change {change}");
     }
     let mut cache = cache(&search("alpha"), vec![3]);
     let mut new = key(&search("alpha beta"));
-    new.annotation_token = Some("8".into());
+    new.annotation_token = Some(version(8));
     assert!(
         cache.refinement(&new, 100).is_some(),
         "a data-only base survives annotation edits"
     );
-    cache.entries[0].0.annotation_token = Some("8".into());
+    cache.entries[0].0.annotation_token = Some(version(8));
     assert!(cache.refinement(&new, 100).is_some());
 }
 
@@ -327,16 +327,19 @@ fn an_unrestricted_empty_base_is_useless_but_selective_flags_and_empty_ids_are_v
 #[test]
 fn the_smallest_candidate_wins_then_the_longest_prefix_breaks_ties() {
     let mut cache = cache(&search("alpha"), vec![1, 2, 3]);
-    cache.insert(key(&search("alpha beta")), CachedResult::new(vec![1], 0, 0));
+    cache.insert(
+        key(&search("alpha beta")),
+        CachedResult::new(vec![1], 0, Default::default()),
+    );
     cache.insert(
         key(&search("alpha beta gamma")),
-        CachedResult::new(vec![1, 2], 0, 0),
+        CachedResult::new(vec![1, 2], 0, Default::default()),
     );
     let new = key(&search("alpha beta gamma delta"));
     assert_eq!(cache.refinement(&new, 100).unwrap().search_prefix, 2);
     cache.insert(
         key(&search("alpha beta gamma")),
-        CachedResult::new(vec![1], 0, 0),
+        CachedResult::new(vec![1], 0, Default::default()),
     );
     assert_eq!(cache.refinement(&new, 100).unwrap().search_prefix, 3);
 }
@@ -346,10 +349,19 @@ fn refinement_hits_promote_the_base_before_lru_eviction() {
     let mut cache = ResultCache::new(2, MAX_RESULT_BYTES);
     let oldest = key(&search("alpha"));
     let other = key(&search("unrelated"));
-    cache.insert(oldest.clone(), CachedResult::new(vec![1], 0, 0));
-    cache.insert(other.clone(), CachedResult::new(vec![2], 0, 0));
+    cache.insert(
+        oldest.clone(),
+        CachedResult::new(vec![1], 0, Default::default()),
+    );
+    cache.insert(
+        other.clone(),
+        CachedResult::new(vec![2], 0, Default::default()),
+    );
     assert!(cache.refinement(&key(&search("alpha beta")), 100).is_some());
-    cache.insert(key(&search("third")), CachedResult::new(vec![3], 0, 0));
+    cache.insert(
+        key(&search("third")),
+        CachedResult::new(vec![3], 0, Default::default()),
+    );
     assert!(cache.get(&oldest).is_some());
     assert!(cache.get(&other).is_none());
 }

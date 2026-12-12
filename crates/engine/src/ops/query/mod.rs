@@ -36,7 +36,7 @@ use crate::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
         ProjectColumns, INTERNAL_ORIGINAL, INTERNAL_ROW_ID,
     },
-    storage::{load_flag_snapshot_on, load_page_flag_snapshot_on, project_revision_on},
+    storage::{annotation_version_on, load_flags_on, load_page_flag_snapshot_on},
     store::ProjectsStore,
 };
 
@@ -198,6 +198,8 @@ pub fn query_project_rows_with_selection(
     let offset = payload.offset.unwrap_or(0);
     let limit = payload.limit.unwrap_or(DEFAULT_PAGE_SIZE).max(1);
 
+    let tx = db.transaction().map_err(anyhow::Error::from)?;
+
     // An unconditional, unsorted table has a known order: original row ids.
     // It needs neither search/sort resolution nor a full frame read.
     if is_unconditional_page(&payload.spec) {
@@ -206,9 +208,10 @@ pub fn query_project_rows_with_selection(
         let end = start.saturating_add(limit).min(total_rows);
         let row_ids: Vec<usize> = (start..end).collect();
         let (page_flags, annotated_total, page_revision) =
-            load_page_flag_snapshot_on(&mut db, &row_ids).map_err(AppError::from)?;
+            load_page_flag_snapshot_on(&tx, &row_ids, |_| Ok(())).map_err(AppError::from)?;
         // Close SQLite before decoding evidence. An open handle can block a
         // concurrent case directory rename on Windows even after commit.
+        drop(tx);
         drop(db);
         job.report_progress(1, Some(3), Some("Reading page".into()));
         let page_df =
@@ -242,14 +245,10 @@ pub fn query_project_rows_with_selection(
         });
     }
 
-    // The annotation revision is part of the key only when the resolved ids
-    // depend on annotations. Data-only results keep their ids but compare the
-    // revision on a hit to refresh the result-internal annotated count.
-    let annotation_revision = result_cache::spec_depends_on_annotations(&payload.spec)
-        .then(|| project_revision_on(&db))
-        .transpose()
-        .map_err(AppError::from)?;
-    let annotation_token = annotation_revision.map(|revision| revision.to_string());
+    // Read cache identity, counts and flags from a single SQLite snapshot.
+    let version = annotation_version_on(&tx)?;
+    let annotation_token =
+        result_cache::spec_depends_on_annotations(&payload.spec).then_some(version);
     let cache_key = result_cache::query_cache_key(
         meta.id,
         &payload.spec,
@@ -261,58 +260,48 @@ pub fn query_project_rows_with_selection(
     if let Some(cached) = cache_key
         .as_ref()
         .and_then(result_cache::cache_lookup_if_present)
+        .filter(|cached| cached.ids.len() == total_rows || cached.annotation_version == version)
     {
         job.check_cancelled()?;
         let row_ids = page_row_ids(&cached.ids, offset, limit);
         let (page_flags, annotated_total, page_revision) =
-            load_page_flag_snapshot_on(&mut db, row_ids).map_err(AppError::from)?;
-        // A concurrent annotation edit must not combine old membership/counts
-        // with new page flags. The shared snapshot resolver handles that case.
-        let membership_current =
-            annotation_revision.is_none_or(|revision| page_revision == revision);
-        if membership_current
-            && (cached.ids.len() == total_rows || cached.annotation_revision == page_revision)
-        {
-            drop(db);
-            job.report_progress(1, Some(3), Some("Reusing query result".into()));
-            let page_df =
-                read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
-                    .map_err(AppError::from)?;
-            job.check_cancelled()?;
-            job.report_progress(2, Some(3), Some("Building page".into()));
-            let mut rows = page::materialize_page_rows(
-                &page_df,
-                row_ids,
-                &visible_columns,
-                &page_flags,
-                &meta,
-            )?;
-            apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
+            load_page_flag_snapshot_on(&tx, row_ids, |_| Ok(()))?;
+        drop(tx);
+        drop(db);
+        job.report_progress(1, Some(3), Some("Reusing query result".into()));
+        let page_df =
+            read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
+                .map_err(AppError::from)?;
+        job.check_cancelled()?;
+        job.report_progress(2, Some(3), Some("Building page".into()));
+        let mut rows =
+            page::materialize_page_rows(&page_df, row_ids, &visible_columns, &page_flags, &meta)?;
+        apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
 
-            let annotated_filtered = if cached.ids.len() == total_rows {
-                annotated_total
-            } else {
-                cached.annotated_filtered
-            };
+        let annotated_filtered = if cached.ids.len() == total_rows {
+            annotated_total
+        } else {
+            cached.annotated_filtered
+        };
 
-            job.report_progress(3, Some(3), Some("Rows ready".into()));
-            return Ok(QueryRowsResponse {
-                rows,
-                annotation_revision: page_revision,
-                annotated_total,
-                annotated_filtered,
-                total_rows,
-                total_filtered_rows: cached.ids.len(),
-                offset,
-                matching_selected_row_ids: selected_row_ids
-                    .map(|ids| selected_in_result(ids, &cached.ids, job))
-                    .transpose()?,
-            });
-        }
+        job.report_progress(3, Some(3), Some("Rows ready".into()));
+        return Ok(QueryRowsResponse {
+            rows,
+            annotation_revision: page_revision,
+            annotated_total,
+            annotated_filtered,
+            total_rows,
+            total_filtered_rows: cached.ids.len(),
+            offset,
+            matching_selected_row_ids: selected_row_ids
+                .map(|ids| selected_in_result(ids, &cached.ids, job))
+                .transpose()?,
+        });
     }
 
     job.check_cancelled()?;
-    let snapshot = load_flag_snapshot_on(&mut db).map_err(AppError::from)?;
+    let snapshot = (load_flags_on(&tx)?, version);
+    drop(tx);
     drop(db);
     let target = project_target::resolve_project_target_with_metadata(
         store,
@@ -340,7 +329,7 @@ pub fn query_project_rows_with_selection(
 
     Ok(QueryRowsResponse {
         rows,
-        annotation_revision: target.annotation_revision,
+        annotation_revision: target.annotation_version.revision,
         annotated_total,
         annotated_filtered,
         total_rows,

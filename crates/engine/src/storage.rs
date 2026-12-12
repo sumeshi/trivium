@@ -9,7 +9,7 @@ pub use annotations::{
     apply_flag_batch, count_flagged, load_flag, load_flag_snapshot, load_flags,
     load_page_flag_snapshot, patch_flag_atomic, save_flags, upsert_flag,
 };
-pub(crate) use annotations::{load_flag_snapshot_on, load_page_flag_snapshot_on};
+pub(crate) use annotations::{load_flags_on, load_page_flag_snapshot_on};
 pub(crate) use metadata::open_project_meta;
 pub use metadata::{
     insert_project_meta, project_revision, project_was_registered, read_project_meta,
@@ -19,8 +19,8 @@ pub use settings::{
     load_setting, load_setting_bytes, remove_setting, save_setting, save_setting_bytes,
     save_setting_bytes_checked,
 };
-pub(crate) use sqlite::revision as project_revision_on;
-pub use sqlite::{project_database_path, PROJECT_DATABASE};
+pub(crate) use sqlite::annotation_version_on;
+pub use sqlite::{annotation_version, project_database_path, AnnotationVersion, PROJECT_DATABASE};
 pub use undo::{apply_bulk_patch, undo_bulk_patch};
 
 use std::{collections::HashMap, fs, path::Path};

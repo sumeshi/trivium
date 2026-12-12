@@ -6,6 +6,7 @@
 
 use std::{collections::BTreeMap, fs, mem::size_of, path::Path, sync::OnceLock, time::UNIX_EPOCH};
 
+use crate::storage::AnnotationVersion;
 use parking_lot::Mutex;
 use uuid::Uuid;
 
@@ -27,7 +28,7 @@ pub(crate) struct CachedResult {
     pub annotated_filtered: usize,
     /// Revision of the filtered count. Data-only results keep their ids across
     /// annotation edits and refresh this count from the new snapshot.
-    pub annotation_revision: u64,
+    pub annotation_version: AnnotationVersion,
     /// Row-id allocation and fixed entry overhead; key buffers are added on insert.
     pub estimated_bytes: usize,
 }
@@ -36,13 +37,13 @@ impl CachedResult {
     pub(crate) fn new(
         ids: Vec<usize>,
         annotated_filtered: usize,
-        annotation_revision: u64,
+        annotation_version: AnnotationVersion,
     ) -> Self {
         let estimated_bytes = ids.capacity() * size_of::<usize>() + ENTRY_OVERHEAD_BYTES;
         Self {
             ids: std::sync::Arc::new(ids),
             annotated_filtered,
-            annotation_revision,
+            annotation_version,
             estimated_bytes,
         }
     }
@@ -54,7 +55,6 @@ fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.capacity())
         .saturating_add(key.datetime_formats.as_ref().map_or(0, String::capacity))
-        .saturating_add(key.annotation_token.as_ref().map_or(0, String::capacity))
 }
 
 /// Statistics for tests and benchmark measurements.
@@ -86,7 +86,7 @@ pub(crate) struct QueryCacheKey {
     spec: String,
     data_revision: DataRevision,
     datetime_formats: Option<String>,
-    annotation_token: Option<String>,
+    annotation_token: Option<AnnotationVersion>,
 }
 
 pub(crate) struct ResultCache {
@@ -180,10 +180,17 @@ impl ResultCache {
         self.evictions = 0;
     }
 
-    fn refresh_filtered_count(&mut self, key: &QueryCacheKey, revision: u64, filtered: usize) {
+    fn refresh_filtered_count(
+        &mut self,
+        key: &QueryCacheKey,
+        previous: AnnotationVersion,
+        version: AnnotationVersion,
+        filtered: usize,
+    ) {
         if let Some((_, result)) = self.entries.iter_mut().find(|(known, _)| known == key) {
-            if revision >= result.annotation_revision {
-                result.annotation_revision = revision;
+            // A restored copy can have a lower counter. Replace only the snapshot we read.
+            if result.annotation_version == previous {
+                result.annotation_version = version;
                 result.annotated_filtered = filtered;
             }
         }
@@ -283,7 +290,7 @@ pub(crate) fn query_cache_key(
     spec: &QuerySpec,
     parquet_path: &Path,
     datetime_formats: Option<&BTreeMap<String, String>>,
-    annotation_token: Option<String>,
+    annotation_token: Option<AnnotationVersion>,
 ) -> Option<QueryCacheKey> {
     Some(QueryCacheKey {
         project_id,
@@ -333,10 +340,15 @@ pub(crate) fn cache_store(key: QueryCacheKey, result: CachedResult) {
     global_cache().lock().insert(key, result);
 }
 
-pub(crate) fn cache_refresh_filtered_count(key: &QueryCacheKey, revision: u64, filtered: usize) {
+pub(crate) fn cache_refresh_filtered_count(
+    key: &QueryCacheKey,
+    previous: AnnotationVersion,
+    version: AnnotationVersion,
+    filtered: usize,
+) {
     global_cache()
         .lock()
-        .refresh_filtered_count(key, revision, filtered);
+        .refresh_filtered_count(key, previous, version, filtered);
 }
 
 pub(crate) fn cache_remove_project(project_id: &Uuid) {
@@ -356,3 +368,10 @@ pub fn clear_result_cache() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+fn version(revision: u64) -> AnnotationVersion {
+    let mut version = AnnotationVersion::default();
+    version.revision = revision;
+    version
+}

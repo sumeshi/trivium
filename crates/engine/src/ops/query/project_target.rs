@@ -18,7 +18,7 @@ use crate::{
     jobs::JobContext,
     models::{FlagEntry, ProjectMeta},
     project_io::{read_project_columns_with_job, record_column_read_projection},
-    storage::load_flag_snapshot,
+    storage::{load_flag_snapshot, AnnotationVersion},
     store::ProjectsStore,
 };
 
@@ -34,7 +34,7 @@ pub struct ResolvedProjectTarget {
     pub annotated_total: usize,
     pub annotated_filtered: usize,
     pub flags: Arc<HashMap<usize, FlagEntry>>,
-    pub annotation_revision: u64,
+    pub annotation_version: AnnotationVersion,
 }
 
 pub fn resolve_project_target(
@@ -86,13 +86,13 @@ pub(super) fn resolve_project_target_with_metadata(
     spec: &QuerySpec,
     columns: Vec<String>,
     total_rows: usize,
-    snapshot: (HashMap<usize, FlagEntry>, u64),
+    snapshot: (HashMap<usize, FlagEntry>, AnnotationVersion),
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
     job.check_cancelled()?;
     let project_id = meta.id;
     let path = store.project_dir(&project_id).join("data.parquet");
-    let (flags, revision) = snapshot;
+    let (flags, version) = snapshot;
     let flags = Arc::new(flags);
     let annotated_total = count_flagged_rows(&flags, total_rows);
     if is_unconditional_page(spec) {
@@ -104,10 +104,10 @@ pub(super) fn resolve_project_target_with_metadata(
             annotated_total,
             annotated_filtered: annotated_total,
             flags,
-            annotation_revision: revision,
+            annotation_version: version,
         });
     }
-    let token = result_cache::spec_depends_on_annotations(spec).then(|| revision.to_string());
+    let token = result_cache::spec_depends_on_annotations(spec).then_some(version);
     let key = result_cache::query_cache_key(
         project_id,
         spec,
@@ -208,13 +208,13 @@ pub(super) fn resolve_project_target_with_metadata(
         {
             return Err(AppError::Message("Project not found.".into()));
         }
-        Ok(CachedResult::new(filtered, annotated_filtered, revision))
+        Ok(CachedResult::new(filtered, annotated_filtered, version))
     })?;
     let annotated_filtered = if result.ids.len() == total_rows
         && is_unrestricted_flag_filter(spec.filters.flag_filter.as_deref())
     {
         annotated_total
-    } else if result.annotation_revision == revision {
+    } else if result.annotation_version == version {
         result.annotated_filtered
     } else {
         result
@@ -223,9 +223,14 @@ pub(super) fn resolve_project_target_with_metadata(
             .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
             .count()
     };
-    if result.annotation_revision != revision {
+    if result.annotation_version != version {
         if let Some(key) = key.as_ref() {
-            result_cache::cache_refresh_filtered_count(key, revision, annotated_filtered);
+            result_cache::cache_refresh_filtered_count(
+                key,
+                result.annotation_version,
+                version,
+                annotated_filtered,
+            );
         }
     }
     Ok(ResolvedProjectTarget {
@@ -235,6 +240,6 @@ pub(super) fn resolve_project_target_with_metadata(
         annotated_total,
         annotated_filtered,
         flags,
-        annotation_revision: revision,
+        annotation_version: version,
     })
 }

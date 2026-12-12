@@ -97,3 +97,37 @@ fn patch(flag: &str) -> AnnotationPatch {
 mod atomic_files;
 mod current_format;
 mod mutations;
+
+#[test]
+fn legacy_annotations_keep_a_stable_identity_until_the_next_edit() {
+    let fixture = Fixture::registered();
+    let change = patch("critical");
+    patch_flag_atomic(&fixture.flags(), 0, &change).unwrap();
+    let original = annotation_version(fixture.path()).unwrap();
+    remove_setting(fixture.path(), "annotation_version").unwrap();
+    let legacy = annotation_version(fixture.path()).unwrap();
+    assert_eq!(original.revision, legacy.revision);
+    assert_eq!(legacy, load_flag_snapshot(&fixture.flags()).unwrap().1);
+    assert!(load_setting_bytes(fixture.path(), "annotation_version")
+        .unwrap()
+        .is_none());
+
+    let db = sqlite::connect_existing(fixture.path()).unwrap();
+    db.execute("UPDATE annotations SET row_id=1 WHERE row_id=0", [])
+        .unwrap();
+    let restored = annotation_version(fixture.path()).unwrap();
+    assert_ne!(legacy, restored);
+    assert!(
+        apply_bulk_patch(&fixture.flags(), &[0], &change, legacy, &JobContext::none()).is_err()
+    );
+    assert_eq!(restored, annotation_version(fixture.path()).unwrap());
+
+    patch_flag_atomic(&fixture.flags(), 0, &change).unwrap();
+    let current = annotation_version(fixture.path()).unwrap();
+    assert_eq!(current.revision, restored.revision + 1);
+    assert!(load_setting_bytes(fixture.path(), "annotation_version")
+        .unwrap()
+        .is_some());
+    patch_flag_atomic(&fixture.flags(), 0, &change).unwrap();
+    assert_eq!(current, annotation_version(fixture.path()).unwrap());
+}

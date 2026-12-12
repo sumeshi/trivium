@@ -12,7 +12,7 @@ use crate::{
 
 use super::{
     annotations::{connection, flagged_count_delta, read_entry, write_entry},
-    sqlite::{advance_revision, revision},
+    sqlite::{advance_revision, annotation_version_on, AnnotationVersion},
 };
 
 /// Maximum retained serialized undo payload per project (one operation).
@@ -31,7 +31,7 @@ pub fn apply_bulk_patch(
     path: &Path,
     rows: &[usize],
     patch: &AnnotationPatch,
-    expected_revision: u64,
+    expected_version: AnnotationVersion,
     job: &JobContext,
 ) -> Result<usize> {
     let limit = super::settings::load_setting(
@@ -48,14 +48,14 @@ pub fn apply_bulk_patch(
     })
     .transpose()?
     .unwrap_or(MAX_BULK_UNDO_BYTES);
-    apply_bulk_patch_with_limit(path, rows, patch, expected_revision, job, limit)
+    apply_bulk_patch_with_limit(path, rows, patch, expected_version, job, limit)
 }
 
 pub(super) fn apply_bulk_patch_with_limit(
     path: &Path,
     rows: &[usize],
     patch: &AnnotationPatch,
-    expected_revision: u64,
+    expected_version: AnnotationVersion,
     job: &JobContext,
     max_bytes: usize,
 ) -> Result<usize> {
@@ -65,7 +65,7 @@ pub(super) fn apply_bulk_patch_with_limit(
     }
     let mut db = connection(path)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if revision(&tx)? != expected_revision {
+    if annotation_version_on(&tx)? != expected_version {
         bail!("Annotations changed; preview again.");
     }
     let mut changed = 0usize;

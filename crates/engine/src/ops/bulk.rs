@@ -8,7 +8,7 @@ use crate::{
     annotation::AnnotationPatch,
     error::{AppError, BulkUndoRejection},
     jobs::JobContext,
-    storage::{apply_bulk_patch, project_revision, undo_bulk_patch},
+    storage::{annotation_version, apply_bulk_patch, undo_bulk_patch, AnnotationVersion},
     store::ProjectsStore,
 };
 
@@ -38,7 +38,7 @@ pub struct BulkAnnotatePayload {
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct BulkCount {
     pub count: usize,
-    /// Binds a later `bulk_update` to the same spec, row set, and annotation revision.
+    /// Binds a later `bulk_update` to the same spec, row set, and annotation version.
     #[serde(rename = "previewToken")]
     pub preview_token: String,
 }
@@ -56,7 +56,7 @@ pub struct BulkUndoPayload {
 
 struct BulkTarget {
     ids: Arc<Vec<usize>>,
-    revision: u64,
+    version: AnnotationVersion,
     token: String,
 }
 
@@ -70,12 +70,12 @@ fn resolve_bulk_target(
     payload.patch.validate()?;
     payload.spec.validate_filter()?;
     let mut spec = payload.spec.clone();
-    let (ids, revision) = match payload.target.as_str() {
+    let (ids, version) = match payload.target.as_str() {
         "filtered" => {
             let (meta, resolved) =
                 resolve_project_target_and_meta(store, payload.project_id, &payload.spec, job)?;
             spec.resolve_search_labels(&meta.columns)?;
-            (resolved.ids, resolved.annotation_revision)
+            (resolved.ids, resolved.annotation_version)
         }
         "all" | "selection" => {
             let (meta, _) = store.project_data(&payload.project_id)?;
@@ -98,7 +98,7 @@ fn resolve_bulk_target(
             // explicit row IDs retain their separate source-row semantics.
             let mut membership = spec.clone();
             membership.sort_key = None;
-            let revision = if require_selection_in_result
+            let version = if require_selection_in_result
                 && payload.target == "selection"
                 && !ids.is_empty()
                 && !is_unconditional_page(&membership)
@@ -109,11 +109,12 @@ fn resolve_bulk_target(
                         "Selected rows are no longer in the current result. Select again.".into(),
                     ));
                 }
-                resolved.annotation_revision
+                resolved.annotation_version
             } else {
-                project_revision(&store.project_dir(&payload.project_id)).map_err(AppError::from)?
+                annotation_version(&store.project_dir(&payload.project_id))
+                    .map_err(AppError::from)?
             };
-            (Arc::new(ids), revision)
+            (Arc::new(ids), version)
         }
         _ => return Err(AppError::Message("Unknown bulk target.".into())),
     };
@@ -121,7 +122,7 @@ fn resolve_bulk_target(
     hash.update(payload.project_id.as_bytes());
     hash.update(payload.target.as_bytes());
     hash.update(spec_token_json(&spec).as_bytes());
-    hash.update(revision.to_le_bytes());
+    hash.update(version.to_bytes());
     for (position, index) in ids.iter().enumerate() {
         if position.is_multiple_of(4096) {
             job.check_cancelled()?;
@@ -131,7 +132,7 @@ fn resolve_bulk_target(
     let token = format!("{:x}", hash.finalize());
     Ok(BulkTarget {
         ids,
-        revision,
+        version,
         token,
     })
 }
@@ -212,7 +213,7 @@ fn update(
         &store.database_path(&payload.project_id),
         &target.ids,
         &payload.patch,
-        target.revision,
+        target.version,
         job,
     )
     .map_err(AppError::from)?;

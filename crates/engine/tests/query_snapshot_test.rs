@@ -239,7 +239,7 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
         assert!(before.flags.is_empty(), "an old snapshot changed underneath its caller");
         assert_eq!(after.flags.get(&1).unwrap().flag, "critical");
         assert_eq!((after.annotated_total, after.annotated_filtered), (1, 1));
-        assert!(after.annotation_revision > before.annotation_revision);
+        assert!(after.annotation_version.revision > before.annotation_version.revision);
 
         reset_project_read_counters();
         let flagged = QuerySpec {

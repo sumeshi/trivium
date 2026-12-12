@@ -42,7 +42,7 @@ fn count_metadata_and_revision_fail_or_commit_with_the_annotation() {
     assert!(patch_flag_atomic(&fixture.flags(), 0, &patch("critical")).is_err());
     assert_eq!(
         load_flag_snapshot(&fixture.flags()).unwrap(),
-        (HashMap::new(), 0)
+        (HashMap::new(), AnnotationVersion::default())
     );
     assert_eq!(
         read_project_meta(fixture.path())
@@ -148,7 +148,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
         &JobContext::none(),
     )
     .unwrap();
-    let version = project_revision(fixture.path()).unwrap();
+    let version = annotation_version(fixture.path()).unwrap();
     let too_large = AnnotationPatch {
         memo: Some(Some("x".repeat(512))),
         ..Default::default()
@@ -162,7 +162,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
         100
     )
     .is_err());
-    assert_eq!(project_revision(fixture.path()).unwrap(), version);
+    assert_eq!(annotation_version(fixture.path()).unwrap(), version);
     assert!(load_flag(&fixture.flags(), 2).unwrap().is_none());
     patch_flag_atomic(&fixture.flags(), 1, &patch("critical")).unwrap();
     let before_conflict = load_flag_snapshot(&fixture.flags()).unwrap();
@@ -203,7 +203,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
             jobs::request_cancel(progress.id);
         })),
     );
-    let version = project_revision(fixture.path()).unwrap();
+    let version = annotation_version(fixture.path()).unwrap();
     assert!(apply_bulk_patch(
         &fixture.flags(),
         &(0..800).collect::<Vec<_>>(),
@@ -212,7 +212,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
         &context
     )
     .is_err());
-    assert_eq!(project_revision(fixture.path()).unwrap(), version);
+    assert_eq!(annotation_version(fixture.path()).unwrap(), version);
     assert_eq!(count_flagged(&fixture.flags()).unwrap(), 1);
     assert!(load_flag(&fixture.flags(), 0).unwrap().is_none());
     assert_eq!(
@@ -408,7 +408,7 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
     let mut unchanged = entry("safe");
     unchanged.memo = Some("large unchanged note".repeat(200));
     upsert_flag(&fixture.flags(), 1, &unchanged).unwrap();
-    let version = project_revision(fixture.path()).unwrap();
+    let version = annotation_version(fixture.path()).unwrap();
     assert_eq!(
         undo::apply_bulk_patch_with_limit(
             &fixture.flags(),
@@ -421,7 +421,10 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
         .unwrap(),
         1
     );
-    assert_eq!(project_revision(fixture.path()).unwrap(), version + 1);
+    assert_eq!(
+        project_revision(fixture.path()).unwrap(),
+        version.revision + 1
+    );
     assert_eq!(load_flag(&fixture.flags(), 1).unwrap().unwrap(), unchanged);
     let db = sqlite::connect_existing(fixture.path()).unwrap();
     assert_eq!(

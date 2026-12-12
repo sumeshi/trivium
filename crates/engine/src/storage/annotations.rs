@@ -9,7 +9,8 @@ use crate::{
 };
 
 use super::sqlite::{
-    advance_revision, connect_existing, revision, revision_and_flagged_count, PROJECT_DATABASE,
+    advance_revision, annotation_version_on, connect_existing, revision_and_flagged_count,
+    AnnotationVersion, PROJECT_DATABASE,
 };
 
 pub(crate) fn connection(path: &Path) -> Result<Connection> {
@@ -56,15 +57,13 @@ pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntr
     Ok(())
 }
 
-pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, u64)> {
-    load_flag_snapshot_on(&mut connection(path)?)
+pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, AnnotationVersion)> {
+    let mut db = connection(path)?;
+    let tx = db.transaction()?;
+    Ok((load_flags_on(&tx)?, annotation_version_on(&tx)?))
 }
 
-pub(crate) fn load_flag_snapshot_on(
-    db: &mut Connection,
-) -> Result<(HashMap<usize, FlagEntry>, u64)> {
-    let tx = db.transaction()?;
-    let version = revision(&tx)?;
+pub(crate) fn load_flags_on(tx: &rusqlite::Transaction<'_>) -> Result<HashMap<usize, FlagEntry>> {
     let mut statement = tx.prepare("SELECT row_id,entry FROM annotations ORDER BY row_id")?;
     let mut rows = statement.query([])?;
     let mut flags = HashMap::new();
@@ -74,29 +73,30 @@ pub(crate) fn load_flag_snapshot_on(
             serde_json::from_str(&row.get::<_, String>(1)?)?,
         );
     }
-    drop(rows);
-    drop(statement);
-    tx.commit()?;
-    Ok((flags, version))
+    Ok(flags)
 }
 
 pub fn load_flags(path: &Path) -> Result<HashMap<usize, FlagEntry>> {
-    Ok(load_flag_snapshot(path)?.0)
+    let mut db = connection(path)?;
+    let tx = db.transaction()?;
+    load_flags_on(&tx)
 }
 
 pub fn load_page_flag_snapshot(
     path: &Path,
     rows: &[usize],
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
-    load_page_flag_snapshot_on(&mut connection(path)?, rows)
+    let mut db = connection(path)?;
+    let tx = db.transaction()?;
+    load_page_flag_snapshot_on(&tx, rows, |_| Ok(()))
 }
 
 pub(crate) fn load_page_flag_snapshot_on(
-    db: &mut Connection,
+    tx: &rusqlite::Transaction<'_>,
     rows: &[usize],
+    mut check_entry: impl FnMut(usize) -> Result<()>,
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
-    let tx = db.transaction()?;
-    let (version, count) = revision_and_flagged_count(&tx)?;
+    let (revision, count) = revision_and_flagged_count(tx)?;
     let mut statement = tx.prepare("SELECT entry FROM annotations WHERE row_id=?1")?;
     let mut flags = HashMap::new();
     for index in rows {
@@ -104,12 +104,11 @@ pub(crate) fn load_page_flag_snapshot_on(
             .query_row([i64::try_from(*index)?], |row| row.get(0))
             .optional()?;
         if let Some(text) = text {
+            check_entry(text.len())?;
             flags.insert(*index, serde_json::from_str(&text)?);
         }
     }
-    drop(statement);
-    tx.commit()?;
-    Ok((flags, count, version))
+    Ok((flags, count, revision))
 }
 
 pub fn load_flag(path: &Path, index: usize) -> Result<Option<FlagEntry>> {

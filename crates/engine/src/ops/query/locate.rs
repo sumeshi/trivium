@@ -60,11 +60,7 @@ pub fn locate_project_row_with_job(
     }
 
     let annotation_token = if result_cache::spec_depends_on_annotations(&payload.spec) {
-        Some(
-            crate::storage::project_revision(&project_dir)
-                .map_err(AppError::from)?
-                .to_string(),
-        )
+        Some(crate::storage::annotation_version(&project_dir).map_err(AppError::from)?)
     } else {
         None
     };
