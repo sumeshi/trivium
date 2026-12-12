@@ -256,18 +256,22 @@ fn stale_parser_profile_refreshes_once_without_changing_widths_or_investigation(
     let fixture = Fixture::new();
     let store = fixture.store();
     let path = fixture.0.join("newly-recognized.csv");
-    let source = "Timestamp,message\n2026/1/2 3:04:05,keep\n2026/1/2 4:05:06,later\n";
-    fs::write(&path, source).unwrap();
+    let source = format!(
+        "Timestamp,message,value\n2026/1/2 3:04:05,keep,1e-{}\n2026/1/2 4:05:06,later,0\n",
+        "9".repeat(40)
+    );
+    fs::write(&path, &source).unwrap();
     let meta = import(&store, &path);
     let dir = store.project_dir(&meta.id);
     let timestamp = &meta.columns[0].id;
     let message = &meta.columns[1].id;
+    let value = &meta.columns[2].id;
 
     let mut old = load_setting(&dir, "column_profile").unwrap().unwrap();
     let current_version = old["inference_version"].as_u64().unwrap();
-    assert!(current_version > 0);
-    old["inference_version"] = serde_json::json!(0);
+    old["inference_version"] = serde_json::json!(2);
     old["kinds"][timestamp] = serde_json::json!("string");
+    old["kinds"][value] = serde_json::json!("float");
     old["widths"][timestamp] = serde_json::json!(123);
     old["widths"][message] = serde_json::json!(77);
     save_setting(&dir, "column_profile", &old).unwrap();
@@ -301,6 +305,7 @@ fn stale_parser_profile_refreshes_once_without_changing_widths_or_investigation(
         &JobContext::none(),
     )
     .unwrap();
+    assert_eq!(refreshed.column_kinds[value], "string");
     assert_eq!(refreshed.column_kinds[timestamp], "datetime");
     assert_eq!(refreshed.column_max_chars[timestamp], 123);
     assert_eq!(refreshed.column_max_chars[message], 77);
@@ -309,6 +314,7 @@ fn stale_parser_profile_refreshes_once_without_changing_widths_or_investigation(
     let saved = load_setting(&dir, "column_profile").unwrap().unwrap();
     assert_eq!(saved["inference_version"].as_u64(), Some(current_version));
     assert_eq!(saved["kinds"][timestamp], "datetime");
+    assert_eq!(saved["kinds"][value], "string");
     assert_eq!(
         load_flags(&store.database_path(&meta.id)).unwrap(),
         annotations
