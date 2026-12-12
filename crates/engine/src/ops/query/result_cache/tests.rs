@@ -20,6 +20,16 @@ fn result(rows: usize) -> CachedResult {
 }
 
 #[test]
+fn known_flag_counts_skip_the_recount_after_an_edit() {
+    for (rows, flagged, expected) in [(0, 2, 0), (3, 0, 0), (3, 4, 3), (4, 2, 2)] {
+        let count = result(rows)
+            .filtered_flag_count(None, version(1), 4, flagged, || panic!("unexpected scan"))
+            .unwrap();
+        assert_eq!(count, expected);
+    }
+}
+
+#[test]
 fn lru_promotes_hits_before_evicting() {
     let mut cache = ResultCache::new(2, MAX_RESULT_BYTES);
     let project = Uuid::new_v4();

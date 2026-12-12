@@ -36,13 +36,15 @@ use crate::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
         INTERNAL_ROW_ID,
     },
-    storage::{annotation_version_on, load_flags_on, load_page_flag_snapshot_on},
+    storage::{
+        annotation_version_on, count_matching_flags_on, load_flags_on, load_page_flag_snapshot_on,
+    },
     store::ProjectsStore,
 };
 
 pub(super) use self::page_read::is_unconditional_page;
 use self::page_read::{apply_page_colors, load_page_color_rules};
-use super::util::DEFAULT_PAGE_SIZE;
+use super::{analysis_data::SelectedRows, util::DEFAULT_PAGE_SIZE};
 
 /// QuerySpec fields (shared contract) plus project selection and paging.
 ///
@@ -204,12 +206,21 @@ pub fn query_project_rows_with_selection(
     if let Some(cached) = cache_key
         .as_ref()
         .and_then(result_cache::cache_lookup_if_present)
-        .filter(|cached| cached.ids.len() == total_rows || cached.annotation_version == version)
     {
         job.check_cancelled()?;
         let row_ids = page_row_ids(&cached.ids, offset, limit);
         let (page_flags, annotated_total, page_revision) =
             load_page_flag_snapshot_on(&tx, row_ids, |_| Ok(()))?;
+        let annotated_filtered = cached.filtered_flag_count(
+            cache_key.as_ref(),
+            version,
+            total_rows,
+            annotated_total,
+            || {
+                let selected = SelectedRows::new(total_rows, &cached.ids);
+                count_matching_flags_on(&tx, |id| selected.contains(id), job)
+            },
+        )?;
         tx.commit().map_err(anyhow::Error::from)?;
         drop(db);
         job.report_progress(1, Some(3), Some("Reusing query result".into()));
@@ -221,12 +232,6 @@ pub fn query_project_rows_with_selection(
         let mut rows =
             page::materialize_page_rows(&page_df, row_ids, &visible_columns, &page_flags, &meta)?;
         apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
-
-        let annotated_filtered = if cached.ids.len() == total_rows {
-            annotated_total
-        } else {
-            cached.annotated_filtered
-        };
 
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {

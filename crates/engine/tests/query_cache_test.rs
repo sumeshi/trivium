@@ -392,6 +392,55 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
 }
 
 #[test]
+fn cached_partial_and_empty_pages_only_decode_visible_annotations_after_edits() {
+    let _guard = cache_test_guard();
+    let (root, store, id) = setup_project();
+    let columns = common::column_ids(&store, id);
+    let page = |search: &str| {
+        let spec = QuerySpec {
+            filters: QueryFilters {
+                search: Some(search.into()),
+                ..Default::default()
+            },
+            sort_key: Some(common::id(&columns, "id")),
+            sort_direction: Some("desc".into()),
+        };
+        query(&store, id, spec, 0, 1)
+    };
+    update(&store, id, 3, Some("critical"), None, None);
+    update(&store, id, 4, Some("safe"), None, None);
+    let initial = page("special");
+    assert_eq!(initial.total_filtered_rows, 2);
+    assert_eq!(row_ids(&initial), [50]);
+    assert!(page("missing").rows.is_empty());
+
+    // Any attempt to deserialize the second matching row would fail.
+    rusqlite::Connection::open(store.database_path(&id))
+        .unwrap()
+        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=3", [])
+        .unwrap();
+    update(&store, id, 50, None, Some("reviewed"), None);
+    let edited = page("special");
+    assert_eq!(edited.rows[0].memo.as_deref(), Some("reviewed"));
+    assert!(edited.annotation_revision > initial.annotation_revision);
+    assert_eq!((edited.annotated_total, edited.annotated_filtered), (2, 1));
+    let empty = page("missing");
+    assert_eq!(empty.annotation_revision, edited.annotation_revision);
+    assert_eq!((empty.annotated_total, empty.annotated_filtered), (2, 0));
+
+    update(&store, id, 4, Some(""), None, None);
+    update(&store, id, 50, Some("safe"), None, None);
+    for _ in 0..2 {
+        let moved = page("special");
+        assert_eq!((moved.annotated_total, moved.annotated_filtered), (2, 2));
+        assert_eq!(moved.rows[0].flag, "safe");
+    }
+    assert_eq!(resolve_count(), 2);
+    assert_eq!(result_cache_stats().hits, 4);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn undo_invalidates_a_flag_filtered_result() {
     let _guard = cache_test_guard();
     let (root, store, id) = setup_project();

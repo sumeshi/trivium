@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
+    jobs::JobContext,
     models::{AnnotationChange, FlagEntry, UpdateFlagResponse},
 };
 
@@ -76,6 +77,23 @@ pub(crate) fn load_flags_on(tx: &rusqlite::Transaction<'_>) -> Result<HashMap<us
         );
     }
     Ok(flags)
+}
+
+pub(crate) fn count_matching_flags_on(
+    tx: &rusqlite::Transaction<'_>,
+    matches: impl Fn(usize) -> bool,
+    job: &JobContext,
+) -> Result<usize> {
+    let mut statement = tx.prepare("SELECT row_id FROM annotations WHERE flagged=1")?;
+    let ids = statement.query_map([], |row| row.get::<_, i64>(0))?;
+    let mut count = 0;
+    for (position, id) in ids.enumerate() {
+        if position.is_multiple_of(4096) {
+            job.check_cancelled()?;
+        }
+        count += usize::from(matches(usize::try_from(id?)?));
+    }
+    Ok(count)
 }
 
 pub fn load_flags(path: &Path) -> Result<HashMap<usize, FlagEntry>> {

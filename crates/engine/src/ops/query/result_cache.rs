@@ -47,6 +47,38 @@ impl CachedResult {
             estimated_bytes,
         }
     }
+
+    pub(super) fn filtered_flag_count(
+        &self,
+        key: Option<&QueryCacheKey>,
+        version: AnnotationVersion,
+        total_rows: usize,
+        annotated_total: usize,
+        recount: impl FnOnce() -> anyhow::Result<usize>,
+    ) -> anyhow::Result<usize> {
+        if self.ids.len() == total_rows {
+            return Ok(annotated_total);
+        }
+        if self.annotation_version == version {
+            return Ok(self.annotated_filtered);
+        }
+        let filtered = if self.ids.is_empty() || annotated_total == 0 {
+            0
+        } else if annotated_total == total_rows {
+            self.ids.len()
+        } else {
+            recount()?
+        };
+        if let Some(key) = key {
+            global_cache().lock().refresh_filtered_count(
+                key,
+                self.annotation_version,
+                version,
+                filtered,
+            );
+        }
+        Ok(filtered)
+    }
 }
 
 fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
@@ -338,17 +370,6 @@ pub(crate) fn cache_peek(key: &QueryCacheKey) -> Option<CachedResult> {
 
 pub(crate) fn cache_store(key: QueryCacheKey, result: CachedResult) {
     global_cache().lock().insert(key, result);
-}
-
-pub(crate) fn cache_refresh_filtered_count(
-    key: &QueryCacheKey,
-    previous: AnnotationVersion,
-    version: AnnotationVersion,
-    filtered: usize,
-) {
-    global_cache()
-        .lock()
-        .refresh_filtered_count(key, previous, version, filtered);
 }
 
 pub(crate) fn cache_remove_project(project_id: &Uuid) {

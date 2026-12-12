@@ -4,7 +4,6 @@ use uuid::Uuid;
 
 use super::{
     labels::unknown_sort_column,
-    page::is_unrestricted_flag_filter,
     page_read::is_unconditional_page,
     result_cache::{self, CachedResult},
     search::PreparedQuery,
@@ -183,29 +182,14 @@ pub(super) fn resolve_project_target_with_metadata(
         }
         Ok(CachedResult::new(filtered, annotated_filtered, version))
     })?;
-    let annotated_filtered = if result.ids.len() == total_rows
-        && is_unrestricted_flag_filter(spec.filters.flag_filter.as_deref())
-    {
-        annotated_total
-    } else if result.annotation_version == version {
-        result.annotated_filtered
-    } else {
-        result
-            .ids
-            .iter()
-            .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
-            .count()
-    };
-    if result.annotation_version != version {
-        if let Some(key) = key.as_ref() {
-            result_cache::cache_refresh_filtered_count(
-                key,
-                result.annotation_version,
-                version,
-                annotated_filtered,
-            );
-        }
-    }
+    let annotated_filtered =
+        result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
+            Ok(result
+                .ids
+                .iter()
+                .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
+                .count())
+        })?;
     Ok(ResolvedProjectTarget {
         total_rows,
         columns,
