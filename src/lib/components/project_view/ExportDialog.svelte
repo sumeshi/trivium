@@ -18,12 +18,27 @@
   let excludePossibleAnnotations = false;
   const labels = (columns: string[], names?: Map<string, string>) =>
     columns.filter(id => names?.has(id)).map(id => names?.get(id) ?? id);
+  const exposedParents = (columns: ExportSnapshot['jsonColumns'], output: string[]) => {
+    if (!columns || columns.length === output.length) return [];
+    const selected = new Set(output);
+    const included = new Map(columns.filter(c => selected.has(c.id)).map(c => [c.source, c.label || c.source]));
+    const parents = new Set<string>();
+    for (const { id, source } of columns) {
+      if (selected.has(id)) continue;
+      for (let i = source.indexOf('/', 1); i >= 0; i = source.indexOf('/', i + 1)) {
+        const label = included.get(source.slice(0, i));
+        if (label) parents.add(label);
+      }
+    }
+    return [...parents];
+  };
   $: selectedColumns = columnMode === 'visible' ? snapshot.visibleColumns : snapshot.allColumns;
   $: originalLabels = labels(selectedColumns, snapshot.annotationSourceLabels);
   $: possibleLabels = labels(selectedColumns, snapshot.possibleAnnotationLabels);
   $: outputColumns = selectedColumns.filter(id =>
     !(excludeOriginalAnnotations && snapshot.annotationSourceLabels.has(id))
     && !(excludePossibleAnnotations && snapshot.possibleAnnotationLabels?.has(id)));
+  $: jsonParentLabels = exposedParents(snapshot.jsonColumns, outputColumns);
   $: canExport = includeAnnotations || outputColumns.length > 0;
   let dialogEl: HTMLDivElement;
   let closeButton: HTMLButtonElement;
@@ -141,6 +156,12 @@
             />
             <span>Visible columns ({snapshot.visibleColumns.length})</span>
           </label>
+          {#if jsonParentLabels.length}
+            <p class="export-hint" role="status">
+              Hidden fields may still appear inside these JSON parent columns. Hide the parents to exclude those fields.
+            </p>
+            <p class="export-hint export-column-names">{jsonParentLabels.join(', ')}</p>
+          {/if}
           {#if originalLabels.length}
             <label class="export-option">
               <input type="checkbox" bind:checked={excludeOriginalAnnotations} />

@@ -348,22 +348,35 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
                 ids
             );
         }
-        let destination = fixture.0.join("output.csv");
-        export_project(
-            &store,
-            ExportProjectPayload {
-                project_id: meta.id,
-                destination: destination.to_string_lossy().into(),
-                allow_overwrite: false,
-                scope: Some("all".into()),
-                spec: QuerySpec::default(),
-                columns: Some(vec![parent.clone(), numeric_child.clone()]),
-                row_indices: None,
-                include_annotations: Some(false),
-            },
-        )
-        .unwrap();
-        let mut reader = csv::Reader::from_path(&destination).unwrap();
+        let warns_about_hidden_fields = |filename, columns| {
+            export_project(
+                &store,
+                ExportProjectPayload {
+                    project_id: meta.id,
+                    destination: fixture.0.join(filename).to_string_lossy().into(),
+                    allow_overwrite: false,
+                    scope: Some("all".into()),
+                    spec: QuerySpec::default(),
+                    columns,
+                    row_indices: None,
+                    include_annotations: Some(false),
+                },
+            )
+            .unwrap()
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("Excluded fields"))
+        };
+        assert!(!warns_about_hidden_fields("all.csv", None));
+        assert!(!warns_about_hidden_fields(
+            "child.csv",
+            Some(vec![numeric_child.clone()])
+        ));
+        assert!(warns_about_hidden_fields(
+            "output.csv",
+            Some(vec![parent.clone(), numeric_child.clone()]),
+        ));
+        let mut reader = csv::Reader::from_path(fixture.0.join("output.csv")).unwrap();
         let exported: Vec<_> = reader.records().map(Result::unwrap).collect();
         assert_eq!(
             exported

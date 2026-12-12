@@ -410,22 +410,21 @@ fn partial_annotation_blocks_do_not_guess_suffixed_source_columns() {
             }
             _ => unreachable!(),
         }
+        write_csv(&path, &headers, std::slice::from_ref(&record));
+        let id = import(&store, &path, true).unwrap();
+        assert!(
+            load_flags(&store.database_path(&id)).unwrap().is_empty(),
+            "{malformed}"
+        );
+
         headers.extend(["trivium-safe", "trivium-memo", "trivium-tags-json"]);
         record.extend(["1", "canonical note", r#"["canonical tag"]"#]);
         write_csv(&path, &headers, &[record]);
-        let id = import(&store, &path, true).unwrap();
-        let entries = load_flags(&store.database_path(&id)).unwrap();
-        assert_eq!(entries[&0].flag, "safe");
-        assert_eq!(
-            entries[&0].memo.as_deref(),
-            Some("canonical note"),
-            "{malformed}"
-        );
-        assert_eq!(entries[&0].tags, ["canonical tag"], "{malformed}");
-        assert!(!entries[&0].bookmarked, "{malformed}");
+        let error = import(&store, &path, true).unwrap_err();
+        assert!(error.contains("multiple possible"), "{malformed}: {error}");
     }
 
-    let path = fixture.0.join("unused-suffix.csv");
+    let path = fixture.0.join("missing-earlier-suffix.csv");
     write_csv(
         &path,
         &[
@@ -449,7 +448,9 @@ fn partial_annotation_blocks_do_not_guess_suffixed_source_columns() {
             "source data",
         ]],
     );
-    let id = import(&store, &path, true).unwrap();
-    let entries = load_flags(&store.database_path(&id)).unwrap();
-    assert_eq!(entries[&0].memo.as_deref(), Some("canonical note"));
+    let error = import(&store, &path, true).unwrap_err();
+    assert!(
+        error.contains("multiple possible") && error.contains("trivium-memo"),
+        "{error}"
+    );
 }

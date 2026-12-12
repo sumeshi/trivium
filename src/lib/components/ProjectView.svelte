@@ -699,6 +699,8 @@
       allColumns: [...projectDetail.columns],
       annotationSourceLabels: labelsFor(projectDetail.annotation_source_columns),
       possibleAnnotationLabels: labelsFor(projectDetail.possible_annotation_columns),
+      jsonColumns: ['json', 'jsonl', 'ndjson'].includes(projectDetail.project.meta.source_format ?? '')
+        ? projectDetail.columns_meta : undefined,
       visibleColumns: [...$visibleColumns]
     };
   };

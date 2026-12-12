@@ -141,6 +141,10 @@ Export **all rows, the current results, or selected rows** to CSV, optionally in
 
 When sharing a CSV without annotations, turn off **Include annotations** and select **Exclude original annotation columns** if available. Earlier notes and tags can remain in the source columns, even in grouped results and nearby events. If **Exclude possible annotation columns** appears, review the listed names before excluding them. Ordinary data columns can have the same names.
 
+For JSON data, hiding a nested field can leave its value in a parent column. When the export dialog lists parent columns, hide those columns too before sharing the file.
+
+To restore annotations from an exported CSV, keep the six annotation columns together at the front. If the headers are ambiguous, you can import the file without restoring annotations to inspect the original values.
+
 CSV exports preserve source values. Spreadsheet software can interpret cells starting with `=`, `+`, `-`, or `@` as formulas; review untrusted exports in a text viewer.
 
 The Save dialog asks for confirmation before replacing an existing file.

@@ -1,4 +1,4 @@
-import type { FlagEntry, FlagFilterSelection, FlagSymbol, ProjectRow, QueryFilters } from "../../types";
+import type { ColumnMeta, FlagEntry, FlagFilterSelection, FlagSymbol, ProjectRow, QueryFilters } from "../../types";
 import { buildCellCaches } from "../../ipcValues.ts";
 import { FLAG_HINTS } from "../../skin.ts";
 import { ROW_HEIGHT } from "../../virtualScroll.ts";
@@ -77,6 +77,7 @@ export type ExportSnapshot = QueryFilters & {
   allColumns: string[];
   annotationSourceLabels: Map<string, string>;
   possibleAnnotationLabels?: Map<string, string>;
+  jsonColumns?: readonly ColumnMeta[];
   /** Visible data column ids for the "Visible columns" option. */
   visibleColumns: string[];
 };

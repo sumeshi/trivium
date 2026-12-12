@@ -105,6 +105,25 @@ assert.deepEqual(snapshot,original,'focus and option changes must not mutate the
 dialog.$destroy();
 `));
 
+test('visible JSON columns disclose hidden descendants only inside selected parents', () => runSvelteTest(fixture + String.raw`
+const jsonColumns=['/user','/user/details/note','/user~1details','/user/details/name','/username/note']
+ .map((source,i)=>({id:'c'+i,source,label:source.slice(1)}));
+const detail={...snapshot,annotationSourceLabels:new Map(),jsonColumns,
+ allColumns:jsonColumns.map(c=>c.id),visibleColumns:['c0','c2']};
+const parents=()=>dialog.$capture_state().jsonParentLabels;
+dialog.$set({snapshot:detail});await tick();
+assert.deepEqual(parents(),[]);
+dialog.$inject_state({columnMode:'visible'});await tick();
+assert.deepEqual(parents(),['user']);
+dialog.$capture_state().submit();
+assert.deepEqual(events.pop(),['export',{scope:'filtered',columns:['c0','c2'],includeAnnotations:true}]);
+dialog.$set({snapshot:{...detail,visibleColumns:['c0','c1','c3']}});await tick();
+assert.deepEqual(parents(),[],'escaped slashes and shared prefixes are not descendants');
+dialog.$set({snapshot:{...detail,visibleColumns:['c1']}});await tick();
+assert.deepEqual(parents(),[],'children do not contain parent values');
+dialog.$destroy();
+`));
+
 test('original annotation columns are only excluded on request and cannot leave an empty CSV', () => runSvelteTest(fixture + String.raw`
 dialog.$set({snapshot:{...snapshot,possibleAnnotationLabels:new Map([['c3','trivium-memo']])}});
 dialog.$inject_state({includeAnnotations:false});await tick();

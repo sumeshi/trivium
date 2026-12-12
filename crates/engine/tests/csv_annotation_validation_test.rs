@@ -122,6 +122,36 @@ fn data_only_export_warns_about_original_notes_and_can_omit_them_by_source_id() 
     let full = root.path().join("full.csv");
     assert!(export(&full, None).warnings[0].contains("Original Trivium annotation columns"));
     assert!(fs::read_to_string(full).unwrap().contains("old note"));
+    let partial = root.path().join("partial.csv");
+    let mut columns = loaded.columns.clone();
+    columns.remove(5); // Omit only the bookmark column.
+    export(&partial, Some(columns));
+    for recover in [false, true] {
+        let mut request = payload(&partial, true);
+        request.import_options = Some(ImportOptions {
+            recover,
+            ..Default::default()
+        });
+        let preview = preview_import(PreviewImportPayload {
+            path: request.path.clone(),
+            restore_annotations: Some(true),
+            delimiter: None,
+            import_options: request.import_options.clone(),
+        });
+        let imported = create_project(&store, request);
+        for error in [preview.unwrap_err(), imported.unwrap_err()] {
+            let message = error.to_string();
+            assert!(
+                message.contains("multiple possible") && message.contains("trivium-memo"),
+                "{message}"
+            );
+        }
+    }
+    let ordinary = create_project(&store, payload(&partial, false)).unwrap();
+    let rows = common::rows(&store, ordinary.meta.id);
+    assert_eq!(rows[0].memo, None);
+    assert_eq!(common::cell_text(&rows[0], "c000004"), Some("old note"));
+    assert_eq!(common::cell_text(&rows[0], "c000007"), Some("source data"));
     let filtered = root.path().join("filtered.csv");
     assert!(
         export(&filtered, Some(loaded.columns[6..].to_vec())).warnings[0]
@@ -206,8 +236,21 @@ fn partial_annotation_headers_must_identify_one_source_column_when_restore_is_en
         assert_eq!(common::cell_text(&rows[0], &column.id), Some(expected));
     }
 
-    // A legacy partial annotation set may still have unrelated suffixed data.
     fs::write(&path, "id,trivium-critical,trivium-critical_2\na,1,0\n").unwrap();
+    let error = create_project(&store, payload(&path, true))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("multiple possible") && error.contains("trivium-critical"),
+        "{error}"
+    );
+
+    // Unrelated names are ordinary data, even with partial annotation headers.
+    fs::write(
+        &path,
+        "id,trivium-critical,trivium-critical_02,trivium-safe_2\na,1,0,1\n",
+    )
+    .unwrap();
     let legacy = create_project(&store, payload(&path, true)).unwrap();
     assert_eq!(common::rows(&store, legacy.meta.id)[0].flag, "critical");
 

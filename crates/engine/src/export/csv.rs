@@ -177,6 +177,9 @@ pub fn export_project_with_job(
         )
     {
         warnings.push("CSV does not preserve JSON types. Nulls, missing fields and empty strings all export as empty fields.".into());
+        if includes_json_parent(&project_columns, &columns) {
+            warnings.push("Excluded fields may still appear inside exported JSON parent columns. Review those columns before sharing.".into());
+        }
     }
     let plan = if include_annotations {
         annotations::plan_annotation_columns(&data_headers, &columns, &mut warnings)
@@ -344,6 +347,26 @@ pub fn export_project_with_job(
         rows,
         columns: headers,
         warnings,
+    })
+}
+
+fn includes_json_parent(project: &ProjectColumns, columns: &[String]) -> bool {
+    if project.columns().len() == columns.len() {
+        return false;
+    }
+    let selected: HashSet<_> = columns.iter().collect();
+    let paths: HashSet<_> = project
+        .columns()
+        .iter()
+        .filter(|column| selected.contains(&column.id))
+        .map(|column| column.source.as_str())
+        .collect();
+    project.columns().iter().any(|column| {
+        !selected.contains(&column.id)
+            && column
+                .source
+                .match_indices('/')
+                .any(|(index, _)| paths.contains(&column.source[..index]))
     })
 }
 
