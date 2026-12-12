@@ -383,7 +383,7 @@
 {#if timeColumns.length > 0}
   <div class="stats-panel timeline-panel" aria-busy={loading}>
     <div class="timeline-toolbar">
-      <TimeColumnSelect bind:column label="Timeline column" />
+      <TimeColumnSelect bind:column source="timeline" label="Timeline column" on:submit />
       <div class="timeline-actions">
         <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
         <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>

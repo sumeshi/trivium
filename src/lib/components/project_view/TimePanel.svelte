@@ -109,7 +109,7 @@
 
 <div class="stats-panel time-panel">
   {#if timeColumns.length > 0}
-    <TimeColumnSelect bind:column={inputs.column} label="Time column" />
+    <TimeColumnSelect bind:column={inputs.column} source="time-analysis" label="Time column" on:submit />
     <div class="time-settings">
       <label class="condition-count">
         Gap seconds

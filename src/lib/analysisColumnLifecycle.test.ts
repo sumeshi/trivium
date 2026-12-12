@@ -183,11 +183,12 @@ panel.$destroy();restored.$destroy();workspace.dispose();
 `));
 
 test('a datetime selector only infers a column for an uninitialized or removed selection', () => runSvelteTest(String.raw`
-globalThis.__workspace={projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp','other'],
+const {createConditionState}=await import('./src/lib/stores/condition.ts');
+globalThis.__workspace={...createConditionState(),projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp','other'],
  column_kinds:{timestamp:'datetime',other:'string'}}),columnLabels:writable(new Map())};
 const Select=await compileHeadless('TimeColumnSelect');
 for(const [selection,expected] of [[null,'timestamp'],['',''],['other','other'],['removed','timestamp']]){
- const control=await mountHeadless(Select,{column:selection});
+ const control=await mountHeadless(Select,{column:selection,source:'timeline'});
  assert.equal(control.$capture_state().column,expected);
  control.$destroy();
 }

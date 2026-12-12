@@ -186,6 +186,13 @@ export function createConditionState(scope: {
     }
   }
 
+  function activePeriod(source: string): { id: string; column: string } | null {
+    const id = activePeriods.get(source);
+    if (!id) return null;
+    const node = get(tree).children.find(child => child.id === id);
+    return node?.type === "group" && node.period ? { id, column: node.period.column } : null;
+  }
+
   function leaf(column: string): EditorCondition {
     return {
       type: "condition",
@@ -561,7 +568,8 @@ export function createConditionState(scope: {
   return { conditionTree, restoreViewConditions, groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
     snapshotGroupFilter, restoreGroupFilter, obsoleteGroupRules, hasObsoleteGroupRules,
-    filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition, filterByRange, clearTimelineRange, addCondition, addGroup,
+    filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition,
+    filterByRange, activePeriod, clearTimelineRange, addCondition, addGroup,
     addFormatCondition, setConditionFormat, patchFormatCondition, addTagFilter, patchTagCondition,
     patternSnippets, addPatternSnippet, removePatternSnippet,
     removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };

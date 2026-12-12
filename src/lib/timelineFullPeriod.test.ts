@@ -241,3 +241,52 @@ try{
  assert.deepEqual(filteredColumns(),['Modified'],'the previously selected Created period must not silently restrict the new results');
 }finally{reopened.$destroy();}
 `,20_000));
+
+test('switching a time column publishes the next drilldown scope and preserves independent rules', () => runSvelteTest(String.raw`
+globalThis.window={dispatchEvent(){}};
+globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
+globalThis.Element=class {};globalThis.HTMLElement=class {};
+const {get}=await import('svelte/store');
+const Project=await compileHeadless('../ProjectView');
+const Select=await compileHeadless('TimeColumnSelect');
+const detail={project:{meta:{id:'switch-range',name:'dates.csv',total_records:3,flagged_records:0}},
+ columns:['Modified','Created'],columns_meta:[],column_kinds:{Modified:'datetime',Created:'datetime'},column_max_chars:{},iocs:[],color_rules:[]};
+const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
+ queryProjectRows:async()=>({offset:0,rows:[],total_rows:3,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+for(const source of ['timeline','time-analysis']){
+ const project=await mountHeadless(Project,{projectDetail:detail,backend});
+ for(let i=0;i<25;i++)await tick();
+ const {workspace,submitSearch}=project.$capture_state();
+ globalThis.__workspace=workspace;
+ const other=source==='timeline'?'time-analysis':'timeline';
+ workspace.filterByRange('Created','2026-01-01','2026-01-31',other);
+ workspace.addFilterCondition('Modified','ne','');
+ const independent=get(workspace.conditionPayload);
+ workspace.filterByRange('Created','2026-01-01','2026-01-01',source);
+ workspace.restoreViewConditions(structuredClone(get(workspace.conditionTree)));
+ await submitSearch();
+ const before=get(workspace.appliedFilters);
+ const selector=await mountHeadless(Select,{source,column:'Modified'});
+ selector.$on('submit',submitSearch);
+ const state=()=>selector.$capture_state();
+ assert.equal(state().column,'Created','opening follows the saved range without clearing it');
+ await state().selectColumn('');
+ await state().selectColumn('Created');
+ assert.equal(get(workspace.appliedFilters),before);
+ await state().selectColumn('Modified');
+ assert.equal(state().column,'Modified');
+ assert.deepEqual(get(workspace.appliedFilters).condition,independent,'the new scan cannot use the old range during debounce');
+ assert.equal(project.$capture_state().pendingFilters,null);
+ workspace.goBack();await submitSearch();
+ assert.deepEqual(get(workspace.appliedFilters),before);
+ await state().selectColumn('Created');
+ await state().selectColumn('Modified');
+ assert.deepEqual(get(workspace.conditionPayload),before.condition,'history ranges are no longer live selections');
+ workspace.filterByRange('Modified','2026-02-01','2026-02-02',source);
+ workspace.patchCondition(get(workspace.conditionTree).children.at(-1).children[1].id,{value:'2026-02-02'});
+ const edited=get(workspace.conditionPayload);
+ await state().selectColumn('Created');
+ assert.deepEqual(get(workspace.conditionPayload),edited,'a manually edited period remains a rule');
+ selector.$destroy();project.$destroy();
+}
+`,20_000));

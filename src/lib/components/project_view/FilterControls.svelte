@@ -555,10 +555,10 @@
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
             openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:openResults on:jumpOccurrence={handleGroupJump} />
         {:else if activeTool === 'time'}
-          <TimePanel open={true} bind:inputs={analysisInputs.time} />
+          <TimePanel open={true} bind:inputs={analysisInputs.time} on:submit />
         {:else if activeTool === 'timeline'}
           <TimelinePanel open={true} bind:column={analysisInputs.timeline.column} bind:view={analysisInputs.timeline.view}
-            bind:fullPeriodScope={analysisInputs.timeline.fullPeriodScope} />
+            bind:fullPeriodScope={analysisInputs.timeline.fullPeriodScope} on:submit />
         {:else if activeTool === 'presets'}
           <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths} on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}
