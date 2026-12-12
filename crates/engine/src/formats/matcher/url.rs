@@ -68,7 +68,7 @@ impl<'a> Segments<'a> {
         // A balanced URL component protects its interior delimiter (for
         // example, /list/(first,https://other.example/path)). The same brackets
         // preceding a URL can wrap a list, so scan their contents in that case.
-        const SCHEME: &str = r"[,;|]?(?i:h(?:tt|xx)ps?)(?::|\[:\])//";
+        const SCHEME: &str = r"[,;|、，。；]?(?i:h(?:tt|xx)ps?)(?::|\[:\])//";
         static START: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(SCHEME).expect("valid URL scheme"));
         static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
@@ -89,11 +89,11 @@ impl<'a> Segments<'a> {
                 return Ok(self.text.len());
             };
             self.cursor = token.end();
-            match token.as_str().as_bytes()[0] {
-                b',' | b';' | b'|' => return Ok(token.start()),
-                b'h' | b'H' => {}
-                b'(' | b'[' if token.len() > 1 => {}
-                b'(' => self.in_url = self.keep_nested_group(token.start(), check)?,
+            match token.as_str().chars().next().expect("nonempty URL token") {
+                ',' | ';' | '|' | '、' | '，' | '。' | '；' => return Ok(token.start()),
+                'h' | 'H' => {}
+                '(' | '[' if token.len() > 1 => {}
+                '(' => self.in_url = self.keep_nested_group(token.start(), check)?,
                 _ => self.in_url = false,
             }
         }

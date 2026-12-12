@@ -39,6 +39,7 @@ pub struct FormatOccurrences<'a> {
     finished: bool,
     attempts: usize,
     url_segments: Option<url::Segments<'a>>,
+    path_tail: Option<std::ops::Range<usize>>,
 }
 
 impl CompiledFormat {
@@ -141,6 +142,7 @@ impl CompiledFormat {
             offset: 0,
             finished: false,
             attempts: 0,
+            path_tail: None,
             url_segments: self
                 .separate_adjacent_urls
                 .then(|| url::Segments::new(text)),
@@ -190,6 +192,9 @@ impl<'a> FormatOccurrences<'a> {
                 check()?;
             }
             self.attempts = self.attempts.wrapping_add(1);
+            if let Some(tail) = self.path_tail.take() {
+                return Ok(Some(self.unquoted_path(tail)));
+            }
             let (end, matching_text) = if let Some(segments) = &mut self.url_segments {
                 let end = segments.end_at(self.offset, check)?;
                 (end, segments.matching_text())
@@ -246,6 +251,10 @@ impl<'a> FormatOccurrences<'a> {
                     } else {
                         whole.end()
                     };
+                    if ordinary_value.is_some() && self.matcher.quoted_path_captures.is_some() {
+                        let range = value.range();
+                        return Ok(Some(self.unquoted_path(range)));
+                    }
                     if (self.matcher.bracketed_ipv6_after_colon
                         && !ipv6::accepts_boundary(&self.text[..value.start()], raw))
                         || (self.matcher.recognize_mac_labels
