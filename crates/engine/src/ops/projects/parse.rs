@@ -18,7 +18,7 @@ pub(super) struct ImportedSource {
     pub columns: Vec<ColumnMeta>,
     pub total_records: usize,
     pub flags: HashMap<usize, FlagEntry>,
-    pub column_max_chars: Option<HashMap<String, usize>>,
+    pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub report: ImportReport,
 }
@@ -77,7 +77,7 @@ pub(super) fn import_batches(
         columns: summary.columns,
         total_records: summary.rows,
         flags: summary.flags,
-        column_max_chars: Some(summary.column_max_chars),
+        column_max_chars: summary.column_max_chars,
         column_kinds: kinds.finish(&ids),
         report: summary.report,
     })
@@ -129,7 +129,7 @@ fn import_csv(
         columns: summary.columns,
         total_records: summary.rows,
         flags: summary.flags,
-        column_max_chars: Some(summary.column_max_chars),
+        column_max_chars: summary.column_max_chars,
         column_kinds: kinds.finish(&ids),
         report: summary.report,
     })

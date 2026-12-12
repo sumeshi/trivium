@@ -12,11 +12,11 @@ pub use annotations::{
 pub(crate) use annotations::{
     count_matching_flags_on, load_flags_on, load_page_flag_snapshot_on, patch_flag_if_current,
 };
-pub(crate) use metadata::open_project_meta;
 pub use metadata::{
     insert_project_meta, project_revision, project_was_registered, read_project_meta,
     remove_project_meta, update_project_meta,
 };
+pub(crate) use metadata::{open_project_meta, update_datetime_format};
 pub use settings::{
     load_setting, load_setting_bytes, remove_setting, save_setting, save_setting_bytes,
     save_setting_bytes_checked,
@@ -93,20 +93,6 @@ fn write_file_atomic_with(
         let _ = fs::remove_file(&temp);
     }
     result
-}
-
-pub fn load_column_metrics(project_dir: &Path) -> Result<Option<HashMap<String, usize>>> {
-    load_setting_bytes(project_dir, "column_max_chars")?
-        .map(|bytes| serde_json::from_slice(&bytes).context("invalid column metrics"))
-        .transpose()
-}
-
-pub fn save_column_metrics(project_dir: &Path, metrics: &HashMap<String, usize>) -> Result<()> {
-    save_setting_bytes(
-        project_dir,
-        "column_max_chars",
-        &serde_json::to_vec(metrics)?,
-    )
 }
 
 pub const COLUMN_WIDTH_SAMPLE_ROWS: usize = 1_000;

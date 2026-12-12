@@ -12,7 +12,7 @@ use crate::{
     jobs::JobContext,
     models::{ColumnMeta, ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
     project_io::project_data_schema,
-    storage::{save_column_metrics, save_flags},
+    storage::save_flags,
     store::ProjectsStore,
 };
 
@@ -382,17 +382,13 @@ fn create_project_impl(
     // annotation operations require it to exist, including before publication.
     crate::storage::insert_project_meta(staging.path(), &metadata).map_err(AppError::from)?;
 
-    if let Some(column_max_chars) = &imported.column_max_chars {
-        save_column_metrics(staging.path(), column_max_chars).map_err(AppError::from)?;
-    }
-
     let schema = project_data_schema(&parquet_path, &metadata).map_err(AppError::from)?;
     save_import_profile(
         staging.path(),
         metadata.total_records,
         &schema,
         imported.column_kinds,
-        imported.column_max_chars.unwrap_or_default(),
+        imported.column_max_chars,
     )?;
 
     let database_path = crate::storage::project_database_path(staging.path());

@@ -12,7 +12,7 @@ use crate::{
     jobs::JobContext,
     models::ProjectMeta,
     project_io::{ProjectBatchReader, ProjectColumns},
-    storage::update_project_meta,
+    storage::update_datetime_format,
     store::ProjectsStore,
     value_utils::anyvalue_text,
 };
@@ -122,21 +122,12 @@ pub fn save_datetime_format(
         .unwrap_or_else(|| "null".into())
     };
 
-    let mut committed = None;
-    update_project_meta(&dir, |meta| {
-        let mut formats = meta.datetime_formats.take().unwrap_or_default();
-        if let Some(pattern) = request.pattern {
-            formats.insert(request.column_id, pattern);
-        } else {
-            formats.remove(&request.column_id);
-        }
-        meta.datetime_formats = (!formats.is_empty()).then_some(formats);
-        committed = Some(DateTimeFormatSetting {
-            datetime_formats: meta.datetime_formats.clone(),
-            column_kind,
-        });
-    })?;
-    committed.ok_or_else(|| AppError::Message("Project not found.".into()))
+    let updated = update_datetime_format(&dir, request.column_id, request.pattern)?
+        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    Ok(DateTimeFormatSetting {
+        datetime_formats: updated.datetime_formats,
+        column_kind,
+    })
 }
 
 fn project_column(

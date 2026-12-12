@@ -167,6 +167,28 @@ fn unsupported_project_versions_are_rejected_before_writes_or_metadata_use() {
 }
 
 #[test]
+fn updating_datetime_formats_preserves_unrelated_metadata() {
+    let fixture = Fixture::registered();
+    let db = sqlite::connect_existing(fixture.path()).unwrap();
+    db.execute(
+        "UPDATE project_state SET metadata=json_set(metadata,'$.extra',42)",
+        [],
+    )
+    .unwrap();
+    for pattern in [Some("yyyy-MM-dd".to_string()), None] {
+        update_datetime_format(fixture.path(), "c000001".into(), pattern.clone())
+            .unwrap()
+            .unwrap();
+        let (extra, stored): (i64, Option<String>) = db.query_row(
+            "SELECT json_extract(metadata,'$.extra'), json_extract(metadata,'$.datetime_formats.c000001') FROM project_state",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(extra, 42);
+        assert_eq!(stored, pattern);
+    }
+}
+
+#[test]
 fn registration_uses_the_transactional_annotation_count() {
     let fixture = Fixture::new();
     sqlite::open_for_registration(fixture.path()).unwrap();

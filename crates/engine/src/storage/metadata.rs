@@ -75,6 +75,39 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
     Ok(())
 }
 
+pub(crate) fn update_datetime_format(
+    project_dir: &Path,
+    column: String,
+    pattern: Option<String>,
+) -> Result<Option<ProjectMeta>> {
+    let mut db = connect_existing(project_dir)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(mut meta) = read_metadata(&tx)? else {
+        return Ok(None);
+    };
+    let mut formats = meta.datetime_formats.take().unwrap_or_default();
+    if let Some(pattern) = pattern {
+        formats.insert(column, pattern);
+    } else {
+        formats.remove(&column);
+    }
+    meta.datetime_formats = (!formats.is_empty()).then_some(formats);
+    let value = meta
+        .datetime_formats
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    tx.execute(
+        "UPDATE project_state SET metadata=CASE
+             WHEN ?1 IS NULL THEN json_remove(metadata,'$.datetime_formats')
+             ELSE json_set(metadata,'$.datetime_formats',json(?1))
+         END WHERE singleton=1",
+        [value],
+    )?;
+    tx.commit()?;
+    Ok(Some(meta))
+}
+
 pub fn update_project_meta(
     project_dir: &Path,
     update: impl FnOnce(&mut ProjectMeta),

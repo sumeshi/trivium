@@ -20,9 +20,7 @@ use trivium_engine::models::ColumnMeta;
 use trivium_engine::ops::projects::{
     create_project_with_job, load_project, CreateProjectPayload, ProjectRequest,
 };
-use trivium_engine::storage::{
-    compute_column_max_chars, load_column_metrics, COLUMN_WIDTH_SAMPLE_ROWS,
-};
+use trivium_engine::storage::{compute_column_max_chars, COLUMN_WIDTH_SAMPLE_ROWS};
 use trivium_engine::store::ProjectsStore;
 
 fn temp_root() -> PathBuf {
@@ -290,9 +288,14 @@ fn column_width_estimate_uses_only_the_leading_sample() {
 
     let summary = create_project_with_job(&store, payload(&path), &JobContext::none())
         .expect("create project");
-    let metrics = load_column_metrics(&store.project_dir(&summary.meta.id))
-        .expect("load metrics")
-        .expect("metrics were written during import");
+    let metrics = load_project(
+        &store,
+        ProjectRequest {
+            project_id: summary.meta.id,
+        },
+    )
+    .expect("load imported project")
+    .column_max_chars;
 
     // The sampled maximum (42) wins; the 500-character values after the sample
     // must not enlarge the estimate.

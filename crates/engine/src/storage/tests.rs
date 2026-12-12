@@ -174,4 +174,17 @@ fn read_only_and_busy_legacy_snapshots_keep_content_identity() {
     assert!(load_setting_bytes(fixture.path(), "annotation_version")
         .unwrap()
         .is_none());
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let preview = annotation_version(fixture.path()).unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(preview, changed);
+    assert_eq!(preview, annotation_version(fixture.path()).unwrap());
+    apply_bulk_patch(
+        &fixture.flags(),
+        &[1],
+        &patch("safe"),
+        preview,
+        &JobContext::none(),
+    )
+    .unwrap();
 }
