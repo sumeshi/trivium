@@ -551,7 +551,7 @@
         {:else if activeTool === 'groups'}
           <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
-            openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:openResults on:jumpOccurrence={handleGroupJump} />
+            openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
         {:else if activeTool === 'time'}
           <TimePanel open={true} bind:inputs={analysisInputs.time} on:submit />
         {:else if activeTool === 'timeline'}

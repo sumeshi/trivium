@@ -603,6 +603,40 @@ try{
 }finally{panel.$destroy();}
 `));
 
+test("choosing a group retires sibling buttons before another click can combine incompatible values", () => runSvelteTest(String.raw`
+globalThis.window={dispatchEvent(){}};
+globalThis.document={dispatchEvent(){},documentElement:{style:{setProperty(){}}}};
+globalThis.Element=class {};globalThis.HTMLElement=class {};
+globalThis.__annotations=writable({});
+const {get}=await import('svelte/store');
+const nodes=['alpha','beta'].map(label=>({label,value:label,count:1,children:[]}));
+const detail={project:{meta:{id:'groups',name:'hosts.csv',total_records:2,flagged_records:0}},
+ columns:['host'],columns_meta:[],column_kinds:{host:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+let finish;
+const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
+ queryProjectRows:async()=>({offset:0,rows:[],total_rows:2,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0}),
+ groupTree:async({condition})=>condition?new Promise(resolve=>finish=resolve):{columns:['host'],nodes,total:2}};
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const project=await mountHeadless(await compileHeadless('../ProjectView'),{projectDetail:detail,backend});
+await settle();
+const {workspace,submitSearch}=project.$capture_state();
+globalThis.__workspace=workspace;
+const panel=await mountHeadless(await compileHeadless('GroupingPanel'),{groupColumns:['host']});
+panel.$on('submit',submitSearch);
+const state=()=>panel.$capture_state();
+await settle();
+state().applyPath([nodes[0]]);
+await settle();
+assert.equal(state().tree,null);
+state().applyPath([nodes[1]]);
+assert.deepEqual(get(workspace.conditionPayload).values,['alpha']);
+finish({columns:['host'],nodes:[nodes[0]],total:1});
+await settle();
+state().selectPath(0);
+assert.equal(get(workspace.conditionPayload),null);
+panel.$destroy();project.$destroy();
+`,20_000));
+
 test("group selection, Ungroup and hierarchy edits synchronize through the actual panel", () => runSvelteTest(String.raw`
 const {get,derived}=await import('svelte/store');
 const {createConditionState,presetCondition}=await import('./src/lib/stores/condition.ts');

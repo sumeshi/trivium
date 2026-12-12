@@ -16,7 +16,7 @@
   const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
   const reads = createReadScope();
   const requests = createLatestRequest();
-  const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: number }>();
+  const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: number; submit: void }>();
   export let open = true;
   export let groupColumns: string[] = [];
   export let granularities: Record<string, GroupGranularity> = {};
@@ -237,8 +237,8 @@
 
   function applyPath(path: GroupTreeNode[]) {
     if (!tree || loading) return;
-    const columns = tree.columns;
-    filterByGroupPath(columns, path, "narrow");
+    filterByGroupPath(tree.columns, path, "narrow");
+    dispatch("submit");
   }
 
   const pathLabel = (labels: ReadonlyMap<string, string>, selectedColumns: string[], path: GroupTreeNode[]) => path.map((part, index) =>
