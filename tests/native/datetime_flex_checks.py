@@ -15,7 +15,7 @@ from row_navigation import open_project, wait_for
 def _verify_custom_datetime_format(web, root: Path) -> None:
     source = root / f"datetime-custom-{uuid.uuid4().hex[:8]}.csv"
     original = "Time,Message\n04/12/2026 10:03:28,second\n03/12/2026 09:00:10,first\nunknown,unparsed\n"
-    source.write_text(original, encoding="utf-8")
+    source.write_bytes(original.encode("utf-8"))
     meta = web.command("create_project", {"path": str(source)})["meta"]
     project_id, column = meta["id"], meta["columns"][0]["id"]
     popup = ".datetime-format-dialog"
