@@ -1,4 +1,4 @@
-use std::{borrow::Cow, cmp::Ordering};
+use std::{borrow::Cow, cmp::Ordering, sync::Arc};
 
 use polars::prelude::*;
 
@@ -11,6 +11,8 @@ use crate::value_utils::anyvalue_text;
 use super::labels::unknown_sort_column;
 
 const SORT_RUN_ROWS: usize = 262_144;
+// Keep dictionary overhead small for distinct values and skip short keys entirely.
+const SHARE_TEXT_BYTES: usize = 1024;
 
 enum SortKey<'a> {
     Int(i128),
@@ -18,6 +20,7 @@ enum SortKey<'a> {
     Datetime(i128),
     Missing,
     Text(Cow<'a, str>),
+    SharedText(Arc<str>),
 }
 
 fn build_sort_key<'a>(
@@ -109,6 +112,10 @@ fn compare_keys(a: &SortKey<'_>, b: &SortKey<'_>) -> Ordering {
         (SortKey::Number(a), SortKey::Number(b)) => a.cmp(b),
         (SortKey::Datetime(a), SortKey::Datetime(b)) => a.cmp(b),
         (SortKey::Text(a), SortKey::Text(b)) => a.cmp(b),
+        (SortKey::SharedText(a), SortKey::SharedText(b)) if Arc::ptr_eq(a, b) => Ordering::Equal,
+        (SortKey::SharedText(a), SortKey::SharedText(b)) => a.cmp(b),
+        (SortKey::Text(a), SortKey::SharedText(b)) => a.as_ref().cmp(b),
+        (SortKey::SharedText(a), SortKey::Text(b)) => a.as_ref().cmp(b),
         (SortKey::Missing, SortKey::Missing) => Ordering::Equal,
         // Preserve number < null < text for mixed columns. Parsed datetimes
         // have their own typed range between numbers and nulls; invalid dates
@@ -122,7 +129,7 @@ fn key_rank(key: &SortKey<'_>) -> u8 {
         SortKey::Int(_) | SortKey::Number(_) => 0,
         SortKey::Datetime(_) => 1,
         SortKey::Missing => 2,
-        SortKey::Text(_) => 3,
+        SortKey::Text(_) | SortKey::SharedText(_) => 3,
     }
 }
 
@@ -131,6 +138,7 @@ pub(super) struct BatchSort<'a> {
     column: &'a str,
     format: Option<DateTimeFormat>,
     keys: Vec<SortKey<'static>>,
+    long_text: PlHashSet<Arc<str>>,
 }
 
 impl<'a> BatchSort<'a> {
@@ -139,6 +147,7 @@ impl<'a> BatchSort<'a> {
             column,
             format,
             keys: Vec::new(),
+            long_text: PlHashSet::default(),
         }
     }
 
@@ -163,7 +172,14 @@ impl<'a> BatchSort<'a> {
                 SortKey::Number(value) => SortKey::Number(value),
                 SortKey::Datetime(value) => SortKey::Datetime(value),
                 SortKey::Missing => SortKey::Missing,
+                SortKey::Text(text) if text.len() >= SHARE_TEXT_BYTES => {
+                    let shared = self
+                        .long_text
+                        .get_or_insert_with(text.as_ref(), |s| s.into());
+                    SortKey::SharedText(Arc::clone(shared))
+                }
                 SortKey::Text(text) => SortKey::Text(Cow::Owned(text.into_owned())),
+                SortKey::SharedText(text) => SortKey::SharedText(text),
             });
         }
         Ok(())
@@ -175,6 +191,7 @@ impl<'a> BatchSort<'a> {
         direction: Option<&str>,
         job: &JobContext,
     ) -> Result<Vec<usize>, AppError> {
+        drop(self.long_text);
         sort_by_keys(indices, &self.keys, direction, job)
     }
 }

@@ -57,6 +57,37 @@ fn text_sort_keys_borrow_lowercase_ascii_and_keep_other_text_owned() {
 }
 
 #[test]
+fn batch_sort_shares_long_normalized_keys_across_frames_and_preserves_order() {
+    let text = "m".repeat(16 * 1024);
+    let upper = format!("  {}  ", text.to_uppercase());
+    let greek = format!("{text}ος");
+    let greek_upper = format!("{text}ΟΣ");
+    let first = [text.as_str(), "z", &greek, "skip"];
+    let second = ["a", &upper, &greek_upper, "skip"];
+    let job = JobContext::none();
+    for (direction, expected) in [("asc", [4, 0, 5, 2, 6, 1]), ("desc", [1, 2, 6, 0, 5, 4])] {
+        let mut sort = BatchSort::new("value", None);
+        for (offset, values, rows) in [(0, first, [0, 1, 2]), (4, second, [4, 5, 6])] {
+            let frame =
+                DataFrame::new_infer_height(vec![Series::new("value".into(), values).into()])
+                    .unwrap();
+            sort.append(&frame, offset, &rows, &job).unwrap();
+        }
+        assert_eq!(sort.long_text.len(), 2);
+        for (first, second) in [(0, 4), (2, 5)] {
+            let (SortKey::SharedText(a), SortKey::SharedText(b)) =
+                (&sort.keys[first], &sort.keys[second])
+            else {
+                panic!("long text keys were not shared");
+            };
+            assert!(Arc::ptr_eq(a, b));
+        }
+        let rows = vec![0, 1, 2, 4, 5, 6];
+        assert_eq!(sort.finish(rows, Some(direction), &job).unwrap(), expected);
+    }
+}
+
+#[test]
 fn borrowed_keys_keep_owned_lowercase_order_and_stable_unicode_ties() {
     let values = [
         Some("lower"),
