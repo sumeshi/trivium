@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::models::{ColumnMeta, ProjectMeta};
 use crate::value_utils::anyvalue_to_search_string;
 
+mod footer;
 mod page;
 mod read_stats;
 mod reader;
@@ -195,16 +196,11 @@ pub(crate) fn project_data_schema(path: &Path, meta: &ProjectMeta) -> Result<Vec
         }
         file => file?,
     };
-    let footer = polars_parquet::read::read_metadata(&mut file)
-        .context("Cannot read the project data footer.")?;
-    let mut ids = footer
-        .key_value_metadata
-        .iter()
-        .flatten()
-        .filter(|kv| kv.key == PROJECT_ID_KEY);
-    let matches_id = match ids.next() {
-        None => meta.storage_version == 2,
-        Some(pair) => pair.value.as_deref() == Some(&meta.id.to_string()) && ids.next().is_none(),
+    let footer = footer::read(&mut file).context("Cannot read the project data footer.")?;
+    let matches_id = match footer.project_ids.as_slice() {
+        [] => meta.storage_version == 2,
+        [Some(id)] => *id == meta.id.to_string(),
+        _ => false,
     };
     if !matches_id {
         bail!(
@@ -214,12 +210,7 @@ pub(crate) fn project_data_schema(path: &Path, meta: &ProjectMeta) -> Result<Vec
     if footer.num_rows != meta.total_records {
         bail!("Project data row count does not match project.sqlite.");
     }
-    let schema: Vec<_> = footer
-        .schema()
-        .fields()
-        .iter()
-        .map(|f| f.name().to_owned())
-        .collect();
+    let schema = &footer.schema;
     let columns = schema.iter().filter(|name| !is_internal_column(name));
     if !columns.eq(meta.columns.iter().map(|col| &col.id))
         || !schema.iter().any(|field| field == INTERNAL_ORIGINAL)
@@ -229,7 +220,7 @@ pub(crate) fn project_data_schema(path: &Path, meta: &ProjectMeta) -> Result<Vec
     {
         bail!("Project data columns do not match project.sqlite.");
     }
-    Ok(schema)
+    Ok(schema.clone())
 }
 
 fn project_identity(id: uuid::Uuid) -> KeyValueMetadata {
