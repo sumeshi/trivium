@@ -80,6 +80,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
         project = open_nearby_csv(
             &store,
             OpenNearbyCsvPayload {
+                expected_datetime_formats: Default::default(),
                 project_id: project.id,
                 row_index: 0,
                 column_id: timestamp.id.clone(),
@@ -222,6 +223,7 @@ impl Case {
 
     fn payload(&self) -> OpenNearbyCsvPayload {
         OpenNearbyCsvPayload {
+            expected_datetime_formats: Default::default(),
             project_id: self.id,
             row_index: 0,
             column_id: self.columns["time"].clone(),
@@ -402,6 +404,7 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
         let result = open_nearby_csv(
             &store,
             OpenNearbyCsvPayload {
+                expected_datetime_formats: Default::default(),
                 project_id: source.meta.id,
                 row_index: 0,
                 column_id: ids["/time"].clone(),
@@ -514,6 +517,7 @@ fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
     let result = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
+            expected_datetime_formats: Default::default(),
             project_id: source.meta.id,
             row_index: 0,
             column_id,
@@ -542,6 +546,7 @@ fn nearby_preserves_all_source_columns_and_provenance_at_the_import_limit() {
     let nested = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
+            expected_datetime_formats: Default::default(),
             project_id: result.meta.id,
             row_index: 0,
             column_id: result_column_id,
@@ -606,6 +611,7 @@ fn nearby_json_preserves_nested_fields_large_numbers_and_source_text() {
     let result = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
+            expected_datetime_formats: Default::default(),
             project_id: source.meta.id,
             row_index: 0,
             column_id: column.id.clone(),

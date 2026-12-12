@@ -284,7 +284,7 @@ for (const action of ['escape', 'cancel', 'submit']) {
   assert.equal(get(workspace.scrollLeft), 40);
 }
 assert.equal(focused, 3);
-assert.deepEqual(intents, [intent]);
+assert.deepEqual(intents, [{ ...intent, expectedDatetimeFormats: { c0: null } }]);
 table.$capture_state().focusColumn(1);
 assert.equal(body.scrollLeft, 0, 'ordinary column focus still reveals the full cell');
 assert.equal(get(workspace.scrollLeft), 0);

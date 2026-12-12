@@ -50,14 +50,13 @@ pub(super) fn build(
     let matcher = CompiledFormat::new(&payload.format)?;
     let path = store.project_dir(&payload.project_id).join("data.parquet");
     let before = revision(&path)?;
-    // Ranking membership is independent of the source table's display order.
-    let mut spec = match payload.scope {
-        ExtractScope::All => QuerySpec::default(),
-        ExtractScope::Filtered => payload.spec,
+    // Verify in display order. The scan below uses only membership.
+    let (spec, expected) = match payload.scope {
+        ExtractScope::All => (QuerySpec::default(), None),
+        ExtractScope::Filtered => (payload.spec, payload.expected_result_token),
     };
-    spec.sort_key = None;
-    spec.sort_direction = None;
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
+    source.target.check_result(expected.as_deref())?;
     let columns = source.columns(&payload.columns, "extraction columns")?;
     let mut unique = std::collections::HashSet::new();
     if columns.iter().any(|column| !unique.insert(column)) {

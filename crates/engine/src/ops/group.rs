@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use polars::prelude::Series;
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,7 @@ use crate::store::ProjectsStore;
 use crate::value_utils::analysis_key;
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
-use super::query::{QueryFilters, QuerySpec};
+use super::query::{QueryFilters, QuerySpec, ResultRequest};
 
 mod output;
 pub use output::{open_group_csv, OpenGroupCsvPayload};
@@ -64,6 +66,12 @@ pub struct GroupTreeResponse {
     pub columns: Vec<String>,
     pub nodes: Vec<GroupTreeNode>,
     pub total: usize,
+    #[serde(rename = "resultToken", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result_token: Option<String>,
+    #[serde(rename = "datetimeFormats", skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<String, Option<String>>>", optional)]
+    pub datetime_formats: BTreeMap<String, Option<String>>,
 }
 
 /// Builds a hierarchical grouping over rows that match the current filter.
@@ -79,15 +87,24 @@ pub fn group_tree_with_job(
     payload: GroupTreePayload,
     job: &JobContext,
 ) -> Result<GroupTreeResponse, AppError> {
-    build_tree(store, payload, job, SecondsFormat::AutoSi).map(|(_, tree)| tree)
+    build_tree(
+        store,
+        payload.into(),
+        BTreeMap::new(),
+        job,
+        SecondsFormat::AutoSi,
+    )
+    .map(|(_, tree)| tree)
 }
 
 fn build_tree(
     store: &ProjectsStore,
-    payload: GroupTreePayload,
+    request: ResultRequest<GroupTreePayload>,
+    expected_datetime_formats: BTreeMap<String, Option<String>>,
     job: &JobContext,
     observation_format: SecondsFormat,
 ) -> Result<(ProjectMeta, GroupTreeResponse), AppError> {
+    let payload = request.action;
     let requested: Vec<String> = payload
         .group_columns
         .iter()
@@ -115,6 +132,10 @@ fn build_tree(
         ..Default::default()
     };
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
+    source
+        .target
+        .check_result(request.expected_result_token.as_deref())?;
+    super::derived_csv::check_datetime_formats(&source.meta, &expected_datetime_formats)?;
     let resolved = source.columns(&requested, "group columns")?;
     let unique: std::collections::HashSet<_> = resolved.iter().collect();
     if unique.len() != resolved.len() {
@@ -152,6 +173,20 @@ fn build_tree(
             Ok((granularity, format))
         })
         .collect::<Result<Vec<_>, AppError>>()?;
+    let datetime_formats = resolved
+        .iter()
+        .zip(&levels)
+        .filter_map(|(name, (level, _))| (*level != GroupGranularity::Exact).then_some(name))
+        .chain(time_column.iter())
+        .map(|name| {
+            let pattern = source
+                .meta
+                .datetime_formats
+                .as_ref()
+                .and_then(|f| f.get(name));
+            (name.clone(), pattern.cloned())
+        })
+        .collect();
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
     let total = source.target.ids.len();
@@ -252,6 +287,8 @@ fn build_tree(
             columns: resolved,
             nodes,
             total,
+            result_token: source.target.result_token,
+            datetime_formats,
         },
     ))
 }

@@ -128,6 +128,7 @@ fn restored_partial_columns_follow_source_ids_into_nearby_and_group_results() {
     let nearby = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
+            expected_datetime_formats: Default::default(),
             project_id: restored.project.meta.id,
             column_id: restored.columns[0].clone(),
             row_index: 0,
@@ -245,6 +246,7 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
     let nearby = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
+            expected_datetime_formats: Default::default(),
             project_id: partial.project.meta.id,
             column_id: partial.columns[0].clone(),
             row_index: 0,
@@ -262,4 +264,133 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
     let plain = load(&store, import(&store, &csv, false));
     assert!(plain.json_parents.is_empty());
     export(&plain, "user/name", false, false);
+}
+
+#[test]
+fn derived_tabs_reject_swapped_rows_even_when_the_count_matches() {
+    use trivium_engine::ops::{
+        extract::extract_values, flags::update_annotation, group::group_tree,
+        rows::query_project_rows,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("rows.csv");
+    fs::write(&source, "name\nalpha\nbeta\ngamma\n").unwrap();
+    let id = import(&store, &source, false);
+    let column = &load(&store, id).columns[0];
+    let job = JobContext::none();
+    let flag = |row, value| {
+        update_annotation(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":id, "row_index":row, "flag":value
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    flag(0, "critical");
+    flag(1, "critical");
+    let query =
+        json!({"projectId":id, "flagFilter":"critical", "sortKey":column, "sortDirection":"desc"});
+    let rows = query_project_rows(&store, serde_json::from_value(query.clone()).unwrap()).unwrap();
+    assert_eq!(rows.rows[0].row_index, 1);
+    let mut extraction = query;
+    extraction["columns"] = json!([column]);
+    extraction["format"] =
+        json!({"schemaVersion":1,"id":"word","name":"Word","pattern":"alpha|beta|gamma"});
+    extraction["expectedResultToken"] = json!(rows.result_token.unwrap());
+    let extract = || {
+        extract_values(
+            &store,
+            serde_json::from_value(extraction.clone()).unwrap(),
+            &job,
+        )
+    };
+    let mut groups = json!({"projectId":id, "groupColumns":[column], "flagFilter":"critical"});
+    let tree = group_tree(&store, serde_json::from_value(groups.clone()).unwrap()).unwrap();
+    groups["expectedResultToken"] = json!(tree.result_token.unwrap());
+    let open = || {
+        open_group_csv(
+            &store,
+            serde_json::from_value(groups.clone()).unwrap(),
+            &job,
+        )
+    };
+    assert_eq!(extract().unwrap().meta.total_records, 2);
+    assert_eq!(open().unwrap().meta.total_records, 2);
+    flag(0, "safe");
+    flag(2, "critical");
+    for result in [extract(), open()] {
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("current results changed"));
+    }
+}
+
+#[test]
+fn groups_and_nearby_validate_only_the_time_settings_used_by_the_view() {
+    use trivium_engine::ops::{group::group_tree, projects::datetime_format::save_datetime_format};
+
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let source = root.path().join("time.csv");
+    fs::write(
+        &source,
+        "time,other\n2026-04-12 00:01:00,2026-04-12\n2026-04-11 23:59:00,2026-04-11\n",
+    )
+    .unwrap();
+    let id = import(&store, &source, false);
+    let columns = load(&store, id).columns;
+    let time = &columns[0];
+    let job = JobContext::none();
+    let change = |column: &str, pattern: &str| {
+        save_datetime_format(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":id,"columnId":column,"pattern":pattern
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    let mut groups = json!({"projectId":id, "groupColumns":[time], "groupGranularities":["month"]});
+    let tree = group_tree(&store, serde_json::from_value(groups.clone()).unwrap()).unwrap();
+    assert_eq!(tree.datetime_formats.get(time), Some(&None));
+    groups["expectedDatetimeFormats"] = json!(tree.datetime_formats);
+    let open = || {
+        open_group_csv(
+            &store,
+            serde_json::from_value(groups.clone()).unwrap(),
+            &job,
+        )
+    };
+    let nearby = || {
+        open_nearby_csv(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":id, "columnId":time, "minutes":5, "rowIndex":0,
+                "expectedDatetimeFormats":tree.datetime_formats,
+            }))
+            .unwrap(),
+            &job,
+        )
+    };
+    change(&columns[1], "yyyy-dd-MM");
+    assert_eq!(open().unwrap().meta.total_records, 1);
+    assert_eq!(nearby().unwrap().meta.total_records, 2);
+    change(time, "yyyy-dd-MM HH:mm:ss");
+    for result in [open(), nearby()] {
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Date/time settings changed"));
+    }
+    change(time, "dd/MM/yyyy");
+    assert!(open()
+        .unwrap_err()
+        .to_string()
+        .contains("Date/time settings changed"));
 }

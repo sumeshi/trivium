@@ -4,6 +4,7 @@
   import { datetimeAnalysisColumns } from "../../analysisColumns";
   import { formatDateTimeInColumn } from "../../dateDisplay";
   import { errorMessage } from "../../errors";
+  import { showToast } from "../../utils/toast";
   import { createLatestRequest } from "../../latestRequest";
   import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, sortGroupTree } from "../../grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../grouping";
@@ -12,7 +13,7 @@
   import { annotationVersions } from "./state";
   import { useWorkspace } from "../../workspaceContext";
 
-  const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope } = useWorkspace();
+  const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
   const reads = createReadScope();
   const requests = createLatestRequest();
   const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: number }>();
@@ -214,7 +215,14 @@
 
   function openResults() {
     if (treeScope && tree?.nodes.length && !openingResults && lastKey === requestKey) {
-      dispatch("openResults", { ...treeScope, groupSortBy: sortBy, groupSortDirection: sortDirection });
+      if (annotationResultPending()) {
+        showToast("Wait for annotation changes to finish before opening groups.", "error");
+        return;
+      }
+      dispatch("openResults", {
+        ...treeScope, groupSortBy: sortBy, groupSortDirection: sortDirection,
+        expectedResultToken: tree.resultToken, expectedDatetimeFormats: tree.datetimeFormats,
+      });
     }
   }
 

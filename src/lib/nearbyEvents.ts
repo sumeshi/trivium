@@ -1,4 +1,5 @@
 import type { Cell, ColumnKind } from "./types";
+import type { OpenNearbyCsvPayload } from "./generated/engine";
 
 export const NEARBY_DURATIONS = [
   { minutes: 5, label: "±5 min" },
@@ -8,10 +9,7 @@ export const NEARBY_DURATIONS = [
 
 export type NearbyMinutes = typeof NEARBY_DURATIONS[number]["minutes"];
 
-export interface NearbyIntent {
-  projectId: string;
-  rowIndex: number;
-  columnId: string;
+export interface NearbyIntent extends OpenNearbyCsvPayload {
   minutes: NearbyMinutes;
 }
 

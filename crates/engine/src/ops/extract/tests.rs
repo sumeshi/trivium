@@ -67,6 +67,7 @@ impl Case {
     }
     fn payload(&self) -> ExtractPayload {
         ExtractPayload {
+            expected_result_token: None,
             project_id: self.id,
             columns: self.columns[..2].to_vec(),
             format: ipv4(),

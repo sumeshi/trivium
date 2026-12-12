@@ -2,13 +2,15 @@
   import { createEventDispatcher, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { useWorkspace } from '../../workspaceContext';
+  import { showToast } from '../../utils/toast';
   import { filterColumnLabels } from '../../columnLabelFilter';
   import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patternCatalog';
   import type { FormatDefinition } from '../../formats';
   import type { ExtractIntent, ExtractPending } from '../../extractTypes';
   import type { QueryFilters } from '../../types';
   import PatternLabel from './PatternLabel.svelte';
-  const { backend, projectDetail, columnLabels, appliedFilters, queryCountKnown, totalFilteredRows } = useWorkspace();
+  const { backend, projectDetail, columnLabels, appliedFilters, queryCountKnown, totalFilteredRows,
+    sortKey, sortDirection, resultToken, annotationResultPending } = useWorkspace();
   export let open = false;
   export let pending: ExtractPending | null = null;
   export let error: string | null = null;
@@ -59,6 +61,10 @@
   const run = (format: FormatDefinition) => {
     const detail = get(projectDetail);
     if (!detail || cannotRun) return;
+    if (scope === 'filtered' && annotationResultPending()) {
+      showToast('Wait for annotation changes to finish before extracting current results.', 'error');
+      return;
+    }
     const filters: QueryFilters = scope === 'all'
       ? { search: '', searchColumns: [], flagFilter: 'all', bookmarkedOnly: false, condition: null }
       : get(appliedFilters);
@@ -66,7 +72,9 @@
     dispatch('extract', structuredClone({
       sourceName: detail.project.meta.source_file_name || detail.project.meta.name,
       request: { projectId: detail.project.meta.id, columns: selected, format, scope,
-        ...filters, sortKey: null, sortDirection: 'asc' },
+        ...filters, ...(scope === 'filtered' ? {
+          sortKey: get(sortKey), sortDirection: get(sortDirection), expectedResultToken: get(resultToken),
+        } : {}) },
     }));
   };
 </script>

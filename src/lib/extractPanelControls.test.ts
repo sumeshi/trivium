@@ -64,6 +64,36 @@ assert.equal(request,null,'pending extraction prevents another scan');
 panel.$destroy();workspace.dispose();
 `));
 
+test('only current results follow the displayed sort and wait for pending annotations', () => runSvelteTest(fixture + String.raw`
+const requests=[];
+panel.$on('extract',event=>requests.push(event.detail.request));
+workspace.currentProjectId.set('source');
+workspace.sortKey.set('first');
+workspace.sortDirection.set('desc');
+workspace.resultToken.set('displayed');
+panel.$capture_state().run({});
+assert.equal(requests[0].expectedResultToken,'displayed');
+assert.equal(requests[0].sortKey,'first');
+assert.equal(requests[0].sortDirection,'desc');
+const {queueAnnotationWrite}=await import('./src/lib/annotationWrites.ts');
+workspace.appliedFilters.update(f=>({...f,flagFilter:'critical'}));
+let release;
+const saved=new Promise(resolve=>release=resolve);
+const write=queueAnnotationWrite('source',()=>saved);
+await tick();
+panel.$capture_state().run({});
+assert.equal(requests.length,1);
+panel.$set({scope:'all'});
+await tick();
+panel.$capture_state().run({});
+assert.equal(requests.length,2);
+assert.equal(requests[1].expectedResultToken,undefined);
+assert.equal(requests[1].sortKey,undefined);
+release();
+await write;
+panel.$destroy();workspace.dispose();
+`));
+
 test('filtered extraction keeps its selected columns during a datetime format refresh', () => runSvelteTest(fixture + String.raw`
 const format={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
 const requests=[];

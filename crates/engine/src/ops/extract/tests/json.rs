@@ -3,6 +3,7 @@ use crate::ops::rows::QueryFilters;
 
 fn all_columns(case: &Case, pattern: Option<&str>) -> ExtractPayload {
     ExtractPayload {
+        expected_result_token: None,
         project_id: case.id,
         columns: case.columns.clone(),
         format: pattern.map_or_else(ipv4, |pattern| FormatDefinition {
@@ -191,6 +192,7 @@ fn json_format_filters_and_extraction_agree_on_decoded_array_values() {
     let result = extract_values(
         &case.store,
         ExtractPayload {
+            expected_result_token: None,
             project_id: case.id,
             columns: vec![column.clone()],
             format: format.clone(),

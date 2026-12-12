@@ -200,6 +200,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
         let result = ops::extract::extract_values(
             &fixture.store,
             ops::extract::ExtractPayload {
+                expected_result_token: None,
                 project_id: fixture.id,
                 columns: vec![column],
                 format: definition,

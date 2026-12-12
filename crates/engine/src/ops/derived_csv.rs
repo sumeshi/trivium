@@ -22,6 +22,21 @@ use super::projects::{
     ProjectRequest,
 };
 
+pub(super) fn check_datetime_formats(
+    source: &ProjectMeta,
+    expected: &BTreeMap<String, Option<String>>,
+) -> Result<(), AppError> {
+    for (column, pattern) in expected {
+        let current = source.datetime_formats.as_ref().and_then(|f| f.get(column));
+        if current != pattern.as_ref() {
+            return Err(AppError::Message(
+                "Date/time settings changed. Reopen the project and try again.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The importer retains its own copy of the generated input inside the case.
 struct GeneratedWorkspace(PathBuf);
 

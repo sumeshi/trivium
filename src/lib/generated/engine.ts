@@ -291,12 +291,12 @@ export type GroupTreePayload = { projectId: string, groupColumns: Array<string>,
 export type TagCount = { tag: string, count: number, };
 export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
 export type ExtractScope = "all" | "filtered";
-export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, expectedResultToken?: string, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type OpenNearbyCsvPayload = { projectId: string,
 /**
  * Zero-based original row in the source case, never a result position.
  */
-rowIndex: number, columnId: string, minutes: number, };
+rowIndex: number, columnId: string, minutes: number, expectedDatetimeFormats?: { [key in string]?: string | null }, };
 export type HistogramBucket = { start: string, end: string, count: number, flags: HistogramFlags, end_inclusive: boolean, };
 export type HistogramFlags = { safe: number, suspicious: number, critical: number, unflagged: number, };
 export type HistogramRangeInfo = { min: string, max: string, };
@@ -337,7 +337,7 @@ export type GroupGranularity = "exact" | "year" | "month" | "day" | "hour" | "mi
 export type GroupTimeRange = { start: string, end: string, };
 export type GroupOccurrence = { timestamp: string, rowIndex: number, };
 export type GroupTreeNode = { value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
-export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, };
+export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, resultToken?: string, datetimeFormats?: { [key in string]?: string | null }, };
 export type BulkCount = { count: number,
 /**
  * Binds a later `bulk_update` to the same spec, row set, and annotation version.

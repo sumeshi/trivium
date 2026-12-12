@@ -347,6 +347,7 @@ fn nearby_and_stats_format_saved_zoned_datetimes_as_exact_utc_instants() {
         let derived = open_nearby_csv(
             &store,
             OpenNearbyCsvPayload {
+                expected_datetime_formats: Default::default(),
                 project_id: id,
                 row_index: 0,
                 column_id: "c000001".into(),

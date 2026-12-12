@@ -256,6 +256,8 @@ export type GetRowCellsResult = Record<string, GetCellResult>;
 export type GroupTreeArgs = FilteredRequest<Wire.GroupTreePayload>;
 
 export interface OpenGroupCsvArgs extends GroupTreeArgs {
+  expectedResultToken?: string;
+  expectedDatetimeFormats?: Wire.GroupTreeResponse["datetimeFormats"];
   groupSortBy: "name" | "count";
   groupSortDirection: "asc" | "desc";
 }
@@ -429,7 +431,8 @@ class NativeBackend implements Backend {
     const token = { cancelled: false };
     if (requestId) this.pendingAnalysisReads.set(requestId, token);
     return queueAnnotationRead(payload.projectId,
-      () => invokeOwned<ProjectSummary>(command, { payload }, { requestId }),
+      () => invokeOwned<ProjectSummary>(command, { payload }, { requestId })
+        .catch(error => rethrowConflict(payload.projectId, error)),
       () => token.cancelled, label,
     ).finally(() => { if (requestId) this.pendingAnalysisReads.delete(requestId); });
   }

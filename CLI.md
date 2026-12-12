@@ -120,7 +120,7 @@ It matches accepted pattern occurrences in any chosen cell. For JSON arrays and 
 | `stats` | **`projectId`**, **`column`**, Query, `rareMax=1` | `{column,kind,missing,unique,top,rare}`; value lists contain `{value,count}` |
 | `histogram` | **`projectId`**, **`column`**, Filters, `asDatetime=false`, `buckets=50`, `range?`, `focus=false`, `tagBreakdown=false` | `{column,kind,buckets,missing,invalid,outside,full_range,auto_focused,tags?}` |
 | `time_analysis` | **`projectId`**, **`column`**, Filters, `asDatetime=false`, `gapSeconds=60`, `sessionMinutes=30`, `burstWindowSeconds=60`, `burstMin=10` | `{column,missing,invalid,gaps,sessions,bursts}` |
-| `group_tree` | **`projectId`**, **`groupColumns`** (array of IDs), Filters, `groupGranularities=[]`, `timeColumn?` (column ID) | `{columns,nodes,total}`; nodes contain `{value,label,count,children,range?,first?,last?}` |
+| `group_tree` | **`projectId`**, **`groupColumns`** (array of IDs), Filters, `groupGranularities=[]`, `timeColumn?` (column ID) | `{columns,nodes,total,resultToken?,datetimeFormats?}`. Nodes contain `{value,label,count,children,range?,first?,last?}` |
 | `surround` | **`projectId`**, **`rowIndex`**, **`column`**, **`mode`**, **`count`**, `offset?`, `limit?`, `pageColumns?` | `{rows,offset,total}` in datetime order |
 | `dupes` | **`projectId`**, **`columns`** (array of IDs), **`mode`**, `offset?`, `limit?`, `pageColumns?` | `{rows,offset,total}` in imported-row order |
 | `diff` | **`projectIdA`**, **`projectIdB`**, **`keyColumns`** (array), `destination?`, `allowOverwrite=false` | `{entries,status_counts}`; optional CSV output |

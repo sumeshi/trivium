@@ -8,7 +8,7 @@ use crate::{
     models::ProjectSummary, project_io::ProjectColumns, store::ProjectsStore,
 };
 
-use super::{build_tree, GroupTreeNode, GroupTreePayload};
+use super::{build_tree, BTreeMap, GroupTreeNode, GroupTreePayload, ResultRequest};
 use crate::ops::derived_csv;
 
 const GROUP_CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
@@ -44,7 +44,9 @@ impl SortDirection {
 #[derive(Debug, Deserialize)]
 pub struct OpenGroupCsvPayload {
     #[serde(flatten)]
-    groups: GroupTreePayload,
+    groups: ResultRequest<GroupTreePayload>,
+    #[serde(default, rename = "expectedDatetimeFormats")]
+    expected_datetime_formats: BTreeMap<String, Option<String>>,
     #[serde(default, rename = "groupSortBy")]
     sort_by: SortKey,
     #[serde(default, rename = "groupSortDirection")]
@@ -53,7 +55,7 @@ pub struct OpenGroupCsvPayload {
 
 impl OpenGroupCsvPayload {
     pub fn project_id(&self) -> uuid::Uuid {
-        self.groups.project_id
+        self.groups.action.project_id
     }
 }
 
@@ -62,10 +64,16 @@ pub fn open_group_csv(
     payload: OpenGroupCsvPayload,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    let include_times = payload.groups.time_column.is_some();
-    let granularities = payload.groups.group_granularities.clone();
+    let include_times = payload.groups.action.time_column.is_some();
+    let granularities = payload.groups.action.group_granularities.clone();
     // Use a fixed fractional width for the generated timestamp columns.
-    let (source, mut result) = build_tree(store, payload.groups, job, SecondsFormat::Nanos)?;
+    let (source, mut result) = build_tree(
+        store,
+        payload.groups,
+        payload.expected_datetime_formats,
+        job,
+        SecondsFormat::Nanos,
+    )?;
     sort_tree(&mut result.nodes, payload.sort_by, payload.sort_direction);
     let columns = ProjectColumns::from_meta(&source);
     let mut headers: Vec<_> = result.columns.iter().map(|id| columns.label(id)).collect();

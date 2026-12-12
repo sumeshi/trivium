@@ -1,5 +1,9 @@
 //! Nearby source events become an ordinary, independently annotated result case.
-use std::{collections::HashMap, io::Write, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    io::Write,
+    path::Path,
+};
 
 use anyhow::Context;
 use polars::prelude::DataFrame;
@@ -39,6 +43,9 @@ pub struct OpenNearbyCsvPayload {
     pub row_index: usize,
     pub column_id: String,
     pub minutes: u32,
+    #[serde(default)]
+    #[ts(as = "Option<BTreeMap<String, Option<String>>>", optional)]
+    pub expected_datetime_formats: BTreeMap<String, Option<String>>,
 }
 
 pub fn open_nearby_csv(
@@ -51,6 +58,7 @@ pub fn open_nearby_csv(
         return Err(AppError::Message("Choose a positive time window.".into()));
     }
     let (source, _) = store.project_data(&payload.project_id)?;
+    derived_csv::check_datetime_formats(&source, &payload.expected_datetime_formats)?;
     let datetime_format = source.datetime_format(&payload.column_id)?;
     let anchor = get_cell_with_meta(store, &source, payload.row_index, &payload.column_id, job)?
         .datetime_nanos

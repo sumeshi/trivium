@@ -215,9 +215,12 @@ const calls=[];
 const condition={column:'',op:'contains',values:['keep'],negated:false};
 const filters=writable({search:'',searchColumns:['message'],flagFilter:'all',bookmarkedOnly:false,condition});
 const occurrence={timestamp:'2026-12-02T00:00:00.000000001Z',rowIndex:42};
+let pending=false;
 globalThis.__annotations=writable({});
 globalThis.__workspace={
+ annotationResultPending:()=>pending,
  backend:writable({groupTree:async request=>{calls.push(request);return {columns:request.groupColumns,
+  resultToken:'displayed',datetimeFormats:{timestamp:null},
   nodes:[{label:'alpha',value:'alpha',count:2,children:[],first:occurrence,last:occurrence}],total:2};}}),
  columnFormats:writable({}),columnLabels:writable(new Map()),appliedFilters:filters,
  projectDetail:writable({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}}),
@@ -235,7 +238,12 @@ try{
  assert.equal(panel.$capture_state().tree.nodes[0].first.rowIndex,42);
  panel.$capture_state().openResults();
  const {requestId,...scope}=calls[0];
- assert.deepEqual(exports,[{...scope,groupSortBy:'name',groupSortDirection:'asc'}]);
+ assert.deepEqual(exports,[{...scope,groupSortBy:'name',groupSortDirection:'asc',
+  expectedResultToken:'displayed',expectedDatetimeFormats:{timestamp:null}}]);
+ pending=true;
+ panel.$capture_state().openResults();
+ assert.equal(exports.length,1);
+ pending=false;
  panel.$capture_state().jumpOccurrence(42);
  assert.deepEqual(jumps,[42]);
  panel.$set({openingResults:true,jumpReady:false});

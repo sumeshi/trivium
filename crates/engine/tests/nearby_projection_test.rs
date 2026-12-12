@@ -69,6 +69,7 @@ fn check_batch_reads(case_name: &str, timestamps: &[usize]) {
     let result = open_nearby_csv(
         &store,
         OpenNearbyCsvPayload {
+            expected_datetime_formats: Default::default(),
             project_id: case.meta.id,
             row_index: rows / 2,
             column_id: case.meta.columns[0].id.clone(),

@@ -291,7 +291,10 @@
 
   const submitNearbyDialog = (intent: NearbyIntent) => {
     closeNearbyDialog();
-    if (!closing && intent.projectId === projectId) dispatch('nearby', intent);
+    if (!closing && intent.projectId === projectId) {
+      const pattern = $projectDetail?.project.meta.datetime_formats?.[intent.columnId] ?? null;
+      dispatch('nearby', { ...intent, expectedDatetimeFormats: { [intent.columnId]: pattern } });
+    }
   };
 
   const openCellMenu = (event: MouseEvent | KeyboardEvent, row: CachedRow, column = '') => {

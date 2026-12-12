@@ -212,6 +212,7 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
         let nearby = open_nearby_csv(
             &store,
             OpenNearbyCsvPayload {
+                expected_datetime_formats: Default::default(),
                 project_id: source.id,
                 row_index: 0,
                 column_id: time_column.clone(),

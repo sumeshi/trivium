@@ -19,6 +19,9 @@ pub struct ExtractPayload {
     pub format: FormatDefinition,
     #[serde(default)]
     pub scope: ExtractScope,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_result_token: Option<String>,
     #[serde(flatten)]
     pub spec: QuerySpec,
 }
