@@ -1,0 +1,85 @@
+name: macOS preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - .github/workflows/macos.yml
+      - src-tauri/tauri.macos.conf.json
+      - tests/native/macos_launch.swift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check build environment
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          rustup show active-toolchain
+          npm ci
+          python tests/check_build_identity.py
+          python scripts/third_party_licenses.py --check
+
+      - name: Build ad-hoc signed app
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: npm run tauri -- build --ci -- --locked
+
+      - name: Verify the packaged app and open its window
+        run: |
+          app=target/release/bundle/macos/Trivium.app
+          version=$(node -p "require('./package.json').version")
+          archive="trivium-macos-${{ matrix.arch }}-v$version-preview.zip"
+          ditto -c -k --keepParent "$app" "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/preview"
+          app="$RUNNER_TEMP/preview/Trivium.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          exe=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$exe" -verify_arch ${{ matrix.arch }}
+          cmp LICENSE "$app/Contents/Resources/LICENSE"
+          cmp THIRD_PARTY_LICENSES.txt "$app/Contents/Resources/THIRD_PARTY_LICENSES.txt"
+          swift tests/native/macos_launch.swift "$app"
+
+      - name: Test desktop and CLI
+        run: |
+          cargo test --locked -p trivium-desktop --features custom-protocol
+          cargo test --locked -p trivium-engine --test cli_test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trivium-macos-${{ matrix.arch }}-preview
+          path: trivium-macos-*-preview.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

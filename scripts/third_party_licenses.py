@@ -12,6 +12,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'THIRD_PARTY_LICENSES.txt'
 SYSTEM_MARKER = '\n=== Linux distribution components ===\n'
+RUST_TARGETS = ('x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc', 'aarch64-apple-darwin', 'x86_64-apple-darwin')
 
 
 class LicenseHTML(HTMLParser):
@@ -27,20 +28,21 @@ class LicenseHTML(HTMLParser):
             self.parts.append('\n')
 
 
-def lock_header():
-    return '\n'.join(f'{name} SHA256: {hashlib.sha256((ROOT / name).read_text(encoding="utf-8").encode()).hexdigest()}'
-                     for name in ('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml'))
+def dependency_header():
+    hashes = [f'{name} SHA256: {hashlib.sha256((ROOT / name).read_text(encoding="utf-8").encode()).hexdigest()}'
+              for name in ('Cargo.lock', 'package-lock.json', 'rust-toolchain.toml')]
+    return '\n'.join([*hashes, 'Rust targets: ' + ', '.join(RUST_TARGETS)])
 
 
 def license_files(directory):
     return sorted(path for path in directory.rglob('*') if path.is_file()
                   and re.match(r'^(?:licen[cs]e|copying|copyright|notice|unlicense)(?:[._-]|$)|^third[-_ ]?party[-_ ]?(?:notices?|licen[cs]es?)', path.name, re.I)
-                  and 'node_modules' not in path.relative_to(directory).parts)
+                  and path.suffix != '.rs' and 'node_modules' not in path.relative_to(directory).parts)
 
 
 def cargo_packages():
     packages = {}
-    for target in ('x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'):
+    for target in RUST_TARGETS:
         metadata = json.loads(subprocess.check_output([
             'cargo', 'metadata', '--locked', '--offline', '--format-version', '1',
             '--filter-platform', target], cwd=ROOT, text=True))
@@ -61,8 +63,8 @@ def cargo_packages():
 
 def generate():
     overrides = json.loads((ROOT / 'scripts/license_overrides.json').read_text(encoding='utf-8'))
-    sections = ['Trivium third-party copyright notices and license terms', lock_header(),
-                'Includes Rust dependencies for Linux/Windows (including build tools) and npm production dependencies.\n'
+    sections = ['Trivium third-party copyright notices and license terms', dependency_header(),
+                'Includes Rust dependencies (including build tools) and npm production dependencies.\n'
                 'License alternatives are reproduced as supplied; inclusion does not imply that every component is used on every platform.\n'
                 'Source archives are available from https://crates.io/crates/<name>/<version> and https://www.npmjs.com/package/<name>/v/<version>.']
     sysroot = Path(subprocess.check_output(['rustc', '--print', 'sysroot'], text=True).strip())
@@ -72,6 +74,7 @@ def generate():
     rust = LicenseHTML()
     rust.feed(rust_notice.read_text(encoding='utf-8'))
     sections.append('\n=== Rust Standard Library ===\n' + ''.join(rust.parts))
+    shared = {}
     for package in cargo_packages():
         name = f"{package['name']}@{package['version']}"
         directory = Path(package['manifest_path']).parent
@@ -80,12 +83,16 @@ def generate():
         if files:
             for file in files:
                 text += f'\n--- {file.relative_to(directory)} ---\n' + file.read_text(encoding='utf-8', errors='replace') + '\n'
-        else:
-            notice = overrides.get(name)
-            if not notice:
-                raise RuntimeError(f'Missing license text for {name}; add its upstream license to scripts/license_overrides.json')
+        elif notice := overrides.get(name):
             text += f"\nUpstream license: {notice['source']}\n\n{notice['text']}\n"
+        elif (notice := overrides.get(package['repository'])) and notice['license'] in (package['license'] or '').split(' OR '):
+            shared[notice['source']] = notice['text']
+            text += f"\nShared {notice['license']} license: {notice['source']}\n"
+        else:
+            raise RuntimeError(f'Missing license text for {name}; add its upstream license to scripts/license_overrides.json')
         sections.append(text)
+    for source, terms in shared.items():
+        sections.append(f'\n=== Shared Rust license: {source} ===\n\n{terms}\n')
     lock = json.loads((ROOT / 'package-lock.json').read_text())
     for path, record in sorted(lock['packages'].items()):
         if not path or record.get('dev') or record.get('optional'):
@@ -139,11 +146,11 @@ def include_system():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--check', action='store_true', help='Check that the notice matches both dependency lockfiles')
+    mode.add_argument('--check', action='store_true', help='Check dependency lockfiles, toolchain and target coverage')
     mode.add_argument('--include-system', action='store_true', help='Append original Linux runtime component notices before bundling')
     args = parser.parse_args()
     if args.check:
-        if not OUTPUT.is_file() or lock_header() not in OUTPUT.read_text(encoding='utf-8'):
+        if not OUTPUT.is_file() or dependency_header() not in OUTPUT.read_text(encoding='utf-8'):
             parser.error('Dependency notices are missing or stale; run npm ci, cargo fetch, and python scripts/third_party_licenses.py')
     elif args.include_system:
         include_system()
