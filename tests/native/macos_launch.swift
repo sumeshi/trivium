@@ -11,19 +11,32 @@ func hasWindow(_ pid: pid_t) -> Bool {
     } ?? false
 }
 
-let bundle = URL(fileURLWithPath: CommandLine.arguments[1])
-let config = NSWorkspace.OpenConfiguration()
-config.createsNewApplicationInstance = true
-let app = try await NSWorkspace.shared.openApplication(at: bundle, configuration: config)
-defer { app.terminate() }
+let bundle = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+let deadline = Date().addingTimeInterval(30)
+var app: NSRunningApplication?
+var visibleSince: Date?
 
-for _ in 0..<60 {
-    if app.isTerminated { break }
-    if app.isFinishedLaunching && hasWindow(app.processIdentifier) { break }
-    try await Task.sleep(nanoseconds: 500_000_000)
+while Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    if app == nil {
+        app = NSWorkspace.shared.runningApplications.first {
+            $0.bundleURL?.resolvingSymlinksInPath().path == bundle.path
+        }
+    }
+    guard let running = app else { continue }
+    if running.isTerminated { break }
+    if hasWindow(running.processIdentifier) {
+        let start = visibleSince ?? Date()
+        visibleSince = start
+        if Date().timeIntervalSince(start) >= 2 {
+            print("Trivium opened a window from the packaged app.")
+            running.terminate()
+            exit(0)
+        }
+    } else {
+        visibleSince = nil
+    }
 }
-try await Task.sleep(nanoseconds: 2_000_000_000)
-guard !app.isTerminated && app.isFinishedLaunching && hasWindow(app.processIdentifier) else {
-    fatalError("Trivium did not keep a visible window open")
-}
-print("Trivium opened a window from the packaged app.")
+app?.terminate()
+print(app == nil ? "::error::Trivium did not start" : "::error::Trivium did not keep a visible window open")
+exit(1)

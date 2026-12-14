@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
@@ -38,7 +38,7 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -50,13 +50,20 @@ jobs:
           python tests/check_build_identity.py
           python scripts/third_party_licenses.py --check
 
+      - name: Compile window check
+        shell: bash
+        run: |
+          swiftc tests/native/macos_launch.swift -o "$RUNNER_TEMP/check-window" 2>&1 |
+            sed '/error: /s/^/::error::/'
+
       - name: Build ad-hoc signed app
         env:
           APPLE_SIGNING_IDENTITY: '-'
         run: npm run tauri -- build --ci -- --locked
 
-      - name: Verify the packaged app and open its window
+      - name: Verify the packaged app
         run: |
+          trap 'echo "::error::Package check failed at $BASH_COMMAND"' ERR
           app=target/release/bundle/macos/Trivium.app
           version=$(node -p "require('./package.json').version")
           archive="trivium-macos-${{ matrix.arch }}-v$version-preview.zip"
@@ -69,7 +76,12 @@ jobs:
           lipo "$app/Contents/MacOS/$exe" -verify_arch ${{ matrix.arch }}
           cmp LICENSE "$app/Contents/Resources/LICENSE"
           cmp THIRD_PARTY_LICENSES.txt "$app/Contents/Resources/THIRD_PARTY_LICENSES.txt"
-          swift tests/native/macos_launch.swift "$app"
+
+      - name: Launch the extracted app and verify its window
+        run: |
+          app="$RUNNER_TEMP/preview/Trivium.app"
+          open -n "$app"
+          "$RUNNER_TEMP/check-window" "$app"
 
       - name: Test desktop and CLI
         run: |
