@@ -1,18 +1,11 @@
 name: Linux build
 
 on:
-  push:
-    branches: [ develop ]
-    paths-ignore: ['**/*.md', 'assets/**']
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: linux-build-${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
 
 jobs:
   build-deb:

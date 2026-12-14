@@ -7,6 +7,7 @@ on:
     branches: [ develop ]
     paths-ignore: ['**/*.md', 'assets/**']
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: native-smoke-${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/develop')) && github.ref || github.run_id }}
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/develop' && '["windows-latest"]' || '["ubuntu-24.04", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:

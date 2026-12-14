@@ -1,23 +1,14 @@
-name: macOS preview
+name: macOS build
 
 on:
   workflow_dispatch:
-  push:
-    branches: [develop]
-    paths:
-      - .github/workflows/macos.yml
-      - src-tauri/tauri.macos.conf.json
-      - tests/native/macos_launch.swift
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: macos-preview-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  preview:
+  build:
     strategy:
       fail-fast: false
       matrix:
@@ -66,10 +57,10 @@ jobs:
           trap 'echo "::error::Package check failed at $BASH_COMMAND"' ERR
           app=target/release/bundle/macos/Trivium.app
           version=$(node -p "require('./package.json').version")
-          archive="trivium-macos-${{ matrix.arch }}-v$version-preview.zip"
+          archive="trivium-macos-${{ matrix.arch }}-v$version.zip"
           ditto -c -k --keepParent "$app" "$archive"
-          ditto -x -k "$archive" "$RUNNER_TEMP/preview"
-          app="$RUNNER_TEMP/preview/Trivium.app"
+          ditto -x -k "$archive" "$RUNNER_TEMP/extracted"
+          app="$RUNNER_TEMP/extracted/Trivium.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
           exe=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
@@ -79,7 +70,7 @@ jobs:
 
       - name: Launch the extracted app and verify its window
         run: |
-          app="$RUNNER_TEMP/preview/Trivium.app"
+          app="$RUNNER_TEMP/extracted/Trivium.app"
           open -n "$app"
           "$RUNNER_TEMP/check-window" "$app"
 
@@ -88,10 +79,27 @@ jobs:
           cargo test --locked -p trivium-desktop --features custom-protocol
           cargo test --locked -p trivium-engine --test cli_test
 
-      - uses: actions/upload-artifact@v4
+      - name: Build and verify standalone CLI
+        run: |
+          cargo build --locked --release -p trivium-engine --bin trivium-cli
+          cli=target/release/trivium-cli
+          codesign --force --sign - "$cli"
+          codesign --verify --strict "$cli"
+          lipo "$cli" -verify_arch ${{ matrix.arch }}
+          "$cli" --version
+          python scripts/package_artifacts.py --output target/artifacts/cli "$cli"
+
+      - uses: actions/upload-artifact@v5
         with:
-          name: trivium-macos-${{ matrix.arch }}-preview
-          path: trivium-macos-*-preview.zip
+          name: trivium-macos-${{ matrix.arch }}
+          path: trivium-macos-${{ matrix.arch }}-v*.zip
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: trivium-cli-macos-${{ matrix.arch }}
+          path: target/artifacts/cli/
+          if-no-files-found: error
           retention-days: 7

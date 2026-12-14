@@ -23,7 +23,10 @@ fn main() {
     #[cfg(all(target_os = "windows", debug_assertions))]
     let (context, native_window) =
         native_test::prepare(context).expect("invalid Windows native automation configuration");
-    tauri::Builder::new()
+    let builder = tauri::Builder::new();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macos_menu);
+    builder
         .manage(CloseState::default())
         .manage(DroppedSources::default())
         .plugin(tauri_plugin_fs::init())
@@ -121,6 +124,35 @@ fn main() {
                 }
             }
         });
+}
+
+#[cfg(target_os = "macos")]
+fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+
+    // AppKit's predefined Quit bypasses the window close and save checks.
+    let menu = Menu::default(app)?;
+    let title = PredefinedMenuItem::quit(app, None)?.text()?;
+    if let Some(MenuItemKind::Submenu(application)) = menu.items()?.first() {
+        for item in application.items()? {
+            let MenuItemKind::Predefined(item) = item else {
+                continue;
+            };
+            if item.text()? == title {
+                let quit = MenuItem::new(app, title, true, Some("Cmd+Q"))?;
+                application.remove(&item)?;
+                application.append(&quit)?;
+                let id = quit.id().clone();
+                app.on_menu_event(move |app, event| {
+                    if event.id == id {
+                        request_app_close(app);
+                    }
+                });
+                break;
+            }
+        }
+    }
+    Ok(menu)
 }
 
 // Fixed phase names only; no case paths, values or environment contents.

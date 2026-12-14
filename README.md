@@ -189,14 +189,13 @@ Automation exports require `allowOverwrite: true` to replace an existing file.
 
 ## Installation
 
-Prebuilt binaries are available for **Windows (x64)** and **Linux (x64)**:
+Download the desktop app for your platform from [GitHub Releases](https://github.com/sumeshi/trivium/releases). The optional CLI is a separate ZIP for each platform.
 
-- **Windows:** Portable `.exe` in a ZIP archive
-- **Linux:** `.deb` package or AppImage in a ZIP archive
+- **Windows x64** — Portable `.exe` in a ZIP archive. Requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+- **Linux x64** — Debian package or AppImage in a ZIP archive.
+- **macOS 15 or later (experimental)** — Unzip `Trivium.app` and move it to Applications. Choose `arm64` for Apple Silicon or `x64` for Intel.
 
-Download the latest version for your platform from [GitHub Releases](https://github.com/sumeshi/trivium/releases).
-
-The Windows version requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). Install it first if it is not already available.
+The macOS builds are ad-hoc signed and have not been notarized by Apple. macOS may block the first launch. See [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
 
 ### Upgrading to 0.6
 
