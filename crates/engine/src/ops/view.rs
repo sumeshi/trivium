@@ -2,6 +2,7 @@ use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -147,36 +148,78 @@ fn valid_format(value: &Value) -> bool {
         })
 }
 
-fn valid_editor_node(node: &Value) -> bool {
-    if !node["id"].is_string() {
+fn normalize_map<T>(values: &mut HashMap<String, T>) -> Result<(), AppError> {
+    if values
+        .keys()
+        .any(|id| id.bytes().any(|b| b.is_ascii_uppercase()))
+    {
+        for (mut id, value) in std::mem::take(values) {
+            id.make_ascii_lowercase();
+            if values.insert(id, value).is_some() {
+                return Err(AppError::Message("Duplicate view column.".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn normalize_column(value: &mut Value) {
+    if let Value::String(id) = value {
+        id.make_ascii_lowercase();
+    }
+}
+
+fn normalize_columns(value: &mut Value) {
+    if let Some(columns) = value.as_array_mut() {
+        columns.iter_mut().for_each(normalize_column);
+    }
+}
+
+fn unique_id(node: &Value, ids: &mut HashSet<String>) -> bool {
+    node["id"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty() && ids.insert(id.to_owned()))
+}
+
+fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
+    if !unique_id(node, ids) {
         return false;
     }
     let leaf = node["negated"].is_boolean();
     match node["type"].as_str() {
         Some("group") => {
+            if let Some(column) = node.pointer_mut("/period/column") {
+                normalize_column(column);
+            }
             matches!(node["kind"].as_str(), Some("and" | "or"))
                 && node["collapsed"].is_boolean()
                 && node.get("literalEmpty").is_none_or(|v| v == true)
                 && node["children"]
-                    .as_array()
-                    .is_some_and(|items| items.iter().all(valid_editor_node))
+                    .as_array_mut()
+                    .is_some_and(|items| items.iter_mut().all(|item| valid_editor_node(item, ids)))
                 && node.get("snippets").is_none_or(|v| {
                     v.as_array().is_some_and(|items| {
                         items
                             .iter()
-                            .all(|item| item["id"].is_string() && valid_format(&item["format"]))
+                            .all(|item| unique_id(item, ids) && valid_format(&item["format"]))
                     })
                 })
         }
         Some("condition") => {
+            normalize_column(&mut node["column"]);
             leaf && node["column"].is_string()
                 && node["value"].is_string()
+                && node["op"].is_string()
                 && crate::condition::Op::deserialize(&node["op"]).is_ok()
                 && node.get("exact").is_none_or(Value::is_boolean)
                 && node.get("searchScope").is_none_or(|v| v == true)
-                && node.get("sourceValues").is_none_or(strings)
+                && node.get("sourceValues").is_none_or(|values| {
+                    Vec::<&str>::deserialize(values)
+                        .is_ok_and(|parts| node["value"] == parts.join(","))
+                })
         }
         Some("format") => {
+            normalize_columns(&mut node["columns"]);
             leaf && strings(&node["columns"])
                 && valid_format(&node["format"])
                 && node.get("equals").is_none_or(Value::is_string)
@@ -184,6 +227,43 @@ fn valid_editor_node(node: &Value) -> bool {
         Some("tag") => leaf && node["tag"].is_string(),
         _ => false,
     }
+}
+
+fn normalize_view_columns(state: &mut ViewState) -> Result<(), AppError> {
+    for id in state
+        .hidden_columns
+        .iter_mut()
+        .chain(state.column_order.iter_mut().flatten())
+        .chain(state.frozen_through.iter_mut())
+    {
+        id.make_ascii_lowercase();
+    }
+    normalize_map(&mut state.column_widths)?;
+    if let Some(formats) = &mut state.column_formats {
+        normalize_map(formats)?;
+    }
+    if let Some(panel) = &mut state.group_panel {
+        for path in ["/columns", "/filter/selection/columns"] {
+            if let Some(columns) = panel.pointer_mut(path) {
+                normalize_columns(columns);
+            }
+        }
+        if let Some(column) = panel.get_mut("timeColumn") {
+            normalize_column(column);
+        }
+        if let Some(map) = panel
+            .get_mut("granularities")
+            .and_then(Value::as_object_mut)
+        {
+            for (mut id, granularity) in std::mem::take(map) {
+                id.make_ascii_lowercase();
+                if map.insert(id, granularity).is_some() {
+                    return Err(AppError::Message("Duplicate grouping column.".into()));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
@@ -224,11 +304,12 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
             return Err(AppError::Message(format!("Unknown view column: {key:?}.")));
         }
     }
-    if state
-        .condition
-        .as_ref()
-        .is_some_and(|root| root["type"] != "group" || !valid_editor_node(root))
-    {
+    normalize_view_columns(state)?;
+    if state.condition.as_mut().is_some_and(|root| {
+        root["type"] != "group"
+            || root["id"] != "root"
+            || !valid_editor_node(root, &mut HashSet::new())
+    }) {
         return Err(AppError::Message(
             "View condition must be a GUI editor group or null.".into(),
         ));

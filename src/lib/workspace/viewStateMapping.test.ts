@@ -223,3 +223,12 @@ test("canonical composite flags restore from the current DTO", () => {
   assert.equal(savedViewFromUnknown(malformed, columns), null);
   assert.deepEqual(viewStateWarnings(malformed, columns), ["flag filter"]);
 });
+
+test("saved editor IDs are unique across branches and displayed values match the query", () => {
+  const leaf = condition.children[0];
+  const restore = (children: unknown[]) => savedViewFromUnknown(stored({ condition: { ...condition, children } }), columns);
+  assert.equal(restore([leaf, { ...condition, id: "nested" }]), null);
+  assert.equal(restore([{ ...leaf, id: "root" }]), null);
+  assert.equal(restore([{ ...leaf, sourceValues: ["other"] }]), null);
+  assert.ok(restore([{ ...leaf, value: "a,b,c", sourceValues: ["a,b", "c"] }]));
+});
