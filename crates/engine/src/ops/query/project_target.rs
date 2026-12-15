@@ -38,17 +38,6 @@ pub struct ResolvedProjectTarget {
     pub(crate) result_token: Option<String>,
 }
 
-impl ResolvedProjectTarget {
-    pub(crate) fn check_result(&self, expected: Option<&str>) -> Result<(), AppError> {
-        if expected.is_some() && self.result_token.as_deref() != expected {
-            return Err(AppError::Message(
-                "The current results changed. Refresh the table and try again.".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
 pub(in crate::ops) fn hash_row_ids(
     mut hash: Sha256,
     ids: &[usize],
@@ -69,22 +58,12 @@ pub fn resolve_project_target(
     spec: &QuerySpec,
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
-    resolve_project_target_and_meta(store, project_id, spec, job).map(|(_, target)| target)
-}
-
-pub(in crate::ops) fn resolve_project_target_and_meta(
-    store: &ProjectsStore,
-    project_id: Uuid,
-    spec: &QuerySpec,
-    job: &JobContext,
-) -> Result<(ProjectMeta, ResolvedProjectTarget), AppError> {
     job.check_cancelled()?;
     let (meta, _) = store.project_data(&project_id)?;
     job.check_cancelled()?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
-    let target = resolve_project_target_with_resolved_labels(store, &meta, &spec, job)?;
-    Ok((meta, target))
+    resolve_project_target_with_resolved_labels(store, &meta, &spec, job)
 }
 
 /// Resolve a search whose original input was checked before replacing its labels.
@@ -116,41 +95,11 @@ pub(super) fn resolve_project_target_with_metadata(
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
     job.check_cancelled()?;
-    let project_id = meta.id;
-    let path = store.project_dir(&project_id).join("data.parquet");
     let (flags, version) = snapshot;
     let flags = Arc::new(flags);
     let annotated_total = count_flagged_rows(&flags, total_rows);
-    if is_unconditional_page(spec) {
-        job.check_cancelled()?;
-        return Ok(ResolvedProjectTarget {
-            total_rows,
-            columns,
-            ids: Arc::new((0..total_rows).collect()),
-            result_token: None,
-            annotated_total,
-            annotated_filtered: annotated_total,
-            flags,
-            annotation_version: version,
-        });
-    }
-    let token = result_cache::spec_depends_on_annotations(spec).then_some(version);
-    let key = result_cache::query_cache_key(
-        project_id,
-        spec,
-        &path,
-        meta.datetime_formats.as_ref(),
-        token,
-    );
-    let result = resolve_ordered(
-        store,
-        meta,
-        spec,
-        &columns,
-        key.clone(),
-        Some((&flags, version)),
-        job,
-    )?;
+    let (key, result) =
+        resolve_population(store, meta, spec, &columns, Some((&flags, version)), job)?;
     let annotated_filtered =
         result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
             Ok(result
@@ -169,6 +118,31 @@ pub(super) fn resolve_project_target_with_metadata(
         flags,
         annotation_version: version,
     })
+}
+
+pub(in crate::ops) fn resolve_population(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    spec: &QuerySpec,
+    columns: &[String],
+    snapshot: Option<(&HashMap<usize, FlagEntry>, AnnotationVersion)>,
+    job: &JobContext,
+) -> Result<(Option<result_cache::QueryCacheKey>, CachedResult), AppError> {
+    job.check_cancelled()?;
+    if is_unconditional_page(spec) {
+        return Ok((
+            None,
+            CachedResult::new((0..meta.total_records).collect(), 0, None),
+        ));
+    }
+    let path = store.project_dir(&meta.id).join("data.parquet");
+    let token = snapshot
+        .filter(|_| result_cache::spec_depends_on_annotations(spec))
+        .map(|(_, version)| version);
+    let key =
+        result_cache::query_cache_key(meta.id, spec, &path, meta.datetime_formats.as_ref(), token);
+    let result = resolve_ordered(store, meta, spec, columns, key.clone(), snapshot, job)?;
+    Ok((key, result))
 }
 
 pub(super) fn resolve_ordered(

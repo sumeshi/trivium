@@ -113,37 +113,37 @@ pub fn export_project_with_job(
     job.report_progress(0, Some(3), Some("Resolving export rows".into()));
     let mut source = AnalysisSource::open(store, payload.project_id, spec, job)?;
     if scope == "filtered" {
-        source
-            .target
-            .check_result(request.expected_result_token.as_deref())?;
+        source.check_result(request.expected_result_token.as_deref())?;
     }
-    source.target.ids = export_ids(
-        scope,
-        &payload,
-        source.target.total_rows,
-        &source.target.ids,
-    )?;
+    source.ids = export_ids(scope, &payload, source.meta.total_records, &source.ids)?;
     let destination = PathBuf::from(&payload.destination);
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
     let columns = match &payload.columns {
         Some(requested) => {
             let mut seen = HashSet::new();
+            let mut columns = Vec::with_capacity(requested.len());
             for name in requested {
-                if !source.target.columns.contains(name) {
-                    return Err(AppError::Message(format!(
+                let column = source.meta.column(name).ok_or_else(|| {
+                    AppError::Message(format!(
                         "Unknown export column '{}'. Choose columns from the current project.",
                         name
-                    )));
-                }
-                if !seen.insert(name) {
+                    ))
+                })?;
+                if !seen.insert(&column.id) {
                     return Err(AppError::Message(format!(
                         "Duplicate export column '{name}'."
                     )));
                 }
+                columns.push(column.id.clone());
             }
-            requested.clone()
+            columns
         }
-        None => source.target.columns.clone(),
+        None => source
+            .meta
+            .columns
+            .iter()
+            .map(|column| column.id.clone())
+            .collect(),
     };
     let include_annotations = payload.include_annotations.unwrap_or(true);
     if columns.is_empty() && !include_annotations {
@@ -203,16 +203,19 @@ pub fn export_project_with_job(
     })?;
     let projection = if columns.is_empty() {
         vec![source
-            .target
+            .meta
             .columns
             .first()
-            .cloned()
+            .map(|column| column.id.clone())
             .unwrap_or_else(|| INTERNAL_ROW_ID.to_string())]
     } else {
         columns.clone()
     };
     let reader = source.selected_reader(&projection)?;
-    let source_order = source.target.ids.windows(2).all(|ids| ids[0] < ids[1]);
+    let flags = include_annotations
+        .then(|| source.annotations(store, job))
+        .transpose()?;
+    let source_order = source.ids.windows(2).all(|ids| ids[0] < ids[1]);
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
     let rows = write_atomically(&destination, job, validate, |workspace, writer| {
@@ -223,8 +226,8 @@ pub fn export_project_with_job(
         let mut ranks = (!source_order)
             .then(|| {
                 RowRanks::new(
-                    source.target.total_rows,
-                    &source.target.ids,
+                    source.meta.total_records,
+                    &source.ids,
                     &workspace.join("ranks"),
                     job,
                 )
@@ -244,10 +247,10 @@ pub fn export_project_with_job(
                 let rank = if let Some(ranks) = &mut ranks {
                     ranks.get(id, job)?
                 } else {
-                    while ordinal < source.target.ids.len() && source.target.ids[ordinal] < id {
+                    while ordinal < source.ids.len() && source.ids[ordinal] < id {
                         ordinal += 1;
                     }
-                    if source.target.ids.get(ordinal) == Some(&id) {
+                    if source.ids.get(ordinal) == Some(&id) {
                         let rank = ordinal;
                         ordinal += 1;
                         Some(rank)
@@ -268,9 +271,9 @@ pub fn export_project_with_job(
                 .frame
                 .take(&IdxCa::from_vec("".into(), local))
                 .context("failed to select export batch")?;
-            let mut output = if include_annotations {
+            let mut output = if let Some(flags) = &flags {
                 annotations::annotation_series(
-                    annotations::build_annotations(&ids, &source.target.flags)
+                    annotations::build_annotations(&ids, flags)
                         .context("failed to encode annotation tags")?,
                     &plan,
                 )
@@ -314,7 +317,7 @@ pub fn export_project_with_job(
             written += ids.len();
             job.check_cancelled()?;
         }
-        if written != source.target.ids.len() {
+        if written != source.ids.len() {
             return Err(AppError::Message(
                 "Export rows changed while reading source data.".into(),
             ));

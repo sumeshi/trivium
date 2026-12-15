@@ -715,3 +715,25 @@ fn cancellation_and_annotation_failure_remove_an_imported_nearby_case() {
         case.assert_only_source();
     }
 }
+
+#[test]
+fn nearby_only_decodes_annotations_in_the_selected_time_window() {
+    let case = Case::new();
+    let path = case.store.database_path(&case.id);
+    let mut flags = HashMap::new();
+    for row in [0, 2] {
+        flags.insert(row, FlagEntry {
+            flag: "critical".into(),
+            memo: None,
+            tags: vec![],
+            bookmarked: false,
+        });
+    }
+    save_flags(&path, &flags).unwrap();
+    rusqlite::Connection::open(path).unwrap()
+        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=2", []).unwrap();
+    let mut payload = case.payload();
+    payload.column_id.make_ascii_uppercase();
+    let result = open_nearby_csv(&case.store, payload, &JobContext::none()).unwrap();
+    assert_eq!(load_flags(&case.store.database_path(&result.meta.id)).unwrap().len(), 1);
+}

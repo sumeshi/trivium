@@ -18,7 +18,6 @@ use crate::{
     project_io::{
         read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
     },
-    storage::load_flag_snapshot,
     store::ProjectsStore,
     value_utils::anyvalue_text,
 };
@@ -59,8 +58,9 @@ pub fn open_nearby_csv(
     }
     let (source, _) = store.project_data(&payload.project_id)?;
     derived_csv::check_datetime_formats(&source, &payload.expected_datetime_formats)?;
-    let datetime_format = source.datetime_format(&payload.column_id)?;
-    let anchor = get_cell_with_meta(store, &source, payload.row_index, &payload.column_id, job)?
+    let column = source.require_column(&payload.column_id)?;
+    let datetime_format = source.datetime_format(&column.id)?;
+    let anchor = get_cell_with_meta(store, &source, payload.row_index, &column.id, job)?
         .datetime_nanos
         .and_then(|value| value.parse::<i64>().ok())
         .ok_or_else(|| {
@@ -70,24 +70,22 @@ pub fn open_nearby_csv(
     let lower = (i128::from(anchor) - radius).max(i128::from(i64::MIN)) as i64;
     let upper = (i128::from(anchor) + radius).min(i128::from(i64::MAX)) as i64;
     let path = store.project_dir(&source.id).join("data.parquet");
-    // A source case is immutable; only its independent annotations are mutable.
-    let (flags, _) =
-        load_flag_snapshot(&store.database_path(&source.id)).map_err(AppError::from)?;
     let rows = nearby_rows(
         &path,
-        &payload.column_id,
+        &column.id,
         datetime_format.as_ref(),
         lower,
         upper,
         job,
     )?;
+    let mut flags = super::analysis_data::selected_annotations(store, &source, &rows, job)?;
     let mut remapped = HashMap::new();
     for (position, original) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {
             job.check_cancelled()?;
         }
-        if let Some(entry) = flags.get(original) {
-            remapped.insert(position, entry.clone());
+        if let Some(entry) = flags.remove(original) {
+            remapped.insert(position, entry);
         }
     }
     drop(flags);
@@ -103,11 +101,7 @@ pub fn open_nearby_csv(
         source_row,
         derived_csv::safe_name(&source.name)
     );
-    let timestamp_label = source
-        .columns
-        .iter()
-        .find(|column| column.id == payload.column_id)
-        .map_or(payload.column_id.as_str(), |column| column.label.as_str());
+    let timestamp_label = &column.label;
     let description = format!(
         "Nearby events from {} around source row {} ({} · ±{} minutes)",
         source.source_file_name.as_deref().unwrap_or(&source.name),

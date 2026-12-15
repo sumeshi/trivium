@@ -1,6 +1,6 @@
 //! Shared immutable-data/query snapshot for analysis and export entry points.
 
-use std::{borrow::Cow, path::PathBuf};
+use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::Arc};
 
 use polars::prelude::{DataType, Series};
 use uuid::Uuid;
@@ -9,22 +9,26 @@ use crate::{
     analysis::{datetime::DateTimeFormat, infer::series_kind_with_job, ColumnKind},
     error::AppError,
     jobs::JobContext,
-    models::ProjectMeta,
+    models::{FlagEntry, ProjectMeta},
     project_io::{
         read_page_rows_dataframe_with_job, read_project_columns_with_job, ProjectBatchReader,
     },
+    storage,
     store::ProjectsStore,
 };
 
 use super::{
     projects::{cached_column_kind, KindAccumulator},
-    query::{resolve_project_target_and_meta, QuerySpec, ResolvedProjectTarget},
+    query::{self, QuerySpec},
 };
 
 pub(crate) struct AnalysisSource {
     pub meta: ProjectMeta,
     pub path: PathBuf,
-    pub target: ResolvedProjectTarget,
+    pub ids: Arc<Vec<usize>>,
+    pub result_token: Option<String>,
+    pub annotation_version: storage::AnnotationVersion,
+    flags: Option<HashMap<usize, FlagEntry>>,
 }
 
 pub(super) struct AnalysisColumn<'a> {
@@ -47,23 +51,68 @@ impl AnalysisSource {
         spec: &QuerySpec,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        let (meta, target) = resolve_project_target_and_meta(store, project_id, spec, job)?;
+        job.check_cancelled()?;
+        let (meta, _, mut db) = store.open_project_data(&project_id)?;
+        let mut spec = spec.clone();
+        spec.resolve_search_labels(&meta.columns)?;
+        let path = store.project_dir(&project_id).join("data.parquet");
+        let tx = db.transaction().map_err(anyhow::Error::from)?;
+        let version = storage::annotation_state(&tx)?.version;
+        let flags = query::spec_depends_on_annotations(&spec)
+            .then(|| storage::load_flags_on(&tx))
+            .transpose()?;
+        drop(tx);
+        drop(db);
+        let columns = meta
+            .columns
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>();
+        let (_, result) = query::resolve_population(
+            store,
+            &meta,
+            &spec,
+            &columns,
+            flags.as_ref().map(|entries| (entries, version)),
+            job,
+        )?;
         Ok(Self {
-            path: store.project_dir(&project_id).join("data.parquet"),
+            path,
             meta,
-            target,
+            ids: result.ids,
+            result_token: result.result_token,
+            annotation_version: version,
+            flags,
         })
+    }
+
+    pub fn check_result(&self, expected: Option<&str>) -> Result<(), AppError> {
+        if expected.is_some() && self.result_token.as_deref() != expected {
+            return Err(AppError::Message(
+                "The current results changed. Refresh the table and try again.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn annotations(
+        &self,
+        store: &ProjectsStore,
+        job: &JobContext,
+    ) -> Result<Cow<'_, HashMap<usize, FlagEntry>>, AppError> {
+        match &self.flags {
+            Some(flags) => Ok(Cow::Borrowed(flags)),
+            None => selected_annotations(store, &self.meta, &self.ids, job).map(Cow::Owned),
+        }
     }
 
     pub fn columns(&self, requested: &[String], label: &str) -> Result<Vec<String>, AppError> {
         requested
             .iter()
             .map(|requested| {
-                self.target
-                    .columns
-                    .iter()
-                    .find(|column| column.eq_ignore_ascii_case(requested))
-                    .cloned()
+                self.meta
+                    .column(requested)
+                    .map(|c| c.id.clone())
                     .ok_or_else(|| {
                         AppError::Message(format!(
                             "Column '{}' not found in project {}.",
@@ -83,8 +132,8 @@ impl AnalysisSource {
         job.check_cancelled()?;
         let datetime_format = self.meta.datetime_format(column)?;
         let projection = [column.to_owned()];
-        let ids = self.target.ids.as_slice();
-        let (frame, rows, source_rows) = if ids.len() == self.target.total_rows {
+        let ids = self.ids.as_slice();
+        let (frame, rows, source_rows) = if ids.len() == self.meta.total_records {
             (
                 read_project_columns_with_job(&self.path, &projection, job),
                 Cow::Borrowed(ids),
@@ -156,13 +205,33 @@ impl AnalysisSource {
             }
         }
         let columns = &projection;
-        let reader = if self.target.ids.len() == self.target.total_rows {
+        let reader = if self.ids.len() == self.meta.total_records {
             ProjectBatchReader::open(&self.path, columns)
         } else {
-            ProjectBatchReader::for_rows(&self.path, columns, &self.target.ids)
+            ProjectBatchReader::for_rows(&self.path, columns, &self.ids)
         };
         reader.map_err(AppError::from)
     }
+}
+
+pub(super) fn selected_annotations(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    ids: &[usize],
+    job: &JobContext,
+) -> Result<HashMap<usize, FlagEntry>, AppError> {
+    job.check_cancelled()?;
+    let mut db = storage::existing_annotation_connection(&store.database_path(&meta.id))?;
+    let tx = db.transaction().map_err(anyhow::Error::from)?;
+    storage::annotation_state(&tx)?;
+    if ids.len() <= super::util::DEFAULT_PAGE_SIZE {
+        return Ok(storage::load_page_flags_on(&tx, ids, |_| Ok(()))?);
+    }
+    let selected = SelectedRows::new(meta.total_records, ids);
+    Ok(storage::load_matching_flags_on(&tx, |id| {
+        job.check_cancelled()?;
+        Ok(selected.contains(id))
+    })?)
 }
 
 /// A compact membership bitmap, independent of the result's display order.

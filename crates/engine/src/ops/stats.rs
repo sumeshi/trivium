@@ -57,7 +57,7 @@ fn column_stats_with_limits(
         .map_err(|error| AppError::Other(error.into()))?
         .dtype();
     let mut stats = StatsAccumulator::with_limits(&projection[0], dtype, limits);
-    let selected = SelectedRows::new(source.target.total_rows, &source.target.ids);
+    let selected = SelectedRows::new(source.meta.total_records, &source.ids);
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = batch

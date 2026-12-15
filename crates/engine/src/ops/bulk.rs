@@ -13,9 +13,10 @@ use crate::{
     store::ProjectsStore,
 };
 
+use super::analysis_data::AnalysisSource;
 use super::query::{
-    hash_row_ids, is_unconditional_page, resolve_project_target, resolve_project_target_and_meta,
-    selected_in_result, spec_token_json, QuerySpec, ResultRequest,
+    hash_row_ids, is_unconditional_page, selected_in_result, spec_token_json, QuerySpec,
+    ResultRequest,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -69,10 +70,9 @@ fn resolve_bulk_target(
     let mut spec = payload.spec.clone();
     let (ids, version) = match payload.target.as_str() {
         "filtered" => {
-            let (meta, resolved) =
-                resolve_project_target_and_meta(store, payload.project_id, &payload.spec, job)?;
+            let resolved = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
             resolved.check_result(request.expected_result_token.as_deref())?;
-            spec.resolve_search_labels(&meta.columns)?;
+            spec.resolve_search_labels(&resolved.meta.columns)?;
             (resolved.ids, resolved.annotation_version)
         }
         "all" | "selection" => {
@@ -101,7 +101,7 @@ fn resolve_bulk_target(
                 && !ids.is_empty()
                 && !is_unconditional_page(&membership)
             {
-                let resolved = resolve_project_target(store, payload.project_id, &membership, job)?;
+                let resolved = AnalysisSource::open(store, payload.project_id, &membership, job)?;
                 if selected_in_result(&ids, &resolved.ids, job)?.len() != ids.len() {
                     return Err(AppError::Message(
                         "Selected rows are no longer in the current result. Select again.".into(),

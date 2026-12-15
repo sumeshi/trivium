@@ -75,13 +75,14 @@ pub fn histogram_with_job(
         .range
         .as_ref()
         .map(|range| (range.min.as_str(), range.max.as_str()));
+    let flags = source.annotations(store, job)?;
     histogram_series_annotated_kind(
-        &payload.column,
+        &projection[0],
         &column.series,
         &column.rows,
         bucket_count,
         range,
-        |row| source.target.flags.get(&column.source_row(row)),
+        |row| flags.get(&column.source_row(row)),
         payload.focus,
         kind,
         payload.tag_breakdown,

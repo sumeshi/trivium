@@ -10,8 +10,8 @@ pub use annotations::{
     save_flags, upsert_flag,
 };
 pub(crate) use annotations::{
-    count_matching_flags_on, load_flags_on, load_page_flag_snapshot_on, load_page_flags_on,
-    patch_flag_if_current,
+    count_matching_flags_on, load_flags_on, load_matching_flags_on, load_page_flag_snapshot_on,
+    load_page_flags_on, patch_flag_if_current,
 };
 pub use metadata::{
     insert_project_meta, project_revision, project_was_registered, read_project_meta,

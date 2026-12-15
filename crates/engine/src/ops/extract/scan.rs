@@ -58,7 +58,7 @@ pub(super) fn build(
         ExtractScope::Filtered => (payload.spec, payload.expected_result_token),
     };
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
-    source.target.check_result(expected.as_deref())?;
+    source.check_result(expected.as_deref())?;
     let columns = source.columns(&payload.columns, "extraction columns")?;
     let mut unique = std::collections::HashSet::new();
     if columns.iter().any(|column| !unique.insert(column)) {
@@ -67,8 +67,8 @@ pub(super) fn build(
         ));
     }
     let json = JsonExtraction::from_project(&source.meta, &columns, &path, job)?;
-    let total_rows = source.target.total_rows;
-    let source_rows = source.target.ids.len();
+    let total_rows = source.meta.total_records;
+    let source_rows = source.ids.len();
     let name = source
         .meta
         .source_file_name
@@ -83,7 +83,7 @@ pub(super) fn build(
         "{} extracted from {} ({} source rows)",
         payload.format.name, name, source_rows
     );
-    let ids = (source_rows != total_rows).then(|| Arc::clone(&source.target.ids));
+    let ids = (source_rows != total_rows).then(|| Arc::clone(&source.ids));
     let generated = GeneratedHeaders::new(&source.meta);
     let headers = ["Value", "Count", "Rows"].map(|name| generated.metric(name));
     drop(source);

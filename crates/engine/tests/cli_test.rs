@@ -1245,3 +1245,73 @@ fn conditional_view_updates_preserve_external_edits_and_validate_display_values(
     other.finish();
     cli.finish();
 }
+
+#[test]
+fn editor_identity_and_display_values_are_checked_before_saving() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.csv");
+    fs::write(&path, "event\nhello\nworld\n").unwrap();
+    let mut cli = Session::start(root.path());
+    let id = &cli.call("import", json!({"path":path}))["meta"]["id"];
+    let leaf = json!({"type":"condition","id":"a","op":"eq","column":"C000001",
+        "value":"hello","sourceValues":["hello"],"negated":false});
+    let group = |children: Value| json!({"id":"root","kind":"and","type":"group","collapsed":false,"children":children});
+    let mut mismatched = leaf.clone();
+    mismatched["sourceValues"] = json!(["world"]);
+    for children in [json!([leaf,leaf]), json!([mismatched])] {
+        let result = cli.request("save_view", json!({"projectId":id,"state":{"version":1,"condition":group(children)}}));
+        assert_eq!(result["ok"], false);
+    }
+    assert_eq!(cli.call("load_view", json!({"projectId":id}))["status"], "missing");
+    cli.call("save_view", json!({"projectId":id,"state":{"version":1,"condition":group(json!([leaf])),
+        "hiddenColumns":["C000001"],"columnOrder":["C000001"],"frozenThrough":"C000001",
+        "columnWidths":{"C000001":123},"columnFormats":{"C000001":"iso"}}}));
+    let saved = cli.call("load_view", json!({"projectId":id}));
+    let state = &saved["state"];
+    assert_eq!(state["condition"]["children"][0]["column"], "c000001");
+    assert_eq!(state["hiddenColumns"][0], "c000001");
+    assert_eq!(state["columnOrder"][0], "c000001");
+    assert_eq!(state["frozenThrough"], "c000001");
+    assert_eq!(state["columnWidths"]["c000001"].as_f64(), Some(123.0));
+    assert_eq!(state["columnFormats"]["c000001"], "iso");
+    let duplicate = json!({"version":1,"columnWidths":{"c000001":123,"C000001":456}});
+    assert_eq!(cli.request("save_view", json!({"projectId":id,"state":duplicate}))["ok"], false);
+    assert_eq!(cli.call("load_view", json!({"projectId":id})), saved);
+}
+
+#[test]
+fn analysis_and_csv_only_decode_annotations_they_need() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.csv");
+    fs::write(&path, "n,event\n1,hello\n2,world\n").unwrap();
+    let mut cli = Session::start(root.path());
+    let id = &cli.call("import", json!({"path":path}))["meta"]["id"];
+    for index in 0..2 {
+        cli.call("update_flag", json!({"projectId":id,"row_index":index,"flag":"critical"}));
+    }
+    let db = root.path().join("projects").join(id.as_str().unwrap()).join("project.sqlite");
+    rusqlite::Connection::open(db).unwrap()
+        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=1", []).unwrap();
+    cli.call("cell", json!({"projectId":id,"columnId":"C000001","rowIndex":0}));
+    let page = cli.call("query", json!({"projectId":id,"pageColumns":["C000001"],"limit":1}));
+    assert_eq!(page["rows"][0]["cells"]["c000001"]["text"], "1");
+    let duplicate = cli.request("query", json!({"projectId":id,"pageColumns":["C000001","c000001"],"limit":1}));
+    assert_eq!(duplicate["ok"], false);
+    let preview = cli.call("bulk_preview", json!({"projectId":id,"target":"filtered","search":"hello","flag":"safe"}));
+    assert_eq!(preview["count"], 1);
+    cli.call("stats", json!({"projectId":id,"column":"C000001"}));
+    cli.call("group_tree", json!({"projectId":id,"groupColumns":["C000002"]}));
+    let hist = cli.call("histogram", json!({"projectId":id,"column":"C000001","search":"hello"}));
+    let flags: u64 = hist["buckets"].as_array().unwrap().iter()
+        .map(|b| b["flags"]["critical"].as_u64().unwrap()).sum();
+    assert_eq!(flags, 1);
+    let bare = cli.call("export", json!({"projectId":id,"columns":["C000001"],"includeAnnotations":false,
+        "destination":root.path().join("plain.csv")}));
+    assert_eq!(bare["rows"], 2);
+    let selected = cli.call("export", json!({"projectId":id,"scope":"selected","rowIndices":[0],
+        "destination":root.path().join("selected.csv")}));
+    assert_eq!(selected["rows"], 1);
+    let all = root.path().join("all.csv");
+    assert_eq!(cli.request("export", json!({"projectId":id,"destination":all}))["ok"], false);
+    assert!(!all.exists());
+}

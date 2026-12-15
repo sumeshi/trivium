@@ -132,9 +132,7 @@ fn build_tree(
         ..Default::default()
     };
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
-    source
-        .target
-        .check_result(request.expected_result_token.as_deref())?;
+    source.check_result(request.expected_result_token.as_deref())?;
     super::derived_csv::check_datetime_formats(&source.meta, &expected_datetime_formats)?;
     let resolved = source.columns(&requested, "group columns")?;
     let unique: std::collections::HashSet<_> = resolved.iter().collect();
@@ -189,8 +187,8 @@ fn build_tree(
         .collect();
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
-    let total = source.target.ids.len();
-    let selected = SelectedRows::new(source.target.total_rows, &source.target.ids);
+    let total = source.ids.len();
+    let selected = SelectedRows::new(source.meta.total_records, &source.ids);
     let mut reader = source.selected_reader(&projected)?;
     let mut tree = GroupTreeBuilder::default();
     let mut labels = Vec::with_capacity(resolved.len());
@@ -287,7 +285,7 @@ fn build_tree(
             columns: resolved,
             nodes,
             total,
-            result_token: source.target.result_token,
+            result_token: source.result_token,
             datetime_formats,
         },
     ))

@@ -69,14 +69,21 @@ pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, Ann
 }
 
 pub(crate) fn load_flags_on(tx: &rusqlite::Transaction<'_>) -> Result<HashMap<usize, FlagEntry>> {
+    load_matching_flags_on(tx, |_| Ok(true))
+}
+
+pub(crate) fn load_matching_flags_on(
+    tx: &rusqlite::Transaction<'_>,
+    mut include: impl FnMut(usize) -> Result<bool>,
+) -> Result<HashMap<usize, FlagEntry>> {
     let mut statement = tx.prepare("SELECT row_id,entry FROM annotations ORDER BY row_id")?;
     let mut rows = statement.query([])?;
     let mut flags = HashMap::new();
     while let Some(row) = rows.next()? {
-        flags.insert(
-            usize::try_from(row.get::<_, i64>(0)?)?,
-            serde_json::from_str(&row.get::<_, String>(1)?)?,
-        );
+        let id = usize::try_from(row.get::<_, i64>(0)?)?;
+        if include(id)? {
+            flags.insert(id, serde_json::from_str(&row.get::<_, String>(1)?)?);
+        }
     }
     Ok(flags)
 }
