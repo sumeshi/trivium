@@ -43,7 +43,9 @@ pub fn load_project_with_job(
     job: &JobContext,
 ) -> Result<LoadProjectResponse, AppError> {
     job.check_cancelled()?;
-    let (meta, schema) = store.project_data(&request.project_id)?;
+    let (meta, schema, db) = store.open_project_data(&request.project_id)?;
+    crate::storage::annotation_state(&db)?;
+    drop(db);
     let dir = store.project_dir(&meta.id);
     let rows = meta.total_records;
     let columns = ProjectColumns::from_meta(&meta);

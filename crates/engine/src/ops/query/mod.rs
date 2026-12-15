@@ -35,9 +35,7 @@ use crate::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
         INTERNAL_ROW_ID,
     },
-    storage::{
-        annotation_version_on, count_matching_flags_on, load_flags_on, load_page_flag_snapshot_on,
-    },
+    storage::{annotation_state, count_matching_flags_on, load_flags_on, load_page_flags_on},
     store::ProjectsStore,
 };
 
@@ -165,6 +163,10 @@ pub fn query_project_rows_with_selection(
 
     let tx = db.transaction().map_err(anyhow::Error::from)?;
 
+    let state = annotation_state(&tx)?;
+    let version = state.version;
+    let annotated_total = state.flagged_count;
+
     // An unconditional, unsorted table has a known order: original row ids.
     // It needs neither search/sort resolution nor a full frame read.
     if is_unconditional_page(&payload.spec) {
@@ -172,8 +174,7 @@ pub fn query_project_rows_with_selection(
         let start = offset.min(total_rows);
         let end = start.saturating_add(limit).min(total_rows);
         let row_ids: Vec<usize> = (start..end).collect();
-        let (page_flags, annotated_total, page_revision) =
-            load_page_flag_snapshot_on(&tx, &row_ids, |_| Ok(())).map_err(AppError::from)?;
+        let page_flags = load_page_flags_on(&tx, &row_ids, |_| Ok(())).map_err(AppError::from)?;
         // Close SQLite before decoding evidence. An open handle can block a
         // concurrent case directory rename on Windows even after commit.
         drop(tx);
@@ -198,7 +199,7 @@ pub fn query_project_rows_with_selection(
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
             rows,
-            annotation_revision: page_revision,
+            annotation_revision: version.revision,
             result_token: None,
             annotated_total,
             annotated_filtered: annotated_total,
@@ -210,8 +211,6 @@ pub fn query_project_rows_with_selection(
         });
     }
 
-    // Read cache identity, counts and flags from a single SQLite snapshot.
-    let version = annotation_version_on(&tx)?;
     let annotation_token =
         result_cache::spec_depends_on_annotations(&payload.spec).then_some(version);
     let cache_key = result_cache::query_cache_key(
@@ -228,8 +227,7 @@ pub fn query_project_rows_with_selection(
     {
         job.check_cancelled()?;
         let row_ids = page_row_ids(&cached.ids, offset, limit);
-        let (page_flags, annotated_total, page_revision) =
-            load_page_flag_snapshot_on(&tx, row_ids, |_| Ok(()))?;
+        let page_flags = load_page_flags_on(&tx, row_ids, |_| Ok(()))?;
         let annotated_filtered = cached.filtered_flag_count(
             cache_key.as_ref(),
             version,
@@ -254,7 +252,7 @@ pub fn query_project_rows_with_selection(
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
             rows,
-            annotation_revision: page_revision,
+            annotation_revision: version.revision,
             annotated_total,
             annotated_filtered,
             total_rows,

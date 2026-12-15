@@ -96,15 +96,6 @@ fn configure(mut db: Connection, allow_initialization: bool) -> Result<Connectio
     Ok(db)
 }
 
-pub(crate) fn revision(db: &Connection) -> Result<u64> {
-    let value: i64 = db.query_row(
-        "SELECT revision FROM project_state WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
-    Ok(u64::try_from(value)?)
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AnnotationVersion {
     pub revision: u64,
@@ -121,60 +112,64 @@ impl AnnotationVersion {
 }
 
 pub fn annotation_version(project_dir: &Path) -> Result<AnnotationVersion> {
-    let mut db = connect_existing(project_dir)?;
-    let tx = db.transaction()?;
-    let version = annotation_version_on(&tx)?;
-    tx.commit()?;
-    Ok(version)
+    Ok(annotation_state(&connect_existing(project_dir)?)?.version)
 }
 
-pub(crate) fn annotation_version_on(db: &rusqlite::Transaction<'_>) -> Result<AnnotationVersion> {
-    let revision = revision(db)?;
-    if revision == 0 {
-        return Ok(AnnotationVersion::default());
-    }
-    let bytes = super::settings::load_setting_bytes_on(db, "annotation_version")?.context(
-        "Missing annotation version. Open this project with the version that created it.",
+pub(crate) struct AnnotationState {
+    pub version: AnnotationVersion,
+    pub flagged_count: usize,
+}
+
+pub(crate) fn annotation_state(db: &Connection) -> Result<AnnotationState> {
+    let (revision, flagged_count, bytes): (i64, i64, Option<Vec<u8>>) = db.query_row(
+        "SELECT revision, flagged_count, (SELECT value FROM settings WHERE key='annotation_version')
+         FROM project_state WHERE singleton=1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    if bytes.len() != 24 || bytes[..8] != revision.to_le_bytes() {
-        bail!("Annotation version does not match the saved revision.");
-    }
-    Ok(AnnotationVersion {
-        revision,
-        generation: bytes[8..].try_into()?,
+    let revision = u64::try_from(revision)?;
+    let flagged_count = usize::try_from(flagged_count)?;
+    let version = match bytes {
+        None if revision == 0 => AnnotationVersion::default(),
+        None => {
+            bail!("Missing annotation version. Open this project with the version that created it.")
+        }
+        Some(bytes) if bytes.len() == 24 && bytes[..8] == revision.to_le_bytes() => {
+            AnnotationVersion {
+                revision,
+                generation: bytes[8..].try_into()?,
+            }
+        }
+        Some(_) => bail!("Annotation version does not match the saved revision."),
+    };
+    Ok(AnnotationState {
+        version,
+        flagged_count,
     })
 }
 
-pub(crate) fn advance_revision(db: &rusqlite::Transaction<'_>, delta: i64) -> Result<(u64, usize)> {
-    annotation_version_on(db)?;
-    db.execute(
-        "UPDATE project_state SET flagged_count=MAX(0,flagged_count+?1), revision=revision+1 WHERE singleton=1",
-        [delta],
-    )?;
-    let state = revision_and_flagged_count(db)?;
-    store_version(
-        db,
-        AnnotationVersion {
-            revision: state.0,
-            generation: *uuid::Uuid::new_v4().as_bytes(),
-        },
-    )?;
-    Ok(state)
+pub(super) fn annotation_write(
+    db: &mut Connection,
+) -> Result<(rusqlite::Transaction<'_>, AnnotationState)> {
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let state = annotation_state(&tx)?;
+    Ok((tx, state))
 }
 
-fn store_version(db: &Connection, version: AnnotationVersion) -> rusqlite::Result<()> {
+pub(super) fn advance_revision(db: &rusqlite::Transaction<'_>, delta: i64) -> Result<(u64, usize)> {
+    let (revision, count): (i64, i64) = db.query_row(
+        "UPDATE project_state SET flagged_count=MAX(0,flagged_count+?1), revision=revision+1
+         WHERE singleton=1 RETURNING revision, flagged_count",
+        [delta],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let version = AnnotationVersion {
+        revision: u64::try_from(revision)?,
+        generation: *uuid::Uuid::new_v4().as_bytes(),
+    };
     db.execute(
         "INSERT OR REPLACE INTO settings(key,value) VALUES('annotation_version', ?1)",
         [version.to_bytes()],
     )?;
-    Ok(())
-}
-
-pub(crate) fn revision_and_flagged_count(db: &Connection) -> Result<(u64, usize)> {
-    let (version, count): (i64, i64) = db.query_row(
-        "SELECT revision,flagged_count FROM project_state WHERE singleton=1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    Ok((u64::try_from(version)?, usize::try_from(count)?))
+    Ok((version.revision, usize::try_from(count)?))
 }

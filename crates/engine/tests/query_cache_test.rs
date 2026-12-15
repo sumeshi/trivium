@@ -258,22 +258,44 @@ fn cold_and_cached_pages_reject_a_missing_annotation_generation() {
     update(&store, id, 0, Some("critical"), None, None);
     let key = "annotation_version";
     let generation = load_setting_bytes(&dir, key).unwrap().unwrap();
+    let search = QuerySpec {
+        filters: QueryFilters {
+            search: Some("special".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     for offset in [0, PAGE] {
         remove_setting(&dir, key).unwrap();
-        let error = query_project_rows(
+        for query_spec in [QuerySpec::default(), search.clone(), spec.clone()] {
+            let result = query_project_rows(
+                &store,
+                QueryRowsPayload {
+                    project_id: id,
+                    spec: query_spec,
+                    offset: Some(offset),
+                    limit: Some(PAGE),
+                },
+            );
+            assert!(result.is_err_and(|e| e.to_string().contains("Missing annotation version")));
+        }
+        let tags = ops::tags::ListProjectTagsPayload {
+            project_id: id,
+            offset: 0,
+        };
+        assert!(ops::tags::list_project_tags(
             &store,
-            QueryRowsPayload {
-                project_id: id,
-                spec: spec.clone(),
-                offset: Some(offset),
-                limit: Some(PAGE),
-            },
+            tags,
+            &trivium_engine::jobs::JobContext::none()
         )
-        .unwrap_err();
-        assert!(error.to_string().contains("Missing annotation version"));
+        .is_err_and(|e| e.to_string().contains("Missing annotation version")));
+        let request = ProjectRequest { project_id: id };
+        assert!(ops::projects::load_project(&store, request)
+            .is_err_and(|e| e.to_string().contains("Missing annotation version")));
         assert!(load_setting_bytes(&dir, key).unwrap().is_none());
         save_setting_bytes(&dir, key, &generation).unwrap();
         query(&store, id, spec.clone(), offset, PAGE);
+        query(&store, id, search.clone(), offset, PAGE);
     }
     fs::remove_dir_all(root).unwrap();
 }

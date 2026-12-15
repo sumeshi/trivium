@@ -5,7 +5,9 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::models::ProjectMeta;
 
-use super::sqlite::{connect_existing, open_for_registration, project_database_path, revision};
+use super::sqlite::{
+    annotation_version, connect_existing, open_for_registration, project_database_path,
+};
 
 pub fn read_project_meta(project_dir: &Path) -> Result<Option<ProjectMeta>> {
     Ok(open_project_meta(project_dir)?.map(|(meta, _)| meta))
@@ -134,5 +136,5 @@ pub fn remove_project_meta(project_dir: &Path) -> Result<()> {
 }
 
 pub fn project_revision(project_dir: &Path) -> Result<u64> {
-    revision(&connect_existing(project_dir)?)
+    Ok(annotation_version(project_dir)?.revision)
 }

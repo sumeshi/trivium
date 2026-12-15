@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::Path};
 
 use anyhow::{bail, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
@@ -11,8 +11,8 @@ use crate::{
 };
 
 use super::sqlite::{
-    advance_revision, annotation_version_on, connect_existing, revision_and_flagged_count,
-    AnnotationVersion, PROJECT_DATABASE,
+    advance_revision, annotation_state, annotation_write, connect_existing, AnnotationVersion,
+    PROJECT_DATABASE,
 };
 
 pub(crate) fn connection(path: &Path) -> Result<Connection> {
@@ -62,7 +62,8 @@ pub(crate) fn write_entry(db: &Connection, index: usize, entry: Option<&FlagEntr
 pub fn load_flag_snapshot(path: &Path) -> Result<(HashMap<usize, FlagEntry>, AnnotationVersion)> {
     let mut db = connection(path)?;
     let tx = db.transaction()?;
-    let snapshot = (load_flags_on(&tx)?, annotation_version_on(&tx)?);
+    let version = annotation_state(&tx)?.version;
+    let snapshot = (load_flags_on(&tx)?, version);
     tx.commit()?;
     Ok(snapshot)
 }
@@ -98,9 +99,7 @@ pub(crate) fn count_matching_flags_on(
 }
 
 pub fn load_flags(path: &Path) -> Result<HashMap<usize, FlagEntry>> {
-    let mut db = connection(path)?;
-    let tx = db.transaction()?;
-    load_flags_on(&tx)
+    Ok(load_flag_snapshot(path)?.0)
 }
 
 pub fn load_page_flag_snapshot(
@@ -115,9 +114,18 @@ pub fn load_page_flag_snapshot(
 pub(crate) fn load_page_flag_snapshot_on(
     tx: &rusqlite::Transaction<'_>,
     rows: &[usize],
-    mut check_entry: impl FnMut(usize) -> Result<()>,
+    check_entry: impl FnMut(usize) -> Result<()>,
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
-    let (revision, count) = revision_and_flagged_count(tx)?;
+    let state = annotation_state(tx)?;
+    let flags = load_page_flags_on(tx, rows, check_entry)?;
+    Ok((flags, state.flagged_count, state.version.revision))
+}
+
+pub(crate) fn load_page_flags_on(
+    tx: &rusqlite::Transaction<'_>,
+    rows: &[usize],
+    mut check_entry: impl FnMut(usize) -> Result<()>,
+) -> Result<HashMap<usize, FlagEntry>> {
     let mut statement = tx.prepare("SELECT entry FROM annotations WHERE row_id=?1")?;
     let mut flags = HashMap::new();
     for index in rows {
@@ -129,16 +137,19 @@ pub(crate) fn load_page_flag_snapshot_on(
             flags.insert(*index, serde_json::from_str(&text)?);
         }
     }
-    Ok((flags, count, revision))
+    Ok(flags)
 }
 
 pub fn load_flag(path: &Path, index: usize) -> Result<Option<FlagEntry>> {
-    read_entry(&connection(path)?, index)
+    let mut db = connection(path)?;
+    let tx = db.transaction()?;
+    annotation_state(&tx)?;
+    read_entry(&tx, index)
 }
 
 pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> {
     let mut db = connection(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (tx, _) = annotation_write(&mut db)?;
     tx.execute("DELETE FROM annotations", [])?;
     let mut count = 0;
     for (index, entry) in flags {
@@ -159,7 +170,7 @@ pub fn apply_flag_batch(path: &Path, changes: &[(usize, Option<FlagEntry>)]) -> 
         return Ok(());
     }
     let mut db = connection(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (tx, _) = annotation_write(&mut db)?;
     let mut delta = 0;
     for (index, entry) in changes {
         let old = read_entry(&tx, *index)?;
@@ -176,12 +187,7 @@ pub fn upsert_flag(path: &Path, index: usize, entry: &FlagEntry) -> Result<()> {
 }
 
 pub fn count_flagged(path: &Path) -> Result<usize> {
-    let count: i64 = connection(path)?.query_row(
-        "SELECT flagged_count FROM project_state WHERE singleton=1",
-        [],
-        |row| row.get(0),
-    )?;
-    Ok(usize::try_from(count)?)
+    Ok(annotation_state(&connection(path)?)?.flagged_count)
 }
 
 pub fn patch_flag_atomic(
@@ -199,9 +205,7 @@ pub(crate) fn patch_flag_if_current(
     expected_memo: Option<&str>,
 ) -> Result<UpdateFlagResponse, AppError> {
     let mut db = connection(path)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(anyhow::Error::from)?;
+    let (tx, state) = annotation_write(&mut db)?;
     let previous = read_entry(&tx, index)?;
     if patch.memo.is_some() {
         let saved = previous.as_ref().and_then(|entry| entry.memo.as_deref());
@@ -228,7 +232,7 @@ pub(crate) fn patch_flag_if_current(
         write_entry(&tx, index, entry.as_ref())?;
         advance_revision(&tx, delta)?
     } else {
-        revision_and_flagged_count(&tx)?
+        (state.version.revision, state.flagged_count)
     };
     tx.commit().map_err(anyhow::Error::from)?;
     Ok(UpdateFlagResponse {

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension};
 
 use crate::{
     annotation::{apply_annotation_patch, AnnotationPatch},
@@ -12,7 +12,7 @@ use crate::{
 
 use super::{
     annotations::{connection, flagged_count_delta, read_entry, write_entry},
-    sqlite::{advance_revision, annotation_version_on, AnnotationVersion},
+    sqlite::{advance_revision, annotation_write, AnnotationVersion},
 };
 
 /// Maximum retained serialized undo payload per project (one operation).
@@ -67,8 +67,8 @@ pub(super) fn apply_bulk_patch_with_limit(
         });
     }
     let mut db = connection(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if annotation_version_on(&tx)? != expected_version {
+    let (tx, state) = annotation_write(&mut db)?;
+    if state.version != expected_version {
         bail!("Annotations changed; preview again.");
     }
     let mut changed = 0usize;
@@ -131,7 +131,7 @@ pub(super) fn apply_bulk_patch_with_limit(
 pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
     let mut db = connection(path)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (tx, _) = annotation_write(&mut db)?;
     let exists = tx
         .query_row(
             "SELECT revision FROM bulk_undo_state WHERE singleton=1",

@@ -58,8 +58,10 @@ fn read_tag_inventory(
     offset: usize,
     job: &JobContext,
 ) -> Result<TagInventory, AppError> {
-    let db = existing_annotation_connection(path)?;
-    tag_inventory(&db, offset, job).map_err(AppError::from)
+    let mut db = existing_annotation_connection(path)?;
+    let tx = db.transaction().map_err(anyhow::Error::from)?;
+    crate::storage::annotation_state(&tx)?;
+    tag_inventory(&tx, offset, job).map_err(AppError::from)
 }
 
 fn tag_inventory(db: &Connection, offset: usize, job: &JobContext) -> Result<TagInventory> {

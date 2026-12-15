@@ -106,6 +106,11 @@ fn missing_or_stale_annotation_versions_are_not_reconstructed() {
     let original = load_flag_snapshot(&path).unwrap();
     remove_setting(fixture.path(), "annotation_version").unwrap();
     assert!(annotation_version(fixture.path()).is_err());
+    assert!(load_flag(&path, 0).is_err());
+    assert!(load_flags(&path).is_err());
+    assert!(load_page_flag_snapshot(&path, &[0]).is_err());
+    assert!(count_flagged(&path).is_err());
+    assert!(patch_flag_atomic(&path, 0, &patch("critical")).is_err());
     assert!(patch_flag_atomic(&path, 1, &patch("safe")).is_err());
     assert!(load_setting_bytes(fixture.path(), "annotation_version")
         .unwrap()
