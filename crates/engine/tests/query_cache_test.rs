@@ -419,7 +419,7 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
 }
 
 #[test]
-fn cached_partial_and_empty_pages_only_decode_visible_annotations_after_edits() {
+fn cold_and_cached_pages_only_decode_visible_annotations_after_edits() {
     let _guard = cache_test_guard();
     let (root, store, id) = setup_project();
     let columns = common::column_ids(&store, id);
@@ -464,6 +464,20 @@ fn cached_partial_and_empty_pages_only_decode_visible_annotations_after_edits() 
     }
     assert_eq!(resolve_count(), 2);
     assert_eq!(result_cache_stats().hits, 4);
+    clear_result_cache();
+    let located = ops::rows::locate_project_row(&store, ops::rows::LocateRowPayload {
+        project_id: id,
+        row_index: 50,
+        spec: QuerySpec {
+            filters: QueryFilters { search: Some("special".into()), ..Default::default() },
+            ..Default::default()
+        },
+    }).unwrap();
+    assert_eq!(located.position, Some(1));
+    let cold = page("special");
+    assert_eq!(row_ids(&cold), [50]);
+    assert_eq!((cold.annotated_total, cold.annotated_filtered), (2, 2));
+    assert!(page("missing").rows.is_empty());
     fs::remove_dir_all(root).unwrap();
 }
 

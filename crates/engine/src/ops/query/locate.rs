@@ -81,6 +81,19 @@ pub fn locate_project_row_with_job(
         .and_then(result_cache::cache_lookup_if_present)
     {
         Some(cached) => (cached.ids, cached.result_token),
+        None if annotation_token.is_none() => {
+            let columns: Vec<_> = meta.columns.iter().map(|col| col.id.clone()).collect();
+            let result = super::project_target::resolve_ordered(
+                store,
+                &meta,
+                &payload.spec,
+                &columns,
+                cache_key,
+                None,
+                job,
+            )?;
+            (result.ids, result.result_token)
+        }
         None => {
             let target =
                 resolve_project_target_with_resolved_labels(store, &meta, &payload.spec, job)?;

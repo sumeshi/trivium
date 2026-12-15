@@ -161,6 +161,42 @@ pub fn query_project_rows_with_selection(
     let offset = payload.offset.unwrap_or(0);
     let limit = payload.limit.unwrap_or(DEFAULT_PAGE_SIZE).max(1);
 
+    let unconditional = is_unconditional_page(&payload.spec);
+    let cache_key = |version| {
+        result_cache::query_cache_key(
+            meta.id,
+            &payload.spec,
+            &parquet_path,
+            meta.datetime_formats.as_ref(),
+            version,
+        )
+    };
+    let data_result = if !unconditional && !result_cache::spec_depends_on_annotations(&payload.spec)
+    {
+        let key = cache_key(None);
+        let result = match key.as_ref().and_then(result_cache::cache_lookup_if_present) {
+            Some(cached) => cached,
+            None => {
+                drop(db);
+                let result = project_target::resolve_ordered(
+                    store,
+                    &meta,
+                    &payload.spec,
+                    &columns,
+                    key.clone(),
+                    None,
+                    job,
+                )?;
+                db =
+                    crate::storage::existing_annotation_connection(&store.database_path(&meta.id))?;
+                result
+            }
+        };
+        Some((key, result))
+    } else {
+        None
+    };
+
     let tx = db.transaction().map_err(anyhow::Error::from)?;
 
     let state = annotation_state(&tx)?;
@@ -169,7 +205,7 @@ pub fn query_project_rows_with_selection(
 
     // An unconditional, unsorted table has a known order: original row ids.
     // It needs neither search/sort resolution nor a full frame read.
-    if is_unconditional_page(&payload.spec) {
+    if unconditional {
         job.check_cancelled()?;
         let start = offset.min(total_rows);
         let end = start.saturating_add(limit).min(total_rows);
@@ -211,20 +247,12 @@ pub fn query_project_rows_with_selection(
         });
     }
 
-    let annotation_token =
-        result_cache::spec_depends_on_annotations(&payload.spec).then_some(version);
-    let cache_key = result_cache::query_cache_key(
-        meta.id,
-        &payload.spec,
-        &parquet_path,
-        meta.datetime_formats.as_ref(),
-        annotation_token,
-    );
+    let resolved = data_result.or_else(|| {
+        let key = cache_key(Some(version))?;
+        result_cache::cache_lookup_if_present(&key).map(|result| (Some(key), result))
+    });
 
-    if let Some(cached) = cache_key
-        .as_ref()
-        .and_then(result_cache::cache_lookup_if_present)
-    {
+    if let Some((cache_key, cached)) = resolved {
         job.check_cancelled()?;
         let row_ids = page_row_ids(&cached.ids, offset, limit);
         let page_flags = load_page_flags_on(&tx, row_ids, |_| Ok(()))?;
@@ -240,7 +268,7 @@ pub fn query_project_rows_with_selection(
         )?;
         tx.commit().map_err(anyhow::Error::from)?;
         drop(db);
-        job.report_progress(1, Some(3), Some("Reusing query result".into()));
+        job.report_progress(1, Some(3), Some("Reading page".into()));
         let page_df =
             read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
                 .map_err(AppError::from)?;

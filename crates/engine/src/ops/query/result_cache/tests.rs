@@ -146,11 +146,17 @@ fn retained_history_cannot_cross_data_or_annotation_revisions() {
     let mut cache = ResultCache::new(MAX_RESULTS, MAX_RESULT_BYTES);
     let mut first = key(Uuid::new_v4(), "annotation-dependent");
     first.annotation_token = Some(version(1));
-    cache.insert(first.clone(), CachedResult::new(vec![3], 1, version(1)));
+    cache.insert(
+        first.clone(),
+        CachedResult::new(vec![3], 1, Some(version(1))),
+    );
     let mut next = first.clone();
     next.annotation_token = Some(version(2));
     assert!(cache.get(&next).is_none());
-    cache.insert(next.clone(), CachedResult::new(vec![9], 1, version(2)));
+    cache.insert(
+        next.clone(),
+        CachedResult::new(vec![9], 1, Some(version(2))),
+    );
     assert_eq!(cache.get(&first).unwrap().ids.as_slice(), &[3]);
     assert_eq!(cache.get(&next).unwrap().ids.as_slice(), &[9]);
     next.data_revision.modified_nanos += 1;
@@ -239,22 +245,22 @@ fn late_annotation_count_refresh_cannot_roll_back_a_newer_snapshot_or_copy_ids()
     let ids = entry.ids.clone();
     let bytes = entry_bytes(&key, &entry);
     cache.insert(key.clone(), entry);
-    cache.refresh_filtered_count(&key, version(0), version(3), 1);
-    cache.refresh_filtered_count(&key, version(0), version(2), 99);
+    cache.refresh_filtered_count(&key, None, version(3), 1);
+    cache.refresh_filtered_count(&key, None, version(2), 99);
     let refreshed = cache.get(&key).unwrap();
     assert_eq!(
         (
-            refreshed.annotation_version.revision,
+            refreshed.annotation_version.unwrap().revision,
             refreshed.annotated_filtered
         ),
         (3, 1)
     );
     assert!(std::sync::Arc::ptr_eq(&ids, &refreshed.ids));
-    cache.refresh_filtered_count(&key, version(3), version(1), 0);
+    cache.refresh_filtered_count(&key, Some(version(3)), version(1), 0);
     let restored = cache.get(&key).unwrap();
     assert_eq!(
         (restored.annotation_version, restored.annotated_filtered),
-        (version(1), 0)
+        (Some(version(1)), 0)
     );
     assert_eq!(cache.stats().total_bytes, bytes);
 }

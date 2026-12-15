@@ -142,9 +142,54 @@ pub(super) fn resolve_project_target_with_metadata(
         meta.datetime_formats.as_ref(),
         token,
     );
-    let result = singleflight::resolve_once(key.clone(), job, || {
+    let result = resolve_ordered(
+        store,
+        meta,
+        spec,
+        &columns,
+        key.clone(),
+        Some((&flags, version)),
+        job,
+    )?;
+    let annotated_filtered =
+        result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
+            Ok(result
+                .ids
+                .iter()
+                .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
+                .count())
+        })?;
+    Ok(ResolvedProjectTarget {
+        total_rows,
+        columns,
+        ids: result.ids,
+        result_token: result.result_token,
+        annotated_total,
+        annotated_filtered,
+        flags,
+        annotation_version: version,
+    })
+}
+
+pub(super) fn resolve_ordered(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    spec: &QuerySpec,
+    columns: &[String],
+    key: Option<result_cache::QueryCacheKey>,
+    snapshot: Option<(&HashMap<usize, FlagEntry>, AnnotationVersion)>,
+    job: &JobContext,
+) -> Result<CachedResult, AppError> {
+    let project_id = meta.id;
+    let total_rows = meta.total_records;
+    let path = store.project_dir(&project_id).join("data.parquet");
+    let empty = HashMap::new();
+    let flags = snapshot.map_or(&empty, |(flags, _)| flags);
+    let version = snapshot.map(|(_, version)| version);
+    debug_assert!(snapshot.is_some() || !result_cache::spec_depends_on_annotations(spec));
+    singleflight::resolve_once(key.clone(), job, || {
         let mut prepared = PreparedQuery::prepare(
-            &columns,
+            columns,
             spec.filters.search_columns.as_deref(),
             spec.filters.search.as_deref(),
             spec.filters.condition.as_ref(),
@@ -157,7 +202,7 @@ pub(super) fn resolve_project_target_with_metadata(
         let candidates = match refinement {
             Some(refinement)
                 if prepared.refine(
-                    &columns,
+                    columns,
                     spec.filters.search_columns.as_deref(),
                     refinement.search_prefix,
                     refinement.condition_prefix,
@@ -169,7 +214,7 @@ pub(super) fn resolve_project_target_with_metadata(
             }
             _ => None,
         };
-        prepared.configure_project_formats(meta, &columns)?;
+        prepared.configure_project_formats(meta, columns)?;
         let mut projection = prepared.projection();
         let sort = if let Some(sort_key) = spec
             .sort_key
@@ -195,7 +240,7 @@ pub(super) fn resolve_project_target_with_metadata(
             &projection,
             spec,
             &prepared,
-            &flags,
+            flags,
             candidates.as_deref().map(Vec::as_slice),
             sort,
             job,
@@ -211,7 +256,7 @@ pub(super) fn resolve_project_target_with_metadata(
         let mut result = CachedResult::new(filtered, annotated_filtered, version);
         // Saved datetime formats can change condition matches and sort order.
         // Hash IDs once per resolved result so unrelated edits remain harmless.
-        if token.is_some()
+        if result_cache::spec_depends_on_annotations(spec)
             || spec.filters.condition.is_some()
             || spec.sort_key.as_deref().is_some_and(|key| !key.is_empty())
         {
@@ -220,23 +265,5 @@ pub(super) fn resolve_project_target_with_metadata(
             result.result_token = Some(hash_row_ids(hash, &result.ids, job)?);
         }
         Ok(result)
-    })?;
-    let annotated_filtered =
-        result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
-            Ok(result
-                .ids
-                .iter()
-                .filter(|index| flags.get(index).is_some_and(FlagEntry::is_flagged))
-                .count())
-        })?;
-    Ok(ResolvedProjectTarget {
-        total_rows,
-        columns,
-        ids: result.ids,
-        result_token: result.result_token,
-        annotated_total,
-        annotated_filtered,
-        flags,
-        annotation_version: version,
     })
 }

@@ -29,7 +29,7 @@ pub(crate) struct CachedResult {
     pub result_token: Option<String>,
     /// Revision of the filtered count. Data-only results keep their ids across
     /// annotation edits and refresh this count from the new snapshot.
-    pub annotation_version: AnnotationVersion,
+    pub annotation_version: Option<AnnotationVersion>,
     /// Row-id allocation and fixed entry overhead; key buffers are added on insert.
     pub estimated_bytes: usize,
 }
@@ -38,7 +38,7 @@ impl CachedResult {
     pub(crate) fn new(
         ids: Vec<usize>,
         annotated_filtered: usize,
-        annotation_version: AnnotationVersion,
+        annotation_version: Option<AnnotationVersion>,
     ) -> Self {
         let estimated_bytes = ids.capacity() * size_of::<usize>() + ENTRY_OVERHEAD_BYTES;
         Self {
@@ -61,7 +61,7 @@ impl CachedResult {
         if self.ids.len() == total_rows {
             return Ok(annotated_total);
         }
-        if self.annotation_version == version {
+        if self.annotation_version == Some(version) {
             return Ok(self.annotated_filtered);
         }
         let filtered = if self.ids.is_empty() || annotated_total == 0 {
@@ -218,14 +218,14 @@ impl ResultCache {
     fn refresh_filtered_count(
         &mut self,
         key: &QueryCacheKey,
-        previous: AnnotationVersion,
+        previous: Option<AnnotationVersion>,
         version: AnnotationVersion,
         filtered: usize,
     ) {
         if let Some((_, result)) = self.entries.iter_mut().find(|(known, _)| known == key) {
             // A restored copy can have a lower counter. Replace only the snapshot we read.
             if result.annotation_version == previous {
-                result.annotation_version = version;
+                result.annotation_version = Some(version);
                 result.annotated_filtered = filtered;
             }
         }
