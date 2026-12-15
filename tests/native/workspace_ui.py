@@ -22,46 +22,46 @@ from urllib.error import URLError
 import uuid
 
 from row_navigation import ELEMENT, WebView, free_port, open_project, wait_for
-from feedback_checks import verify_feedback
+from checks.workspace.feedback import verify_feedback
 from fixture_cleanup import wait_for_tab_closed
-from refinement_checks import verify_refinements
-from column_pin_checks import verify_column_pinning
-from detail_timeline_checks import verify_detail_timeline
-from compact_detail_checks import verify_compact_detail
-from import_recovery_checks import verify_import_recovery
-from import_refinements_checks import verify_import_refinements
-from datetime_flex_checks import verify_datetime_flex
-from review_integrity_checks import verify_review_integrity
-from scroll_render_checks import verify_scroll_rendering
-from toolbar_checks import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
-from datetime_group_checks import verify_datetime_groups
-from observed_events_checks import verify_observed_events
-from preset_ioc_checks import verify_presets_iocs
-from column_presentation_checks import verify_column_presentation
-from bulk_form_checks import verify_bulk_form
-from tag_usage_checks import verify_tag_usage
-from table_text_checks import verify_table_text
-from wide_table_checks import verify_wide_table
-from export_focus_checks import verify_export_focus
-from memo_ime_checks import verify_memo_ime
-from history_scroll_checks import verify_history_scroll
-from decimal_filter_checks import verify_decimal_filters
-from annotation_failure_checks import verify_annotation_failures
-from annotation_render_checks import verify_annotation_rendering
-from investigation_filter_checks import verify_investigation_filters
-from csp_checks import verify_content_policy
-from boundary_integrity_checks import verify_boundary_integrity
-from annotation_restore_checks import verify_annotation_restore
-from recent_delete_checks import verify_recent_delete
-from storage_responsiveness_checks import verify_storage_responsiveness
-from graceful_close_checks import verify_graceful_close
-from review_fixes_checks import verify_review_fixes
-from bookmark_checks import verify_bookmarks
-from file_drop_checks import verify_file_drop
-from extract_checks import verify_extract
-from appearance_checks import verify_appearance
-from fs_scope_checks import verify_fs_scope
-from tab_menu_checks import verify_tab_close_menu
+from checks.workspace.refinement import verify_refinements
+from checks.table.column_pin import verify_column_pinning
+from checks.analysis.detail_timeline import verify_detail_timeline
+from checks.table.compact_detail import verify_compact_detail
+from checks.files.import_recovery import verify_import_recovery
+from checks.files.import_refinements import verify_import_refinements
+from checks.analysis.datetime_flex import verify_datetime_flex
+from checks.workspace.review_integrity import verify_review_integrity
+from checks.table.scroll_render import verify_scroll_rendering
+from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
+from checks.analysis.datetime_group import verify_datetime_groups
+from checks.workspace.observed_events import verify_observed_events
+from checks.annotations.preset_ioc import verify_presets_iocs
+from checks.table.column_presentation import verify_column_presentation
+from checks.annotations.bulk_form import verify_bulk_form
+from checks.annotations.tag_usage import verify_tag_usage
+from checks.appearance.table_text import verify_table_text
+from checks.table.wide_table import verify_wide_table
+from checks.files.export_focus import verify_export_focus
+from checks.annotations.memo_ime import verify_memo_ime
+from checks.analysis.history_scroll import verify_history_scroll
+from checks.analysis.decimal_filter import verify_decimal_filters
+from checks.annotations.annotation_failure import verify_annotation_failures
+from checks.annotations.annotation_render import verify_annotation_rendering
+from checks.analysis.investigation_filter import verify_investigation_filters
+from checks.workspace.csp import verify_content_policy
+from checks.workspace.boundary_integrity import verify_boundary_integrity
+from checks.annotations.annotation_restore import verify_annotation_restore
+from checks.workspace.recent_delete import verify_recent_delete
+from checks.workspace.storage_responsiveness import verify_storage_responsiveness
+from checks.workspace.graceful_close import verify_graceful_close
+from checks.workspace.review_fixes import verify_review_fixes
+from checks.annotations.bookmark import verify_bookmarks
+from checks.files.file_drop import verify_file_drop
+from checks.analysis.extract import verify_extract
+from checks.appearance.appearance import verify_appearance
+from checks.files.fs_scope import verify_fs_scope
+from checks.workspace.tab_menu import verify_tab_close_menu
 from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
 
 

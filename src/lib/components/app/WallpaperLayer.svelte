@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { wallpaper } from '../../appearance';
-  import { wallpaperVisible } from '../../appearanceModel';
+  import { wallpaper } from '../../appearance/appearance';
+  import { wallpaperVisible } from '../../appearance/appearanceModel';
   export let pinnedWidth = 0;
   // These primitives keep strength/scroll updates from assigning the image URL.
   $: dataUrl = $wallpaper.image?.dataUrl ?? '';

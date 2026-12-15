@@ -1,0 +1,244 @@
+import { test } from 'node:test';
+import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
+
+test('cell menu placement keeps keyboard anchors and flipped pointer menus on screen', () => runSvelteTest(String.raw`
+globalThis.window={innerWidth:480,innerHeight:320};
+globalThis.__workspace={createReadScope:()=>({dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+for(const [x,y,expected] of [[-1258,-80,[8,8]], [12,15,[12,15]], [460,300,[280,100]], [800,600,[292,112]]]) {
+ const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:'value',kind:'string',x,y});
+ menu.$inject_state({menuEl:{getBoundingClientRect:()=>({width:180,height:200})}});
+ menu.$capture_state().placeMenu();
+ const {left,top}=menu.$capture_state();
+ assert.deepEqual([left,top],expected);
+ menu.$destroy();
+}
+`));
+
+test('nearby event options submit the chosen window and cancel without opening a tab', () => runSvelteTest(String.raw`
+globalThis.__workspace={projectDetail:writable({columns:['c000003','c000002']}),columnLabels:writable(new Map())};
+const Dialog=await compileHeadless('NearbyEventsDialog');
+for (const confirm of [false, true]) {
+ const timeColumns=['c000003','c000002'];
+ const dialog=await mountHeadless(Dialog,{projectId:'case',rowIndex:42,timeColumns,validTimeColumns:timeColumns});
+ const element={open:true,close(){this.open=false;}};
+ dialog.$inject_state({dialog:element,columnId:'c000002',minutes:30});
+ const events=[];
+ dialog.$on('submit',event=>events.push(event.detail));
+ dialog.$on('cancel',()=>events.push('cancel'));
+ const actions=dialog.$capture_state();
+ if (confirm) actions.submit(); else actions.cancel();
+ actions.submit();
+ assert.equal(element.open,false);
+ assert.deepEqual(events,confirm?[{projectId:'case',rowIndex:42,columnId:'c000002',minutes:30}]:['cancel']);
+ dialog.$destroy();
+}
+`));
+
+test('cell menu keyboard navigation stays in the enabled actions and Escape restores the trigger', () => runSvelteTest(String.raw`
+globalThis.Node = class {};
+globalThis.document = {dispatchEvent: () => true, activeElement: null};
+globalThis.__workspace = {createReadScope: () => ({dispose(){}})};
+const Menu = await compileHeadless('CellContextMenu');
+const props = {projectId: 'case', rowIndex: 1, columnId: 'c1', preview: 'null', kind: 'null', x: 0, y: 0};
+const menu = await mountHeadless(Menu, props);
+const buttons = ['Copy value', 'Show nearby events…'].map(label => Object.assign(new Node(), {
+  label, focus() { document.activeElement = this; },
+}));
+const outside = new Node();
+const menuEl = {contains: target => buttons.includes(target), querySelectorAll(selector) {
+  assert.equal(selector, 'button:not(:disabled)');
+  return buttons;
+}};
+menu.$inject_state({menuEl});
+const {handleWindowKeydown, handleWindowFocus} = menu.$capture_state();
+const events = [];
+menu.$on('close', event => events.push(event.detail));
+const press = (key, target = document.activeElement) => {
+  let prevented = false, stopped = false;
+  handleWindowKeydown({key, target, preventDefault(){ prevented = true; }, stopPropagation(){ stopped = true; }});
+  return {prevented, stopped};
+};
+buttons[0].focus();
+assert.deepEqual(press('ArrowDown', outside), {prevented: false, stopped: false});
+for (const [key, index] of [['ArrowUp', 1], ['ArrowDown', 0], ['End', 1], ['Home', 0]]) {
+  assert.deepEqual(press(key), {prevented: true, stopped: false});
+  assert.equal(document.activeElement, buttons[index]);
+}
+assert.deepEqual(press('Escape'), {prevented: true, stopped: true});
+handleWindowFocus({target: outside});
+assert.deepEqual(events, [{restoreFocus: true}]);
+menu.$destroy();
+
+const tabbed = await mountHeadless(Menu, props);
+tabbed.$inject_state({menuEl});
+tabbed.$on('close', event => events.push(event.detail));
+tabbed.$capture_state().handleWindowFocus({target: outside});
+tabbed.$capture_state().handleWindowKeydown({
+  key: 'Escape', target: outside,
+  preventDefault(){ assert.fail('Escape outside the menu must remain available'); },
+  stopPropagation(){ assert.fail('Escape outside the menu must propagate'); },
+});
+assert.deepEqual(events, [{restoreFocus: true}, {restoreFocus: false}]);
+tabbed.$destroy();
+`));
+
+test('a column menu dismisses when focus leaves without reclaiming focus', () => runSvelteTest(String.raw`
+globalThis.Node = class {};
+const Menu = await compileHeadless('ColumnContextMenu');
+const first = new Node(), other = new Node();
+const menu = await mountHeadless(Menu, {columnId: 'c1', label: 'Evidence', x: 0, y: 0});
+menu.$inject_state({menu: { contains: target => target === first }});
+const events = [];
+menu.$on('close', event => events.push(event.detail));
+const {outside} = menu.$capture_state();
+outside({target: first});
+assert.deepEqual(events, []);
+outside({target: other});
+outside({target: other});
+assert.deepEqual(events, [{restoreFocus: false}]);
+menu.$destroy();
+`));
+
+test('a completed copy notifies and closes only its still-mounted context menu', () => runSvelteTest(String.raw`
+globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{append(){}},execCommand:()=>false,
+ createElement:()=>({style:{},select(){},remove(){}})};
+globalThis.HTMLElement=class {};
+globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
+ addFilterCondition(){},createReadScope:()=>({dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+const props={projectId:'case',rowIndex:1,columnId:'c1',preview:'exact old value',truncated:false,kind:'string',x:0,y:0};
+console.error=()=>{};let copies=0;
+for(const destroyed of [false,true])for(const failed of [false,true]){
+ let release,begin;
+ const held=new Promise((done,reject)=>{release=()=>failed?reject(Error('Permission denied')):done();});
+ const started=new Promise(resolve=>{begin=resolve;});
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:text=>{
+  assert.equal(text,'exact old value');copies++;begin();return held;
+ }}}});
+ const menu=await mountHeadless(Menu,props);
+ let current='old-menu';const notifications=[];
+ menu.$on('close',()=>{current=null;});menu.$on('notify',event=>notifications.push(event.detail.message));
+ const copying=menu.$capture_state().copyValue({detail:1});await started;
+ if(destroyed){menu.$destroy();current='replacement-menu';}
+ release();await copying;
+ assert.equal(current,destroyed?'replacement-menu':null);
+ assert.deepEqual(notifications,destroyed?[]:[failed?'Failed to copy cell value.':'Copied cell value.']);
+ if(!destroyed)menu.$destroy();
+}
+assert.equal(copies,4);
+for(const [kind,preview,expected] of [['missing','',null],['string','',''],['null','null','null']]){
+ const written=[];
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async text=>written.push(text)}}});
+ const menu=await mountHeadless(Menu,{...props,kind,preview});
+ let closed=false;const notifications=[];
+ menu.$on('close',()=>{closed=true;});menu.$on('notify',event=>notifications.push(event.detail.message));
+ await menu.$capture_state().copyValue({detail:1});
+ assert.deepEqual(written,expected===null?[]:[expected]);
+ assert.equal(closed,expected!==null);
+ assert.deepEqual(notifications,expected===null?[]:['Copied cell value.']);
+ menu.$destroy();
+}
+`));
+
+test('keyboard copy restores the cell when no other control took focus', () => runSvelteTest(String.raw`
+const button={},body={},outside={};
+globalThis.document={dispatchEvent:()=>true,activeElement:button,body};
+globalThis.__workspace={createReadScope:()=>({dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+for(const [detail,destination,restoreFocus] of [[0,button,true],[0,body,true],[0,outside,false],[1,body,false]]){
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async()=>{
+  document.activeElement=destination;
+ }}}});
+ const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:'value',kind:'string',x:0,y:0});
+ menu.$inject_state({menuEl:{contains:element=>element===button}});
+ const closings=[];menu.$on('close',event=>closings.push(event.detail));
+ document.activeElement=button;
+ await menu.$capture_state().copyValue({detail});
+ assert.deepEqual(closings,[{restoreFocus}]);
+ menu.$destroy();
+}
+`));
+
+test('cell IOC drafts preserve raw values and require an owned complete response', () => runSvelteTest(String.raw`
+globalThis.document={dispatchEvent:()=>true,activeElement:null};globalThis.HTMLElement=class {};
+console.error=()=>{};
+const projectDetail=writable({project:{meta:{id:'case'}}});let read;
+globalThis.__workspace={backend:writable({getCell:args=>read(args)}),projectDetail,
+ addFilterCondition(){throw Error('must not filter or annotate');},
+ createReadScope:()=>({run:(_key,api,request)=>request('owned-read'),dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview only',truncated:false,kind:'string',x:0,y:0};
+for(const [kind,value] of [['string',''],['string','  -literal:a|b "quoted" C:\\Temp\\  '],
+ ['array','["a|b", "C:\\Temp"]'],['object','{"name":"quoted value"}']]){
+ read=()=>{throw Error('complete cells must not be fetched');};
+ const menu=await mountHeadless(Menu,{...props,kind,preview:value});const events=[];
+ menu.$on('close',()=>events.push('close'));menu.$on('iocRule',event=>events.push(event.detail));
+ await menu.$capture_state().createIocRule();
+ assert.deepEqual(events,['close',{projectId:'case',columnId:'c000002',value}]);
+ menu.$destroy();
+}
+for(const kind of ['null','missing']){
+ const menu=await mountHeadless(Menu,{...props,kind});const events=[];
+ menu.$on('iocRule',event=>events.push(event.detail));await menu.$capture_state().createIocRule();
+ assert.deepEqual(events,[]);menu.$destroy();
+}
+for(const outcome of ['success','empty','failed','missing','null','truncated','closed','destroyed','other-project','other-row']){
+ projectDetail.set({project:{meta:{id:'case'}}});let resolve,reject;
+ const pending=new Promise((yes,no)=>{resolve=yes;reject=no;});let requests=0;
+ read=args=>{requests++;assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});return pending;};
+ const menu=await mountHeadless(Menu,{...props,truncated:true});const events=[],notices=[];
+ menu.$on('iocRule',event=>events.push(event.detail));menu.$on('notify',event=>notices.push(event.detail));
+ const creating=menu.$capture_state().createIocRule();assert.equal(requests,1);
+ if(outcome==='closed')menu.$capture_state().close();
+ if(outcome==='destroyed')menu.$destroy();
+ if(outcome==='other-project')projectDetail.set({project:{meta:{id:'other'}}});
+ if(outcome==='other-row'){menu.$set({rowIndex:92});await tick();}
+ const exact='  full "quoted" value C:\\Temp\\ | -x:y\n'+'z'.repeat(300);
+ if(outcome==='failed')reject(Error('read failed'));
+ else resolve({text:outcome==='empty'?'':exact,kind:outcome==='null'?'null':outcome==='missing'?'missing':'string',
+  truncated:outcome==='truncated',length:exact.length});
+ await creating;
+ assert.deepEqual(events,['success','empty'].includes(outcome)?[{projectId:'case',columnId:'c000002',value:outcome==='empty'?'':exact}]:[],outcome);
+ assert.equal(notices.length,['failed','missing','null','truncated'].includes(outcome)?1:0,outcome);
+ if(outcome!=='destroyed')menu.$destroy();
+}
+`));
+
+test('cell Search adds the full literal to Search in without changing typed queries', () => runSvelteTest(String.raw`
+const {get}=await import('svelte/store');
+const {createConditionState,rootGroup}=await import('./src/lib/stores/condition.ts');
+const conditions=createConditionState();
+const search=writable('previous query');
+let read;
+globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
+ projectDetail:writable({project:{meta:{id:'case'}}}),search,...conditions,
+ createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
+const Menu=await compileHeadless('CellContextMenu');
+const props={projectId:'case',rowIndex:91,columnId:'c000002',kind:'string',x:0,y:0};
+for(const raw of ['https://example.com/path','-test','alpha|beta','@tag:review','  padded  ',
+ 'x'.repeat(256)+'evidence:alpha | "keep\r\nvalue"\n-exclude']) {
+ read=async args=>{
+  assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});
+  return {kind:'string',text:raw,truncated:false,length:raw.length};
+ };
+ const menu=await mountHeadless(Menu,{...props,preview:raw.slice(0,256),truncated:raw.length>256});
+ await menu.$capture_state().searchValue();
+ assert.deepEqual(get(conditions.conditionPayload),{column:'',op:'contains',values:[raw],negated:false});
+ assert.equal(get(search),'previous query');
+ conditions.conditionTree.set(rootGroup());
+ menu.$destroy();
+}
+const notices=[];
+for(const [kind,text] of [['null','null'],['missing',''],['string',' \t\r\n '],['string',' '.repeat(600)],
+ ['string','あ'.repeat(24000)],['string',' '.repeat(65536)+'needle']]) {
+ read=async ()=>({kind,text,truncated:false,length:text.length});
+ const menu=await mountHeadless(Menu,{...props,kind,preview:text.slice(0,256),truncated:text.length>256});
+ menu.$on('notify',event=>notices.push(event.detail.message));
+ await menu.$capture_state().searchValue();
+ assert.equal(get(conditions.conditionPayload),null);
+ assert.equal(get(search),'previous query');
+ menu.$destroy();
+}
+assert.deepEqual(notices,['This cell has no text to search.',...Array(2).fill('This cell exceeds the 64 KiB search query limit.')]);
+`));

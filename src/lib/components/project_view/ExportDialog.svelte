@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { isTabKey } from '../../keyboard';
-  import type { ExportOptions, ExportSnapshot } from './state';
+  import { isTabKey } from '../../utils/keyboard';
+  import type { ExportOptions, ExportSnapshot } from '../../table/state';
 
   export let snapshot: ExportSnapshot;
 

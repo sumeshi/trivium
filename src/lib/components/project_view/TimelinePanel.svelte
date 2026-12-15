@@ -1,25 +1,25 @@
 <script lang="ts">
-  import { isHistoryShortcut } from '../../keyboard';
+  import { isHistoryShortcut } from '../../utils/keyboard';
   import { errorMessage } from "../../errors";
   import { onDestroy, onMount, tick } from "svelte";
-  import { createLatestRequest } from "../../latestRequest";
+  import { createLatestRequest } from "../../utils/latestRequest";
   import type { Backend } from "../../backend";
   import type { Histogram, HistogramBucket, QueryFilters } from "../../types";
   import {
     formatTimelineNanos, panTimelineRange, parseTimelineNanos, shortTimelineLabel,
     zoomTimelineRange,
-  } from "../../timelineRange";
-  import type { TimelineRange } from "../../timelineRange";
-  import { requestTimelineHistogram } from "./timelineRequests";
+  } from "../../analysis/timelineRange";
+  import type { TimelineRange } from "../../analysis/timelineRange";
+  import { requestTimelineHistogram } from "../../analysis/timelineRequests";
   import {
     initialTimelineBucket, timelineAxisTicks, timelineBucketAt, timelineBucketSelection, timelineDomain,
     timelineFlagMarkers, timelinePlotBuckets, timelineTagCounts, timelineTagLabel,
-  } from "./timelinePresentation";
+  } from "../../analysis/timelinePresentation";
 
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import { shouldRequestPanel } from "../../panelRequest";
-  import { annotationVersions } from './state';
-  import { useWorkspace } from "../../workspaceContext";
+  import { annotationVersions } from '../../table/state';
+  import { useWorkspace } from "../../workspace/context";
   const {
     appliedFilters, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
   } = useWorkspace();

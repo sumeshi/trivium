@@ -1,12 +1,12 @@
 <script lang="ts">
   import { createEventDispatcher, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { useWorkspace } from '../../workspaceContext';
+  import { useWorkspace } from '../../workspace/context';
   import { showToast } from '../../utils/toast';
-  import { filterColumnLabels } from '../../columnLabelFilter';
-  import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patternCatalog';
-  import type { FormatDefinition } from '../../formats';
-  import type { ExtractIntent, ExtractPending } from '../../extractTypes';
+  import { filterColumnLabels } from '../../columns/columnLabelFilter';
+  import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patterns/patternCatalog';
+  import type { FormatDefinition } from '../../patterns/formats';
+  import type { ExtractIntent, ExtractPending } from '../../patterns/extractTypes';
   import type { QueryFilters } from '../../types';
   import PatternLabel from './PatternLabel.svelte';
   const { backend, projectDetail, columnLabels, appliedFilters, resultStatus, totalFilteredRows,

@@ -55,7 +55,7 @@ export type ViewState = Omit<Wire.ViewState,
   flagFilter: FlagFilterValue;
   sortDirection: "asc" | "desc";
   columnWidths: Record<string, number>;
-  groupPanel?: import("./grouping").SavedGroupPanel;
+  groupPanel?: import("./analysis/grouping").SavedGroupPanel;
 };
 export type LoadViewStateResult = Omit<Wire.ViewStateLoad, "state" | "status"> & {
   state: ViewState | null;

@@ -5,11 +5,11 @@
   import type { EditorNode } from "../../stores/condition";
   import ConditionValueInput from "./ConditionValueInput.svelte";
   import FormatConditionFields from './FormatConditionFields.svelte';
-  import { formatCatalogError, ensureFormatsLoaded } from '../../patternCatalog';
+  import { formatCatalogError, ensureFormatsLoaded } from '../../patterns/patternCatalog';
 
   import { COMPARE_OPS } from '../../stores/condition';
-  import { tagLabel } from '../../tagSearch';
-  import { useWorkspace } from "../../workspaceContext";
+  import { tagLabel } from '../../filters/tagSearch';
+  import { useWorkspace } from "../../workspace/context";
   const {
     columnLabels, addCondition, addGroup, moveNode, patchCondition, patchTagCondition, removeNode,
     setGroupKind, toggleCollapsed, backend, groupRuleIds,

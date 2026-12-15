@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from 'svelte';
-  import { isHistoryShortcut } from './lib/keyboard';
+  import { isHistoryShortcut } from './lib/utils/keyboard';
   import { invoke } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import { open } from '@tauri-apps/plugin-dialog';
-  import { annotationVersions } from './lib/annotationVersions';
+  import { annotationVersions } from './lib/annotations/annotationVersions';
   import { createBackend, listenToJobEvents } from './lib/backend';
   import type { Backend, OpenGroupCsvArgs } from './lib/backend';
   import Sidebar from './lib/components/app/Sidebar.svelte';
@@ -18,23 +18,23 @@
   import CloseDialog from './lib/components/app/CloseDialog.svelte';
   import DeleteProjectDialog from './lib/components/app/DeleteProjectDialog.svelte';
   import FileDropOverlay from './lib/components/app/FileDropOverlay.svelte';
-  import { initWallpaper } from './lib/appearance';
-  import { createExtractScan } from './lib/extractScan';
-  import { createProjectExports } from './lib/exportFlow';
-  import type { ExtractIntent } from './lib/extractTypes';
-  import type { NearbyIntent } from './lib/nearbyEvents';
+  import { initWallpaper } from './lib/appearance/appearance';
+  import { createExtractScan } from './lib/patterns/extractScan';
+  import { createProjectExports } from './lib/exports/exportFlow';
+  import type { ExtractIntent } from './lib/patterns/extractTypes';
+  import type { NearbyIntent } from './lib/analysis/nearbyEvents';
   import type { ProjectSummary } from './lib/types';
-  import { createFileDrop, DATA_FILE_TYPES, DATA_PICKER_EXTENSIONS } from './lib/fileDrop';
-  import type { FileDropEvent } from './lib/fileDrop';
-  import { createAppClose, installAppCloseListener } from './lib/appClose';
-  import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/saveDrain';
+  import { createFileDrop, DATA_FILE_TYPES, DATA_PICKER_EXTENSIONS } from './lib/imports/fileDrop';
+  import type { FileDropEvent } from './lib/imports/fileDrop';
+  import { createAppClose, installAppCloseListener } from './lib/workspace/appClose';
+  import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/workspace/saveDrain';
   import { queueToast, showToast } from './lib/utils/toast';
-  import { initTheme } from './lib/theme';
-  import { initTableTextSize } from './lib/tableTextSize';
+  import { initTheme } from './lib/appearance/theme';
+  import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { createProjectController } from './lib/stores/projects';
   import { errorMessage } from './lib/errors';
-  import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspaceSession';
-  import type { WorkspaceSession } from './lib/workspaceSession';
+  import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
+  import type { WorkspaceSession } from './lib/workspace/session';
 
   // The window's native close guard is installed before any editable UI opens.
   sealSaveAdmission();

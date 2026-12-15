@@ -1,7 +1,7 @@
 """Density changes retain query identity and bounded page prefetch."""
 import unittest
 
-from table_text_checks import _check_density_requests
+from checks.appearance.table_text import _check_density_requests
 
 
 class DensityRequestTests(unittest.TestCase):

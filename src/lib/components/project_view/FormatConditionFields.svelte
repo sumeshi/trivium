@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { EditorFormatCondition } from '../../stores/condition';
-  import { useWorkspace } from '../../workspaceContext';
-  import { formats } from '../../patternCatalog';
-  import { formatDefinitionKey } from '../../formats';
-  import { columnLabelList, filterColumnLabels } from '../../columnLabelFilter';
+  import { useWorkspace } from '../../workspace/context';
+  import { formats } from '../../patterns/patternCatalog';
+  import { formatDefinitionKey } from '../../patterns/formats';
+  import { columnLabelList, filterColumnLabels } from '../../columns/columnLabelFilter';
   export let node: EditorFormatCondition;
   export let columns: string[] = [];
   const { patchFormatCondition, columnLabels } = useWorkspace();

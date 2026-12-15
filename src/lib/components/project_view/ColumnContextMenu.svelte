@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { isHistoryShortcut } from '../../keyboard';
+  import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import type { ColumnKind } from '../../types';
-  import { columnKindLabel } from '../../columnTypes';
-  import { UTC_OFFSETS, type ColumnDisplayFormat, type UtcOffset } from '../../dateDisplay';
+  import { columnKindLabel } from '../../columns/columnTypes';
+  import { UTC_OFFSETS, type ColumnDisplayFormat, type UtcOffset } from '../../analysis/dateDisplay';
 
   export let columnId: string;
   export let label: string;

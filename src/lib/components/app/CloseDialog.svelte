@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
-  import type { AppCloseState } from '../../appClose';
+  import type { AppCloseState } from '../../workspace/appClose';
 
   export let phase: AppCloseState['phase'];
   export let message: string;

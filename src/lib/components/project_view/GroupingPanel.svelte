@@ -1,17 +1,17 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
-  import { datetimeAnalysisColumns } from "../../analysisColumns";
-  import { formatDateTimeInColumn } from "../../dateDisplay";
+  import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
+  import { formatDateTimeInColumn } from "../../analysis/dateDisplay";
   import { errorMessage } from "../../errors";
   import { showToast } from "../../utils/toast";
-  import { createLatestRequest } from "../../latestRequest";
-  import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, sortGroupTree } from "../../grouping";
-  import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../grouping";
+  import { createLatestRequest } from "../../utils/latestRequest";
+  import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, sortGroupTree } from "../../analysis/grouping";
+  import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse, QueryFilters } from "../../types";
-  import { annotationVersions } from "./state";
-  import { useWorkspace } from "../../workspaceContext";
+  import { annotationVersions } from "../../table/state";
+  import { useWorkspace } from "../../workspace/context";
 
   const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
   const reads = createReadScope();

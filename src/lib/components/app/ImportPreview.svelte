@@ -2,9 +2,9 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import type { ImportOptions } from '../../types';
-  import { importFileName } from '../../importOptions';
-  import { createImportPreview } from '../../importPreview';
-  import { columnDisplayNames } from '../../columnLabelFilter';
+  import { importFileName } from '../../imports/importOptions';
+  import { createImportPreview } from '../../imports/importPreview';
+  import { columnDisplayNames } from '../../columns/columnLabelFilter';
 
   export let backend: Backend;
   export let path: string | null = null;

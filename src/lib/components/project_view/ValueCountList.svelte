@@ -2,7 +2,7 @@
   import { createEventDispatcher } from "svelte";
   import type { ValueCount } from "../../types";
   import { exactValueLabel } from "../../ipcValues";
-  import { useWorkspace } from "../../workspaceContext";
+  import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const dispatch = createEventDispatcher<{ submit: void }>();
 

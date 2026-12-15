@@ -1,9 +1,9 @@
 import { derived, get, writable } from "svelte/store";
-import { createOwnedRequests } from "../workspaceRequests.ts";
+import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
-import { defaultImportOptions, importFileName, isCsvSource } from "../importOptions.ts";
+import { defaultImportOptions, importFileName, isCsvSource } from "../imports/importOptions.ts";
 
 export interface ProjectsState {
   projects: ProjectSummary[];

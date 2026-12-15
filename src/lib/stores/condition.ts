@@ -1,14 +1,14 @@
 import { derived, get, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
 import type { CompareOp, ConditionNode, GroupTreeNode } from "../types";
-import { groupPathConditions, MAX_GROUP_LEVELS } from "../grouping.ts";
-import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../grouping.ts";
-import type { FormatDefinition } from "../formats";
-import { isFormatDefinition, formatDefinitionKey } from "../formats.ts";
+import { groupPathConditions, MAX_GROUP_LEVELS } from "../analysis/grouping.ts";
+import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../analysis/grouping.ts";
+import type { FormatDefinition } from "../patterns/formats";
+import { isFormatDefinition, formatDefinitionKey } from "../patterns/formats.ts";
 import {
   appendFilterCondition, appendConditionsAnd,
   type FilterConditionOp,
-} from "../conditionFilters.ts";
+} from "../filters/conditionFilters.ts";
 
 export const COMPARE_OPS: Array<{ value: CompareOp; label: string }> = [
   { value: "eq", label: "=" },

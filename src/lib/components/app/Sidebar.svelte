@@ -5,8 +5,8 @@
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
-  import { defaultImportOptions, importFileName, isCsvSource } from '../../importOptions';
-  import { createCompositionGuard, isTabKey } from '../../keyboard';
+  import { defaultImportOptions, importFileName, isCsvSource } from '../../imports/importOptions';
+  import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
   const dispatch = createEventDispatcher();

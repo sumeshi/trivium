@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { DEFAULT_THEME } from "./themeModel.ts";
-import { setTheme, theme } from "./theme.ts";
-import { DEFAULT_TABLE_TEXT_SIZE, setTableTextSize, tableTextSize } from "./tableTextSize.ts";
-import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./saveDrain.ts";
+import { DEFAULT_THEME } from "./appearance/themeModel.ts";
+import { setTheme, theme } from "./appearance/theme.ts";
+import { DEFAULT_TABLE_TEXT_SIZE, setTableTextSize, tableTextSize } from "./appearance/tableTextSize.ts";
+import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspace/saveDrain.ts";
 
 function deferred() {
   let resolve!: () => void;

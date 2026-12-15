@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { durationLabel, durationNanos, rankedSpans } from "./panelPresentation.ts";
-import { shortTimelineLabel } from "./timelineRange.ts";
+import { shortTimelineLabel } from "./analysis/timelineRange.ts";
 import type { TimeSpan } from "./types";
 import { runSvelteTest } from "../../tests/ui/headlessSvelte.ts";
 

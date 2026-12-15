@@ -1,12 +1,12 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { createCompositionGuard, isTabKey } from '../../keyboard';
-  import { buildMemoPatch } from '../../memoAnnotation';
+  import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
+  import { buildMemoPatch } from '../../annotations/memoAnnotation';
   import { errorMessage, isMemoConflict } from '../../errors';
-  import type { CachedRow } from './state';
-  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
-  import { useWorkspace } from "../../workspaceContext";
+  import type { CachedRow } from '../../table/state';
+  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
+  import { useWorkspace } from "../../workspace/context";
   const {
     memoEditor, backend, saveAnnotation, currentProjectId,
   } = useWorkspace();

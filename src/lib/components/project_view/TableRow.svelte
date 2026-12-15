@@ -2,18 +2,18 @@
 
 <script lang="ts">
   import { beforeUpdate } from 'svelte';
-  import type { CachedRow } from './state';
+  import type { CachedRow } from '../../table/state';
   import type { ColumnKind } from '../../types';
-  import { FLAG_OPTIONS, normalizeFlag } from './state';
-  import type { TableColumn } from '../../columnWindow';
-  import { isTabKey } from '../../keyboard';
-  import { protectRecycledActivation } from '../../recycledActivation';
-  import { formatIsoCell } from '../../dateDisplay';
-  import { isVisibleNearbyTimestamp } from '../../nearbyEvents';
+  import { FLAG_OPTIONS, normalizeFlag } from '../../table/state';
+  import type { TableColumn } from '../../columns/columnWindow';
+  import { isTabKey } from '../../utils/keyboard';
+  import { protectRecycledActivation } from '../../table/recycledActivation';
+  import { formatIsoCell } from '../../analysis/dateDisplay';
+  import { isVisibleNearbyTimestamp } from '../../analysis/nearbyEvents';
   import { copyText } from '../../ipcValues';
   import RowTagsMenu from './RowTagsMenu.svelte';
-  import { displayRowColor } from '../../skin';
-  import { useWorkspace } from '../../workspaceContext';
+  import { displayRowColor } from '../../appearance/skin';
+  import { useWorkspace } from '../../workspace/context';
 
   // Functions are stable. This row never subscribes to scroll or page stores.
   const { setFlag, editMemo, openCell, handleCellKeydown, toggleRowSelection, columnFormats, search, addTagFilter } = useWorkspace();

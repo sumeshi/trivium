@@ -9,34 +9,34 @@
   import FilterControls from './project_view/FilterControls.svelte';
   import HistoryButtons from './project_view/HistoryButtons.svelte';
   import FilterStatus from './project_view/FilterStatus.svelte';
-  import { isHistoryShortcut } from '../keyboard';
-  import { clearFilterInputs } from '../appliedFilterSummary';
-  import { effectiveSearchScopeKey, normalizeSearchText } from '../searchScope';
+  import { isHistoryShortcut } from '../utils/keyboard';
+  import { clearFilterInputs } from '../filters/appliedFilterSummary';
+  import { effectiveSearchScopeKey, normalizeSearchText } from '../filters/searchScope';
   import type { FlagFilterValue, LoadProjectResponse, QueryFilters, ViewState } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs } from '../backend';
-  import type { ExtractIntent, ExtractPending } from '../extractTypes';
+  import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
   import { errorMessage } from '../errors';
-  import { buildExportArgs, exportFileName } from '../exportFlow';
+  import { buildExportArgs, exportFileName } from '../exports/exportFlow';
   import './project-view.css';
 
-  import { cloneTree } from '../viewState';
-  import type { GroupPanelSettings, SavedGroupPanel } from '../grouping';
-  import type { WorkspaceSession, WorkspaceViewport } from '../workspaceSession';
+  import { cloneTree } from '../workspace/viewState';
+  import type { GroupPanelSettings, SavedGroupPanel } from '../analysis/grouping';
+  import type { WorkspaceSession, WorkspaceViewport } from '../workspace/session';
   import {
     MIN_DATA_WIDTH, MEMO_COL_WIDTH, MIN_MEMO_WIDTH, MAX_MEMO_WIDTH,
     WIDTH_LIMIT_CHARS, CHAR_PIXEL, COLUMN_PADDING, MAX_DATA_WIDTH,
-  } from './project_view/state';
-  import type { ExportOptions, ExportSnapshot } from './project_view/state';
-  import { clampRow, logicalOffsetAt, scrollTopForLogicalOffset } from '../virtualScroll';
-  import { createWorkspaceController } from "../workspaceController";
-  import { provideWorkspace } from "../workspaceContext";
-  import { createWorkspaceQuery } from "../workspaceQuery";
-  import { createWorkspaceNavigation } from "../workspaceNavigation";
-  import { createWorkspaceView } from "../workspaceView";
-  import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspaceAnnotations";
-  import type { ColumnDisplayFormat } from "../dateDisplay";
-  import { acceptSavePreparation } from '../saveDrain';
-  import type { NearbyIntent } from '../nearbyEvents';
+  } from '../table/state';
+  import type { ExportOptions, ExportSnapshot } from '../table/state';
+  import { clampRow, logicalOffsetAt, scrollTopForLogicalOffset } from '../table/virtualScroll';
+  import { createWorkspaceController } from "../workspace/controller";
+  import { provideWorkspace } from "../workspace/context";
+  import { createWorkspaceQuery } from "../workspace/query";
+  import { createWorkspaceNavigation } from "../workspace/navigation";
+  import { createWorkspaceView } from "../workspace/view";
+  import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspace/annotations";
+  import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
+  import { acceptSavePreparation } from '../workspace/saveDrain';
+  import type { NearbyIntent } from '../analysis/nearbyEvents';
 
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;

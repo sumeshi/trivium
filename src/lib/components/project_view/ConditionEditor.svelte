@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from "svelte";
   import ConditionBranch from "./ConditionBranch.svelte";
-  import { useWorkspace } from "../../workspaceContext";
+  import { useWorkspace } from "../../workspace/context";
   const { projectDetail, conditionTree, groupRuleIds } = useWorkspace();
   const dispatch = createEventDispatcher<{ convertGroups: void }>();
 

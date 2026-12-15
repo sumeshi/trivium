@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, tick } from "svelte";
-  import { datetimeAnalysisColumns, initialDatetimeColumn } from "../../analysisColumns";
-  import { useWorkspace } from "../../workspaceContext";
+  import { datetimeAnalysisColumns, initialDatetimeColumn } from "../../analysis/analysisColumns";
+  import { useWorkspace } from "../../workspace/context";
   const { activePeriod, columnLabels, projectDetail, removeNode } = useWorkspace();
   const dispatch = createEventDispatcher<{ submit: void }>();
 

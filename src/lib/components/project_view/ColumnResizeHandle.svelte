@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import { MIN_DATA_WIDTH, MAX_DATA_WIDTH } from './state';
+  import { MIN_DATA_WIDTH, MAX_DATA_WIDTH } from '../../table/state';
 
   export let label: string;
   export let width: number;

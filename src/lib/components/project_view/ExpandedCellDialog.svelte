@@ -2,17 +2,17 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { errorMessage } from '../../errors';
-  import { isHistoryShortcut, isTabKey } from '../../keyboard';
+  import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import { displayText } from '../../ipcValues';
-  import { writeClipboard } from '../../clipboard';
-  import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from './rowDetails';
-  import { createRowDetailsNavigation } from './rowDetailsNavigation';
-  import type { DetailNavigationState, DetailResultScope } from './rowDetailsNavigation';
-  import type { DetailField, DetailTarget } from './rowDetails';
+  import { writeClipboard } from '../../utils/clipboard';
+  import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../table/rowDetails';
+  import { createRowDetailsNavigation } from '../../table/rowDetailsNavigation';
+  import type { DetailNavigationState, DetailResultScope } from '../../table/rowDetailsNavigation';
+  import type { DetailField, DetailTarget } from '../../table/rowDetails';
   import type { GetCellResult } from '../../backend';
-  import { useWorkspace } from '../../workspaceContext';
-  import { normalizeRow } from './state';
-  import { annotationVersions } from '../../annotationVersions';
+  import { useWorkspace } from '../../workspace/context';
+  import { normalizeRow } from '../../table/state';
+  import { annotationVersions } from '../../annotations/annotationVersions';
 
   const {
     backend, columnLabels, expandedCell, hiddenColumns, projectDetail,

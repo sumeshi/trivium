@@ -1,8 +1,8 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
-  import { isTabKey } from '../../keyboard';
-  import { protectRecycledActivation } from '../../recycledActivation';
-  import { tagLabel, tagSearch } from '../../tagSearch';
+  import { isTabKey } from '../../utils/keyboard';
+  import { protectRecycledActivation } from '../../table/recycledActivation';
+  import { tagLabel, tagSearch } from '../../filters/tagSearch';
 
   export let projectId: string;
   export let rowIndex: number;

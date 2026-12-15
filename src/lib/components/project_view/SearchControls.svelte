@@ -1,10 +1,10 @@
 <script lang="ts">
   import { createEventDispatcher, tick } from 'svelte';
-  import { useWorkspace } from '../../workspaceContext';
-  import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../searchHelp';
-  import { createCompositionGuard } from '../../keyboard';
-  import { columnLabelList, filterColumnLabels } from '../../columnLabelFilter';
-  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../textareaText';
+  import { useWorkspace } from '../../workspace/context';
+  import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
+  import { createCompositionGuard } from '../../utils/keyboard';
+  import { columnLabelList, filterColumnLabels } from '../../columns/columnLabelFilter';
+  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
   import PatternPicker from './PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();

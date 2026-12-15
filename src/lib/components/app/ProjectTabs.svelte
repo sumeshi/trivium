@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isHistoryShortcut } from '../../keyboard';
+  import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import type { ProjectSummary } from '../../types';
   import ProjectTabContextMenu from './ProjectTabContextMenu.svelte';

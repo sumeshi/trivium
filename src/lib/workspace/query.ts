@@ -1,0 +1,533 @@
+import { get } from "svelte/store";
+import type { Backend, QueryProjectRowsResponse } from "../backend";
+import type { QueryFilters } from "../types";
+import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
+import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
+import { errorMessage } from "../errors.ts";
+import { isJobLimitError } from "../jobTracking.ts";
+import { logicalRowAt } from "../table/virtualScroll.ts";
+import { effectiveSearchColumns, normalizeSearchText } from "../filters/searchScope.ts";
+import { beginPageTiming } from "../table/renderPerformance.ts";
+import { annotationWriteVersion } from "../annotations/annotationVersions.ts";
+import type { WorkspaceController } from "./controller";
+import type { WorkspaceViewport } from "./session";
+
+interface QueryOptions {
+  backend: Backend;
+  isReady: () => boolean;
+  blockReason?: () => string | null;
+  restoreViewport: (filteredRowCount: number, isCurrent: () => boolean) => Promise<void>;
+  scopeChanged: (logicalRow: number, viewport?: WorkspaceViewport) => void;
+  summary: (committedFlagged: number) => void;
+  notify: (message: string) => void;
+}
+
+type PageObserver = (response: QueryProjectRowsResponse) => void;
+type PageRequest = {
+  key: string;
+  page: number;
+  explicit: boolean;
+  running: boolean;
+  cancelled: boolean;
+  pageColumns: string[];
+  priority: number;
+  promise: Promise<void>;
+  observers?: PageObserver[];
+};
+type SlotWaiter = {
+  priority: () => number;
+  isCurrent: () => boolean;
+  resolve: (ready: boolean) => void;
+};
+type PrefetchViewport = { first: number; last: number; start: number; end: number };
+
+/** Paging, result generations and read-job ownership for one investigation. */
+export function createWorkspaceQuery(workspace: WorkspaceController, options: QueryOptions) {
+  const reads = workspace.createReadScope();
+  let disposed = false;
+  // Membership changes invalidate navigation; presentation changes retire pages only.
+  let revision = 0;
+  let pageEpoch = 0;
+  let selectionRevision = 0;
+  let signature = "";
+  let projectionProject: string | null = null;
+  let projectedColumns = new Set<string>();
+  let slots = 2;
+  const waiters: SlotWaiter[] = [];
+  const pageRequests = new Map<string, PageRequest>();
+  let wantedPages = new Set<number>();
+  let deferredPrefetch: { page: number; viewport?: PrefetchViewport } | null = null;
+  let previousStart: number | null = null;
+  let direction = 1;
+  const failedPages = new Map<number, string>();
+  let cancelledPage: number | null = null;
+  let blockedQuery: string | null = null;
+  const pageReadsPaused = () => cancelledPage !== null || blockedQuery !== null;
+  const publishError = () => {
+    if (blockedQuery !== null) {
+      workspace.queryError.set({ page: 0, message: blockedQuery, blocked: true });
+      return;
+    }
+    if (cancelledPage !== null) {
+      workspace.queryError.set({ page: cancelledPage, message: "Search canceled.", cancelled: true });
+      return;
+    }
+    const last = [...failedPages].at(-1);
+    workspace.queryError.set(last ? { page: last[0], message: last[1] } : null);
+  };
+
+  const discardStaleWaiters = () => {
+    for (let index = waiters.length - 1; index >= 0; index -= 1) {
+      if (disposed || !waiters[index].isCurrent()) waiters.splice(index, 1)[0].resolve(false);
+    }
+  };
+  const acquire = async (isCurrent: () => boolean, priority: () => number) => {
+    if (disposed || !isCurrent()) return false;
+    discardStaleWaiters();
+    if (slots > 0) { slots -= 1; return true; }
+    return new Promise<boolean>((resolve) => waiters.push({ isCurrent, priority, resolve }));
+  };
+  const release = () => {
+    discardStaleWaiters();
+    let best = 0;
+    for (let index = 1; index < waiters.length; index += 1) {
+      if (waiters[index].priority() < waiters[best].priority()) best = index;
+    }
+    if (waiters.length) waiters.splice(best, 1)[0].resolve(true);
+    else slots += 1;
+  };
+  const withSlot = async <T>(isCurrent: () => boolean, work: () => Promise<T>, priority = () => 0): Promise<T | undefined> => {
+    if (!await acquire(isCurrent, priority)) return undefined;
+    try { return !disposed && isCurrent() ? await work() : undefined; }
+    finally { release(); }
+  };
+  const forgetPageRequest = (request: PageRequest) => {
+    if (pageRequests.get(request.key) !== request) return;
+    pageRequests.delete(request.key);
+    workspace.pendingPages.update((pending) => {
+      if (!pending.has(request.key)) return pending;
+      const next = new Set(pending); next.delete(request.key); return next;
+    });
+  };
+  const searchScope = (filters: QueryFilters) => effectiveSearchColumns(
+    filters.search,
+    workspace.searchColumns.order(filters.searchColumns),
+    filters.condition,
+  );
+  const signatureFor = (filters: QueryFilters) =>
+    JSON.stringify([normalizeSearchText(filters.search), filters.flagFilter, filters.bookmarkedOnly,
+      searchScope(filters),
+      get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
+  const clearPages = (keepRows = false) => {
+    workspace.pendingPages.set(new Set());
+    workspace.resetPageCache(keepRows);
+    failedPages.clear();
+    publishError();
+  };
+  const resetCache = () => {
+    clearPages();
+    workspace.totalRows.set(get(workspace.projectDetail)?.project.meta.total_records ?? 0);
+    workspace.queryCountKnown.set(false);
+    workspace.resultToken.set(undefined);
+    workspace.flaggedCount.set(0);
+    workspace.filteredFlaggedCount.set(0);
+  };
+  const normalize = (filters: QueryFilters): QueryFilters => ({
+    ...filters,
+    search: normalizeSearchText(filters.search),
+    searchColumns: searchScope(filters),
+    condition: structuredClone(filters.condition),
+  });
+  const retirePageReads = () => {
+    pageEpoch += 1;
+    for (const request of pageRequests.values()) reads.cancel(request.key);
+    discardStaleWaiters();
+    pageRequests.clear();
+    wantedPages.clear();
+    deferredPrefetch = null;
+    previousStart = null;
+    direction = 1;
+  };
+  const sizeForProjection = () => projectedPageSize(
+    get(workspace.pageColumns), get(workspace.projectDetail)?.column_max_chars ?? {},
+  );
+  const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
+    revision += 1;
+    reads.cancelAll();
+    retirePageReads();
+    for (const waiter of waiters.splice(0)) waiter.resolve(false);
+    projectionProject = get(workspace.currentProjectId);
+    projectedColumns = new Set(get(workspace.pageColumns));
+    workspace.pageSize.set(sizeForProjection());
+    const applied = normalize(filters);
+    signature = signatureFor(applied);
+    cancelledPage = cancelledSearchPage ?? null;
+    blockedQuery = options.blockReason?.() ?? null;
+    resetCache();
+    workspace.appliedFilters.set(applied);
+    workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
+    if (get(workspace.selectedRowIds).size === 0) workspace.selectionNeedsValidation.set(false);
+    return !pageReadsPaused();
+  };
+
+  const invalidateSelection = () => {
+    selectionRevision += 1;
+    workspace.selectionNeedsValidation.set(true);
+  };
+  const requireSelectionCheck = () => {
+    if (get(workspace.selectedRowIds).size > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
+  };
+
+  const loadPage = async (pageIndex: number, force = false, explicit = true, observe?: PageObserver): Promise<void> => {
+    const detail = get(workspace.projectDetail);
+    if (disposed || !detail || pageReadsPaused()) return;
+    const page = Math.max(0, Math.floor(pageIndex));
+    const projectId = detail.project.meta.id;
+    const generation = get(workspace.viewGeneration);
+    const requestEpoch = pageEpoch;
+    const key = workspace.pendingPageKey(generation, requestEpoch, page);
+    const isCurrent = () => !disposed && pageEpoch === requestEpoch &&
+      generation === get(workspace.viewGeneration) && projectId === get(workspace.currentProjectId);
+    const existing = pageRequests.get(key);
+    if (existing) {
+      existing.explicit ||= explicit;
+      existing.priority = existing.explicit ? 0 : Math.min(existing.priority, 1);
+      if (observe) (existing.observers ??= []).push(observe);
+      return existing.promise;
+    }
+    if (!force && get(workspace.loadedPages).has(page)) return;
+    if (!explicit && failedPages.has(page)) return;
+    failedPages.delete(page);
+    publishError();
+    if (!get(workspace.queryCountKnown)) workspace.appliedResultLoading.set(true);
+    const pageColumns = [...get(workspace.pageColumns)];
+    const request: PageRequest = { key, page, explicit, running: false, cancelled: false, pageColumns,
+      priority: explicit ? 0 : 1, promise: Promise.resolve() };
+    if (observe) request.observers = [observe];
+    const limit = get(workspace.pageSize);
+    const offset = page * limit;
+    const timing = beginPageTiming(offset, limit);
+    pageRequests.set(key, request);
+    const filters = get(workspace.appliedFilters);
+    const payload = {
+      projectId, ...filters, searchColumns: [...filters.searchColumns],
+      condition: structuredClone(filters.condition), offset, limit,
+      sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
+      pageColumns,
+    };
+    request.promise = (async () => {
+      try {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            const published = await withSlot(() => isCurrent() && !request.cancelled &&
+              (request.explicit || wantedPages.has(page)), async () => {
+              request.running = true;
+              const writeVersion = annotationWriteVersion(projectId);
+              const selectionToCheck = get(workspace.selectionNeedsValidation)
+                ? { revision: selectionRevision, selected: get(workspace.selectedRowIds) } : null;
+              timing?.mark("dispatched");
+              const response = await reads.run(key, options.backend, (requestId) =>
+                options.backend.queryProjectRows({
+                  ...payload, requestId,
+                  ...(selectionToCheck?.selected.size ? { selectedRowIds: [...selectionToCheck.selected] } : {}),
+                }));
+              timing?.mark("responded");
+              const isFresh = () => isCurrent() && writeVersion === annotationWriteVersion(projectId)
+                && workspace.isAnnotationRevisionCurrent(response.annotation_revision);
+              if (!isCurrent()) return true;
+              if (!isFresh()) return false;
+              workspace.observeAnnotationRevision(response.annotation_revision);
+              if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
+                if (get(workspace.rowsCache).size > 0) {
+                  void applyFilters(filters, false, true);
+                  return true;
+                }
+                // A column change can discard the pages without discarding the selection.
+                requireSelectionCheck();
+              }
+              const needsMembershipCheck = () => {
+                if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
+                const currentSelection = get(workspace.selectedRowIds);
+                return currentSelection.size > 0 && (selectionToCheck?.revision !== selectionRevision
+                  || selectionToCheck.selected !== currentSelection);
+              };
+              if (needsMembershipCheck()) return false;
+              workspace.totalRows.set(response.total_rows);
+              workspace.totalFilteredRows.set(response.total_filtered_rows);
+              await options.restoreViewport(response.total_filtered_rows, isFresh);
+              if (!isCurrent()) return true;
+              if (!isFresh()) return false;
+              if (needsMembershipCheck()) return false;
+              if (get(workspace.selectionNeedsValidation)) {
+                const matching = get(workspace.selectedRowIds).size === 0 || response.total_filtered_rows === 0
+                  ? [] : response.matching_selected_row_ids;
+                if (!matching) throw new Error("Could not check selected rows. Retry the query.");
+                workspace.reconcileSelection(matching);
+                workspace.selectionNeedsValidation.set(false);
+              }
+              workspace.resultToken.set(response.result_token);
+              workspace.queryCountKnown.set(true);
+              workspace.appliedResultLoading.set(false);
+              failedPages.delete(page);
+              publishError();
+              timing?.rows(response.rows.length, Object.keys(response.rows[0]?.cells ?? {}).length);
+              timing?.mark("normalizeStarted");
+              const currentColumns = get(workspace.pageColumns);
+              // A wider read may finish after columns were hidden. Cache its
+              // requested subset without a second IPC or charging hidden cells.
+              const rows = currentColumns.length < pageColumns.length
+                ? response.rows.map(row => normalizeRow({ ...row, cells: Object.fromEntries(
+                    currentColumns.filter(column => Object.hasOwn(row.cells, column))
+                      .map(column => [column, row.cells[column]]),
+                  ) }))
+                : response.rows.map(normalizeRow);
+              timing?.mark("normalized");
+              const size = fittedPageSize(limit, rows);
+              if (size === limit) {
+                workspace.registerLoadedPage(page, response.offset, rows, response.annotation_revision);
+              } else {
+                retirePageReads();
+                clearPages();
+                workspace.pageSize.set(size);
+                for (let start = 0; start < rows.length; start += size) {
+                  const position = response.offset + start;
+                  workspace.registerLoadedPage(workspace.pageAt(position), position,
+                    rows.slice(start, start + size), response.annotation_revision);
+                }
+              }
+              workspace.applyAnnotationCounts(response.annotated_total, response.annotated_filtered, response.annotation_revision);
+              request.observers?.forEach(observe => observe(response));
+              timing?.mark("published");
+              options.summary(response.annotated_total);
+              timing?.present(isCurrent);
+              return true;
+            }, () => request.priority);
+            if (published !== false) return;
+            if (attempt === 2) throw new Error("Annotations keep changing while rows load. Refresh the project to retry.");
+          } catch (error) {
+            if (attempt < 2 && isJobLimitError(error) && isCurrent()) {
+              await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+            } else throw error;
+          } finally {
+            request.running = false;
+          }
+        }
+      } catch (error) {
+        if (isCurrent() && !request.cancelled) {
+          const message = errorMessage(error, "Failed to load rows.");
+          failedPages.set(page, message);
+          publishError();
+          workspace.appliedResultLoading.set(false);
+          options.notify(message);
+        }
+      } finally {
+        forgetPageRequest(request);
+      }
+    })();
+    workspace.pendingPages.update((pending) => new Set([...pending, key]));
+    return request.promise;
+  };
+  const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, force);
+  const readRowAtPosition = async (position: number) => {
+    let delivered: { rowIndex: number | undefined; annotationRevision: number } | undefined;
+    const query = revision;
+    let epoch: number;
+    do {
+      epoch = pageEpoch;
+      await loadPage(workspace.pageAt(position), true, true, response => {
+        delivered = {
+          rowIndex: response.rows[position - response.offset]?.row_index,
+          annotationRevision: response.annotation_revision,
+        };
+      });
+      // Resizing pages and scrolling horizontally preserve result membership.
+    } while (!delivered && query === revision && pageEpoch !== epoch);
+    return delivered;
+  };
+  const requestViewportPage = (page: number) => {
+    // A new viewport outside the loaded or scheduled pages gets the slots
+    // before speculative neighbors, both on open and after navigation.
+    if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) deferredPrefetch = { page };
+    return requestPage(page);
+  };
+
+  const ensureRangeLoaded = (start: number, end: number) => {
+    if (disposed || !options.isReady() || end <= start || pageReadsPaused()
+      || (!get(workspace.queryCountKnown) && failedPages.size > 0)) return;
+    const maximum = workspace.pageAt(Math.max(get(workspace.totalFilteredRows) - 1, 0));
+    const first = Math.min(maximum, Math.max(0, workspace.pageAt(start)));
+    const last = Math.min(maximum, workspace.pageAt(Math.max(start, end - 1)));
+    if (previousStart !== null && start !== previousStart) direction = Math.sign(start - previousStart);
+    previousStart = start;
+    const visible = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+    if (deferredPrefetch && (deferredPrefetch.page < first || deferredPrefetch.page > last)) deferredPrefetch = null;
+    const deferred = deferredPrefetch;
+    const prefetch: number[] = [];
+    for (let distance = 1; !deferred && visible.length <= 2 && distance <= PREFETCH_PAGES; distance += 1) {
+      const ahead = last + distance, behind = first - distance;
+      for (const page of direction > 0 ? [ahead, behind] : [behind, ahead]) {
+        if (page >= 0 && page <= maximum) prefetch.push(page);
+      }
+    }
+    wantedPages = new Set([...visible, ...prefetch]);
+    // A fast jump must not queue every page crossed before the new viewport.
+    // Running reads still have useful values for this query and may fill cache.
+    for (const request of pageRequests.values()) {
+      if (!request.running && !request.explicit && !wantedPages.has(request.page)) {
+        request.cancelled = true;
+        forgetPageRequest(request);
+      }
+    }
+    discardStaleWaiters();
+    const generation = get(workspace.viewGeneration);
+    const large = get(workspace.largePages), loaded = get(workspace.loadedPages);
+    for (const page of [...visible, ...prefetch]) {
+      const key = workspace.pendingPageKey(generation, pageEpoch, page);
+      const priority = visible.includes(page) ? 1 : 2 + prefetch.indexOf(page);
+      const pending = pageRequests.get(key);
+      if (pending) {
+        if (!pending.explicit) pending.priority = priority;
+      } else if (!failedPages.has(page) && !large.has(page) && !loaded.has(page)) {
+        void loadPage(page, false, false);
+        const request = pageRequests.get(key);
+        if (request) request.priority = priority;
+      }
+    }
+    for (const page of visible) workspace.touchPage(page);
+
+    if (deferred) {
+      const previous = deferred.viewport;
+      if (previous && previous.first === first && previous.last === last) {
+        previous.start = start;
+        previous.end = end;
+        return;
+      }
+      const viewport = { first, last, start, end };
+      deferred.viewport = viewport;
+      const isCurrent = () => deferredPrefetch === deferred && deferred.viewport === viewport
+        && generation === get(workspace.viewGeneration);
+      const resumePrefetch = () => {
+        if (!isCurrent()) return;
+        deferredPrefetch = null;
+        ensureRangeLoaded(viewport.start, viewport.end);
+      };
+      // Leave both slots available for the viewport until it has been published
+      // and the browser has had a chance to paint. A newer range can load its
+      // own visible pages immediately while this prefetch is waiting.
+      const viewportRequests = visible.map(page => {
+        const key = workspace.pendingPageKey(generation, pageEpoch, page);
+        return pageRequests.get(key)?.promise;
+      });
+      void Promise.all(viewportRequests).then(() => {
+        if (!isCurrent()) return;
+        if (typeof requestAnimationFrame === "function") {
+          requestAnimationFrame(() => requestAnimationFrame(resumePrefetch));
+        } else resumePrefetch();
+      });
+    }
+  };
+
+  const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number): Promise<void> => {
+    if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
+    const normalized = normalize(filters);
+    const sameScope = signatureFor(normalized) === signature;
+    if (!force && sameScope) return Promise.resolve();
+    if (sameScope) requireSelectionCheck();
+    const body = get(workspace.bodyScrollEl);
+    const top = body?.isConnected ? body.scrollTop : get(workspace.scrollTop);
+    const height = body?.isConnected ? body.clientHeight : get(workspace.viewportHeight);
+    const totalRows = get(workspace.totalFilteredRows), rowHeight = get(workspace.rowHeight);
+    const row = resetScroll ? 0 : restoredRow ?? logicalRowAt(top, totalRows, height, rowHeight);
+    // Repeated row-to-pixel round trips can drift on compressed scroll ranges.
+    const viewport = !resetScroll && restoredRow === undefined
+      ? { top, height, totalRows, rowHeight } : undefined;
+    const canLoadRows = initialize(normalized);
+    workspace.appliedResultLoading.set(canLoadRows);
+    options.scopeChanged(row, viewport);
+    if (resetScroll) {
+      workspace.scrollTop.set(0);
+      workspace.scrollLeft.set(0);
+      const body = get(workspace.bodyScrollEl), header = get(workspace.headerScrollEl);
+      if (body) { body.scrollTop = 0; body.scrollLeft = 0; }
+      if (header) header.scrollLeft = 0;
+    }
+    return requestPage(workspace.pageAt(row), true);
+  };
+
+  const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {
+    if (sequence > 0 && !disposed && options.isReady()) void requestPage(workspace.currentVisiblePage(), true);
+  });
+  const stopProjectionRefresh = workspace.pageColumns.subscribe(columns => {
+    const projectId = get(workspace.currentProjectId);
+    if (disposed || !projectId || projectId !== projectionProject) return;
+    // Display order does not change which cells a page contains.
+    const previous = projectedColumns;
+    if (columns.length === previous.size && columns.every(column => previous.has(column))) return;
+    projectedColumns = new Set(columns);
+    if (!options.isReady() || pageReadsPaused()) return;
+    // Hiding columns, or revealing cells retained from an earlier projection,
+    // does not change any delivered evidence. Future pages capture the new set.
+    const cachedComplete = [...get(workspace.rowsCache).values()]
+      .every(row => columns.every(column => Object.hasOwn(row.cells, column)));
+    const pendingComplete = [...pageRequests.values()]
+      .every(request => columns.every(column => request.pageColumns.includes(column)));
+    if (cachedComplete && pendingComplete) {
+      // The size limit applies to the previous set of columns. Let the
+      // viewport request discarded pages again while keeping all usable rows.
+      if ((get(workspace.largePages).size || get(workspace.overflowPages).size)
+        && [...previous].some(column => !projectedColumns.has(column))) {
+        workspace.overflowPages.set(new Set());
+        workspace.largePages.set(new Set());
+      }
+      return;
+    }
+    retirePageReads();
+    // Horizontal shifts keep the same row positions, page boundaries and
+    // keyboard focus while the new columns load. Dense responses still split.
+    const windowed = columns.length < get(workspace.visibleColumns).length;
+    clearPages(windowed);
+    if (!windowed) workspace.pageSize.set(sizeForProjection());
+    void requestPage(workspace.currentVisiblePage(), true);
+  });
+  const cancelResult = () => {
+    if (disposed || get(workspace.queryCountKnown) || !get(workspace.appliedResultLoading)) return;
+    const first = [...pageRequests.values()].find(request => request.explicit);
+    cancelledPage = first?.page ?? workspace.currentVisiblePage();
+    revision += 1;
+    retirePageReads();
+    reads.cancelAll();
+    resetCache();
+    workspace.appliedResultLoading.set(false);
+  };
+  const dispose = () => {
+    if (disposed) return;
+    stopAnnotationRefresh();
+    stopProjectionRefresh();
+    disposed = true;
+    revision += 1;
+    reads.dispose();
+    for (const waiter of waiters.splice(0)) waiter.resolve(false);
+    pageRequests.clear();
+    wantedPages.clear();
+    deferredPrefetch = null;
+    failedPages.clear();
+  };
+  workspace.onDispose(dispose);
+  return {
+    get revision() { return revision; },
+    get signature() { return signature; },
+    signatureFor, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
+    retryFailedPage: () => {
+      const error = get(workspace.queryError);
+      if (error?.cancelled) cancelledPage = null;
+      return error ? requestPage(error.page, true) : Promise.resolve();
+    },
+    cancelResult,
+    cancel: () => reads.cancelAll(),
+    cancelLookup: () => { reads.cancel("locate"); discardStaleWaiters(); },
+    runLookup: <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>
+      withSlot(() => blockedQuery === null && isCurrent(), () => reads.run("locate", options.backend, run)),
+  };
+}
+
+export type WorkspaceQuery = ReturnType<typeof createWorkspaceQuery>;

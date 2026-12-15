@@ -1,11 +1,11 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
-  import { annotationVersions } from '../../annotationVersions';
-  import { waitForAnnotationWrites } from '../../annotationWrites';
+  import { annotationVersions } from '../../annotations/annotationVersions';
+  import { waitForAnnotationWrites } from '../../annotations/annotationWrites';
   import type { Backend, QueryProjectRowsArgs } from '../../backend';
   import { errorMessage } from '../../errors';
-  import { useWorkspace } from '../../workspaceContext';
+  import { useWorkspace } from '../../workspace/context';
 
   export let jumpReady = true;
 

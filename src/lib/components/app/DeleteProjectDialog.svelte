@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { isTabKey } from '../../keyboard';
+  import { isTabKey } from '../../utils/keyboard';
 
   export let name: string;
   const dispatch = createEventDispatcher<{ cancel: void; confirm: void }>();

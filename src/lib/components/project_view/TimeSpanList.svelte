@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { TimeSpan } from "../../types";
   import { durationLabel, durationNanos, rankedSpans } from "../../panelPresentation";
-  import { shortTimelineLabel } from "../../timelineRange";
-  import { useWorkspace } from "../../workspaceContext";
+  import { shortTimelineLabel } from "../../analysis/timelineRange";
+  import { useWorkspace } from "../../workspace/context";
   const { filterByRange } = useWorkspace();
 
   export let column: string;

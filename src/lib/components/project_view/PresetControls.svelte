@@ -4,13 +4,13 @@
   import { get } from 'svelte/store';
   import { open } from '@tauri-apps/plugin-dialog';
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import { applyPresetView, changedPresetLayout } from '../../presetView';
-  import { presetFileName } from '../../presetFileName';
-  import { normalizeSearchText } from '../../searchScope';
-  import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
-  import { acceptSavePreparation } from '../../saveDrain';
+  import { applyPresetView, changedPresetLayout } from '../../presets/presetView';
+  import { presetFileName } from '../../presets/presetFileName';
+  import { normalizeSearchText } from '../../filters/searchScope';
+  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
+  import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { showToast } from '../../utils/toast';
-  import { useWorkspace } from "../../workspaceContext";
+  import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
     conditionPayload, backend, hiddenColumns, projectDetail, sortDirection, sortKey, columnOrder,

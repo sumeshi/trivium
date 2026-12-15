@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { get } from "svelte/store";
+import { createWorkspaceController } from "./controller.ts";
+import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "./annotations.ts";
+import { annotationVersions, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged } from "../annotations/annotationVersions.ts";
+import type { QueryFilters } from "../types.ts";
+import type { AnnotationChange } from "../generated/engine.ts";
+
+const filters: QueryFilters = { search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null };
+const flagChange = (previousFlag: string, flag: string, bookmarked = false): AnnotationChange => ({
+  previousFlag, flag, bookmarked, bookmarkChanged: false, tagsChanged: false,
+});
+
+test("restoring an existing revision baseline does not publish a refresh or replace saved scroll", () => {
+  const projectId = "annotation-restored-baseline";
+  markBulkAnnotationsChanged(projectId);
+  markBulkAnnotationsChanged(projectId);
+  const workspace = createWorkspaceController();
+  const calls: string[] = [];
+  // Components begin observing while currentProjectId is still null. Their
+  // saved view then sets the project and scroll before the first page returns.
+  const observer = createWorkspaceAnnotationObserver(workspace, {
+    single: () => calls.push("single"), bulk: () => { calls.push("bulk"); workspace.scrollTop.set(0); },
+  });
+  workspace.currentProjectId.set(projectId);
+  workspace.scrollTop.set(6624);
+  observer.initialize();
+  assert.deepEqual(calls, [], "the pre-existing bulk count is a baseline, not a new write");
+  markAnnotationsChanged("another-case");
+  assert.deepEqual(calls, []);
+  markAnnotationsChanged(projectId);
+  assert.deepEqual(calls, ["single"]);
+  assert.equal(get(workspace.scrollTop), 6624);
+  observer.suspend();
+  markBulkAnnotationsChanged(projectId);
+  observer.initialize();
+  assert.deepEqual(calls, ["single"], "reinitialization must not fabricate a refresh either");
+  workspace.dispose();
+  markBulkAnnotationsChanged(projectId);
+  assert.deepEqual(calls, ["single"]);
+  forgetAnnotationVersion(projectId);
+  forgetAnnotationVersion("another-case");
+});
+
+test("reopening an older backup accepts its lower revision and subsequent edits exactly once", () => {
+  const projectId = "restored-backup";
+  const version = () => get(annotationVersions)[projectId];
+  const workspace = createWorkspaceController();
+  workspace.currentProjectId.set(projectId);
+  workspace.observeAnnotationRevision(8);
+  workspace.observeAnnotationRevision(2);
+  assert.equal(version(), 1, "a late page in the same view is stale");
+  workspace.invalidateViewRequests();
+  workspace.observeAnnotationRevision(2);
+  assert.equal(version(), 2);
+  markAnnotationsChanged(projectId, flagChange("", "safe"), 3);
+  workspace.observeAnnotationRevision(3);
+  assert.equal(version(), 3);
+  workspace.observeAnnotationRevision(4);
+  markBulkAnnotationsChanged(projectId, 4);
+  assert.equal(version(), 4);
+  workspace.dispose();
+  forgetAnnotationVersion(projectId);
+});
+
+test("active observers receive only their own case's changes, with one notification for a bulk write", () => {
+  const a = createWorkspaceController(), b = createWorkspaceController();
+  a.currentProjectId.set("observer-a"); b.currentProjectId.set("observer-b");
+  const first: unknown[] = [], second: unknown[] = [];
+  const left = createWorkspaceAnnotationObserver(a, { single: change => first.push(change), bulk: () => first.push("bulk") });
+  const right = createWorkspaceAnnotationObserver(b, { single: change => second.push(change), bulk: () => second.push("bulk") });
+  left.initialize(); right.initialize();
+  const change = flagChange("", "safe");
+  markAnnotationsChanged("observer-a", change);
+  markBulkAnnotationsChanged("observer-a");
+  assert.deepEqual(first, [change, "bulk"]);
+  assert.deepEqual(second, []);
+  a.dispose();
+  markAnnotationsChanged("observer-a");
+  markAnnotationsChanged("observer-b");
+  assert.deepEqual(first, [change, "bulk"]);
+  assert.deepEqual(second, [undefined]);
+  b.dispose();
+  forgetAnnotationVersion("observer-a"); forgetAnnotationVersion("observer-b");
+});
+
+test("a flag or bookmark edit refreshes only when it changes the combined eligibility", () => {
+  const multiFlag: QueryFilters = { ...filters, flagFilter: "safe|suspicious" };
+  const bookmarkOnly = { ...filters, bookmarkedOnly: true };
+  const combined = { ...multiFlag, bookmarkedOnly: true };
+  const addBookmark = { ...flagChange("safe", "safe", true), bookmarkChanged: true };
+  const removeBookmark = { ...addBookmark, bookmarked: false };
+  assert.equal(annotationChangeAffectsResult(filters, flagChange("", "safe")), false);
+  assert.equal(annotationChangeAffectsResult(multiFlag, flagChange("safe", "suspicious")), false);
+  assert.equal(annotationChangeAffectsResult(multiFlag, flagChange("safe", "")), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flagFilter: "none" }, flagChange("safe", "")), true);
+  assert.equal(annotationChangeAffectsResult(multiFlag, addBookmark), false);
+  assert.equal(annotationChangeAffectsResult(bookmarkOnly, flagChange("safe", "", true)), false);
+  assert.equal(annotationChangeAffectsResult(bookmarkOnly, removeBookmark), true);
+  assert.equal(annotationChangeAffectsResult(combined, flagChange("", "safe")), false);
+  assert.equal(annotationChangeAffectsResult(combined, removeBookmark), true);
+});
+
+test("tag search refreshes for changed tags and ignores unrelated edits", () => {
+  const tagSearch = { ...filters, search: "@tag:review" };
+  const noteEdit = flagChange("safe", "safe");
+  const tagEdit = { ...noteEdit, tagsChanged: true };
+  assert.equal(annotationChangeAffectsResult(tagSearch, tagEdit), true);
+  assert.equal(annotationChangeAffectsResult({ ...tagSearch, search: '"@TAG":review' }, tagEdit), true);
+  assert.equal(annotationChangeAffectsResult(tagSearch, noteEdit), false);
+  assert.equal(annotationChangeAffectsResult({ ...tagSearch, bookmarkedOnly: true }, tagEdit), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, search: "review" }, tagEdit), false);
+});
+
+test("structured tag rules refresh for tag membership edits in nested and negated expressions", () => {
+  const condition: QueryFilters["condition"] = { kind: "or", children: [
+    { column: "c1", op: "eq", values: ["WS01"], negated: false },
+    { kind: "and", children: [{ tag: "review", negated: true }, { tag: 'quoted:"a|b"', negated: false }] },
+  ] };
+  const tagFilter = { ...filters, condition };
+  const noteEdit = flagChange("safe", "safe");
+  const tagEdit = { ...noteEdit, tagsChanged: true };
+  assert.equal(annotationChangeAffectsResult(tagFilter, tagEdit), true);
+  assert.equal(annotationChangeAffectsResult(tagFilter, noteEdit), false);
+  assert.equal(annotationChangeAffectsResult(tagFilter, flagChange("safe", "critical")), false);
+  assert.equal(annotationChangeAffectsResult(tagFilter, undefined), true);
+  assert.equal(annotationChangeAffectsResult({ ...tagFilter, flagFilter: "critical" }, tagEdit), false,
+    "a row excluded by the independent flag gate cannot enter by changing tags");
+  assert.equal(annotationChangeAffectsResult({ ...tagFilter, bookmarkedOnly: true }, tagEdit), false);
+  assert.equal(annotationChangeAffectsResult({ ...tagFilter, bookmarkedOnly: true }, { ...tagEdit, bookmarked: true }), true);
+});
+
+test("an unknown annotation update only refreshes annotation-dependent results", () => {
+  assert.equal(annotationChangeAffectsResult(filters, undefined), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flagFilter: "safe|suspicious|critical|none" }, undefined), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, flagFilter: "none" }, undefined), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, bookmarkedOnly: true }, undefined), true);
+  assert.equal(annotationChangeAffectsResult({ ...filters, search: "-@tag:*" }, undefined), true);
+});

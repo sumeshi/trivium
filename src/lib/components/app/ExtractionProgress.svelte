@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import type { ExtractPending } from '../../extractTypes';
+  import type { ExtractPending } from '../../patterns/extractTypes';
 
   export let pending: ExtractPending | null = null;
   const dispatch = createEventDispatcher<{ cancel: void }>();

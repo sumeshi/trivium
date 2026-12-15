@@ -1,16 +1,16 @@
 <script lang="ts">
   import { errorMessage } from "../../errors";
   import { onDestroy } from "svelte";
-  import { createLatestRequest } from "../../latestRequest";
+  import { createLatestRequest } from "../../utils/latestRequest";
   import type { Backend } from "../../backend";
   import type { ColumnStats, Histogram, QueryFilters } from "../../types";
-  import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysisInputs";
-  import type { ColumnStatsInputs } from "../../analysisInputs";
+  import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysis/analysisInputs";
+  import type { ColumnStatsInputs } from "../../analysis/analysisInputs";
   import { shouldRequestPanel } from "../../panelRequest";
-  import { shortTimelineLabel } from "../../timelineRange";
+  import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
-  import { annotationVersions } from './state';
-  import { useWorkspace } from "../../workspaceContext";
+  import { annotationVersions } from '../../table/state';
+  import { useWorkspace } from "../../workspace/context";
   const { appliedFilters, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 

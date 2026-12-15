@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { isHistoryShortcut } from '../../keyboard';
+  import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
-  import { FLAG_FILTER_OPTIONS } from './state';
-  import { appendEmptyColumnRule } from '../../appliedFilterSummary';
-  import { filterColumnLabels } from '../../columnLabelFilter';
-  import { MAX_GROUP_LEVELS } from '../../grouping';
-  import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../grouping';
+  import { FLAG_FILTER_OPTIONS } from '../../table/state';
+  import { appendEmptyColumnRule } from '../../filters/appliedFilterSummary';
+  import { filterColumnLabels } from '../../columns/columnLabelFilter';
+  import { MAX_GROUP_LEVELS } from '../../analysis/grouping';
+  import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../analysis/grouping';
   import type { FlagFilterSelection } from '../../types';
-  import { parseFlagFilter, toggleFlagFilter } from '../../flagFilters';
+  import { parseFlagFilter, toggleFlagFilter } from '../../filters/flagFilters';
   import { showToast } from '../../utils/toast';
   import ConditionEditor from './ConditionEditor.svelte';
   import BookmarksMenu from './BookmarksMenu.svelte';
@@ -21,10 +21,10 @@
   import TimelinePanel from './TimelinePanel.svelte';
   import ExtractPanel from './ExtractPanel.svelte';
   import IocRulesPanel from './IocRulesPanel.svelte';
-  import type { ExtractPanelState, ExtractPending } from '../../extractTypes';
-  import { initialAnalysisInputs } from '../../analysisInputs';
-  import type { AnalysisInputs } from '../../analysisInputs';
-  import { useWorkspace } from "../../workspaceContext";
+  import type { ExtractPanelState, ExtractPending } from '../../patterns/extractTypes';
+  import { initialAnalysisInputs } from '../../analysis/analysisInputs';
+  import type { AnalysisInputs } from '../../analysis/analysisInputs';
+  import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
     visibleColumns, hiddenColumns, flagFilter, bookmarkedOnly,

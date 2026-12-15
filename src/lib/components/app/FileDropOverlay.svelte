@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { DATA_FILE_TYPES } from '../../fileDrop';
-  import type { FileDropState } from '../../fileDrop';
+  import { DATA_FILE_TYPES } from '../../imports/fileDrop';
+  import type { FileDropState } from '../../imports/fileDrop';
   export let state: FileDropState;
 </script>
 

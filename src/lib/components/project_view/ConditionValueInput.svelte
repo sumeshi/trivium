@@ -5,11 +5,11 @@
   import type { ColumnKind } from "../../types";
   import type { EditorCondition } from "../../stores/condition";
   import { conditionValues, isIncompleteTextCondition } from "../../stores/condition";
-  import { conditionValueHelp, createConditionValueChecker, isOrderedCondition, utcPickerValue } from "../../conditionValueInput";
-  import type { ConditionValueCheckState } from "../../conditionValueInput";
-  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from "../../textareaText";
-  import { formats } from "../../patternCatalog";
-  import { useWorkspace } from "../../workspaceContext";
+  import { conditionValueHelp, createConditionValueChecker, isOrderedCondition, utcPickerValue } from "../../filters/conditionValueInput";
+  import type { ConditionValueCheckState } from "../../filters/conditionValueInput";
+  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from "../../utils/textareaText";
+  import { formats } from "../../patterns/patternCatalog";
+  import { useWorkspace } from "../../workspace/context";
   const { backend, projectDetail, patchCondition, setConditionFormat } = useWorkspace();
   const conditionText = createTextareaTextEditor();
 

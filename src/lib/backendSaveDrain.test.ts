@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { get } from "svelte/store";
-import { hasPendingFilterWrites } from "./annotationWrites.ts";
+import { hasPendingFilterWrites } from "./annotations/annotationWrites.ts";
 import { createBackend } from "./backend.ts";
 import type { Backend } from "./backend";
 import type { IocEntry, LoadProjectResponse, ViewState } from "./types";
-import type { FormatDefinition } from "./formats.ts";
-import { createIocEditor } from "./iocEditor.ts";
-import { saveCustomFormat } from "./patternCatalog.ts";
-import { saveWorkspaceView } from "./workspaceSession.ts";
-import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./saveDrain.ts";
+import type { FormatDefinition } from "./patterns/formats.ts";
+import { createIocEditor } from "./annotations/iocEditor.ts";
+import { saveCustomFormat } from "./patterns/patternCatalog.ts";
+import { saveWorkspaceView } from "./workspace/session.ts";
+import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspace/saveDrain.ts";
 
 function deferred() {
   let resolve!: () => void;

@@ -2,11 +2,11 @@
   import { createEventDispatcher, onDestroy } from "svelte";
   import { get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
-  import { buildBulkAnnotateArgs, buildBulkPatch } from "../../bulkAnnotation";
-  import type { BulkFlag, BulkTagOperation, BulkTarget } from "../../bulkAnnotation";
+  import { buildBulkAnnotateArgs, buildBulkPatch } from "../../annotations/bulkAnnotation";
+  import type { BulkFlag, BulkTagOperation, BulkTarget } from "../../annotations/bulkAnnotation";
   import { showToast } from "../../utils/toast";
-  import { FLAG_OPTIONS } from './state';
-  import { useWorkspace } from "../../workspaceContext";
+  import { FLAG_OPTIONS } from '../../table/state';
+  import { useWorkspace } from "../../workspace/context";
 
   const workspace = useWorkspace();
   const { resultStatus, backend, projectDetail, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;

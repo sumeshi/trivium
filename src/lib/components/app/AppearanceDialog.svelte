@@ -2,17 +2,17 @@
   import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
-  import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning } from '../../theme';
-  import { exportTheme, parseTheme, themeBase } from '../../themeModel';
-  import type { ThemeColor, UserTheme } from '../../themeModel';
-  import { THEME_FIELDS, createThemeDraft, validThemeDraft, withPreviewColor, themeContrastWarning } from '../../themeEditor';
+  import { beginThemePreview, theme, themeOptions, setTheme, importThemeFile, themeCatalogWarning } from '../../appearance/theme';
+  import { exportTheme, parseTheme, themeBase } from '../../appearance/themeModel';
+  import type { ThemeColor, UserTheme } from '../../appearance/themeModel';
+  import { THEME_FIELDS, createThemeDraft, validThemeDraft, withPreviewColor, themeContrastWarning } from '../../appearance/themeEditor';
   import ThemeColorField from './ThemeColorField.svelte';
-  import { wallpaper, wallpaperWarning, importWallpaper, clearWallpaper, setWallpaperSettings } from '../../appearance';
-  import { acceptSavePreparation } from '../../saveDrain';
+  import { wallpaper, wallpaperWarning, importWallpaper, clearWallpaper, setWallpaperSettings } from '../../appearance/appearance';
+  import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
-  import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
-  import type { WallpaperSettings } from '../../appearanceModel';
-  import { createCompositionGuard, isTabKey } from '../../keyboard';
+  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
+  import type { WallpaperSettings } from '../../appearance/appearanceModel';
+  import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
 
   const dispatch = createEventDispatcher<{ close: void }>();
   let dialog: HTMLElement;

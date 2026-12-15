@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { useWorkspace } from "../../workspaceContext";
+  import { useWorkspace } from "../../workspace/context";
   const { canGoBack, canGoForward, goBack, goForward } = useWorkspace();
 
 </script>

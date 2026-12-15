@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { isTabKey } from '../../keyboard';
-  import { FLAG_OPTIONS } from './state';
+  import { isTabKey } from '../../utils/keyboard';
+  import { FLAG_OPTIONS } from '../../table/state';
   import type { FlagSymbol } from '../../types';
 
   export let value: string = 'safe';

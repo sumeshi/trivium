@@ -3,9 +3,9 @@
   import type { CellKind } from '../../types';
 
   import { copyText } from '../../ipcValues';
-  import { writeClipboard } from '../../clipboard';
-  import { fitsSearchLimit, normalizeSearchText } from '../../searchScope';
-  import { useWorkspace } from "../../workspaceContext";
+  import { writeClipboard } from '../../utils/clipboard';
+  import { fitsSearchLimit, normalizeSearchText } from '../../filters/searchScope';
+  import { useWorkspace } from "../../workspace/context";
   const { backend, projectDetail, addFilterCondition, createReadScope } = useWorkspace();
 
   const reads = createReadScope();

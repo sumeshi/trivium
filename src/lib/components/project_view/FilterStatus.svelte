@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
-  import { describeAppliedFilters } from '../../appliedFilterSummary';
-  import { useWorkspace } from '../../workspaceContext';
+  import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
+  import { useWorkspace } from '../../workspace/context';
   const { appliedFilters, resultStatus, queryError, columnLabels, search, searchColumns,
     flagFilter, bookmarkedOnly, conditionTree } = useWorkspace();
   const dispatch = createEventDispatcher<{ clear: void }>();

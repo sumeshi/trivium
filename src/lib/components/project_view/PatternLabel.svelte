@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { FormatCatalogEntry, FormatDefinition } from '../../formats';
+  import type { FormatCatalogEntry, FormatDefinition } from '../../patterns/formats';
   export let entry: FormatCatalogEntry;
   export let showExample = false;
   export let descriptionId: string | undefined = undefined;

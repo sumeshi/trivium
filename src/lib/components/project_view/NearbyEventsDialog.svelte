@@ -1,9 +1,9 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import { NEARBY_DURATIONS } from '../../nearbyEvents';
-  import type { NearbyIntent, NearbyMinutes } from '../../nearbyEvents';
-  import { useWorkspace } from '../../workspaceContext';
+  import { NEARBY_DURATIONS } from '../../analysis/nearbyEvents';
+  import type { NearbyIntent, NearbyMinutes } from '../../analysis/nearbyEvents';
+  import { useWorkspace } from '../../workspace/context';
 
   export let projectId: string;
   export let rowIndex: number;

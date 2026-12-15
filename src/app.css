@@ -1,4 +1,4 @@
-@import "./lib/themeCatalog.generated.css";
+@import "./lib/appearance/themeCatalog.generated.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;

@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from import_refinements_checks import _check_incomplete_skipped_preview
-from storage_responsiveness_checks import _case_database
+from checks.files.import_refinements import _check_incomplete_skipped_preview
+from checks.workspace.storage_responsiveness import _case_database
 
 
 class SkippedPreviewStorageTests(unittest.TestCase):
@@ -30,9 +30,9 @@ class SkippedPreviewStorageTests(unittest.TestCase):
                 self.assertEqual(journal.read_bytes(), b"".join(original.splitlines(keepends=True)[:22]))
                 raise RuntimeError("synthetic preview failure")
 
-            with patch("storage_responsiveness_checks._windows_local_app_data", return_value=local), \
-                    patch("import_refinements_checks._case_database", case_database), \
-                    patch("import_refinements_checks._open_report", failed_preview):
+            with patch("checks.workspace.storage_responsiveness._windows_local_app_data", return_value=local), \
+                    patch("checks.files.import_refinements._case_database", case_database), \
+                    patch("checks.files.import_refinements._open_report", failed_preview):
                 with self.assertRaisesRegex(RuntimeError, "synthetic preview failure"):
                     _check_incomplete_skipped_preview(object(), workspace, {"id": owner})
             self.assertEqual(journal.read_bytes(), original)

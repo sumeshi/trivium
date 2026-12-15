@@ -2,15 +2,15 @@
   import { createEventDispatcher, tick } from 'svelte';
   import type { LoadProjectResponse } from '../../types';
   import type { Backend } from '../../backend';
-  import { theme, setTheme, themeOptions } from '../../theme';
+  import { theme, setTheme, themeOptions } from '../../appearance/theme';
   import AppearanceDialog from './AppearanceDialog.svelte';
   import ImportReportDialog from './ImportReportDialog.svelte';
-  import { importNeedsAttention, importReportSummary } from '../../importOptions';
-  import { parseTheme } from '../../themeModel';
+  import { importNeedsAttention, importReportSummary } from '../../imports/importOptions';
+  import { parseTheme } from '../../appearance/themeModel';
   import { BUILD_LABEL } from '../../buildInfo';
-  import { writeClipboard } from '../../clipboard';
+  import { writeClipboard } from '../../utils/clipboard';
   import { showToast } from '../../utils/toast';
-  import { tableTextSize, TABLE_TEXT_SIZES, DEFAULT_TABLE_TEXT_SIZE, adjustTableTextSize, setTableTextSize } from '../../tableTextSize';
+  import { tableTextSize, TABLE_TEXT_SIZES, DEFAULT_TABLE_TEXT_SIZE, adjustTableTextSize, setTableTextSize } from '../../appearance/tableTextSize';
 
   export let projectDetail: LoadProjectResponse | null;
   export let backend: Backend | undefined = undefined;

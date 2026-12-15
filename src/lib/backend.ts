@@ -2,17 +2,17 @@ import type * as Wire from "./generated/engine";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotationWrites.ts";
-import type { AnnotationReadLabel } from "./annotationWrites";
-import type { FormatDefinition, FormatCatalogEntry } from "./formats";
-import type { ExtractBackend, ExtractPayload } from "./extractTypes";
-import type { NearbyIntent } from "./nearbyEvents";
-import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "./annotationVersions.ts";
-import { acceptSave, trackAcceptedSave } from "./saveDrain.ts";
-import { waitForWorkspaceSave } from "./workspaceSession.ts";
-import { applyBulkAnnotation } from "./bulkAnnotation.ts";
+import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotations/annotationWrites.ts";
+import type { AnnotationReadLabel } from "./annotations/annotationWrites";
+import type { FormatDefinition, FormatCatalogEntry } from "./patterns/formats";
+import type { ExtractBackend, ExtractPayload } from "./patterns/extractTypes";
+import type { NearbyIntent } from "./analysis/nearbyEvents";
+import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "./annotations/annotationVersions.ts";
+import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
+import { waitForWorkspaceSave } from "./workspace/session.ts";
+import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
 import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
-import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./iocRules.ts";
+import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   CellKind,
   ColumnKind,

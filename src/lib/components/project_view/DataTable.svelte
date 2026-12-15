@@ -1,30 +1,30 @@
 <script lang="ts">
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { tableColumnLayout, visibleTableColumns } from '../../columnWindow';
-  import type { TableColumn } from '../../columnWindow';
-  import { recycleSlots } from '../../renderSlots';
-  import type { RenderSlot } from '../../renderSlots';
-  import { isHistoryShortcut, isTabKey } from '../../keyboard';
+  import { tableColumnLayout, visibleTableColumns } from '../../columns/columnWindow';
+  import type { TableColumn } from '../../columns/columnWindow';
+  import { recycleSlots } from '../../table/renderSlots';
+  import type { RenderSlot } from '../../table/renderSlots';
+  import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import { copyText } from '../../ipcValues';
-  import { protectRecycledActivation } from '../../recycledActivation';
-  import { moveDisplayColumn } from '../../columnLayoutActions';
-  import { visibleColumnWidth } from '../../columnAutoFit';
-  import type { ColumnDisplayFormat } from '../../dateDisplay';
+  import { protectRecycledActivation } from '../../table/recycledActivation';
+  import { moveDisplayColumn } from '../../columns/columnLayoutActions';
+  import { visibleColumnWidth } from '../../columns/columnAutoFit';
+  import type { ColumnDisplayFormat } from '../../analysis/dateDisplay';
   import TableRow from './TableRow.svelte';
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
-  import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../frozenColumns';
+  import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from '../../columns/frozenColumns';
   import {
     ROW_HEIGHT, SELECT_COL_WIDTH, INDEX_COL_WIDTH, FLAG_COL_WIDTH, MEMO_COL_WIDTH,
     MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
-  } from './state';
-  import type { CachedRow, VirtualRow } from './state';
+  } from '../../table/state';
+  import type { CachedRow, VirtualRow } from '../../table/state';
   import type { CellKind, ColumnKind } from '../../types';
-  import { headerSelectionState } from '../../selection';
+  import { headerSelectionState } from '../../table/selection';
   import CellContextMenu from './CellContextMenu.svelte';
   import NearbyEventsDialog from './NearbyEventsDialog.svelte';
-  import { deferredTimeColumns, nearbyTimeColumns } from '../../nearbyEvents';
-  import type { NearbyIntent } from '../../nearbyEvents';
+  import { deferredTimeColumns, nearbyTimeColumns } from '../../analysis/nearbyEvents';
+  import type { NearbyIntent } from '../../analysis/nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
   import DateTimeFormatDialog from './DateTimeFormatDialog.svelte';
   import WallpaperLayer from '../app/WallpaperLayer.svelte';
@@ -35,9 +35,9 @@
     scrollTopForRow,
     scrollTopToRevealRow,
     virtualWindow
-  } from '../../virtualScroll';
-  import { useWorkspace } from "../../workspaceContext";
-  import { tableTextSize } from '../../tableTextSize';
+  } from '../../table/virtualScroll';
+  import { useWorkspace } from "../../workspace/context";
+  import { tableTextSize } from '../../appearance/tableTextSize';
   const {
     rowsCache, pendingPages, totalRows, totalFilteredRows, filteredFlaggedCount, visibleColumns,
     orderedColumns, columnOrder, columnFormats, columnWindow, pageColumns,

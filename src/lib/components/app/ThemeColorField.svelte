@@ -1,6 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
-  import { normalizeThemeHex } from '../../themeModel';
+  import { normalizeThemeHex } from '../../appearance/themeModel';
   export let name: string;
   export let label: string;
   export let value: string;

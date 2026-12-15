@@ -1,0 +1,94 @@
+import { appendConditionsAnd } from "./conditionFilters.ts";
+import { columnLabelList } from "../columns/columnLabelFilter.ts";
+import type { ConditionNode, QueryFilters } from "../types";
+import type { WorkspaceController } from "../workspace/controller";
+import { parseFlagFilter } from "./flagFilters.ts";
+import { normalizeSearchText, ruleUsesSearchScope } from "./searchScope.ts";
+
+const operators: Record<string, string> = {
+  eq: "=", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
+  contains: "contains", startsWith: "starts with", endsWith: "ends with",
+  regex: "matches regex", in: "is one of",
+};
+const flagNames: Record<string, string> = {
+  safe: "Safe", suspicious: "Suspicious", critical: "Critical", none: "Unflagged",
+};
+
+/** Keep grouping and exact values intact; this describes the applied wire AST. */
+export function describeCondition(
+  node: ConditionNode | null, labels: ReadonlyMap<string, string>, searchColumns: readonly string[] = [],
+): string {
+  if (!node) return "";
+  if ("children" in node) {
+    if (!node.children.length) return node.kind === "and" ? "Matches all rows" : "Matches no rows";
+    const children = node.children.map((child) => describeCondition(child, labels, searchColumns));
+    if (children.length === 1) return children[0];
+    return `(${children.join(` ${node.kind.toUpperCase()} `)})`;
+  }
+  if ("format" in node) {
+    const columns = columnLabelList(node.columns, labels);
+    const expression = `${columns || "No columns"} matches ${node.format.name}${
+      node.equals === undefined ? "" : ` = ${JSON.stringify(node.equals)}`}`;
+    return node.negated ? `NOT (${expression})` : expression;
+  }
+  if ("tag" in node) {
+    const expression = `Tag is ${JSON.stringify(node.tag)}`;
+    return node.negated ? `NOT (${expression})` : expression;
+  }
+  let column: string;
+  if (node.column) column = columnLabelList([node.column], labels);
+  else if (node.op === "contains") column = "Any search column";
+  else if ((searchColumns.length || labels.size) === 1) column = "Search column";
+  else column = searchColumns.length ? "Search columns joined with spaces" : "All columns joined with spaces in source order";
+  const values = node.values.map((value) => JSON.stringify(value));
+  const value = node.op === "in" ? `[${values.join(", ")}]` : values.join(", ");
+  const expression = `${column} ${operators[node.op] ?? node.op} ${value}`;
+  return node.negated ? `NOT (${expression})` : expression;
+}
+
+export interface AppliedFilterDescription {
+  filters: Array<{ label: string; value: string }>;
+  active: boolean;
+  text: string;
+}
+
+/** Search scope alone does not hide rows; all four flag selections are unrestricted. */
+export function describeAppliedFilters(filters: QueryFilters, labels: ReadonlyMap<string, string>): AppliedFilterDescription {
+  const result: AppliedFilterDescription["filters"] = [];
+  const { condition } = filters;
+  const hasSearch = Boolean(normalizeSearchText(filters.search));
+  if (hasSearch) result.push({ label: "Search", value: filters.search });
+  if (hasSearch || ruleUsesSearchScope(condition)) {
+    result.push({ label: "Search in", value: columnLabelList(filters.searchColumns, labels) || "All data columns" });
+  }
+  const selectedFlags = parseFlagFilter(filters.flagFilter);
+  if (selectedFlags && selectedFlags.length > 0 && selectedFlags.length < 4) {
+    result.push({ label: "Flags", value: selectedFlags.map((flag) => flagNames[flag]).join(" + ") });
+  }
+  if (filters.bookmarkedOnly) result.push({ label: "Bookmarks", value: "Bookmarked rows only" });
+  const emptyRoot = condition && "children" in condition && condition.kind === "and" && !condition.children.length;
+  if (condition && !emptyRoot) result.push({ label: "Rules", value: describeCondition(condition, labels, filters.searchColumns) });
+  return { filters: result, active: result.length > 0,
+    text: result.length ? result.map(({ label, value }) => `${label}: ${value}`).join(" · ") : "No filters applied" };
+}
+
+/** Clear investigation filters without altering columns, sorting or evidence annotations. */
+export function clearFilterInputs(workspace: Pick<WorkspaceController,
+  "search" | "searchColumns" | "flagFilter" | "bookmarkedOnly" | "conditionTree">): void {
+  workspace.search.set("");
+  workspace.searchColumns.set([]);
+  workspace.flagFilter.set("all");
+  workspace.bookmarkedOnly.set(false);
+  workspace.conditionTree.set({ type: "group", id: "root", kind: "and", collapsed: false, children: [] });
+}
+
+/** Adding a new rule narrows an existing OR group once the value is entered. */
+export function appendEmptyColumnRule(tree: import("../stores/condition").EditorGroup, column: string): {
+  tree: import("../stores/condition").EditorGroup; ruleId: string;
+} {
+  const ruleId = crypto.randomUUID();
+  const rule: import("../stores/condition").EditorCondition = {
+    type: "condition", id: ruleId, column, op: "contains", value: "", negated: false,
+  };
+  return { tree: appendConditionsAnd(tree, [rule]), ruleId };
+}

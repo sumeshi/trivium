@@ -6,7 +6,7 @@
     <title>Trivium</title>
     <link rel="icon" href="/src-tauri/icons/icon.ico" />
     <script type="module">
-      import { DEFAULT_THEME, parseSavedTheme } from "/src/lib/themeModel.ts";
+      import { DEFAULT_THEME, parseSavedTheme } from "/src/lib/appearance/themeModel.ts";
       (() => {
         try {
           const theme = parseSavedTheme(localStorage.getItem("trivium:theme")) ?? DEFAULT_THEME;

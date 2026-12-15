@@ -3,7 +3,7 @@
   import { get } from 'svelte/store';
   import type { DateTimeFormatPreview } from '../../backend';
   import { errorMessage } from '../../errors';
-  import { useWorkspace } from '../../workspaceContext';
+  import { useWorkspace } from '../../workspace/context';
 
   export let projectId: string;
   export let columnId: string;

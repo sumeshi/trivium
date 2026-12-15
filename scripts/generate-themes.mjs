@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const destination = path.join(root, 'src/lib/themeCatalog.generated.ts');
-const stylesheet = path.join(root, 'src/lib/themeCatalog.generated.css');
+const destination = path.join(root, 'src/lib/appearance/themeCatalog.generated.ts');
+const stylesheet = path.join(root, 'src/lib/appearance/themeCatalog.generated.css');
 
 /** One JSON definition is enough to register a built-in theme. */
 export function generateThemes({ check = false, directory = path.join(root, 'definitions/themes'),

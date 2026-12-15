@@ -1,6 +1,6 @@
 import { writable } from "svelte/store";
 import type { EditorGroup } from "./condition";
-import type { GroupFilterSnapshot } from "../grouping";
+import type { GroupFilterSnapshot } from "../analysis/grouping";
 import {
   emptyHistory,
   goBack as stepBack,
@@ -8,7 +8,7 @@ import {
   pushApplied,
   withOffset,
   type History,
-} from "../viewState.ts";
+} from "../workspace/viewState.ts";
 
 /** History has the same lifetime as its investigation. */
 export function createViewHistory() {

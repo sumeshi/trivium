@@ -3,14 +3,14 @@
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
-  import { useWorkspace } from '../../workspaceContext';
-  import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patternCatalog';
-  import { formatFileName, parseFormatDefinition } from '../../formats';
-  import type { FormatCatalogEntry, FormatDefinition } from '../../formats';
-  import { acceptSavePreparation } from '../../saveDrain';
+  import { useWorkspace } from '../../workspace/context';
+  import { formats, formatCatalogError, ensureFormatsLoaded, saveCustomFormat, deleteCustomFormat } from '../../patterns/patternCatalog';
+  import { formatFileName, parseFormatDefinition } from '../../patterns/formats';
+  import type { FormatCatalogEntry, FormatDefinition } from '../../patterns/formats';
+  import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
-  import { readImportText } from '../../boundedText';
-  import { caseInsensitivePickerExtensions } from '../../pickerExtensions';
+  import { readImportText } from '../../utils/boundedText';
+  import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
   import PatternLabel from './PatternLabel.svelte';
 
   const { backend } = useWorkspace();

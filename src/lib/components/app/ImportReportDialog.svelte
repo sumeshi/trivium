@@ -1,10 +1,10 @@
 <script lang="ts">
   import { chooseSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { isTabKey } from '../../keyboard';
-  import { acceptSavePreparation } from '../../saveDrain';
+  import { isTabKey } from '../../utils/keyboard';
+  import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
-  import { createOwnedRequests } from '../../workspaceRequests';
+  import { createOwnedRequests } from '../../workspace/requests';
   import { showToast } from '../../utils/toast';
   import type { Backend } from '../../backend';
   import type { SkippedRecordsPage } from '../../generated/engine';

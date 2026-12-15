@@ -1,13 +1,13 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
-  import { annotationVersions } from '../../annotationVersions';
+  import { annotationVersions } from '../../annotations/annotationVersions';
   import type { Backend } from '../../backend';
   import { errorMessage } from '../../errors';
   import type { TagInventory } from '../../generated/engine';
-  import { createLatestRequest } from '../../latestRequest';
-  import { tagLabel, tagSearch } from '../../tagSearch';
-  import { useWorkspace } from '../../workspaceContext';
+  import { createLatestRequest } from '../../utils/latestRequest';
+  import { tagLabel, tagSearch } from '../../filters/tagSearch';
+  import { useWorkspace } from '../../workspace/context';
 
   const { backend, currentProjectId, createReadScope } = useWorkspace();
   const dispatch = createEventDispatcher<{ search: { query: string }; filter: { tag: string } }>();

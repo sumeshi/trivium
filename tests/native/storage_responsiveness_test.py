@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from storage_responsiveness_checks import _case_database
+from checks.workspace.storage_responsiveness import _case_database
 
 
 class StorageDatabaseLocation(unittest.TestCase):
@@ -29,7 +29,7 @@ class StorageDatabaseLocation(unittest.TestCase):
                 decoy = base / "trivium" / "projects" / owner / "project.sqlite"
                 decoy.parent.mkdir(parents=True)
                 decoy.touch()
-            with patch("storage_responsiveness_checks._windows_local_app_data", return_value=local):
+            with patch("checks.workspace.storage_responsiveness._windows_local_app_data", return_value=local):
                 self.assertEqual(_case_database(root, owner, platform="nt"), path)
                 path.unlink()
                 with self.assertRaisesRegex(AssertionError, "owned Windows automation"):
