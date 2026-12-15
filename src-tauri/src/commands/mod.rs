@@ -47,7 +47,7 @@ pub use group::{group_tree, open_group_csv};
 pub use histogram::histogram;
 pub use import_tools::{export_import_report, preview_import, preview_skipped_records};
 pub use iocs::{export_iocs, import_iocs, save_iocs};
-pub use job::{active_jobs, cancel_job, cancel_operation_request, cancel_request_jobs};
+pub use job::{cancel_operation_request, cancel_request_jobs};
 pub use nearby::open_nearby_csv;
 pub use preferences::{read_preference, write_preference};
 pub use preset::{load_preset, save_preset};

@@ -25,7 +25,7 @@ const p=window.__renderBenchmark={active:false,frames:[],handlers:[],flushes:[],
 const fetch=window.fetch;
 const wrapped=(input,options,...rest)=>{
  __IPC_COMMAND__
- if(!name||name==='active_jobs'||name.startsWith('plugin:'))return fetch.call(window,input,options,...rest);
+ if(!name||name.startsWith('plugin:'))return fetch.call(window,input,options,...rest);
  let args={};try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
  const entry={sequence:++window.__workspaceIpcSequence,name,request:args?.payload??args?.request??args??{},started:performance.now()};
  if(name==='query_project_rows') entry.requested_columns=Array.isArray(args?.pageColumns)?args.pageColumns.length:null;

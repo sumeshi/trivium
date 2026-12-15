@@ -117,13 +117,6 @@ where
     }
 }
 
-/// Requests cancellation of one background job. Returns `false` when the ID is
-/// unknown or the job already finished.
-#[tauri::command]
-pub fn cancel_job(job_id: JobId) -> bool {
-    jobs::request_cancel(job_id)
-}
-
 #[tauri::command]
 pub fn cancel_request_jobs(request_id: String) -> usize {
     jobs::cancel_request_jobs(&request_id)
@@ -132,10 +125,4 @@ pub fn cancel_request_jobs(request_id: String) -> usize {
 #[tauri::command]
 pub fn cancel_operation_request(request_id: String) -> usize {
     jobs::cancel_operation_request(&request_id)
-}
-
-/// Lists queued and running background jobs.
-#[tauri::command]
-pub fn active_jobs() -> Vec<JobInfo> {
-    jobs::active_jobs()
 }

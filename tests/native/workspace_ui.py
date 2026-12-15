@@ -77,7 +77,7 @@ IPC_COMMANDS = frozenset({
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
     "list_projects", "create_project", "delete_project", "project_exists", "load_project", "query_project_rows",
-    "locate_project_row", "get_cell", "get_row_cells", "cancel_job", "cancel_request_jobs", "active_jobs",
+    "locate_project_row", "get_cell", "get_row_cells", "cancel_request_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project",
     "column_stats", "histogram", "group_tree", "open_group_csv", "open_nearby_csv",
     "time_analysis", "bulk_preview", "bulk_update", "bulk_undo",
@@ -240,7 +240,7 @@ class WorkspaceView(WebView):
           };
           const wrapped=(input,options,...rest)=>{
 """ + IPC_COMMAND_JS + """
-            if(!name||name.startsWith('plugin:')||name==='active_jobs')return original.call(window,input,options,...rest);
+            if(!name||name.startsWith('plugin:'))return original.call(window,input,options,...rest);
             let args={};
             try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
             const request=args?.payload??args?.request??{};

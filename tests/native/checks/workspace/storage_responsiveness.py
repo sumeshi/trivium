@@ -77,7 +77,7 @@ def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, r
           const state=window.__storageProbe={frames:0,active:null};
           const frame=()=>{state.frames++;if(window.__storageProbe===state)requestAnimationFrame(frame);};
           requestAnimationFrame(frame);
-          window.__TAURI_INTERNALS__.invoke('active_jobs').then(()=>state.active=true,error=>state.active=String(error));
+          window.__TAURI_INTERNALS__.invoke('app_close_requested').then(closing=>state.active=closing===false,error=>state.active=String(error));
         """)
         # Exercise the actual UI producers and their per-case queues. Raw
         # concurrent invokes have no defined arrival order at an async handler.
