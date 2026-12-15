@@ -72,14 +72,7 @@ pub(super) fn get_cell_with_meta(
     column_id: &str,
     job: &JobContext,
 ) -> Result<GetCellResponse, AppError> {
-    if is_internal_column(column_id) {
-        return Err(AppError::Message("Column not found.".into()));
-    }
-    let column = meta
-        .columns
-        .iter()
-        .find(|column| column.id == column_id)
-        .ok_or_else(|| AppError::Message("Column not found.".into()))?;
+    let column = meta.require_column(column_id)?;
     let row = read_cell_row(store, meta, row_index, vec![column.id.clone()], job)?;
     let original = cell_row_original(&row);
     let cell = full_cell(&row, original.as_ref(), column, meta)?;
@@ -102,10 +95,12 @@ pub fn get_row_cells_with_job(
 ) -> Result<GetRowCellsResponse, AppError> {
     job.check_cancelled()?;
     let meta = project_meta(store, payload.project_id)?;
-    let requested = payload
-        .column_ids
-        .as_ref()
-        .map(|columns| columns.iter().map(String::as_str).collect::<HashSet<_>>());
+    let requested = payload.column_ids.as_ref().map(|columns| {
+        columns
+            .iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect::<HashSet<_>>()
+    });
     let columns: Vec<_> = meta
         .columns
         .iter()

@@ -50,14 +50,14 @@ const SAMPLE_CHARS: usize = 160;
 
 pub fn preview_datetime_format(
     store: &ProjectsStore,
-    request: DateTimeFormatRequest,
+    mut request: DateTimeFormatRequest,
 ) -> Result<DateTimeFormatPreview, AppError> {
     let format = request
         .pattern
         .as_deref()
         .map(DateTimeFormat::compile)
         .transpose()?;
-    let (meta, _) = project_column(store, &request)?;
+    let (meta, _) = project_column(store, &mut request)?;
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut samples = Vec::with_capacity(SAMPLE_LIMIT);
     // Probe at most three projected batches, even when the column is entirely empty.
@@ -101,9 +101,9 @@ pub fn preview_datetime_format(
 
 pub fn save_datetime_format(
     store: &ProjectsStore,
-    request: DateTimeFormatRequest,
+    mut request: DateTimeFormatRequest,
 ) -> Result<DateTimeFormatSetting, AppError> {
-    let (meta, schema) = project_column(store, &request)?;
+    let (meta, schema) = project_column(store, &mut request)?;
     let dir = store.project_dir(&meta.id);
     let column_kind = if let Some(pattern) = &request.pattern {
         DateTimeFormat::compile(pattern)?;
@@ -132,15 +132,9 @@ pub fn save_datetime_format(
 
 fn project_column(
     store: &ProjectsStore,
-    request: &DateTimeFormatRequest,
+    request: &mut DateTimeFormatRequest,
 ) -> Result<(ProjectMeta, Vec<String>), AppError> {
     let (meta, schema) = store.project_data(&request.project_id)?;
-    if !meta
-        .columns
-        .iter()
-        .any(|column| column.id == request.column_id)
-    {
-        return Err(AppError::Message("Column not found.".into()));
-    }
+    request.column_id = meta.require_column(&request.column_id)?.id.clone();
     Ok((meta, schema))
 }

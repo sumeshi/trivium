@@ -94,13 +94,18 @@ pub(crate) fn page_projection(
     let visible: Vec<_> = match page_columns {
         None => meta.columns.clone(),
         Some(names) => {
-            let known: HashSet<_> = meta.columns.iter().map(|column| &column.id).collect();
+            let known: HashSet<_> = meta
+                .columns
+                .iter()
+                .map(|column| column.id.as_str())
+                .collect();
             let mut requested = HashSet::new();
             for name in names {
-                if !known.contains(name) {
+                let canonical = name.to_ascii_lowercase();
+                if !known.contains(canonical.as_str()) {
                     return Err(AppError::Message(format!("Unknown page column: {name:?}.")));
                 }
-                if !requested.insert(name) {
+                if !requested.insert(canonical) {
                     return Err(AppError::Message(format!(
                         "Duplicate page column: {name:?}."
                     )));

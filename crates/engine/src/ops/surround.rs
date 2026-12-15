@@ -7,7 +7,7 @@ use crate::analysis::{
 };
 use crate::error::AppError;
 use crate::jobs::JobContext;
-use crate::project_io::{is_internal_column, ProjectBatchReader};
+use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 
 use super::rows::AnalysisRequest;
@@ -64,17 +64,11 @@ pub fn surrounding_rows_page(
         page,
     } = request;
     job.check_cancelled()?;
-    if is_internal_column(&payload.column) {
-        return Err(AppError::Message("Column not found.".into()));
-    }
-    let (meta, schema) = store.project_data(&payload.project_id)?;
-    let project_dir = store.project_dir(&meta.id);
-    let parquet_path = project_dir.join("data.parquet");
-    if !schema.contains(&payload.column) {
-        return Err(AppError::Message("Column not found.".into()));
-    }
-    let datetime_format = meta.datetime_format(&payload.column)?;
-    let mut reader = ProjectBatchReader::open(&parquet_path, std::slice::from_ref(&payload.column))
+    let (meta, _) = store.project_data(&payload.project_id)?;
+    let parquet_path = store.project_dir(&meta.id).join("data.parquet");
+    let column = &meta.require_column(&payload.column)?.id;
+    let datetime_format = meta.datetime_format(column)?;
+    let mut reader = ProjectBatchReader::open(&parquet_path, std::slice::from_ref(column))
         .map_err(AppError::from)?;
     if payload.row_index >= reader.total_rows() {
         return Err(AppError::Message("Row not found.".into()));
@@ -84,10 +78,7 @@ pub fn surrounding_rows_page(
     let mut inferred = KindFlags::default();
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        let series = batch
-            .frame
-            .column(&payload.column)
-            .expect("validated time column");
+        let series = batch.frame.column(column).expect("validated time column");
         kind = datetime_format
             .as_ref()
             .map(|_| ColumnKind::Datetime)

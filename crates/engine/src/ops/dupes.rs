@@ -4,7 +4,7 @@ use uuid::Uuid;
 use crate::analysis::dupes::DuplicateIndex;
 use crate::error::AppError;
 use crate::jobs::JobContext;
-use crate::project_io::{is_internal_column, ProjectBatchReader};
+use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 
 use super::rows::AnalysisRequest;
@@ -51,21 +51,16 @@ pub fn duplicate_rows_page(
         page,
     } = request;
     job.check_cancelled()?;
-    if payload.columns.is_empty()
-        || payload
-            .columns
-            .iter()
-            .any(|column| is_internal_column(column))
-    {
+    if payload.columns.is_empty() {
         return Err(AppError::Message("Column not found.".into()));
     }
-    let (meta, schema) = store.project_data(&payload.project_id)?;
-    let project_dir = store.project_dir(&meta.id);
-    let parquet_path = project_dir.join("data.parquet");
-    if payload.columns.iter().any(|name| !schema.contains(name)) {
-        return Err(AppError::Message("Column not found.".into()));
-    }
-    let mut projection = payload.columns;
+    let (meta, _) = store.project_data(&payload.project_id)?;
+    let parquet_path = store.project_dir(&meta.id).join("data.parquet");
+    let mut projection = payload
+        .columns
+        .iter()
+        .map(|id| meta.require_column(id).map(|c| c.id.clone()))
+        .collect::<Result<Vec<_>, _>>()?;
     projection.sort();
     projection.dedup();
     let mut keys = ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;

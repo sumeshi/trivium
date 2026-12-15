@@ -7,7 +7,7 @@ use csv::{ReaderBuilder, WriterBuilder};
 use crate::export::limited::write_limited;
 use crate::flags::normalize_flag_value;
 use crate::import::csv::{PhysicalPositions, QuoteCheckedReader};
-use crate::models::{ColumnMeta, IocCellMatch, IocEntry};
+use crate::models::{IocCellMatch, IocEntry};
 use crate::search::trim_search_text;
 
 pub const MAX_IOC_CELL_VALUE_BYTES: usize = 64 * 1024;
@@ -245,21 +245,6 @@ fn validate_ioc_csv_headers(headers: &csv::StringRecord) -> Result<()> {
     for (index, (actual, expected)) in headers.iter().zip(IOC_CSV_HEADERS).enumerate() {
         if actual != expected {
             bail!("IOC CSV header: column {} must be {expected:?}.", index + 1);
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_cell_columns(entries: &[IocEntry], columns: &[ColumnMeta]) -> Result<()> {
-    for (index, entry) in entries.iter().enumerate() {
-        if let Some(cell) = &entry.cell {
-            if !columns.iter().any(|column| column.id == cell.column) {
-                bail!(
-                    "IOC rule {}: column {:?} was not found in this project.",
-                    index + 1,
-                    cell.column
-                );
-            }
         }
     }
     Ok(())

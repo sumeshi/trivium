@@ -9,7 +9,7 @@ use crate::{
     export::atomic::{validate_destination, write_atomically},
     ioc::{
         load_ioc_entries, prepare_ioc_entries_checked, read_ioc_csv, save_prepared_ioc_entries,
-        validate_cell_columns, write_ioc_csv_to_writer,
+        write_ioc_csv_to_writer,
     },
     jobs::JobContext,
     models::{ColumnMeta, IocEntry, ProjectMeta},
@@ -141,15 +141,21 @@ fn prepare_project_entries(
     entries: Vec<IocEntry>,
 ) -> Result<Vec<IocEntry>, AppError> {
     let entries = prepare_ioc_entries_checked(entries, |rule, entry| {
+        if let Some(cell) = &mut entry.cell {
+            let column = meta.column(&cell.column).ok_or_else(|| {
+                AppError::Message(format!(
+                    "IOC rule {rule}: column {:?} was not found in this project.",
+                    cell.column
+                ))
+            })?;
+            cell.column.clone_from(&column.id);
+        }
         for scope in search_scopes(&entry.query) {
             resolve_query_scope(scope.name, &meta.columns, rule)?;
         }
         Ok(())
     })
     .map_err(AppError::from)?;
-    if entries.iter().any(|entry| entry.cell.is_some()) {
-        validate_cell_columns(&entries, &meta.columns).map_err(AppError::from)?;
-    }
     Ok(entries)
 }
 
@@ -185,7 +191,7 @@ fn prepare_csv_entry(
         CsvColumns::Import => cell.column.as_str(),
         CsvColumns::Export => columns
             .iter()
-            .find(|column| column.id == cell.column)
+            .find(|column| column.id.eq_ignore_ascii_case(&cell.column))
             .ok_or_else(|| {
                 AppError::Message(format!(
                     "IOC rule {rule}: column {:?} was not found in this project.",

@@ -59,6 +59,17 @@ pub struct ProjectMeta {
 pub type JsonParents = Vec<(String, Vec<String>)>;
 
 impl ProjectMeta {
+    pub(crate) fn column(&self, id: &str) -> Option<&ColumnMeta> {
+        self.columns
+            .iter()
+            .find(|column| column.id.eq_ignore_ascii_case(id))
+    }
+
+    pub(crate) fn require_column(&self, id: &str) -> Result<&ColumnMeta, AppError> {
+        self.column(id)
+            .ok_or_else(|| AppError::Message("Column not found.".into()))
+    }
+
     pub(crate) fn json_parents(&self) -> JsonParents {
         if !matches!(
             self.source_format.as_deref(),

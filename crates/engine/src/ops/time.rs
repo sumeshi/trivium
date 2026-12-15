@@ -72,7 +72,7 @@ pub fn time_analysis_with_job(
     let column = source.read_column(&projection[0], job)?;
     let kind = source.column_kind(&column, payload.as_datetime, job)?;
     analyze_series_with_job(
-        &payload.column,
+        &projection[0],
         &column.series,
         &column.rows,
         payload.gap_seconds,

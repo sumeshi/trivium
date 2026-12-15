@@ -27,7 +27,8 @@ pub(super) fn check_datetime_formats(
     expected: &BTreeMap<String, Option<String>>,
 ) -> Result<(), AppError> {
     for (column, pattern) in expected {
-        let current = source.datetime_formats.as_ref().and_then(|f| f.get(column));
+        let id = &source.require_column(column)?.id;
+        let current = source.datetime_formats.as_ref().and_then(|f| f.get(id));
         if current != pattern.as_ref() {
             return Err(AppError::Message(
                 "Date/time settings changed. Reopen the project and try again.".into(),
