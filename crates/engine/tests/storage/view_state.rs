@@ -163,27 +163,6 @@ fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
 }
 
 #[test]
-fn view_state_recovers_the_empty_flag_filter_written_by_partial_saves() {
-    let (root, store, id, _) = setup();
-    let directory = store.project_dir(&id);
-    for (stored, expected) in [("", "all"), ("future", "future")] {
-        let bytes = serde_json::to_vec(&json!({
-            "version": VIEW_STATE_VERSION, "search": "powershell", "flagFilter": stored
-        }))
-        .unwrap();
-        save_setting_bytes(&directory, "view_state", &bytes).unwrap();
-        let state = load(&store, id).unwrap();
-        assert_eq!(state.search, "powershell");
-        assert_eq!(state.flag_filter, expected);
-        assert_eq!(
-            load_setting_bytes(&directory, "view_state").unwrap().unwrap(),
-            bytes
-        );
-    }
-    let _ = fs::remove_dir_all(root);
-}
-
-#[test]
 fn broken_view_state_does_not_block_project_or_annotations() {
     let (root, store, id, _) = setup();
     let flags = ops::flags::update_annotation(
@@ -242,6 +221,8 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
     for value in [
         json!({"version": 0, "search": "old"}),
         json!({"search": "unknown"}),
+        json!({"version": VIEW_STATE_VERSION, "flagFilter": ""}),
+        json!({"version": VIEW_STATE_VERSION, "flagFilter": "future"}),
         json!([VIEW_STATE_VERSION]),
         json!({"version": VIEW_STATE_VERSION, "search": "keep", "offset": 42}),
     ] {

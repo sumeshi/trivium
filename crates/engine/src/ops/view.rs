@@ -58,11 +58,8 @@ fn decode_view(data: &[u8]) -> Result<ViewState, ViewError> {
         Ok(state) if state.version != VIEW_STATE_VERSION => {
             Err(ViewError::Unsupported(state.version))
         }
-        Ok(mut state) => {
-            // Earlier partial saves stored an omitted flag filter as an empty string.
-            if state.flag_filter.is_empty() {
-                state.flag_filter = "all".into();
-            }
+        Ok(state) => {
+            validate_view(&state).map_err(|_| ViewError::Unreadable)?;
             Ok(state)
         }
         Err(_) => {
