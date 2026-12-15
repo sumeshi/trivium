@@ -7,7 +7,8 @@
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import { open } from '@tauri-apps/plugin-dialog';
   import { annotationVersions } from './lib/annotations/annotationVersions';
-  import { createBackend, listenToJobEvents } from './lib/backend';
+  import { createBackend } from './lib/backend';
+  import { listenToJobEvents } from './lib/jobEvents';
   import type { Backend, OpenGroupCsvArgs } from './lib/backend';
   import Sidebar from './lib/components/app/Sidebar.svelte';
   import Header from './lib/components/app/Header.svelte';

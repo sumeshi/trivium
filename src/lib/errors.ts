@@ -40,3 +40,7 @@ export class BulkUndoRejectedError extends Error {}
 export function isBulkUndoRejected(error: unknown): boolean {
   return error instanceof BulkUndoRejectedError;
 }
+
+export function isJobLimitError(error: unknown): boolean {
+  return errorMessage(error).includes("Too many long-running operations");
+}

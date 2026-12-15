@@ -1,7 +1,5 @@
 import type * as Wire from "./generated/engine";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import type { UnlistenFn } from "@tauri-apps/api/event";
 import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead, queueAnnotationWrite, waitForAnnotationWrites } from "./annotations/annotationWrites.ts";
 import type { AnnotationReadLabel } from "./annotations/annotationWrites";
 import type { FormatDefinition, FormatCatalogEntry } from "./patterns/formats";
@@ -24,7 +22,6 @@ import type {
   GroupTreeResponse,
   Histogram,
   JobInfo,
-  JobProgress,
   LoadProjectResponse,
   LoadViewStateResult,
   PresetData,
@@ -54,12 +51,12 @@ function rethrowFormatError(error: unknown): never {
   throw error;
 }
 
-/** Transport ownership never participates in query/result identity. */
 export type ValidateConditionValuesArgs = Wire.ValidateConditionValuesPayload;
 export type ConditionValuesValidation = Wire.ConditionValuesValidation;
 export type DateTimeFormatPreview = Wire.DateTimeFormatPreview;
 export type DateTimeFormatSetting = Omit<Wire.DateTimeFormatSetting, "columnKind"> & { columnKind: ColumnKind };
 
+/** Transport ownership never participates in query/result identity. */
 export interface RequestOwned {
   requestId?: string;
 }
@@ -69,20 +66,20 @@ export interface ListProjectTagsArgs extends RequestOwned {
   offset?: number;
 }
 
-export interface CreateProjectArgs extends RequestOwned {
-  description?: string | null;
-  path?: string;
+interface ImportArgs extends RequestOwned {
   delimiter?: string | null;
   /** Explicitly interpret Trivium's exported CSV columns as annotations. */
   restoreAnnotations?: boolean;
   importOptions?: ImportOptions;
 }
 
-export interface PreviewImportArgs extends RequestOwned {
+export interface CreateProjectArgs extends ImportArgs {
+  description?: string | null;
+  path?: string;
+}
+
+export interface PreviewImportArgs extends ImportArgs {
   path: string;
-  delimiter?: string | null;
-  importOptions?: ImportOptions;
-  restoreAnnotations?: boolean;
 }
 
 export interface PreviewSkippedRecordsArgs extends RequestOwned {
@@ -105,9 +102,7 @@ export type AnnotationPatch = Partial<Omit<Wire.AnnotationPatch, "flag" | "tags"
   bookmarked?: boolean;
 };
 
-export interface UpdateFlagArgs extends AnnotationPatch {
-  projectId: string;
-  rowIndex: number;
+export interface UpdateFlagArgs extends AnnotationPatch, ProjectRowId {
   expectedMemo?: string | null;
 }
 
@@ -221,19 +216,14 @@ export interface QueryProjectRowsArgs extends QuerySpec, RequestOwned {
   selectedRowIds?: number[];
 }
 
-export interface LocateProjectRowArgs extends QuerySpec, RequestOwned {
-  projectId: string;
-  /** Original zero-based row ID, independent of result order. */
-  rowIndex: number;
-}
+type ProjectRowId = Pick<Wire.LocateRowPayload, "projectId" | "rowIndex">;
+
+export type LocateProjectRowArgs = ProjectRowId & QuerySpec & RequestOwned;
 
 export type LocateProjectRowResponse = Wire.LocateRowResponse;
 export type QueryProjectRowsResponse = Omit<Wire.QueryRowsResponse, "rows"> & { rows: ProjectRow[] };
 
-export interface GetCellArgs extends RequestOwned {
-  projectId: string;
-  /** Original row id, independent of the current query result order. */
-  rowIndex: number;
+export interface GetCellArgs extends ProjectRowId, RequestOwned {
   columnId: string;
 }
 
@@ -390,10 +380,29 @@ function bulkFields(args: BulkAnnotateArgs) {
   };
 }
 
+class PendingRequests {
+  private readonly requests = new Map<string, AbortController>();
+
+  async run<T>(id: string | undefined, start: (cancelled: () => boolean) => Promise<T>): Promise<T> {
+    if (!id) return start(() => false);
+    const controller = new AbortController();
+    this.requests.set(id, controller);
+    try {
+      return await start(() => controller.signal.aborted);
+    } finally {
+      if (this.requests.get(id) === controller) this.requests.delete(id);
+    }
+  }
+
+  cancel(id: string) {
+    this.requests.get(id)?.abort();
+  }
+}
+
 class NativeBackend implements Backend {
   readonly isNative = true;
-  private readonly pendingAnalysisReads = new Map<string, { cancelled: boolean }>();
-  private readonly pendingExports = new Map<string, { cancelled: boolean }>();
+  private readonly pendingAnalysisReads = new PendingRequests();
+  private readonly pendingExports = new PendingRequests();
 
   listFormats(): Promise<FormatCatalogEntry[]> { return invoke("list_formats"); }
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry> {
@@ -416,13 +425,11 @@ class NativeBackend implements Backend {
     label: AnnotationReadLabel,
   ): Promise<ProjectSummary> {
     const { requestId, ...payload } = structuredClone(args);
-    const token = { cancelled: false };
-    if (requestId) this.pendingAnalysisReads.set(requestId, token);
-    return queueAnnotationRead(payload.projectId,
-      () => invokeOwned<ProjectSummary>(command, { payload }, { requestId })
-        .catch(error => rethrowConflict(payload.projectId, error)),
-      () => token.cancelled, label,
-    ).finally(() => { if (requestId) this.pendingAnalysisReads.delete(requestId); });
+    return this.pendingAnalysisReads.run(requestId, cancelled =>
+      queueAnnotationRead(payload.projectId,
+        () => invokeOwned<ProjectSummary>(command, { payload }, { requestId })
+          .catch(error => rethrowConflict(payload.projectId, error)), cancelled, label),
+    );
   }
   listProjects(): Promise<Wire.ProjectListing> {
     return invoke("list_projects");
@@ -777,20 +784,18 @@ class NativeBackend implements Backend {
     // Waiting must not change the selected destination or investigation scope.
     const snapshot = structuredClone(args);
     const { requestId } = snapshot;
-    const token = { cancelled: false };
-    if (requestId) this.pendingExports.set(requestId, token);
-    return queueAfterAnnotationWrites(snapshot.projectId, () => invokeResult<ExportResult>("export_project", {
-      projectId: snapshot.projectId,
-      destination: snapshot.destination,
-      allowOverwrite: snapshot.allowOverwrite ?? false,
-      scope: snapshot.scope ?? "filtered",
-      ...queryFields(snapshot, null),
-      columns: snapshot.columns ?? null,
-      rowIndices: snapshot.rowIndices ?? null,
-      includeAnnotations: snapshot.includeAnnotations ?? true,
-    }, snapshot), () => token.cancelled).finally(() => {
-      if (requestId) this.pendingExports.delete(requestId);
-    });
+    return this.pendingExports.run(requestId, cancelled =>
+      queueAfterAnnotationWrites(snapshot.projectId, () => invokeResult<ExportResult>("export_project", {
+        projectId: snapshot.projectId,
+        destination: snapshot.destination,
+        allowOverwrite: snapshot.allowOverwrite ?? false,
+        scope: snapshot.scope ?? "filtered",
+        ...queryFields(snapshot, null),
+        columns: snapshot.columns ?? null,
+        rowIndices: snapshot.rowIndices ?? null,
+        includeAnnotations: snapshot.includeAnnotations ?? true,
+      }, snapshot), cancelled),
+    );
   }
 
   cancelJob(jobId: number): Promise<boolean> {
@@ -798,63 +803,17 @@ class NativeBackend implements Backend {
   }
 
   cancelRequest(requestId: string): Promise<number> {
-    const pending = this.pendingAnalysisReads.get(requestId);
-    if (pending) pending.cancelled = true;
+    this.pendingAnalysisReads.cancel(requestId);
     return invoke("cancel_request_jobs", { requestId });
   }
 
   cancelOperation(requestId: string): Promise<number> {
-    const pending = this.pendingExports.get(requestId);
-    if (pending) pending.cancelled = true;
+    this.pendingExports.cancel(requestId);
     return invoke("cancel_operation_request", { requestId });
   }
 
   activeJobs(): Promise<JobInfo[]> {
     return invoke("active_jobs");
-  }
-}
-
-export const JOB_STARTED_EVENT = "trivium:job-started";
-export const JOB_PROGRESS_EVENT = "trivium:job-progress";
-export const JOB_FINISHED_EVENT = "trivium:job-finished";
-
-export interface JobEventHandlers {
-  onStarted?: (job: JobInfo) => void;
-  onProgress?: (progress: JobProgress) => void;
-  onFinished?: (job: JobInfo) => void;
-}
-
-/**
- * Subscribes to background-job events and returns one unlisten function for
- * all listeners. ProjectView uses this to cancel the previous query when a new
- * one is applied and to drop finished job ids.
- */
-export async function listenToJobEvents(
-  handlers: JobEventHandlers
-): Promise<UnlistenFn> {
-  const unlistenStarted = await listen<JobInfo>(
-    JOB_STARTED_EVENT,
-    (event) => handlers.onStarted?.(event.payload)
-  );
-  let unlistenProgress: (() => void) | null = null;
-  try {
-    unlistenProgress = await listen<JobProgress>(
-      JOB_PROGRESS_EVENT,
-      (event) => handlers.onProgress?.(event.payload)
-    );
-    const unlistenFinished = await listen<JobInfo>(
-      JOB_FINISHED_EVENT,
-      (event) => handlers.onFinished?.(event.payload)
-    );
-    return () => {
-      unlistenStarted();
-      unlistenProgress?.();
-      unlistenFinished();
-    };
-  } catch (error) {
-    unlistenStarted();
-    unlistenProgress?.();
-    throw error;
   }
 }
 
