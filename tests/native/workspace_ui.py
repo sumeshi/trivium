@@ -15,59 +15,61 @@ import json
 import os
 from pathlib import Path
 import re
-import time
 import traceback
 from typing import Any
 from urllib.error import URLError
 import uuid
 
-from row_navigation import ELEMENT, WebView, free_port, open_project, wait_for
-from checks.workspace.feedback import verify_feedback
-from fixture_cleanup import wait_for_tab_closed
-from checks.workspace.refinement import verify_refinements
-from checks.table.column_pin import verify_column_pinning
-from checks.analysis.detail_timeline import verify_detail_timeline
-from checks.table.compact_detail import verify_compact_detail
-from checks.files.import_recovery import verify_import_recovery
-from checks.files.import_refinements import verify_import_refinements
 from checks.analysis.datetime_flex import verify_datetime_flex
-from checks.workspace.review_integrity import verify_review_integrity
-from checks.table.scroll_render import verify_scroll_rendering
-from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
 from checks.analysis.datetime_group import verify_datetime_groups
-from checks.workspace.observed_events import verify_observed_events
-from checks.annotations.preset_ioc import verify_presets_iocs
-from checks.table.column_presentation import verify_column_presentation
-from checks.annotations.bulk_form import verify_bulk_form
-from checks.annotations.tag_usage import verify_tag_usage
-from checks.appearance.table_text import verify_table_text
-from checks.table.wide_table import verify_wide_table
-from checks.files.export_focus import verify_export_focus
-from checks.annotations.memo_ime import verify_memo_ime
-from checks.analysis.history_scroll import verify_history_scroll
 from checks.analysis.decimal_filter import verify_decimal_filters
+from checks.analysis.detail_timeline import verify_detail_timeline
+from checks.analysis.drawers import HEAVY, verify_analysis
+from checks.analysis.extract import verify_extract
+from checks.analysis.history_scroll import verify_history_scroll
+from checks.analysis.investigation_filter import verify_investigation_filters
+from checks.analysis.timeline_gestures import verify_timeline_gestures
 from checks.annotations.annotation_failure import verify_annotation_failures
 from checks.annotations.annotation_render import verify_annotation_rendering
-from checks.analysis.investigation_filter import verify_investigation_filters
-from checks.workspace.csp import verify_content_policy
-from checks.workspace.boundary_integrity import verify_boundary_integrity
 from checks.annotations.annotation_restore import verify_annotation_restore
-from checks.workspace.recent_delete import verify_recent_delete
-from checks.workspace.storage_responsiveness import verify_storage_responsiveness
-from checks.workspace.graceful_close import verify_graceful_close
-from checks.workspace.review_fixes import verify_review_fixes
 from checks.annotations.bookmark import verify_bookmarks
-from checks.files.file_drop import verify_file_drop
-from checks.analysis.extract import verify_extract
+from checks.annotations.bulk_form import verify_bulk_form
+from checks.annotations.flag_filters import FLAGS, verify_flag_filters
+from checks.annotations.memo_ime import verify_memo_ime
+from checks.annotations.pending_annotation_reopen import verify_pending_annotation_reopen
+from checks.annotations.preset_ioc import verify_presets_iocs
+from checks.annotations.tag_usage import verify_tag_usage
 from checks.appearance.appearance import verify_appearance
+from checks.appearance.table_text import verify_table_text
+from checks.appearance.themes import verify_themes
+from checks.files.file_drop import verify_file_drop
 from checks.files.fs_scope import verify_fs_scope
+from checks.files.import_recovery import verify_import_recovery
+from checks.files.import_refinements import verify_import_refinements
+from checks.table.column_pin import verify_column_pinning
+from checks.table.column_presentation import verify_column_presentation
+from checks.table.columns_and_header import verify_columns_and_header
+from checks.table.compact_detail import verify_compact_detail
+from checks.table.scroll_render import verify_scroll_rendering
+from checks.table.wide_table import verify_wide_table
+from checks.workspace.boundary_integrity import verify_boundary_integrity
+from checks.workspace.csp import verify_content_policy
+from checks.workspace.feedback import verify_feedback
+from checks.workspace.graceful_close import verify_graceful_close
+from checks.workspace.observed_events import verify_observed_events
+from checks.workspace.recent_delete import verify_recent_delete
+from checks.workspace.refinement import verify_refinements
+from checks.workspace.review_fixes import verify_review_fixes
+from checks.workspace.review_integrity import verify_review_integrity
+from checks.workspace.storage_responsiveness import verify_storage_responsiveness
 from checks.workspace.tab_menu import verify_tab_close_menu
+from checks.workspace.tab_workspace import verify_tab_workspace
+from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
+from row_navigation import ELEMENT, WebView, free_port, open_project, wait_for
 from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
 
 
-FLAGS = [("Safe", "safe"), ("Suspicious", "suspicious"), ("Critical", "critical"), ("Unflagged", "none")]
 TOOLS = {"Conditions": "conditions", "Extract": "extract", "Column stats": "stats", "Groups": "groups", "Time analysis": "time", "Timeline": "timeline", "Presets": "presets", "Bulk annotation": "bulk", "IOC rules": "iocs"}
-HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "open_nearby_csv", "extract_values"}
 IPC_COMMANDS = frozenset({
     "read_import_text", "read_preference", "write_preference", "preview_import", "preview_skipped_records",
     "choose_save_destination", "export_definition_file", "export_import_report", "list_project_tags",
@@ -509,633 +511,6 @@ def fixture(web: WorkspaceView, root: Path, total: int = 512) -> dict[str, Any]:
             "columns": ids, "sha": sha, "total": total, "timestamps": timestamps}
 
 
-def flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, report: dict[str, Any]) -> None:
-    total, checked = data["total"], []
-    for step in range(16):
-        mask = step ^ (step >> 1)
-        tokens = [token for index, (_, token) in enumerate(FLAGS) if mask & (1 << index)]
-        wire = web.flags(tokens)
-        expected = total if not tokens else total * len(tokens) // 4
-        web.results(expected)
-        query = web.query()
-        assert query["flagFilter"] == wire and not query.get("search") and query.get("condition") is None, query
-        if step == 0:
-            web.script("document.querySelector('[aria-label=\"Export rows\"]').focus();")
-        web.named("Export rows", ".filters")
-        wait_for(lambda: web.script("return document.querySelector('.export-dialog')?.textContent;"), lambda value: bool(value and f"Current results ({expected})" in value), "export uses applied flag count")
-        if step == 0:
-            verify_export_focus(web, report)
-        else:
-            web.named("Close", ".export-dialog")
-        destination = root / f"flags-{mask}.csv"
-        result = web.command("export_project", {**query, "destination": str(destination), "scope": "filtered", "includeAnnotations": True})
-        rows = list(csv.DictReader(destination.open(encoding="utf-8", newline="")))
-        assert result["rows"] == len(rows) == expected, (mask, result)
-        for row in rows:
-            active = next((token for token in ["safe", "suspicious", "critical"] if row[f"trivium-{token}"] == "1"), "none")
-            assert not tokens or active in tokens, (tokens, row)
-        web.drawer("Bulk annotation")
-        web.write('input[aria-label="Bulk tag"]', f"filter-check-{mask}")
-        before = web.checkpoint()
-        web.named("Apply", ".bulk-form")
-        applied = wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "bulk_update" and "result" in entry), None), bool, "actual direct bulk annotation")
-        preview = next(entry for entry in web.trace(after=before) if entry["name"] == "bulk_preview" and "result" in entry)
-        assert preview["result"]["count"] == expected and preview["request"]["flagFilter"] == wire, preview
-        assert applied["result"]["updated"] == expected and applied["request"]["flagFilter"] == wire, applied
-        web.refreshed(before)
-        before = web.checkpoint()
-        web.named("Undo", ".bulk-form")
-        restored = wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "bulk_undo" and "result" in entry), None), bool, "direct bulk annotation is reversible")
-        assert restored["result"]["updated"] == expected, restored
-        web.refreshed(before)
-        web.close_drawer()
-        checked.append({"selection": tokens, "rows": expected, "export_rows": len(rows), "bulk_applied_and_restored": expected})
-    web.flags(["safe", "critical"])
-    web.results(total // 2)
-    web.drawer("Bulk annotation")
-    web.write('input[aria-label="Bulk tag"]', "native-ui")
-    before = web.checkpoint()
-    web.named("Apply", ".bulk-form")
-    wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "bulk_update" and "result" in entry), None), bool, "bulk adds tags to applied result")
-    web.refreshed(before)
-    all_rows = web.command("query_project_rows", {"projectId": data["id"], "offset": 0, "limit": total})["rows"]
-    assert all(("native-ui" in row["tags"]) == ((row["row_index"] + 1) % 4 in [0, 2]) for row in all_rows)
-    before = web.checkpoint()
-    web.named("Undo", ".bulk-form")
-    wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "bulk_undo" and "result" in entry), None), bool, "bulk undo")
-    web.refreshed(before)
-    assert all("native-ui" not in row["tags"] for row in web.command("query_project_rows", {"projectId": data["id"], "offset": 0, "limit": total})["rows"])
-    web.close_drawer()
-    web.flags([])
-    web.results(total)
-    web.drawer("Bulk annotation")
-    web.named("Set bulk flag Safe", ".bulk-form")
-    web.write('input[aria-label="Bulk note"]', "delayed bulk audit")
-    before = web.checkpoint()
-    web.script("window.__workspaceHold={name:'bulk_update',projectId:arguments[0],ready:false,release:null};", data["id"])
-    try:
-        web.named("Apply", "#analysis-drawer")
-        wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "real bulk completion held")
-        web.close_drawer()
-        web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
-        wait_for(lambda: web.script("const rows=[...document.querySelectorAll('.data-row')];return rows.length>0&&rows.every(row=>row.querySelector('.flag-safe.selected')&&row.querySelector('.memo-button').textContent.includes('delayed bulk audit'));"), bool, "bulk completion refreshes rows after drawer unmount")
-    finally:
-        web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
-    web.drawer("Bulk annotation")
-    web.named("Undo", ".bulk-form")
-    wait_for(lambda: web.script("return [...document.querySelectorAll('.data-row')].some(row=>row.querySelector('.cell.index')?.textContent.trim()==='1'&&row.querySelector('.flag-suspicious.selected'));"), bool, "undo restores original row flag")
-    web.close_drawer()
-    web.results(total)
-    report["flag_subsets"] = checked
-    report["bulk_completion_after_panel_close"] = True
-
-
-def columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Path, report: dict[str, Any]) -> None:
-    web.write('[aria-label="Search rows"]', "cohort:keep")
-    expected = sum(i % 5 != 0 for i in range(1, data["total"] + 1))
-    web.applied(search="cohort:keep")
-    web.results(expected)
-    before = web.query()
-    web.named("Choose visible columns")
-    web.named("Deselect all", "#visible-column-menu")
-    wait_for(lambda: web.state()["headers"], lambda value: not value, "all data columns hidden")
-    assert web.state()["search"] == "cohort:keep" and web.state()["total"] == expected
-    web.write('input[aria-label="Find a column"]', "col_27")
-    assert web.script("return document.querySelectorAll('#visible-column-menu li').length;") == 1
-    web.click(web.element('#visible-column-menu li input'))
-    wait_for(lambda: web.state()["headers"], lambda value: value == ["col_27"], "one matching column visible")
-    web.named("Select all", "#visible-column-menu")
-    wait_for(web.visible_column_count, lambda value: value == 27, "all27columns configured visible")
-    web.write('input[aria-label="Find a column"]', "")
-    assert web.script("return document.querySelectorAll('#visible-column-menu li').length;") == 27
-    assert web.script("return [...document.querySelectorAll('#visible-column-menu li input')].every(e=>e.checked);")
-    web.named("Done", "#visible-column-menu")
-    after = web.query()
-    assert all(before.get(key) == after.get(key) for key in ["search", "searchColumns", "condition", "flagFilter"]), (before, after)
-    sha = web.element('[aria-label="Copy full SHA-256"]')
-    assert data["sha"] in web.script("return arguments[0].title;", sha)
-    assert not web.script("return !!document.querySelector('.brand-icon');")
-    header_geometry = "return [...document.querySelectorAll('.project-title,.sha-button,.workspace-menu')].map(e=>e.getBoundingClientRect().toJSON());"
-    before_copy = web.script(header_geometry)
-    web.click(sha)
-    copy = wait_for(lambda: web.script("return document.querySelector('.toast.success')?.textContent.trim();"),
-                    lambda text: text == "SHA-256 copied.", "SHA copy is confirmed by the toast")
-    assert web.script(header_geometry) == before_copy, "Copy feedback must not shift the header"
-    # Reopen a page that was actually materialized without this source column.
-    # Its later reveal must retrieve evidence cells, not leave loading slots.
-    reveal_column = data["columns"]["col_27"]
-    web.named("Choose visible columns")
-    web.write('input[aria-label="Find a column"]', "col_27")
-    web.click(web.element('#visible-column-menu li input'))
-    web.named("Done", "#visible-column-menu")
-    wait_for(lambda: web.command("load_view_state", {"projectId": data["id"]}, request=True)["state"],
-             lambda state: bool(state and reveal_column in state.get("hiddenColumns", [])),
-             "hidden column is included in the saved view before reopening")
-    data["source"].rename(root / "original-source-moved.csv")
-    checkpoint = web.checkpoint()
-    web.named("Workspace options")
-    web.named("Reload saved project", ".workspace-options")
-    wait_for(lambda: next((entry for entry in reversed(web.trace(after=checkpoint)) if entry["name"] == "load_project" and entry["request"].get("projectId") == data["id"] and "result" in entry), None), bool, "saved project actually reloads")
-    web.refreshed(checkpoint)
-    web.results(expected)
-    assert reveal_column not in web.script("return [...document.querySelectorAll('.data-header [data-column-id]')].map(e=>e.dataset.columnId);")
-    selected_before_reveal = web.state()["selectedIds"]
-    web.named("Choose visible columns")
-    web.write('input[aria-label="Find a column"]', "col_27")
-    web.click(web.element('#visible-column-menu li input'))
-    web.named("Done", "#visible-column-menu")
-    web.horizontal(web.script("const e=document.querySelector('.virtual-viewport');return e.scrollWidth-e.clientWidth-e.scrollLeft;"))
-    revealed = wait_for(lambda: web.script("const cell=document.querySelector('.data-row:not(.loading) [data-column-id=\"'+arguments[0]+'\"] .cell-text');return cell?{row:Number(cell.closest('.data-row').dataset.rowIndex),text:cell.textContent.trim()}:null;", reveal_column),
-                        lambda value: bool(value and value["text"] and value["text"] != "Loading…"),
-                        "revealed column displays its source value after reopening")
-    original_cell = web.command("get_cell", {"projectId": data["id"], "rowIndex": revealed["row"], "columnId": reveal_column})
-    assert revealed["text"] == original_cell["text"], (revealed, original_cell)
-    assert web.state()["selectedIds"] == selected_before_reveal
-    assert web.query() == before, (before, web.query())
-    web.horizontal(-web.state()["scrollLeft"])
-    assert not any(entry["name"] == "create_project" for entry in web.trace(after=checkpoint)), "Reload must not reimport the source"
-    assert data["sha"] in web.script("return document.querySelector('[aria-label=\"Copy full SHA-256\"]').title;")
-    web.write('[aria-label="Search rows"]', "")
-    web.applied(search="")
-    web.results(data["total"])
-    for label in ["source_id", "score", "cohort", "timestamp"]:
-        header = web.script("return [...document.querySelectorAll('.data-header button')].find(e=>e.querySelector('.header-label')?.textContent.trim()===arguments[0]);", label)
-        web.tap(header)
-        web.applied(sortKey=data["columns"][label], sortDirection="asc")
-        web.results(data["total"])
-    horizontal = web.horizontal(250)
-    web.horizontal(-250)
-    first = web.script("return document.querySelector('.data-header button');")
-    web.tap(first)
-    web.applied(sortKey=data["columns"]["source_id"], sortDirection="asc")
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "native-keyboard", "actions": [
-        action for _ in range(26) for action in [{"type": "keyDown", "value": "\ue004"}, {"type": "keyUp", "value": "\ue004"}]
-    ]}]})
-    focused = wait_for(lambda: web.script("const e=document.activeElement;return {label:e?.querySelector('.header-label')?.textContent.trim(),body:document.querySelector('.virtual-viewport').scrollLeft,header:document.querySelector('.table-header-scroll').scrollLeft};"),
-                       lambda value: value.get("label") == "col_27" and value["body"] > 0 and value["body"] == value["header"], "keyboard reveals last of27columns")
-    web.horizontal(-focused["body"])
-    report["columns_header"] = {"columns": 27, "hidden_all_then_restored": True, "search_preserved": True, "sha_copy": copy, "reload_without_source": True,
-                                "actual_header_sort_clicks": ["source_id", "score", "cohort", "timestamp"], "actual_horizontal_scroll_sync": horizontal,
-                                "keyboard_last_column": focused, "reopened_hidden_column_source_cell": revealed}
-
-
-def analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, report: dict[str, Any]) -> None:
-    web.drawer("Column stats")
-    web.choose('select[aria-label="Stats column"]', data["columns"]["cohort"])
-    values = wait_for(lambda: web.script("return [...document.querySelectorAll('[aria-label=\"Most frequent values\"] .value-count-row')].map(e=>({value:e.querySelector('.value-label').textContent,count:Number(e.querySelector('.value-count').textContent.replaceAll(',',''))}));"), lambda value: len(value) == 2, "compact top values")
-    assert sum(value["count"] for value in values) == data["total"], values
-    assert web.script("return !document.querySelector('.rare-section').open;")
-    web.choose('select[aria-label="Stats column"]', data["columns"]["score"])
-    wait_for(lambda: web.script("return document.querySelectorAll('.column-histogram rect').length;"), lambda value: value > 0, "numeric SVG histogram")
-    web.choose('select[aria-label="Stats column"]', data["columns"]["cohort"])
-    wait_for(lambda: web.script("return !document.querySelector('.column-histogram');"), bool, "text column retires the numeric histogram")
-    web.choose('select[aria-label="Stats column"]', data["columns"]["score"])
-    wait_for(lambda: web.script("return document.querySelectorAll('.column-histogram rect').length;"), lambda value: value > 0, "returning to the numeric column restores its histogram")
-    web.drawer("Time analysis")
-    wait_for(lambda: web.script("return !!document.querySelector('.time-panel .time-section');"), bool, "time gaps/sessions/bursts")
-    assert web.script("return document.querySelector('select[aria-label=\"Sort gaps\"]').value;") == "duration"
-    titles = web.script("return [...document.querySelectorAll('.span-row')].map(e=>e.title);")
-    assert titles and any(".123456" in title for title in titles), titles
-    time_reads = web.checkpoint()
-    web.choose('select[aria-label="Time column"]', "")
-    wait_for(lambda: web.script("return !document.querySelector('.time-panel .time-section,.time-panel [role=status]');"),
-             bool, "clearing the time column removes its previous results and loading state")
-    assert not any(entry["name"] == "time_analysis" for entry in web.trace(after=time_reads)), "Clearing the column must not scan another one"
-    web.choose('select[aria-label="Time column"]', data["columns"]["timestamp"])
-    wait_for(lambda: web.script("return !!document.querySelector('.time-panel .time-section');"), bool, "reselecting the same time column loads its analysis again")
-    assert any(entry["name"] == "time_analysis" for entry in web.trace(after=time_reads))
-    web.drawer("Timeline")
-    web.choose('select[aria-label="Timeline column"]', data["columns"]["timestamp"])
-    focused = wait_for(lambda: web.script("const e=document.querySelector('.timeline-chart');return e?{inside:Number(e.dataset.inWindow),outside:Number(e.dataset.outside),text:e.textContent}:null;"), lambda value: bool(value and 0 < value["outside"] < data["total"] / 4), "dense timeline initial focus")
-    assert focused["inside"] + focused["outside"] == data["total"], focused
-    web.screenshot(evidence / "timeline-focused.png")
-    web.named("Show all events", "#analysis-drawer")
-    wait_for(lambda: web.script("return Number(document.querySelector('.timeline-chart')?.dataset.outside??-1);"), lambda value: value == 0, "show all includes old outliers")
-    histogram_reads = web.checkpoint()
-    web.choose('select[aria-label="Timeline column"]', "")
-    wait_for(lambda: web.script("return !document.querySelector('.timeline-svg,.timeline-chart');"),
-             bool, "clearing the timeline column removes its previous chart")
-    assert not any(entry["name"] == "histogram" for entry in web.trace(after=histogram_reads))
-    web.choose('select[aria-label="Timeline column"]', data["columns"]["timestamp"])
-    wait_for(lambda: web.script("return !!document.querySelector('.timeline-chart');"), bool, "reselecting the same timeline column loads a fresh chart")
-    assert any(entry["name"] == "histogram" for entry in web.trace(after=histogram_reads))
-    web.named("Show all events", "#analysis-drawer")
-    wait_for(lambda: web.script("return Number(document.querySelector('.timeline-chart')?.dataset.outside??-1);"), lambda value: value == 0, "reselected timeline shows all events before editing flags")
-    buckets = web.script("return [...document.querySelectorAll('.timeline-bucket')].map(e=>({count:Number(e.dataset.count),safe:Number(e.dataset.safe),suspicious:Number(e.dataset.suspicious),critical:Number(e.dataset.critical),unflagged:Number(e.dataset.unflagged),title:e.querySelector('title').textContent}));")
-    assert buckets and sum(bucket["count"] for bucket in buckets) == data["total"]
-    assert all(bucket["count"] == sum(bucket[flag] for flag in ["safe", "suspicious", "critical", "unflagged"]) for bucket in buckets)
-    assert all(sum(bucket[flag] for bucket in buckets) == data["total"] // 4 for flag in ["safe", "suspicious", "critical", "unflagged"])
-    assert any(".123456" in bucket["title"] for bucket in buckets), "Hover titles retain exact time bounds"
-    flagged = web.script("return document.querySelector('.table-meta-right').textContent;")
-    def flag_totals() -> dict[str, int]:
-        return web.script("return ['safe','suspicious','critical','unflagged'].reduce((s,flag)=>({...s,[flag]:[...document.querySelectorAll('.timeline-bucket')].reduce((n,e)=>n+Number(e.dataset[flag]),0)}),{});")
-    for next_flag, safe, critical in [("Critical", 127, 129), ("Safe", 128, 128)]:
-        button = web.script("return [...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()==='4')?.querySelector('.flag-buttons button[aria-label=\"'+arguments[0]+'\"]');", next_flag)
-        assert button, "Original row4 must be visible for a real flag edit"
-        web.click(button)
-        wait_for(flag_totals, lambda value: value["safe"] == safe and value["critical"] == critical, "open timeline refreshes same-flagged-count edit")
-        assert web.script("return document.querySelector('.table-meta-right').textContent;") == flagged
-    raw = web.command("query_project_rows", {"projectId": data["id"], "offset": 0, "limit": 1})["rows"][0]
-    assert raw["cells"][data["columns"]["timestamp"]]["text"] == data["timestamps"][1]
-    web.screenshot(evidence / "timeline-all-flags.png")
-    web.close_drawer()
-    before = web.checkpoint()
-    web.write('[aria-label="Search rows"]', "keep")
-    web.applied(search="keep")
-    web.results(sum(i % 5 != 0 for i in range(1, data["total"] + 1)))
-    time.sleep(.4)
-    assert not any(entry["name"] in HEAVY for entry in web.trace(after=before)), "Closed panels must not run heavy analysis"
-    web.write('[aria-label="Search rows"]', "")
-    web.applied(search="")
-    web.results(data["total"])
-    web.flags(["safe", "critical"])
-    web.write('[aria-label="Search rows"]', "keep")
-    web.applied(search="keep", flagFilter="safe|critical")
-    filtered = sum(i % 4 in [0, 2] and i % 5 != 0 for i in range(1, data["total"] + 1))
-    web.results(filtered)
-    web.drawer("Timeline")
-    wait_for(lambda: web.script("return !!document.querySelector('.timeline-chart');"), bool, "filtered timeline")
-    web.named("Show all events", "#analysis-drawer")
-    expected_flags = {"safe": sum(i % 4 == 0 and i % 5 != 0 for i in range(1, data["total"] + 1)),
-                      "critical": sum(i % 4 == 2 and i % 5 != 0 for i in range(1, data["total"] + 1)), "suspicious": 0, "unflagged": 0}
-    wait_for(flag_totals, lambda value: value == expected_flags, "timeline shares search and flag selections")
-    web.close_drawer()
-    web.flags([])
-    web.write('[aria-label="Search rows"]', "")
-    web.applied(search="", flagFilter="all")
-    web.results(data["total"])
-    report["analysis"] = {"top_values": values, "only_active_drawer": True, "height_preserved": True,
-                          "focused": focused, "all_event_count": sum(bucket["count"] for bucket in buckets), "flag_counts": {flag: sum(bucket[flag] for bucket in buckets) for flag in ["safe", "suspicious", "critical", "unflagged"]}, "raw_nanoseconds_preserved": True, "closed_heavy_requests": 0,
-                          "same_flagged_count_edit_refresh": True, "filtered_flag_counts": expected_flags,
-                          "cleared_datetime_columns_retire_results_and_reselect_fresh": True}
-
-
-def timeline_gestures(web: WorkspaceView, data: dict[str, Any], report: dict[str, Any]) -> None:
-    original_query = web.query()
-    assert original_query.get("condition") is None, "The gesture fixture starts without Rules"
-    web.drawer("Timeline")
-    wait_for(lambda: web.script("return !!document.querySelector('.timeline-chart');"), bool, "timeline before gestures")
-    point = web.script("const r=document.querySelector('.timeline-svg').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2),left:Math.round(r.left),width:Math.round(r.width)};")
-    before = web.checkpoint()
-    web.script("window.__workspaceWheelEvents=[];window.addEventListener('wheel',event=>{if(event.target.closest?.('.timeline-svg')&&event.deltaY!==0)window.__workspaceWheelEvents.push({delta:event.deltaY,trusted:event.isTrusted});},true);")
-    wheel_supported = True
-    try:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": "native-wheel", "actions": [
-            {"type": "scroll", "x": point["x"], "y": point["y"], "deltaX": 0, "deltaY": -20 * index, "duration": 0} for index in range(1, 11)
-        ]}]})
-    except AssertionError as error:
-        if not any(word in str(error).lower() for word in ["unsupported", "unknown action", "wheel"]):
-            raise
-        wheel_supported = False
-        report["unverified"].append(f"Native wheel action unavailable in WebDriver: {error}")
-    if wheel_supported:
-        events = web.script("return window.__workspaceWheelEvents;")
-        assert len(events) == 10 and all(event["trusted"] for event in events), events
-        wait_for(lambda: any(entry["name"] == "histogram" for entry in web.trace(after=before)), bool, "wheel zoom native histogram")
-        time.sleep(.3)
-        calls = sum(entry["name"] == "histogram" for entry in web.trace(after=before))
-        assert calls == 1, f"One rapid10-eventwheelburst must request one histogram, observed {calls}"
-    for action in ["Zoom in", "Pan left"]:
-        before = web.checkpoint()
-        web.named(action, "#analysis-drawer")
-        wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "histogram"), None), lambda entry: bool(entry and "result" in entry), f"{action} completes")
-    def drag_period() -> None:
-        point = web.script("const r=document.querySelector('.timeline-svg').getBoundingClientRect();return {x:Math.round(r.left+r.width*.3),to:Math.round(r.left+r.width*.7),y:Math.round(r.top+r.height*.5)};")
-        web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse", "parameters": {"pointerType": "mouse"}, "actions": [
-            {"type": "pointerMove", "x": point["x"], "y": point["y"], "duration": 0, "origin": "viewport"},
-            {"type": "pointerDown", "button": 0}, {"type": "pointerMove", "x": point["to"], "y": point["y"], "duration": 150, "origin": "viewport"},
-            {"type": "pointerUp", "button": 0}
-        ]}]})
-
-    def show_full_period() -> None:
-        start = web.checkpoint()
-        button = web.node('[aria-label="Show all events"]')
-        assert not web.script("return arguments[0].disabled;", button), "A time filter can be reset even when its selected period is empty"
-        web.click(button)
-        web.applied(**original_query)
-        web.results(data["total"])
-        completed = wait_for(lambda: next((entry for entry in reversed(web.trace(after=start))
-            if entry["name"] == "histogram" and "result" in entry
-            and entry["request"].get("projectId") == data["id"]
-            and entry["request"].get("column") == data["columns"]["timestamp"]
-            and entry["request"].get("condition") is None
-            and entry["request"].get("range") is None
-            and entry["request"].get("focus") is False), None),
-            bool, "Show all clears the selected time filter and loads the complete period")
-        assert completed["result"]["outside"] == 0 and not completed["result"].get("auto_focused", False)
-        wait_for(lambda: web.script("return Number(document.querySelector('.timeline-chart')?.dataset.outside??-1);"),
-                 lambda count: count == 0, "full event period is visibly restored")
-
-    drag_period()
-    wait_for(lambda: web.query().get("condition"), bool, "pointer drag selects a structured time range")
-    web.close_drawer()
-    web.drawer("Conditions")
-    clauses = web.script("return [...document.querySelectorAll('.condition-row')].map(e=>({op:e.querySelector('select[aria-label=\"Operator\"]').value,value:e.querySelector('.condition-value[aria-label=\"Value\"]').value}));")
-    assert [clause["op"] for clause in clauses] == ["regex", "ge", "le"], clauses
-    assert clauses[0]["value"] == r"\S", clauses
-    values = [clause["value"] for clause in clauses[1:]]
-    assert all("." in value and len(value.split(".")[-1].removesuffix("Z")) == 9 for value in values), values
-    web.close_drawer()
-    web.drawer("Timeline")
-    show_full_period()
-    # The full fixture spans 2001 to 2026 with no events between them.
-    # Selecting its middle interval verifies recovery from a zero-row range.
-    drag_period()
-    wait_for(lambda: web.query().get("condition"), bool, "dragging after Show all creates another time filter")
-    web.results(0)
-    show_full_period()
-    web.close_drawer()
-    web.drawer("Conditions")
-    empty_editor = web.script("return {rows:document.querySelectorAll('.condition-row').length,groups:document.querySelectorAll('select[aria-label=\"Combine conditions\"]').length};")
-    assert empty_editor == {"rows": 0, "groups": 1}, empty_editor
-    web.close_drawer()
-    report["timeline_gestures"] = {"native_wheel": wheel_supported, "native_nonzero_wheel_events": len(events) if wheel_supported else None,
-                                   "zoom_and_pan": True, "native_pointer_drag": True, "exact_nanosecond_range_values": values,
-                                   "show_all_resets_time_filter": True, "native_drag_after_show_all": True,
-                                   "show_all_recovers_empty_time_filter": True}
-
-
-def tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, evidence: Path, report: dict[str, Any]) -> None:
-    web.button("Last")
-    web.results(data["total"])
-    for flag in ["Critical", "Safe"]:
-        button = web.script("return [...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()==='512')?.querySelector('.flag-buttons button[aria-label=\"'+arguments[0]+'\"]');", flag)
-        web.tap(button)
-        wait_for(lambda: web.script("return [...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()==='512')?.querySelector('.flag-buttons button.selected')?.getAttribute('aria-label');"), lambda value: value == flag, "last row flag remains reachable beside horizontal scrolling")
-    memo = web.script("return [...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()==='512')?.querySelector('.memo-button');")
-    web.tap(memo)
-    wait_for(lambda: web.script("return !!document.querySelector('[role=dialog][aria-label=\"Edit note for row 512\"]');"), bool, "last-row Add note opens")
-    web.named("Cancel", ".memo-dialog")
-    web.screenshot(evidence / "last-row-flags.png")
-    web.button("First")
-    web.results(data["total"])
-    web.write('[aria-label="Search rows"]', "keep")
-    web.applied(search="keep")
-    web.drawer("Conditions")
-    web.named("Add condition", ".condition-editor")
-    web.choose('.condition-row select[aria-label="Column"]', data["columns"]["score"])
-    web.write('.condition-row .condition-value[aria-label="Value"]', "100")
-    web.choose('.condition-row select[aria-label="Operator"]', "ge")
-    web.named("Add group", ".condition-editor")
-    web.choose('select[aria-label="Combine conditions"]', "or", 1)
-    for index, value in enumerate(["keep", "drop"], 1):
-        web.named("Add condition", ".condition-group .condition-group")
-        web.choose('.condition-row select[aria-label="Column"]', data["columns"]["cohort"], index)
-        web.write('.condition-row .condition-value[aria-label="Value"]', value, index)
-        web.choose('.condition-row select[aria-label="Operator"]', "eq", index)
-    conditions = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('.condition-value[aria-label=\"Value\"]')].map(e=>e.value)};")
-    assert conditions == {"kinds": ["and", "or"], "values": ["100", "keep", "drop"]}, conditions
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
-    boolean_layout = web.script("""
-      const outer=document.querySelector('.condition-editor .condition-group'),inner=outer.querySelector('.condition-group');
-      return {nestedIndent:inner.getBoundingClientRect().left-outer.getBoundingClientRect().left,
-        groups:[outer,inner].map(group=>{
-          const kind=group.querySelector(':scope>.group-toolbar>.group-kind'),s=getComputedStyle(kind),
-            rail=group.querySelector(':scope>.group-children'),r=getComputedStyle(rail),box=kind.getBoundingClientRect();
-          return {kind:kind.value,font:parseFloat(s.fontSize),weight:Number(s.fontWeight),border:parseFloat(s.borderLeftWidth),
-            reachable:kind.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)),
-            railWidth:parseFloat(r.borderLeftWidth),railStyle:r.borderLeftStyle,
-            connectors:[...rail.children].filter(e=>e.classList.contains('condition-connector')).map(e=>({
-              kind:e.dataset.kind,text:e.textContent.trim(),weight:Number(getComputedStyle(e).fontWeight)}))};
-        })};
-    """)
-    assert boolean_layout["nestedIndent"] > 0, boolean_layout
-    for group, kind in zip(boolean_layout["groups"], ["and", "or"]):
-        assert group["kind"] == kind and group["reachable"], group
-        assert group["connectors"] and all(item["kind"] == kind and item["text"] == kind.upper()
-                                            for item in group["connectors"]), group
-    web.screenshot(evidence / "filter-and-or.png")
-    report["condition_boolean_layout"] = boolean_layout
-    web.close_drawer()
-    expected = sum(i >= 100 and i % 5 != 0 for i in range(1, data["total"] + 1))
-    web.results(expected)
-    header = web.script("return [...document.querySelectorAll('.data-header button')].find(e=>e.querySelector('.header-label')?.textContent.trim()==='score');")
-    web.tap(header)
-    web.applied(sortDirection="asc", sortKey=data["columns"]["score"])
-    web.tap(header)
-    web.applied(sortDirection="desc", sortKey=data["columns"]["score"])
-    web.results(expected)
-    web.named("Choose visible columns")
-    web.click(web.element(f'#column-{data["columns"]["col_27"]}'))
-    configured_columns_js = "return [...document.querySelectorAll('#visible-column-menu input[type=checkbox]:checked')].map(e=>e.id.slice('column-'.length));"
-    configured_before = web.script(configured_columns_js)
-    expected_columns = [column for label, column in data["columns"].items() if label != "col_27"]
-    assert configured_before == expected_columns, configured_before
-    web.named("Done", "#visible-column-menu")
-    web.write('.row-jump input[type="number"]', "242")
-    web.button("Go")
-    wait_for(web.state, lambda state: any(row["id"] == 242 and row["top"] >= state["top"] - 1 and row["bottom"] <= state["bottom"] + 1 for row in state.get("rows", [])), "original242fullyvisible")
-    for row in [242, 243]:
-        web.click(web.element(f'input[aria-label="Select row {row}"]'))
-    web.horizontal(200)
-    # Physical scrolling is immediate; the mounted column window follows the
-    # next frame. Snapshot the settled viewport, not an old DOM window.
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
-    before = web.results(expected)
-    before_query = web.query()
-    assert before["selectionTotal"] == 2 and sorted(before["selectedIds"]) == [242, 243], before
-    source = root / f"secondary-{uuid.uuid4().hex[:8]}.json"
-    source.write_text(json.dumps([{"source_id": f"r-{i:07d}", "other": "secondary marker"} for i in range(1, 257)]), encoding="utf-8")
-    second = web.command("create_project", {"path": str(source)})
-    second_id = second["meta"]["id"]
-    open_project(web, second["meta"]["name"])
-    web.results(256)
-    assert web.state()["tabs"] == 2 and web.state()["views"] == 1
-    web.write('[aria-label="Search rows"]', "secondary")
-    web.applied(projectId=second_id, search="secondary")
-    web.results(256)
-    web.tab(data["id"])
-    web.applied(projectId=data["id"], search="keep", sortDirection="desc")
-    web.results(expected)
-    after = wait_for(web.state, lambda state: abs(state["scrollTop"] - before["scrollTop"]) <= 1 and abs(state["scrollLeft"] - before["scrollLeft"]) <= 1,
-                     "tab restores actual vertical and horizontal DOM scroll positions")
-    web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
-    after = web.results(expected)
-    assert after["search"] == before["search"], (before, after)
-    assert web.query() == before_query, (before_query, web.query())
-    assert after["selectionTotal"] == 2 and sorted(after["selectedIds"]) == [242, 243], after
-    assert abs(after["scrollTop"] - before["scrollTop"]) <= 1, (before, after)
-    assert abs(after["scrollLeft"] - before["scrollLeft"]) <= 1 and before["scrollLeft"] == 200, (before, after)
-    web.screenshot(evidence / "tabs-restored-table.png")
-    # A virtualized header contains only nearby columns and may retain one
-    # focused source column. The Columns menu exposes the saved logical set.
-    web.named("Choose visible columns")
-    configured_after = web.script(configured_columns_js)
-    assert configured_after == configured_before, (configured_before, configured_after)
-    web.named("Done", "#visible-column-menu")
-    web.drawer("Conditions")
-    restored = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('.condition-value[aria-label=\"Value\"]')].map(e=>e.value)};")
-    assert restored == conditions, restored
-    web.screenshot(evidence / "tabs-restored-conditions.png")
-    web.close_drawer()
-    web.request("POST", web.route("window/rect"), {"width": 320, "height": 827})
-    web.tap(web.element(f'#project-tab-{data["id"]}'))
-    def arrow(value: str) -> None:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "native-keyboard", "actions": [
-            {"type": "keyDown", "value": value}, {"type": "keyUp", "value": value}
-        ]}]})
-    arrow("\ue014")
-    wait_for(lambda: web.state()["active"], lambda value: value == f"project-tab-{second_id}", "ArrowRight switches to second narrow tab")
-    narrow = wait_for(lambda: web.script("const p=document.querySelector('.project-tabs'),e=p.querySelector('[aria-selected=true]'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:innerWidth,overflow:p.scrollWidth>p.clientWidth,scroll:p.scrollLeft};"),
-                      lambda value: value["overflow"] and value["left"] >= -1 and value["right"] <= value["width"] + 1, "selected overflow tab is revealed")
-    web.tap(web.element(f'#project-tab-{second_id}'))
-    web.screenshot(evidence / "narrow-tabs.png")
-    arrow("\ue012")
-    wait_for(lambda: web.state()["active"], lambda value: value == f"project-tab-{data["id"]}", "ArrowLeft switches back to first narrow tab")
-    web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
-    web.applied(projectId=data["id"], search="keep")
-    web.results(expected)
-    web.script("window.__workspaceHold={name:'query_project_rows',projectId:arguments[0],search:'never-present',total:0,ready:false,release:null};", data["id"])
-    try:
-        web.write('[aria-label="Search rows"]', "never-present")
-        wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "real old-tab query response held")
-        held = web.script("return {request:window.__workspaceHold.request,result:window.__workspaceHold.result};")
-        assert held["request"]["search"] == "never-present" and held["result"]["total_filtered_rows"] == 0, held
-        web.tab(second_id)
-        web.applied(projectId=second_id, search="secondary")
-        web.results(256)
-        web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
-        web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
-        state = web.results(256)
-        assert state["active"] == f"project-tab-{second_id}" and state["search"] == "secondary", state
-    finally:
-        web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
-    web.named(f'Close {data["filename"]}')
-    wait_for_tab_closed(web, data["id"])
-    wait_for(lambda: web.state()["tabs"], lambda count: count == 1, "inactive tab closes")
-    saved = web.saved_projects()
-    assert {data["id"], second_id}.issubset({project["meta"]["id"] for project in saved})
-    annotation = web.command("query_project_rows", {"projectId": data["id"], "offset": 9, "limit": 1})["rows"][0]
-    assert annotation["flag"] == "critical" and annotation["memo"] == "Persist native audit", annotation
-    open_project(web, data["name"])
-    web.applied(projectId=data["id"], search="never-present")
-    web.results(0)
-    web.tab(second_id)
-    web.results(256)
-    web.named(f"Close {source.name}")
-    wait_for(lambda: web.script("return document.querySelectorAll('[role=tab]').length;"), lambda value: value == 1, "active tab closes to remaining project")
-    wait_for(lambda: web.state()["active"], lambda value: value == f'project-tab-{data["id"]}', "closing active tab selects remaining project")
-    web.applied(projectId=data["id"], search="never-present")
-    assert web.results(0)["views"] == 1
-    assert len(web.saved_projects()) == 2
-    report["tabs"] = {"csv_and_json": True, "restored_search_condition_sort_columns_scroll_selection": True,
-                      "restored_visible_column_source_ids": configured_after,
-                      "restored_scroll": {"before": {axis: before[axis] for axis in ["scrollTop", "scrollLeft"]},
-                                          "after": {axis: after[axis] for axis in ["scrollTop", "scrollLeft"]}},
-                      "restored_selected_original_ids": [242, 243], "late_native_response_ignored": True,
-                      "closing_keeps_projects_and_annotations": True, "mounted_project_views": 1,
-                      "last_row_actual_flag_change_restore": True, "last_row_add_memo": True, "narrow_keyboard_tab_reveal": narrow,
-                      "held_old_query": held}
-
-
-
-def pending_annotation_reopen(web: WorkspaceView, data: dict[str, Any], root: Path, report: dict[str, Any]) -> None:
-    """Hold the native mutation before dispatch, then close and reopen its tab."""
-    source = root / f"pending-write-{uuid.uuid4().hex[:8]}.csv"
-    source.write_text("host,value\nalpha,one\nbeta,two\n", encoding="utf-8")
-    project = web.command("create_project", {"path": str(source)})
-    project_id = project["meta"]["id"]
-    open_project(web, project["meta"]["name"])
-    web.results(2)
-    web.script("window.__workspaceBeforeCommit={name:'update_flag',projectId:arguments[0],rowIndex:0,ready:false,release:null};", project_id)
-    try:
-        button = web.script("return [...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()==='1')?.querySelector('.flag-buttons button[aria-label=\"Safe\"]');")
-        web.tap(button)
-        wait_for(lambda: web.script("return window.__workspaceBeforeCommit.ready;"), bool, "annotation held before native dispatch")
-        held = next(entry for entry in reversed(web.trace()) if entry["name"] == "update_flag" and entry["request"].get("projectId") == project_id)
-        assert held["dispatched"] is False, held
-        uncommitted = web.command("query_project_rows", {"projectId": project_id, "offset": 0, "limit": 1})
-        assert uncommitted["rows"][0]["flag"] == "" and uncommitted["annotated_total"] == 0, uncommitted
-        web.named(f"Close {source.name}")
-        wait_for_tab_closed(web, project_id)
-        wait_for(lambda: web.state()["active"], lambda value: value == f'project-tab-{data["id"]}', "other case activates while annotation is blocked")
-        web.applied(projectId=data["id"], search="never-present")
-        web.results(0)
-
-        # Select through the actual project menu without awaiting its close:
-        # the UI intentionally waits for this case's pending mutation first.
-        web.named("Open project menu")
-        web.named("Refresh projects", ".workspace-drawer")
-        card = wait_for(lambda: web.script("return [...document.querySelectorAll('.project-card')].find(e=>e.querySelector('.project-name')?.textContent.trim()===arguments[0])??null;", project["meta"]["name"]), bool, "pending case in saved project list")
-        before = web.checkpoint()
-        web.click(card)
-        wait_for(lambda: web.state()["active"], lambda value: value == f"project-tab-{project_id}", "reopened pending case selected")
-        web.async_script("const done=arguments[arguments.length-1];requestAnimationFrame(()=>requestAnimationFrame(()=>done(true)));")
-        time.sleep(.2)
-        assert web.script("return !document.querySelector('.project-view')&&document.querySelector('main')?.textContent.includes('Loading project');"), "The replacement case must wait instead of querying stale annotations"
-        assert not any(entry["name"] == "load_project" and entry["request"].get("projectId") == project_id for entry in web.trace(after=before)), "Pending annotation must settle before metadata-only native load is dispatched"
-        web.script("window.__workspaceBeforeCommit.release();delete window.__workspaceBeforeCommit;")
-        wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "project menu closes after annotation commit")
-        web.results(2)
-        wait_for(lambda: web.script("return [...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()==='1')?.querySelector('.flag-safe.selected')!==null&&document.querySelector('.table-meta-right')?.textContent.trim()==='Flagged 1';"), bool, "reopened row and Flagged counter include the old tab's committed edit")
-        loaded = next(entry for entry in web.trace(after=before) if entry["name"] == "load_project" and entry["request"].get("projectId") == project_id)
-        assert loaded["requestId"], loaded
-        saved = web.command("query_project_rows", {"projectId": project_id, "offset": 0, "limit": 1})
-        assert saved["rows"][0]["flag"] == "safe" and saved["annotated_total"] == 1, saved
-        report["pending_annotation_reopen"] = {"held_before_native_dispatch": True, "different_case_independent": True,
-            "reopened_case_waited": True, "saved_flag": "safe", "flagged_count": 1,
-            "metadata_only_owned_load": True}
-        web.named(f"Close {source.name}")
-        web.results(0)
-    finally:
-        web.script("window.__workspaceBeforeCommit?.release?.();delete window.__workspaceBeforeCommit;")
-
-
-def themes(app: NativeApp, root: Path, evidence: Path, report: dict[str, Any]) -> None:
-    definitions = Path(__file__).resolve().parents[2] / "definitions"
-    theme_definitions = [json.loads(path.read_text(encoding="utf-8")) for path in (definitions / "themes").glob("*.json")]
-    catalog = {definition["id"]: definition for definition in theme_definitions}
-    base_tokens = json.loads((definitions / "theme-base.json").read_text(encoding="utf-8"))
-    web = app.web
-    selector = 'select[aria-label="Theme"]'
-    web.named("Workspace options")
-    available = web.script("return Array.from(document.querySelector(arguments[0]).options, option => option.value);", selector)
-    assert len(available) == len(catalog) and set(available) == catalog.keys(), available
-    orders = [catalog[theme]["order"] for theme in available]
-    assert orders == sorted(orders), available
-    # Use a non-default theme for the one restart so fallback cannot pass it.
-    representative = next(theme for theme in reversed(available) if theme != "light")
-
-    def saved_themes() -> list[str | None]:
-        try:
-            return [json.loads(path.read_text(encoding="utf-8")).get("theme") for path in root.rglob("theme.json")]
-        except (OSError, json.JSONDecodeError):
-            return []
-
-    def apply(theme: str) -> None:
-        if web.script("return document.documentElement.dataset.theme;") == theme:
-            web.choose(selector, "light" if theme != "light" else representative)
-        web.choose(selector, theme)
-        wait_for(lambda: web.script("return document.documentElement.dataset.theme;"),
-                 lambda value: value == theme, f"{theme} CSS variables applied")
-        wait_for(saved_themes, lambda value: theme in value, f"{theme} written to native settings")
-
-    for theme in available:
-        apply(theme)
-        surfaces = web.script("""
-          const canvas = document.createElement('canvas').getContext('2d');
-          const style = getComputedStyle(document.documentElement);
-          return ['--bg', '--surface'].map(name => {
-            canvas.clearRect(0, 0, 1, 1);
-            canvas.fillStyle = 'transparent';
-            canvas.fillStyle = style.getPropertyValue(name);
-            canvas.fillRect(0, 0, 1, 1);
-            return [...canvas.getImageData(0, 0, 1, 1).data];
-          });
-        """)
-        tokens = base_tokens | catalog[theme]["tokens"]
-        expected = [[*bytes.fromhex(tokens[name][1:]), 255] for name in ("bg", "surface")]
-        assert surfaces == expected, (theme, surfaces, expected)
-        web.screenshot(evidence / f"theme-{theme}.png")
-    if available[-1] != representative:
-        apply(representative)
-    app.end_session()
-    web = app.start()
-    wait_for(lambda: web.script("return document.documentElement.dataset.theme;"),
-             lambda value: value == representative, f"{representative} survives actual native restart")
-    report["themes"] = {"applied_and_rendered": available, "restored_after_native_restart": representative}
-
-
 def main() -> None:
     stages = [
         ("native external file drop and manual import", lambda: verify_file_drop(web, data, root, evidence, report)),
@@ -1166,23 +541,23 @@ def main() -> None:
         ("column ordering, widths and ISO display", lambda: verify_column_presentation(web, data, root, evidence, report)),
         ("compact scrollable row detail", lambda: verify_compact_detail(web, data, root, evidence, report)),
         ("full row detail and sparse flagged timeline", lambda: verify_detail_timeline(web, data, root, evidence, report)),
-        ("flag filters and bulk/export", lambda: flag_filters(web, data, root, report)),
+        ("flag filters and bulk/export", lambda: verify_flag_filters(web, data, root, report)),
         ("deep rule history scroll restoration", lambda: verify_history_scroll(web, data, root, report)),
         ("decimal rule comparisons and format checks", lambda: verify_decimal_filters(web, data, root, report)),
         ("unified bulk annotation form", lambda: verify_bulk_form(web, data, root, evidence, report)),
         ("visible tags and annotation search", lambda: verify_tag_usage(web, data, root, evidence, report)),
-        ("columns and header", lambda: columns_and_header(web, data, root, report)),
-        ("analysis drawers and timeline", lambda: analysis(web, data, evidence, report)),
+        ("columns and header", lambda: verify_columns_and_header(web, data, root, report)),
+        ("analysis drawers and timeline", lambda: verify_analysis(web, data, evidence, report)),
         ("UTC datetime grouping", lambda: verify_datetime_groups(web, data, root, evidence, report)),
         ("observation ranges, nearby events and UTC offsets", lambda: verify_observed_events(web, data, root, evidence, report)),
         ("portable presets and explicit IOC application", lambda: verify_presets_iocs(web, data, root, evidence, report)),
-        ("timeline wheel/pan/drag", lambda: timeline_gestures(web, data, report)),
+        ("timeline wheel/pan/drag", lambda: verify_timeline_gestures(web, data, report)),
         ("project tab close menu", lambda: verify_tab_close_menu(web, data, root, evidence, report)),
-        ("multiple project tabs", lambda: tab_workspace(web, data, root, evidence, report)),
-        ("pending annotation close and reopen", lambda: pending_annotation_reopen(web, data, root, report)),
+        ("multiple project tabs", lambda: verify_tab_workspace(web, data, root, evidence, report)),
+        ("pending annotation close and reopen", lambda: verify_pending_annotation_reopen(web, data, root, report)),
         ("table text size without layout changes", lambda: verify_table_text(app, data, root, evidence, report)),
         ("note text and composition confirmation", lambda: verify_memo_ime(app, data, root, evidence, report)),
-        ("all available themes and builtin theme restart", lambda: themes(app, root, evidence, report)),
+        ("all available themes and builtin theme restart", lambda: verify_themes(app, root, evidence, report)),
         ("shared patterns and extraction result tabs", lambda: verify_extract(app, data, root, evidence, report)),
         ("custom themes and managed wallpaper", lambda: verify_appearance(app, data, root, evidence, report)),
     ]
