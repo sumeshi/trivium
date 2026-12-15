@@ -44,7 +44,7 @@ workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
   columns: ['Created', 'Received'], columns_meta: [], column_max_chars: {},
   column_kinds: {Created: 'datetime', Received: 'datetime'}, iocs: []});
 workspace.currentProjectId.set('case');
-const table = await mountHeadless(await compileHeadless('DataTable'));
+const table = await mountHeadless(await compileHeadless('table/DataTable'));
 const trigger = {getBoundingClientRect: () => ({left: 0, bottom: 0})};
 const row = {row_index: 0, cells: {
   Created: {kind: 'string', text: '', length: 0, truncated: false},
@@ -55,7 +55,7 @@ table.$capture_state().openNearbyDialog();
 const {projectId, rowIndex, timeColumns, validTimeColumns, unloadedTimeColumns} = table.$capture_state().nearbyDialog;
 assert.deepEqual(unloadedTimeColumns, [], 'the loaded timestamp skips the lookup');
 assert.deepEqual(validTimeColumns, ['Received']);
-const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), {projectId, rowIndex, timeColumns, validTimeColumns});
+const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), {projectId, rowIndex, timeColumns, validTimeColumns});
 const element = {open: true, close(){this.open = false;}};
 dialog.$inject_state({dialog: element});
 const requests = [];
@@ -92,8 +92,8 @@ workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
   column_kinds: {Created: 'datetime', Sent: 'datetime', Received: 'datetime', Message: 'string'}});
 workspace.hiddenColumns.set(new Set(['Sent', 'Received']));
 workspace.currentProjectId.set('case');
-const table = await mountHeadless(await compileHeadless('DataTable'));
-const Dialog = await compileHeadless('NearbyEventsDialog');
+const table = await mountHeadless(await compileHeadless('table/DataTable'));
+const Dialog = await compileHeadless('analysis/NearbyEventsDialog');
 const trigger = {getBoundingClientRect: () => ({left: 0, bottom: 0})};
 const blank = {kind: 'string', text: '', length: 0, truncated: false};
 const valid = {kind: 'string', text: '2026-01-01T00:00:01Z', datetime_nanos: '1767225601000000000', length: 20, truncated: false};
@@ -157,14 +157,14 @@ workspace.backend.set({getRowCells:async args=>{
   calls.push(args.columnIds);
   return {c195:blank, c198:{...blank,datetime_nanos:'0'}};
 }});
-const table = await mountHeadless(await compileHeadless('DataTable'));
+const table = await mountHeadless(await compileHeadless('table/DataTable'));
 assert.ok(table.$capture_state().hasDatetimeColumn);
 const trigger = {getBoundingClientRect:()=>({left:0,bottom:0})};
 table.$capture_state().openCellMenu({currentTarget: trigger, preventDefault(){}, stopPropagation(){}},
   {row_index:0,cells:{c0:blank}}, 'c0');
 assert.deepEqual(calls,[]);
 table.$capture_state().openNearbyDialog();
-const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), table.$capture_state().nearbyDialog);
+const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), table.$capture_state().nearbyDialog);
 await dialog.$capture_state().resolveTimeColumn(); await tick();
 assert.deepEqual(calls,[['c195','c198']]);
 assert.deepEqual(dialog.$capture_state().choices,['c198']);
@@ -178,7 +178,7 @@ const blank = {kind: 'string', text: '', length: 0, truncated: false};
 const api = {getRowCells: async () => ({Received: blank})};
 globalThis.__workspace = {projectDetail, backend: writable(api), columnLabels: writable(new Map()),
   createReadScope: () => ({run: (_key, _api, work) => work('request'), dispose(){}})};
-const dialog = await mountHeadless(await compileHeadless('NearbyEventsDialog'), {
+const dialog = await mountHeadless(await compileHeadless('analysis/NearbyEventsDialog'), {
   projectId: 'case', rowIndex: 0, timeColumns: ['Created', 'Received'],
   validTimeColumns: [], unloadedTimeColumns: ['Received'],
 });
@@ -204,7 +204,7 @@ dialog.$destroy();
 test("row number actions follow available timestamp metadata in mixed and inferred columns", () => runSvelteTest(String.raw`
 globalThis.HTMLElement = class {};
 globalThis.__workspace = {columnFormats: writable({})};
-const Row = await compileHeadless('TableRow');
+const Row = await compileHeadless('table/TableRow');
 const row = await mountHeadless(Row, {row: null, projectId: 'case', position: 0});
 const recognized = {kind: 'string', text: '2015-03-22T14:33:53.237Z', datetime_nanos: '1427034833237000000'};
 const malformed = {kind: 'string', text: 'not a timestamp'};
@@ -254,7 +254,7 @@ const body = {isConnected: true, clientWidth: 640, clientHeight: 320, scrollTop:
 workspace.bodyScrollEl.set(body);
 workspace.headerScrollEl.set({scrollLeft: 40});
 
-const table = await mountHeadless(await compileHeadless('DataTable'));
+const table = await mountHeadless(await compileHeadless('table/DataTable'));
 const intents = [];
 table.$on('nearby', event => intents.push(event.detail));
 const intent = { projectId: 'wide', rowIndex: 4, columnId: 'c0', minutes: 5 };

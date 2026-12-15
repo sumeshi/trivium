@@ -4,7 +4,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 const tabsFixture = String.raw`
 document.getElementById=()=>null;
 const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv'}});
-const Tabs=await compileHeadless('../app/ProjectTabs');
+const Tabs=await compileHeadless('app/ProjectTabs');
 const tabs=await mountHeadless(Tabs,{projects:['a','b','c'].map(summary),selectedProjectId:'a'});
 const emitted=[];
 for(const name of ['select','close','keyboardClose','closeOthers','closeRight','closeAll'])tabs.$on(name,event=>{
@@ -85,7 +85,7 @@ test('the tab menu clamps to the viewport and supports focus, disabled actions a
 globalThis.Node=class {};
 globalThis.innerWidth=300;globalThis.innerHeight=200;
 document.activeElement=null;
-const Menu=await compileHeadless('../app/ProjectTabContextMenu');
+const Menu=await compileHeadless('app/ProjectTabContextMenu');
 const menu=await mountHeadless(Menu,{label:'inactive.csv',x:295,y:195,canCloseOthers:false});
 const events=[];
 menu.$on('close',event=>events.push(['close',event.detail]));

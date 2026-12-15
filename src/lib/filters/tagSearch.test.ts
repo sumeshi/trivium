@@ -46,7 +46,7 @@ const { tagSearch } = await import('./src/lib/filters/tagSearch.ts');
 const workspace = globalThis.__workspace = createWorkspaceController();
 workspace.search.set('previous');
 const tag = '例'.repeat(7300) + '%';
-const row = await mountHeadless(await compileHeadless('TableRow'), {
+const row = await mountHeadless(await compileHeadless('table/TableRow'), {
   projectId: 'case', row: { row_index: 0, tags: [tag], cells: {} },
 });
 row.$set({ tagButton: { focus() {} } });

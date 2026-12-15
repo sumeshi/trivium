@@ -2,13 +2,13 @@
   import { chooseSaveDestination } from '../saveDestination';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
-  import DataTable from './project_view/DataTable.svelte';
-  import MemoEditorDialog from './project_view/MemoEditorDialog.svelte';
-  import ExpandedCellDialog from './project_view/ExpandedCellDialog.svelte';
-  import ExportDialog from './project_view/ExportDialog.svelte';
-  import FilterControls from './project_view/FilterControls.svelte';
-  import HistoryButtons from './project_view/HistoryButtons.svelte';
-  import FilterStatus from './project_view/FilterStatus.svelte';
+  import DataTable from './table/DataTable.svelte';
+  import MemoEditorDialog from './annotations/MemoEditorDialog.svelte';
+  import ExpandedCellDialog from './table/ExpandedCellDialog.svelte';
+  import ExportDialog from './exports/ExportDialog.svelte';
+  import FilterControls from './filters/FilterControls.svelte';
+  import HistoryButtons from './filters/HistoryButtons.svelte';
+  import FilterStatus from './filters/FilterStatus.svelte';
   import { isHistoryShortcut } from '../utils/keyboard';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
   import { effectiveSearchScopeKey, normalizeSearchText } from '../filters/searchScope';
@@ -18,6 +18,10 @@
   import { errorMessage } from '../errors';
   import { buildExportArgs, exportFileName } from '../exports/exportFlow';
   import './project-view.css';
+  import './filters/filters.css';
+  import './table/table.css';
+  import './dialogs.css';
+  import './menus.css';
 
   import { cloneTree } from '../workspace/viewState';
   import type { GroupPanelSettings, SavedGroupPanel } from '../analysis/grouping';

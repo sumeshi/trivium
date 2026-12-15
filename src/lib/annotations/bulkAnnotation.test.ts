@@ -163,7 +163,7 @@ workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:
 workspace.queryCountKnown.set(true);
 workspace.totalFilteredRows.set(1);
 workspace.backend.set(createBackend());
-const Panel = await compileHeadless('BulkControls');
+const Panel = await compileHeadless('annotations/BulkControls');
 const panel = await mountHeadless(Panel);
 let refreshes = 0, expected = 0;
 const changes = [];
@@ -213,7 +213,7 @@ test("bulk failures stay visible after the drawer or source tab closes", () => r
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { get } from 'svelte/store';
 import { toast } from './src/lib/utils/toast.ts';
-const Panel=await compileHeadless('BulkControls');
+const Panel=await compileHeadless('annotations/BulkControls');
 for(const operation of ['undo','apply']){
  for(const mode of ['same','query-changed','query-loading','other-case','drawer-closed','disposed']){
   toast.set(null);
@@ -252,7 +252,7 @@ import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 globalThis.window={};
-const Panel=await compileHeadless('BulkControls');
+const Panel=await compileHeadless('annotations/BulkControls');
 for(const [target,changeProject] of [['all',false],['all',true],['filtered',false],['selection',false]]){
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
  const owner='origin-'+target;
@@ -320,7 +320,7 @@ mockIPC(async command=>{
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
 workspace.currentProjectId.set('case');workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}},columns:[]});
 workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(1);workspace.backend.set(createBackend());
-const Panel=await compileHeadless('BulkControls');const panel=await mountHeadless(Panel);
+const Panel=await compileHeadless('annotations/BulkControls');const panel=await mountHeadless(Panel);
 panel.$capture_state().chooseFlag('critical');await tick();
 const applying=panel.$capture_state().run('apply');
 for(let turn=0;turn<24&&!calls.includes('bulk_update');turn++)await Promise.resolve();

@@ -3,7 +3,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 test('the note editor saves distinct case tags and removes only exact baseline tags', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
-const Dialog=await compileHeadless('MemoEditorDialog');
+const Dialog=await compileHeadless('annotations/MemoEditorDialog');
 const row={row_index:0,flag:'',memo:'original',tags:['review','REVIEW','retained'],bookmarked:false};
 const memoEditor=writable({projectId:'case',rowIndex:0,row});
 const saved=[];
@@ -25,7 +25,7 @@ try {
 
 test('clicking the backdrop closes a clean note but preserves edits until explicitly cancelled', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
-const Dialog=await compileHeadless('MemoEditorDialog');
+const Dialog=await compileHeadless('annotations/MemoEditorDialog');
 const target={projectId:'case',rowIndex:0,row:{row_index:0,flag:'',memo:'Original',tags:[],bookmarked:false}};
 const memoEditor=writable(target);
 globalThis.__workspace={memoEditor,backend:writable({}),currentProjectId:writable('case')};
@@ -50,7 +50,7 @@ dialog.$destroy();
 `));
 
 test('closing a note restores only the original row control in its current case', () => runSvelteTest(String.raw`
-const Dialog=await compileHeadless('MemoEditorDialog');
+const Dialog=await compileHeadless('annotations/MemoEditorDialog');
 const body={};
 globalThis.document={body,activeElement:body};
 const row={row_index:4,flag:'',memo:'',tags:[],bookmarked:false};
@@ -74,7 +74,7 @@ dialog.$destroy();
 
 test('pending note saves block automatic navigation while normal close can drain them', () => runSvelteTest(String.raw`
 console.error=()=>{};
-const Dialog=await compileHeadless('MemoEditorDialog');
+const Dialog=await compileHeadless('annotations/MemoEditorDialog');
 for(const success of [false,true]){
  let settle;
  const held=new Promise((resolve,reject)=>{settle=()=>success?resolve(true):reject(Error('Storage unavailable'));});
@@ -109,7 +109,7 @@ const {flushAllSaves}=await import('./src/lib/workspace/saveDrain.ts');
 const {annotationVersions}=await import('./src/lib/annotations/annotationVersions.ts');
 globalThis.window={};
 const workspace=globalThis.__workspace=createWorkspaceState();
-const Dialog=await compileHeadless('MemoEditorDialog');
+const Dialog=await compileHeadless('annotations/MemoEditorDialog');
 const dialog=await mountHeadless(Dialog);
 const projectId='note-conflict';
 const opened={row_index:4,memo:'original',tags:[],bookmarked:false,flag:'',cells:{}};

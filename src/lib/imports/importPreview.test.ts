@@ -86,7 +86,7 @@ test('turning preview off or closing its component cancels work and ignores late
 });
 
 test('the preview starts collapsed and suggestions require explicit selection', () => runSvelteTest(String.raw`
-const Preview=await compileHeadless('../app/ImportPreview');
+const Preview=await compileHeadless('app/ImportPreview');
 const calls=[];
 const backend={previewImport:async args=>{calls.push(args);return {columns:['a','b'],rows:[['1','2']],encoding:'utf-8',bom:false,truncated:true,suggestedDelimiter:'\t',warnings:[]};},cancelRequest:async()=>0};
 const options={encoding:'auto',hasHeaders:true,recover:false};
@@ -109,7 +109,7 @@ component.$inject_state({expanded:false});await tick();component.$destroy();
 `));
 
 test('an explicit reselection refreshes a changed file at the same path and labels blank headings', () => runSvelteTest(String.raw`
-const Preview=await compileHeadless('../app/ImportPreview');
+const Preview=await compileHeadless('app/ImportPreview');
 let scans=0, value='before';
 const backend={previewImport:async()=>{scans++;return {columns:['','  ','host'],rows:[['a','b',value]],warnings:[]};},cancelRequest:async()=>0};
 const props={path:'/logs/events.csv',options:{encoding:'auto',hasHeaders:true,recover:false}};
@@ -134,7 +134,7 @@ globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 let chosen='/output/report.jsonl',pickers=0;
 mockIPC((command)=>{assert.equal(command,'choose_save_destination');pickers++;return chosen;});
-const Report=await compileHeadless('../app/ImportReportDialog');
+const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:true,sourceRecords:3,importedRecords:2,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
 const saved=structuredClone(report),calls=[];let failure=false;
 const backend={exportImportReport:async args=>{calls.push(args);if(failure)throw new Error('Disk unavailable');return {destination:args.destination,issuesWritten:1,complete:true};}};
@@ -163,7 +163,7 @@ assert.deepEqual(report,saved);dialog.$destroy();clearMocks();
 
 test('skipped record details are loaded on demand and the backdrop dismisses either view', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
-const Report=await compileHeadless('../app/ImportReportDialog');
+const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:3,importedRecords:1,skippedRecords:2,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:2,issues:[],fullDiagnostics:true};
 const calls=[],cancelled=[];
 let hold=false,finish;
@@ -204,7 +204,7 @@ finish({records:[],nextCursor:null});await pending;
 
 test('an incomplete saved preview retains readable records and reports the cumulative shortfall', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
-const Report=await compileHeadless('../app/ImportReportDialog');
+const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:4,importedRecords:1,skippedRecords:3,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:3,issues:[],fullDiagnostics:true};
 const record=sourceRecord=>({sourceRecord,reason:'Malformed',preview:{text:'retained '+sourceRecord,truncated:false}});
 let onePage=true;
@@ -228,7 +228,7 @@ test('a report picker returning after the report closes cannot export a differen
 globalThis.HTMLElement=class {};globalThis.window={};
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 let finish;mockIPC(command=>{assert.equal(command,'choose_save_destination');return new Promise(resolve=>{finish=resolve;});});
-const Report=await compileHeadless('../app/ImportReportDialog');
+const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:0,importedRecords:0,skippedRecords:0,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:0,issues:[],fullDiagnostics:true};
 let writes=0;
 const backend={exportImportReport:async()=>{writes++;throw new Error('No write should be accepted');}};
@@ -250,8 +250,8 @@ mockIPC((command,args)=>{
  assert.equal(args.projectId,'source-case');
  return new Promise(resolve=>{choose=resolve;});
 });
-const Header=await compileHeadless('../app/Header');
-const Report=await compileHeadless('../app/ImportReportDialog');
+const Header=await compileHeadless('app/Header');
+const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'utf-8',bom:false,hasHeaders:null,sourceRecords:3,importedRecords:2,skippedRecords:1,
  repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[],fullDiagnostics:true};
 const calls=[];

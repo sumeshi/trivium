@@ -1,0 +1,677 @@
+.table-wrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.table-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 3px 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.table-meta-left {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.table-meta strong {
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.meta-dot {
+  color: var(--border-strong);
+}
+
+.table-meta-right {
+  font-variant-numeric: tabular-nums;
+}
+
+.table-scroll {
+  /* Keep table loading/error layers below the adjacent investigation drawer. */
+  isolation: isolate;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+  position: relative;
+}
+
+.table-header-scroll {
+  /* Follow the body's scrollLeft. A second horizontal scrollbar intercepts
+     header hit-testing in WebKitGTK when the table is wider than the view. */
+  overflow: hidden;
+  display: block !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  height: 38px !important;
+  min-height: 38px !important;
+  background: var(--surface-weak);
+}
+
+.data-header {
+  display: grid !important;
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 100%;
+  width: max-content;
+  height: 38px;
+  min-height: 38px !important;
+  font-size: calc(9.5px * var(--table-text-scale, 1));
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+  border-radius: 0;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
+.data-header > * {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-weak);
+}
+
+.data-row > * {
+  padding: 0 12px;
+}
+
+.header-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.header-cell:hover,
+.header-cell.sorted {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.header-cell:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: -2px;
+}
+
+.header-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sort-indicator {
+  font-size: 8px;
+  color: var(--accent);
+}
+
+.virtual-viewport {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  /* Put horizontal controls outside the rows: WebKitGTK's native scrollbar
+     hit area otherwise intercepts the last row's flag and memo buttons. */
+  overflow-x: hidden;
+  border-radius: 0 0 var(--radius) var(--radius);
+  position: relative;
+  width: 100%;
+}
+
+.table-horizontal-scroll {
+  flex: 0 0 14px;
+  height: 14px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: none;
+  background: var(--surface-weak);
+}
+
+.table-horizontal-scroll:focus-visible {
+  outline: 1px solid var(--accent-border);
+  outline-offset: -1px;
+}
+
+.virtual-spacer {
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+  /* Overscan must not enlarge the capped physical scroll range. Unlike
+     hidden, clip does not create a new scroll container for sticky columns. */
+  overflow: clip;
+}
+
+.virtual-inner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.data-row {
+  --row-base: var(--surface);
+  --row-bg: var(--row-color, var(--row-base));
+  display: grid;
+  gap: 0;
+  align-items: center;
+  padding: 0;
+  height: var(--row-height);
+  border-bottom: 1px solid var(--border);
+  color: var(--fg);
+  font-size: calc(11.5px * var(--table-text-scale, 1));
+  min-width: 100%;
+  width: max-content;
+  background: var(--row-bg);
+}
+
+.data-row.loading {
+  color: var(--muted);
+}
+
+/* DOM child indexes change as the virtual window slides. The class follows
+   result positions, keeping retained rows' paint stable while scrolling. */
+.data-row.alt-row {
+  --row-base: var(--surface-soft);
+}
+
+.data-row:hover {
+  --row-bg: color-mix(in srgb, var(--accent) 5%, var(--row-color, var(--row-base)));
+}
+
+/* Keep the original rule colour visible beneath a quiet bookmark tint.
+   Mix only opaque surfaces so frozen cells cannot reveal horizontally moving text. */
+.data-row.bookmarked {
+  --bookmarked-row-bg: color-mix(in srgb, var(--bookmark, #b58a24) var(--bookmark-row-strength, 5%), var(--row-color, var(--row-base)));
+  --row-bg: var(--bookmarked-row-bg);
+}
+
+.data-row.bookmarked:hover {
+  --row-bg: color-mix(in srgb, var(--accent) 5%, var(--bookmarked-row-bg));
+}
+
+.data-row.bookmarked > .select-cell {
+  box-shadow: inset 2px 0 0 var(--bookmark, #b58a24);
+}
+
+.data-row:last-child {
+  border-bottom: none;
+}
+
+.index {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: calc(10px * var(--table-text-scale, 1));
+}
+
+.data-row > .index[aria-current='location'] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.data-row > .index,
+.data-header > .sticky-index {
+  /* Leave room for seven-digit source row numbers at the largest text size. */
+  padding-inline: 8px;
+}
+
+.select-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.select-cell input {
+  width: 13px;
+  height: 13px;
+  cursor: pointer;
+}
+
+.header-cell.sticky-select {
+  justify-content: center;
+}
+
+.sticky {
+  position: sticky;
+  z-index: 10;
+  background: var(--row-bg, var(--surface));
+  border-right: 1px solid var(--border);
+  box-shadow: none;
+}
+
+.data-header .sticky {
+  z-index: 10;
+  background: var(--surface-weak);
+  box-shadow: none;
+  transition: color 100ms ease;
+}
+
+/* Fixed cells must paint an opaque layer above the horizontally moving cells.
+   This deliberately outranks .cell and .cell:hover further below, including
+   loading rows; fading the whole row would make its fixed cells translucent. */
+.data-row > .sticky {
+  background: var(--row-bg);
+  /* A newly frozen cell must not animate from its old transparent surface. */
+  transition: color 100ms ease;
+}
+
+.data-row > .sticky:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--row-bg));
+}
+
+.data-header > .column-heading:hover,
+.data-header > .column-heading.sorted {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-weak));
+  color: var(--fg);
+}
+
+.column-heading {
+  padding: 0;
+  min-width: 0;
+  position: relative;
+}
+
+.column-heading.sticky { position: sticky; }
+.note-heading { cursor: default; }
+.note-heading:not(.sticky) { position: relative; left: auto; }
+.column-heading.dragging { color: var(--accent); }
+.column-heading.dropBefore { box-shadow: inset 2px 0 var(--accent); }
+.column-heading.dropAfter { box-shadow: inset -2px 0 var(--accent); }
+.column-heading .header-label { cursor: grab; }
+
+.column-sort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 3px 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+}
+
+.column-actions-trigger {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  margin-right: 7px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.column-actions-trigger:hover,
+.column-actions-trigger[aria-expanded='true'] {
+  color: var(--fg);
+  background: var(--surface-strong);
+}
+
+.column-sort:focus-visible,
+.column-actions-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sticky-select {
+  left: 0;
+}
+
+.sticky-index {
+  left: var(--sticky-index, 40px);
+}
+
+.sticky-flag {
+  left: var(--sticky-flag);
+}
+
+.sticky-memo {
+  left: var(--sticky-memo);
+}
+
+.stickyData {
+  left: var(--sticky-data-left, var(--sticky-data));
+}
+
+/* An oversized frozen data prefix may pan under the fixed annotations. */
+.data-header .stickyData {
+  z-index: 9;
+}
+
+.data-row > .stickyData {
+  z-index: 3;
+}
+
+.frozen-overflow-hint {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.stickyData:not(.lastFrozenData)::after,
+.sticky-flag::after,
+.sticky-memo:not(.frozenDataEdge)::after {
+  display: none;
+}
+
+.sticky::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -8px;
+  bottom: 0;
+  width: 8px;
+  pointer-events: none;
+  background: linear-gradient(to right, color-mix(in srgb, var(--bg) 16%, transparent), transparent);
+}
+
+.sticky-index::after,
+.sticky-select::after {
+  display: none;
+}
+
+.flag-buttons {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.flag-buttons button {
+  width: 21px;
+  height: min(21px, calc(var(--row-height, 32px) - 4px));
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(10px * var(--table-text-scale, 1));
+  font-weight: 700;
+  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+
+.flag-buttons button.flag-safe {
+  color: var(--positive);
+}
+
+.flag-buttons button.flag-suspicious {
+  color: var(--warning);
+}
+
+.flag-buttons button.flag-critical {
+  color: var(--danger);
+}
+
+.flag-buttons button:hover {
+  background: var(--surface-weak);
+  border-color: var(--border);
+}
+
+.flag-buttons button.selected {
+  color: var(--flag-selected-text);
+  border-color: transparent;
+}
+
+.flag-buttons button.flag-safe.selected {
+  background: var(--flag-safe-selected-bg, var(--positive));
+  color: var(--flag-safe-selected-fg, var(--flag-selected-text));
+  border-color: var(--flag-safe-selected-border, transparent);
+}
+
+.flag-buttons button.flag-suspicious.selected {
+  background: var(--flag-suspicious-selected-bg, var(--warning));
+  color: var(--flag-suspicious-selected-fg, var(--flag-selected-text));
+  border-color: var(--flag-suspicious-selected-border, transparent);
+}
+
+.flag-buttons button.flag-critical.selected {
+  background: var(--flag-critical-selected-bg, var(--danger));
+  color: var(--flag-critical-selected-fg, var(--flag-selected-text));
+  border-color: var(--flag-critical-selected-border, transparent);
+}
+
+.loading-placeholder {
+  opacity: 0.4;
+}
+
+.data-row > .memo-cell {
+  gap: 4px;
+  padding: 0 6px 0 12px;
+  cursor: default;
+}
+
+.memo-cell .memo-button {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.row-tags-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: min(20px, calc(var(--row-height, 32px) - 4px));
+  min-width: 25px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-weak);
+  color: var(--accent);
+  font-size: calc(10px * var(--table-text-scale, 1));
+}
+
+.row-tags-button:hover,
+.row-tags-button[aria-expanded='true'] { border-color: var(--accent-border); }
+.row-tags-button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+.memo-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--fg);
+  text-align: left;
+  font-size: calc(11px * var(--table-text-scale, 1));
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.memo-button:hover {
+  background: var(--accent-soft);
+}
+
+.memo-button:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: -2px;
+}
+
+.memo-icon {
+  flex: 0 0 auto;
+  color: currentColor;
+}
+
+.memo-button:not(.has-memo) {
+  color: color-mix(in srgb, var(--muted) 72%, var(--row-bg));
+}
+
+.memo-button.has-memo {
+  color: var(--fg);
+}
+
+.memo-button.has-memo .memo-icon {
+  color: var(--muted);
+}
+
+.memo-button:not(.has-memo):hover,
+.memo-button:not(.has-memo):focus-visible {
+  color: var(--muted);
+}
+
+.memo-text,
+.memo-placeholder {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memo-placeholder {
+  color: inherit;
+}
+
+.cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  height: 100%;
+  padding: 0 12px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 100ms ease;
+}
+
+.cell:hover {
+  background: var(--accent-soft);
+}
+
+.cell.datetime-error .cell-text {
+  text-decoration: underline dotted var(--warning);
+  text-underline-offset: 3px;
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: -2px;
+}
+
+.cell-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--fg) 88%, var(--muted));
+  font-family: var(--font-mono);
+  font-size: calc(10.5px * var(--table-text-scale, 1));
+  font-variant-numeric: tabular-nums;
+}
+
+/* Body wallpaper is below normal cells and an opaque pinned-area mask. Only
+   row backgrounds mix with the image; text and controls retain full opacity. */
+.table-body-surface.has-wallpaper .data-row,
+.table-body-surface.has-wallpaper .data-row > .sticky {
+  background: color-mix(in srgb, var(--row-bg) 35%, transparent);
+}
+
+.table-body-surface.has-wallpaper .data-row > .sticky:hover {
+  background: color-mix(in srgb, var(--accent) 12%, color-mix(in srgb, var(--row-bg) 35%, transparent));
+}
+
+/* Oversized frozen prefixes pan under the annotation strip. Clip their paint
+   at its boundary so translucent annotations cannot reveal another cell's text.
+   Reuse the sticky offsets already computed for scrolling and column resize. */
+.table-body-surface.has-wallpaper .data-row > .stickyData {
+  clip-path: inset(0 0 0 clamp(0px, calc(var(--sticky-data) - var(--sticky-data-left)), 100%));
+}
+
+.table-body-surface.has-wallpaper .empty-rows { background: transparent; }
+.table-body-surface.has-wallpaper .large-page-notice { position: relative; z-index: 2; }
+
+.large-page-notice {
+  grid-column: 3 / -1;
+  color: var(--muted);
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.large-page-blank {
+  grid-column: 3 / -1;
+}
+
+.empty-rows {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 180px;
+  padding: 32px;
+  text-align: center;
+  color: var(--muted);
+  border-radius: var(--radius);
+  border: 1px dashed var(--border);
+  background: var(--surface);
+}
+
+.empty-rows svg {
+  opacity: 0.5;
+}
+
+.empty-rows p {
+  margin: 2px 0 0;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.empty-rows span {
+  font-size: 11.5px;
+}

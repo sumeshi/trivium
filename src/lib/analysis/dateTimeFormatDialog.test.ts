@@ -15,7 +15,7 @@ const previews=[],saves=[];
 const hold=(calls,args)=>new Promise((resolve,reject)=>calls.push({args,resolve,reject}));
 const projectId='project',columnId='c1';
 globalThis.__workspace={backend:writable({previewDateTimeFormat:(...args)=>hold(previews,args)})};
-const Dialog=await compileHeadless('DateTimeFormatDialog');
+const Dialog=await compileHeadless('table/DateTimeFormatDialog');
 const props={projectId,columnId,label:'Timestamp',saveDateTimeFormat:(...args)=>hold(saves,args)};
 const dialog=await mountHeadless(Dialog,{...props,initialPattern:null});
 let closed=0;

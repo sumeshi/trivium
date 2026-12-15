@@ -122,7 +122,7 @@ test('import status distinguishes repairs and known skips from an unreadable, un
 });
 
 test('import controls emit independent choices without changing the selected options object', () => runSvelteTest(String.raw`
-const Controls=await compileHeadless('../app/ImportOptions');
+const Controls=await compileHeadless('app/ImportOptions');
 const original={encoding:'auto',hasHeaders:true,recover:false};
 const controls=await mountHeadless(Controls,{options:original,csv:true});
 const changes=[];
@@ -135,7 +135,7 @@ controls.$destroy();
 
 test('the saved import report allows keyboard scrolling, traps focus, and Escape closes without changing data', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
-const Report=await compileHeadless('../app/ImportReportDialog');
+const Report=await compileHeadless('app/ImportReportDialog');
 const report={encoding:'UTF-8',bom:false,hasHeaders:null,sourceRecords:2,importedRecords:1,skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
 const dialog=await mountHeadless(Report,{report,fileName:'evidence.jsonl',format:'jsonl'});
 const focus=[];let closed=0;

@@ -4,7 +4,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 test('cell menu placement keeps keyboard anchors and flipped pointer menus on screen', () => runSvelteTest(String.raw`
 globalThis.window={innerWidth:480,innerHeight:320};
 globalThis.__workspace={createReadScope:()=>({dispose(){}})};
-const Menu=await compileHeadless('CellContextMenu');
+const Menu=await compileHeadless('table/CellContextMenu');
 for(const [x,y,expected] of [[-1258,-80,[8,8]], [12,15,[12,15]], [460,300,[280,100]], [800,600,[292,112]]]) {
  const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:'value',kind:'string',x,y});
  menu.$inject_state({menuEl:{getBoundingClientRect:()=>({width:180,height:200})}});
@@ -17,7 +17,7 @@ for(const [x,y,expected] of [[-1258,-80,[8,8]], [12,15,[12,15]], [460,300,[280,1
 
 test('nearby event options submit the chosen window and cancel without opening a tab', () => runSvelteTest(String.raw`
 globalThis.__workspace={projectDetail:writable({columns:['c000003','c000002']}),columnLabels:writable(new Map())};
-const Dialog=await compileHeadless('NearbyEventsDialog');
+const Dialog=await compileHeadless('analysis/NearbyEventsDialog');
 for (const confirm of [false, true]) {
  const timeColumns=['c000003','c000002'];
  const dialog=await mountHeadless(Dialog,{projectId:'case',rowIndex:42,timeColumns,validTimeColumns:timeColumns});
@@ -39,7 +39,7 @@ test('cell menu keyboard navigation stays in the enabled actions and Escape rest
 globalThis.Node = class {};
 globalThis.document = {dispatchEvent: () => true, activeElement: null};
 globalThis.__workspace = {createReadScope: () => ({dispose(){}})};
-const Menu = await compileHeadless('CellContextMenu');
+const Menu = await compileHeadless('table/CellContextMenu');
 const props = {projectId: 'case', rowIndex: 1, columnId: 'c1', preview: 'null', kind: 'null', x: 0, y: 0};
 const menu = await mountHeadless(Menu, props);
 const buttons = ['Copy value', 'Show nearby events…'].map(label => Object.assign(new Node(), {
@@ -85,7 +85,7 @@ tabbed.$destroy();
 
 test('a column menu dismisses when focus leaves without reclaiming focus', () => runSvelteTest(String.raw`
 globalThis.Node = class {};
-const Menu = await compileHeadless('ColumnContextMenu');
+const Menu = await compileHeadless('table/ColumnContextMenu');
 const first = new Node(), other = new Node();
 const menu = await mountHeadless(Menu, {columnId: 'c1', label: 'Evidence', x: 0, y: 0});
 menu.$inject_state({menu: { contains: target => target === first }});
@@ -106,7 +106,7 @@ globalThis.document={dispatchEvent:()=>true,activeElement:null,body:{append(){}}
 globalThis.HTMLElement=class {};
 globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
  addFilterCondition(){},createReadScope:()=>({dispose(){}})};
-const Menu=await compileHeadless('CellContextMenu');
+const Menu=await compileHeadless('table/CellContextMenu');
 const props={projectId:'case',rowIndex:1,columnId:'c1',preview:'exact old value',truncated:false,kind:'string',x:0,y:0};
 console.error=()=>{};let copies=0;
 for(const destroyed of [false,true])for(const failed of [false,true]){
@@ -145,7 +145,7 @@ test('keyboard copy restores the cell when no other control took focus', () => r
 const button={},body={},outside={};
 globalThis.document={dispatchEvent:()=>true,activeElement:button,body};
 globalThis.__workspace={createReadScope:()=>({dispose(){}})};
-const Menu=await compileHeadless('CellContextMenu');
+const Menu=await compileHeadless('table/CellContextMenu');
 for(const [detail,destination,restoreFocus] of [[0,button,true],[0,body,true],[0,outside,false],[1,body,false]]){
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async()=>{
   document.activeElement=destination;
@@ -167,7 +167,7 @@ const projectDetail=writable({project:{meta:{id:'case'}}});let read;
 globalThis.__workspace={backend:writable({getCell:args=>read(args)}),projectDetail,
  addFilterCondition(){throw Error('must not filter or annotate');},
  createReadScope:()=>({run:(_key,api,request)=>request('owned-read'),dispose(){}})};
-const Menu=await compileHeadless('CellContextMenu');
+const Menu=await compileHeadless('table/CellContextMenu');
 const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview only',truncated:false,kind:'string',x:0,y:0};
 for(const [kind,value] of [['string',''],['string','  -literal:a|b "quoted" C:\\Temp\\  '],
  ['array','["a|b", "C:\\Temp"]'],['object','{"name":"quoted value"}']]){
@@ -214,7 +214,7 @@ let read;
 globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
  projectDetail:writable({project:{meta:{id:'case'}}}),search,...conditions,
  createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
-const Menu=await compileHeadless('CellContextMenu');
+const Menu=await compileHeadless('table/CellContextMenu');
 const props={projectId:'case',rowIndex:91,columnId:'c000002',kind:'string',x:0,y:0};
 for(const raw of ['https://example.com/path','-test','alpha|beta','@tag:review','  padded  ',
  'x'.repeat(256)+'evidence:alpha | "keep\r\nvalue"\n-exclude']) {

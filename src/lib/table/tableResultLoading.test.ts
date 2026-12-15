@@ -12,7 +12,7 @@ workspace.projectDetail.set({project:{meta:{id:'restored-csv',total_records:5}},
 workspace.currentProjectId.set('restored-csv');
 workspace.totalRows.set(5);workspace.totalFilteredRows.set(5);workspace.viewportHeight.set(160);
 workspace.queryCountKnown.set(false);workspace.appliedResultLoading.set(true);
-const Table=await compileHeadless('DataTable');
+const Table=await compileHeadless('table/DataTable');
 const table=await mountHeadless(Table);await tick();
 let state=table.$capture_state();
 assert.equal(state.totalHeight,160,'restoring scroll geometry does not require mounting placeholder rows');
@@ -64,7 +64,7 @@ workspace.viewportHeight.set(800);workspace.tableWidth.set(1200);workspace.query
 const rows=start=>Array.from({length:250},(_,i)=>normalizeRow({row_index:start+i,
  cells:{c0:{kind:'string',text:String(start+i),truncated:false}},flag:'',memo:'',tags:[],bookmarked:false}));
 workspace.registerLoadedPage(0,0,rows(0),0);
-const Table=await compileHeadless('DataTable');
+const Table=await compileHeadless('table/DataTable');
 const table=await mountHeadless(Table);await tick();
 const state=()=>table.$capture_state();
 const labels=get(workspace.columnLabels),ordered=get(workspace.orderedColumns),visible=get(workspace.visibleColumns);
@@ -117,7 +117,7 @@ globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},addEventListener(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
-const Project=await compileHeadless('../ProjectView');
+const Project=await compileHeadless('ProjectView');
 const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
 `;
 
@@ -273,7 +273,7 @@ assert.deepEqual(disk.hiddenColumns,['c2']);
 `));
 
 test('visible evidence cells follow the saved view and visibility controls while view saving is pending', () => runSvelteTest(projectFixture + String.raw`
-const Controls=await compileHeadless('FilterControls');
+const Controls=await compileHeadless('filters/FilterControls');
 for(const action of ['toggle','show-all','save-failure']){
  let finishSave,failSave,observeSave;
  let holdSave=false;

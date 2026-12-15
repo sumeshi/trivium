@@ -22,7 +22,7 @@ const header = {scrollLeft: 1200};
 const footer = {scrollLeft: 1200};
 workspace.bodyScrollEl.set(body);
 workspace.headerScrollEl.set(header);
-const table = await mountHeadless(await compileHeadless('DataTable'));
+const table = await mountHeadless(await compileHeadless('table/DataTable'));
 table.$inject_state({horizontalScrollEl: footer});
 const {revealResizeHandle, revealAfterResize, revealRowNoteControl, trackTabPress, clearTabFocus, trackFocus} = table.$capture_state();
 const offscreen = {getBoundingClientRect: () => ({left: -782, right: -775})};
@@ -93,7 +93,7 @@ const body=(width,maximum)=>{
  return {isConnected:true,clientWidth:width,clientHeight:320,scrollTop:0,
   get scrollLeft(){return left;},set scrollLeft(value){left=Math.max(0,Math.min(maximum,value));}};
 };
-const Table=await compileHeadless('DataTable');
+const Table=await compileHeadless('table/DataTable');
 const fixture=async()=>{
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
  const columns=Array.from({length:120},(_,index)=>'c'+index);

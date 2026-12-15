@@ -36,7 +36,7 @@ globalThis.__workspace={backend:writable({
   appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),totalFilteredRows:writable(2),
 };
-const Dialog=await compileHeadless('ExpandedCellDialog');
+const Dialog=await compileHeadless('table/ExpandedCellDialog');
 async function open(rowIndex=91){
   projectDetail.set({project:{meta:{id:'case-a'}},columns});
   expandedCell.set(makeTarget(rowIndex));

@@ -1,0 +1,315 @@
+.cell-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  z-index: 40;
+}
+
+.cell-dialog {
+  width: min(640px, 90vw);
+  max-height: 80vh;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-strong);
+}
+
+.cell-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.cell-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cell-dialog-header h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--fg);
+}
+
+.memo-dialog textarea {
+  width: 100%;
+  min-height: 180px;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.95rem;
+  resize: vertical;
+}
+
+.memo-dialog textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.memo-editor-label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.memo-tags {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.memo-editor-caption {
+  font-size: 0.85rem;
+}
+
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-weak);
+  color: var(--fg);
+  font-size: 0.8rem;
+}
+
+.tag-chip-remove {
+  padding: 0 2px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.tag-chip-remove:hover {
+  color: var(--danger);
+}
+
+.tag-input {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.9rem;
+}
+
+.bookmark-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--fg);
+}
+
+.memo-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.flag-select {
+  position: relative;
+  width: 100%;
+}
+
+.flag-select-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border 0.15s ease, background 0.15s ease, color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.flag-select-trigger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.flag-select-trigger.flag-safe {
+  border-color: color-mix(in srgb, var(--positive) 30%, transparent);
+  background: var(--positive-soft);
+  color: var(--flag-safe-text);
+}
+
+.flag-select-trigger.flag-suspicious {
+  border-color: color-mix(in srgb, var(--warning) 30%, transparent);
+  background: var(--warning-soft);
+  color: var(--flag-suspicious-text);
+}
+
+.flag-select-trigger.flag-critical {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--danger-soft);
+  color: var(--flag-critical-text);
+}
+
+.flag-select-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flag-select .flag-icon {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.flag-select .flag-label {
+  font-size: 0.85rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.flag-caret {
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+
+.flag-select-menu {
+  position: fixed;
+  z-index: 200;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: var(--shadow-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.flag-option {
+  width: 100%;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.flag-option.flag-safe {
+  color: var(--flag-safe-text);
+}
+
+.flag-option.flag-suspicious {
+  color: var(--flag-suspicious-text);
+}
+
+.flag-option.flag-critical {
+  color: var(--flag-critical-text);
+}
+
+.flag-option.selected.flag-safe {
+  background: var(--positive);
+  color: var(--flag-selected-text);
+}
+
+.flag-option.selected.flag-suspicious {
+  background: var(--warning);
+  color: var(--flag-selected-text);
+}
+
+.flag-option.selected.flag-critical {
+  background: var(--danger);
+  color: var(--flag-selected-text);
+}
+
+.flag-select-trigger:focus-visible,
+.flag-option:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.ghost.danger {
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+  color: var(--danger);
+}
+
+.ghost.danger:hover {
+  border-color: var(--danger);
+  color: color-mix(in srgb, var(--danger) 90%, #fff 10%);
+}
+
+.row-detail-dialog {
+  width: min(960px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  padding: 12px;
+  gap: 8px;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.row-detail-scroll {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  max-height: none;
+  overscroll-behavior: contain;
+  /* GTK overlay scrollbars have a wider hit area than their visible track. */
+  padding-inline-end: 16px;
+}
+
+button.dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+button.dialog-close:hover:not(:disabled) { background: var(--surface-weak); color: var(--fg); }

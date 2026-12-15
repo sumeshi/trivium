@@ -259,7 +259,7 @@ mockIPC(command=>{
  if(command==='read_import_text') return new Promise(resolve=>{finishRead=resolve;startRead();});
  throw new Error('Unexpected IPC '+command);
 });
-const Appearance=await compileHeadless('../app/AppearanceDialog');
+const Appearance=await compileHeadless('app/AppearanceDialog');
 const dialog=await mountHeadless(Appearance);
 const importing=dialog.$capture_state().importTheme();
 await reading;
@@ -278,7 +278,7 @@ dialog.$destroy();clearMocks();
 test("a changed color editor draft needs saving or cancelling, and failed saves keep it protected", () => runSvelteTest(String.raw`
 document.documentElement={style:{removeProperty(){},setProperty(){}},setAttribute(){}};
 const {createThemeDraft}=await import('./src/lib/appearance/themeEditor.ts');
-const Appearance=await compileHeadless('../app/AppearanceDialog');
+const Appearance=await compileHeadless('app/AppearanceDialog');
 const dialog=await mountHeadless(Appearance);
 const initial=createThemeDraft('dark','appearance-draft-test');
 let rejectSave,focused=0,revealed=0;
@@ -316,7 +316,7 @@ mockIPC(command=>{
  if(command==='export_definition_file') return new Promise((_resolve,reject)=>{rejectWrite=reject;startWrite();});
  throw new Error('Unexpected IPC '+command);
 });
-const Appearance=await compileHeadless('../app/AppearanceDialog');
+const Appearance=await compileHeadless('app/AppearanceDialog');
 const dialog=await mountHeadless(Appearance);
 const exporting=dialog.$capture_state().exportCurrent();
 sealSaveAdmission();
@@ -348,7 +348,7 @@ mockIPC((command,args)=>{
  }
  throw new Error('Unexpected IPC '+command);
 });
-const Appearance=await compileHeadless('../app/AppearanceDialog');
+const Appearance=await compileHeadless('app/AppearanceDialog');
 const dialog=await mountHeadless(Appearance);
 const state=()=>dialog.$capture_state();
 assert.equal(state().canRemoveWallpaper,false);

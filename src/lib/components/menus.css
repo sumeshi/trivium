@@ -1,0 +1,77 @@
+.cell-context-menu {
+  position: fixed;
+  z-index: 220;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  box-shadow: var(--shadow-strong);
+  backdrop-filter: blur(10px);
+}
+
+.cell-context-menu button {
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cell-context-menu button:hover,
+.cell-context-menu button:focus-visible {
+  outline: none;
+  background: var(--accent-soft);
+}
+
+.cell-context-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.cell-context-menu > .context-menu-separator {
+  flex: none;
+  margin-inline: 4px;
+  border-top: 1px solid var(--border-strong);
+}
+
+
+/* The IOC flag selector reuses `.flag-option`; keep the filter menu
+   styling explicit so the later dialog rules cannot change its density. */
+.flag-menu .flag-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.flag-menu .flag-option:hover {
+  background: var(--surface-weak);
+}
+
+.flag-menu .flag-option.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.flag-trigger .flag-label {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}

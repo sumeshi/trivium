@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 test('an open import report closes on case changes without closing on a same-case refresh', () => runSvelteTest(String.raw`
-const Header=await compileHeadless('../app/Header');
+const Header=await compileHeadless('app/Header');
 const report={encoding:'utf-8',bom:false,hasHeaders:true,sourceRecords:2,importedRecords:1,
  skippedRecords:1,repairedRecords:0,generatedColumns:0,unreadableTail:false,issueCount:1,issues:[]};
 const detail=(id,name=id)=>({project:{meta:{id,name,import_report:structuredClone(report)}}});

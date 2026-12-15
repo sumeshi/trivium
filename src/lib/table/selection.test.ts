@@ -84,7 +84,7 @@ const rows=Array.from({length:100},(_,position)=>normalizeRow({
 }));
 workspace.registerLoadedPage(0,0,rows.slice(0,21),0);
 workspace.toggleRowSelection(10);
-const table=await mountHeadless(await compileHeadless('DataTable'));
+const table=await mountHeadless(await compileHeadless('table/DataTable'));
 const state=()=>table.$capture_state();
 await tick();
 assert.ok(state().virtualRows.length>3, 'overscan is active');

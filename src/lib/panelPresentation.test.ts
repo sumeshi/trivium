@@ -85,7 +85,7 @@ const span={start:rawStart,end:rawEnd,
  duration_nanos:'1',count:2};
 const calls=[];
 globalThis.__workspace={filterByRange:(...args)=>calls.push(args)};
-const List=await compileHeadless('TimeSpanList');
+const List=await compileHeadless('analysis/TimeSpanList');
 const list=await mountHeadless(List,{column:'Timestamp',spans:[span],kind:'session'});
 try{
  await tick();

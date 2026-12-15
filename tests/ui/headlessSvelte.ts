@@ -11,7 +11,7 @@ const runtimeModule = (name: string) => import(name);
 
 export async function compileHeadless(name: string) {
   const { compile, parse } = await runtimeModule('svelte/compiler');
-  const filename = resolve(root, 'src/lib/components/project_view', `${name}.svelte`);
+  const filename = resolve(root, 'src/lib/components', `${name}.svelte`);
   let source = await fs.readFile(filename, 'utf8');
   source = source.replace(/import \{ useWorkspace \} from [^;]+;/, 'const useWorkspace=()=>globalThis.__workspace;')
     .replace(/import \{ annotationVersions \} from [^;]+;/, 'const annotationVersions=globalThis.__annotations;')

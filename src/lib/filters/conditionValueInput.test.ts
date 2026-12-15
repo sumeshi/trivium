@@ -127,7 +127,7 @@ const projectDetail=writable({project:{meta:{id:'case'}},column_kinds:{timestamp
 const calls=[];
 const backend=writable({validateConditionValues:request=>new Promise((resolve,reject)=>calls.push({request,resolve,reject}))});
 globalThis.__workspace={backend,projectDetail,patchCondition(){}};
-const Control=await compileHeadless('ConditionValueInput');
+const Control=await compileHeadless('filters/ConditionValueInput');
 const node=(column,op,value)=>({type:'condition',id:'rule',column,op,value,negated:false});
 const control=await mountHeadless(Control,{node:node('timestamp','ge','2026-11-20T00:00:00.123456789Z')});
 const flush=async()=>{await Promise.resolve();await tick();};
@@ -167,7 +167,7 @@ const {createConditionState}=await import('./src/lib/stores/condition.ts');
 const conditions=createConditionState();
 conditions.addFilterCondition('message','eq','alpha\r\nbeta');
 globalThis.__workspace={...conditions,backend:writable(null),projectDetail:writable(null)};
-const Control=await compileHeadless('ConditionValueInput');
+const Control=await compileHeadless('filters/ConditionValueInput');
 const control=await mountHeadless(Control,{node:get(conditions.conditionTree).children[0]});
 try {
  let prevented=false;
@@ -194,7 +194,7 @@ conditions.patchCondition(rule.id,{negated:true,value:'old text'});
 const definition={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'(?P<value>[0-9.]+)',valueGroup:'value',validation:'ipv4-cidr'};
 formats.set([{definition,builtin:true}]);
 globalThis.__workspace={...conditions,backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}},column_kinds:{command:'string'}})};
-const Control=await compileHeadless('ConditionValueInput');
+const Control=await compileHeadless('filters/ConditionValueInput');
 const control=await mountHeadless(Control,{node:get(conditions.conditionTree).children[1]});
 try{
  const before=structuredClone(get(conditions.conditionPayload));

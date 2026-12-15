@@ -16,7 +16,7 @@ for(const name of ['TimePanel','TimelinePanel']){
   appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   filterByRange(){throw Error('Retiring analysis must not change filters.');},
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
- const Panel=await compileHeadless(name);
+ const Panel=await compileHeadless('analysis/'+name);
  const timeInputs=column=>name==='TimePanel'?{inputs:{...DEFAULT_TIME_ANALYSIS_INPUTS,column}}:{column};
  const panel=await mountHeadless(Panel,{open:true,...timeInputs('timestamp')});
  const state=()=>panel.$capture_state();
@@ -96,7 +96,7 @@ const result=(kind,missing)=>{
  return {column:'timestamp',kind:'datetime',buckets:[],missing,invalid:0,outside:0,full_range:null};
 };
 try {
- for(const [index,name] of names.entries())panels.push(await mountHeadless(await compileHeadless(name),{open:true,...props[index]}));
+ for(const [index,name] of names.entries())panels.push(await mountHeadless(await compileHeadless('analysis/'+name),{open:true,...props[index]}));
  await flush();await runTimers();
  assert.equal(reads.length,5);
  const stale=reads.slice();
@@ -150,7 +150,7 @@ const edited={
 workspace.projectDetail.set(detail('source'));
 globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
-const Controls=await compileHeadless('FilterControls');
+const Controls=await compileHeadless('filters/FilterControls');
 const source=await mountHeadless(Controls);
 await source.$capture_state().selectTool('time');
 source.$inject_state({analysisInputs:structuredClone(edited)});
@@ -174,7 +174,7 @@ retained.timeline.column='recorded';
 assert.deepEqual(restored.snapshotAnalysisInputs(),edited,'restored inputs are detached from the session snapshot');
 const requests=[];
 workspace.backend.set({timeAnalysis:async args=>{requests.push(args);return {column:args.column,gaps:[],sessions:[],bursts:[],missing:0,invalid:0};}});
-const Panel=await compileHeadless('TimePanel');
+const Panel=await compileHeadless('analysis/TimePanel');
 const panel=await mountHeadless(Panel,{open:true,inputs:restored.snapshotAnalysisInputs().time});
 for(let i=0;i<6;i++){await Promise.resolve();await tick();}
 const {column,gapSeconds,sessionMinutes,burstWindowSeconds,burstMin}=requests.at(-1);
@@ -186,7 +186,7 @@ test('a datetime selector only infers a column for an uninitialized or removed s
 const {createConditionState}=await import('./src/lib/stores/condition.ts');
 globalThis.__workspace={...createConditionState(),projectDetail:writable({project:{meta:{id:'case'}},columns:['timestamp','other'],
  column_kinds:{timestamp:'datetime',other:'string'}}),columnLabels:writable(new Map())};
-const Select=await compileHeadless('TimeColumnSelect');
+const Select=await compileHeadless('analysis/TimeColumnSelect');
 for(const [selection,expected] of [[null,'timestamp'],['',''],['other','other'],['removed','timestamp']]){
  const control=await mountHeadless(Select,{column:selection,source:'timeline'});
  assert.equal(control.$capture_state().column,expected);
@@ -208,7 +208,7 @@ for(const settled of [true,false]){
   columnLabels:writable(new Map()),
   appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
   createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){cancelled++;},cancelAll(){cancelled++;},dispose(){}})};
- const Panel=await compileHeadless('StatsPanel');
+ const Panel=await compileHeadless('analysis/StatsPanel');
  const panel=await mountHeadless(Panel,{open:true,column:'amount',rareMax:2,bucketCount:3});
  const state=()=>panel.$capture_state();
  const result=count=>({column:'amount',buckets:[{start:'1',end:'2',count}],missing:0,invalid:0,outside:0});
@@ -254,7 +254,7 @@ globalThis.__annotations = writable({});
 globalThis.__workspace = {backend:writable(api), appliedFilters, columnLabels:writable(new Map()),
   projectDetail:writable({project:{meta:{id:'case'}}, columns:['score'], column_kinds:{score:'int'}}),
   createReadScope: () => ({run: (_key, _api, work) => work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const panel = await mountHeadless(await compileHeadless('StatsPanel'), {open:true,column:'score'});
+const panel = await mountHeadless(await compileHeadless('analysis/StatsPanel'), {open:true,column:'score'});
 await tick();
 assert.deepEqual(panel.$capture_state().histogram, result(''));
 assert.equal(panel.$capture_state().stats.top[0].value,'  ');
@@ -284,7 +284,7 @@ workspace.backend.set({
 const detail={project:{meta:{id:'case',datetime_formats:{stamp:'%d/%m/%Y'}}},
  columns:['stamp'],column_kinds:{stamp:'datetime'}};
 workspace.projectDetail.set(detail);
-const panel=await mountHeadless(await compileHeadless('StatsPanel'),{open:true,column:'stamp'});
+const panel=await mountHeadless(await compileHeadless('analysis/StatsPanel'),{open:true,column:'stamp'});
 try {
  await tick();
  assert.equal(histograms.length,1);

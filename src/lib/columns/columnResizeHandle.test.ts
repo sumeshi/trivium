@@ -6,7 +6,7 @@ const listeners=new Map();let cancelled=0,frame;
 globalThis.window={addEventListener:(name,handler)=>listeners.set(name,handler),removeEventListener:name=>listeners.delete(name)};
 globalThis.requestAnimationFrame=callback=>{frame=callback;return 7;};
 globalThis.cancelAnimationFrame=id=>{assert.equal(id,7);cancelled++;frame=null;};
-const Handle=await compileHeadless('ColumnResizeHandle');
+const Handle=await compileHeadless('table/ColumnResizeHandle');
 const handle=await mountHeadless(Handle,{label:'Evidence',width:180});
 const events=[];handle.$on('fit',()=>events.push('fit'));handle.$on('resize',event=>events.push(event.detail.width));
 const mouse={button:0,clientX:30,preventDefault(){},stopPropagation(){}};

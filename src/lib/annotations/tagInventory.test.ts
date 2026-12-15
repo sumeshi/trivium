@@ -12,7 +12,7 @@ globalThis.__workspace = {
   currentProjectId: writable('case'),
   createReadScope: () => ({ run: (_key, _api, callback) => callback('read'), cancel() {}, dispose() {} }),
 };
-const Panel = await compileHeadless('TagsPanel');
+const Panel = await compileHeadless('annotations/TagsPanel');
 const panel = await mountHeadless(Panel);
 const state = () => panel.$capture_state();
 const flush = async () => { await tick(); await Promise.resolve(); await tick(); };

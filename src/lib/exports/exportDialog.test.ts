@@ -21,7 +21,7 @@ const snapshot={search:'evidence',searchColumns:['c1'],condition:null,flagFilter
  sortKey:null,sortDirection:'asc',rowIndices:[4,9],totalRows:100,totalFilteredRows:10,selectedCount:2,
  allColumns:['c1','c2','c3'],visibleColumns:['c1'],annotationSourceLabels:new Map([['c2','trivium-memo_2']])};
 const original=structuredClone(snapshot);
-const Dialog=await compileHeadless('ExportDialog');
+const Dialog=await compileHeadless('exports/ExportDialog');
 const dialog=await mountHeadless(Dialog,{snapshot});
 const events=[];
 dialog.$on('close',()=>events.push(['close']));
@@ -163,8 +163,8 @@ import { markAnnotationsChanged } from './src/lib/annotations/annotationVersions
 globalThis.window={dispatchEvent(){}};
 document.documentElement={style:{setProperty(){}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
-const View=await compileHeadless('../ProjectView');
-const Panel=await compileHeadless('BulkControls');
+const View=await compileHeadless('ProjectView');
+const Panel=await compileHeadless('annotations/BulkControls');
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 for(const selected of [false,true]){
  const id='export-'+selected;
@@ -246,7 +246,7 @@ const api={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{}
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:3,total_filtered_rows:3,
   annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const runProjectExport=(args,name)=>{exports.push({args,name});start();return new Promise(resolve=>{finish=resolve;});};
-const View=await compileHeadless('../ProjectView');
+const View=await compileHeadless('ProjectView');
 const view=await mountHeadless(View,{projectDetail:detail,backend:api,runProjectExport});
 const notifications=[];
 view.$on('notify',event=>notifications.push(event.detail));

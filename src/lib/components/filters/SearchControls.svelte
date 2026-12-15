@@ -5,7 +5,7 @@
   import { createCompositionGuard } from '../../utils/keyboard';
   import { columnLabelList, filterColumnLabels } from '../../columns/columnLabelFilter';
   import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
-  import PatternPicker from './PatternPicker.svelte';
+  import PatternPicker from '../patterns/PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();
   const searchComposition = createCompositionGuard();

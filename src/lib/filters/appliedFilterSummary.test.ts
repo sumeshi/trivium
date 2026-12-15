@@ -85,7 +85,7 @@ const workspace = globalThis.__workspace = createWorkspaceController();
 const columns = ['c1', 'c2'];
 workspace.projectDetail.set({ columns, columns_meta: columns.map(id => ({ id, label: 'event' })) });
 workspace.columnOrder.set(['c2', 'c1']);
-const panel = await mountHeadless(await compileHeadless('FilterStatus'));
+const panel = await mountHeadless(await compileHeadless('filters/FilterStatus'));
 const apply = async condition => {
   workspace.appliedFilters.update(filters => ({ ...filters, condition }));
   await tick();

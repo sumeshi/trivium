@@ -39,7 +39,7 @@ mockIPC((command,args)=>{
   throw new Error('Unexpected IPC '+command);
 });
 globalThis.__annotations=(await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
-const App=await compileHeadless('../../../App');
+const App=await compileHeadless('../../App');
 const app=await mountHeadless(App);
 app.$inject_state({closeReady:true});
 reopenSaveAdmission();
@@ -752,9 +752,9 @@ test('window close protects date/time drafts and Keep open restores a failed App
 await state.handleSelectProject('a');
 window.dispatchEvent=()=>true;
 document.documentElement={style:{setProperty(){}}};
-const Project=await compileHeadless('../ProjectView');
-const Table=await compileHeadless('DataTable');
-const Format=await compileHeadless('DateTimeFormatDialog');
+const Project=await compileHeadless('ProjectView');
+const Table=await compileHeadless('table/DataTable');
+const Format=await compileHeadless('table/DateTimeFormatDialog');
 let fail;
 mockIPC((command)=>{
  if(command==='load_view_state')return {status:'missing'};
@@ -940,7 +940,7 @@ app.$destroy();clearMocks();
 test('Close others preserves the outgoing tab save if the kept tab fails to load', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
 window.dispatchEvent=()=>true;
-const Project=await compileHeadless('../ProjectView');
+const Project=await compileHeadless('ProjectView');
 const writes=[];
 const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()=>0,
  saveViewState:async({state})=>writes.push(state.search),

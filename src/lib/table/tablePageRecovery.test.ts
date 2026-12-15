@@ -11,7 +11,7 @@ import { estimatePageBytes, PAGE_CACHE_MAX_BYTES } from './src/lib/table/pageCac
 import { normalizeRow } from './src/lib/table/state.ts';
 globalThis.document={dispatchEvent:()=>true,activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.HTMLElement=class {};globalThis.Element=class {};
-const Table=await compileHeadless('DataTable');
+const Table=await compileHeadless('table/DataTable');
 const settle=async()=>{for(let step=0;step<24;step++){await Promise.resolve();await tick();}};`;
 
 test('the actual table waits for the first result and reloads unblocked visible pages once', () => runSvelteTest(tableSetup + String.raw`

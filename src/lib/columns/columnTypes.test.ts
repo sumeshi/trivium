@@ -14,7 +14,7 @@ const {dirname,extname,resolve}=await import('node:path');
 const {pathToFileURL}=await import('node:url');
 const {compile}=await import('svelte/compiler');
 const {render}=await import('svelte/server');
-const filename=resolve('src/lib/components/project_view/ColumnContextMenu.svelte');
+const filename=resolve('src/lib/components/table/ColumnContextMenu.svelte');
 const source=await readFile(filename,'utf8');
 let code=compile(source,{filename,generate:'server',css:'external'}).js.code;
 code=code.replace(/((?:^|\n)import(?:\s+[^;]+?\s+from)?\s*)(['"])([^'"]+)\2/g,(_all,prefix,_quote,specifier)=>{
@@ -23,7 +23,7 @@ code=code.replace(/((?:^|\n)import(?:\s+[^;]+?\s+from)?\s*)(['"])([^'"]+)\2/g,(_
  return prefix+JSON.stringify(url);
 });
 const {default:RenderedMenu}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
-const Menu=await compileHeadless('ColumnContextMenu');
+const Menu=await compileHeadless('table/ColumnContextMenu');
 const props={columnId:'c1',label:'Evidence',x:0,y:0};
 for(const kind of ['string','int','float','null',undefined,'datetime']){
  for(const displayFormat of ['original','iso','+05:30']){
@@ -68,7 +68,7 @@ const {compile}=await import('svelte/compiler');
 const {render}=await import('svelte/server');
 const columnFormats=writable({c1:'iso'});
 globalThis.__workspace={columnFormats,search:writable(''),setFlag(){},editMemo(){},openCell(){},handleCellKeydown(){},toggleRowSelection(){}};
-const filename=resolve('src/lib/components/project_view/TableRow.svelte');
+const filename=resolve('src/lib/components/table/TableRow.svelte');
 let source=await readFile(filename,'utf8');
 source=source.replace(/import \{ useWorkspace \} from [^;]+;/,'const useWorkspace=()=>globalThis.__workspace;')
  .replace(/import RowTagsMenu from [^;]+;/,'const RowTagsMenu=null;');

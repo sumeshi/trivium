@@ -6,7 +6,7 @@ globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
-const Project=await compileHeadless('../ProjectView');
+const Project=await compileHeadless('ProjectView');
 const timers=new Map();let nextTimer=0;
 globalThis.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
 globalThis.clearTimeout=id=>timers.delete(id);
@@ -27,7 +27,7 @@ globalThis.__workspace=workspace;
 `;
 
 test('Enter flushes one pending search with the latest scope and rules without restarting unchanged results', () => runSvelteTest(projectFixture + String.raw`
-const Search=await compileHeadless('SearchControls');
+const Search=await compileHeadless('filters/SearchControls');
 const search=await mountHeadless(Search);
 search.$on('submit',project.$capture_state().submitSearch);
 let prevented=0;
@@ -76,7 +76,7 @@ search.$destroy();project.$destroy();
 test('search Enter leaves IME confirmation alone on Chromium and WebKit', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
-const Search=await compileHeadless('SearchControls');
+const Search=await compileHeadless('filters/SearchControls');
 const search=await mountHeadless(Search);
 let submitted=0,prevented=0;
 search.$on('submit',()=>submitted++);
@@ -99,7 +99,7 @@ const {get}=await import('svelte/store');
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const {textForTextarea}=await import('./src/lib/utils/textareaText.ts');
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
-const Search=await compileHeadless('SearchControls');
+const Search=await compileHeadless('filters/SearchControls');
 const field=await mountHeadless(Search);
 try {
  const raw='host:alpha\r\nmessage:"first\r\nsecond"';
@@ -144,8 +144,8 @@ try {
 test('preset and statistics actions commit one query before export, including changed sorts', () => runSvelteTest(projectFixture + String.raw`
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 mockIPC(async command=>{assert.equal(command,'plugin:dialog|open');return 'saved.json';});
-const preset=await mountHeadless(await compileHeadless('PresetControls'));
-const list=await mountHeadless(await compileHeadless('ValueCountList'),{column:'c1'});
+const preset=await mountHeadless(await compileHeadless('filters/PresetControls'));
+const list=await mountHeadless(await compileHeadless('analysis/ValueCountList'),{column:'c1'});
 const state=()=>project.$capture_state();
 for(const component of [preset,list])component.$on('submit',state().submitSearch);
 for(const [search,sortKey] of [['alpha','c2'],['beta','c2']]){
@@ -177,8 +177,8 @@ list.$destroy();preset.$destroy();project.$destroy();clearMocks();
 `,20_000));
 
 test('bulk edits and extraction wait for the new search even when result counts match', () => runSvelteTest(projectFixture + String.raw`
-const bulk=await mountHeadless(await compileHeadless('BulkControls'));
-const extract=await mountHeadless(await compileHeadless('ExtractPanel'));
+const bulk=await mountHeadless(await compileHeadless('annotations/BulkControls'));
+const extract=await mountHeadless(await compileHeadless('patterns/ExtractPanel'));
 const edits=[],scans=[];
 backend.bulkApply=async args=>{edits.push(args);return {updated:0};};
 extract.$on('extract',event=>scans.push(event.detail.request));
@@ -215,7 +215,7 @@ bulk.$destroy();extract.$destroy();project.$destroy();
 test('Alt arrows navigate rules once while focus stays on the same tool', () => runSvelteTest(projectFixture + String.raw`
 document.getElementById=()=>null;
 document.removeEventListener=()=>{};
-const tools=await mountHeadless(await compileHeadless('FilterControls'));
+const tools=await mountHeadless(await compileHeadless('filters/FilterControls'));
 const state=()=>tools.$capture_state();
 workspace.addTagFilter('review');await project.$capture_state().submitSearch();
 await state().selectTool('timeline');await tick();

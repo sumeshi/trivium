@@ -13,8 +13,8 @@ const rules=[{flag:'safe',tag:'original-rule',query:'beacon'}];
 workspace.currentProjectId.set(owner);
 workspace.projectDetail.set({project:{meta:{id:owner,name:'Original case',source_file_name:'original.csv'}},columns:['c1']});
 workspace.backend.set(createBackend());workspace.iocEditor.initialize(owner,rules);
-const Panel=await compileHeadless('IocRulesPanel');
-const Filters=await compileHeadless('FilterControls');
+const Panel=await compileHeadless('annotations/IocRulesPanel');
+const Filters=await compileHeadless('filters/FilterControls');
 const panel=await mountHeadless(Panel);
 const controls=await mountHeadless(Filters);
 controls.$inject_state({iocPanel:panel});
@@ -64,7 +64,7 @@ const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
 const editor=createIocEditor({backend:()=>api,project:()=>get(detail),annotationsChanged:()=>changed++,saved(){}});
 editor.initialize('case-a',entries);
 globalThis.__workspace={iocEditor:editor,projectDetail:detail,currentProjectId:writable('case-a'),columnLabels:writable(new Map([['c1','Host'],['c2','Message']]))};
-const Panel=await compileHeadless('IocRulesPanel');
+const Panel=await compileHeadless('annotations/IocRulesPanel');
 const panel=await mountHeadless(Panel);const state=()=>panel.$capture_state();
 const flush=async()=>{for(let i=0;i<5;i++){await Promise.resolve();await tick();}};
 try{
@@ -118,7 +118,7 @@ const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
 const editor=createIocEditor({backend:()=>api,project:()=>detail,annotationsChanged(){},saved(){}});
 editor.initialize('case-a',rules);
 globalThis.__workspace={iocEditor:editor,projectDetail:writable(detail),currentProjectId:writable('case-a'),columnLabels:writable(new Map())};
-const Panel=await compileHeadless('IocRulesPanel');
+const Panel=await compileHeadless('annotations/IocRulesPanel');
 const panel=await mountHeadless(Panel);
 try{
  const id=get(editor.state).entries[0].id;
@@ -155,7 +155,7 @@ const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
 const editor=createIocEditor({backend:()=>api,project:()=>detail,annotationsChanged(){},saved(){}});
 editor.initialize('case-a',rules);
 globalThis.__workspace={iocEditor:editor,projectDetail:writable(detail),currentProjectId:writable('case-a'),columnLabels:writable(new Map())};
-const Panel=await compileHeadless('IocRulesPanel');
+const Panel=await compileHeadless('annotations/IocRulesPanel');
 const panel=await mountHeadless(Panel);
 try {
  const id=get(editor.state).entries[0].id;

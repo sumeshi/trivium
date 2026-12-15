@@ -22,9 +22,9 @@ globalThis.window={innerWidth:800,innerHeight:600};
 globalThis.document={dispatchEvent(){},removeEventListener(){}};
 const workspace=createWorkspaceController();globalThis.__workspace=workspace;
 workspace.backend.set(createBackend());
-const Picker=await compileHeadless('PatternPicker');
-const Search=await compileHeadless('SearchControls');
-const Filters=await compileHeadless('FilterControls');
+const Picker=await compileHeadless('patterns/PatternPicker');
+const Search=await compileHeadless('filters/SearchControls');
+const Filters=await compileHeadless('filters/FilterControls');
 const pattern=await mountHeadless(Picker);
 const search=await mountHeadless(Search);
 const filters=await mountHeadless(Filters);
@@ -80,8 +80,8 @@ import { createBackend } from './src/lib/backend.ts';
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './src/lib/workspace/saveDrain.ts';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 globalThis.window={};
-const Picker=await compileHeadless('PatternPicker');
-const Search=await compileHeadless('SearchControls');
+const Picker=await compileHeadless('patterns/PatternPicker');
+const Search=await compileHeadless('filters/SearchControls');
 for(const valid of [true,false]){
  reopenSaveAdmission();
  let release,started,finished=0;
@@ -155,7 +155,7 @@ mockIPC((command,args)=>{
  });
 });
 globalThis.__workspace={backend:writable(createBackend())};
-const panel=await mountHeadless(await compileHeadless('PatternPicker'));
+const panel=await mountHeadless(await compileHeadless('patterns/PatternPicker'));
 panel.$inject_state({definitionEditor:editor,pickerEl:{querySelector(selector){
  assert.equal(selector,'[data-edit-pattern="imported-pattern"]');return editButton;
 }}});
@@ -374,7 +374,7 @@ mockIPC(command=>{
  throw new Error('Unexpected IPC '+command);
 });
 globalThis.__workspace={backend:writable({})};
-const Picker=await compileHeadless('PatternPicker');
+const Picker=await compileHeadless('patterns/PatternPicker');
 const panel=await mountHeadless(Picker);
 await panel.$capture_state().importPattern({currentTarget:null});
 assert.deepEqual(commands,['plugin:dialog|open','read_import_text']);

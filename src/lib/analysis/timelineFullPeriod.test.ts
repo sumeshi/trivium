@@ -39,7 +39,7 @@ workspace.conditionTree.set(presetCondition(manual));
 workspace.appliedFilters.set(structuredClone(scope));
 globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
-const Panel=await compileHeadless('TimelinePanel');
+const Panel=await compileHeadless('analysis/TimelinePanel');
 let panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
 const settle=async()=>{
@@ -157,7 +157,7 @@ workspace.projectDetail.set({project:{meta:{id:'constant-case'}},columns:['Times
 workspace.currentProjectId.set('constant-case');
 globalThis.__workspace=workspace;
 globalThis.__annotations=writable({});
-const Panel=await compileHeadless('TimelinePanel');
+const Panel=await compileHeadless('analysis/TimelinePanel');
 const panel=await mountHeadless(Panel,{open:true,column:'Timestamp'});
 const state=()=>panel.$capture_state();
 try{
@@ -214,7 +214,7 @@ globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
-const Project=await compileHeadless('../ProjectView');
+const Project=await compileHeadless('ProjectView');
 const detail={project:{meta:{id:'saved-range',name:'two-times.csv',total_records:2,flagged_records:0}},
  columns:['Created','Modified'],columns_meta:[],column_kinds:{Created:'datetime',Modified:'datetime'},column_max_chars:{},iocs:[],color_rules:[]};
 let disk=null;
@@ -247,8 +247,8 @@ globalThis.window={dispatchEvent(){}};
 globalThis.document={dispatchEvent(){},activeElement:null,documentElement:{style:{setProperty(){}}}};
 globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
-const Project=await compileHeadless('../ProjectView');
-const Select=await compileHeadless('TimeColumnSelect');
+const Project=await compileHeadless('ProjectView');
+const Select=await compileHeadless('analysis/TimeColumnSelect');
 const detail={project:{meta:{id:'switch-range',name:'dates.csv',total_records:3,flagged_records:0}},
  columns:['Modified','Created'],columns_meta:[],column_kinds:{Modified:'datetime',Created:'datetime'},column_max_chars:{},iocs:[],color_rules:[]};
 const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,

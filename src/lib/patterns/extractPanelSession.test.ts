@@ -10,7 +10,7 @@ const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['c1','c2
  columns_meta:[],column_kinds:{},column_max_chars:{},color_rules:[],iocs:[],});
 workspace.projectDetail.set(detail('source'));
 globalThis.__workspace=workspace;
-const Controls=await compileHeadless('FilterControls');
+const Controls=await compileHeadless('filters/FilterControls');
 const saved={open:true,selectedColumns:['c2'],scope:'all'};
 const source=await mountHeadless(Controls,{extractSession:saved});
 assert.equal(source.$capture_state().activeTool,'extract');
@@ -50,7 +50,7 @@ workspace.projectDetail.set(detail('source'));
 const path=['alpha','alice'].map(label=>({label,value:label,count:1,children:[]}));
 workspace.filterByGroupPath(['host','user'],path);
 globalThis.__workspace=workspace;
-const Controls=await compileHeadless('FilterControls');
+const Controls=await compileHeadless('filters/FilterControls');
 const groupSession={open:true,columns:['host','user'],granularities:{},sortBy:'count',sortDirection:'desc',filter:workspace.snapshotGroupFilter()};
 const extractSession={open:false,selectedColumns:['user'],scope:'all'};
 const source=await mountHeadless(Controls,{groupSession,extractSession});
@@ -95,7 +95,7 @@ document.addEventListener=()=>{};document.removeEventListener=()=>{};
 const focused=[];
 const triggers=Object.fromEntries(['filters','analysis'].map(group=>['tool-group-'+group,{isConnected:true,focus:()=>focused.push(group)}]));
 document.getElementById=id=>triggers[id]??null;
-const Controls=await compileHeadless('FilterControls');
+const Controls=await compileHeadless('filters/FilterControls');
 for(const selected of [false,true]){
  const workspace=createWorkspaceController();
  workspace.projectDetail.set({project:{meta:{id:'case',name:'case',total_records:2}},columns:['host','time','user'],

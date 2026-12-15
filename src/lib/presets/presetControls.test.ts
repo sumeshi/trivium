@@ -22,7 +22,7 @@ workspace.projectDetail.set({project:{meta:{id:'case',name:'case',source_file_na
 workspace.search.set('\uFEFFb:" beacon "\u0085'); workspace.searchColumns.set(['b']);
 workspace.flagFilter.set('safe|critical'); workspace.bookmarkedOnly.set(true);
 globalThis.__workspace=workspace;
-const Presets=await compileHeadless('PresetControls');
+const Presets=await compileHeadless('filters/PresetControls');
 const widths=new Map([['a',100],['b',200]]);
 const panel=await mountHeadless(Presets,{columnWidths:widths,defaultColumnWidths:new Map(widths)});
 const pending=panel.$capture_state().savePreset();
@@ -58,7 +58,7 @@ workspace.backend.set(createBackend());
 workspace.currentProjectId.set('case');
 workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a']});
 globalThis.__workspace=workspace;
-const Presets=await compileHeadless('PresetControls');
+const Presets=await compileHeadless('filters/PresetControls');
 const panel=await mountHeadless(Presets);
 for (const stage of ['picker','write']) {
  const commands=[];
@@ -130,7 +130,7 @@ mockIPC(command=>{
  assert.equal(command,'load_preset');
  return new Promise((_,reject)=>{rejectRead=reject;started();});
 });
-const panel=await mountHeadless(await compileHeadless('PresetControls'));
+const panel=await mountHeadless(await compileHeadless('filters/PresetControls'));
 const applying=panel.$capture_state().applyPreset();
 await entered;
 let drained=false;
@@ -168,7 +168,7 @@ const api={loadViewState:()=>restoring,saveViewState:async args=>{viewWrites.pus
 const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0}},
  columns:['c1'],columns_meta:[{id:'c1',label:'Message',source:'Message',order:0}],column_kinds:{c1:'string'},
  column_max_chars:{c1:20},iocs:[],color_rules:[]};
-const Project=await compileHeadless('../ProjectView');
+const Project=await compileHeadless('ProjectView');
 const project=await mountHeadless(Project,{projectDetail:detail,backend:api});
 const settle=async()=>{for(let i=0;i<20;i++){await Promise.resolve();await tick();}};
 await settle();
@@ -181,10 +181,10 @@ mockIPC(command=>{
  if(command==='plugin:dialog|open') return new Promise(resolve=>{choosePreset=resolve;startPicker();});
  return '/chosen/preset.json';
 });
-const Presets=await compileHeadless('PresetControls');
+const Presets=await compileHeadless('filters/PresetControls');
 const panel=await mountHeadless(Presets,{ready:project.$capture_state().initialized});
 panel.$on('columnWidths',event=>state.applyPresetColumnWidths(event.detail));
-const Filters=await compileHeadless('FilterControls');
+const Filters=await compileHeadless('filters/FilterControls');
 const controls=await mountHeadless(Filters);
 controls.$inject_state({presetControls:panel,activeTool:'presets'});project.$inject_state({filterControls:controls});
 await panel.$capture_state().savePreset();

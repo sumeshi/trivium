@@ -18,7 +18,7 @@ globalThis.__workspace={backend:writable({
  createReadScope:()=>({run:(_key,api,request)=>request('detail-read'),cancelAll(){},dispose(){}}),
  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),totalFilteredRows:writable(1)};
-const Dialog=await compileHeadless('ExpandedCellDialog');
+const Dialog=await compileHeadless('table/ExpandedCellDialog');
 for(const [kind,value] of [['string',''],['string','  -x:y|z "quoted" C:\\Temp\\  '],['array','["quoted","array"]'],['object','{"object":"value"}']]){
  const source=target(value);source.row.cells.c1.kind=kind;expandedCell.set(source);
  const dialog=await mountHeadless(Dialog);await tick();const events=[];

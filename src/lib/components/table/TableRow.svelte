@@ -11,7 +11,7 @@
   import { formatIsoCell } from '../../analysis/dateDisplay';
   import { isVisibleNearbyTimestamp } from '../../analysis/nearbyEvents';
   import { copyText } from '../../ipcValues';
-  import RowTagsMenu from './RowTagsMenu.svelte';
+  import RowTagsMenu from '../annotations/RowTagsMenu.svelte';
   import { displayRowColor } from '../../appearance/skin';
   import { useWorkspace } from '../../workspace/context';
 

@@ -5,6 +5,7 @@
   import type { TableColumn } from '../../columns/columnWindow';
   import { recycleSlots } from '../../table/renderSlots';
   import type { RenderSlot } from '../../table/renderSlots';
+  import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
   import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import { copyText } from '../../ipcValues';
   import { protectRecycledActivation } from '../../table/recycledActivation';
@@ -22,7 +23,7 @@
   import type { CellKind, ColumnKind } from '../../types';
   import { headerSelectionState } from '../../table/selection';
   import CellContextMenu from './CellContextMenu.svelte';
-  import NearbyEventsDialog from './NearbyEventsDialog.svelte';
+  import NearbyEventsDialog from '../analysis/NearbyEventsDialog.svelte';
   import { deferredTimeColumns, nearbyTimeColumns } from '../../analysis/nearbyEvents';
   import type { NearbyIntent } from '../../analysis/nearbyEvents';
   import ColumnContextMenu from './ColumnContextMenu.svelte';
@@ -105,10 +106,8 @@
   let scrollFrame: number | null = null;
   let pendingScrollEl: HTMLDivElement | null = null;
   let draggedColumnId: string | null = null;
-  let dropTarget: { id: string; after: boolean } | null = null;
-  let columnDrag: { pointerId: number; projectId: string; generation: number; columnId: string;
-    startX: number; startY: number; x: number; y: number; element: HTMLElement; active: boolean } | null = null;
-  let columnDragFrame: number | null = null;
+  let dropTarget: ColumnDrop | null = null;
+  let columnDrag: { projectId: string; generation: number; columnId: string; cancel(): void } | null = null;
   let suppressSortClick = false;
   let previousRowHeight = get(rowHeight);
   let resizingRows = false;
@@ -244,7 +243,7 @@
     }
   }
   $: projectId = $projectDetail?.project.meta.id ?? '';
-  $: if (columnDrag && (columnDrag.projectId !== projectId || columnDrag.generation !== $viewGeneration)) cancelColumnDrag();
+  $: if (columnDrag && (columnDrag.projectId !== projectId || columnDrag.generation !== $viewGeneration)) columnDrag.cancel();
   const headerActivationIdentity = (target: EventTarget | null) => ({
     projectId, rowIndex: null,
     columnId: target instanceof Element ? target.closest<HTMLElement>('[data-column-id]')?.dataset.columnId ?? null : null,
@@ -452,112 +451,31 @@
     if (columnId === null) dispatch('noteWidth', { width });
     else dispatch('columnWidth', { columnId, width });
   };
-  const endColumnDrag = () => {
-    const gesture = columnDrag;
-    columnDrag = null;
-    draggedColumnId = null;
-    dropTarget = null;
-    if (columnDragFrame !== null) cancelAnimationFrame(columnDragFrame);
-    columnDragFrame = null;
-    window.removeEventListener('pointermove', moveColumnPointer);
-    window.removeEventListener('pointerup', dropColumnPointer);
-    window.removeEventListener('pointercancel', cancelColumnPointer);
-    window.removeEventListener('lostpointercapture', cancelColumnPointer);
-    window.removeEventListener('keydown', columnDragKey, true);
-    window.removeEventListener('blur', cancelColumnDrag);
-    window.removeEventListener('trivium-pause-gestures', cancelColumnDrag);
-    if (gesture?.element.hasPointerCapture(gesture.pointerId)) {
-      gesture.element.releasePointerCapture(gesture.pointerId);
-    }
-  };
-  const cancelColumnDrag = () => {
-    if (!columnDrag) return;
-    suppressSortClick = true;
-    endColumnDrag();
-  };
-  const cancelColumnPointer = (event: PointerEvent) => {
-    if (!columnDrag || columnDrag.pointerId !== event.pointerId) return;
-    // Touch/pen implicitly captures the pressed button. Moving capture to its
-    // heading is expected; only losing the active heading's capture cancels.
-    if (event.type === 'lostpointercapture' && columnDrag.active && event.target !== columnDrag.element) return;
-    cancelColumnDrag();
-  };
-  const columnDragKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' && !isTabKey(event)) return;
-    cancelColumnDrag();
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
-  };
-  const updateColumnDropTarget = () => {
-    const gesture = columnDrag, header = get(headerScrollEl);
-    if (!gesture?.active || !header) return;
-    // Pointer capture keeps events on the source. Hit-test the actual pointer
-    // position so virtualized/frozen headings remain valid drop targets.
-    const heading = document.elementFromPoint(gesture.x, gesture.y)?.closest<HTMLElement>('.column-heading[data-column-id]');
-    if (!heading || !header.contains(heading)) { dropTarget = null; return; }
-    const rect = heading.getBoundingClientRect();
-    const id = heading.dataset.columnId!, after = gesture.x >= rect.left + rect.width / 2;
-    if (dropTarget?.id !== id || dropTarget.after !== after) dropTarget = { id, after };
-  };
-  const panColumnDrag = () => {
-    columnDragFrame = null;
-    const gesture = columnDrag, body = get(bodyScrollEl), header = get(headerScrollEl);
-    if (!gesture?.active || !body || !header) return;
-    const rect = header.getBoundingClientRect();
-    const direction = gesture.y < rect.top || gesture.y > rect.bottom ? 0
-      : gesture.x > rect.right - 40 ? 1
-      : gesture.x < rect.left + Math.min(frozenViewport.edge, rect.width - 40) + 20 ? -1 : 0;
-    const previousLeft = body.scrollLeft;
-    if (direction) {
-      body.scrollLeft += direction * 14;
-      if (body.scrollLeft !== previousLeft) queueScroll(body);
-    }
-    updateColumnDropTarget();
-    if (body.scrollLeft !== previousLeft) columnDragFrame = requestAnimationFrame(panColumnDrag);
-  };
-  const moveColumnPointer = (event: PointerEvent) => {
-    const gesture = columnDrag;
-    if (!gesture || event.pointerId !== gesture.pointerId) return;
-    gesture.x = event.clientX;
-    gesture.y = event.clientY;
-    if (!gesture.active) {
-      if (Math.hypot(gesture.x - gesture.startX, gesture.y - gesture.startY) < 5) return;
-      gesture.active = true;
-      draggedColumnId = focusedColumnId = gesture.columnId;
-      cellMenu = columnMenu = null;
-      gesture.element.setPointerCapture(gesture.pointerId);
-    }
-    event.preventDefault();
-    updateColumnDropTarget();
-    if (columnDragFrame === null) columnDragFrame = requestAnimationFrame(panColumnDrag);
-  };
-  const dropColumnPointer = (event: PointerEvent) => {
-    const gesture = columnDrag;
-    if (!gesture || event.pointerId !== gesture.pointerId) return;
-    gesture.x = event.clientX;
-    gesture.y = event.clientY;
-    updateColumnDropTarget();
-    const target = dropTarget;
-    if (gesture.active) { event.preventDefault(); suppressSortClick = true; }
-    endColumnDrag();
-    if (gesture.active && target && gesture.projectId === projectId && gesture.generation === $viewGeneration) {
-      void moveColumn(gesture.columnId, target.id, target.after);
-    }
-  };
   const beginColumnDrag = (event: PointerEvent, columnId: string) => {
     if (!event.isPrimary || event.button !== 0 || !projectId || event.altKey || event.ctrlKey || event.metaKey
       || !(event.target instanceof Element) || !event.target.closest('.column-sort')) return;
-    endColumnDrag();
+    columnDrag?.cancel();
     suppressSortClick = false;
-    columnDrag = { pointerId: event.pointerId, projectId, generation: $viewGeneration, columnId,
-      startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
-      element: event.currentTarget as HTMLElement, active: false };
-    window.addEventListener('pointermove', moveColumnPointer, { passive: false });
-    window.addEventListener('pointerup', dropColumnPointer);
-    window.addEventListener('pointercancel', cancelColumnPointer);
-    window.addEventListener('lostpointercapture', cancelColumnPointer);
-    window.addEventListener('keydown', columnDragKey, true);
-    window.addEventListener('blur', cancelColumnDrag);
-    window.addEventListener('trivium-pause-gestures', cancelColumnDrag);
+    const owner = projectId, generation = $viewGeneration;
+    const cancel = trackColumnDrag(event, {
+      get header() { return get(headerScrollEl); },
+      get body() { return get(bodyScrollEl); },
+      get frozenEdge() { return frozenViewport.edge; },
+      scroll: queueScroll,
+      activate() {
+        draggedColumnId = focusedColumnId = columnId;
+        cellMenu = columnMenu = null;
+      },
+      highlight(target) { dropTarget = target; },
+      finish(target, suppressClick) {
+        columnDrag = draggedColumnId = dropTarget = null;
+        suppressSortClick = suppressClick;
+        if (target && owner === projectId && generation === $viewGeneration) {
+          void moveColumn(columnId, target.id, target.after);
+        }
+      },
+    });
+    columnDrag = { projectId: owner, generation, columnId, cancel };
   };
   const sortColumn = (event: MouseEvent, columnId: string) => {
     if (suppressSortClick && event.detail > 0) {
@@ -889,7 +807,7 @@
     });
 
     return () => {
-      endColumnDrag();
+      columnDrag?.cancel();
       rowResizeRevision += 1;
       unsubscribeScroll();
       if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);

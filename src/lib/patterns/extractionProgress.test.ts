@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 test('extraction feedback skips quick jobs, keeps one timer per scan and preserves cancellation', () => runSvelteTest(String.raw`
-const Progress=await compileHeadless('../app/ExtractionProgress');
+const Progress=await compileHeadless('app/ExtractionProgress');
 const timers=new Map();let nextTimer=0,cancelled=0;
 globalThis.setTimeout=(callback,delay)=>{assert.equal(delay,150);const id=++nextTimer;timers.set(id,callback);return id;};
 globalThis.clearTimeout=id=>timers.delete(id);

@@ -11,7 +11,7 @@ workspace.hiddenColumns.set(new Set(['second']));
 workspace.queryCountKnown.set(true);
 globalThis.__workspace=workspace;
 globalThis.innerHeight=900;
-const Extract=await compileHeadless('ExtractPanel');
+const Extract=await compileHeadless('patterns/ExtractPanel');
 const panel=await mountHeadless(Extract);
 `;
 

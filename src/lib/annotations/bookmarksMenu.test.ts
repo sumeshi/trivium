@@ -17,7 +17,7 @@ workspace.backend.set({
     return { rows, total_filtered_rows: total };
   },
 });
-const menu = await mountHeadless(await compileHeadless('BookmarksMenu'));
+const menu = await mountHeadless(await compileHeadless('annotations/BookmarksMenu'));
 const view = () => menu.$capture_state();
 const settle = async () => {
   await new Promise(resolve => setImmediate(resolve));

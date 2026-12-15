@@ -187,7 +187,7 @@ globalThis.__workspace={backend:writable({groupTree:()=>new Promise((resolve,rej
  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  groupSelection:writable(null),filterByGroupPath(){},clearGroupFilter(){},
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('GroupingPanel');
+const Panel=await compileHeadless('analysis/GroupingPanel');
 const panel=await mountHeadless(Panel,{groupColumns:['timestamp'],granularities:{timestamp:'day'}});
 const state=()=>panel.$capture_state();
 try{
@@ -226,7 +226,7 @@ globalThis.__workspace={
  projectDetail:writable({project:{meta:{id:'case'}},columns:['host','timestamp','message'],column_kinds:{timestamp:'datetime'}}),
  groupSelection:writable(null),filterByGroupPath(){},clearGroupFilter(){},
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('GroupingPanel');
+const Panel=await compileHeadless('analysis/GroupingPanel');
 const panel=await mountHeadless(Panel,{groupColumns:['host'],timeColumn:'timestamp',sortBy:'name',sortDirection:'asc'});
 const exports=[], jumps=[];
 panel.$on('openResults',event=>exports.push(event.detail));
@@ -524,7 +524,7 @@ globalThis.__workspace={...conditions,backend:writable({groupTree:async request=
  projectDetail:writable({project:{meta:{id:'case'}},columns,column_kinds:{host:'string',user:'string',event:'int'}}),
  columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('GroupingPanel');
+const Panel=await compileHeadless('analysis/GroupingPanel');
 const panel=await mountHeadless(Panel,{groupColumns:[...columns]});
 const state=()=>panel.$capture_state();
 const expected=length=>length?{kind:'and',children:[original,...columns.slice(0,length).map((column,index)=>({column,op:'eq',values:[path[index].label],negated:false}))]}:original;
@@ -583,7 +583,7 @@ globalThis.__workspace={...conditions,backend:writable({groupTree:async request=
  projectDetail:writable({project:{meta:{id:'case'}},columns:[...columns,'gate','tenant'],column_kinds:{host:'string',user:'string',event:'int'}}),
  columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('GroupingPanel');let panel=await mountHeadless(Panel,{groupColumns:[...columns]});
+const Panel=await compileHeadless('analysis/GroupingPanel');let panel=await mountHeadless(Panel,{groupColumns:[...columns]});
 try{
  await flush();panel.$capture_state().applyPath(path);await flush();record();
  const selected=structuredClone(get(conditions.conditionPayload));
@@ -621,11 +621,11 @@ const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()
    return condition?new Promise(resolve=>finish=resolve):{columns:groupColumns,nodes,total:2};
  }};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-const project=await mountHeadless(await compileHeadless('../ProjectView'),{projectDetail:detail,backend});
+const project=await mountHeadless(await compileHeadless('ProjectView'),{projectDetail:detail,backend});
 await settle();
 const {workspace,submitSearch}=project.$capture_state();
 globalThis.__workspace=workspace;
-const panel=await mountHeadless(await compileHeadless('GroupingPanel'),{groupColumns:['host']});
+const panel=await mountHeadless(await compileHeadless('analysis/GroupingPanel'),{groupColumns:['host']});
 panel.$on('submit',submitSearch);
 const state=()=>panel.$capture_state();
 await settle();
@@ -669,7 +669,7 @@ globalThis.__workspace={...conditions,backend:writable({groupTree:async request=
  columnLabels:writable(new Map()),appliedFilters:derived(conditions.conditionPayload,condition=>({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition})),
  goBack(){},canGoBack:writable(false),
  createReadScope:()=>({run:(_key,_api,work)=>work('request'),cancel(){},cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('GroupingPanel');
+const Panel=await compileHeadless('analysis/GroupingPanel');
 const panel=await mountHeadless(Panel,{groupColumns:['host']});
 const state=()=>panel.$capture_state();
 try{
@@ -703,7 +703,7 @@ globalThis.__workspace = {
   appliedFilters: writable({search: 'keep', searchColumns: ['event'], flagFilter: 'all', bookmarkedOnly: false, condition: null}),
   createReadScope: () => ({run: (_key, _api, request) => request('read'), cancel(){}, cancelAll(){}, dispose(){}}),
 };
-const panel = await mountHeadless(await compileHeadless('GroupingPanel'), {groupColumns: columns});
+const panel = await mountHeadless(await compileHeadless('analysis/GroupingPanel'), {groupColumns: columns});
 panel.$inject_state({panel: {isConnected: true, querySelector(selector) {
   return {focus: options => focus.push([selector, options])};
 }}});
@@ -733,7 +733,7 @@ globalThis.__workspace={backend:writable(null),columnFormats:writable({}),column
  projectDetail:writable({project:{meta:{id:'case'}},columns}),groupSelection:writable(null),clearGroupFilter(){},
  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
  createReadScope:()=>({cancelAll(){},dispose(){}})};
-const Panel=await compileHeadless('GroupingPanel');
+const Panel=await compileHeadless('analysis/GroupingPanel');
 const cases=[
  {levels:columns,removing:'first',expected:['middle','last'],focus:'#group-level-0'},
  {levels:columns,removing:'middle',expected:['first','last'],focus:'#group-level-1'},
