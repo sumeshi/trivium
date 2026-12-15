@@ -223,6 +223,8 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
         json!({"search": "unknown"}),
         json!({"version": VIEW_STATE_VERSION, "flagFilter": ""}),
         json!({"version": VIEW_STATE_VERSION, "flagFilter": "future"}),
+        json!({"version": VIEW_STATE_VERSION, "searchColumns": ["unknown"]}),
+        json!({"version": VIEW_STATE_VERSION, "condition": {"type":"group", "id":"root", "kind":"and", "collapsed":false, "children":[{"type":"unknown","id":"bad"}]}}),
         json!([VIEW_STATE_VERSION]),
         json!({"version": VIEW_STATE_VERSION, "search": "keep", "offset": 42}),
     ] {
@@ -430,12 +432,14 @@ fn column_ids_are_stable_for_saved_widths() {
     let ids = common::column_ids(&store, id);
     let host = common::id(&ids, "host");
     let mut state = sample_state();
-    state.search_columns = vec![host.clone()];
-    state.sort_key = Some(host.clone());
+    state.search_columns = vec![host.to_ascii_uppercase()];
+    state.sort_key = Some(host.to_ascii_uppercase());
     state.column_widths.insert(host.clone(), 222.0);
     save(&store, id, &state);
 
     let loaded = load(&store, id).expect("view state");
+    save_setting_bytes(&store.project_dir(&id), "view_state", &serde_json::to_vec(&state).unwrap()).unwrap();
+    assert_eq!(load(&store, id).unwrap(), loaded);
     assert!(loaded.search_columns.contains(&host));
     assert_eq!(loaded.sort_key.as_deref(), Some(host.as_str()));
     assert_eq!(loaded.column_widths.get(&host), Some(&222.0));

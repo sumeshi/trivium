@@ -527,6 +527,14 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
         assert_eq!(reply["error"]["code"], "invalid_params", "{reply}");
     }
+    for state in [
+        json!({"version":1,"searchColumns":["unknown"]}),
+        json!({"version":1,"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
+            "children":[{"type":"condition","id":"bad","column":"c000001","op":"unknown","value":"x","negated":false}]}}),
+    ] {
+        let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
+        assert_eq!(reply["ok"], false, "{reply}");
+    }
     let invalid = cli.request(
         "save_view",
         json!({"projectId":id,"state":{

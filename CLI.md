@@ -1,6 +1,6 @@
 # Trivium CLI
 
-Trivium 0.6.2 · JSON Lines protocol 1 · [Python client](examples/automate.py)
+JSON Lines protocol 1 · [Python client](examples/automate.py)
 
 ## Start a session
 

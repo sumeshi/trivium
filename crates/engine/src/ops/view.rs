@@ -1,10 +1,11 @@
 use anyhow::{bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::models::{ViewState, VIEW_STATE_VERSION};
+use crate::models::{ColumnMeta, ViewState, VIEW_STATE_VERSION};
 use crate::ops::query::{QueryFilters, QuerySpec};
 use crate::store::ProjectsStore;
 
@@ -50,7 +51,7 @@ enum ViewError {
     Unreadable,
 }
 
-fn decode_view(data: &[u8]) -> Result<ViewState, ViewError> {
+fn decode_view(data: &[u8], columns: &[ColumnMeta]) -> Result<ViewState, ViewError> {
     if !data.trim_ascii_start().starts_with(b"{") {
         return Err(ViewError::Unreadable);
     }
@@ -58,8 +59,8 @@ fn decode_view(data: &[u8]) -> Result<ViewState, ViewError> {
         Ok(state) if state.version != VIEW_STATE_VERSION => {
             Err(ViewError::Unsupported(state.version))
         }
-        Ok(state) => {
-            validate_view(&state).map_err(|_| ViewError::Unreadable)?;
+        Ok(mut state) => {
+            validate_view(&mut state, columns).map_err(|_| ViewError::Unreadable)?;
             Ok(state)
         }
         Err(_) => {
@@ -85,13 +86,10 @@ pub fn load_view_state(
     store: &ProjectsStore,
     request: ViewStateRequest,
 ) -> Result<ViewStateLoad, AppError> {
-    if store
+    let meta = store
         .try_find(&request.project_id)
         .map_err(AppError::from)?
-        .is_none()
-    {
-        return Err(AppError::Message("Project not found.".into()));
-    }
+        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
     let path = store.project_dir(&request.project_id);
     let Some(data) =
         crate::storage::load_setting_bytes(&path, VIEW_STATE_KEY).map_err(AppError::from)?
@@ -103,7 +101,7 @@ pub fn load_view_state(
         });
     };
 
-    let (state, status) = match decode_view(&data) {
+    let (state, status) = match decode_view(&data, &meta.columns) {
         Ok(state) => (Some(state), "ok"),
         Err(ViewError::Unsupported(version)) if version > VIEW_STATE_VERSION => (None, "newer"),
         Err(_) => (None, "unreadable"),
@@ -132,7 +130,63 @@ fn valid_display_format(value: &str) -> bool {
     }
 }
 
-fn validate_view(state: &ViewState) -> Result<(), AppError> {
+fn strings(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().all(Value::is_string))
+}
+
+fn valid_format(value: &Value) -> bool {
+    use crate::formats::FormatDefinition;
+    value.is_object()
+        && ["examples", "valueGroup", "validation"]
+            .iter()
+            .all(|key| value.get(key).is_none_or(|v| !v.is_null()))
+        && FormatDefinition::deserialize(value).is_ok_and(|f| {
+            f.schema_version == 1 && !f.id.trim().is_empty() && !f.name.trim().is_empty()
+        })
+}
+
+fn valid_editor_node(node: &Value) -> bool {
+    if !node["id"].is_string() {
+        return false;
+    }
+    let leaf = node["negated"].is_boolean();
+    match node["type"].as_str() {
+        Some("group") => {
+            matches!(node["kind"].as_str(), Some("and" | "or"))
+                && node["collapsed"].is_boolean()
+                && node.get("literalEmpty").is_none_or(|v| v == true)
+                && node["children"]
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(valid_editor_node))
+                && node.get("snippets").is_none_or(|v| {
+                    v.as_array().is_some_and(|items| {
+                        items
+                            .iter()
+                            .all(|item| item["id"].is_string() && valid_format(&item["format"]))
+                    })
+                })
+        }
+        Some("condition") => {
+            leaf && node["column"].is_string()
+                && node["value"].is_string()
+                && crate::condition::Op::deserialize(&node["op"]).is_ok()
+                && node.get("exact").is_none_or(Value::is_boolean)
+                && node.get("searchScope").is_none_or(|v| v == true)
+                && node.get("sourceValues").is_none_or(strings)
+        }
+        Some("format") => {
+            leaf && strings(&node["columns"])
+                && valid_format(&node["format"])
+                && node.get("equals").is_none_or(Value::is_string)
+        }
+        Some("tag") => leaf && node["tag"].is_string(),
+        _ => false,
+    }
+}
+
+fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
     if state.version != VIEW_STATE_VERSION {
         return Err(AppError::Message("Unsupported view state version.".into()));
     }
@@ -160,13 +214,21 @@ fn validate_view(state: &ViewState) -> Result<(), AppError> {
             "Invalid column format. Use iso or a UTC offset from -12:00 to +14:00.".into(),
         ));
     }
-    if state.condition.as_ref().is_some_and(|root| {
-        root["type"] != "group"
-            || !root["id"].is_string()
-            || !matches!(root["kind"].as_str(), Some("and" | "or"))
-            || !root["collapsed"].is_boolean()
-            || !root["children"].is_array()
-    }) {
+    for key in state
+        .search_columns
+        .iter_mut()
+        .chain(state.sort_key.iter_mut())
+    {
+        key.make_ascii_lowercase();
+        if !columns.iter().any(|column| column.id == *key) {
+            return Err(AppError::Message(format!("Unknown view column: {key:?}.")));
+        }
+    }
+    if state
+        .condition
+        .as_ref()
+        .is_some_and(|root| root["type"] != "group" || !valid_editor_node(root))
+    {
         return Err(AppError::Message(
             "View condition must be a GUI editor group or null.".into(),
         ));
@@ -187,15 +249,12 @@ pub fn save_view_state(
     store: &ProjectsStore,
     mut payload: SaveViewStatePayload,
 ) -> Result<Option<String>, AppError> {
-    validate_view(&payload.state)?;
     payload.state.search = crate::search::trim_search_text(&payload.state.search).to_owned();
-    if store
+    let meta = store
         .try_find(&payload.project_id)
         .map_err(AppError::from)?
-        .is_none()
-    {
-        return Err(AppError::Message("Project not found.".into()));
-    }
+        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    validate_view(&mut payload.state, &meta.columns)?;
     let bytes = serde_json::to_vec(&payload.state)
         .context("failed to serialize view state")
         .map_err(AppError::from)?;
@@ -212,7 +271,7 @@ pub fn save_view_state(
                 return Ok(false);
             }
             if let Some(existing) = existing {
-                match decode_view(existing) {
+                match decode_view(existing, &meta.columns) {
                     Ok(_) => {}
                     Err(ViewError::Unsupported(version)) => bail!(
                         "Existing view state uses an unsupported version ({version}); not overwriting."
