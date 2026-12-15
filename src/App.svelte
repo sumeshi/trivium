@@ -645,7 +645,7 @@
     <main class="app-main">
       {#if $projectState.selectedProjectId}
         {#if $projectState.isLoadingDetail}
-          <div class="flex flex-1 items-center justify-center text-muted">
+          <div class="project-loading">
             Loading project…
           </div>
         {:else if $projectState.detailError}
@@ -659,7 +659,7 @@
           </div>
         {:else if $projectState.projectDetail}
           {#key $projectState.selectedProjectId}
-          <div class="flex-1 min-h-0" id={`project-panel-${$projectState.selectedProjectId}`} role="tabpanel" aria-labelledby={`project-tab-${$projectState.selectedProjectId}`}>
+          <div class="project-panel" id={`project-panel-${$projectState.selectedProjectId}`} role="tabpanel" aria-labelledby={`project-tab-${$projectState.selectedProjectId}`}>
             <ProjectView
               bind:this={activeView}
               {backend}

@@ -1,7 +1,252 @@
 @import "./lib/appearance/themeCatalog.generated.css";
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+
+*, ::before, ::after {
+  box-sizing: border-box;
+  border: 0 solid;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  tab-size: 4;
+  line-height: 1.5;
+}
+
+h1, h2, h3, h4, h5, h6, p, pre, ul, ol, dl, dd, fieldset, legend, dialog {
+  margin: 0;
+  padding: 0;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font: inherit;
+}
+
+ul, ol { list-style: none; }
+a { color: inherit; text-decoration: inherit; }
+pre, code, kbd, samp { font-family: var(--font-mono); font-size: 1em; }
+table { border-collapse: collapse; border-color: inherit; }
+img, svg { display: block; vertical-align: middle; }
+img { max-width: 100%; height: auto; }
+[hidden] { display: none; }
+
+button, input, select, textarea, optgroup {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
+:where(button, [type="button"], [type="submit"], [type="reset"]) {
+  appearance: button;
+  background: transparent;
+  cursor: pointer;
+}
+
+:disabled { cursor: default; }
+textarea { resize: vertical; }
+input::placeholder, textarea::placeholder { opacity: 1; color: #9ca3af; }
+input[type="search"] { appearance: textfield; outline-offset: -2px; }
+input[type="search"]::-webkit-search-decoration { appearance: none; }
+
+:root {
+  --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    Roboto, "Yu Gothic UI", "Yu Gothic", Meiryo, "Hiragino Kaku Gothic ProN",
+    "Hiragino Sans", "Microsoft YaHei", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono",
+    Consolas, "Liberation Mono", monospace;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --accent-fill: var(--accent);
+  --accent-fill-border: var(--accent);
+  --accent-fill-text: var(--accent-contrast);
+}
+
+:root[data-theme="trivium"] {
+  --accent-fill: color-mix(in srgb, var(--accent) 24%, var(--surface-strong));
+  --accent-fill-border: color-mix(in srgb, var(--accent) 24%, var(--border-strong));
+  --accent-fill-text: var(--fg);
+}
+
+html,
+body {
+  min-height: 100%;
+  overscroll-behavior: none;
+  background-color: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+/* Keep real checkbox inputs and their keyboard/screen-reader behaviour.
+   Appearance alone is themed, including the native indeterminate state. */
+input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: middle;
+  flex-shrink: 0;
+  width: 14px;
+  min-width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--accent-fill-text);
+  cursor: pointer;
+  transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+input[type="checkbox"]::before {
+  content: "";
+  display: block;
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  clip-path: polygon(10% 45%, 24% 31%, 43% 52%, 78% 13%, 94% 28%, 43% 86%);
+  transform: scale(0);
+}
+
+input[type="checkbox"]:checked,
+input[type="checkbox"]:indeterminate {
+  border-color: var(--accent-fill-border);
+  background: var(--accent-fill);
+}
+
+input[type="checkbox"]:checked::before { transform: scale(1); }
+
+input[type="checkbox"]:indeterminate::before {
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  clip-path: none;
+  transform: scale(1);
+}
+
+input[type="checkbox"]:hover:not(:disabled) { border-color: var(--accent); }
+input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
+
+@media (forced-colors: active) {
+  input[type="checkbox"] { -webkit-appearance: auto; appearance: auto; accent-color: auto; }
+  input[type="checkbox"]::before { display: none; }
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.app-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px 10px;
+}
+
+.empty-workspace {
+  margin: auto;
+  max-width: 380px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty-workspace h2 {
+  margin: 0 0 6px;
+  color: var(--fg);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.empty-workspace p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.project-loading {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.project-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+.toast {
+  pointer-events: none;
+  max-width: min(420px, calc(100vw - 40px));
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-strong);
+  font-size: 13px;
+}
+
+.toast.error {
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  color: var(--danger);
+}
+
+.toast.success {
+  border-color: color-mix(in srgb, var(--positive) 45%, transparent);
+  color: var(--positive);
+}
+
+@media (max-width: 720px) {
+  .app-main {
+    padding: 4px 8px 8px;
+  }
+}
 
 /* Shared action sizing is opt-in; table and compact in-dialog controls keep
    their own dimensions. Semantic button colors remain with each dialog. */
@@ -20,214 +265,4 @@
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
-}
-
-@layer base {
-  :root {
-    --font-ui: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
-      Roboto, "Yu Gothic UI", "Yu Gothic", Meiryo, "Hiragino Kaku Gothic ProN",
-      "Hiragino Sans", "Microsoft YaHei", Arial, sans-serif;
-    --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "Roboto Mono",
-      Consolas, "Liberation Mono", monospace;
-    --radius-sm: 6px;
-    --radius: 10px;
-    --radius-lg: 14px;
-    --accent-fill: var(--accent);
-    --accent-fill-border: var(--accent);
-    --accent-fill-text: var(--accent-contrast);
-  }
-
-  :root[data-theme="trivium"] {
-    --accent-fill: color-mix(in srgb, var(--accent) 24%, var(--surface-strong));
-    --accent-fill-border: color-mix(in srgb, var(--accent) 24%, var(--border-strong));
-    --accent-fill-text: var(--fg);
-  }
-
-  html,
-  body {
-    min-height: 100%;
-    overscroll-behavior: none;
-    background-color: var(--bg);
-    color: var(--fg);
-    @apply antialiased;
-  }
-
-  body {
-    margin: 0;
-    font-family: var(--font-ui);
-    font-size: 14px;
-    line-height: 1.45;
-  }
-
-  #app {
-    min-height: 100vh;
-  }
-
-  button,
-  input,
-  select,
-  textarea {
-    font: inherit;
-  }
-
-  button {
-    cursor: pointer;
-  }
-
-  /* Keep real checkbox inputs and their keyboard/screen-reader behaviour.
-     Appearance alone is themed, including the native indeterminate state. */
-  input[type="checkbox"] {
-    -webkit-appearance: none;
-    appearance: none;
-    display: inline-grid;
-    place-content: center;
-    vertical-align: middle;
-    flex-shrink: 0;
-    width: 14px;
-    min-width: 14px;
-    height: 14px;
-    margin: 0;
-    padding: 0;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--surface);
-    color: var(--accent-fill-text);
-    cursor: pointer;
-    transition: background-color 100ms ease, border-color 100ms ease;
-  }
-
-  input[type="checkbox"]::before {
-    content: "";
-    display: block;
-    width: 9px;
-    height: 9px;
-    background: currentColor;
-    clip-path: polygon(10% 45%, 24% 31%, 43% 52%, 78% 13%, 94% 28%, 43% 86%);
-    transform: scale(0);
-  }
-
-  input[type="checkbox"]:checked,
-  input[type="checkbox"]:indeterminate {
-    border-color: var(--accent-fill-border);
-    background: var(--accent-fill);
-  }
-
-  input[type="checkbox"]:checked::before { transform: scale(1); }
-
-  input[type="checkbox"]:indeterminate::before {
-    width: 8px;
-    height: 2px;
-    border-radius: 1px;
-    clip-path: none;
-    transform: scale(1);
-  }
-
-  input[type="checkbox"]:hover:not(:disabled) { border-color: var(--accent); }
-  input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
-  input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
-
-  @media (forced-colors: active) {
-    input[type="checkbox"] { -webkit-appearance: auto; appearance: auto; accent-color: auto; }
-    input[type="checkbox"]::before { display: none; }
-  }
-
-  ::selection {
-    background: var(--accent-soft);
-  }
-
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border-strong) transparent;
-  }
-
-  *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-  }
-
-  *::-webkit-scrollbar-thumb {
-    background: var(--border-strong);
-    border-radius: 999px;
-    border: 3px solid transparent;
-    background-clip: content-box;
-  }
-
-  *::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .app-shell {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    height: 100vh;
-    overflow: hidden;
-    background: var(--bg);
-  }
-
-  .app-main {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    padding: 6px 12px 10px;
-  }
-
-  .empty-workspace {
-    margin: auto;
-    max-width: 380px;
-    text-align: center;
-    color: var(--muted);
-  }
-
-  .empty-workspace h2 {
-    margin: 0 0 6px;
-    color: var(--fg);
-    font-size: 18px;
-    font-weight: 600;
-  }
-
-  .empty-workspace p {
-    margin: 0;
-    font-size: 13px;
-  }
-
-  .text-muted {
-    color: var(--muted) !important;
-  }
-
-  .heading-text {
-    color: var(--fg) !important;
-  }
-
-  .font-mono {
-    font-family: var(--font-mono) !important;
-  }
-
-  .toast {
-    pointer-events: none;
-    max-width: min(420px, calc(100vw - 40px));
-    padding: 10px 14px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    box-shadow: var(--shadow-strong);
-    font-size: 13px;
-  }
-
-  .toast.error {
-    border-color: color-mix(in srgb, var(--danger) 45%, transparent);
-    color: var(--danger);
-  }
-
-  .toast.success {
-    border-color: color-mix(in srgb, var(--positive) 45%, transparent);
-    color: var(--positive);
-  }
-
-  @media (max-width: 720px) {
-    .app-main {
-      padding: 4px 8px 8px;
-    }
-  }
 }
