@@ -145,13 +145,6 @@ impl ProjectsStore {
         storage::insert_project_meta(&self.project_dir(&meta.id), &meta)
     }
 
-    pub fn current_revision(&self, id: &Uuid) -> u64 {
-        storage::project_revision(&self.project_dir(id)).unwrap_or_else(|error| {
-            eprintln!("[store] {error:#}");
-            0
-        })
-    }
-
     pub fn remove(&self, id: &Uuid) -> Result<()> {
         storage::remove_project_meta(&self.project_dir(id))
     }

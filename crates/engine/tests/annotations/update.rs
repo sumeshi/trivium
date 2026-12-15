@@ -14,8 +14,12 @@ use trivium_engine::models::{AnnotationChange, UpdateFlagResponse};
 use trivium_engine::ops;
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::projects::CreateProjectPayload;
-use trivium_engine::storage::{load_flag, project_database_path};
+use trivium_engine::storage::{load_page_flag_snapshot, project_database_path, project_revision};
 use trivium_engine::store::ProjectsStore;
+
+fn load_flag(path: &Path, index: usize) -> anyhow::Result<Option<trivium_engine::models::FlagEntry>> {
+    Ok(load_page_flag_snapshot(path, &[index])?.0.remove(&index))
+}
 
 fn write_fixture(root: &Path, rows: usize) -> PathBuf {
     let path = root.join("annotations.csv");
@@ -244,7 +248,7 @@ fn update_before_project_load_preserves_saved_sqlite_annotations() {
 #[test]
 fn count_write_failure_rolls_back_annotation_count_and_revision() {
     let (root, store, id) = setup(5);
-    let revision = store.current_revision(&id);
+    let revision = project_revision(&store.project_dir(&id)).unwrap();
     let connection = rusqlite::Connection::open(project_database_path(&store.project_dir(&id)))
         .expect("open canonical database");
     connection
@@ -261,7 +265,7 @@ fn count_write_failure_rolls_back_annotation_count_and_revision() {
         None
     );
     assert_eq!(store.try_find(&id).unwrap().expect("project").flagged_records, 0);
-    assert_eq!(store.current_revision(&id), revision);
+    assert_eq!(project_revision(&store.project_dir(&id)).unwrap(), revision);
 
     connection
         .execute_batch("DROP TRIGGER reject_count")

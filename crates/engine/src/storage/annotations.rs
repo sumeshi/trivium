@@ -140,13 +140,6 @@ pub(crate) fn load_page_flags_on(
     Ok(flags)
 }
 
-pub fn load_flag(path: &Path, index: usize) -> Result<Option<FlagEntry>> {
-    let mut db = connection(path)?;
-    let tx = db.transaction()?;
-    annotation_state(&tx)?;
-    read_entry(&tx, index)
-}
-
 pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> {
     let mut db = connection(path)?;
     let (tx, _) = annotation_write(&mut db)?;
@@ -184,10 +177,6 @@ pub fn apply_flag_batch(path: &Path, changes: &[(usize, Option<FlagEntry>)]) -> 
 
 pub fn upsert_flag(path: &Path, index: usize, entry: &FlagEntry) -> Result<()> {
     apply_flag_batch(path, &[(index, Some(entry.clone()))])
-}
-
-pub fn count_flagged(path: &Path) -> Result<usize> {
-    Ok(annotation_state(&connection(path)?)?.flagged_count)
 }
 
 pub fn patch_flag_atomic(

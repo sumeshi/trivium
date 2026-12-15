@@ -17,6 +17,14 @@ use crate::{
 
 use super::*;
 
+fn load_flag(path: &Path, index: usize) -> Result<Option<FlagEntry>> {
+    Ok(load_page_flag_snapshot(path, &[index])?.0.remove(&index))
+}
+
+fn count_flagged(path: &Path) -> Result<usize> {
+    Ok(load_page_flag_snapshot(path, &[])?.1)
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
