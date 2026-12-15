@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseTheme } from "./themeModel.ts";
-import { displayRowColor } from "./skin.ts";
 import { BUILTIN_THEMES } from "./themeCatalog.generated.ts";
 
 test("existing and new stored theme names are validated without coercion", () => {
@@ -10,16 +9,6 @@ test("existing and new stored theme names are validated without coercion", () =>
   }
   for (const saved of [null, undefined, "", "auto", "unknown", {}, 1]) {
     assert.equal(parseTheme(saved), null);
-  }
-});
-
-test("existing saved row colours follow the selected theme without rewriting storage", () => {
-  assert.equal(displayRowColor("#fbe4e4"), "var(--rule-red)");
-  assert.equal(displayRowColor("#4a2b2f"), "var(--rule-red)");
-  assert.equal(displayRowColor("#123456"), "#123456");
-  assert.equal(displayRowColor(" #AbC "), "#abc");
-  for (const value of [null, undefined, "not a color", "#123456; width: 0", "var(--custom)"]) {
-    assert.equal(displayRowColor(value), null);
   }
 });
 
@@ -138,7 +127,7 @@ test("flag meanings retain consistent colours and readable selected symbols in e
   const semantic = ["positive", "warning", "danger"];
   const dark = cssTokens("trivium"), light = cssTokens("light");
   const backgrounds = ["surface", "surface-weak", "surface-soft", "surface-strong",
-    "rule-red", "rule-orange", "rule-amber", "rule-green", "rule-teal", "rule-blue", "rule-purple", "rule-pink", "bookmark-soft"];
+    "bookmark-soft"];
   for (const { id: value, mode } of BUILTIN_THEMES) {
     const tokens = cssTokens(value), family = mode === "light" ? light : dark;
     for (const flag of semantic) {

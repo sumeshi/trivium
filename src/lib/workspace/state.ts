@@ -135,7 +135,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     ([pending, loading, known]) => pending || loading ? "pending" : known ? "ready" : "unavailable",
   );
   const resultToken = writable<string | undefined>();
-  const queryError = writable<{ message: string; page: number; cancelled?: true; blocked?: true } | null>(null);
+  const queryError = writable<{ message: string; page: number; cancelled?: true } | null>(null);
   /** Annotated rows in the whole project. */
   const flaggedCount = writable(0);
   /** Annotated rows inside the current result set. */

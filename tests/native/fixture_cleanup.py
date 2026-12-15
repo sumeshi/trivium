@@ -6,7 +6,7 @@ from row_navigation import wait_for
 
 PROJECT_WRITES = frozenset({
     "save_view_state", "update_flag", "bulk_update", "bulk_undo",
-    "save_iocs", "import_iocs", "save_color_rules",
+    "save_iocs", "import_iocs",
 })
 
 

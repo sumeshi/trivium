@@ -2,7 +2,7 @@
 
 No app state is mocked. The loading check delays delivery of one real native
 query response; form-helper values use DOM input events, followed by a trusted
-click on Insert UTC. Flags, memos and existing colour rules are preserved.
+click on Insert UTC. Flags and memos are preserved.
 """
 from __future__ import annotations
 
@@ -205,9 +205,7 @@ for(const row of rows){const moving=[...row.children].filter(c=>!c.classList.con
   overlaps+=moving.filter(m=>{const a=m.getBoundingClientRect();return a.left<r.right&&a.right>r.left;}).length;
   result.push({classes:cell.className,background:s.backgroundColor,opaque:opaque(s.backgroundColor),opacity:s.opacity,rowOpacity:rs.opacity,topmost:!!hit&&cell.contains(hit),queryCovered:!!hit?.closest('.table-query-state[role="status"]')});
  }}
-const custom=rows.find(r=>r.style.getPropertyValue('--row-color'));
-const plain=rows.find(r=>r.classList.contains('data-row')&&!r.style.getPropertyValue('--row-color')&&!r.classList.contains('alt-row'));
-return {cells:result,overlaps,customColourApplied:!!custom&&!!plain&&getComputedStyle(custom).backgroundColor!==getComputedStyle(plain).backgroundColor,scrollLeft:document.querySelector('.virtual-viewport').scrollLeft,theme:document.documentElement.dataset.theme};
+return {cells:result,overlaps,scrollLeft:document.querySelector('.virtual-viewport').scrollLeft,theme:document.documentElement.dataset.theme};
 """
 
 
@@ -229,21 +227,16 @@ def _theme(web, name: str) -> None:
 
 
 def _sticky_feedback(web, data, evidence, report) -> None:
-    original = web.command("color_rules", {"projectId": data["id"]}, request=True)["rules"]
     samples = []
     try:
-        web.command("save_color_rules", {"projectId": data["id"], "rules": [{"name": "native pinned-row proof", "color": "#26364f",
-            "condition": {"column": data["columns"]["source_id"], "op": "eq", "values": ["r-0000001"], "negated": False}}]})
         web.named("Workspace options"); web.named("Reload saved project")
         web.results(data["total"])
-        wait_for(lambda: web.script("return !!document.querySelector('.data-row[style*=\"--row-color\"]');"), bool, "real native colour rule applied")
         _settle(web)
         # The header wheel is a trusted action and must move the real body.
         _horizontal_to(web, 700)
         for name in ("trivium", "light", "shion"):
             _theme(web, name); _settle(web)
             sample = _check_sticky(web, ".data-row:not(.loading)", name)
-            assert sample["customColourApplied"], (name, sample)
             first = web.node('.data-row .stickyData')
             point = web.script("const r=arguments[0].getBoundingClientRect();return {x:Math.round((r.left+r.right)/2),y:Math.round((r.top+r.bottom)/2)};", first)
             web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "feedback-hover", "parameters": {"pointerType": "mouse"}, "actions": [{"type": "pointerMove", **point, "duration": 0, "origin": "viewport"}]}]})
@@ -269,11 +262,10 @@ def _sticky_feedback(web, data, evidence, report) -> None:
         web.applied(search="keep"); web.results(data["total"] - data["total"] // 5)
         _check_sticky(web, ".data-row:not(.loading)", "loaded after pending query")
         report["sticky_paint"] = {"samples": samples, "loading": loading, "actual_horizontal_scroll": 700,
-            "normal_alternate_hover_custom_rows": True, "opaque_topmost_pinned_cells": True}
+            "normal_alternate_hover_rows": True, "opaque_topmost_pinned_cells": True}
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;")
         _clear(web, data["total"])
-        web.command("save_color_rules", {"projectId": data["id"], "rules": original})
         web.named("Workspace options"); web.named("Reload saved project")
         web.results(data["total"])
         _theme(web, "trivium")

@@ -7,10 +7,6 @@ import { cloneTree, type SavedView } from "./viewState.ts";
 import { reportViewConflict, saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./session.ts";
 import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
 import type { GroupPanelState } from "../analysis/grouping";
-import type { EditorCondition } from "../stores/condition";
-
-const obsoleteGroupMessage =
-  "This saved Groups filter uses older missing-value rules. Remove its old rules in Rules and recreate the filter in Groups. The saved view is kept until the old rules are removed.";
 
 interface ViewOptions {
   backend: Backend;
@@ -30,7 +26,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   let writer: ViewWriter = { revision: "missing" };
   let retryViewLoad = false;
   let disposed = false;
-  let obsoleteGroupRules: EditorCondition[] = [];
   let watching = false;
   let suspended = false;
   const subscriptions: Array<() => void> = [];
@@ -59,9 +54,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (connected) lastViewport = current;
     return current;
   };
-  const hasObsoleteGroupRules = () => workspace.hasObsoleteGroupRules(get(workspace.conditionTree), obsoleteGroupRules);
-  const canSave = () => writable && writer.revision !== null && !hasObsoleteGroupRules();
-  const obsoleteGroupWarning = () => hasObsoleteGroupRules() ? obsoleteGroupMessage : null;
+  const canSave = () => writable && writer.revision !== null;
   const buildViewState = (logicalRow = viewportSnapshot().logicalRow): ViewState => {
     const panel = options.groupPanel?.();
     const groupPanel = panel && (panel.open || panel.columns.length > 0 || panel.filter) ? {
@@ -100,8 +93,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable: canSave(), writer,
-      // History can bring an old rule back after the active view is repaired.
-      ...(obsoleteGroupRules.length ? { obsoleteGroups: { rules: structuredClone(obsoleteGroupRules), writable } } : {}),
       ...(retryViewLoad || writer.revision === null ? { retryViewLoad: true } : {}),
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
@@ -182,8 +173,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   ): Promise<SavedView | null | undefined> => {
     cancelScheduled();
     saves = {};
-    writable = session?.obsoleteGroups?.writable ?? session?.writable ?? true;
-    obsoleteGroupRules = [];
+    writable = session?.writable ?? true;
     retryViewLoad = session?.retryViewLoad ?? false;
     const projectId = detail.project.meta.id;
     let state: ViewState | null = session?.view ?? null;
@@ -217,9 +207,6 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
         writable = false;
         notify("Saved view settings could not be restored. The file is kept; changes in this session will not overwrite it.");
       } else {
-        obsoleteGroupRules = session?.obsoleteGroups?.rules ??
-          workspace.obsoleteGroupRules(saved.condition, saved.groupPanel?.filter);
-        if (workspace.hasObsoleteGroupRules(saved.condition, obsoleteGroupRules)) notify(obsoleteGroupMessage);
         const warnings = viewStateWarnings(state, detail.columns);
         if (warnings.length > 0) {
           writable = false;
@@ -240,5 +227,5 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (value) cancelScheduled();
   };
   return { buildViewState, snapshotSession, flushPersist, schedulePersist, watch, cancelScheduled,
-    suspendPersistence, loadSavedView, markRestored, markRestoredRow, obsoleteGroupWarning };
+    suspendPersistence, loadSavedView, markRestored, markRestoredRow };
 }

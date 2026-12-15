@@ -1,14 +1,12 @@
 import type * as Wire from "./generated/engine";
 
 // Wire shapes are generated from Rust; refinements express UI enums.
-export type ColumnMeta = Wire.ColumnMeta;
 export type ImportOptions = Wire.ImportOptions;
 export type ImportReport = Wire.ImportReport;
 export type ImportPreview = Wire.ImportPreview;
 export type TextEncoding = Wire.TextEncoding;
 export type ProjectListing = Wire.ProjectListing;
-export type ProjectMeta = Wire.ProjectMeta;
-export type ProjectSummary = Omit<Wire.ProjectSummary, "meta"> & { meta: ProjectMeta };
+export type ProjectSummary = Wire.ProjectSummary;
 export type FlagSymbol = "safe" | "suspicious" | "critical";
 export type CellKind = "string" | "int" | "float" | "bool" | "array" | "object" | "null" | "missing";
 /** Source integers and timestamps stay in text, never JavaScript Number. */
@@ -29,7 +27,6 @@ export type QuerySpec = QueryFilters & { sortKey: Wire.QuerySpec["sortKey"]; sor
 /** Invalid stored IOC flags stay visible until the user corrects them. */
 export type IocEntry = Wire.IocEntry & { id?: string };
 export type ColumnKind = "null" | "int" | "float" | "datetime" | "string";
-export type ColorRule = Wire.ColorRule;
 export type PresetFilters = Omit<QueryFilters, "condition">;
 export interface PresetData {
   name?: string | null;
@@ -74,6 +71,5 @@ export type GroupTreeNode = Omit<Wire.GroupTreeNode, "value" | "children"> & {
 export type GroupTreeResponse = Omit<Wire.GroupTreeResponse, "nodes"> & { nodes: GroupTreeNode[] };
 export type BulkCount = Wire.BulkCount;
 export type BulkApplied = Pick<Wire.BulkApplied, "updated">;
-export type JobKind = Wire.JobKind;
 export type JobInfo = Wire.JobInfo;
 export type JobProgress = Wire.JobProgress;

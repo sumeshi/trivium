@@ -20,7 +20,7 @@ function summary(id: string): ProjectSummary {
 }
 function detail(project: ProjectSummary): LoadProjectResponse {
   return { project, columns: [], columns_meta: [], column_max_chars: {}, column_kinds: {},
-    color_rules: [], iocs: [] };
+    iocs: [] };
 }
 function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () => {}, canAutoNavigate?: () => boolean) {
   const projects: ProjectSummary[] = [];

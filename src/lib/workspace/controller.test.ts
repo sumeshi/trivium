@@ -10,7 +10,7 @@ import { createWorkspaceNavigation } from "./navigation.ts";
 import { createOwnedRequests } from "./requests.ts";
 import { createWorkspaceAnnotationObserver } from "./annotations.ts";
 import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "../annotations/annotationVersions.ts";
-import { maxScrollTop, scrollTopForRow, virtualWindow } from "../table/virtualScroll.ts";
+import { maxScrollTop, virtualWindow } from "../table/virtualScroll.ts";
 import { estimatePageBytes } from "../table/pageCache.ts";
 import { createWorkspaceView } from "./view.ts";
 import { effectiveSearchScopeKey } from "../filters/searchScope.ts";
@@ -26,11 +26,11 @@ function detail(id: string, total = 5199): LoadProjectResponse {
   return {
     project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026-11-11", total_records: total, flagged_records: 0 } },
     columns: ["c1"], columns_meta: [], column_max_chars: {}, column_kinds: {},
-    color_rules: [], iocs: [],
+    iocs: [],
   };
 }
 function row(id: number, text = String(id)): ProjectRow {
-  return { color: null,  row_index: id, cells: { c1: { kind: "string", text, truncated: false, length: [...text].length } }, flag: "", memo: "", tags: [], bookmarked: false };
+  return { row_index: id, cells: { c1: { kind: "string", text, truncated: false, length: [...text].length } }, flag: "", memo: "", tags: [], bookmarked: false };
 }
 function response(offset = 0, rows = [row(offset)], total = 5199): QueryProjectRowsResponse {
   return { offset, rows, total_rows: total, total_filtered_rows: total, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0 };

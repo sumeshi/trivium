@@ -14,14 +14,12 @@ import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type 
 import type {
   CellKind,
   ColumnKind,
-  ColorRule,
   IocEntry,
   BulkApplied,
   BulkCount,
   ColumnStats,
   GroupTreeResponse,
   Histogram,
-  JobInfo,
   LoadProjectResponse,
   LoadViewStateResult,
   PresetData,
@@ -181,19 +179,6 @@ export interface LoadPresetArgs {
   source: string;
 }
 
-export interface ColorRuleArgs {
-  projectId: string;
-}
-
-export interface SaveColorRulesArgs {
-  projectId: string;
-  rules: ColorRule[];
-}
-
-export interface ColorRulesResponse {
-  rules: ColorRule[];
-}
-
 export interface ColumnStatsArgs extends QuerySpec, RequestOwned {
   projectId: string;
   column: string;
@@ -255,7 +240,6 @@ export interface BulkUndoArgs extends RequestOwned {
 }
 
 export interface Backend extends ExtractBackend {
-  readonly isNative: boolean;
   listFormats(): Promise<FormatCatalogEntry[]>;
   saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry>;
   deleteFormat(id: string): Promise<void>;
@@ -292,20 +276,14 @@ export interface Backend extends ExtractBackend {
   exportIocs(args: ExportIocsArgs): Promise<void>;
   savePreset(args: SavePresetArgs): Promise<void>;
   loadPreset(args: LoadPresetArgs): Promise<PresetData>;
-  colorRules(args: ColorRuleArgs): Promise<ColorRulesResponse>;
-  saveColorRules(args: SaveColorRulesArgs): Promise<ColorRulesResponse>;
   updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult>;
   /** Rebuildable per-project view state; null when the project has none yet. */
   loadViewState(args: LoadViewStateArgs): Promise<LoadViewStateResult>;
   saveViewState(args: SaveViewStateArgs): Promise<string | null>;
   exportProject(args: ExportProjectArgs): Promise<ExportResult>;
-  /** Requests cancellation of one running job; `false` means it already ended. */
-  cancelJob(jobId: number): Promise<boolean>;
   cancelRequest(requestId: string): Promise<number>;
   /** Explicitly cancels an import or export request. */
   cancelOperation(requestId: string): Promise<number>;
-  /** Lists running background jobs. */
-  activeJobs(): Promise<JobInfo[]>;
 }
 
 /**
@@ -400,7 +378,6 @@ class PendingRequests {
 }
 
 class NativeBackend implements Backend {
-  readonly isNative = true;
   private readonly pendingAnalysisReads = new PendingRequests();
   private readonly pendingExports = new PendingRequests();
 
@@ -730,23 +707,6 @@ class NativeBackend implements Backend {
     });
   }
 
-  colorRules(args: ColorRuleArgs): Promise<ColorRulesResponse> {
-    return invoke("color_rules", {
-      request: {
-        projectId: args.projectId,
-      },
-    });
-  }
-
-  saveColorRules(args: SaveColorRulesArgs): Promise<ColorRulesResponse> {
-    return acceptSave(() => invoke<ColorRulesResponse>("save_color_rules", {
-      payload: {
-        projectId: args.projectId,
-        rules: args.rules,
-      },
-    }));
-  }
-
   async updateFlag(args: UpdateFlagArgs): Promise<UpdateFlagResult> {
     const snapshot = structuredClone(args);
     const fields = annotationFields(snapshot);
@@ -798,10 +758,6 @@ class NativeBackend implements Backend {
     );
   }
 
-  cancelJob(jobId: number): Promise<boolean> {
-    return invoke("cancel_job", { jobId });
-  }
-
   cancelRequest(requestId: string): Promise<number> {
     this.pendingAnalysisReads.cancel(requestId);
     return invoke("cancel_request_jobs", { requestId });
@@ -810,10 +766,6 @@ class NativeBackend implements Backend {
   cancelOperation(requestId: string): Promise<number> {
     this.pendingExports.cancel(requestId);
     return invoke("cancel_operation_request", { requestId });
-  }
-
-  activeJobs(): Promise<JobInfo[]> {
-    return invoke("active_jobs");
   }
 }
 

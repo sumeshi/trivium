@@ -121,7 +121,7 @@ test("clear resets every filter input and preserves visible columns, sort, annot
   workspace.flagFilter.set("critical"); workspace.bookmarkedOnly.set(true);
   workspace.filterByValue("c1", "evidence");
   workspace.hiddenColumns.set(new Set(["c2"])); workspace.sortKey.set("c1"); workspace.sortDirection.set("desc");
-  const row = normalizeRow({ color: null,  row_index: 9, cells: { c1: { truncated: false, length: Array.from("evidence").length,  kind: "string", text: "evidence" } },
+  const row = normalizeRow({ row_index: 9, cells: { c1: { truncated: false, length: Array.from("evidence").length,  kind: "string", text: "evidence" } },
     flag: "critical", memo: "keep note", tags: ["reviewed"], bookmarked: true });
   workspace.registerLoadedPage(0, 0, [row]);
   workspace.appliedFilters.set({ ...base(), search: "old search", flagFilter: "critical", condition: get(workspace.conditionPayload) });

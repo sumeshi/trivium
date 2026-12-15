@@ -82,8 +82,7 @@
       "flag": "",
       "memo": null,
       "tags": [],
-      "bookmarked": false,
-      "color": null
+      "bookmarked": false
     },
     {
       "row_index": 1,
@@ -129,8 +128,7 @@
       "flag": "",
       "memo": null,
       "tags": [],
-      "bookmarked": false,
-      "color": null
+      "bookmarked": false
     }
   ]
 }

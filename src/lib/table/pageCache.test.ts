@@ -13,7 +13,6 @@ const MAX_BYTES = 16 * MIB;
 
 function rowWithText(text: string): CachedRow {
   return normalizeRow({
-    color: null,
     row_index: 0,
     cells: { column: { kind: "string", text, truncated: false, length: text.length } },
     flag: "",

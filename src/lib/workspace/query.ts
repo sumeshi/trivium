@@ -14,7 +14,6 @@ import type { WorkspaceViewport } from "./session";
 interface QueryOptions {
   backend: Backend;
   isReady: () => boolean;
-  blockReason?: () => string | null;
   restoreViewport: (filteredRowCount: number, isCurrent: () => boolean) => Promise<void>;
   scopeChanged: (logicalRow: number, viewport?: WorkspaceViewport) => void;
   summary: (committedFlagged: number) => void;
@@ -60,13 +59,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   let direction = 1;
   const failedPages = new Map<number, string>();
   let cancelledPage: number | null = null;
-  let blockedQuery: string | null = null;
-  const pageReadsPaused = () => cancelledPage !== null || blockedQuery !== null;
+  const pageReadsPaused = () => cancelledPage !== null;
   const publishError = () => {
-    if (blockedQuery !== null) {
-      workspace.queryError.set({ page: 0, message: blockedQuery, blocked: true });
-      return;
-    }
     if (cancelledPage !== null) {
       workspace.queryError.set({ page: cancelledPage, message: "Search canceled.", cancelled: true });
       return;
@@ -161,7 +155,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     const applied = normalize(filters);
     signature = signatureFor(applied);
     cancelledPage = cancelledSearchPage ?? null;
-    blockedQuery = options.blockReason?.() ?? null;
     resetCache();
     workspace.appliedFilters.set(applied);
     workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
@@ -525,7 +518,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     cancel: () => reads.cancelAll(),
     cancelLookup: () => { reads.cancel("locate"); discardStaleWaiters(); },
     runLookup: <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>
-      withSlot(() => blockedQuery === null && isCurrent(), () => reads.run("locate", options.backend, run)),
+      withSlot(isCurrent, () => reads.run("locate", options.backend, run)),
   };
 }
 

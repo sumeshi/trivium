@@ -127,7 +127,6 @@
   const queries = createWorkspaceQuery(workspace, {
     backend,
     isReady: () => initialized && !destroyed,
-    blockReason: () => view.obsoleteGroupWarning(),
     restoreViewport: async (filteredRowCount, isCurrent) => {
       if (pendingScrollRow === null && pendingScrollLeft === null) return;
       const savedRow = pendingScrollRow;
@@ -434,6 +433,9 @@
     const savedRow = saved?.logicalRow ?? 0;
     workspace.restoreViewConditions(saved ? cloneTree(saved.condition) : emptyTree);
     workspace.restoreGroupFilter(saved?.groupPanel?.filter);
+    if (saved?.groupPanel?.filter && !get(workspace.groupSelection)) {
+      dispatch('notify', { message: 'Saved group selection no longer matches the filter. Review the restored Rules.', tone: 'error' });
+    }
     groupSettings = saved?.groupPanel;
     groupRestore = saved?.groupPanel ?? null;
     search.set(saved?.search ?? '');
@@ -577,7 +579,7 @@
     if ($sortRevision !== lastSortRevision) {
       lastSortRevision = $sortRevision;
       if (pendingFilters) flushPendingFilters();
-      else if (!get(queryError)?.blocked) void applyFilters(filters, false, true);
+      else void applyFilters(filters, false, true);
     }
   }
 
@@ -694,8 +696,7 @@
       const failure = get(queryError);
       const pending = $appliedResultLoading || (get(selectionNeedsValidation) && !failure);
       dispatch('notify', {
-        message: failure?.blocked ? failure.message
-          : pending ? 'Wait for the current query to finish before exporting.' : 'Retry the failed query before exporting.',
+        message: pending ? 'Wait for the current query to finish before exporting.' : 'Retry the failed query before exporting.',
         tone: 'error'
       });
       return;

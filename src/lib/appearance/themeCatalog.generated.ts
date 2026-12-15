@@ -45,14 +45,6 @@ export const BUILTIN_THEMES = [
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
       "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
-      "rule-red": "#4a2b2f",
-      "rule-orange": "#4a3323",
-      "rule-amber": "#463d20",
-      "rule-green": "#24402f",
-      "rule-teal": "#1f3b3b",
-      "rule-blue": "#26364f",
-      "rule-purple": "#362c4a",
-      "rule-pink": "#472a3b",
       "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
       "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
       "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
@@ -103,14 +95,6 @@ export const BUILTIN_THEMES = [
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 10%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
       "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef",
       "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
       "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
       "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
@@ -161,14 +145,6 @@ export const BUILTIN_THEMES = [
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 10%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
       "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
-      "rule-red": "#4a2b2f",
-      "rule-orange": "#4a3323",
-      "rule-amber": "#463d20",
-      "rule-green": "#24402f",
-      "rule-teal": "#1f3b3b",
-      "rule-blue": "#26364f",
-      "rule-purple": "#362c4a",
-      "rule-pink": "#472a3b",
       "flag-safe-selected-border": "color-mix(in srgb, var(--positive) 40%, var(--surface))",
       "flag-suspicious-selected-border": "color-mix(in srgb, var(--warning) 40%, var(--surface))",
       "flag-critical-selected-border": "color-mix(in srgb, var(--danger) 40%, var(--surface))"
@@ -218,15 +194,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -273,15 +241,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -328,15 +288,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -383,15 +335,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -438,15 +382,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -493,15 +429,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -548,15 +476,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -603,15 +523,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#8a6515",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-      "rule-red": "#fbe4e4",
-      "rule-orange": "#fbe9db",
-      "rule-amber": "#faf1d5",
-      "rule-green": "#e2f3e8",
-      "rule-teal": "#dcf2f0",
-      "rule-blue": "#e3ecfb",
-      "rule-purple": "#ece6fb",
-      "rule-pink": "#fbe4ef"
+      "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
     }
   },
   {
@@ -658,15 +570,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#efcc7c",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
-      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
-      "rule-red": "#4a2b2f",
-      "rule-orange": "#4a3323",
-      "rule-amber": "#463d20",
-      "rule-green": "#24402f",
-      "rule-teal": "#1f3b3b",
-      "rule-blue": "#26364f",
-      "rule-purple": "#362c4a",
-      "rule-pink": "#472a3b"
+      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)"
     }
   },
   {
@@ -713,15 +617,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#efcc7c",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
-      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
-      "rule-red": "#4a2b2f",
-      "rule-orange": "#4a3323",
-      "rule-amber": "#463d20",
-      "rule-green": "#24402f",
-      "rule-teal": "#1f3b3b",
-      "rule-blue": "#26364f",
-      "rule-purple": "#362c4a",
-      "rule-pink": "#472a3b"
+      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)"
     }
   },
   {
@@ -768,15 +664,7 @@ export const BUILTIN_THEMES = [
       "bookmark": "#efcc7c",
       "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
       "shadow-soft": "0 8px 24px rgba(0, 0, 0, 0.24)",
-      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)",
-      "rule-red": "#4a2b2f",
-      "rule-orange": "#4a3323",
-      "rule-amber": "#463d20",
-      "rule-green": "#24402f",
-      "rule-teal": "#1f3b3b",
-      "rule-blue": "#26364f",
-      "rule-purple": "#362c4a",
-      "rule-pink": "#472a3b"
+      "shadow-strong": "0 18px 48px rgba(0, 0, 0, 0.42)"
     }
   }
 ] as const;

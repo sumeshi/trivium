@@ -5,7 +5,7 @@ import type { DetailNavigationState, DetailResultScope } from './rowDetailsNavig
 import type { LocateProjectRowResponse, QueryProjectRowsResponse } from '../backend';
 import type { ProjectRow } from '../types';
 
-const row = (id: number): ProjectRow => ({ memo: null, color: null,  row_index: id, cells: {}, flag: '', tags: [], bookmarked: false });
+const row = (id: number): ProjectRow => ({ memo: null, row_index: id, cells: {}, flag: '', tags: [], bookmarked: false });
 const result = (position: number, ids: number[], total = 3): QueryProjectRowsResponse => ({
   offset: position, rows: ids.map(row), total_rows: 100, total_filtered_rows: total,
   annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,

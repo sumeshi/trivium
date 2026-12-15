@@ -169,7 +169,7 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
 for(const selected of [false,true]){
  const id='export-'+selected;
  const detail={project:{meta:{id,name:id,total_records:2,flagged_records:0}},
-  columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+  columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},iocs:[]};
  let release,refreshed,revision=0;
  const held=new Promise(resolve=>{release=resolve;});
  const updated=new Promise(resolve=>{refreshed=resolve;});
@@ -241,7 +241,7 @@ mockIPC((command,args)=>{
  return new Promise((resolve,reject)=>{choose=resolve;rejectChoice=reject;});
 });
 const detail={project:{meta:{id:'source-case',name:'Original case',total_records:3,flagged_records:0}},
- columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+ columns:['c1'],columns_meta:[],column_kinds:{c1:'string'},column_max_chars:{},iocs:[]};
 const api={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:3,total_filtered_rows:3,
   annotated_total:0,annotated_filtered:0,annotation_revision:0})};

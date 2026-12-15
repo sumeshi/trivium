@@ -18,7 +18,6 @@ pub mod preset;
 pub mod projects;
 pub(crate) mod query;
 pub mod rows;
-pub mod rules;
 pub mod stats;
 pub mod surround;
 pub mod tags;

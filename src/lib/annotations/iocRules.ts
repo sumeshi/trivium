@@ -9,7 +9,7 @@ export function isIocRuleSourceError(error: unknown): boolean {
   return error instanceof IocRuleSourceError;
 }
 
-export function isIocFlag(value: string): value is FlagSymbol {
+function isIocFlag(value: string): value is FlagSymbol {
   return value === "safe" || value === "suspicious" || value === "critical";
 }
 
@@ -80,10 +80,6 @@ export function prepareIocEntry(entry: IocEntry, ruleNumber = 1): IocEntry | nul
     return null;
   }
   return { flag, tag, query: requireIocQuery(query, location), ...pending };
-}
-
-export function prepareIocEntries(entries: readonly IocEntry[]): IocEntry[] {
-  return entries.map((entry, index) => prepareIocEntry(entry, index + 1)).filter(entry => entry !== null);
 }
 
 export function createCellIocEntry(column: string, value: string): IocEntry {

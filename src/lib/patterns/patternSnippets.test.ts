@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { get, writable } from "svelte/store";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { createConditionState, presetCondition } from "../stores/condition.ts";
-import type { EditorFormatCondition, EditorGroup } from "../stores/condition.ts";
+import type { EditorGroup } from "../stores/condition.ts";
 import { emptyHistory, pushApplied, goBack } from "../workspace/viewState.ts";
 import { savedViewFromUnknown } from "../workspace/viewStateMapping.ts";
 import { describeCondition, clearFilterInputs } from "../filters/appliedFilterSummary.ts";

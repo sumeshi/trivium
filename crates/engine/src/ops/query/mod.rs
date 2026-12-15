@@ -1,7 +1,6 @@
 mod labels;
 mod locate;
 mod page;
-mod page_read;
 mod project_target;
 mod result_cache;
 mod search;
@@ -42,8 +41,7 @@ use crate::{
     store::ProjectsStore,
 };
 
-pub(super) use self::page_read::is_unconditional_page;
-use self::page_read::{apply_page_colors, load_page_color_rules};
+pub(super) use self::page::is_unconditional_page;
 use super::{analysis_data::SelectedRows, util::DEFAULT_PAGE_SIZE};
 
 /// QuerySpec fields (shared contract) plus project selection and paging.
@@ -160,7 +158,6 @@ pub fn query_project_rows_with_selection(
         .cloned()
         .collect();
     let (visible_columns, mut page_projection) = page_projection(&meta, page_columns)?;
-    let color_rules = load_page_color_rules(&db, &project_dir, &meta, &mut page_projection);
     page_projection.push(INTERNAL_ROW_ID.to_string());
 
     let offset = payload.offset.unwrap_or(0);
@@ -195,9 +192,8 @@ pub fn query_project_rows_with_selection(
             return Err(AppError::Message("Project not found.".into()));
         }
         job.report_progress(2, Some(3), Some("Building page".into()));
-        let mut rows =
+        let rows =
             page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags, &meta)?;
-        apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
 
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
@@ -252,9 +248,8 @@ pub fn query_project_rows_with_selection(
                 .map_err(AppError::from)?;
         job.check_cancelled()?;
         job.report_progress(2, Some(3), Some("Building page".into()));
-        let mut rows =
+        let rows =
             page::materialize_page_rows(&page_df, row_ids, &visible_columns, &page_flags, &meta)?;
-        apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
 
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
@@ -294,9 +289,8 @@ pub fn query_project_rows_with_selection(
     job.report_progress(2, Some(3), Some("Building page".into()));
     let page_df = read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
         .map_err(AppError::from)?;
-    let mut rows =
+    let rows =
         page::materialize_page_rows(&page_df, row_ids, &visible_columns, &target.flags, &meta)?;
-    apply_page_colors(&mut rows, &page_df, &color_rules, &meta, job)?;
 
     job.report_progress(3, Some(3), Some("Rows ready".into()));
 

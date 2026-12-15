@@ -110,23 +110,6 @@ fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() 
             Some([(timestamp.clone(), "dd/MM/yyyy HH:mm:ss.SSSSSSSSS Z".into())].into());
     })
     .unwrap();
-    ops::rules::save_color_rules(
-        &store,
-        serde_json::from_value(json!({
-            "projectId": meta.id,
-            "rules": [
-                {"name": "Chronology", "color": "#0a7", "condition": {
-                    "column": timestamp.to_ascii_uppercase(), "op": "ge", "values": [automatic]
-                }},
-                {"name": "Raw text", "color": "#024", "condition": {
-                    "column": timestamp, "op": "eq", "values": [automatic]
-                }},
-            ],
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
     let expected = chrono::DateTime::parse_from_rfc3339(automatic)
         .unwrap()
         .timestamp_nanos_opt()
@@ -146,13 +129,6 @@ fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() 
         )
         .unwrap();
         assert_eq!(page.rows.len(), expected_cells.len());
-        assert_eq!(
-            page.rows
-                .iter()
-                .map(|row| row.color.as_deref())
-                .collect::<Vec<_>>(),
-            [Some("#0a7"), Some("#024"), None, None, None]
-        );
         assert_eq!(
             page.rows[0].cells[&auto].datetime_nanos.as_deref(),
             Some(expected.as_str())
@@ -198,7 +174,6 @@ fn custom_datetime_keys_match_in_page_and_full_cells_without_rewriting_values() 
     )
     .unwrap();
     assert!(!projected.rows[0].cells.contains_key(&timestamp));
-    assert_eq!(projected.rows[0].color.as_deref(), Some("#0a7"));
     assert_eq!(std::fs::read_to_string(source).unwrap(), contents);
 }
 

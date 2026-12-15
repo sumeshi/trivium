@@ -13,7 +13,7 @@ const notes = [
   " \t\n ",
 ];
 
-const source: ProjectRow = { color: null,
+const source: ProjectRow = {
   row_index: 9, cells: { c1: { truncated: false, length: Array.from("source is unchanged").length,  kind: "string", text: "source is unchanged" } },
   flag: "suspicious", memo: null, tags: ["triage"], bookmarked: true,
 };

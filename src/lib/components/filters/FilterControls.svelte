@@ -28,7 +28,7 @@
   const workspace = useWorkspace();
   const {
     visibleColumns, hiddenColumns, flagFilter, bookmarkedOnly,
-    isExporting, projectDetail, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable, queryError,
+    isExporting, projectDetail, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable,
   } = workspace;
 
   export let columnWidths: ReadonlyMap<string, number> = new Map();
@@ -540,8 +540,6 @@
         role="tabpanel" aria-labelledby={`tool-tab-${activeTool}`}>
         {#if activeTool === 'conditions'}
           <ConditionEditor on:convertGroups={convertGroupsToRules} />
-        {:else if $queryError?.blocked && (activeGroup === 'analysis' || activeTool === 'extract' || activeTool === 'bulk')}
-          <p role="alert">{$queryError.message}</p>
         {:else if activeTool === 'extract'}
           <ExtractPanel open={true} pending={extractPending} error={extractError}
             bind:selectedColumns={extractColumns} bind:scope={extractScope}

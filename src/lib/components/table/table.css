@@ -178,7 +178,7 @@
 
 .data-row {
   --row-base: var(--surface);
-  --row-bg: var(--row-color, var(--row-base));
+  --row-bg: var(--row-base);
   display: grid;
   gap: 0;
   align-items: center;
@@ -203,13 +203,13 @@
 }
 
 .data-row:hover {
-  --row-bg: color-mix(in srgb, var(--accent) 5%, var(--row-color, var(--row-base)));
+  --row-bg: color-mix(in srgb, var(--accent) 5%, var(--row-base));
 }
 
-/* Keep the original rule colour visible beneath a quiet bookmark tint.
+/* Keep the bookmark tint subtle on alternating rows.
    Mix only opaque surfaces so frozen cells cannot reveal horizontally moving text. */
 .data-row.bookmarked {
-  --bookmarked-row-bg: color-mix(in srgb, var(--bookmark, #b58a24) var(--bookmark-row-strength, 5%), var(--row-color, var(--row-base)));
+  --bookmarked-row-bg: color-mix(in srgb, var(--bookmark, #b58a24) var(--bookmark-row-strength, 5%), var(--row-base));
   --row-bg: var(--bookmarked-row-bg);
 }
 

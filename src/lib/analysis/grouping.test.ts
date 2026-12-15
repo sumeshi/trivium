@@ -443,35 +443,6 @@ test("selected group metadata keeps exact context without retaining result branc
   assert.equal(get(state.groupSelection), null, "manual edits retire the managed breadcrumb");
 });
 
-test("verified older group selections are detected without reclaiming or rewriting Rules", () => {
-  const state = createConditionState();
-  const selection = { columns: ["parent", "absent"], path: [node("a,b"), node("", [], null)] };
-  const owned: EditorCondition[] = [
-    { type: "condition", id: "parent", column: "parent", op: "eq", value: "a,b", exact: true, negated: false },
-    { type: "condition", id: "ne", column: "absent", op: "ne", value: "", exact: true, negated: false },
-    { type: "condition", id: "regex", column: "absent", op: "regex", value: "\\A\\z", exact: true, negated: false },
-  ];
-  const manual: EditorCondition = { ...owned[0], id: "manual", column: "message", value: "keep" };
-  const original: EditorGroup = { type: "group", id: "root", kind: "and", collapsed: false, children: [...owned, manual] };
-  const snapshot = { selection, ids: owned.map(rule => rule.id) };
-  for (const saved of [snapshot, { ...snapshot, signature: JSON.stringify(owned),
-    path: JSON.stringify(owned, (key, value: unknown) => key === "id" ? undefined : value) }]) {
-    state.restoreViewConditions(original);
-    assert.deepEqual(state.obsoleteGroupRules(original, saved).map(rule => rule.id), ["ne", "regex"]);
-    state.restoreGroupFilter(saved);
-    assert.equal(get(state.groupSelection), null);
-    assert.deepEqual(get(state.groupRuleIds), []);
-    state.clearGroupFilter();
-    assert.deepEqual(get(state.conditionTree), original);
-  }
-  state.conditionTree.set(original);
-  const unrelated = { ...snapshot, ids: ["manual", "ne", "regex"] };
-  assert.deepEqual(state.obsoleteGroupRules(original, unrelated), []);
-  state.restoreGroupFilter(unrelated);
-  assert.equal(get(state.groupSelection), null);
-  assert.deepEqual(get(state.conditionTree), original);
-});
-
 test("a tab can restore verified group ownership without changing or reclaiming edited Rules", () => {
   const original = { kind: "or" as const, children: [
     { column: "gate", op: "eq" as const, values: ["keep"], negated: false },
@@ -611,7 +582,7 @@ globalThis.__annotations=writable({});
 const {get}=await import('svelte/store');
 const nodes=['alpha','beta'].map(label=>({label,value:label,count:1,children:[]}));
 const detail={project:{meta:{id:'groups',name:'hosts.csv',total_records:2,flagged_records:0}},
- columns:['host','user'],columns_meta:[],column_kinds:{host:'string',user:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+ columns:['host','user'],columns_meta:[],column_kinds:{host:'string',user:'string'},column_max_chars:{},iocs:[]};
 const requests=[];
 let finish;
 const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,

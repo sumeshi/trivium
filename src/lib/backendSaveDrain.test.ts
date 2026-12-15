@@ -62,7 +62,6 @@ const directMutations: Array<{ command: string; start: (backend: Backend) => Pro
   { command: "import_iocs", start: backend => backend.importIocs({ projectId: "drain-case", path: "/synthetic/rules.csv" }) },
   { command: "export_iocs", start: backend => backend.exportIocs({ projectId: "drain-case", destination: "/synthetic/rules.csv" }) },
   { command: "save_preset", start: backend => backend.savePreset({ projectId: "drain-case", hiddenColumns: [], destination: "/synthetic/view.json" }) },
-  { command: "save_color_rules", start: backend => backend.saveColorRules({ projectId: "drain-case", rules: [] }) },
 ];
 
 test("pattern catalog reads and invalid definitions do not poison close, but actual writes do", async () => {
@@ -390,12 +389,12 @@ test("an accepted view queue dispatches its deferred native save after admission
 test("sealing save admission leaves lifecycle reads available", async () => {
   await withBackend(async command => {
     if (command === "list_projects") return { projects: [], warnings: [] };
-    assert.equal(command, "active_jobs");
+    assert.equal(command, "list_formats");
     return [];
   }, async backend => {
     sealSaveAdmission();
     assert.deepEqual(await backend.listProjects(), { projects: [], warnings: [] });
-    assert.deepEqual(await backend.activeJobs(), []);
+    assert.deepEqual(await backend.listFormats(), []);
     await flushAllSaves();
   });
 });

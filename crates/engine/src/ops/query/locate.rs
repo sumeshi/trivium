@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{error::AppError, jobs::JobContext, store::ProjectsStore};
 
 use super::{
-    page_read::is_unconditional_page, project_target::resolve_project_target_with_resolved_labels,
+    page::is_unconditional_page, project_target::resolve_project_target_with_resolved_labels,
     result_cache, target::QuerySpec,
 };
 

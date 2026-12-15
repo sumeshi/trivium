@@ -5,8 +5,7 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
-use rusqlite::{Connection, ErrorCode, OpenFlags};
-use sha2::{Digest, Sha256};
+use rusqlite::{Connection, OpenFlags};
 
 pub const PROJECT_DATABASE: &str = "project.sqlite";
 
@@ -134,45 +133,20 @@ pub(crate) fn annotation_version_on(db: &rusqlite::Transaction<'_>) -> Result<An
     if revision == 0 {
         return Ok(AnnotationVersion::default());
     }
-    if let Some(bytes) = super::settings::load_setting_bytes_on(db, "annotation_version")? {
-        if bytes.len() == 24 && bytes[..8] == revision.to_le_bytes() {
-            return Ok(AnnotationVersion {
-                revision,
-                generation: bytes[8..].try_into()?,
-            });
-        }
-    }
-    // The same legacy snapshot must keep its identity when a write lock clears.
-    let version = legacy_fingerprint(db, revision)?;
-    match store_version(db, version) {
-        Ok(()) => {}
-        Err(error)
-            if matches!(
-                error.sqlite_error_code(),
-                Some(ErrorCode::ReadOnly | ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
-            ) => {}
-        Err(error) => return Err(error.into()),
-    }
-    Ok(version)
-}
-
-fn legacy_fingerprint(db: &Connection, revision: u64) -> Result<AnnotationVersion> {
-    let mut hash = Sha256::new();
-    let mut stmt = db.prepare("SELECT row_id,entry FROM annotations ORDER BY row_id")?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let entry = row.get_ref(1)?.as_str()?;
-        hash.update(row.get::<_, i64>(0)?.to_le_bytes());
-        hash.update((entry.len() as u64).to_le_bytes());
-        hash.update(entry);
+    let bytes = super::settings::load_setting_bytes_on(db, "annotation_version")?.context(
+        "Missing annotation version. Open this project with the version that created it.",
+    )?;
+    if bytes.len() != 24 || bytes[..8] != revision.to_le_bytes() {
+        bail!("Annotation version does not match the saved revision.");
     }
     Ok(AnnotationVersion {
         revision,
-        generation: hash.finalize()[..16].try_into()?,
+        generation: bytes[8..].try_into()?,
     })
 }
 
-pub(crate) fn advance_revision(db: &Connection, delta: i64) -> Result<(u64, usize)> {
+pub(crate) fn advance_revision(db: &rusqlite::Transaction<'_>, delta: i64) -> Result<(u64, usize)> {
+    annotation_version_on(db)?;
     db.execute(
         "UPDATE project_state SET flagged_count=MAX(0,flagged_count+?1), revision=revision+1 WHERE singleton=1",
         [delta],

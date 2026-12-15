@@ -64,6 +64,23 @@ pub(super) fn flag_population(flag: &str) -> u8 {
     }
 }
 
+pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> bool {
+    let filters = &spec.filters;
+    filters
+        .search
+        .as_deref()
+        .map(str::trim)
+        .is_none_or(str::is_empty)
+        && spec
+            .sort_key
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty)
+        && filters.condition.is_none()
+        && is_unrestricted_flag_filter(filters.flag_filter.as_deref())
+        && filters.bookmarked_only != Some(true)
+}
+
 /// No selection and selecting every normalized flag population are both
 /// unrestricted, while the UI can retain their distinct checkbox state.
 pub(super) fn is_unrestricted_flag_filter(filter: Option<&str>) -> bool {
@@ -107,8 +124,6 @@ pub(crate) fn page_projection(
 /// Materializes a page from an already page-sized frame in display order.
 ///
 /// `row_ids[position]` is the original row id for `df`'s row `position`.
-/// The frame may contain extra columns (for color evaluation); only `columns`
-/// become row data and cells. Annotations come from the captured saved snapshot.
 pub fn materialize_page_rows(
     df: &DataFrame,
     row_ids: &[usize],
@@ -151,6 +166,5 @@ pub(crate) fn materialize_row(
             .filter(|memo| !memo.is_empty()),
         tags: entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
         bookmarked: entry.is_some_and(|entry| entry.bookmarked),
-        color: None,
     }
 }

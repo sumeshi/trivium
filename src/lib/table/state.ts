@@ -1,37 +1,20 @@
-import type { FlagEntry, FlagFilterSelection, FlagSymbol, ProjectRow, QueryFilters } from "../types";
+import type { FlagEntry, FlagSymbol, ProjectRow, QueryFilters } from "../types";
 import { buildCellCaches } from "../ipcValues.ts";
-import { FLAG_HINTS } from "../appearance/skin.ts";
 import { ROW_HEIGHT } from "./virtualScroll.ts";
 export { annotationVersions } from "../annotations/annotationVersions.ts";
 
 export const FLAG_OPTIONS = [
-  {
-    value: "critical",
-    label: "Critical",
-    hint: FLAG_HINTS.critical,
-    tone: "critical",
-  },
-  {
-    value: "suspicious",
-    label: "Suspicious",
-    hint: FLAG_HINTS.suspicious,
-    tone: "suspicious",
-  },
-  { value: "safe", label: "Safe", hint: FLAG_HINTS.safe, tone: "safe" },
+  { value: "critical", label: "Critical", hint: "!", tone: "critical" },
+  { value: "suspicious", label: "Suspicious", hint: "?", tone: "suspicious" },
+  { value: "safe", label: "Safe", hint: "✓", tone: "safe" },
 ] as const;
 
 export type { FlagFilterValue } from "../types";
 
-export const FLAG_FILTER_OPTIONS: Array<{
-  value: FlagFilterSelection;
-  label: string;
-  hint?: string;
-}> = [
-  { value: "critical", label: "Critical", hint: FLAG_HINTS.critical },
-  { value: "suspicious", label: "Suspicious", hint: FLAG_HINTS.suspicious },
-  { value: "safe", label: "Safe", hint: FLAG_HINTS.safe },
+export const FLAG_FILTER_OPTIONS = [
+  ...FLAG_OPTIONS,
   { value: "none", label: "Unflagged", hint: "–" },
-];
+] as const;
 
 export { ROW_HEIGHT };
 export const BUFFER = 8;

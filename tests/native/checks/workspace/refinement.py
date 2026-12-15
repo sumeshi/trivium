@@ -98,8 +98,8 @@ const rgba=v=>{c.clearRect(0,0,1,1);c.fillStyle=v;c.fillRect(0,0,1,1);return [..
 const row=id=>[...document.querySelectorAll('.data-row')].find(e=>e.querySelector('.cell.index')?.textContent.trim()===String(id));
 const distance=(a,b)=>Math.hypot(...a.slice(0,3).map((n,i)=>n-b[i]));
 const sample=id=>{const e=row(id),s=getComputedStyle(e),bg=rgba(s.backgroundColor),gold=rgba(s.getPropertyValue('--bookmark'));
- const base=rgba(s.getPropertyValue('--row-color')||s.getPropertyValue('--row-base')||s.getPropertyValue('--surface'));
- return {id,bookmarked:e.classList.contains('bookmarked'),custom:!!e.style.getPropertyValue('--row-color'),bg,gold,
+ const base=rgba(s.getPropertyValue('--row-base')||s.getPropertyValue('--surface'));
+ return {id,bookmarked:e.classList.contains('bookmarked'),bg,gold,
   closerToGold:distance(bg,gold)<distance(base,gold),tintFraction:distance(bg,base)/distance(gold,base),marker:getComputedStyle(e.querySelector('.select-cell')).boxShadow,
   pinned:[...e.querySelectorAll(':scope>.sticky')].map(x=>({alpha:rgba(getComputedStyle(x).backgroundColor)[3],opacity:getComputedStyle(x).opacity}))};};
 const lum=rgb=>{const a=rgb.slice(0,3).map(n=>{n/=255;return n<=.04045?n/12.92:((n+.055)/1.055)**2.4;});return a[0]*.2126+a[1]*.7152+a[2]*.0722;};
@@ -113,14 +113,11 @@ return {theme:document.documentElement.dataset.theme,rows:[sample(1),sample(2)],
 
 
 def _bookmarked_rows(web, data, evidence: Path, report) -> None:
-    original_rules = web.command("color_rules", {"projectId": data["id"]}, request=True)["rules"]
     old = web.command("query_project_rows", {"projectId": data["id"], "offset": 0, "limit": 2})["rows"]
     samples = []
     try:
         for index in (0, 1):
             web.command("update_flag", {"projectId": data["id"], "row_index": index, "bookmarked": True})
-        web.command("save_color_rules", {"projectId": data["id"], "rules": [{"name": "native bookmarked rule", "color": "#26364f",
-            "condition": {"column": data["columns"]["source_id"], "op": "eq", "values": ["r-0000001"], "negated": False}}]})
         web.named("Workspace options"); web.named("Reload saved project")
         web.results(data["total"])
         web.button("First")
@@ -136,7 +133,6 @@ def _bookmarked_rows(web, data, evidence: Path, report) -> None:
             web.script("document.querySelector('.table-meta').focus?.();")
             _settle(web)
             sample = web.script(_ROW_STYLE)
-            assert sample["rows"][0]["custom"] and not sample["rows"][1]["custom"], sample
             for row in sample["rows"]:
                 assert row["bookmarked"] and row["bg"][3] == 255 and row["closerToGold"] and row["marker"] != "none", row
                 assert row["gold"][0] > row["gold"][2] and row["gold"][1] > row["gold"][2], row
@@ -150,7 +146,6 @@ def _bookmarked_rows(web, data, evidence: Path, report) -> None:
     finally:
         for row in old:
             web.command("update_flag", {"projectId": data["id"], "row_index": row["row_index"], "bookmarked": row["bookmarked"]})
-        web.command("save_color_rules", {"projectId": data["id"], "rules": original_rules})
         _theme(web, "trivium")
         web.named("Workspace options"); web.named("Reload saved project")
         web.results(data["total"])

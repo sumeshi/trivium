@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     labels::unknown_sort_column,
-    page_read::is_unconditional_page,
+    page::is_unconditional_page,
     result_cache::{self, CachedResult},
     search::PreparedQuery,
     singleflight,

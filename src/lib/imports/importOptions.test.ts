@@ -24,7 +24,7 @@ function fixture(onCreate?: (args: CreateProjectArgs) => void) {
     },
     listProjects: async (): Promise<ProjectListing> => ({ projects, warnings: [] }),
     loadProject: async (id: string): Promise<LoadProjectResponse> => ({ project: projects.find(p => p.meta.id === id)!,
-      columns: [], columns_meta: [], column_max_chars: {}, column_kinds: {}, color_rules: [], iocs: [] }),
+      columns: [], columns_meta: [], column_max_chars: {}, column_kinds: {}, iocs: [] }),
   } as Backend;
   return { controller: createProjectController(backend), calls, fail: (next: boolean) => { failure = next; } };
 }

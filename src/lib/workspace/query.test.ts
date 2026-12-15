@@ -28,7 +28,7 @@ function setup(columns = ["c1"]) {
           if (resolved) return;
           resolved = true;
           active -= 1;
-          resolve({ offset, result_token, rows: [{ color: null,  row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
+          resolve({ offset, result_token, rows: [{ row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
             flag: "", memo: "", tags: [], bookmarked: false }], total_rows: TOTAL,
             total_filtered_rows: TOTAL, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
             ...(matching ? { matching_selected_row_ids: matching } : {}) });
@@ -409,7 +409,7 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
   const backend = { queryProjectRows: (args: QueryProjectRowsArgs) => new Promise<QueryProjectRowsResponse>((resolve, reject) => {
     calls.push({ args, reject: message => reject(new Error(message)), resolve: (count = TOTAL, revision = 0, rowShift = 0, matching) => {
       const offset = args.offset ?? 0;
-      resolve({ offset, rows: count > offset ? [{ color: null,  row_index: offset + rowShift, cells: Object.fromEntries((args.pageColumns ?? columns)
+      resolve({ offset, rows: count > offset ? [{ row_index: offset + rowShift, cells: Object.fromEntries((args.pageColumns ?? columns)
         .map(column => [column, { truncated: false, length: Array.from(column === "c1" ? args.search || "source" : column + " source").length,  kind: "string", text: column === "c1" ? args.search || "source" : column + " source" }])),
         flag: "", memo: "", tags: [], bookmarked: Boolean(args.bookmarkedOnly) }] : [], total_rows: TOTAL,
         total_filtered_rows: count, annotated_total: 0, annotated_filtered: 0, annotation_revision: revision,

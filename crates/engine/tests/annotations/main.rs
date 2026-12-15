@@ -2,7 +2,6 @@
 mod common;
 
 mod bulk;
-mod colors;
 mod flags;
 mod patch;
 mod sources;

@@ -330,32 +330,6 @@ export function createConditionState(scope: {
       snapshot.selection.path.length === snapshot.selection.columns.length);
   }
 
-  /** Detect rules from the retired missing-value drilldown without restoring ownership. */
-  function obsoleteGroupRules(root: EditorGroup, snapshot: SavedGroupFilter | GroupFilterSnapshot | null | undefined): EditorCondition[] {
-    if (!restorableGroupFilter(snapshot)) return [];
-    const { columns, path } = snapshot.selection;
-    const current = groupPathConditions(columns, path, () => "");
-    const missingColumns = new Set(current.filter(node => node.negated).map(node => node.column));
-    if (!missingColumns.size) return [];
-    const obsolete = current.flatMap((node): EditorCondition[] => node.negated ? [
-      { ...node, op: "ne", value: "", negated: false },
-      { ...node, value: "\\A\\z", negated: false },
-    ] : [node]);
-    if (!verifiedGroupFilter(root, snapshot, obsolete)) return [];
-    const ids = new Set(snapshot.ids);
-    return root.children.filter((node): node is EditorCondition => node.type === "condition" && ids.has(node.id) &&
-      missingColumns.has(node.column) && (node.op === "ne" || node.op === "regex"));
-  }
-
-  function hasObsoleteGroupRules(root: EditorGroup, rules: readonly EditorCondition[]): boolean {
-    if (rules.length === 0) return false;
-    const obsolete = new Map(rules.map(rule => [rule.id, JSON.stringify(toNode(rule))]));
-    const remains = (node: EditorNode): boolean => node.type === "group"
-      ? node.children.some(remains) : obsolete.get(node.id) === JSON.stringify(toNode(node));
-    return remains(root);
-  }
-
-  /** Reclaim only the saved IDs that still match this drilldown's exact predicates. */
   function restoreGroupFilter(snapshot: SavedGroupFilter | GroupFilterSnapshot | null | undefined): void {
     setGroupFilter(null);
     if (!restorableGroupFilter(snapshot)) return;
@@ -570,7 +544,7 @@ export function createConditionState(scope: {
   return { conditionTree, restoreViewConditions: (root: EditorGroup) => setTree(root, true),
     groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
-    snapshotGroupFilter, restoreGroupFilter, obsoleteGroupRules, hasObsoleteGroupRules,
+    snapshotGroupFilter, restoreGroupFilter,
     filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition,
     filterByRange, activePeriod, clearTimelineRange, addCondition, addGroup,
     addFormatCondition, setConditionFormat, patchFormatCondition, addTagFilter, patchTagCondition,

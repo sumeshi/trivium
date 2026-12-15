@@ -8,7 +8,6 @@ use crate::{
     jobs::JobContext,
     models::{LoadProjectResponse, ProjectSummary},
     project_io::ProjectColumns,
-    storage::load_color_rules,
     store::ProjectsStore,
 };
 
@@ -51,13 +50,6 @@ pub fn load_project_with_job(
     let profile = load_profile(&dir, rows, &schema, &columns, job)?;
     job.check_cancelled()?;
     let iocs = load_ioc_entries(&dir).map_err(AppError::from)?;
-    // A broken optional color rule must not block investigation of the case.
-    let color_rules = load_color_rules(&dir)
-        .unwrap_or_else(|err| {
-            eprintln!("[colors] failed to load color rules for {dir:?}: {err:?}");
-            None
-        })
-        .unwrap_or_default();
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     Ok(LoadProjectResponse {
@@ -70,7 +62,6 @@ pub fn load_project_with_job(
         column_max_chars: profile.widths,
         column_kinds: effective_kinds(&meta, profile.kinds),
         iocs,
-        color_rules,
     })
 }
 

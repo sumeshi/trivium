@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCellIocEntry, iocBulkArgs, iocEntryError, iocQueryError, isIocFlag,  prepareIocEntries, requireIocFlag, requireIocQuery } from "./iocRules.ts";
+import { createCellIocEntry, iocBulkArgs, iocEntryError, iocQueryError, prepareIocEntry, requireIocFlag, requireIocQuery } from "./iocRules.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
 import type { BulkAnnotateArgs } from "../backend";
 import type { BulkCount } from "../types";
@@ -30,9 +30,9 @@ test("cell rules cannot lose a column, combine match modes, or silently truncate
   assert.equal(createCellIocEntry('c1', boundary).cell?.value, boundary);
   assert.throws(() => createCellIocEntry('c1', boundary + 'a'), /64 KiB/);
   const entry = { ...createCellIocEntry('c1', ' exact '), id: 'ui-only', tag: ' review ' };
-  assert.deepEqual(prepareIocEntries([entry, { flag: 'critical', tag: '', query: '  ' }]), [
-    { flag: 'critical', tag: 'review', query: '', cell: { column: 'c1', value: ' exact ' } },
-  ]);
+  assert.deepEqual(prepareIocEntry(entry),
+    { flag: 'critical', tag: 'review', query: '', cell: { column: 'c1', value: ' exact ' } });
+  assert.equal(prepareIocEntry({ flag: 'critical', tag: '', query: '  ' }), null);
 });
 
 test("IOC Apply uses all data and the normal search language, with a non-destructive annotation patch", () => {
@@ -69,7 +69,7 @@ test("direct IOC Apply freezes the rule and commits once with its internally che
 test("IOC rules cannot annotate everything with an empty query or silently choose a flag", () => {
   assert.throws(() => iocBulkArgs("case", { ...rule, query: "  " }), /query/);
   assert.equal(iocEntryError({ ...rule, query: "" }), "Enter a query first.");
-  assert.throws(() => prepareIocEntries([rule, { ...rule, query: "" }]), /IOC rule 2: Enter a query first\./);
+  assert.throws(() => prepareIocEntry({ ...rule, query: "" }, 2), /IOC rule 2: Enter a query first\./);
   assert.throws(() => iocBulkArgs("case", { ...rule, flag: "" as IocEntry["flag"] }), /flag/);
   assert.equal(Object.hasOwn(iocBulkArgs("case", { ...rule, tag: " " }), "add_tags"), false);
 });
@@ -94,7 +94,7 @@ test("IOC queries need an effective term and complete OR operands before Save or
 test("saved and applied IOC tags use the same Unicode padding rules", () => {
   for (const [tag, expected] of [["\u0085\uFEFFreview\u0085", "review"], ["\u0085", ""]]) {
     const entry = { ...rule, tag };
-    assert.equal(prepareIocEntries([entry])[0].tag, expected);
+    assert.equal(prepareIocEntry(entry)?.tag, expected);
     assert.deepEqual(iocBulkArgs("case", entry).add_tags, expected ? [expected] : undefined);
   }
 });

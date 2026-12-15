@@ -12,7 +12,6 @@
   import { isVisibleNearbyTimestamp } from '../../analysis/nearbyEvents';
   import { copyText } from '../../ipcValues';
   import RowTagsMenu from '../annotations/RowTagsMenu.svelte';
-  import { displayRowColor } from '../../appearance/skin';
   import { useWorkspace } from '../../workspace/context';
 
   // Functions are stable. This row never subscribes to scroll or page stores.
@@ -109,7 +108,6 @@
   class:loading={!row && !largePage}
   class:bookmarked={row?.bookmarked === true}
   style:grid-template-columns={gridTemplate}
-  style:--row-color={displayRowColor(row?.color)}
 >
   {#if largePage}
     <div class="cell select-cell sticky-select" class:sticky={pinControls} aria-hidden="true"></div>

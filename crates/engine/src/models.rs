@@ -186,7 +186,11 @@ pub struct ViewState {
     #[ts(optional)]
     pub column_formats: Option<HashMap<String, String>>,
     /// Frontend grouping controls and the active drilldown's provenance.
-    #[serde(default, rename = "groupPanel", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "groupPanel",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub group_panel: Option<Value>,
     #[serde(default, rename = "logicalRow")]
@@ -267,19 +271,6 @@ pub struct ProjectRow {
     pub memo: Option<String>,
     pub tags: Vec<String>,
     pub bookmarked: bool,
-    /// `None` when no color rule matches. Query and flag updates evaluate this
-    /// in the engine so the frontend never carries a second predicate.
-    pub color: Option<String>,
-}
-
-/// A condition-to-color rule. `condition` is the shared F1 node, so row
-/// coloring uses the same predicate as search and structured filters.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]
-pub struct ColorRule {
-    pub name: String,
-    pub condition: crate::condition::Node,
-    /// Normalized "#rrggbb" or "#rgb".
-    pub color: String,
 }
 
 /// A literal source-cell match, separate from the text-search language.
@@ -329,7 +320,6 @@ pub struct LoadProjectResponse {
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,
-    pub color_rules: Vec<ColorRule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]

@@ -17,7 +17,7 @@ const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async a
  queryProjectRows:async args=>{requests.push(args);return {offset:args.offset,rows:[],total_rows:100,total_filtered_rows:100,
   annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
 const detail={project:{meta:{id:'search-enter',name:'source.csv',source_file_name:'source.csv',total_records:100,flagged_records:0}},
- columns:['c1','c2'],columns_meta:[],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+ columns:['c1','c2'],columns_meta:[],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[]};
 const project=await mountHeadless(Project,{projectDetail:detail,backend});
 const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick();}};
 await settle();

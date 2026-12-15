@@ -115,7 +115,7 @@ test("per-case pin state survives save/reload and tab copies without changing fi
     project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id: "pin-case", name: "pin-case", created_at: "2026-11-12", total_records: 100,
       flagged_records: 0 } },
     columns, columns_meta: [], column_max_chars: {}, column_kinds: {},
-    iocs: [], color_rules: [],
+    iocs: [],
   };
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("pin-case"); workspace.projectDetail.set(detail);

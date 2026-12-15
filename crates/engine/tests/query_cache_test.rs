@@ -245,8 +245,8 @@ fn annotation_filters_miss_after_an_annotation_update() {
 }
 
 #[test]
-fn cold_and_cached_pages_persist_a_missing_legacy_annotation_generation() {
-    use trivium_engine::storage::{load_setting_bytes, remove_setting};
+fn cold_and_cached_pages_reject_a_missing_annotation_generation() {
+    use trivium_engine::storage::{load_setting_bytes, remove_setting, save_setting_bytes};
 
     let _guard = cache_test_guard();
     let (root, store, id) = setup_project();
@@ -256,19 +256,24 @@ fn cold_and_cached_pages_persist_a_missing_legacy_annotation_generation() {
         ..Default::default()
     };
     update(&store, id, 0, Some("critical"), None, None);
-    let generation = || {
-        load_setting_bytes(&dir, "annotation_version")
-            .unwrap()
-            .unwrap()
-    };
+    let key = "annotation_version";
+    let generation = load_setting_bytes(&dir, key).unwrap().unwrap();
     for offset in [0, PAGE] {
-        remove_setting(&dir, "annotation_version").unwrap();
-        let page = query(&store, id, spec.clone(), offset, PAGE);
-        let initialized = generation();
-        let next = query(&store, id, spec.clone(), offset + PAGE, PAGE);
-        assert_eq!(next.annotation_revision, page.annotation_revision);
-        assert_eq!(generation(), initialized);
-        assert_eq!(resolve_count(), 1);
+        remove_setting(&dir, key).unwrap();
+        let error = query_project_rows(
+            &store,
+            QueryRowsPayload {
+                project_id: id,
+                spec: spec.clone(),
+                offset: Some(offset),
+                limit: Some(PAGE),
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("Missing annotation version"));
+        assert!(load_setting_bytes(&dir, key).unwrap().is_none());
+        save_setting_bytes(&dir, key, &generation).unwrap();
+        query(&store, id, spec.clone(), offset, PAGE);
     }
     fs::remove_dir_all(root).unwrap();
 }

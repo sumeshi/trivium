@@ -965,7 +965,7 @@
           {:else}
             <p>Loading rows…</p>
           {/if}
-          {#if !$queryError?.blocked && ($queryError || $appliedResultLoading)}
+          {#if $queryError || $appliedResultLoading}
             <button type="button" on:click={() => $queryError ? dispatch('retry') : dispatch('cancelSearch')}>
               {$queryError ? 'Retry' : 'Cancel search'}
             </button>

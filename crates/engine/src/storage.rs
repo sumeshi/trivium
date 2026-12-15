@@ -29,10 +29,8 @@ use std::{collections::HashMap, fs, path::Path};
 
 use anyhow::{Context, Result};
 use polars::prelude::DataFrame;
-use rusqlite::Connection;
 
 use crate::{
-    models::ColorRule,
     project_io::is_internal_column,
     value_utils::{anyvalue_to_json, value_display_length},
 };
@@ -47,25 +45,6 @@ pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
         builder.mode(0o700);
     }
     builder.create(path)
-}
-
-pub fn load_color_rules(project_dir: &Path) -> Result<Option<Vec<ColorRule>>> {
-    load_color_rules_on(&sqlite::connect_existing(project_dir)?)
-}
-
-pub(crate) fn load_color_rules_on(db: &Connection) -> Result<Option<Vec<ColorRule>>> {
-    let Some(bytes) = settings::load_setting_bytes_on(db, "colors")? else {
-        return Ok(None);
-    };
-    let mut rules: Vec<ColorRule> =
-        serde_json::from_slice(&bytes).context("invalid color rules")?;
-    // Keep source-based colors usable when a saved set contains a tag predicate.
-    rules.retain(|rule| !rule.condition.reads_tags());
-    Ok(Some(rules))
-}
-
-pub fn save_color_rules(project_dir: &Path, rules: &[ColorRule]) -> Result<()> {
-    save_setting_bytes(project_dir, "colors", &serde_json::to_vec(rules)?)
 }
 
 /// External files (for example user-selected IOC exports) still use atomic IO.

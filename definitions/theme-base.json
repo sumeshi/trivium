@@ -35,13 +35,5 @@
   "bookmark": "#8a6515",
   "bookmark-soft": "color-mix(in srgb, var(--bookmark) 3%, var(--surface))",
   "shadow-soft": "0 8px 24px rgba(31, 41, 55, 0.09)",
-  "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)",
-  "rule-red": "#fbe4e4",
-  "rule-orange": "#fbe9db",
-  "rule-amber": "#faf1d5",
-  "rule-green": "#e2f3e8",
-  "rule-teal": "#dcf2f0",
-  "rule-blue": "#e3ecfb",
-  "rule-purple": "#ece6fb",
-  "rule-pink": "#fbe4ef"
+  "shadow-strong": "0 18px 48px rgba(31, 41, 55, 0.17)"
 }

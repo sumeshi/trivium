@@ -57,7 +57,7 @@ const workspace=createWorkspaceController();globalThis.__workspace=workspace;
 const columns=Array.from({length:120},(_,i)=>'c'+i);
 let detail={project:{meta:{id:'stable-table',total_records:10000,flagged_records:0}},columns,
  columns_meta:columns.map((id,order)=>({id,label:id,source:id,order})),column_kinds:{c0:'string'},
- column_max_chars:{},color_rules:[],iocs:[]};
+ column_max_chars:{},iocs:[]};
 workspace.projectDetail.set(detail);workspace.currentProjectId.set('stable-table');
 workspace.totalRows.set(10000);workspace.totalFilteredRows.set(10000);
 workspace.viewportHeight.set(800);workspace.tableWidth.set(1200);workspace.queryCountKnown.set(true);
@@ -124,7 +124,7 @@ const settle=async()=>{for(let i=0;i<25;i++){await Promise.resolve();await tick(
 test('repeated searches keep the measured position in compressed results', () => runSvelteTest(projectFixture + String.raw`
 const count=1000000;
 const detail={project:{meta:{id:'compressed',total_records:count}},columns:['c1'],
- columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[],color_rules:[]};
+ columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[]};
 const backend={loadViewState:async()=>({status:'missing'}),cancelRequest:async()=>0,saveViewState:async()=>{},
  queryProjectRows:async({offset})=>({rows:[],offset,total_rows:count,total_filtered_rows:count,
    annotated_total:0,annotated_filtered:0,annotation_revision:0})};
@@ -152,7 +152,7 @@ test('leaving during the filter debounce saves a viewport belonging to the new r
 for(const mode of ['tab','close','flag-then-search','reverted']){
  const writes=[];
  const detail={project:{meta:{id:'viewport-'+mode,total_records:500}},columns:['c1','c2'],
-  columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[],color_rules:[]};
+  columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[]};
  const backend={loadViewState:async()=>({status:writes.length?'ok':'missing',state:writes.at(-1)??null}),cancelRequest:async()=>0,
   saveViewState:async({state})=>writes.push(state),
   queryProjectRows:async()=>({rows:[],offset:0,total_rows:500,total_filtered_rows:500,
@@ -191,21 +191,20 @@ for(const mode of ['tab','close','flag-then-search','reverted']){
 }
 `));
 
-test('sorting a repaired Groups view queries its new rules exactly once', () => runSvelteTest(projectFixture + String.raw`
+test('unmatched group ownership keeps the saved rules editable and sorting applies edits once', () => runSvelteTest(projectFixture + String.raw`
 const timers=new Map();let nextTimer=0;
 globalThis.setTimeout=(callback,delay)=>{const id=++nextTimer;timers.set(id,{callback,delay});return id;};
 globalThis.clearTimeout=id=>timers.delete(id);
 const rules=[
- {type:'condition',id:'not-empty',column:'c1',op:'ne',value:'',exact:true,negated:false},
- {type:'condition',id:'old-null',column:'c1',op:'regex',value:'\\A\\z',exact:true,negated:false},
+ {type:'condition',id:'edited',column:'c1',op:'eq',value:'edited',exact:true,negated:false},
 ];
 const state={version:1,search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
  sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:0,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:rules},
  groupPanel:{open:true,columns:['c1'],granularities:{},sortBy:'name',sortDirection:'asc',
   filter:{ids:rules.map(rule=>rule.id),selection:{columns:['c1'],path:[{label:'',value:null,count:1,children:[]}]}}}};
-const detail={project:{meta:{id:'obsolete-group-sort',total_records:50}},columns:['c1','c2'],
- columns_meta:[],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[],color_rules:[]};
+const detail={project:{meta:{id:'edited-group-sort',total_records:50}},columns:['c1','c2'],
+ columns_meta:[],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},iocs:[]};
 const requests=[];
 const backend={loadViewState:async()=>({status:'ok',state}),saveViewState:async()=>{},cancelRequest:async()=>0,
  queryProjectRows:async args=>{requests.push(args);return {rows:[],offset:args.offset,total_rows:50,
@@ -213,9 +212,12 @@ const backend={loadViewState:async()=>({status:'ok',state}),saveViewState:async(
 const project=await mountHeadless(Project,{projectDetail:detail,backend});
 await settle();
 const {workspace}=project.$capture_state();
-assert.equal(get(workspace.queryError).blocked,true);
-workspace.toggleSort('c2');await settle();
-assert.equal(requests.length,0);
+assert.equal(get(workspace.queryError),null);
+assert.equal(get(workspace.groupSelection),null);
+assert.deepEqual(get(workspace.groupRuleIds),[]);
+assert.equal(requests.length,1);
+assert.ok(requests[0].condition);
+requests.length=0;
 
 for(const rule of rules)workspace.removeNode(rule.id);
 await tick();
@@ -233,7 +235,7 @@ test('an unchanged view preserves newer external settings across tab switches an
 const {tabViewSaves}=await import('./src/lib/workspace/session.ts');
 for(const mode of ['missing','restored','clamped']){
 const detail={project:{meta:{id:'external-view-'+mode,total_records:50}},columns:['c1','c2'],
- columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[],color_rules:[]};
+ columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[]};
 const initial={version:1,search:'restored',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,
  sortKey:null,sortDirection:'asc',hiddenColumns:[],columnWidths:{},logicalRow:mode==='clamped'?45:0,
  condition:{type:'group',id:'root',kind:'and',collapsed:false,children:[]}};
@@ -292,7 +294,7 @@ for(const action of ['toggle','show-all','save-failure']){
    annotated_total:0,annotated_filtered:0,annotation_revision:0};}};
  const detail={project:{meta:{id:'hidden-'+action,name:'source.csv',source_file_name:'source.csv',total_records:1,flagged_records:0}},
   columns:['c1','c2'],columns_meta:[],column_kinds:{c1:'string',c2:'string'},column_max_chars:{},
-  iocs:[],color_rules:[]};
+  iocs:[]};
  const project=await mountHeadless(Project,{projectDetail:detail,backend:api});
  await settle();
  const workspace=project.$capture_state().workspace;

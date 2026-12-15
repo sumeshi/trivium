@@ -31,7 +31,7 @@ test("theme templates round-trip all offered bases without exposing semantic or 
     assert.equal(themeBase(registered), option.value);
     assert.equal(parseSavedTheme({ version: 2, theme: registered }), registered);
     const inherited = themeTokens(registered), original = themeTokens(option.value);
-    for (const key of ["positive", "warning", "danger", "flag-safe-selected-bg", "rule-red"]) assert.equal(inherited[key], original[key]);
+    for (const key of ["positive", "warning", "danger", "flag-safe-selected-bg"]) assert.equal(inherited[key], original[key]);
   }
 });
 

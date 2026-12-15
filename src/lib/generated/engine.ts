@@ -164,17 +164,7 @@ export type ProjectRow = { row_index: number,
  * Exact per-column cell DTOs. This is the only row-value map; display,
  * copy and filter values all come from here.
  */
-cells: { [key in string]?: Cell }, flag: string, memo: string | null, tags: Array<string>, bookmarked: boolean,
-/**
- * `None` when no color rule matches. Query and flag updates evaluate this
- * in the engine so the frontend never carries a second predicate.
- */
-color: string | null, };
-export type ColorRule = { name: string, condition: Node,
-/**
- * Normalized "#rrggbb" or "#rgb".
- */
-color: string, };
+cells: { [key in string]?: Cell }, flag: string, memo: string | null, tags: Array<string>, bookmarked: boolean, };
 export type IocCellMatch = { column: string, value: string, };
 export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCellMatch,
 /**
@@ -201,7 +191,7 @@ possible_annotation_columns?: Array<string>,
 /**
  * JSON parent IDs and direct child IDs, deepest first. An empty list means a child was omitted.
  */
-json_parents?: Array<[string, Array<string>]>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, color_rules: Array<ColorRule>, };
+json_parents?: Array<[string, Array<string>]>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };

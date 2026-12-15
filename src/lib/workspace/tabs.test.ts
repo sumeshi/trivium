@@ -21,7 +21,7 @@ function summary(id: string): ProjectSummary {
 }
 
 function detail(id: string): LoadProjectResponse {
-  return { project: summary(id), columns: ["c1"], columns_meta: [], column_max_chars: {}, column_kinds: {}, color_rules: [], iocs: [] };
+  return { project: summary(id), columns: ["c1"], columns_meta: [], column_max_chars: {}, column_kinds: {}, iocs: [] };
 }
 
 function fixture(overrides: Partial<Backend> = {}) {

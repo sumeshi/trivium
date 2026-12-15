@@ -103,8 +103,6 @@ fn main() {
             bulk_preview,
             bulk_update,
             bulk_undo,
-            save_color_rules,
-            color_rules,
             save_preset,
             load_preset,
             validate_condition_values,

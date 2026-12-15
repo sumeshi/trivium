@@ -81,7 +81,7 @@ IPC_COMMANDS = frozenset({
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project",
     "column_stats", "histogram", "group_tree", "open_group_csv", "open_nearby_csv",
     "time_analysis", "bulk_preview", "bulk_update", "bulk_undo",
-    "save_color_rules", "color_rules", "save_preset", "load_preset", "validate_condition_values",
+    "save_preset", "load_preset", "validate_condition_values",
     "load_view_state", "save_view_state", "finish_app_close", "cancel_app_close", "app_close_requested",
 })
 

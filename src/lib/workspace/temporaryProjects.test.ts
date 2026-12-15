@@ -11,7 +11,7 @@ function summary(id: string): ProjectSummary {
 }
 function detail(id: string): LoadProjectResponse {
   return { project: summary(id), columns: ['c1'], columns_meta: [], column_max_chars: {}, column_kinds: {},
-    color_rules: [], iocs: [] };
+    iocs: [] };
 }
 function fixture(overrides: Partial<Backend> = {}) {
   const loaded: string[] = [], deleted: string[] = [];

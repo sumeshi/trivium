@@ -17,7 +17,6 @@ mod preferences;
 mod preset;
 mod projects;
 mod rows;
-mod rules;
 mod save_destination;
 mod source_access;
 mod stats;
@@ -57,7 +56,6 @@ pub use projects::{
     project_exists, save_datetime_format,
 };
 pub use rows::{locate_project_row, query_project_rows};
-pub use rules::{color_rules, save_color_rules};
 pub(crate) use save_destination::SaveDestinations;
 pub use save_destination::{choose_save_destination, export_definition_file};
 pub(crate) use source_access::{dispatch_file_drop, DroppedSources};
