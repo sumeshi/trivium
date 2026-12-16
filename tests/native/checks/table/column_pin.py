@@ -20,7 +20,7 @@ const sample=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
  return {id:e.dataset.columnId,left:r.left,width:r.width,right:r.right,position:s.position,cssLeft:parseFloat(s.left),
    pinned:e.classList.contains('stickyData'),edge:e.classList.contains('lastFrozenData'),alpha:alpha(s.backgroundColor),background:s.backgroundColor,transition:s.transition,
    visible,topmost:!visible||e.contains(document.elementFromPoint(x,y))};};
-return {scroll:viewport.scrollLeft,viewport:{left:v.left,right:v.right},
+return {scroll:viewport.scrollLeft,overflow:viewport.scrollWidth>viewport.clientWidth,viewport:{left:v.left,right:v.right},
  staticWidth:[...document.querySelectorAll('.data-header>.sticky:not([data-column-id])')].reduce((n,e)=>n+e.getBoundingClientRect().width,0),
  headers:[...document.querySelectorAll('.data-header>[data-column-id]')].map(sample),
  cells:[...document.querySelector('.data-row:not(.loading)').querySelectorAll(':scope>[data-column-id]')].map(sample),
@@ -71,9 +71,13 @@ def _prefix(web, expected: list[str], description: str):
         assert [cell["id"] for cell in pinned] == expected, value
         left = value["viewport"]["left"] + value["staticWidth"]
         for cell in pinned:
-            assert cell["position"] == "sticky" and cell["alpha"] == 255 and cell["topmost"], cell
+            assert cell["alpha"] == 255 and cell["topmost"], cell
             assert abs(cell["left"] - left) <= 1, (description, left, cell)
-            assert abs(cell["cssLeft"] - (left - value["viewport"]["left"])) <= 1, cell
+            if key == "headers" or value["overflow"]:
+                assert cell["position"] == "sticky", cell
+                assert abs(cell["cssLeft"] - (left - value["viewport"]["left"])) <= 1, cell
+            else:
+                assert cell["position"] == "relative", cell
             left += cell["width"]
         assert [cell["id"] for cell in pinned if cell["edge"]] == expected[-1:], value
     return value

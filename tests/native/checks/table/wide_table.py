@@ -257,9 +257,9 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
           });
           window.__wideRetention.observer.observe(document.querySelector('.virtual-inner'),{subtree:true,attributes:true,childList:true,characterData:true});
         """)
-        _wheel(web, 32)
-        wait_for(lambda: web.script("return Number(document.querySelector('.data-row').dataset.position);"), lambda value: value == 1,
-            "one-row virtual-window shift is rendered")
+        _wheel(web, 128)
+        wait_for(lambda: web.script("return Number(document.querySelector('.data-row').dataset.position);"), lambda value: value == 4,
+            "virtual-window batch shift is rendered")
         _settle(web)
         retained = web.script("""
           const state=window.__wideRetention;state.observer.disconnect();
@@ -282,7 +282,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         assert saved["row_index"] == 0 and saved["flag"] == "safe" and saved["memo"] == "Wide-table note", saved
 
         web.script("window.__wideRecycledControl=document.querySelector('.data-row .flag-critical');window.__wideRecycledControl.focus({preventScroll:true});")
-        _wheel(web, 288)
+        _wheel(web, 384)
         recycled_focus = web.script("const e=window.__wideRecycledControl;return {connected:e.isConnected,original:Number(e.closest('.data-row').dataset.rowIndex),active:document.activeElement===e};")
         assert recycled_focus["connected"] and recycled_focus["original"] != 0 and not recycled_focus["active"], recycled_focus
 

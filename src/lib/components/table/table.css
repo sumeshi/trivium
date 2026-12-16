@@ -284,6 +284,12 @@
   transition: color 100ms ease;
 }
 
+/* Skip per-cell sticky layout when the table only scrolls vertically. */
+.columns-fit .data-row > .sticky {
+  position: relative;
+  left: auto;
+}
+
 .data-row > .sticky:hover {
   background: color-mix(in srgb, var(--accent) 12%, var(--row-bg));
 }

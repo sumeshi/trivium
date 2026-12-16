@@ -50,6 +50,22 @@ test("table density keeps endpoint and middle rows visible with one shared geome
   }
 });
 
+test("overscan batches DOM changes while visible rows track each scroll", () => {
+  const viewport = 517;
+  const initial = virtualWindow(32 * ROW_HEIGHT, 1000, viewport, BUFFER);
+  for (let offset = 0; offset < 4 * ROW_HEIGHT; offset++) {
+    const top = 32 * ROW_HEIGHT + offset;
+    const window = assertCoverage(top, 1000, viewport);
+    const exact = virtualWindow(top, 1000, viewport);
+    assert.equal(window.start, initial.start);
+    assert.equal(window.end, initial.end);
+    assert.equal(window.innerTop, initial.innerTop);
+    assert.equal(window.visibleStart, exact.start);
+    assert.equal(window.visibleEnd, exact.end);
+    assert.ok(window.end - window.visibleEnd >= BUFFER / 2);
+  }
+});
+
 test("compressed viewports include only intersecting rows at exact pixel boundaries", () => {
   for (const [total, height, top, first] of [
     [499_980, 640, 16, 1],

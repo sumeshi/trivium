@@ -975,6 +975,7 @@
       <WallpaperLayer pinnedWidth={Math.max(stickyWidth, frozenViewport.edge)}>
       <div
         class="virtual-viewport"
+        class:columns-fit={horizontalMaximum === 0}
         id="project-table-viewport"
         bind:this={$bodyScrollEl}
         on:scroll={handleScroll}

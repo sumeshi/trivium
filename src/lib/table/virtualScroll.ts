@@ -178,8 +178,13 @@ export function virtualWindow(
   const { physicalTop, logicalTop } = renderedOffsets(scrollTop, total, viewport, rowHeight);
   const visibleStart = Math.floor(logicalTop / rowHeight);
   const viewportEnd = Math.min(total, Math.ceil((logicalTop + viewport) / rowHeight));
-  const start = Math.max(0, visibleStart - buffer);
-  const end = Math.min(total, viewportEnd + buffer);
+  // Move the DOM window in batches, keeping at least half the buffer ahead.
+  // Selection and page requests without overscan still use exact bounds.
+  const step = Math.max(1, Math.floor(buffer / 2));
+  const anchor = visibleStart - visibleStart % step;
+  const start = Math.max(0, anchor - buffer);
+  const renderEnd = step === 1 ? viewportEnd : anchor + Math.ceil(viewport / rowHeight);
+  const end = Math.min(total, renderEnd + buffer);
   return {
     start,
     end,

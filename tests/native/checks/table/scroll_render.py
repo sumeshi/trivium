@@ -23,7 +23,7 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
     samples = []
     try:
         web.button("First")
-        for delta in (256, 32):
+        for delta in (256, 32, 96):
             before = web.state()["scrollTop"]
             point = web.script("const r=document.querySelector('.virtual-viewport').getBoundingClientRect();return {x:Math.round(r.left+r.width*.7),y:Math.round(r.top+80)};")
             web.request("POST", web.route("actions"), {"actions": [{"type": "wheel", "id": f"stripe-wheel-{uuid.uuid4().hex}", "actions": [
@@ -37,8 +37,9 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
             for row in rows:
                 assert row["alpha"] == 255 and all(cell["alpha"] == 255 and cell["background"] == row["background"] for cell in row["pinned"]), row
             samples.append({"wheel_delta": delta, "first_rendered": first_rendered, "retained_rows": rows})
-        assert samples[1]["first_rendered"] == samples[0]["first_rendered"] + 1, samples
-        assert samples[0]["retained_rows"] == samples[1]["retained_rows"], samples
+        assert samples[1]["first_rendered"] == samples[0]["first_rendered"], samples
+        assert samples[2]["first_rendered"] > samples[1]["first_rendered"], samples
+        assert all(sample["retained_rows"] == samples[0]["retained_rows"] for sample in samples), samples
         web.screenshot(evidence / "scroll-stable-row-stripes.png")
         web.button("First")
         web.results(data["total"])
@@ -68,7 +69,7 @@ def verify_scroll_rendering(web, data, evidence: Path, report: dict) -> None:
             assert all(item["covered"] and item["unloaded"] == 0 and item["loading"] == 0 for item in current), current
             turns.extend(current)
         assert not any(entry["name"] == "query_project_rows" for entry in web.trace(after=start)), "The coverage regression must use already cached rows"
-        report["stable_scroll_rendering"] = {"retained_rows_keep_original_stripe_across_virtual_window_parity": True,
+        report["stable_scroll_rendering"] = {"retained_rows_keep_original_stripe_across_batches": True,
             "samples": samples, "loaded_rows_cover_viewport_in_scroll_event_turn": turns}
     finally:
         web.script("const p=window.__scrollTurnCoverage;if(p){p.e.removeEventListener('scroll',p.listen);delete window.__scrollTurnCoverage;}")
