@@ -71,6 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ops::rows::LocateRowResponse,
         analysis::stats::ValueCount,
         analysis::stats::ColumnStats,
+        ops::stats::ColumnStatsPayload,
         ops::histogram::HistogramPayload,
         ops::histogram::HistogramRange,
         ops::time::TimeAnalysisPayload,
@@ -102,6 +103,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         jobs::JobInfo,
         jobs::JobProgress,
     );
+    // Use the same omitted-field defaults as native and CLI requests.
+    let input = serde_json::json!({"projectId": uuid::Uuid::nil(), "column": ""});
+    let time: ops::time::TimeAnalysisPayload = serde_json::from_value(input.clone())?;
+    let stats: ops::stats::ColumnStatsPayload = serde_json::from_value(input.clone())?;
+    let histogram: ops::histogram::HistogramPayload = serde_json::from_value(input)?;
+    let defaults = serde_json::json!({
+        "time": {
+            "gapSeconds": time.gap_seconds,
+            "sessionMinutes": time.session_minutes,
+            "burstWindowSeconds": time.burst_window_seconds,
+            "burstMin": time.burst_min,
+        },
+        "stats": {"rareMax": stats.rare_max, "bucketCount": histogram.buckets},
+    });
+    out.push_str(&format!(
+        "\nexport const analysisDefaults = {} as const;\n",
+        serde_json::to_string_pretty(&defaults)?
+    ));
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src/lib/generated/engine.ts");
     if env::args().any(|arg| arg == "--check") {
         if fs::read_to_string(&path).ok().as_deref() != Some(out.as_str()) {

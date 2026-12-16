@@ -179,11 +179,7 @@ export interface LoadPresetArgs {
   source: string;
 }
 
-export interface ColumnStatsArgs extends QuerySpec, RequestOwned {
-  projectId: string;
-  column: string;
-  rareMax?: number;
-}
+export type ColumnStatsArgs = Omit<Wire.ColumnStatsPayload, keyof QuerySpec> & QuerySpec & RequestOwned;
 
 type FilteredRequest<T> = Omit<T, keyof QueryFilters> & Partial<QueryFilters> & RequestOwned;
 
@@ -333,6 +329,10 @@ function queryFields(args: Partial<QuerySpec>, missing?: null): Wire.QuerySpec {
 
 function invokeOwned<T>(command: string, wire: Record<string, unknown>, owner: RequestOwned): Promise<T> {
   return invoke<T>(command, { ...wire, requestId: owner.requestId });
+}
+
+function invokePayload<T>(command: string, { requestId, ...payload }: RequestOwned): Promise<T> {
+  return invoke<T>(command, { payload, requestId });
 }
 
 function rethrowConflict(projectId: string, error: unknown): never {
@@ -496,14 +496,7 @@ class NativeBackend implements Backend {
   }
 
   columnStats(args: ColumnStatsArgs): Promise<ColumnStats> {
-    return invokeOwned("column_stats", {
-      payload: {
-        projectId: args.projectId,
-        column: args.column,
-        rareMax: args.rareMax ?? 1,
-        ...queryFields(args),
-      },
-    }, args);
+    return invokePayload("column_stats", args);
   }
 
   listProjectTags(args: ListProjectTagsArgs): Promise<Wire.TagInventory> {
@@ -513,33 +506,11 @@ class NativeBackend implements Backend {
   }
 
   histogram(args: HistogramArgs): Promise<Histogram> {
-    return invokeOwned("histogram", {
-      payload: {
-        asDatetime: args.asDatetime ?? false,
-        projectId: args.projectId,
-        column: args.column,
-        buckets: args.buckets ?? 50,
-        ...filterFields(args, null),
-        range: args.range ?? null,
-        focus: args.focus ?? false,
-        ...(args.tagBreakdown ? { tagBreakdown: true } : {}),
-      },
-    }, args);
+    return invokePayload("histogram", args);
   }
 
   timeAnalysis(args: TimeAnalysisArgs): Promise<TimeAnalysis> {
-    return invokeOwned("time_analysis", {
-      payload: {
-        asDatetime: args.asDatetime ?? false,
-        projectId: args.projectId,
-        column: args.column,
-        gapSeconds: args.gapSeconds ?? 60,
-        sessionMinutes: args.sessionMinutes ?? 30,
-        burstWindowSeconds: args.burstWindowSeconds ?? 60,
-        burstMin: args.burstMin ?? 10,
-        ...filterFields(args, null),
-      },
-    }, args);
+    return invokePayload("time_analysis", args);
   }
 
   queryProjectRows(
@@ -558,28 +529,19 @@ class NativeBackend implements Backend {
   }
 
   locateProjectRow(args: LocateProjectRowArgs): Promise<LocateProjectRowResponse> {
-    const { requestId: _owner, ...payload } = args;
-    return invokeOwned("locate_project_row", { payload }, args);
+    return invokePayload("locate_project_row", args);
   }
 
   getCell(args: GetCellArgs): Promise<GetCellResult> {
-    return invokeOwned("get_cell", {
-      payload: {
-        projectId: args.projectId,
-        rowIndex: args.rowIndex,
-        columnId: args.columnId,
-      },
-    }, args);
+    return invokePayload("get_cell", args);
   }
 
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult> {
-    const { requestId: _owner, ...payload } = args;
-    return invokeOwned("get_row_cells", { payload }, args);
+    return invokePayload("get_row_cells", args);
   }
 
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse> {
-    const { requestId, ...payload } = args;
-    return invokeOwned("group_tree", { payload }, { requestId });
+    return invokePayload("group_tree", args);
   }
 
   openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary> {

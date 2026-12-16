@@ -481,3 +481,18 @@ test("ambiguous delete replies are reconciled against the same case before recor
     });
   }
 });
+
+test("analysis payloads omit request ownership and leave missing options to the engine", async () => {
+  const calls: unknown[] = [];
+  const args = { projectId: "case", column: "c1", requestId: "owned" };
+  await withBackend((command, payload) => { calls.push([command, payload]); }, async api => {
+    await api.timeAnalysis(args);
+    await api.histogram({ ...args, focus: false, tagBreakdown: true, bookmarkedOnly: false });
+  });
+  assert.deepEqual(calls, [
+    ["time_analysis", { requestId: "owned", payload: { projectId: "case", column: "c1" } }],
+    ["histogram", { requestId: "owned", payload: {
+      projectId: "case", column: "c1", focus: false, tagBreakdown: true, bookmarkedOnly: false,
+    } }],
+  ]);
+});

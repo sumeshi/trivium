@@ -274,6 +274,7 @@ position: number | null,
 result_token?: string, total_rows: number, total_filtered_rows: number, };
 export type ValueCount = { value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
+export type ColumnStatsPayload = { projectId: string, column: string, rareMax?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type HistogramPayload = { projectId: string, column: string,
 /**
  * Interpret the chosen column as datetime without changing source values.
@@ -356,3 +357,16 @@ export type JobInfo = { id: number, kind: JobKind, projectId: string | null,
  */
 requestId?: string, };
 export type JobProgress = { id: number, kind: JobKind, done: number, total: number | null, message: string | null, };
+
+export const analysisDefaults = {
+  "time": {
+    "gapSeconds": 60,
+    "sessionMinutes": 30,
+    "burstWindowSeconds": 60,
+    "burstMin": 10
+  },
+  "stats": {
+    "rareMax": 1,
+    "bucketCount": 50
+  }
+} as const;

@@ -6,10 +6,15 @@ export type FormatCatalogEntry = Wire.FormatCatalogEntry;
 export type FormatCondition = Wire.FormatCondition;
 export type FormatValidation = Wire.FormatValidation;
 
-const VALIDATIONS: readonly FormatValidation[] = ["ipv4-like", "ipv6-like", "domain-like", "http-url-like",
-  "ipv6", "ipv4-cidr", "ipv6-cidr", "ip-port", "http-url", "domain",
-  "email", "mac", "windows-sid", "uuid", "cve", "defanged-ipv4", "defanged-url", "defanged-domain",
-  "powershell-encoded", "jwt", "pem", "ssh-public-key", "bitlocker-recovery-key", "base64", "hex"];
+const VALIDATIONS = {
+  "ipv4-like": true, "ipv6-like": true, "domain-like": true, "http-url-like": true,
+  "ipv6": true, "ipv4-cidr": true, "ipv6-cidr": true, "ip-port": true,
+  "http-url": true, "domain": true, "email": true, "mac": true,
+  "windows-sid": true, "uuid": true, "cve": true, "defanged-ipv4": true,
+  "defanged-url": true, "defanged-domain": true, "powershell-encoded": true, "jwt": true,
+  "pem": true, "ssh-public-key": true, "bitlocker-recovery-key": true, "base64": true,
+  "hex": true,
+} satisfies Record<FormatValidation, true>;
 
 /** Field order can change during a persisted JSON round trip. */
 export function formatDefinitionKey(value: FormatDefinition): string {
@@ -27,7 +32,7 @@ export function isFormatDefinition(value: unknown): value is FormatDefinition {
     || typeof value.name !== "string" || !value.name.trim() || typeof value.pattern !== "string") return false;
   if (Object.keys(value).some(field => !DEFINITION_FIELDS.has(field))) return false;
   if (value.valueGroup !== undefined && typeof value.valueGroup !== "string") return false;
-  if (value.validation !== undefined && !VALIDATIONS.includes(value.validation as FormatValidation)) return false;
+  if (value.validation !== undefined && (typeof value.validation !== "string" || !Object.hasOwn(VALIDATIONS, value.validation))) return false;
   return value.examples === undefined || (Array.isArray(value.examples) && value.examples.every(example =>
     record(example) && Object.keys(example).every(field => field === "text" || field === "values")
     && typeof example.text === "string" && Array.isArray(example.values)

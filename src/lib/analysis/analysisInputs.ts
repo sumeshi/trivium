@@ -1,3 +1,5 @@
+import { analysisDefaults } from "../generated/engine.ts";
+
 export interface TimeAnalysisInputs {
   // Null is uninitialized. An empty string is an explicit choice.
   column: string | null;
@@ -9,10 +11,7 @@ export interface TimeAnalysisInputs {
 
 export const DEFAULT_TIME_ANALYSIS_INPUTS: Readonly<TimeAnalysisInputs> = {
   column: null,
-  gapSeconds: 60,
-  sessionMinutes: 30,
-  burstWindowSeconds: 60,
-  burstMin: 10,
+  ...analysisDefaults.time,
 };
 
 export interface ColumnStatsInputs {
@@ -25,8 +24,7 @@ export interface ColumnStatsInputs {
 export const DEFAULT_COLUMN_STATS_INPUTS: Readonly<ColumnStatsInputs> = {
   column: "",
   histogramMode: "auto",
-  rareMax: 1,
-  bucketCount: 50,
+  ...analysisDefaults.stats,
 };
 
 export interface TimelineInputs {

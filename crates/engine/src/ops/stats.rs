@@ -9,12 +9,13 @@ use crate::store::ProjectsStore;
 use super::analysis_data::{AnalysisSource, SelectedRows};
 use super::query::QuerySpec;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct ColumnStatsPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub column: String,
     #[serde(default = "default_rare_max", rename = "rareMax")]
+    #[ts(as = "Option<f64>", optional)]
     pub rare_max: u64,
     /// Applied QuerySpec. Stats describe the current result, not the whole
     /// project, when a search/filter is active.

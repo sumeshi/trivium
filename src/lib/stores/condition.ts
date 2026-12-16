@@ -10,19 +10,14 @@ import {
   type FilterConditionOp,
 } from "../filters/conditionFilters.ts";
 
-export const COMPARE_OPS: Array<{ value: CompareOp; label: string }> = [
-  { value: "eq", label: "=" },
-  { value: "ne", label: "≠" },
-  { value: "gt", label: ">" },
-  { value: "lt", label: "<" },
-  { value: "ge", label: "≥" },
-  { value: "le", label: "≤" },
-  { value: "contains", label: "contains" },
-  { value: "startsWith", label: "starts" },
-  { value: "endsWith", label: "ends" },
-  { value: "regex", label: "regex" },
-  { value: "in", label: "in" },
-];
+const OP_LABELS = {
+  eq: "=", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
+  contains: "contains", startsWith: "starts", endsWith: "ends", regex: "regex", in: "in",
+} satisfies Record<CompareOp, string>;
+
+export const COMPARE_OPS = (Object.keys(OP_LABELS) as CompareOp[]).map(value => ({
+  value, label: OP_LABELS[value],
+}));
 
 export interface EditorCondition {
   type: "condition";
@@ -552,10 +547,9 @@ export function createConditionState(scope: {
     removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };
 }
 
-const COMPARE_OP_SET = new Set<string>(COMPARE_OPS.map(option => option.value));
 
 export function isCompareOp(value: unknown): value is CompareOp {
-  return typeof value === "string" && COMPARE_OP_SET.has(value);
+  return typeof value === "string" && Object.hasOwn(OP_LABELS, value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
