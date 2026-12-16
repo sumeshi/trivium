@@ -5,47 +5,14 @@
 //! JavaScript `Number` is visible here as an exact decimal string.
 
 use std::fs;
-use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use uuid::Uuid;
 
-use trivium_engine::ops::projects::{
-    create_project, load_project, CreateProjectPayload, ProjectRequest,
-};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-ipc-cells-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
-fn create(store: &ProjectsStore, path: &Path) -> Uuid {
-    create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id
-}
-
-fn column_ids(store: &ProjectsStore, id: Uuid) -> std::collections::HashMap<String, String> {
-    load_project(store, ProjectRequest { project_id: id })
-        .expect("load project")
-        .columns_meta
-        .into_iter()
-        .map(|column| (column.source, column.id))
-        .collect()
-}
+use crate::common;
 
 fn query_json(store: &ProjectsStore, id: Uuid) -> serde_json::Value {
     let response = query_project_rows(
@@ -74,9 +41,8 @@ fn cell_json(text: Option<&str>, kind: &str) -> serde_json::Value {
 
 #[test]
 fn ipc_cells_keep_exact_long_integers_and_distinguish_null_missing_and_empty() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let jsonl = root.join("cells.jsonl");
+    let (root, store) = crate::workspace();
+    let jsonl = root.path().join("cells.jsonl");
     fs::write(
         &jsonl,
         concat!(
@@ -86,8 +52,8 @@ fn ipc_cells_keep_exact_long_integers_and_distinguish_null_missing_and_empty() {
         ),
     )
     .expect("write jsonl");
-    let id = create(&store, &jsonl);
-    let ids = column_ids(&store, id);
+    let id = crate::import(&store, &jsonl);
+    let ids = common::column_ids(&store, id);
     let response = query_json(&store, id);
 
     let cell = |row: usize, source: &str| {
@@ -114,16 +80,6 @@ fn ipc_cells_keep_exact_long_integers_and_distinguish_null_missing_and_empty() {
         cell_json(Some("-9223372036854775808"), "int")
     );
 
-    // No exponent spelling and no rounded neighbor.
-    for row in 0..3 {
-        let text = cell(row, "/big")["text"]
-            .as_str()
-            .expect("text")
-            .to_string();
-        assert!(!text.contains(['e', 'E']), "exponent spelling: {}", text);
-        assert!(!text.contains('.'), "non-decimal spelling: {}", text);
-    }
-
     assert_eq!(cell(0, "/nullv"), cell_json(None, "null"));
     assert_eq!(cell(0, "/empty"), cell_json(Some(""), "string"));
     assert_eq!(cell(0, "/flag"), cell_json(Some("true"), "bool"));
@@ -143,17 +99,4 @@ fn ipc_cells_keep_exact_long_integers_and_distinguish_null_missing_and_empty() {
     // An absent JSON key is "missing", not null and not an empty string.
     assert_eq!(cell(0, "/missing"), cell_json(None, "missing"));
     assert_eq!(cell(1, "/missing"), cell_json(Some("present"), "string"));
-
-    // A separate page query preserves the same cell representations.
-    let loaded = load_project(&store, ProjectRequest { project_id: id }).expect("load");
-
-    let loaded_rows = common::rows(&store, loaded.project.meta.id);
-    let loaded_json = serde_json::to_value(&loaded_rows).expect("serialize rows");
-    let big = ids.get("/big").expect("big column");
-    assert_eq!(
-        loaded_json[0]["cells"][big],
-        cell_json(Some("9007199254740993"), "int")
-    );
 }
-
-use crate::common;

@@ -5,22 +5,13 @@ use std::path::{Path, PathBuf};
 use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::{AnyValue, TimeUnit};
-use uuid::Uuid;
 
 use trivium_engine::ops::export::ExportProjectPayload;
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
-use trivium_engine::ops::{export, projects, rows};
-use trivium_engine::store::ProjectsStore;
+use trivium_engine::ops::{export, rows};
 use trivium_engine::value_utils::anyvalue_to_search_string;
 
 use crate::common;
-
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-precision-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
 
 fn write_bigint_fixture(root: &Path) -> PathBuf {
     // Deliberately stored in descending order: an f64 sort ties the two huge
@@ -36,22 +27,9 @@ fn write_bigint_fixture(root: &Path) -> PathBuf {
 
 #[test]
 fn sort_search_and_export_keep_i64_max_precision() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_bigint_fixture(&root);
-
-    let summary = projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    let id = summary.meta.id;
+    let (root, store) = crate::workspace();
+    let path = write_bigint_fixture(root.path());
+    let id = crate::import(&store, &path);
     let ids = common::column_ids(&store, id);
     let event_id = common::id(&ids, "eventid");
 
@@ -106,7 +84,7 @@ fn sort_search_and_export_keep_i64_max_precision() {
         "search must match the exact i64::MAX digits"
     );
 
-    let destination = root.join("export.csv");
+    let destination = root.path().join("export.csv");
     export::export_project(
         &store,
         ExportProjectPayload {
@@ -138,8 +116,6 @@ fn sort_search_and_export_keep_i64_max_precision() {
         !exported.contains("9223372036854776000"),
         "export must not contain the f64-rounded value"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]

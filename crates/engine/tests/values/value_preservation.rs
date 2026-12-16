@@ -2,7 +2,6 @@
 //! round through floating point.
 
 use std::fs;
-use std::path::{Path, PathBuf};
 use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::json;
@@ -11,45 +10,11 @@ use uuid::Uuid;
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::import_preview::{preview_import, PreviewImportPayload};
-use trivium_engine::ops::projects::{
-    create_project, load_project, CreateProjectPayload, ProjectRequest,
-};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::read_original_records;
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
-
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-values-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
-fn create(store: &ProjectsStore, path: &Path) -> Uuid {
-    create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id
-}
-
-fn column_ids(store: &ProjectsStore, id: Uuid) -> std::collections::HashMap<String, String> {
-    load_project(store, ProjectRequest { project_id: id })
-        .expect("load project")
-        .columns_meta
-        .into_iter()
-        .map(|column| (column.source, column.id))
-        .collect()
-}
 
 fn query(
     store: &ProjectsStore,
@@ -92,8 +57,7 @@ fn cell(
 
 #[test]
 fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let (root, store) = crate::workspace();
     let numbers = ["1E3", "1e3", "1e+3", "-1E-003", "1.2300", "-0"];
     let records: Vec<_> = numbers
         .iter()
@@ -125,8 +89,8 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
             "{name}"
         );
 
-        let id = create(&store, &path);
-        let columns = column_ids(&store, id);
+        let id = crate::import(&store, &path);
+        let columns = common::column_ids(&store, id);
         let reading = &columns["/reading"];
         let array = &columns["/array"];
         let rows = query(&store, id, QuerySpec::default());
@@ -183,9 +147,8 @@ fn json_number_spelling_survives_preview_import_exact_search_and_csv_export() {
 
 #[test]
 fn csv_cell_text_is_stored_and_exported_verbatim() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let csv = root.join("values.csv");
+    let (root, store) = crate::workspace();
+    let csv = root.path().join("values.csv");
     fs::write(
         &csv,
         "id,n,ts,note\n\
@@ -194,8 +157,8 @@ fn csv_cell_text_is_stored_and_exported_verbatim() {
          ,-9223372036854775808,2024-01-03,\"line1\nline2\"\n",
     )
     .expect("write csv");
-    let id = create(&store, &csv);
-    let ids = column_ids(&store, id);
+    let id = crate::import(&store, &csv);
+    let ids = common::column_ids(&store, id);
 
     let response = query(&store, id, QuerySpec::default());
     assert_eq!(response.total_rows, 3);
@@ -218,7 +181,7 @@ fn csv_cell_text_is_stored_and_exported_verbatim() {
     assert_eq!(cell(&response, 1, note_column), json!("  padded  "));
     assert_eq!(cell(&response, 2, note_column), json!("line1\nline2"));
 
-    let destination = root.join("out.csv");
+    let destination = root.path().join("out.csv");
     export_project(
         &store,
         ExportProjectPayload {
@@ -243,8 +206,7 @@ fn csv_cell_text_is_stored_and_exported_verbatim() {
 
 #[test]
 fn single_column_csv_preserves_sparse_rows_and_a_literal_leading_bom_in_its_header() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let (root, store) = crate::workspace();
     let source = root.path().join("sparse.jsonl");
     let header = "\u{feff}value";
     fs::write(
@@ -262,8 +224,8 @@ fn single_column_csv_preserves_sparse_rows_and_a_literal_leading_bom_in_its_head
         ),
     )
     .unwrap();
-    let id = create(&store, &source);
-    let ids = column_ids(&store, id);
+    let id = crate::import(&store, &source);
+    let ids = common::column_ids(&store, id);
     for sorted in [false, true] {
         let path = root.path().join(format!("export-{sorted}.csv"));
         let export = export_project(
@@ -285,8 +247,8 @@ fn single_column_csv_preserves_sparse_rows_and_a_literal_leading_bom_in_its_head
         )
         .unwrap();
         assert_eq!(export.rows, 5);
-        let restored = create(&store, &path);
-        let restored_columns = column_ids(&store, restored);
+        let restored = crate::import(&store, &path);
+        let restored_columns = common::column_ids(&store, restored);
         let column = &restored_columns[header];
         let rows = common::rows(&store, restored);
         let values: Vec<_> = rows
@@ -303,9 +265,8 @@ fn single_column_csv_preserves_sparse_rows_and_a_literal_leading_bom_in_its_head
 
 #[test]
 fn json_scalars_keep_exact_text_and_null_stays_null() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let jsonl = root.join("values.jsonl");
+    let (root, store) = crate::workspace();
+    let jsonl = root.path().join("values.jsonl");
     fs::write(
         &jsonl,
         concat!(
@@ -315,8 +276,8 @@ fn json_scalars_keep_exact_text_and_null_stays_null() {
         ),
     )
     .expect("write jsonl");
-    let id = create(&store, &jsonl);
-    let ids = column_ids(&store, id);
+    let id = crate::import(&store, &jsonl);
+    let ids = common::column_ids(&store, id);
     let response = query(&store, id, QuerySpec::default());
 
     let n = ids.get("/n").expect("n");
@@ -350,16 +311,15 @@ fn json_scalars_keep_exact_text_and_null_stays_null() {
 
 #[test]
 fn adjacent_long_integers_compare_without_rounding() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let csv = root.join("longs.csv");
+    let (root, store) = crate::workspace();
+    let csv = root.path().join("longs.csv");
     fs::write(
         &csv,
         "n\n9007199254740992\n9007199254740993\n18446744073709551614\n18446744073709551615\n",
     )
     .expect("write csv");
-    let id = create(&store, &csv);
-    let ids = column_ids(&store, id);
+    let id = crate::import(&store, &csv);
+    let ids = common::column_ids(&store, id);
     let n = ids.get("n").expect("n");
 
     let hits = query(
@@ -407,12 +367,11 @@ fn adjacent_long_integers_compare_without_rounding() {
 
 #[test]
 fn decimals_and_large_numeric_comparisons_preserve_exact_source_values() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let csv = root.join("mixed.csv");
+    let (root, store) = crate::workspace();
+    let csv = root.path().join("mixed.csv");
     fs::write(&csv, "n\n1.5\n170141183460469231731687303715884105728\n").expect("write csv");
-    let id = create(&store, &csv);
-    let ids = column_ids(&store, id);
+    let id = crate::import(&store, &csv);
+    let ids = common::column_ids(&store, id);
     let n = ids.get("n").expect("n");
 
     for (op, expected) in [(Op::Gt, 2), (Op::Lt, 0), (Op::Ge, 2), (Op::Le, 0)] {
