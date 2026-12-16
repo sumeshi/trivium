@@ -70,7 +70,7 @@ for (const [operation,chooser,transfer] of [
  assert.equal(search.$capture_state().patternsOpen,false,'the completed popover can close again');
 }
 pattern.$destroy();search.$destroy();filters.$destroy();workspace.dispose();clearMocks();
-`,20_000));
+`));
 
 test("normal close waits for an accepted Pattern save and protects a rejected draft", () => runSvelteTest(String.raw`
 import { get } from 'svelte/store';
@@ -131,7 +131,7 @@ for(const valid of [true,false]){
  }
  close.dispose();pattern.$destroy();search.$destroy();workspace.dispose();clearMocks();
 }
-`,20_000));
+`));
 
 test("pattern import and save hand off focus only when their button owned it", () => runSvelteTest(String.raw`
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';

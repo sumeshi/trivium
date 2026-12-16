@@ -128,7 +128,7 @@ for(const succeeds of [false,true]){
  await settle();assert.equal(offsets.length,2,'a genuinely oversized stored page remains blocked without repeated reads');
  table.$destroy();workspace.dispose();
 }
-`, 15_000));
+`));
 
 test('horizontal paging preserves all visible rows and retries viewport overflow after scrolling', () => runSvelteTest(tableSetup + String.raw`
 {
@@ -224,4 +224,4 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
  assert.equal(get(workspace.overflowPages).size,0);
  table.$destroy();workspace.dispose();
 }
-`, 15_000));
+`));

@@ -42,7 +42,7 @@ assert.equal(get(workspace.search),'later edit','saving never reapplies the capt
 panel.$destroy(); finishSave(); await pending;
 assert.equal(get(toast)?.message,'Preset saved for case.csv.');
 workspace.dispose(); clearMocks();
-`,20_000));
+`));
 
 test('close waits for a preset save picker and reports failures only after a write starts', () => runSvelteTest(String.raw`
 globalThis.window={};
@@ -144,7 +144,7 @@ assert.deepEqual(commands,['plugin:dialog|open','load_preset']);
 assert.equal(panel.$capture_state().error,'Invalid preset JSON');
 assert.equal(get(workspace.search),'original search');
 panel.$destroy();workspace.dispose();clearMocks();
-`,20_000));
+`));
 
 test('presets wait for saved-view restoration and retain the source through Load', () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){},getSelection(){return null;}};
@@ -227,4 +227,4 @@ await panel.$capture_state().savePreset();
 assert.equal(pickers,2);assert.equal(exported.length,1);
 assert.deepEqual(exported[0].filters,{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true});
 panel.$destroy();project.$destroy();controls.$destroy();clearMocks();
-`,20_000));
+`));

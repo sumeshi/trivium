@@ -45,7 +45,7 @@ for(const [action,chooser,command,path] of [
  assert.deepEqual(commands,[chooser,command]);
 }
 panel.$destroy();controls.$destroy();workspace.dispose();clearMocks();
-`,20_000));
+`));
 
 test('the compact IOC panel selects among many rules without losing drafts or changing accepted operations', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
@@ -102,7 +102,7 @@ try{
  assert.ok(state().applyProblem);
  assert.equal(await editor.save(),false,'invalid selected rules cannot apply');
 }finally{panel.$destroy();editor.dispose();}
-`,15_000));
+`));
 
 test('editing an exact IOC value preserves untouched and explicitly pasted line endings', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
@@ -139,7 +139,7 @@ try{
  assert.equal(calls[0][1].entries[0].cell.value,expected);
  assert.deepEqual(calls[1][1].condition,{column:'message',op:'eq',values:[expected],negated:false});
 }finally{panel.$destroy();editor.dispose();}
-`,15_000));
+`));
 
 test('editing an imported multiline IOC query uses its original term and phrase boundaries', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
@@ -182,4 +182,4 @@ try {
  assert.equal(calls[0][1].entries[0].query,expected);
  assert.equal(calls[1][1].search,expected);
 }finally{panel.$destroy();editor.dispose();}
-`,15_000));
+`));

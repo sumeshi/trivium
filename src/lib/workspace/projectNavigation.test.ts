@@ -137,7 +137,7 @@ finishRead(detail('b'));await selecting;
 assert.equal(app.$capture_state().sidebarOpen,false);
 assert.equal(get(state.projectState).selectedProjectId,'b');
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('a superseded case read cannot dismiss Recent while the newer case is loading', () => runSvelteTest(appFixture + String.raw`
 let readA,readB,resolveA,rejectB;
@@ -270,7 +270,7 @@ assert.equal(get(state.projectState).selectedProjectId,'a');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 assert.deepEqual(loaded,['a','b','a']);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('recovered project reads do not report a failed save on normal close', () => runSvelteTest(appFixture + String.raw`
 failReads.add('a');
@@ -321,7 +321,7 @@ assert.equal(get(state.projectState).retrySavedView,true);
 assert.deepEqual(state.sessions.get('a'),fallback,'the cached view remains available until the replacement initializes');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('switching back before a superseded reload uses the retained view', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('b');
@@ -362,7 +362,7 @@ assert.equal(get(state.projectState).projectDetail.loadedBy,'tab selection');
 assert.equal(get(state.projectState).retrySavedView,false);
 assert.deepEqual(state.sessions.get('a'),fallback);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('tab close holds the live view and its filters until the final save succeeds', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -392,7 +392,7 @@ assert.deepEqual(get(state.projectState).openProjectIds,[]);
 assert.equal(marks,1);
 app.$destroy();clearMocks();
 assert.equal(get(toast),null);
-`,20_000));
+`));
 
 test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
@@ -425,7 +425,7 @@ await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,['b']);
 assert.deepEqual(writes.map(item=>[item.projectId,item.state.search]),[['a','held edits'],['a','held edits']]);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('app close retry persists a failed inactive view without rewriting a successfully saved tab', () => runSvelteTest(appFixture + String.raw`
 const {saveWorkspaceView}=await import('./src/lib/workspace/session.ts');
@@ -467,7 +467,7 @@ await state.close.retry();
 assert.equal(finished,1);
 assert.deepEqual(writes,[['a','held edits'],['a','held edits'],['a','held edits']]);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('app close retries the retained view when the selected tab failed to reopen', () => runSvelteTest(appFixture + String.raw`
 const {saveWorkspaceView}=await import('./src/lib/workspace/session.ts');
@@ -502,7 +502,7 @@ await state.close.retry();
 assert.equal(finished,1);
 assert.deepEqual(writes,['held edits','held edits']);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('a failed temporary-project delete still prevents ordinary close', () => runSvelteTest(appFixture + String.raw`
 await state.projectController.adoptTemporaryProject(summary('temporary'));
@@ -665,7 +665,7 @@ assert.equal(get(state.projectState).selectedProjectId,'a');
 assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results','imported']);
 assert.deepEqual(loaded,['a']);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('an earlier group result opens in the background while Import and open is running', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -704,7 +704,7 @@ assert.deepEqual(get(state.projectState).openProjectIds,['a','group-results','im
 assert.deepEqual(loaded,['a','imported']);
 assert.equal(app.$capture_state().sidebarOpen,false);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('an earlier Nearby result does not cancel a reload of its source', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -730,7 +730,7 @@ await reloading;
 assert.equal(get(state.projectState).projectDetail.loadedBy,'explicit reload');
 assert.deepEqual(loaded,['a','a']);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('window close focuses an unsaved theme even with no active case', () => runSvelteTest(appFixture + String.raw`
 let dirty=true,focused=0;
@@ -747,7 +747,7 @@ dirty=false;
 await state.close.request();
 assert.equal(finished,1);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('window close protects date/time drafts and Keep open restores a failed Apply', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -805,7 +805,7 @@ assert.equal(format.$capture_state().pattern,pattern);
 assert.equal(format.$capture_state().saveError,'Disk full');
 assert.match(project.unsavedDraftMessage(),/date\/time/);
 format.$destroy();table.$destroy();project.$destroy();app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('close retry cleans up a cancelled analysis whose first deletion failed', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -845,7 +845,7 @@ assert.deepEqual(get(state.projectState).openProjectIds,['a','b','late-result'])
 assert.deepEqual(loaded,['a','b']);
 app.$destroy();
 clearMocks();
-`,20_000));
+`));
 
 test('an extraction finishing after its last source tab closes opens its result', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -863,7 +863,7 @@ assert.equal(get(state.projectState).projectDetail.project.meta.id,'late-result'
 assert.deepEqual(loaded,['a','late-result']);
 app.$destroy();
 clearMocks();
-`,20_000));
+`));
 
 test('refreshing Recent does not activate a background extraction during Import and open', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -907,7 +907,7 @@ assert.deepEqual(get(state.projectState).openProjectIds,['extracted','imported']
 assert.deepEqual(loaded,['a','imported']);
 assert.equal(app.$capture_state().sidebarOpen,false);
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('the first read of a late extraction can fail without blocking close', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
@@ -924,7 +924,7 @@ assert.equal(finished,1);
 assert.deepEqual(deleted,['late-result']);
 app.$destroy();
 clearMocks();
-`,20_000));
+`));
 
 test('Close others keeps the target workspace and never deletes saved cases or loads closing tabs', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
@@ -963,7 +963,7 @@ assert.deepEqual(writes,['local']);
 await state.handleCloseTab('b');
 assert.deepEqual(get(state.projectState).openProjectIds,['a'],'inactive close must not need a second write');
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('Close all checks drafts before any tab changes, while Close others can keep a dirty active tab', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');
@@ -1010,7 +1010,7 @@ await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(deleted,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'b');
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('failed Recent deletion restores its tab without leaving a protected neighboring view', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('b');
@@ -1043,7 +1043,7 @@ assert.equal(get(state.projectState).selectedProjectId,'b');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'b');
 assert.equal(snapshots,0,'the failed delete cannot retire the protected view');
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('a confirmed delete with a lost acknowledgement preserves the other selected tab', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('b');
@@ -1078,7 +1078,7 @@ assert.equal(get(state.projectState).projectDetail.project.meta.id,'b');
 await state.close.request();
 assert.equal(finished,1,'confirmed deletion does not leave a failed save');
 app.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('Close all retires the active tab first, drains temporary cleanup and never loads adjacent cases', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');await state.handleSelectProject('b');

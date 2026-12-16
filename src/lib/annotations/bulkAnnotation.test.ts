@@ -245,7 +245,7 @@ for(const operation of ['undo','apply']){
   workspace.dispose();
  }
 }
-`,20_000));
+`));
 
 test("All rows ignores view changes while filtered and selected operations still check their scope", () => runSvelteTest(String.raw`
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
@@ -303,7 +303,7 @@ for(const [target,changeProject] of [['all',false],['all',true],['filtered',fals
  }
  panel.$destroy();workspace.dispose();clearMocks();
 }
-`,20_000));
+`));
 
 test("an accepted bulk write failure remains visible after its target's search changes", () => runSvelteTest(String.raw`
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';

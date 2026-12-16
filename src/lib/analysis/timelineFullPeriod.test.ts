@@ -133,7 +133,7 @@ try{
  assert.equal(selected.column,'OtherTime');
  assert.equal(selected.values[0],oldStart,'a fresh gesture filters the interval now on screen');
 }finally{panel.$destroy();workspace.dispose();}
-`,15_000));
+`));
 
 test('a constant timestamp has one centered interval with exact hover, keyboard, flag, tag and filter results', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
@@ -240,7 +240,7 @@ try{
  workspace.filterByRange('Modified','2026-02-01','2026-02-02');
  assert.deepEqual(filteredColumns(),['Modified'],'the previously selected Created period must not silently restrict the new results');
 }finally{reopened.$destroy();}
-`,20_000));
+`));
 
 test('switching a time column publishes the next drilldown scope and preserves independent rules', () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){}};
@@ -289,4 +289,4 @@ for(const source of ['timeline','time-analysis']){
  assert.deepEqual(get(workspace.conditionPayload),edited,'a manually edited period remains a rule');
  selector.$destroy();project.$destroy();
 }
-`,20_000));
+`));

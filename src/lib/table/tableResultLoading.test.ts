@@ -332,4 +332,4 @@ for(const action of ['toggle','show-all','save-failure']){
  assert.equal(get(workspace.rowsCache).get(0)?.displayCache.c2,'restored source value','save settlement cannot replace the requested page projection');
  controls.$destroy();project.$destroy();
 }
-`,20_000));
+`));

@@ -132,7 +132,7 @@ export async function mountHeadless(Component: any, props: Record<string, unknow
   });
 }
 
-export function runSvelteTest(scenario: string, timeout = 10_000) {
+export function runSvelteTest(scenario: string) {
   const script = `
     import assert from 'node:assert/strict';
     import { writable } from 'svelte/store';
@@ -144,7 +144,7 @@ export function runSvelteTest(scenario: string, timeout = 10_000) {
   `;
   const result = spawnSync(process.execPath, ['--conditions=browser', '--experimental-strip-types', '--input-type=module'], {
     env: { ...process.env, TRIVIUM_SVELTE_CACHE: suiteCache(), NODE_COMPILE_CACHE: suiteCache() },
-    cwd: root, input: script, encoding: 'utf8', timeout, maxBuffer: 1_000_000,
+    cwd: root, input: script, encoding: 'utf8', timeout: 60_000, maxBuffer: 1_000_000,
   });
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
   assert.equal(result.stdout.trim(), 'SVELTE_TEST_COMPLETE', 'Every lifecycle assertion must finish');

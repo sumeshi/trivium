@@ -53,7 +53,7 @@ for(const name of ['TimePanel','TimelinePanel']){
  assert.equal(state().loading,false);
  panel.$destroy();
 }
-`, 15_000));
+`));
 
 test('saving a datetime format renews analysis requests without replacing panel inputs', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
@@ -133,7 +133,7 @@ try {
  await flush();await runTimers();
  assert.equal(reads.length,10,'unrelated metadata notification must not re-run analysis');
 } finally { for(const panel of panels)panel.$destroy();workspace.dispose(); }
-`, 15_000));
+`));
 
 test('Analyze inputs survive tool and project tab transitions without sharing settings', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');

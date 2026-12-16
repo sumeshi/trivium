@@ -71,7 +71,7 @@ project.pauseForClose();await project.flushForClose();
 assert.equal(saves.at(-1).state.logicalRow,0,'close saves the pending reset instead of the previous scrolled position');
 assert.equal(saves.at(-1).state.flagFilter,'safe');
 search.$destroy();project.$destroy();
-`,20_000));
+`));
 
 test('search Enter leaves IME confirmation alone on Chromium and WebKit', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
@@ -174,7 +174,7 @@ await settle();
 state().openExportDialog();
 assert.equal(state().exportSnapshot.search,'pending');
 list.$destroy();preset.$destroy();project.$destroy();clearMocks();
-`,20_000));
+`));
 
 test('bulk edits and extraction wait for the new search even when result counts match', () => runSvelteTest(projectFixture + String.raw`
 const bulk=await mountHeadless(await compileHeadless('annotations/BulkControls'));
@@ -210,7 +210,7 @@ await runBoth();
 assert.equal(edits[1].search,'keep');assert.equal(edits[1].memo,null);
 assert.equal(scans[1].search,'keep');
 bulk.$destroy();extract.$destroy();project.$destroy();
-`,20_000));
+`));
 
 test('Alt arrows navigate rules once while focus stays on the same tool', () => runSvelteTest(projectFixture + String.raw`
 document.getElementById=()=>null;
@@ -232,4 +232,4 @@ assert.equal(event.defaultPrevented,true);
 assert.equal(state().activeTool,'timeline');
 assert.equal(workspace.snapshotHistory().index,0);
 tools.$destroy();project.$destroy();
-`,20_000));
+`));

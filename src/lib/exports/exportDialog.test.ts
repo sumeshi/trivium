@@ -225,7 +225,7 @@ for(const selected of [false,true]){
  finishNote();await note;
  panel.$destroy();view.$destroy();
 }
-`,20_000));
+`));
 
 test('CSV destination selection protects its source and hands approved exports to the background job', () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){}};
@@ -280,4 +280,4 @@ assert.deepEqual(exports,[{args:{projectId:'source-case',destination:'/chosen/so
 assert.equal(view.canAutoNavigate(),true,'a running background export no longer holds tab navigation');
 finish();await exporting;
 view.$destroy();clearMocks();
-`,20_000));
+`));

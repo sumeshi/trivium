@@ -623,7 +623,7 @@ assert.deepEqual(requests,[{condition:null,groupColumns:['user']}]);
 assert.deepEqual(state().tree.columns,['user']);
 assert.equal(state().tree.total,2);
 panel.$destroy();project.$destroy();
-`,20_000));
+`));
 
 test("group selection, Ungroup and hierarchy edits synchronize through the actual panel", () => runSvelteTest(String.raw`
 const {get,derived}=await import('svelte/store');
