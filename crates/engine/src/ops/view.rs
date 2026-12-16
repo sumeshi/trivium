@@ -140,7 +140,11 @@ fn strings(value: &Value) -> bool {
 fn valid_format(value: &Value) -> bool {
     use crate::formats::FormatDefinition;
     value.is_object()
-        && ["examples", "valueGroup", "validation"]
+        && value.get("examples").is_none_or(|v| {
+            v.as_array()
+                .is_some_and(|items| items.iter().all(Value::is_object))
+        })
+        && ["valueGroup", "validation"]
             .iter()
             .all(|key| value.get(key).is_none_or(|v| !v.is_null()))
         && FormatDefinition::deserialize(value).is_ok_and(|f| {
@@ -199,9 +203,10 @@ fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
                     .is_some_and(|items| items.iter_mut().all(|item| valid_editor_node(item, ids)))
                 && node.get("snippets").is_none_or(|v| {
                     v.as_array().is_some_and(|items| {
-                        items
-                            .iter()
-                            .all(|item| unique_id(item, ids) && valid_format(&item["format"]))
+                        (items.is_empty() || node["id"] == "root")
+                            && items
+                                .iter()
+                                .all(|item| unique_id(item, ids) && valid_format(&item["format"]))
                     })
                 })
         }
@@ -364,4 +369,30 @@ pub fn save_view_state(
         },
     )?;
     Ok(saved.then(|| revision(Some(&bytes))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_conditions_match_the_editor() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/view_conditions.json"
+        ))
+        .unwrap();
+        for mut case in cases {
+            let expected = case.as_object_mut().unwrap().remove("valid").unwrap();
+            let mut root =
+                serde_json::json!({"type":"group","id":"root","kind":"and","collapsed":false});
+            root.as_object_mut()
+                .unwrap()
+                .append(case.as_object_mut().unwrap());
+            assert_eq!(
+                expected,
+                valid_editor_node(&mut root, &mut HashSet::new()),
+                "{root}"
+            );
+        }
+    }
 }

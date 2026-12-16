@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { get } from "svelte/store";
 
@@ -224,11 +225,10 @@ test("canonical composite flags restore from the current DTO", () => {
   assert.deepEqual(viewStateWarnings(malformed, columns), ["flag filter"]);
 });
 
-test("saved editor IDs are unique across branches and displayed values match the query", () => {
-  const leaf = condition.children[0];
-  const restore = (children: unknown[]) => savedViewFromUnknown(stored({ condition: { ...condition, children } }), columns);
-  assert.equal(restore([leaf, { ...condition, id: "nested" }]), null);
-  assert.equal(restore([{ ...leaf, id: "root" }]), null);
-  assert.equal(restore([{ ...leaf, sourceValues: ["other"] }]), null);
-  assert.ok(restore([{ ...leaf, value: "a,b,c", sourceValues: ["a,b", "c"] }]));
+test("saved conditions match engine validation", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../../tests/fixtures/view_conditions.json", import.meta.url), "utf8"));
+  for (const { valid, ...fields } of cases) {
+    const state = stored({ condition: { ...condition, ...fields } });
+    assert.equal(savedViewFromUnknown(state, columns) !== null, valid, JSON.stringify(fields));
+  }
 });

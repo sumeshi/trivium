@@ -2,7 +2,7 @@ import type { ViewState } from "../types";
 import { isCompareOp, rootGroup, type EditorGroup, type EditorNode } from "../stores/condition.ts";
 import type { SavedView } from "./viewState";
 import { isFlagFilterValue } from "../filters/flagFilters.ts";
-import { isColumnDisplayFormat, type ColumnDisplayFormat } from "../analysis/dateDisplay.ts";
+import { isColumnDisplayFormat } from "../analysis/dateDisplay.ts";
 import { isFormatDefinition } from "../patterns/formats.ts";
 import { GROUP_GRANULARITIES, MAX_GROUP_LEVELS, type SavedGroupFilter, type SavedGroupPanel } from "../analysis/grouping.ts";
 import type { GroupTreeNode } from "../types";
@@ -29,13 +29,11 @@ function isNode(value: unknown, ids: Set<string>): value is EditorNode {
       typeof value.negated === "boolean" &&
       (value.exact === undefined || typeof value.exact === "boolean") &&
       (value.searchScope === undefined || value.searchScope === true) &&
-      (value.sourceValues === undefined || (Array.isArray(value.sourceValues) &&
-        value.sourceValues.every((item) => typeof item === "string") && value.sourceValues.join(",") === value.value))
+      (value.sourceValues === undefined || (strings(value.sourceValues) && value.sourceValues.join(",") === value.value))
     );
   }
   if (value.type === "format") {
-    return Array.isArray(value.columns)
-      && value.columns.every(column => typeof column === "string") && isFormatDefinition(value.format)
+    return strings(value.columns) && isFormatDefinition(value.format)
       && typeof value.negated === "boolean" && (value.equals === undefined || typeof value.equals === "string");
   }
   if (value.type === "tag") {
@@ -48,7 +46,8 @@ function isNode(value: unknown, ids: Set<string>): value is EditorNode {
       (value.literalEmpty === undefined || value.literalEmpty === true) &&
       Array.isArray(value.children) &&
       value.children.every((child) => isNode(child, ids)) &&
-      (value.snippets === undefined || (Array.isArray(value.snippets) && value.snippets.every(snippet =>
+      (value.snippets === undefined || (Array.isArray(value.snippets)
+        && (value.snippets.length === 0 || value.id === "root") && value.snippets.every(snippet =>
         isRecord(snippet) && uniqueId(snippet.id, ids) && isFormatDefinition(snippet.format))))
     );
   }
@@ -70,17 +69,16 @@ function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(item => typeof item === "string");
 }
 
-function columnWidths(
-  value: Record<string, unknown>,
-  known: Set<string>
-): Record<string, number> {
-  return Object.fromEntries(Object.entries(value).filter(([column]) =>
-    known.has(column)
-  )) as Record<string, number>;
+function positiveWidth(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-function columnFormats(value: Record<string, unknown>, known: Set<string>): Record<string, ColumnDisplayFormat> {
-  return Object.fromEntries(Object.entries(value).filter(([id]) => known.has(id))) as Record<string, ColumnDisplayFormat>;
+function columnMap<T>(value: unknown, validate: (item: unknown) => item is T): value is Record<string, T> {
+  return isRecord(value) && Object.values(value).every(validate);
+}
+
+function knownEntries<T>(value: Record<string, T>, known: Set<string>) {
+  return Object.fromEntries(Object.entries(value).filter(([id]) => known.has(id)));
 }
 
 const groupGranularities = new Set<string>(GROUP_GRANULARITIES.map(([key]) => key));
@@ -148,15 +146,12 @@ export function savedViewFromUnknown(
     || !isFlagFilterValue(value.flagFilter) || typeof value.bookmarkedOnly !== "boolean"
     || !strings(value.hiddenColumns) || (value.sortKey !== null && typeof value.sortKey !== "string")
     || (value.sortDirection !== "asc" && value.sortDirection !== "desc")
-    || !isRecord(value.columnWidths) || Object.values(value.columnWidths).some(width =>
-      typeof width !== "number" || !Number.isFinite(width) || width <= 0)
+    || !columnMap(value.columnWidths, positiveWidth)
     || typeof value.logicalRow !== "number" || !Number.isSafeInteger(value.logicalRow) || value.logicalRow < 0
     || (value.frozenThrough !== undefined && typeof value.frozenThrough !== "string")
-    || (value.noteColumnWidth !== undefined && (typeof value.noteColumnWidth !== "number"
-      || !Number.isFinite(value.noteColumnWidth) || value.noteColumnWidth <= 0))
+    || (value.noteColumnWidth !== undefined && !positiveWidth(value.noteColumnWidth))
     || (value.columnOrder !== undefined && !strings(value.columnOrder))
-    || (value.columnFormats !== undefined && (!isRecord(value.columnFormats)
-      || Object.values(value.columnFormats).some(format => !isColumnDisplayFormat(format))))) {
+    || (value.columnFormats !== undefined && !columnMap(value.columnFormats, isColumnDisplayFormat))) {
     return null;
   }
   const condition = value.condition === null ? rootGroup() : conditionTree(value.condition);
@@ -180,11 +175,11 @@ export function savedViewFromUnknown(
         ? value.sortKey
         : null,
     sortDirection: value.sortDirection,
-    columnWidths: columnWidths(value.columnWidths, known),
+    columnWidths: knownEntries(value.columnWidths, known),
     ...(value.noteColumnWidth !== undefined
       ? { noteColumnWidth: value.noteColumnWidth } : {}),
     ...(Array.isArray(value.columnOrder) ? { columnOrder: [...new Set(knownColumns(value.columnOrder, known))] } : {}),
-    ...(isRecord(value.columnFormats) ? { columnFormats: columnFormats(value.columnFormats, known) } : {}),
+    ...(value.columnFormats ? { columnFormats: knownEntries(value.columnFormats, known) } : {}),
     ...(groupPanel ? { groupPanel } : {}),
     logicalRow: value.logicalRow,
   };
@@ -220,8 +215,8 @@ export function viewStateWarnings(
   }
   if (state.columnOrder?.some((id) => !known.has(id))) warnings.push('column order');
   if (Object.entries(state.columnFormats ?? {}).some(([id, format]) => !known.has(id) || !isColumnDisplayFormat(format))) warnings.push('column formats');
-  if (Object.entries(state.columnWidths).some(([id, width]) => !known.has(id) || !Number.isFinite(width) || width <= 0)) warnings.push('column widths');
-  if (state.noteColumnWidth !== undefined && (!Number.isFinite(state.noteColumnWidth) || state.noteColumnWidth <= 0)) warnings.push('note column width');
+  if (Object.entries(state.columnWidths).some(([id, width]) => !known.has(id) || !positiveWidth(width))) warnings.push('column widths');
+  if (state.noteColumnWidth !== undefined && !positiveWidth(state.noteColumnWidth)) warnings.push('note column width');
   if (state.groupPanel !== undefined && !savedGroupPanel(state.groupPanel, known)) warnings.push("grouping");
   return warnings;
 }
