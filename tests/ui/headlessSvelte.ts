@@ -1,7 +1,9 @@
 /** Real Svelte actions, reactivity, and destruction without mounting browser DOM. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -9,7 +11,25 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 // Compiler/runtime internals have no public TS contract; keep that boundary local.
 const runtimeModule = (name: string) => import(name);
 
+let cacheDir: string | undefined;
+
+function suiteCache() {
+  if (!cacheDir) {
+    const path = mkdtempSync(resolve(tmpdir(), 'trivium-svelte-'));
+    process.once('exit', () => rmSync(path, { recursive: true, force: true }));
+    cacheDir = path;
+  }
+  return cacheDir;
+}
+
 export async function compileHeadless(name: string) {
+  const directory = process.env.TRIVIUM_SVELTE_CACHE ?? suiteCache();
+  const file = resolve(directory, encodeURIComponent(name) + '.mjs');
+  if (!existsSync(file)) await fs.writeFile(file, await compileComponent(name));
+  return (await import(pathToFileURL(file).href)).default;
+}
+
+async function compileComponent(name: string) {
   const { compile, parse } = await runtimeModule('svelte/compiler');
   const filename = resolve(root, 'src/lib/components', `${name}.svelte`);
   let source = await fs.readFile(filename, 'utf8');
@@ -89,7 +109,7 @@ export async function compileHeadless(name: string) {
       : import.meta.resolve(specifier);
     return prefix + JSON.stringify(url);
   });
-  return (await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))).default;
+  return code;
 }
 
 export async function mountHeadless(Component: any, props: Record<string, unknown> = {}) {
@@ -123,9 +143,9 @@ export function runSvelteTest(scenario: string, timeout = 10_000) {
     console.log('SVELTE_TEST_COMPLETE');
   `;
   const result = spawnSync(process.execPath, ['--conditions=browser', '--experimental-strip-types', '--input-type=module'], {
+    env: { ...process.env, TRIVIUM_SVELTE_CACHE: suiteCache(), NODE_COMPILE_CACHE: suiteCache() },
     cwd: root, input: script, encoding: 'utf8', timeout, maxBuffer: 1_000_000,
   });
-  const error = result.stderr?.replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+/g, '<compiled Svelte component>');
-  assert.equal(result.status, 0, result.error?.message ?? error);
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
   assert.equal(result.stdout.trim(), 'SVELTE_TEST_COMPLETE', 'Every lifecycle assertion must finish');
 }

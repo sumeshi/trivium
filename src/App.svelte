@@ -29,7 +29,7 @@
   import type { FileDropEvent } from './lib/imports/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/workspace/appClose';
   import { acceptSave, flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from './lib/workspace/saveDrain';
-  import { queueToast, showToast } from './lib/utils/toast';
+  import { clearToasts, queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { createProjectController } from './lib/stores/projects';
@@ -67,6 +67,7 @@
     close.dispose();
     projectController.dispose();
     sessions.clear();
+    clearToasts();
   });
 
   let sidebarOpen = true;

@@ -11,17 +11,21 @@ const queued: ToastMessage[] = [];
 let activeQueued: ToastMessage | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+export function clearToasts(): void {
+  clearTimeout(timer);
+  timer = undefined;
+  activeQueued = undefined;
+  queued.length = 0;
+  toast.set(null);
+}
+
 function display(entry: ToastMessage, queuedMessage = false): void {
   clearTimeout(timer);
   activeQueued = queuedMessage ? entry : undefined;
   timer = setTimeout(() => {
     const next = queued.shift();
     if (next) display(next, true);
-    else {
-      activeQueued = undefined;
-      timer = undefined;
-      toast.set(null);
-    }
+    else clearToasts();
   }, 3200);
   toast.set(entry);
 }

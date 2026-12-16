@@ -391,6 +391,7 @@ await state.handleCloseTab('a');
 assert.deepEqual(get(state.projectState).openProjectIds,[]);
 assert.equal(marks,1);
 app.$destroy();clearMocks();
+assert.equal(get(toast),null);
 `,20_000));
 
 test('inactive tab close reuses a successful teardown and retries a failed one from the retained snapshot', () => runSvelteTest(appFixture + String.raw`
