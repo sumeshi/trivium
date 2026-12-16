@@ -6,6 +6,7 @@ Build with embedded assets; on Linux run under Xvfb, for example:
 Requires tauri-driver and WebKitWebDriver (Linux) or matching msedgedriver
 (Windows). Windows checks require a dedicated debug test binary.
 Uses only Python's standard library.
+Pass --measure for frame and interaction timings in report.json.
 Every input, project and annotation belongs to an isolated temporary profile.
 Linux apps launch through tauri-driver; Windows test apps launch explicitly
 and expose an owned DevTools port for attachment. Both platforms create their
@@ -431,7 +432,45 @@ def stale_lookup(web: WebView, query: str, target: int) -> None:
         web.script("if(window.__navigationHold){window.__navigationHold.release?.();delete window.__navigationHold;}")
 
 
-def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any], evidence: Path) -> dict[str, Any]:
+def measure_viewport(web: WebView, total: int) -> dict[str, float]:
+    samples = web.async_script("""
+      const done = arguments[arguments.length - 1];
+      const viewport = document.querySelector('.virtual-viewport');
+      const times = [];
+      function frame(now) {
+        times.push(now);
+        if (times.length <= 60) {
+          viewport.scrollTop += 32;
+          requestAnimationFrame(frame);
+        } else {
+          const moved = viewport.scrollTop;
+          viewport.scrollTop = 0;
+          requestAnimationFrame(() => done(moved > 0 ? times : []));
+        }
+      }
+      requestAnimationFrame(frame);
+    """)
+    assert len(samples) == 61, "Viewport did not scroll"
+    intervals = sorted(b - a for a, b in zip(samples, samples[1:]))
+    web.result(total, 1)
+    mark = web.async_script("""
+      const done = arguments[arguments.length - 1];
+      const flag = () => document.querySelector('.data-row .flag-critical');
+      const start = performance.now();
+      flag().click();
+      function painted() {
+        if (flag()?.classList.contains('selected')) {
+          requestAnimationFrame(() => done(performance.now() - start));
+        } else if (performance.now() - start > 10000) done(null);
+        else requestAnimationFrame(painted);
+      }
+      requestAnimationFrame(painted);
+    """)
+    assert mark is not None, "Flag change was not rendered"
+    return {"scroll_frame_p95_ms": intervals[math.ceil(.95 * len(intervals)) - 1], "flag_frame_ms": mark}
+
+
+def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any], evidence: Path, measure: bool = False) -> dict[str, Any]:
     def stage(label: str) -> None:
         progress["stage"] = label
         print(f"CHECK: {total:,} rows: {label}", flush=True)
@@ -458,8 +497,11 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
     observations: list[dict[str, Any]] = []
     progress.update(import_seconds=imported_seconds, navigation=observations)
     stage("open project")
+    started = time.monotonic()
     open_project(web, summary["meta"]["name"])
     web.result(total, 1)
+    if measure:
+        progress["metrics"] = {"open_ms": (time.monotonic() - started) * 1000, **measure_viewport(web, total)}
     for target in [1, middle, total]:
         stage(f"Go original #{target:,}")
         before = time.monotonic()
@@ -506,7 +548,10 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
     original = (total * 3 // 4) // 2 * 2
     assert original > filtered
     stage(f"filtered descending Go original #{original:,}")
+    started = time.monotonic()
     web.go(original, filtered, -2)
+    if measure:
+        progress["metrics"]["filtered_jump_ms"] = (time.monotonic() - started) * 1000
     web.button("First")
     web.result(filtered, last_even, -2)
     web.button("Last")
@@ -542,6 +587,7 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--measure", action="store_true", help="Measure first view, scrolling, flag feedback and filtered navigation")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--driver", default="tauri-driver")
     parser.add_argument("--native-driver", default=native_driver_default())
@@ -594,7 +640,7 @@ def main() -> None:
                 for rows in args.rows:
                     result = {"rows": rows, "passed": False}
                     report["results"].append(result)
-                    scenario(web, root, rows, result, evidence)
+                    scenario(web, root, rows, result, evidence, args.measure)
                     print(f"PASS: real native Tauri {rows:,} rows; source-number Go, First/Last, filtered descending scope and geometry", flush=True)
             except Exception as error:
                 emit_navigation_failure(report["results"][-1] if report["results"] else {}, error)
