@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { errorMessage } from "../../errors";
   import { onDestroy } from "svelte";
-  import { createLatestRequest } from "../../utils/latestRequest";
   import type { Backend } from "../../backend";
   import type { ColumnStats, Histogram, QueryFilters } from "../../types";
   import { DEFAULT_COLUMN_STATS_INPUTS } from "../../analysis/analysisInputs";
   import type { ColumnStatsInputs } from "../../analysis/analysisInputs";
-  import { shouldRequestPanel } from "../../panelRequest";
+  import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
   import { annotationVersions } from '../../table/state';
@@ -29,8 +27,12 @@
   let histogramLoading = false;
   let lastStatsKey = "";
   let lastHistogramKey = "";
-  const statsRequests = createLatestRequest();
-  const histogramRequests = createLatestRequest();
+  const statsRequests = createPanelRequest((busy, message) => {
+    statsLoading = busy; error = message;
+  });
+  const histogramRequests = createPanelRequest((busy, message) => {
+    histogramLoading = busy; histogramError = message;
+  });
 
   onDestroy(() => {
     reads.dispose();
@@ -71,40 +73,27 @@
     spec: QueryFilters
   ) => {
     reads.cancel("stats");
-    const ticket = statsRequests.next();
     stats = null;
-    error = "";
-    if (!Number.isSafeInteger(activeRareMax) || (activeRareMax ?? 0) < 1) {
+    if (activeRareMax === null || !Number.isSafeInteger(activeRareMax) || activeRareMax < 1) {
+      statsRequests.invalidate();
       statsLoading = false;
       error = "Rare frequency must be a positive whole number.";
       return;
     }
-    statsLoading = true;
-    try {
-      const next = await reads.run("stats", api, (requestId) => api.columnStats({
+    await statsRequests.run(
+      () => reads.run("stats", api, (requestId) => api.columnStats({
         requestId,
         projectId: activeScope.projectId,
         column: activeColumn,
-        rareMax: activeRareMax ?? 1,
+        rareMax: activeRareMax,
         ...spec,
         search: spec.search.trim(),
         searchColumns: [...spec.searchColumns],
         sortKey: null,
         sortDirection: "asc",
-      }));
-      if (!statsRequests.isCurrent(ticket)) {
-        return;
-      }
-      stats = next;
-    } catch (err) {
-      if (!statsRequests.isCurrent(ticket)) {
-        return;
-      }
-      stats = null;
-      error = errorMessage(err);
-    } finally {
-      if (statsRequests.isCurrent(ticket)) statsLoading = false;
-    }
+      })),
+      next => { stats = next; },
+    );
   };
 
   const loadHistogram = async (
@@ -116,38 +105,26 @@
     spec: QueryFilters
   ) => {
     reads.cancel("histogram");
-    const ticket = histogramRequests.next();
     histogram = null;
-    histogramError = "";
-    if (!Number.isInteger(activeBuckets) || (activeBuckets ?? 0) < 1 || (activeBuckets ?? 0) > 200) {
+    if (activeBuckets === null || !Number.isInteger(activeBuckets) || activeBuckets < 1 || activeBuckets > 200) {
+      histogramRequests.invalidate();
       histogramLoading = false;
       histogramError = "Choose between 1 and 200 histogram buckets.";
       return;
     }
-    histogramLoading = true;
-    try {
-      const next = await reads.run("histogram", api, (requestId) => api.histogram({
+    await histogramRequests.run(
+      () => reads.run("histogram", api, (requestId) => api.histogram({
         requestId,
         projectId: activeScope.projectId,
         column: activeColumn,
-        buckets: activeBuckets ?? 50,
+        buckets: activeBuckets,
         asDatetime: activeMode === "datetime",
         ...spec,
         search: spec.search.trim() || undefined,
         searchColumns: [...spec.searchColumns],
-      }));
-      if (!histogramRequests.isCurrent(ticket)) {
-        return;
-      }
-      histogram = next;
-    } catch (err) {
-      if (!histogramRequests.isCurrent(ticket)) {
-        return;
-      }
-      histogramError = errorMessage(err);
-    } finally {
-      if (histogramRequests.isCurrent(ticket)) histogramLoading = false;
-    }
+      })),
+      next => { histogram = next; },
+    );
   };
 
   $: if (!open) {

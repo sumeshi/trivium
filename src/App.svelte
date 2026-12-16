@@ -9,7 +9,7 @@
   import { annotationVersions } from './lib/annotations/annotationVersions';
   import { createBackend } from './lib/backend';
   import { listenToJobEvents } from './lib/jobEvents';
-  import type { Backend, OpenGroupCsvArgs } from './lib/backend';
+  import type { Backend } from './lib/backend';
   import Sidebar from './lib/components/app/Sidebar.svelte';
   import Header from './lib/components/app/Header.svelte';
   import ProjectView from './lib/components/ProjectView.svelte';
@@ -20,11 +20,8 @@
   import DeleteProjectDialog from './lib/components/app/DeleteProjectDialog.svelte';
   import FileDropOverlay from './lib/components/app/FileDropOverlay.svelte';
   import { initWallpaper } from './lib/appearance/appearance';
-  import { createExtractScan } from './lib/patterns/extractScan';
+  import { createResultTabs } from './lib/workspace/resultTabs';
   import { createProjectExports } from './lib/exports/exportFlow';
-  import type { ExtractIntent } from './lib/patterns/extractTypes';
-  import type { NearbyIntent } from './lib/analysis/nearbyEvents';
-  import type { ProjectSummary } from './lib/types';
   import { createFileDrop, DATA_FILE_TYPES, DATA_PICKER_EXTENSIONS } from './lib/imports/fileDrop';
   import type { FileDropEvent } from './lib/imports/fileDrop';
   import { createAppClose, installAppCloseListener } from './lib/workspace/appClose';
@@ -43,19 +40,9 @@
   const projectController = createProjectController(backend, canAutoNavigate);
   const projectState = projectController.state;
   const canCreateProject = projectController.canCreateProject;
-  const extractions = createExtractScan(backend, projectController.discardTemporaryProject, message => showToast(message, 'error'));
-  const extractState = extractions.state;
   const projectExports = createProjectExports(backend, queueToast, showToast);
   const pendingExports = projectExports.pending;
   let stopExtractJobs: UnlistenFn | undefined;
-  let pendingAnalysisTab: { requestId: string; projectId: string; kind: 'group' | 'nearby' } | null = null;
-  const cancelAnalysisTab = () => {
-    if (!pendingAnalysisTab) return;
-    const { requestId } = pendingAnalysisTab;
-    pendingAnalysisTab = null;
-    void backend.cancelRequest(requestId).catch(() => {});
-  };
-
   onDestroy(() => {
     appDestroyed = true;
     stopCloseListener?.();
@@ -197,7 +184,16 @@
   function canAutoNavigate() {
     return !tabCloseBusy && header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
   }
-  const canAutoOpenResult = () => !$projectState.creating && !$projectState.isLoadingDetail && canAutoNavigate();
+  const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults } =
+    createResultTabs(backend, projectController, {
+      editsBlocked,
+      closing: () => appDestroyed || !closeReady || close.isBlocked(),
+      canActivate: () => !$projectState.creating && !$projectState.isLoadingDetail
+        && !activeView?.unsavedDraftMessage() && canAutoNavigate(),
+      captureActive,
+      readProject: (read, fallback) => readProject(read, fallback),
+    });
+  const extractState = extractions.state;
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
     if (!message && canAutoNavigate()) return true;
@@ -283,7 +279,7 @@
   const deleteProject = async (projectId: string) => {
     if (editsBlocked() || (projectId === $projectState.selectedProjectId && !canLeaveProject())) return;
     if ($extractState.pending?.request.projectId === projectId) extractions.cancel();
-    if (pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
+    if ($pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     try {
       await acceptSave(async () => {
         captureActive();
@@ -407,7 +403,7 @@
   };
 
   const closeTab = async (projectId: string, selectAdjacent = true) => {
-    if (pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
+    if ($pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     if ($projectState.temporaryProjectIds.includes(projectId)) {
       pendingDeletions.add(projectId);
       try { await projectController.deleteProject(projectId, tick, { selectAdjacent }); }
@@ -453,7 +449,7 @@
     if ($projectState.creating) { showToast('Wait for the import to finish before closing multiple tabs.', 'error'); return; }
     tabCloseBusy = true;
     if (!keepProjectId || targets.includes($extractState.pending?.request.projectId ?? '')) extractions.cancel();
-    if (targets.includes(pendingAnalysisTab?.projectId ?? '')) cancelAnalysisTab();
+    if (targets.includes($pendingAnalysisTab?.projectId ?? '')) cancelAnalysisTab();
     try {
       await acceptSave(async () => {
         captureActive();
@@ -488,70 +484,6 @@
   const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number }>) => {
     projectController.updateSummary(event.detail);
   };
-
-  const startExtraction = async (intent: ExtractIntent) => {
-    if (editsBlocked()) return;
-    try {
-      await acceptSave(async () => {
-        const result = await extractions.start(intent);
-        if (!result) return;
-        if (!closeReady || close.isBlocked()) { await projectController.discardTemporaryProject(result.meta.id); return; }
-        await projectController.adoptTemporaryProject(result, false);
-        const resultId = result.meta.id;
-        if (!close.isBlocked() && !$projectState.selectedProjectId && canAutoOpenResult() &&
-          $projectState.openProjectIds.includes(resultId) &&
-          !await readProject(() => projectController.selectProject(resultId), 'Failed to open the extracted CSV.')) return;
-        showToast(`Extracted CSV ready: ${result.meta.source_file_name || result.meta.name}`);
-      });
-    } catch (error) { showToast(errorMessage(error, 'Could not start extraction.'), 'error'); }
-  };
-
-  const openAnalysisTab = async (
-    projectId: string,
-    kind: 'group' | 'nearby',
-    openResult: (requestId: string) => Promise<ProjectSummary>,
-  ) => {
-    if (editsBlocked() || !$projectState.openProjectIds.includes(projectId)) return;
-    if (pendingAnalysisTab) {
-      showToast('Wait for the current results tab to finish opening.', 'error');
-      return;
-    }
-    const requestId = crypto.randomUUID();
-    const current = () => pendingAnalysisTab?.requestId === requestId;
-    const failure = kind === 'nearby' ? 'Could not open nearby events.' : 'Could not open group results.';
-    pendingAnalysisTab = { projectId, requestId, kind };
-    try {
-      await acceptSave(async () => {
-        const result = await openResult(requestId).catch(error => {
-          if (current()) showToast(errorMessage(error, failure), 'error');
-          return null;
-        });
-        if (!result) return;
-        if (!current() || appDestroyed || !closeReady || close.isBlocked() || !$projectState.openProjectIds.includes(projectId)) {
-          await projectController.discardTemporaryProject(result.meta.id);
-          return;
-        }
-        // From publication onward, the result tab owns its own detail read.
-        pendingAnalysisTab = null;
-        await projectController.adoptTemporaryProject(result, false);
-        if (appDestroyed || close.isBlocked()) return;
-        const activate = $projectState.selectedProjectId === projectId
-          && !activeView?.unsavedDraftMessage() && canAutoOpenResult();
-        if (activate) {
-          captureActive();
-          await readProject(() => projectController.selectProject(result.meta.id), failure);
-        } else showToast(kind === 'nearby' ? 'Nearby events opened in a new tab.' : 'Group results opened in a new tab.');
-      });
-    } catch (error) {
-      showToast(errorMessage(error, failure), 'error');
-    } finally {
-      if (current()) pendingAnalysisTab = null;
-    }
-  };
-  const startGroupResults = (args: OpenGroupCsvArgs) =>
-    openAnalysisTab(args.projectId, 'group', requestId => backend.openGroupCsv({ ...args, requestId }));
-  const startNearbyResults = (args: NearbyIntent) =>
-    openAnalysisTab(args.projectId, 'nearby', requestId => backend.openNearbyCsv({ ...args, requestId }));
 
   const startCloseListener = async () => {
     if (startingCloseListener || appDestroyed) return;
@@ -669,7 +601,7 @@
               projectDetail={$projectState.projectDetail}
               session={$projectState.retrySavedView ? null : sessions.get($projectState.selectedProjectId) ?? null}
               extractPending={$extractState.pending}
-              openingGroupResults={pendingAnalysisTab !== null}
+              openingGroupResults={$pendingAnalysisTab !== null}
               exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
               runProjectExport={projectExports.start}
               saveDateTimeFormat={projectController.saveDateTimeFormat}
@@ -710,7 +642,7 @@
   {/if}
   <div class="background-notices">
     <ExtractionProgress pending={$extractState.pending} on:cancel={() => extractions.cancel()} />
-    {#if pendingAnalysisTab?.kind === 'nearby'}
+    {#if $pendingAnalysisTab?.kind === 'nearby'}
       <div class="background-progress">
         <span role="status">Opening nearby events…</span>
         <button type="button" aria-label="Cancel opening nearby events" on:click={cancelAnalysisTab}>Cancel</button>

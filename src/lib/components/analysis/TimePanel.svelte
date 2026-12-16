@@ -1,12 +1,10 @@
 <script lang="ts">
-  import { errorMessage } from "../../errors";
   import { onDestroy } from "svelte";
-  import { createLatestRequest } from "../../utils/latestRequest";
   import type { Backend } from "../../backend";
   import type { QueryFilters, TimeAnalysis } from "../../types";
   import { DEFAULT_TIME_ANALYSIS_INPUTS } from "../../analysis/analysisInputs";
   import type { TimeAnalysisInputs } from "../../analysis/analysisInputs";
-  import { shouldRequestPanel } from "../../panelRequest";
+  import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
   import { annotationVersions } from '../../table/state';
@@ -23,7 +21,9 @@
   let sessionsOpen = false;
   let burstsOpen = false;
   let lastAnalysisKey = "";
-  const requests = createLatestRequest();
+  const requests = createPanelRequest((busy, message) => {
+    loading = busy; error = message;
+  });
 
   onDestroy(() => {
     reads.dispose();
@@ -48,17 +48,15 @@
     const { column, gapSeconds, sessionMinutes, burstWindowSeconds, burstMin } = activeInputs;
     if (column === null) return;
     reads.cancelAll();
-    const ticket = requests.next();
     analysis = null;
-    error = "";
     if (!ready(gapSeconds) || !ready(sessionMinutes) || !ready(burstWindowSeconds) || !ready(burstMin)) {
+      requests.invalidate();
       loading = false;
       error = "Time analysis settings must be non-negative whole numbers.";
       return;
     }
-    loading = true;
-    try {
-      const next = await reads.run("analysis", api, (requestId) => api.timeAnalysis({
+    await requests.run(
+      () => reads.run("analysis", api, (requestId) => api.timeAnalysis({
         requestId,
         projectId: activeScope.projectId,
         column,
@@ -70,19 +68,9 @@
         ...spec,
         search: spec.search.trim() || undefined,
         searchColumns: [...spec.searchColumns],
-      }));
-      if (!requests.isCurrent(ticket)) {
-        return;
-      }
-      analysis = next;
-    } catch (err) {
-      if (!requests.isCurrent(ticket)) {
-        return;
-      }
-      error = errorMessage(err);
-    } finally {
-      if (requests.isCurrent(ticket)) loading = false;
-    }
+      })),
+      next => { analysis = next; },
+    );
   };
 
   $: if (!open || !$backend || !projectId || !column) {

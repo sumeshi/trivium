@@ -1,11 +1,10 @@
 <script lang="ts">
+  import { createPanelRequest } from "../../panelRequest";
   import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
   import { datetimeAnalysisColumns } from "../../analysis/analysisColumns";
   import { formatDateTimeInColumn } from "../../analysis/dateDisplay";
-  import { errorMessage } from "../../errors";
   import { showToast } from "../../utils/toast";
-  import { createLatestRequest } from "../../utils/latestRequest";
   import { GROUP_GRANULARITIES, GROUP_PAGE_SIZE, groupDisplayValue, groupRowsPage, isMissingGroup, MAX_GROUP_LEVELS, selectedGroupGranularities, sortGroupTree } from "../../analysis/grouping";
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
@@ -15,7 +14,9 @@
 
   const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
   const reads = createReadScope();
-  const requests = createLatestRequest();
+  const requests = createPanelRequest((busy, message) => {
+    loading = busy; error = message;
+  });
   const dispatch = createEventDispatcher<{ openResults: OpenGroupCsvArgs; jumpOccurrence: number; submit: void }>();
   export let open = true;
   export let groupColumns: string[] = [];
@@ -189,11 +190,9 @@
     api: Backend, activeProjectId: string, selected: string[], groupGranularities: GroupGranularity[], time: string, spec: QueryFilters,
   ) {
     reads.cancel("groups");
-    const ticket = requests.next();
     tree = null;
     treeScope = null;
     error = "";
-    loading = true;
     page = 0;
     expanded = new Set();
     const scope: GroupTreeArgs = structuredClone({
@@ -201,17 +200,10 @@
       ...(time ? { timeColumn: time } : {}),
       ...spec, search: spec.search.trim() || undefined,
     });
-    try {
-      const next = await reads.run("groups", api, (requestId) => api.groupTree({ ...scope, requestId }));
-      if (requests.isCurrent(ticket)) {
-        tree = next;
-        treeScope = scope;
-      }
-    } catch (err) {
-      if (requests.isCurrent(ticket)) error = errorMessage(err);
-    } finally {
-      if (requests.isCurrent(ticket)) loading = false;
-    }
+    await requests.run(
+      () => reads.run("groups", api, (requestId) => api.groupTree({ ...scope, requestId })),
+      next => { tree = next; treeScope = scope; },
+    );
   }
 
   function openResults() {

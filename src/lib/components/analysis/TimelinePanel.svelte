@@ -1,8 +1,6 @@
 <script lang="ts">
   import { isHistoryShortcut } from '../../utils/keyboard';
-  import { errorMessage } from "../../errors";
   import { onDestroy, onMount, tick } from "svelte";
-  import { createLatestRequest } from "../../utils/latestRequest";
   import type { Backend } from "../../backend";
   import type { Histogram, HistogramBucket, QueryFilters } from "../../types";
   import {
@@ -17,7 +15,7 @@
   } from "../../analysis/timelinePresentation";
 
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
-  import { shouldRequestPanel } from "../../panelRequest";
+  import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
   import { annotationVersions } from '../../table/state';
   import { useWorkspace } from "../../workspace/context";
   const {
@@ -53,7 +51,10 @@
   let inFlight = false;
   let destroyed = false;
   let error = "";
-  const requests = createLatestRequest();
+  const requests = createPanelRequest((busy, message) => {
+    if (!busy) pauseGesture();
+    loading = busy; error = message;
+  });
   let dragging = false;
   let dragStart: number | null = null;
   let dragEnd: number | null = null;
@@ -231,48 +232,34 @@
     focus: boolean,
     mode: typeof view
   ) => {
-    const ticket = requests.next();
-    error = "";
-    loading = true;
-    try {
-      const next = await requestTimelineHistogram(
-        () => !destroyed && open && requests.isCurrent(ticket),
+    await requests.run(
+      current => requestTimelineHistogram(
+        () => !destroyed && open && current(),
         () => reads.run("histogram", api, (requestId) => api.histogram({
-        requestId,
-        projectId: activeProjectId,
-        column: activeColumn,
-        asDatetime: true,
-        tagBreakdown: mode === "tags",
-        buckets: BUCKET_COUNT,
-        range: activeRange,
-        focus,
-        ...spec,
-        search: spec.search.trim() || undefined,
-        searchColumns: [...spec.searchColumns],
-      })));
-      if (!next || !requests.isCurrent(ticket)) {
-        return;
-      }
-      const nextBuckets = timelinePlotBuckets(next.buckets);
-      const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
-      const replacement = inspectedIndex === null ? null : nextBuckets[inspectedIndex];
-      histogram = next;
-      if (!inspected || !replacement || inspected.start !== replacement.start || inspected.end !== replacement.end) {
-        const taggedIndex = next.tags?.series[0]?.counts.findIndex(count => count > 0) ?? -1;
-        inspectedIndex = taggedIndex >= 0 && taggedIndex < nextBuckets.length ? taggedIndex : initialTimelineBucket(nextBuckets);
-      }
-    } catch (err) {
-      if (!requests.isCurrent(ticket)) {
-        return;
-      }
-      error = errorMessage(err);
-    } finally {
-      if (requests.isCurrent(ticket)) {
-        // A held pointer belongs to the intervals that were on screen at press.
-        pauseGesture();
-        loading = false;
-      }
-    }
+          requestId,
+          projectId: activeProjectId,
+          column: activeColumn,
+          asDatetime: true,
+          tagBreakdown: mode === "tags",
+          buckets: BUCKET_COUNT,
+          range: activeRange,
+          focus,
+          ...spec,
+          search: spec.search.trim() || undefined,
+          searchColumns: [...spec.searchColumns],
+        }))),
+      next => {
+        if (!next) return;
+        const nextBuckets = timelinePlotBuckets(next.buckets);
+        const inspected = inspectedIndex === null ? null : buckets[inspectedIndex];
+        const replacement = inspectedIndex === null ? null : nextBuckets[inspectedIndex];
+        histogram = next;
+        if (!inspected || !replacement || inspected.start !== replacement.start || inspected.end !== replacement.end) {
+          const taggedIndex = next.tags?.series[0]?.counts.findIndex(count => count > 0) ?? -1;
+          inspectedIndex = taggedIndex >= 0 && taggedIndex < nextBuckets.length ? taggedIndex : initialTimelineBucket(nextBuckets);
+        }
+      },
+    );
   };
 
   const runQueued = async () => {

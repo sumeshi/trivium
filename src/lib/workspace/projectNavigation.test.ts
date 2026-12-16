@@ -606,14 +606,14 @@ for(const [kind,start,jobs] of [['group',groups,groupJobs],['nearby',nearby,near
  const operation=start();
  await new Promise(resolve=>setImmediate(resolve));
  const generation=jobs.at(-1);
- assert.equal(app.$capture_state().pendingAnalysisTab?.requestId,generation.requestId);
+ assert.equal(get(state.pendingAnalysisTab)?.requestId,generation.requestId);
  generation.resolve(summary(result));
  await requested;
  const opening=get(state.projectState);
  assert.equal(opening.selectedProjectId,result);
  assert.equal(opening.isLoadingDetail,true);
  assert.ok(opening.temporaryProjectIds.includes(result));
- assert.equal(app.$capture_state().pendingAnalysisTab,null);
+ assert.equal(get(state.pendingAnalysisTab),null);
  state.cancelAnalysisTab();
  assert.deepEqual(cancelledRequests,[],'the old generation ID must not receive a cancellation');
 
