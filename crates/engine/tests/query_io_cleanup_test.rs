@@ -1,12 +1,11 @@
 //! Query-local metadata reuse must preserve saved annotations and row ordering.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::{
     fs,
     fs::File,
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::*;
@@ -17,7 +16,6 @@ use trivium_engine::{
     models::UpdateFlagResponse,
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{create_project, CreateProjectPayload},
         rows::{
             locate_project_row, locate_project_row_with_job, query_project_rows,
             reset_resolve_count, resolve_count, LocateRowPayload, QueryRowsPayload,
@@ -32,51 +30,23 @@ mod common;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-struct TempRoot(PathBuf);
-
-impl TempRoot {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("trivium-query-io-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 struct Fixture {
-    root: TempRoot,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = TempRoot::new();
-        let source = root.0.join("rows.csv");
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("rows.csv");
         fs::write(
             &source,
             "name,key\nkeep,30\ndrop,1\nkeep,10\ndrop,3\nkeep,40\nkeep,20\n",
         )
         .unwrap();
-        let store = ProjectsStore::new(root.0.clone()).unwrap();
-        let id = create_project(
-            &store,
-            CreateProjectPayload {
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-                import_options: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &source);
         Self { root, store, id }
     }
 
@@ -126,8 +96,8 @@ fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
 fn portable_case_copies_keep_independent_cached_bookmarks() {
     let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let first = Fixture::new();
-    let root = TempRoot::new();
-    let store = ProjectsStore::new(root.0.clone()).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
     let id = first.id;
     let second = Fixture { root, store, id };
     let original = first.store.project_dir(&id).join("data.parquet");
@@ -202,7 +172,7 @@ fn data_only_cached_pages_keep_current_annotations_and_distinct_counts() {
         1,
         "annotation recount reuses data-only membership"
     );
-    let reopened = ProjectsStore::new(fixture.root.0.clone()).unwrap();
+    let reopened = ProjectsStore::new(fixture.root.path().to_owned()).unwrap();
     let response = query_project_rows(
         &reopened,
         QueryRowsPayload {
@@ -330,8 +300,8 @@ fn filtered_location_matches_source_and_user_sort_orders_and_observes_cancellati
 #[test]
 fn ascending_sparse_pages_and_arbitrary_duplicate_pages_keep_exact_values() {
     let _lock = LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let root = TempRoot::new();
-    let path = root.0.join("data.parquet");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("data.parquet");
     let values = [
         Some("0007"),
         None,

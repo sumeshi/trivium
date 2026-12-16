@@ -1,9 +1,9 @@
 //! Per-project view state: independent from annotations, atomic on disk.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use trivium_engine::annotation::AnnotationPatch;
 
 use serde_json::json;
 use uuid::Uuid;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 use trivium_engine::models::{ViewState, VIEW_STATE_VERSION};
 use trivium_engine::ops;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
-use trivium_engine::ops::projects::{self, CreateProjectPayload, ProjectRequest};
+use trivium_engine::ops::projects::{self, ProjectRequest};
 use trivium_engine::ops::view::{
     load_view_state, save_view_state, SaveViewStatePayload, ViewStateRequest,
 };
@@ -19,22 +19,6 @@ use trivium_engine::storage::{load_setting_bytes, project_database_path, save_se
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
-
-fn create_project(store: &ProjectsStore, path: &Path) -> Uuid {
-    ops::projects::create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id
-}
 
 fn write_csv(path: &Path, rows: usize) {
     let mut text = String::from("host,user,proc\n");
@@ -49,18 +33,16 @@ fn write_csv(path: &Path, rows: usize) {
     fs::write(path, text).expect("failed to write fixture");
 }
 
-fn setup() -> (PathBuf, ProjectsStore, Uuid, Uuid) {
-    let root = std::env::temp_dir().join(format!("trivium-view-state-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+fn setup() -> (tempfile::TempDir, ProjectsStore, Uuid, Uuid) {
+    let (root, store) = common::workspace();
 
-    let path_a = root.join("a.csv");
+    let path_a = root.path().join("a.csv");
     write_csv(&path_a, 6);
-    let path_b = root.join("b.csv");
+    let path_b = root.path().join("b.csv");
     write_csv(&path_b, 4);
 
-    let id_a = create_project(&store, &path_a);
-    let id_b = create_project(&store, &path_b);
+    let id_a = common::import(&store, &path_a);
+    let id_b = common::import(&store, &path_b);
     (root, store, id_a, id_b)
 }
 
@@ -117,18 +99,24 @@ fn sample_state() -> ViewState {
         hidden_columns: vec!["c000004".to_string()],
         column_widths: widths,
         note_column_width: Some(154.0),
-        column_order: Some(vec!["c000002".to_string(), "c000001".to_string(), "c000003".to_string()]),
+        column_order: Some(vec![
+            "c000002".to_string(),
+            "c000001".to_string(),
+            "c000003".to_string(),
+        ]),
         column_formats: Some(HashMap::from([("c000003".to_string(), "iso".to_string())])),
         frozen_through: None,
-        group_panel: Some(json!({"open": true, "columns": ["c000003"], "granularities": {},
-            "sortBy": "count", "sortDirection": "desc", "filter": null})),
+        group_panel: Some(
+            json!({"open": true, "columns": ["c000003"], "granularities": {},
+            "sortBy": "count", "sortDirection": "desc", "filter": null}),
+        ),
         logical_row: 17,
     }
 }
 
 #[test]
 fn view_state_round_trips_all_fields() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let state = sample_state();
 
     save(&store, id, &state);
@@ -136,12 +124,11 @@ fn view_state_round_trips_all_fields() {
 
     assert_eq!(loaded, state);
     assert_eq!(loaded.version, VIEW_STATE_VERSION);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let payload = serde_json::from_value(json!({
         "projectId": id,
         "state": {"version": VIEW_STATE_VERSION, "search": "powershell", "hiddenColumns": []}
@@ -159,12 +146,11 @@ fn minimal_view_payload_saves_without_a_flag_filter_or_rules() {
     assert_eq!(state.flag_filter, "all");
     assert!(state.condition.is_none());
     assert!(state.hidden_columns.is_empty());
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn broken_view_state_does_not_block_project_or_annotations() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let flags = ops::flags::update_annotation(
         &store,
         UpdateAnnotationPayload {
@@ -211,12 +197,11 @@ fn broken_view_state_does_not_block_project_or_annotations() {
     assert_eq!(loaded_rows[0].flag, "safe");
     assert_eq!(loaded_rows[0].memo.as_deref(), Some("keep me"));
     assert!(loaded_rows[0].bookmarked);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let directory = store.project_dir(&id);
     for value in [
         json!({"version": 0, "search": "old"}),
@@ -248,12 +233,11 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
             content
         );
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn unsupported_save_versions_leave_the_current_view_unchanged() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let original = sample_state();
     save(&store, id, &original);
     for version in [0, VIEW_STATE_VERSION + 1] {
@@ -271,12 +255,11 @@ fn unsupported_save_versions_leave_the_current_view_unchanged() {
         .is_err());
         assert_eq!(load(&store, id), Some(original.clone()));
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn newer_view_state_is_ignored_and_not_overwritten() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let project_dir = store.project_dir(&id);
     let content = serde_json::to_vec(&json!({
         "version": VIEW_STATE_VERSION + 1,
@@ -308,12 +291,11 @@ fn newer_view_state_is_ignored_and_not_overwritten() {
         .expect("read canonical view state")
         .expect("future view state should remain");
     assert_eq!(after, content);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn atomic_save_replaces_the_sqlite_setting() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let mut first = sample_state();
     first.search = "first".to_string();
     save(&store, id, &first);
@@ -334,7 +316,6 @@ fn atomic_save_replaces_the_sqlite_setting() {
         load(&store, id).expect("expected view state").search,
         "second"
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -375,17 +356,16 @@ fn failed_save_keeps_existing_canonical_view_state() {
     );
     drop(connection);
     drop(store);
-    let reopened = ProjectsStore::new(root.clone()).unwrap();
+    let reopened = ProjectsStore::new(root.path().to_owned()).unwrap();
     assert_eq!(
         load(&reopened, id).expect("original view after reopen"),
         original
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn projects_keep_independent_view_state() {
-    let (root, store, id_a, id_b) = setup();
+    let (_root, store, id_a, id_b) = setup();
     let mut state_a = sample_state();
     state_a.search = "only-a".to_string();
     state_a.logical_row = 3;
@@ -401,12 +381,11 @@ fn projects_keep_independent_view_state() {
     assert_eq!(load(&store, id_b).expect("view B").search, "only-b");
     assert_eq!(load(&store, id_a).expect("view A").logical_row, 3);
     assert_eq!(load(&store, id_b).expect("view B").logical_row, 1);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn deleting_a_project_removes_its_view_state() {
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     save(&store, id, &sample_state());
     let project_dir = store.project_dir(&id);
     let view_path = project_database_path(&project_dir);
@@ -421,14 +400,13 @@ fn deleting_a_project_removes_its_view_state() {
     assert!(!view_path.exists());
     assert!(!project_dir.exists());
     assert!(load_view_state(&store, ViewStateRequest { project_id: id }).is_err());
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn column_ids_are_stable_for_saved_widths() {
     // Saved widths and search scopes use the same internal column ids as query
     // and sort keys.
-    let (root, store, id, _) = setup();
+    let (_root, store, id, _) = setup();
     let ids = common::column_ids(&store, id);
     let host = common::id(&ids, "host");
     let mut state = sample_state();
@@ -438,18 +416,23 @@ fn column_ids_are_stable_for_saved_widths() {
     save(&store, id, &state);
 
     let loaded = load(&store, id).expect("view state");
-    save_setting_bytes(&store.project_dir(&id), "view_state", &serde_json::to_vec(&state).unwrap()).unwrap();
+    save_setting_bytes(
+        &store.project_dir(&id),
+        "view_state",
+        &serde_json::to_vec(&state).unwrap(),
+    )
+    .unwrap();
     assert_eq!(load(&store, id).unwrap(), loaded);
     assert!(loaded.search_columns.contains(&host));
     assert_eq!(loaded.sort_key.as_deref(), Some(host.as_str()));
     assert_eq!(loaded.column_widths.get(&host), Some(&222.0));
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn frozen_boundary_and_explicit_unfreeze_round_trip_with_an_optional_default() {
     let (root, store, id_a, id_b) = setup();
-    let defaults: ViewState = serde_json::from_value(json!({"version": VIEW_STATE_VERSION})).unwrap();
+    let defaults: ViewState =
+        serde_json::from_value(json!({"version": VIEW_STATE_VERSION})).unwrap();
     assert_eq!(defaults.frozen_through, None);
     assert!(serde_json::to_value(&defaults)
         .unwrap()
@@ -466,7 +449,7 @@ fn frozen_boundary_and_explicit_unfreeze_round_trip_with_an_optional_default() {
         "frozen columns are case-specific"
     );
     drop(store);
-    let reopened = ProjectsStore::new(root.clone()).unwrap();
+    let reopened = ProjectsStore::new(root.path().to_owned()).unwrap();
     assert_eq!(
         load(&reopened, id_a).unwrap().frozen_through.as_deref(),
         Some("c000003")
@@ -481,5 +464,4 @@ fn frozen_boundary_and_explicit_unfreeze_round_trip_with_an_optional_default() {
         serde_json::to_value(&state).unwrap()["frozenThrough"],
         json!("")
     );
-    let _ = fs::remove_dir_all(root);
 }

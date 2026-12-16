@@ -45,28 +45,16 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
 }
 
 fn setup() -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-tags-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture(&root);
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    let ids = common::column_ids(&store, summary.meta.id);
-    (root, store, summary.meta.id, ids)
+    let (root, store) = common::workspace();
+    let csv = write_fixture(root.path());
+    let id = common::import(&store, &csv);
+    let ids = common::column_ids(&store, id);
+    (root, store, id, ids)
 }
 
 fn query(store: &ProjectsStore, id: Uuid, bookmarked_only: Option<bool>) -> QueryRowsResponse {
@@ -117,7 +105,7 @@ fn update(
 
 #[test]
 fn update_flag_preserves_tags_and_bookmark_when_omitted() {
-    let (root, store, id, _ids) = setup();
+    let (_root, store, id, _ids) = setup();
 
     let created = update(
         &store,
@@ -148,13 +136,11 @@ fn update_flag_preserves_tags_and_bookmark_when_omitted() {
     assert_eq!(row.memo.as_deref(), Some("updated"));
     assert_eq!(row.tags, vec!["pc".to_string(), "gpu".to_string()]);
     assert!(row.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn desktop_tag_changes_apply_to_the_current_annotation_without_replacing_its_tags() {
-    let (root, store, id, _ids) = setup();
+    let (_root, store, id, _ids) = setup();
     update(
         &store,
         id,
@@ -186,13 +172,11 @@ fn desktop_tag_changes_apply_to_the_current_annotation_without_replacing_its_tag
     assert_eq!(row.memo, None);
     assert_eq!(row.flag, "critical");
     assert!(row.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_update_keeps_tags_and_bookmarks_and_undo_restores_them() {
-    let (root, store, id, _ids) = setup();
+    let (_root, store, id, _ids) = setup();
 
     update(
         &store,
@@ -247,13 +231,11 @@ fn bulk_update_keeps_tags_and_bookmarks_and_undo_restores_them() {
     for row in restored.iter().filter(|row| row.row_index != 0) {
         assert_eq!(row.flag, "", "row {}", row.row_index);
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bookmarked_only_filters_query_but_not_other_analyses() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
 
     let event_id = common::id(&ids, "EventID");
     let ts_id = common::id(&ids, "ts");
@@ -316,8 +298,6 @@ fn bookmarked_only_filters_query_but_not_other_analyses() {
     )
     .expect("time analysis failed");
     assert_eq!(time.sessions.iter().map(|span| span.count).sum::<u64>(), 12);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -334,7 +314,7 @@ fn export_writes_user_tags_as_a_separate_column_and_reimport_restores_them() {
         Some(true),
     );
 
-    let destination = root.join("exported.csv");
+    let destination = root.path().join("exported.csv");
     ops::export::export_project(
         &store,
         ops::export::ExportProjectPayload {
@@ -399,13 +379,11 @@ fn export_writes_user_tags_as_a_separate_column_and_reimport_restores_them() {
     assert_eq!(row.memo.as_deref(), Some("manual note"));
     assert_eq!(row.tags, vec!["pc".to_string()]);
     assert!(row.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn query_feedback_includes_tags_and_bookmark() {
-    let (root, store, id, _ids) = setup();
+    let (_root, store, id, _ids) = setup();
 
     update(
         &store,
@@ -425,6 +403,4 @@ fn query_feedback_includes_tags_and_bookmark() {
     assert_eq!(row.flag, "critical");
     assert_eq!(row.tags, vec!["host".to_string(), "triage".to_string()]);
     assert!(row.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }

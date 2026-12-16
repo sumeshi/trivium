@@ -5,7 +5,7 @@ use trivium_engine::{
     jobs::{queue_job, JobContext, JobKind, ProgressFn, PROGRESS_INTERVAL},
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{create_project, delete_project, CreateProjectPayload, ProjectRequest},
+        projects::{delete_project, ProjectRequest},
         rows::{query_project_rows_with_job, QueryRowsPayload, QuerySpec},
     },
     storage::project_database_path,
@@ -14,32 +14,18 @@ use trivium_engine::{
 use uuid::Uuid;
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     source: PathBuf,
 }
 impl Fixture {
     fn new() -> Self {
-        let root =
-            std::env::temp_dir().join(format!("trivium-delete-lifecycle-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let source = root.join("evidence.csv");
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let source = root.path().join("evidence.csv");
         fs::write(&source, b"id,value\n0,evidence\n").unwrap();
-        let id = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let id = crate::common::import(&store, &source);
         update_annotation(
             &store,
             UpdateAnnotationPayload {
@@ -73,11 +59,6 @@ impl Fixture {
         assert_eq!(fs::read(&self.source).unwrap(), b"id,value\n0,evidence\n");
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
 
 #[test]
 fn successful_deletion_removes_only_the_saved_case_and_preserves_source() {
@@ -86,7 +67,7 @@ fn successful_deletion_removes_only_the_saved_case_and_preserves_source() {
     assert!(fixture.store.try_all().unwrap().is_empty());
     assert!(!fixture.store.project_dir(&fixture.id).exists());
     assert_eq!(fs::read_dir(fixture.store.trash_root()).unwrap().count(), 0);
-    let reopened = ProjectsStore::new(fixture.root.clone()).unwrap();
+    let reopened = ProjectsStore::new(fixture.root.path().to_owned()).unwrap();
     assert!(reopened.try_find(&fixture.id).unwrap().is_none());
     fixture.evidence_unchanged();
 }
@@ -135,9 +116,14 @@ fn unavailable_deletion_workspace_preserves_case_database_annotations_and_data()
         .expect_err("no deletion may happen without its atomic workspace move");
     assert_eq!(fs::read(case.join("data.parquet")).unwrap(), parquet);
     assert!(project_database_path(&case).is_file());
-    let entry = trivium_engine::storage::load_page_flag_snapshot(&fixture.store.database_path(&fixture.id), &[0])
-        .unwrap().0.remove(&0)
-        .unwrap();
+    let entry = trivium_engine::storage::load_page_flag_snapshot(
+        &fixture.store.database_path(&fixture.id),
+        &[0],
+    )
+    .unwrap()
+    .0
+    .remove(&0)
+    .unwrap();
     assert_eq!(entry.flag, "critical");
     assert_eq!(entry.memo.as_deref(), Some("preserve"));
     assert!(entry.bookmarked);
@@ -180,7 +166,7 @@ fn cleanup_failure_keeps_owned_trash_and_logically_deletes_the_case() {
         b"retained cleanup fixture"
     );
     fs::set_permissions(leftovers[0].join("protected-fixture"), original).unwrap();
-    let reopened = ProjectsStore::new(fixture.root.clone()).unwrap();
+    let reopened = ProjectsStore::new(fixture.root.path().to_owned()).unwrap();
     assert!(reopened.try_find(&fixture.id).unwrap().is_none());
     fixture.evidence_unchanged();
 }

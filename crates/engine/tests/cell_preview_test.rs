@@ -10,9 +10,7 @@ use std::sync::{Mutex, MutexGuard};
 use uuid::Uuid;
 
 use trivium_engine::jobs::JobContext;
-use trivium_engine::ops;
 use trivium_engine::ops::cell::{get_cell, get_row_cells, GetCellPayload, GetRowCellsPayload};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{query_project_rows_with_projection, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{
     is_internal_column, last_page_projection, project_full_reads, project_page_reads,
@@ -31,29 +29,6 @@ fn test_guard() -> MutexGuard<'static, ()> {
     TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn temp_root(label: &str) -> std::path::PathBuf {
-    let root =
-        std::env::temp_dir().join(format!("trivium-cell-preview-{label}-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
-fn create(store: &ProjectsStore, path: &std::path::Path) -> Uuid {
-    ops::projects::create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id
 }
 
 fn page_rows(
@@ -87,13 +62,12 @@ fn cell_payload(id: Uuid, row_index: usize, column_id: &str) -> GetCellPayload {
 #[test]
 fn long_cell_page_is_a_preview_and_get_cell_returns_the_full_value() {
     let _guard = test_guard();
-    let root = temp_root("long");
+    let (root, store) = common::workspace();
     let long_text = "a".repeat(LONG_CHARS);
-    let csv = root.join("long.csv");
+    let csv = root.path().join("long.csv");
     fs::write(&csv, format!("id,payload\nshort,small\nlong,{long_text}\n"))
         .expect("write csv fixture");
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = create(&store, &csv);
+    let id = common::import(&store, &csv);
     let ids: HashMap<String, String> = common::column_ids(&store, id);
     let payload_id = common::id(&ids, "payload");
     let id_id = common::id(&ids, "id");
@@ -148,19 +122,16 @@ fn long_cell_page_is_a_preview_and_get_cell_returns_the_full_value() {
     assert_eq!(first.text.as_deref(), Some("small"));
     assert_eq!(project_read_stats().decoded_rows, 1);
     assert_eq!(last_page_projection(), [payload_id]);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn truncated_datetime_keeps_fraction_digits_without_changing_full_source_text() {
     let _guard = test_guard();
-    let root = temp_root("datetime-precision");
-    let csv = root.join("precision.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("precision.csv");
     let source = format!("{}2026-11-14T03:04:05.0000000Z", " ".repeat(300));
     fs::write(&csv, format!("timestamp\n{source}\n")).unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let id = create(&store, &csv);
+    let id = common::import(&store, &csv);
     let column = common::id(&common::column_ids(&store, id), "timestamp");
     let rows = page_rows(&store, id, None);
     let preview = &rows[0].cells[&column];
@@ -181,14 +152,13 @@ fn truncated_datetime_keeps_fraction_digits_without_changing_full_source_text() 
         full.datetime_fraction_digits, None,
         "full text carries its own precision"
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn get_cell_keeps_null_missing_and_empty_kinds() {
     let _guard = test_guard();
-    let root = temp_root("kinds");
-    let jsonl = root.join("kinds.jsonl");
+    let (root, store) = common::workspace();
+    let jsonl = root.path().join("kinds.jsonl");
     fs::write(
         &jsonl,
         concat!(
@@ -197,8 +167,7 @@ fn get_cell_keeps_null_missing_and_empty_kinds() {
         ),
     )
     .expect("write jsonl fixture");
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = create(&store, &jsonl);
+    let id = common::import(&store, &jsonl);
     let ids: HashMap<String, String> = common::column_ids(&store, id);
     let rows = page_rows(&store, id, None);
     let row = &rows[0];
@@ -228,8 +197,6 @@ fn get_cell_keeps_null_missing_and_empty_kinds() {
         row.cells.get(&common::id(&ids, "/missing")).unwrap().kind,
         "missing"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -241,7 +208,7 @@ fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
     let first = serde_json::json!({"note": multiline, "empty": "", "nullv": null});
     fs::write(&source, format!("{first}\n{{\"missing\":true}}\n")).unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let id = create(&store, &source);
+    let id = common::import(&store, &source);
     let ids = common::column_ids(&store, id);
     let note = common::id(&ids, "/note");
     let empty = common::id(&ids, "/empty");
@@ -310,11 +277,10 @@ fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
 #[test]
 fn get_cell_rejects_internal_unknown_and_out_of_range_rows() {
     let _guard = test_guard();
-    let root = temp_root("errors");
-    let csv = root.join("errors.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("errors.csv");
     fs::write(&csv, "id,payload\n0,hello\n1,world\n").expect("write csv fixture");
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = create(&store, &csv);
+    let id = common::import(&store, &csv);
     let ids: HashMap<String, String> = common::column_ids(&store, id);
     let payload_id = common::id(&ids, "payload");
 
@@ -342,6 +308,4 @@ fn get_cell_rejects_internal_unknown_and_out_of_range_rows() {
     assert_eq!(project_page_reads(), 0);
     assert_eq!(project_read_stats().io_bytes, 0);
     assert!(get_cell(&store, cell_payload(id, 0, &payload_id)).is_ok());
-
-    let _ = fs::remove_dir_all(root);
 }

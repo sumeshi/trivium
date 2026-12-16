@@ -1,9 +1,6 @@
 //! Every output requires explicit overwrite consent; case storage is protected.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 use trivium_engine::{
     error::AppError,
     ops::{
@@ -11,35 +8,15 @@ use trivium_engine::{
         export::{export_project, ExportProjectPayload},
         iocs::{export_iocs, ExportIocsPayload},
         preset::{save_preset, SavePresetPayload},
-        projects::{create_project, CreateProjectPayload},
         rows::QuerySpec,
     },
     store::ProjectsStore,
 };
 use uuid::Uuid;
 
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 fn create(store: &ProjectsStore, path: &Path) -> Uuid {
     fs::write(path, "id,message\n0,original source\n").unwrap();
-    create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id
+    crate::common::import(store, path)
 }
 
 fn output(
@@ -108,18 +85,17 @@ fn output(
 
 #[test]
 fn every_output_confirms_existing_files_and_sources_then_honors_explicit_consent() {
-    let root = Fixture(std::env::temp_dir().join(format!("trivium-overwrite-{}", Uuid::new_v4())));
-    fs::create_dir(&root.0).unwrap();
-    let store = ProjectsStore::new(root.0.join("store")).unwrap();
-    let first_source = root.0.join("a.csv");
-    let second_source = root.0.join("b.csv");
-    let third_source = root.0.join("c.csv");
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let first_source = root.path().join("a.csv");
+    let second_source = root.path().join("b.csv");
+    let third_source = root.path().join("c.csv");
     let first = create(&store, &first_source);
     let second = create(&store, &second_source);
     create(&store, &third_source);
     for kind in ["CSV", "IOC", "Preset", "Diff"] {
         for destination in [
-            root.0.join("existing.out"),
+            root.path().join("existing.out"),
             first_source.clone(),
             third_source.clone(),
         ] {
@@ -145,7 +121,7 @@ fn every_output_confirms_existing_files_and_sources_then_honors_explicit_consent
                 "{kind}"
             );
         }
-        let fresh = root.0.join(format!("new-{kind}.out"));
+        let fresh = root.path().join(format!("new-{kind}.out"));
         output(kind, &store, first, second, &fresh, false).unwrap();
         assert!(fresh.is_file(), "new output needs no overwrite consent");
 
@@ -162,14 +138,12 @@ fn every_output_confirms_existing_files_and_sources_then_honors_explicit_consent
 
 #[test]
 fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
-    let root =
-        Fixture(std::env::temp_dir().join(format!("trivium-overwrite-alias-{}", Uuid::new_v4())));
-    fs::create_dir(&root.0).unwrap();
-    let store = ProjectsStore::new(root.0.join("store")).unwrap();
-    let source = root.0.join("source.csv");
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("store")).unwrap();
+    let source = root.path().join("source.csv");
     let id = create(&store, &source);
     let before = fs::read(&source).unwrap();
-    let alias = root.0.join("source-alias.csv");
+    let alias = root.path().join("source-alias.csv");
     fs::hard_link(&source, &alias).unwrap();
     assert!(output("CSV", &store, id, id, &alias, false)
         .unwrap_err()
@@ -184,7 +158,7 @@ fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
     );
 
     let managed = store.project_dir(&id).join("data.parquet");
-    let managed_alias = root.0.join("managed-alias.csv");
+    let managed_alias = root.path().join("managed-alias.csv");
     fs::hard_link(&managed, &managed_alias).unwrap();
     assert!(output("CSV", &store, id, id, &managed_alias, true)
         .unwrap_err()
@@ -192,7 +166,7 @@ fn existing_aliases_require_consent_and_managed_aliases_remain_blocked() {
         .contains("managed case storage"));
     #[cfg(unix)]
     {
-        let symlink = root.0.join("source-symlink.csv");
+        let symlink = root.path().join("source-symlink.csv");
         std::os::unix::fs::symlink(&source, &symlink).unwrap();
         assert!(output("CSV", &store, id, id, &symlink, false)
             .unwrap_err()

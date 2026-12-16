@@ -17,7 +17,6 @@ use trivium_engine::ops::bulk::{
 };
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::iocs::SaveIocsPayload;
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
     query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
 };
@@ -50,27 +49,14 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
 fn setup(
     with_ioc: bool,
 ) -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-bulk-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture(&root);
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    let id = summary.meta.id;
+    let (root, store) = common::workspace();
+    let csv = write_fixture(root.path());
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
 
     if with_ioc {
@@ -230,7 +216,7 @@ fn flagged_from_db(store: &ProjectsStore, id: Uuid) -> usize {
 
 #[test]
 fn bulk_all_applies_and_undo_restores() {
-    let (root, store, id, _ids) = setup(false);
+    let (_root, store, id, _ids) = setup(false);
 
     let preview = bulk_preview(
         &store,
@@ -277,13 +263,11 @@ fn bulk_all_applies_and_undo_restores() {
         second.to_string().contains("No bulk operation to undo."),
         "unexpected error: {second}"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_filter_matches_the_query_path() {
-    let (root, store, id, ids) = setup(false);
+    let (_root, store, id, ids) = setup(false);
 
     let preview = bulk_preview(
         &store,
@@ -333,13 +317,11 @@ fn bulk_filter_matches_the_query_path() {
         assert_eq!(flag, "", "row {index}");
     }
     assert_eq!(flagged(&store, id), 0);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_selection_dedupes_and_rejects_out_of_range() {
-    let (root, store, id, _ids) = setup(false);
+    let (_root, store, id, _ids) = setup(false);
 
     let preview = bulk_preview(
         &store,
@@ -382,13 +364,11 @@ fn bulk_selection_dedupes_and_rejects_out_of_range() {
         bulk_preview(&store, payload(id, "all", None, None, "safe", None)).expect("preview failed");
     assert_eq!(preview_all.count, 12);
     assert_eq!(flagged(&store, id), before, "preview must not change state");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_ids() {
-    let (root, store, id, _ids) = setup(false);
+    let (_root, store, id, _ids) = setup(false);
     let job = JobContext::none();
     update_single(&store, id, 0, Some("critical"), None, None, None);
     let mut selected = payload(id, "selection", None, Some(vec![0]), "safe", None);
@@ -416,12 +396,11 @@ fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_
     );
     assert_eq!(bulk_update(&store, selected).unwrap().updated, 1);
     assert_eq!(query_flags(&store, id)[0].0, "safe");
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_update_preserves_unapplied_ioc_definitions_and_undo_restores_user_flags() {
-    let (root, store, id, _ids) = setup(true);
+    let (_root, store, id, _ids) = setup(true);
 
     // A saved IOC definition does not flag or tag any row by itself.
     let initial = query_flags(&store, id);
@@ -448,13 +427,11 @@ fn bulk_update_preserves_unapplied_ioc_definitions_and_undo_restores_user_flags(
         assert_eq!(flag, "", "row {index}");
     }
     assert_eq!(flagged(&store, id), 0);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_clear_leaves_rows_unflagged_with_saved_ioc_definitions() {
-    let (root, store, id, _ids) = setup(true);
+    let (_root, store, id, _ids) = setup(true);
 
     bulk_update(
         &store,
@@ -475,13 +452,11 @@ fn bulk_clear_leaves_rows_unflagged_with_saved_ioc_definitions() {
     for (index, (flag, _)) in rows.iter().enumerate() {
         assert_eq!(flag, "", "row {index}");
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_flag_only_keeps_existing_memo_tags_and_bookmark() {
-    let (root, store, id, _ids) = setup(false);
+    let (_root, store, id, _ids) = setup(false);
 
     update_single(
         &store,
@@ -523,13 +498,11 @@ fn bulk_flag_only_keeps_existing_memo_tags_and_bookmark() {
     assert_eq!(after[1].2, before[1].2, "row 1 tags changed");
     assert_eq!(after[1].3, before[1].3, "row 1 bookmark changed");
     assert_eq!(after[2], before[2], "an unselected row changed");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_clear_undo_restores_memo_tags_and_bookmark() {
-    let (root, store, id, _ids) = setup(false);
+    let (_root, store, id, _ids) = setup(false);
 
     update_single(
         &store,
@@ -587,14 +560,12 @@ fn bulk_clear_undo_restores_memo_tags_and_bookmark() {
     }
     assert_eq!(flagged(&store, id), 2);
     assert_eq!(flagged_from_db(&store, id), 2);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn undo_is_independent_per_project() {
-    let (root_a, store_a, id_a, _ids_a) = setup(false);
-    let (root_b, store_b, id_b, _ids_b) = setup(false);
+    let (_root_a, store_a, id_a, _ids_a) = setup(false);
+    let (_root_b, store_b, id_b, _ids_b) = setup(false);
 
     bulk_update(
         &store_a,
@@ -623,14 +594,11 @@ fn undo_is_independent_per_project() {
     for (index, (flag, _)) in query_flags(&store_b, id_b).iter().enumerate() {
         assert_eq!(flag, "", "B row {index}");
     }
-
-    let _ = fs::remove_dir_all(root_a);
-    let _ = fs::remove_dir_all(root_b);
 }
 
 #[test]
 fn undo_refuses_to_overwrite_a_later_update() {
-    let (root, store, id, _ids) = setup(false);
+    let (_root, store, id, _ids) = setup(false);
 
     assert!(matches!(
         bulk_undo(&store, BulkUndoPayload { project_id: id }),
@@ -683,13 +651,11 @@ fn undo_refuses_to_overwrite_a_later_update() {
         "unexpected error: {retry}"
     );
     assert_eq!(annotations(&store, id), before, "retry must not write");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_and_undo_update_flagged_counts_by_difference() {
-    let (root, store, id, ids) = setup(false);
+    let (_root, store, id, ids) = setup(false);
 
     update_single(&store, id, 0, Some("safe"), None, None, None);
     update_single(&store, id, 1, None, None, None, Some(true));
@@ -722,13 +688,11 @@ fn bulk_and_undo_update_flagged_counts_by_difference() {
     assert_eq!(undo(&store, id), 5);
     assert_eq!(flagged(&store, id), 2);
     assert_eq!(flagged(&store, id), flagged_from_db(&store, id));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn failed_preview_token_leaves_annotations_unchanged() {
-    let (root, store, id, _ids) = setup(false);
+    let (_root, store, id, _ids) = setup(false);
 
     let base = payload(id, "selection", None, Some(vec![0, 1]), "safe", None);
     let preview = bulk_preview(&store, base.clone()).expect("preview failed");
@@ -757,8 +721,6 @@ fn failed_preview_token_leaves_annotations_unchanged() {
         before,
         "failed batch must not write"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -845,7 +807,7 @@ fn saved_ioc_rule_uses_preview_apply_and_durable_undo_without_overwriting_other_
         serde_json::to_value(load_flags(&database_path).unwrap()).unwrap(),
         before
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -859,7 +821,7 @@ fn exporting_unsaved_ioc_rules_preserves_saved_rules_and_requires_source_overwri
         pending_apply: false,
         cell: None,
     };
-    let source = root.join("bulk.csv");
+    let source = root.path().join("bulk.csv");
     let original = fs::read(&source).unwrap();
     for path in [
         source.clone(),
@@ -897,7 +859,7 @@ fn exporting_unsaved_ioc_rules_preserves_saved_rules_and_requires_source_overwri
         );
     }
     assert_eq!(fs::read(source).unwrap(), original);
-    let destination = root.join("trivium-iocs-test.csv");
+    let destination = root.path().join("trivium-iocs-test.csv");
     export_iocs(
         &store,
         ExportIocsPayload {
@@ -918,5 +880,5 @@ fn exporting_unsaved_ioc_rules_preserves_saved_rules_and_requires_source_overwri
             .is_empty(),
         "exporting the draft must not implicitly save it"
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

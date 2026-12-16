@@ -1,5 +1,5 @@
 //! Exact grouping identities, drill-down and bounded result construction.
-use std::{fs, path::PathBuf};
+use std::fs;
 use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::{json, Value};
@@ -8,7 +8,6 @@ use trivium_engine::{
     ops::{
         self,
         group::{GroupTreePayload, GroupTreeResponse},
-        projects::CreateProjectPayload,
     },
     store::ProjectsStore,
 };
@@ -16,24 +15,12 @@ use uuid::Uuid;
 
 use crate::common;
 
-fn setup(body: &str, extension: &str) -> (PathBuf, ProjectsStore, Uuid, Vec<String>) {
-    let root = std::env::temp_dir().join(format!("trivium-exact-groups-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let path = root.join(format!("groups.{extension}"));
+fn setup(body: &str, extension: &str) -> (tempfile::TempDir, ProjectsStore, Uuid, Vec<String>) {
+    let (root, store) = common::workspace();
+    let path = root.path().join(format!("groups.{extension}"));
     fs::write(&path, body).unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let project = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap();
-    let ids = common::column_ids(&store, project.meta.id);
+    let id = common::import(&store, &path);
+    let ids = common::column_ids(&store, id);
     let columns = ["parent", "value"]
         .iter()
         .filter_map(|name| {
@@ -42,7 +29,7 @@ fn setup(body: &str, extension: &str) -> (PathBuf, ProjectsStore, Uuid, Vec<Stri
                 .cloned()
         })
         .collect();
-    (root, store, project.meta.id, columns)
+    (root, store, id, columns)
 }
 
 fn payload(id: Uuid, columns: &[String]) -> GroupTreePayload {
@@ -180,7 +167,7 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
         1,
         "guards belong to their column"
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -205,5 +192,5 @@ fn rejects_excessive_cardinality_depth_and_duplicate_grouping_columns() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("at most 8"), "{error}");
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

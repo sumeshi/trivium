@@ -7,9 +7,7 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
-use trivium_engine::ops;
 use trivium_engine::ops::group::{group_tree, GroupTreeNode, GroupTreePayload, GroupTreeResponse};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
@@ -37,28 +35,16 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
 }
 
 fn setup() -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-group-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture(&root);
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    let ids = common::column_ids(&store, summary.meta.id);
-    (root, store, summary.meta.id, ids)
+    let (root, store) = common::workspace();
+    let csv = write_fixture(root.path());
+    let id = common::import(&store, &csv);
+    let ids = common::column_ids(&store, id);
+    (root, store, id, ids)
 }
 
 fn payload(id: Uuid, group_columns: Vec<&str>, search: Option<&str>) -> GroupTreePayload {
@@ -123,7 +109,7 @@ fn query_total(store: &ProjectsStore, id: Uuid, search: Option<&str>) -> usize {
 
 #[test]
 fn grouping_without_filters_matches_query_parity() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
     let event_id = common::id(&ids, "EventID");
     let response = run(&store, id, vec![event_id.as_str()], None);
 
@@ -140,13 +126,11 @@ fn grouping_without_filters_matches_query_parity() {
     let sum: usize = response.nodes.iter().map(|node| node.count).sum();
     assert_eq!(sum, response.total, "level-1 counts must add up to total");
     assert_eq!(response.total, query_total(&store, id, None));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn grouping_respects_search_filters() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
     let event_id = common::id(&ids, "EventID");
     let or_search = run(
         &store,
@@ -174,13 +158,11 @@ fn grouping_respects_search_filters() {
     assert_eq!(narrowed.nodes[0].label, "4625");
     assert_eq!(narrowed.nodes[0].count, 4);
     assert_eq!(narrowed.total, query_total(&store, id, Some("4625")));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn grouping_stacks_second_level_counts() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
     let user_id = common::id(&ids, "user");
     let proc_id = common::id(&ids, "proc");
     let response = run(&store, id, vec![user_id.as_str(), proc_id.as_str()], None);
@@ -205,13 +187,11 @@ fn grouping_stacks_second_level_counts() {
 
     let bob = find(&response.nodes, "bob");
     assert_eq!(counts(&bob.children), counts(&alice.children));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn grouping_orders_children_by_label() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
     let event_id = common::id(&ids, "EventID");
     let response = run(&store, id, vec![event_id.as_str()], None);
     let labels: Vec<&str> = response
@@ -237,32 +217,26 @@ fn grouping_orders_children_by_label() {
         .map(|node| node.label.as_str())
         .collect();
     assert_eq!(proc_labels, ["cmd", "explorer", "powershell"]);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn grouping_rejects_empty_columns() {
-    let (root, store, id, _ids) = setup();
+    let (_root, store, id, _ids) = setup();
     let error = group_tree(&store, payload(id, vec!["  ", ""], None))
         .expect_err("empty group columns must fail");
     assert!(
         error.to_string().contains("must not be empty"),
         "unexpected error: {error}"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn grouping_rejects_missing_columns() {
-    let (root, store, id, _ids) = setup();
+    let (_root, store, id, _ids) = setup();
     let error = group_tree(&store, payload(id, vec!["not_exists"], None))
         .expect_err("missing group column must fail");
     assert!(
         error.to_string().contains("not_exists"),
         "unexpected error: {error}"
     );
-
-    let _ = fs::remove_dir_all(root);
 }

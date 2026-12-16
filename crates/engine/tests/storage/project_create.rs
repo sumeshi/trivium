@@ -8,31 +8,15 @@ use polars::prelude::AnyValue;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
+use trivium_engine::ops::projects::create_project;
 use trivium_engine::project_io::read_project_dataframe;
 use trivium_engine::storage::{project_database_path, update_project_meta};
 use trivium_engine::store::ProjectsStore;
-
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-project-create-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
 
 fn write_file(root: &Path, name: &str, body: &str) -> PathBuf {
     let path = root.join(name);
     fs::write(&path, body).expect("failed to write fixture");
     path
-}
-
-fn payload(path: &Path) -> CreateProjectPayload {
-    CreateProjectPayload {
-        import_options: None,
-        path: path.to_string_lossy().to_string(),
-        description: None,
-        delimiter: None,
-        restore_annotations: None,
-    }
 }
 
 fn entries(path: &Path) -> Vec<PathBuf> {
@@ -62,47 +46,48 @@ fn assert_no_import_leftovers(root: &Path, store: &ProjectsStore) {
 
 #[test]
 fn broken_json_leaves_no_registered_project_or_directories() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(&root, "broken.json", "{\"a\": 1,");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "broken.json", "{\"a\": 1,");
 
-    let err = create_project(&store, payload(&path)).expect_err("broken JSON must fail");
+    let err = create_project(&store, crate::common::import_payload(&path))
+        .expect_err("broken JSON must fail");
     assert!(
         err.to_string().starts_with("Failed to parse JSON:"),
         "unexpected error: {}",
         err
     );
 
-    assert_no_import_leftovers(&root, &store);
-    let _ = fs::remove_dir_all(root);
+    assert_no_import_leftovers(root, &store);
 }
 
 #[test]
 fn broken_csv_leaves_no_registered_project_or_directories() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(&root, "broken.csv", "a,b\n1,2\n3\n");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "broken.csv", "a,b\n1,2\n3\n");
 
-    let err = create_project(&store, payload(&path)).expect_err("broken CSV must fail");
+    let err = create_project(&store, crate::common::import_payload(&path))
+        .expect_err("broken CSV must fail");
     assert!(
         err.to_string().contains("Failed to parse the CSV data"),
         "unexpected error: {}",
         err
     );
 
-    assert_no_import_leftovers(&root, &store);
-    let _ = fs::remove_dir_all(root);
+    assert_no_import_leftovers(root, &store);
 }
 
 #[test]
 fn successful_import_records_source_metadata_and_zero_based_row_ids() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
     let source_bytes = b"ts,msg\n2024-01-01T00:00:01,first\n2024-01-01T00:00:02,second\n2024-01-01T00:00:03,third\n";
     let path = root.join("events.csv");
     fs::write(&path, source_bytes).expect("failed to write fixture");
 
-    let summary = create_project(&store, payload(&path)).expect("create failed");
+    let summary =
+        create_project(&store, crate::common::import_payload(&path)).expect("create failed");
     let meta = &summary.meta;
 
     let expected_sha256 = format!("{:x}", Sha256::digest(source_bytes));
@@ -154,16 +139,17 @@ fn successful_import_records_source_metadata_and_zero_based_row_ids() {
         })
         .collect();
     assert_eq!(source_records, vec![2, 3, 4]);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_files() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let source = write_file(&root, "preserved.csv", "id,message\n1,preserved\n");
-    let id = create_project(&store, payload(&source)).unwrap().meta.id;
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
+    let source = write_file(root, "preserved.csv", "id,message\n1,preserved\n");
+    let id = create_project(&store, crate::common::import_payload(&source))
+        .unwrap()
+        .meta
+        .id;
     let project = store.project_dir(&id);
     let database = project_database_path(&project);
     let parquet = fs::read(project.join("data.parquet")).unwrap();
@@ -173,7 +159,7 @@ fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_f
 
     // Constructing the workspace must not inspect every saved database
     // before the native window can become ready.
-    let reopened = ProjectsStore::new(root.clone())
+    let reopened = ProjectsStore::new(root.to_owned())
         .expect("canonical case validation belongs to checked listing");
     assert_eq!(fs::read(&database).unwrap(), corrupt);
     let error = reopened
@@ -187,7 +173,9 @@ fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_f
     assert!(listing.projects.is_empty());
     assert_eq!(listing.warnings.len(), 1);
     assert_eq!(listing.warnings[0].project_id, Some(id));
-    assert!(listing.warnings[0].message.contains("Cannot read saved case"));
+    assert!(listing.warnings[0]
+        .message
+        .contains("Cannot read saved case"));
     assert_eq!(fs::read(&database).unwrap(), corrupt);
     assert_eq!(fs::read(project.join("data.parquet")).unwrap(), parquet);
     assert_eq!(
@@ -196,15 +184,18 @@ fn constructor_defers_canonical_corruption_to_checked_listing_without_changing_f
     );
     assert_eq!(entries(&root.join("projects")), [project]);
     drop(reopened);
-    fs::remove_dir_all(root).unwrap();
+    directory.close().unwrap();
 }
 
 #[test]
 fn checked_listing_rejects_case_id_mismatch_without_rewriting_or_moving_the_case() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let source = write_file(&root, "preserved.csv", "id,message\n1,preserved\n");
-    let id = create_project(&store, payload(&source)).unwrap().meta.id;
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
+    let source = write_file(root, "preserved.csv", "id,message\n1,preserved\n");
+    let id = create_project(&store, crate::common::import_payload(&source))
+        .unwrap()
+        .meta
+        .id;
     let project = store.project_dir(&id);
     let database = project_database_path(&project);
     let parquet = fs::read(project.join("data.parquet")).unwrap();
@@ -220,27 +211,30 @@ fn checked_listing_rejects_case_id_mismatch_without_rewriting_or_moving_the_case
     drop(store);
     let saved_database = fs::read(&database).unwrap();
 
-    let reopened = ProjectsStore::new(root.clone()).expect("setup must defer the full scan");
+    let reopened = ProjectsStore::new(root.to_owned()).expect("setup must defer the full scan");
     let listing = trivium_engine::ops::projects::list_projects(&reopened).unwrap();
     assert!(listing.projects.is_empty());
     assert_eq!(listing.warnings.len(), 1);
     assert_eq!(listing.warnings[0].project_id, Some(id));
-    assert!(listing.warnings[0].message.contains("metadata ID does not match its directory"));
+    assert!(listing.warnings[0]
+        .message
+        .contains("metadata ID does not match its directory"));
     assert!(reopened.try_all().is_err());
     assert_eq!(fs::read(database).unwrap(), saved_database);
     assert_eq!(fs::read(project.join("data.parquet")).unwrap(), parquet);
     assert_eq!(entries(&root.join("projects")), [project]);
     assert!(!reopened.project_dir(&wrong).exists());
     drop(reopened);
-    fs::remove_dir_all(root).unwrap();
+    directory.close().unwrap();
 }
 
 #[test]
 fn failed_registration_keeps_existing_project_metadata_intact() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(&root, "events.csv", "id,msg\n1,first\n");
-    let summary = create_project(&store, payload(&path)).expect("create failed");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "events.csv", "id,msg\n1,first\n");
+    let summary =
+        create_project(&store, crate::common::import_payload(&path)).expect("create failed");
     let mut extra = summary.meta.clone();
     extra.id = Uuid::new_v4();
     extra.name = "unregistered".to_string();
@@ -270,7 +264,9 @@ fn failed_registration_keeps_existing_project_metadata_intact() {
         assert_eq!(listing.projects[0].meta.id, summary.meta.id);
         assert_eq!(listing.warnings.len(), 1);
         assert_eq!(listing.warnings[0].project_id, Some(extra_id));
-        assert!(listing.warnings[0].message.contains("no registered metadata"));
+        assert!(listing.warnings[0]
+            .message
+            .contains("no registered metadata"));
     };
     check_listing(&store);
     assert_eq!(
@@ -280,22 +276,22 @@ fn failed_registration_keeps_existing_project_metadata_intact() {
     assert!(store.try_find(&extra_id).unwrap().is_none());
     drop(connection);
     drop(store);
-    let reopened = ProjectsStore::new(root.clone())
+    let reopened = ProjectsStore::new(root.to_owned())
         .expect("failed registration must not corrupt existing cases");
     check_listing(&reopened);
     assert_eq!(
         serde_json::to_value(reopened.try_find(&summary.meta.id).unwrap()).unwrap(),
         serde_json::to_value(Some(&summary.meta)).unwrap()
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn failed_metadata_update_does_not_change_saved_state() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(&root, "events.csv", "id,msg\n1,first\n");
-    let summary = create_project(&store, payload(&path)).expect("create failed");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "events.csv", "id,msg\n1,first\n");
+    let summary =
+        create_project(&store, crate::common::import_payload(&path)).expect("create failed");
     let connection =
         rusqlite::Connection::open(project_database_path(&store.project_dir(&summary.meta.id)))
             .unwrap();
@@ -315,12 +311,11 @@ fn failed_metadata_update_does_not_change_saved_state() {
     );
     drop(connection);
     drop(store);
-    let reopened = ProjectsStore::new(root.clone()).unwrap();
+    let reopened = ProjectsStore::new(root.to_owned()).unwrap();
     assert_eq!(
         serde_json::to_value(reopened.try_find(&summary.meta.id).unwrap()).unwrap(),
         serde_json::to_value(Some(&summary.meta)).unwrap()
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[cfg(unix)]
@@ -329,10 +324,11 @@ fn failed_delete_keeps_the_project_and_its_directory() {
     use std::os::unix::fs::PermissionsExt;
     use trivium_engine::ops::projects::{delete_project, ProjectRequest};
 
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(&root, "events.csv", "id,msg\n1,first\n");
-    let summary = create_project(&store, payload(&path)).expect("create failed");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "events.csv", "id,msg\n1,first\n");
+    let summary =
+        create_project(&store, crate::common::import_payload(&path)).expect("create failed");
     let project_dir = store.project_dir(&summary.meta.id);
     let parent = project_dir.parent().expect("project parent");
     let original = fs::metadata(parent).unwrap().permissions();
@@ -345,7 +341,6 @@ fn failed_delete_keeps_the_project_and_its_directory() {
         fs::set_permissions(parent, original).expect("restore parent permissions");
         fs::remove_file(probe).unwrap();
         eprintln!("skipping rename failure injection: directory permissions are not enforced");
-        let _ = fs::remove_dir_all(root);
         return;
     }
     let result = delete_project(
@@ -369,24 +364,25 @@ fn failed_delete_keeps_the_project_and_its_directory() {
         "the canonical metadata must remain intact"
     );
     drop(store);
-    let reopened = ProjectsStore::new(root.clone()).unwrap();
+    let reopened = ProjectsStore::new(root.to_owned()).unwrap();
     assert!(reopened.try_find(&summary.meta.id).unwrap().is_some());
     assert!(project_dir.join("data.parquet").exists());
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn the_same_input_can_be_imported_again() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
     let path = write_file(
-        &root,
+        root,
         "events.jsonl",
         "{\"ts\": \"t1\"}\n{\"ts\": \"t2\"}\n{\"ts\": \"t3\"}\n",
     );
 
-    let first = create_project(&store, payload(&path)).expect("first create failed");
-    let second = create_project(&store, payload(&path)).expect("second create failed");
+    let first =
+        create_project(&store, crate::common::import_payload(&path)).expect("first create failed");
+    let second =
+        create_project(&store, crate::common::import_payload(&path)).expect("second create failed");
 
     assert_ne!(first.meta.id, second.meta.id);
     assert_eq!(store.try_all().unwrap().len(), 2);
@@ -394,6 +390,4 @@ fn the_same_input_can_be_imported_again() {
     assert_eq!(first.meta.source_format.as_deref(), Some("jsonl"));
     assert_eq!(second.meta.source_format.as_deref(), Some("jsonl"));
     assert!(entries(&store.staging_root()).is_empty());
-
-    let _ = fs::remove_dir_all(root);
 }

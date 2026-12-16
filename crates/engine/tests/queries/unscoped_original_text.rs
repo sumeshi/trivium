@@ -12,7 +12,6 @@ use trivium_engine::{
         projects::{
             create_project,
             datetime_format::{save_datetime_format, DateTimeFormatRequest},
-            CreateProjectPayload,
         },
         rows::{query_project_rows, QueryFilters, QueryRowsPayload, QuerySpec},
     },
@@ -37,19 +36,7 @@ fn empty_text_matches_only_present_cells_even_when_joining_columns() {
     )
     .unwrap();
     let store = ProjectsStore::new(root.path().join("projects")).unwrap();
-    let project_id = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let project_id = common::import(&store, &source);
     let columns = common::column_ids(&store, project_id);
     let value = common::id(&columns, "/value");
     let other = common::id(&columns, "/other");
@@ -178,19 +165,7 @@ fn unscoped_exact_and_regex_conditions_preserve_case_across_query_export_and_bul
     )
     .unwrap();
     let store = ProjectsStore::new(root.path().join("projects")).unwrap();
-    let project = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let project = common::import(&store, &source);
     let columns = common::column_ids(&store, project);
     let value = common::id(&columns, "value");
     let id = common::id(&columns, "id");
@@ -294,19 +269,7 @@ fn joined_unicode_text_keeps_case_and_empty_cells_keep_existing_boundaries() {
     )
     .unwrap();
     let store = ProjectsStore::new(root.path().join("projects")).unwrap();
-    let project = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let project = common::import(&store, &source);
     let columns = common::column_ids(&store, project);
     let scope = ["left", "empty", "right"]
         .map(|source| common::id(&columns, source))

@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fs};
+use std::collections::HashMap;
 
 use polars::prelude::*;
 use serde_json::json;
@@ -8,7 +8,6 @@ use trivium_engine::{
         MAX_HISTOGRAM_BUCKETS,
     },
     ops,
-    store::ProjectsStore,
 };
 use uuid::Uuid;
 
@@ -88,8 +87,7 @@ fn accepted_library_bucket_counts_keep_counts_and_zero_means_one_bucket() {
 
 #[test]
 fn operation_rejects_excess_buckets_before_project_or_query_resolution() {
-    let root = std::env::temp_dir().join(format!("trivium-histogram-limit-{}", Uuid::new_v4()));
-    let store = ProjectsStore::new(root.clone()).unwrap();
+    let (root, store) = crate::common::workspace();
     let payload = serde_json::from_value(json!({
         "projectId": Uuid::new_v4(), "column": "missing",
         "search": "|", "buckets": MAX_HISTOGRAM_BUCKETS + 1,
@@ -103,5 +101,5 @@ fn operation_rejects_excess_buckets_before_project_or_query_resolution() {
         "{error}"
     );
     drop(store);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

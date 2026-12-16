@@ -3,20 +3,19 @@
 //! Saving IOC definitions must not change row flags or memos. Query, export,
 //! and project load all show saved annotations until a rule is explicitly applied.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::PathBuf;
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use csv::ReaderBuilder;
-use uuid::Uuid;
 
 use trivium_engine::models::IocEntry;
 use trivium_engine::ops;
 use trivium_engine::ops::export::ExportProjectPayload;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
 use trivium_engine::ops::iocs::SaveIocsPayload;
-use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
+use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
@@ -45,23 +44,11 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
     path
 }
 
-fn setup() -> (PathBuf, ProjectsStore, uuid::Uuid) {
-    let root = std::env::temp_dir().join(format!("trivium-parity-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture(&root);
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    let ids = common::column_ids(&store, summary.meta.id);
+fn setup() -> (tempfile::TempDir, ProjectsStore, uuid::Uuid) {
+    let (root, store) = common::workspace();
+    let csv = write_fixture(root.path());
+    let id = common::import(&store, &csv);
+    let ids = common::column_ids(&store, id);
 
     // User flags: row 0 (no IOC match), row 5 "safe" (IOC match), and row 6
     // memo-only. The IOC matches every 4625 row (5..9).
@@ -73,7 +60,7 @@ fn setup() -> (PathBuf, ProjectsStore, uuid::Uuid) {
         ops::flags::update_annotation(
             &store,
             UpdateAnnotationPayload {
-                project_id: summary.meta.id,
+                project_id: id,
                 row_index,
                 patch: AnnotationPatch {
                     flag: Some(flag.to_string()),
@@ -88,7 +75,7 @@ fn setup() -> (PathBuf, ProjectsStore, uuid::Uuid) {
     ops::iocs::save_iocs(
         &store,
         SaveIocsPayload {
-            project_id: summary.meta.id,
+            project_id: id,
             entries: vec![IocEntry {
                 flag: "critical".to_string(),
                 tag: "logon-fail".to_string(),
@@ -100,7 +87,7 @@ fn setup() -> (PathBuf, ProjectsStore, uuid::Uuid) {
     )
     .expect("failed to save iocs");
 
-    (root, store, summary.meta.id)
+    (root, store, id)
 }
 
 fn query_flags(store: &ProjectsStore, id: uuid::Uuid) -> Vec<(String, Option<String>)> {
@@ -192,7 +179,7 @@ fn query_export_and_load_show_user_annotations_only() {
     let query = query_flags(&store, id);
 
     // Export path.
-    let destination = root.join("exported.csv");
+    let destination = root.path().join("exported.csv");
     ops::export::export_project(
         &store,
         ExportProjectPayload {
@@ -246,6 +233,4 @@ fn query_export_and_load_show_user_annotations_only() {
             "export memo for row {i}"
         );
     }
-
-    let _ = fs::remove_dir_all(root);
 }

@@ -13,12 +13,10 @@ use trivium_engine::{
     models::FlagEntry,
     ops::{
         self,
-        projects::CreateProjectPayload,
         rows::{resolve_target, QuerySpec},
     },
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 use crate::common;
 
@@ -217,9 +215,8 @@ fn empty_and_missing_only_selections_keep_the_source_kind() {
 
 #[test]
 fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
-    let root = std::env::temp_dir().join(format!("trivium-analysis-scope-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let path = root.join("mixed.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("mixed.jsonl");
     fs::write(
         &path,
         [
@@ -234,19 +231,8 @@ fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
         .collect::<String>(),
     )
     .unwrap();
-    let store = ProjectsStore::new(root.join("workspace")).unwrap();
-    let project = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap();
-    let id = project.meta.id;
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &path);
     let columns = common::column_ids(&store, id);
     let status = common::id(&columns, "/status");
     let mut params = json!({"projectId":id,"search":"keep","searchColumns":[status]});
@@ -292,5 +278,5 @@ fn stats_histogram_and_time_analysis_infer_types_from_the_same_filtered_rows() {
         }
     }
     drop(store);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

@@ -1,7 +1,7 @@
-use trivium_engine::annotation::AnnotationPatch;
-use trivium_engine::ops::rows::QueryFilters;
 use crate::bound_eval;
 use bound_eval::search_to_node;
+use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::ops::rows::QueryFilters;
 
 use std::collections::HashMap;
 
@@ -272,7 +272,6 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
     use trivium_engine::{
         ops::{
             flags::{update_annotation, UpdateAnnotationPayload},
-            projects::{create_project, CreateProjectPayload},
             rows::{query_project_rows, QueryRowsPayload},
         },
         store::ProjectsStore,
@@ -282,19 +281,7 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
     let path = directory.path().join("input.csv");
     std::fs::write(&path, format!("text\n{}", "event\n".repeat(16_400))).unwrap();
     let store = ProjectsStore::new(directory.path().join("cases")).unwrap();
-    let id = create_project(
-        &store,
-        CreateProjectPayload {
-            path: path.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let id = crate::common::import(&store, &path);
     let expected = vec![8191, 8192, 16_384];
     for index in &expected {
         update_annotation(

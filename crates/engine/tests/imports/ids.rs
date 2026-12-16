@@ -24,12 +24,6 @@ use trivium_engine::store::ProjectsStore;
 
 use crate::common;
 
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-import-ids-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
 fn create(
     store: &ProjectsStore,
     path: &Path,
@@ -123,9 +117,9 @@ fn write_csv(root: &Path) -> PathBuf {
 
 #[test]
 fn csv_duplicate_and_empty_headers_get_positional_ids() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_csv(&root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_csv(root);
     let summary = create(&store, &path, Some(false));
     let loaded = load_project(
         &store,
@@ -191,15 +185,13 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
     );
     assert!(!loaded.columns.iter().any(|id| id == "__original"));
     assert!(!loaded_rows[0].cells.contains_key("__original"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn csv_original_cells_and_duplicate_columns_keep_their_values() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_csv(&root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_csv(root);
     let summary = create(&store, &path, Some(false));
     let id = summary.meta.id;
 
@@ -351,14 +343,12 @@ fn csv_original_cells_and_duplicate_columns_keep_their_values() {
     );
     assert_eq!(msg_only[1][selected_start], "first");
     assert_eq!(msg_only[1][selected_start + 1], "second");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn restore_annotations_is_explicit_and_keeps_the_columns() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = root.join("annotated.csv");
     fs::write(&path, concat!(
         "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,msg\n",
@@ -418,8 +408,6 @@ fn restore_annotations_is_explicit_and_keeps_the_columns() {
         loaded_without.columns.len(),
         "annotation restore must not change the data column set"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 fn write_jsonl(root: &Path) -> PathBuf {
@@ -435,9 +423,9 @@ fn write_jsonl(root: &Path) -> PathBuf {
 
 #[test]
 fn jsonl_pointer_paths_keep_collisions_apart() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_jsonl(&root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_jsonl(root);
     let summary = create(&store, &path, Some(false));
     let id = summary.meta.id;
     let loaded = load_project(&store, ProjectRequest { project_id: id }).expect("load failed");
@@ -551,8 +539,6 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
     let nested_index = header.iter().position(|name| name == "a/b").unwrap();
     assert_eq!(rows[1][literal_index], "1");
     assert_eq!(rows[1][nested_index], "2");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 fn source_records(store: &ProjectsStore, id: Uuid) -> Vec<i64> {
@@ -568,8 +554,8 @@ fn source_records(store: &ProjectsStore, id: Uuid) -> Vec<i64> {
 
 #[test]
 fn source_record_numbers_survive_csv_and_json_import() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
 
     // Header line 1; the first record starts on line 2 and spans lines 2-3
     // because of the embedded newline; the second record starts on line 4.
@@ -590,6 +576,4 @@ fn source_record_numbers_survive_csv_and_json_import() {
     fs::write(&json_path, "[{\"id\":1},{\"id\":2}]").expect("write json");
     let json_id = create(&store, &json_path, None).meta.id;
     assert_eq!(source_records(&store, json_id), vec![1, 2]);
-
-    let _ = fs::remove_dir_all(root);
 }

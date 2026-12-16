@@ -15,13 +15,10 @@ use trivium_engine::{
     storage,
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 fn inspect_publication(cancel: bool) {
-    let root = std::env::temp_dir().join(format!("trivium-import-publish-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let source = root.join("source.csv");
+    let (root, store) = crate::common::workspace();
+    let source = root.path().join("source.csv");
     let evidence = b"timestamp,value\n2026-01-01T00:00:00.123456789,exact\n";
     fs::write(&source, evidence).unwrap();
     let observed = Arc::new(AtomicBool::new(false));
@@ -69,23 +66,16 @@ fn inspect_publication(cancel: bool) {
             }
         })),
     );
-    let result = create_project_with_job(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-        &context,
-    );
+    let result = create_project_with_job(&store, crate::common::import_payload(&source), &context);
     assert!(observed.load(Ordering::SeqCst));
     if cancel {
         assert_eq!(result.unwrap_err().to_string(), "Cancelled.");
         assert!(store.try_all().unwrap().is_empty());
         assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
-        assert_eq!(fs::read_dir(root.join("projects")).unwrap().count(), 0);
+        assert_eq!(
+            fs::read_dir(root.path().join("projects")).unwrap().count(),
+            0
+        );
     } else {
         let meta = result.unwrap().meta;
         assert_eq!(store.try_find(&meta.id).unwrap().unwrap().total_records, 1);
@@ -99,7 +89,7 @@ fn inspect_publication(cancel: bool) {
         assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
     }
     assert_eq!(fs::read(source).unwrap(), evidence);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]

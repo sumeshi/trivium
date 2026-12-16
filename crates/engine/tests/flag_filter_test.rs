@@ -1,7 +1,7 @@
 //! Every flag selection must identify the same original rows for review,
 //! aggregation, export and bulk annotations.
 
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fs, sync::Mutex};
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
@@ -14,7 +14,6 @@ use trivium_engine::{
         export::{export_project, ExportProjectPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
         histogram::{histogram, HistogramPayload},
-        projects::{create_project, CreateProjectPayload},
         rows::{
             locate_project_row, query_project_rows, reset_resolve_count, resolve_count,
             LocateRowPayload, QueryRowsPayload, QuerySpec,
@@ -31,7 +30,7 @@ mod common;
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     project: Uuid,
     columns: HashMap<String, String>,
@@ -39,9 +38,8 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-flag-filter-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join("flags.csv");
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("flags.csv");
         let mut csv = String::from("id,search_scope,eligible,score\n");
         for row in 0..24 {
             csv.push_str(&format!(
@@ -51,20 +49,8 @@ impl Fixture {
             ));
         }
         fs::write(&source, csv).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let project = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let project = common::import(&store, &source);
         for row in 0..24 {
             update_annotation(
                 &store,
@@ -171,7 +157,7 @@ impl Fixture {
         );
         assert_eq!(histogram.missing, 0);
 
-        let destination = self.root.join("filtered.csv");
+        let destination = self.root.path().join("filtered.csv");
         export_project(
             &self.store,
             ExportProjectPayload {
@@ -229,12 +215,6 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 #[test]
 fn all_sixteen_flag_selections_share_query_stats_histogram_export_and_bulk_targets() {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -265,7 +245,7 @@ fn malformed_filters_are_rejected_before_query_export_analysis_or_bulk_can_expan
     let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let fixture = Fixture::new();
     let snapshot = load_flag_snapshot(&fixture.store.database_path(&fixture.project)).unwrap();
-    let destination = fixture.root.join("invalid-filter.csv");
+    let destination = fixture.root.path().join("invalid-filter.csv");
     for filter in [
         "future",
         "critcal",

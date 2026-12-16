@@ -10,8 +10,6 @@ use trivium_engine::ops::rows::QueryFilters;
 use uuid::Uuid;
 
 use trivium_engine::jobs::JobContext;
-use trivium_engine::ops;
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
     clear_result_cache, query_project_rows, query_project_rows_with_projection,
     reset_resolve_count, resolve_count, QueryRowsPayload, QueryRowsResponse, QuerySpec,
@@ -36,14 +34,13 @@ fn page_test_guard() -> MutexGuard<'static, ()> {
 }
 
 fn setup_project() -> (
-    std::path::PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-page-read-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let csv = root.join("page.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("page.csv");
     let mut body = String::from("id,group,note\n");
     for index in 0..ROWS {
         let note = match index {
@@ -54,20 +51,7 @@ fn setup_project() -> (
     }
     fs::write(&csv, body).expect("failed to write fixture");
 
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     (root, store, id, ids)
 }
@@ -98,7 +82,7 @@ fn row_ids(response: &QueryRowsResponse) -> Vec<usize> {
 #[test]
 fn filtered_pages_clamp_large_offsets_and_limits_on_misses_and_hits() {
     let _guard = page_test_guard();
-    let (root, store, id, columns) = setup_project();
+    let (_root, store, id, columns) = setup_project();
     let spec = QuerySpec {
         filters: QueryFilters {
             search: Some(common::search(&columns, "note", "needle")),
@@ -128,14 +112,12 @@ fn filtered_pages_clamp_large_offsets_and_limits_on_misses_and_hits() {
             "second page request should reuse the result"
         );
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn unconditional_page_moves_read_pages_not_the_whole_frame() {
     let _guard = page_test_guard();
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let id_column = common::id(&ids, "id");
 
     reset_project_read_counters();
@@ -181,35 +163,20 @@ fn unconditional_page_moves_read_pages_not_the_whole_frame() {
         "a CSV page must not carry the full original record: {projection:?}"
     );
     assert!(projection.iter().any(|column| column == "__rowid"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn json_page_reads_the_original_record_for_cell_kinds() {
     let _guard = page_test_guard();
-    let root = std::env::temp_dir().join(format!("trivium-page-read-json-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let jsonl = root.join("page.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let jsonl = root.path().join("page.jsonl");
     fs::write(
         &jsonl,
         "{\"id\":1,\"nullv\":null}\n{\"id\":2,\"later\":\"present\"}\n",
     )
     .expect("failed to write fixture");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: jsonl.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let store = ProjectsStore::new(root.path().to_owned()).expect("failed to create store");
+    let id = common::import(&store, &jsonl);
     let ids = common::column_ids(&store, id);
 
     reset_project_read_counters();
@@ -234,14 +201,12 @@ fn json_page_reads_the_original_record_for_cell_kinds() {
             .map(|cell| cell.kind.as_str()),
         Some("missing")
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn hidden_columns_are_not_in_the_page_projection_or_rows() {
     let _guard = page_test_guard();
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let id_column = common::id(&ids, "id");
     let hidden_column = common::id(&ids, "note");
 
@@ -272,14 +237,12 @@ fn hidden_columns_are_not_in_the_page_projection_or_rows() {
         assert!(!row.cells.contains_key(&hidden_column));
         assert!(row.cells.contains_key(&id_column));
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn scoped_search_resolves_with_only_the_search_columns() {
     let _guard = page_test_guard();
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let id_column = common::id(&ids, "id");
     let note_column = common::id(&ids, "note");
 
@@ -323,14 +286,12 @@ fn scoped_search_resolves_with_only_the_search_columns() {
         !resolve_projection.iter().any(|column| column == &id_column),
         "a display-only column must not be read for resolution: {resolve_projection:?}"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn sorted_pages_keep_the_requested_order_without_a_full_frame() {
     let _guard = page_test_guard();
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let id_column = common::id(&ids, "id");
     let spec = QuerySpec {
         sort_key: Some(id_column.clone()),
@@ -358,6 +319,4 @@ fn sorted_pages_keep_the_requested_order_without_a_full_frame() {
     );
     assert_eq!(project_full_reads(), 0);
     assert!(project_page_reads() >= 2);
-
-    let _ = fs::remove_dir_all(root);
 }

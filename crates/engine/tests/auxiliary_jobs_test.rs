@@ -1,7 +1,6 @@
 //! Auxiliary scans obey the same native cancellation and bounded-reader contract.
 use std::{
     fs,
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
 use trivium_engine::{
@@ -10,7 +9,6 @@ use trivium_engine::{
         self,
         diff::DiffProjectsPayload,
         dupes::{DupeMode, DupesPayload},
-        projects::CreateProjectPayload,
         surround::{SurroundMode, SurroundingRowsPayload},
     },
     project_io::{
@@ -23,7 +21,7 @@ mod common;
 static LOCK: Mutex<()> = Mutex::new(());
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     key: String,
@@ -31,9 +29,8 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-auxiliary-jobs-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join("source.csv");
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.csv");
         let mut csv = String::from("key,time,extra\n");
         for index in 0..(PROJECT_BATCH_ROWS * 3 + 17) {
             csv.push_str(&format!(
@@ -44,20 +41,8 @@ impl Fixture {
             ));
         }
         fs::write(&source, csv).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let id = ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &source);
         let ids = common::column_ids(&store, id);
         Self {
             root,
@@ -66,11 +51,6 @@ impl Fixture {
             key: common::id(&ids, "key"),
             time: common::id(&ids, "time"),
         }
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -114,7 +94,7 @@ fn duplicate_scan_cancels_at_batch_boundary_before_full_row_payloads() {
 fn diff_scan_cancels_before_reading_the_second_project_or_replacing_output() {
     let _lock = LOCK.lock().unwrap();
     let data = Fixture::new();
-    let output = data.root.join("existing.csv");
+    let output = data.root.path().join("existing.csv");
     fs::write(&output, "previous report").unwrap();
     reset_project_read_counters();
     let context = cancel_after_first_batch();
@@ -132,7 +112,7 @@ fn diff_scan_cancels_before_reading_the_second_project_or_replacing_output() {
     .unwrap_err();
     assert_cancelled_after_one_batch(error);
     assert_eq!(fs::read_to_string(output).unwrap(), "previous report");
-    assert!(fs::read_dir(&data.root).unwrap().all(|entry| !entry
+    assert!(fs::read_dir(data.root.path()).unwrap().all(|entry| !entry
         .unwrap()
         .file_name()
         .to_string_lossy()

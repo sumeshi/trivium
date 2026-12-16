@@ -3,15 +3,14 @@
 //! The search scope (`searchColumns`) is independent from visible columns, and
 //! the four counts keep whole-project and result-set meanings separate.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::ops;
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
@@ -30,29 +29,15 @@ const CSV: &str = "name,detail\n\
                    j,kappa\n";
 
 fn setup_project() -> (
-    std::path::PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-counts-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let csv = root.join("counts.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("counts.csv");
     fs::write(&csv, CSV).expect("failed to write fixture");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     (root, store, id, ids)
 }
@@ -111,7 +96,7 @@ fn payload_accepts_camel_case_search_columns() {
 
 #[test]
 fn whole_project_and_result_annotation_counts_are_distinct() {
-    let (root, store, id, _ids) = setup_project();
+    let (_root, store, id, _ids) = setup_project();
     annotate(&store, id, 0, "safe");
     annotate(&store, id, 1, "suspicious");
     annotate(&store, id, 2, "critical");
@@ -123,13 +108,11 @@ fn whole_project_and_result_annotation_counts_are_distinct() {
     assert_eq!(result.annotated_filtered, 1);
     assert_eq!(result.rows.len(), 1);
     assert_eq!(result.rows[0].row_index, 0);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn default_and_explicit_all_column_search_match() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let all_columns = vec![common::id(&ids, "name"), common::id(&ids, "detail")];
 
     let default_scope = query(&store, id, Some("alpha"), None);
@@ -143,13 +126,11 @@ fn default_and_explicit_all_column_search_match() {
         default_scope.rows[0].row_index,
         explicit_scope.rows[0].row_index
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn explicit_search_columns_narrow_the_scope() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
 
     // "alpha" only appears in `detail`.
     let narrowed = query(
@@ -168,6 +149,4 @@ fn explicit_search_columns_narrow_the_scope() {
         Some(vec![common::id(&ids, "name"), common::id(&ids, "detail")]),
     );
     assert_eq!(widened.total_filtered_rows, 1);
-
-    let _ = fs::remove_dir_all(root);
 }

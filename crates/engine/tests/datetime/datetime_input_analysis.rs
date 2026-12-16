@@ -12,7 +12,6 @@ use trivium_engine::{
             datetime_format::{
                 preview_datetime_format, save_datetime_format, DateTimeFormatRequest,
             },
-            CreateProjectPayload,
         },
         surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
         time::time_analysis,
@@ -58,18 +57,9 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
             input.push('\n');
         }
         fs::write(&path, input).unwrap();
-        let source = create_project(
-            &store,
-            CreateProjectPayload {
-                path: path.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-                import_options: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let source = create_project(&store, common::import_payload(&path))
+            .unwrap()
+            .meta;
         let column = |label: &str| {
             &source
                 .columns

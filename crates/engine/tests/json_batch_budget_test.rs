@@ -1,5 +1,5 @@
 //! Sparse JSON must not turn a small input into an unbounded dense batch.
-use std::{fmt::Write as _, fs, path::PathBuf, sync::Mutex};
+use std::{fmt::Write as _, fs, sync::Mutex};
 
 use polars::prelude::AnyValue;
 use serde_json::{json, Value};
@@ -10,23 +10,8 @@ use trivium_engine::{
     project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 static JOB_LOCK: Mutex<()> = Mutex::new(());
-
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-json-budget-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        Self(root)
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn sparse_records(count: usize) -> Vec<Value> {
     (0..count)
@@ -45,10 +30,10 @@ fn sparse_records(count: usize) -> Vec<Value> {
 fn sparse_batches_bound_missing_cells_and_preserve_values_ids_and_originals() {
     const RECORDS: usize = 800;
     const BUDGET: usize = 512 * 1024;
-    let fixture = Fixture::new();
+    let fixture = tempfile::tempdir().unwrap();
     let records = sparse_records(RECORDS);
     for format in [RecordFormat::Json, RecordFormat::JsonLines] {
-        let source = fixture.0.join(if format == RecordFormat::Json {
+        let source = fixture.path().join(if format == RecordFormat::Json {
             "sparse.json"
         } else {
             "sparse.jsonl"
@@ -136,14 +121,14 @@ fn sparse_batches_bound_missing_cells_and_preserve_values_ids_and_originals() {
 
 #[test]
 fn excessive_column_union_is_rejected_without_registering_or_leaving_staging() {
-    let fixture = Fixture::new();
-    let source = fixture.0.join("too-wide.jsonl");
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("too-wide.jsonl");
     let mut contents = String::new();
     for row in 0..20_000 {
         writeln!(&mut contents, "{{\"root\":{{\"k/{row:05}~\":1}}}}").unwrap();
     }
     fs::write(&source, &contents).unwrap();
-    let store = ProjectsStore::new(fixture.0.join("projects")).unwrap();
+    let store = ProjectsStore::new(fixture.path().join("projects")).unwrap();
     let payload = || CreateProjectPayload {
         import_options: None,
         path: source.to_string_lossy().into_owned(),
@@ -176,8 +161,8 @@ fn excessive_column_union_is_rejected_without_registering_or_leaving_staging() {
 
 #[test]
 fn column_limit_accepts_exact_boundary_and_counts_nested_escaped_leaf_paths() {
-    let fixture = Fixture::new();
-    let source = fixture.0.join("boundary.json");
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("boundary.json");
     let mut map = serde_json::Map::new();
     for index in 0..MAX_JSON_COLUMNS {
         map.insert(format!("k/{index}~"), json!(index));
@@ -211,8 +196,8 @@ fn column_limit_accepts_exact_boundary_and_counts_nested_escaped_leaf_paths() {
 
 #[test]
 fn one_oversized_record_is_alone_and_budget_flushes_observe_cancellation() {
-    let fixture = Fixture::new();
-    let source = fixture.0.join("large-record.jsonl");
+    let fixture = tempfile::tempdir().unwrap();
+    let source = fixture.path().join("large-record.jsonl");
     let large = "x".repeat(4_096);
     let records = [
         json!({"value":large}),

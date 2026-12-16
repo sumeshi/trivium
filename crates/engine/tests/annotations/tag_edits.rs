@@ -10,10 +10,8 @@ use uuid::Uuid;
 
 use trivium_engine::annotation::{apply_annotation_patch, AnnotationPatch};
 use trivium_engine::models::FlagEntry;
-use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::storage::load_flags;
 use trivium_engine::store::ProjectsStore;
@@ -31,23 +29,11 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
     path
 }
 
-fn setup() -> (PathBuf, ProjectsStore, Uuid) {
-    let root = std::env::temp_dir().join(format!("trivium-annotation-tags-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture(&root);
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    (root, store, summary.meta.id)
+fn setup() -> (tempfile::TempDir, ProjectsStore, Uuid) {
+    let (root, store) = crate::common::workspace();
+    let csv = write_fixture(root.path());
+    let id = crate::common::import(&store, &csv);
+    (root, store, id)
 }
 
 fn entry(tags: &[&str]) -> FlagEntry {
@@ -155,7 +141,7 @@ fn tag_patch_deserializes_from_its_ipc_shape() {
 
 #[test]
 fn bulk_selection_updates_the_same_ids_across_pages() {
-    let (root, store, id) = setup();
+    let (_root, store, id) = setup();
     // Rows 0, 2, and 5 stand in for a selection that spans page boundaries.
     set_tags(&store, id, 0, &["alpha"]);
     set_tags(&store, id, 1, &["untouched"]);
@@ -194,11 +180,7 @@ fn bulk_selection_updates_the_same_ids_across_pages() {
             ..AnnotationPatch::default()
         },
     );
-    assert_eq!(
-        removed,
-        2,
-        "row 2 did not have the tag being removed"
-    );
+    assert_eq!(removed, 2, "row 2 did not have the tag being removed");
 
     assert_eq!(
         stored(&store, id, 0).expect("row 0").tags,
@@ -216,6 +198,4 @@ fn bulk_selection_updates_the_same_ids_across_pages() {
         stored(&store, id, 1).expect("row 1").tags,
         vec!["untouched".to_string()]
     );
-
-    let _ = fs::remove_dir_all(root);
 }

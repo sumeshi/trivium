@@ -1,7 +1,7 @@
 //! Annotation CSV uses an explicit JSON-array column for exact tag roundtrips.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
@@ -23,22 +23,6 @@ const ANNOTATION_HEADERS: [&str; 6] = [
     "trivium-tags-json",
     "trivium-bookmarked",
 ];
-
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("trivium-tag-csv-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn import(store: &ProjectsStore, path: &Path, restore: bool) -> Result<Uuid, String> {
     create_project(
@@ -66,9 +50,9 @@ fn write_csv(path: &Path, headers: &[&str], records: &[Vec<&str>]) {
 
 #[test]
 fn special_tag_names_survive_export_restore_and_exact_tag_search() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.join("store")).unwrap();
-    let path = fixture.0.join("source.csv");
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().join("store")).unwrap();
+    let path = fixture.path().join("source.csv");
     fs::write(&path, "id,message\n0,first\n1,last\n").unwrap();
     let id = import(&store, &path, false).unwrap();
     let tags = vec![
@@ -97,7 +81,7 @@ fn special_tag_names_survive_export_restore_and_exact_tag_search() {
         },
     )
     .unwrap();
-    let destination = fixture.0.join("export.csv");
+    let destination = fixture.path().join("export.csv");
     export_project(
         &store,
         ExportProjectPayload {
@@ -158,9 +142,9 @@ fn special_tag_names_survive_export_restore_and_exact_tag_search() {
 
 #[test]
 fn only_json_tag_columns_restore_annotations_and_other_source_columns_remain_data() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.join("store")).unwrap();
-    let legacy = fixture.0.join("legacy.csv");
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().join("store")).unwrap();
+    let legacy = fixture.path().join("legacy.csv");
     write_csv(
         &legacy,
         &["id", "trivium-tags"],
@@ -190,7 +174,7 @@ fn only_json_tag_columns_restore_annotations_and_other_source_columns_remain_dat
         Some(r#"["one exact tag"]"#)
     );
 
-    let mixed = fixture.0.join("mixed.csv");
+    let mixed = fixture.path().join("mixed.csv");
     let mut headers = ANNOTATION_HEADERS.to_vec();
     headers.push("trivium-tags");
     write_csv(
@@ -217,10 +201,10 @@ fn only_json_tag_columns_restore_annotations_and_other_source_columns_remain_dat
 
 #[test]
 fn invalid_explicit_tag_json_rejects_restore_with_record_number_and_no_partial_case() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.join("store")).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().join("store")).unwrap();
     for text in ["", "not json", "[", "[1]", "null", "{}", r#""one tag""#] {
-        let source = fixture.0.join("invalid.csv");
+        let source = fixture.path().join("invalid.csv");
         write_csv(
             &source,
             &ANNOTATION_HEADERS,
@@ -237,7 +221,7 @@ fn invalid_explicit_tag_json_rejects_restore_with_record_number_and_no_partial_c
         assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
         assert_eq!(fs::read(&source).unwrap(), before);
     }
-    let source = fixture.0.join("invalid.csv");
+    let source = fixture.path().join("invalid.csv");
     assert!(
         import(&store, &source, false).is_ok(),
         "ordinary data import must not interpret annotation columns"
@@ -247,9 +231,9 @@ fn invalid_explicit_tag_json_rejects_restore_with_record_number_and_no_partial_c
 #[test]
 fn repeated_exports_restore_latest_annotations_despite_canonical_and_suffixed_source_columns() {
     for existing_suffix in [false, true] {
-        let fixture = Fixture::new();
-        let store = ProjectsStore::new(fixture.0.join("store")).unwrap();
-        let source = fixture.0.join("source.csv");
+        let fixture = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(fixture.path().join("store")).unwrap();
+        let source = fixture.path().join("source.csv");
         let mut headers = vec!["id".to_owned()];
         headers.extend(ANNOTATION_HEADERS.map(str::to_owned));
         let source_annotations = ["0", "0", "1", "source note", r#"["source tag"]"#, "1"];
@@ -289,7 +273,7 @@ fn repeated_exports_restore_latest_annotations_despite_canonical_and_suffixed_so
         }
         let mut current = initial;
         for round in [1, 2] {
-            let destination = fixture.0.join(format!("round-{round}.csv"));
+            let destination = fixture.path().join(format!("round-{round}.csv"));
             export_project(
                 &store,
                 ExportProjectPayload {
@@ -386,15 +370,15 @@ fn repeated_exports_restore_latest_annotations_despite_canonical_and_suffixed_so
 
 #[test]
 fn partial_annotation_blocks_do_not_guess_suffixed_source_columns() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.join("store")).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().join("store")).unwrap();
     for malformed in [
         "missing-last-column",
         "invalid-plus-suffix",
         "invalid-leading-zero",
         "nonleading-block",
     ] {
-        let path = fixture.0.join(format!("{malformed}.csv"));
+        let path = fixture.path().join(format!("{malformed}.csv"));
         let mut headers = vec![
             "trivium-safe_2",
             "trivium-suspicious_2",
@@ -435,7 +419,7 @@ fn partial_annotation_blocks_do_not_guess_suffixed_source_columns() {
         assert!(error.contains("all six"), "{malformed}: {error}");
     }
 
-    let path = fixture.0.join("missing-earlier-suffix.csv");
+    let path = fixture.path().join("missing-earlier-suffix.csv");
     write_csv(
         &path,
         &[

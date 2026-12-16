@@ -7,7 +7,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use trivium_engine::jobs::{
-    active_jobs, is_cancelled, request_cancel, queue_job, JobContext, JobKind, JobProgress,
+    active_jobs, is_cancelled, queue_job, request_cancel, JobContext, JobKind, JobProgress,
     ProgressFn, ThrottledProgress,
 };
 use trivium_engine::ops::projects::CreateProjectPayload;
@@ -149,9 +149,8 @@ fn job_context_observes_cancel_and_emits_progress() {
 #[test]
 fn cancelled_query_stops_before_reading_project_data() {
     let _lock = registry_test_lock();
-    let root = std::env::temp_dir().join(format!("trivium-jobs-{}", Uuid::new_v4()));
-    std::fs::create_dir_all(&root).expect("temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("store");
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).expect("store");
 
     let guard = queue_job(JobKind::Query, None).expect("job");
     assert!(request_cancel(guard.id()));
@@ -175,7 +174,11 @@ fn cancelled_query_stops_before_reading_project_data() {
         &store,
         CreateProjectPayload {
             import_options: None,
-            path: root.join("missing.csv").to_string_lossy().to_string(),
+            path: root
+                .path()
+                .join("missing.csv")
+                .to_string_lossy()
+                .to_string(),
             description: None,
             delimiter: None,
             restore_annotations: None,
@@ -184,6 +187,4 @@ fn cancelled_query_stops_before_reading_project_data() {
     )
     .expect_err("cancelled import must fail");
     assert_eq!(error.to_string(), "Cancelled.");
-
-    let _ = std::fs::remove_dir_all(root);
 }

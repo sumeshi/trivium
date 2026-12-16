@@ -7,19 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
-use uuid::Uuid;
 
-use trivium_engine::import::jsonl::{
-    BatchLimits, JsonImporter, RecordFormat,
-};
+use trivium_engine::import::jsonl::{BatchLimits, JsonImporter, RecordFormat};
 use trivium_engine::jobs::{
     queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
 };
 use trivium_engine::models::ProjectSummary;
 use trivium_engine::ops;
-use trivium_engine::ops::projects::{
-    create_project_with_job, load_project, CreateProjectPayload, ProjectRequest,
-};
+use trivium_engine::ops::projects::{create_project_with_job, load_project, ProjectRequest};
 use trivium_engine::ops::rows::{
     query_project_rows, QueryRowsPayload, QueryRowsResponse, QuerySpec,
 };
@@ -30,29 +25,15 @@ use trivium_engine::store::ProjectsStore;
 /// in parallel, so serialize the ones that begin a job.
 static JOB_LOCK: Mutex<()> = Mutex::new(());
 
-fn temp_root() -> PathBuf {    let root = std::env::temp_dir().join(format!("trivium-json-stream-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
 fn write_file(root: &Path, name: &str, body: &str) -> PathBuf {
     let path = root.join(name);
     fs::write(&path, body).expect("failed to write fixture");
     path
 }
 
-fn payload(path: &Path) -> CreateProjectPayload {
-    CreateProjectPayload {
-        import_options: None,
-        path: path.to_string_lossy().to_string(),
-        description: None,
-        delimiter: None,
-        restore_annotations: None,
-    }
-}
-
 fn create(store: &ProjectsStore, path: &Path) -> ProjectSummary {
-    ops::projects::create_project(store, payload(path)).expect("failed to create project")
+    ops::projects::create_project(store, common::import_payload(path))
+        .expect("failed to create project")
 }
 
 fn query_page(
@@ -82,11 +63,7 @@ fn source_ids(summary: &ProjectSummary) -> std::collections::HashMap<String, Str
         .collect()
 }
 
-fn cell_text<'a>(
-    response: &'a QueryRowsResponse,
-    row: usize,
-    id: &str,
-) -> Option<&'a str> {
+fn cell_text<'a>(response: &'a QueryRowsResponse, row: usize, id: &str) -> Option<&'a str> {
     response.rows[row]
         .cells
         .get(id)
@@ -97,10 +74,10 @@ fn cell_text<'a>(
 
 #[test]
 fn a_key_only_in_the_last_record_stays_a_column() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = write_file(
-        &root,
+        root,
         "events.json",
         r#"[
   {"ts": "t1", "user": "alice"},
@@ -131,26 +108,20 @@ fn a_key_only_in_the_last_record_stays_a_column() {
         cell_text(&first, 0, &ids["/only_later"]).is_none(),
         "an absent key stays null"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn fifty_thousand_element_json_array_imports_every_record() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = root.join("large.json");
     let mut body = String::from("[");
     for index in 0..50_000usize {
         if index > 0 {
             body.push(',');
         }
-        write!(
-            &mut body,
-            r#"{{"id":{},"msg":"row {}"}}"#,
-            index, index
-        )
-        .expect("format array element");
+        write!(&mut body, r#"{{"id":{},"msg":"row {}"}}"#, index, index)
+            .expect("format array element");
     }
     body.push(']');
     fs::write(&path, body).expect("write large JSON fixture");
@@ -166,21 +137,19 @@ fn fifty_thousand_element_json_array_imports_every_record() {
     let last = query_page(&store, &summary, 49_999, 1);
     assert_eq!(cell_text(&last, 0, &ids["/id"]), Some("49999"));
     assert_eq!(cell_text(&last, 0, &ids["/msg"]), Some("row 49999"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn json_and_jsonl_produce_the_same_columns_and_values() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let json_path = write_file(
-        &root,
+        root,
         "same.json",
         r#"[{"ts":"t1","host":{"name":"a"},"n":1},{"ts":"t2","host":{"name":"b"},"n":2}]"#,
     );
     let jsonl_path = write_file(
-        &root,
+        root,
         "same.jsonl",
         "{\"ts\":\"t1\",\"host\":{\"name\":\"a\"},\"n\":1}\n\
          {\"ts\":\"t2\",\"host\":{\"name\":\"b\"},\"n\":2}\n",
@@ -203,16 +172,14 @@ fn json_and_jsonl_produce_the_same_columns_and_values() {
             );
         }
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn exact_numbers_null_missing_and_empty_objects_survive() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = write_file(
-        &root,
+        root,
         "values.jsonl",
         concat!(
             "{\"u\":18446744073709551615,\"n\":9007199254740993,",
@@ -224,7 +191,10 @@ fn exact_numbers_null_missing_and_empty_objects_survive() {
     );
 
     let summary = create(&store, &path);
-    assert_eq!(summary.meta.total_records, 3, "an empty object is one record");
+    assert_eq!(
+        summary.meta.total_records, 3,
+        "an empty object is one record"
+    );
     let ids = source_ids(&summary);
     let response = query_page(&store, &summary, 0, 3);
     assert_eq!(
@@ -246,8 +216,8 @@ fn exact_numbers_null_missing_and_empty_objects_survive() {
         "a missing key stays null"
     );
 
-    let originals = read_original_records(&store.project_dir(&summary.meta.id))
-        .expect("original records");
+    let originals =
+        read_original_records(&store.project_dir(&summary.meta.id)).expect("original records");
     assert_eq!(originals[0]["u"], json!(18446744073709551615_u64));
     assert_eq!(
         originals[0]["huge"].to_string(),
@@ -256,13 +226,12 @@ fn exact_numbers_null_missing_and_empty_objects_survive() {
     assert_eq!(originals[0]["nil"], serde_json::Value::Null);
     assert!(originals[1].get("nil").is_none(), "missing stays missing");
     assert_eq!(originals[2], json!({}));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn cancellation_during_pass_one_returns_cancelled() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let path = root.join("scan.jsonl");
     let mut body = String::new();
     for index in 0..1_500usize {
@@ -280,29 +249,20 @@ fn cancellation_during_pass_one_returns_cancelled() {
     });
     let job = JobContext::with_job(guard, Some(emit));
 
-    let error = match JsonImporter::open(
-        &path,
-        RecordFormat::JsonLines,
-        BatchLimits::default(),
-        &job,
-    ) {
-        Ok(_) => panic!("pass 1 must observe the cancel request"),
-        Err(error) => error,
-    };
+    let error =
+        match JsonImporter::open(&path, RecordFormat::JsonLines, BatchLimits::default(), &job) {
+            Ok(_) => panic!("pass 1 must observe the cancel request"),
+            Err(error) => error,
+        };
     assert_eq!(error.to_string(), "Cancelled.");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn cancellation_at_a_pass_two_batch_boundary_returns_cancelled() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let path = root.join("batches.jsonl");
-    fs::write(
-        &path,
-        "{\"id\":1}\n{\"id\":2}\n{\"id\":3}\n{\"id\":4}\n",
-    )
-    .expect("write fixture");
+    fs::write(&path, "{\"id\":1}\n{\"id\":2}\n{\"id\":3}\n{\"id\":4}\n").expect("write fixture");
 
     let _job_lock = JOB_LOCK.lock().expect("job test lock");
     let guard = queue_job(JobKind::Import, None).expect("begin job");
@@ -327,19 +287,13 @@ fn cancellation_at_a_pass_two_batch_boundary_returns_cancelled() {
         .err()
         .expect("the next batch boundary must observe the cancel");
     assert_eq!(error.to_string(), "Cancelled.");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn cancelled_json_create_leaves_no_staging_or_project() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("create store");
-    let path = write_file(
-        &root,
-        "cancel.json",
-        r#"[{"a":1},{"a":2},{"a":3}]"#,
-    );
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "cancel.json", r#"[{"a":1},{"a":2},{"a":3}]"#);
 
     let _job_lock = JOB_LOCK.lock().expect("job test lock");
     let guard = queue_job(JobKind::Import, None).expect("begin job");
@@ -349,10 +303,13 @@ fn cancelled_json_create_leaves_no_staging_or_project() {
     });
     let job = JobContext::with_job(guard, Some(emit));
 
-    let error = create_project_with_job(&store, payload(&path), &job)
+    let error = create_project_with_job(&store, common::import_payload(&path), &job)
         .expect_err("a cancelled import must fail");
     assert_eq!(error.to_string(), "Cancelled.");
-    assert!(store.try_all().unwrap().is_empty(), "no project may be registered");
+    assert!(
+        store.try_all().unwrap().is_empty(),
+        "no project may be registered"
+    );
     assert!(
         fs::read_dir(store.staging_root())
             .expect("staging root")
@@ -360,17 +317,15 @@ fn cancelled_json_create_leaves_no_staging_or_project() {
             .is_none(),
         "staging directory must be removed"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn broken_inputs_report_element_or_line_numbers() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
 
-    let non_object = write_file(&root, "bad_element.json", r#"[{"a":1},2]"#);
-    let error = ops::projects::create_project(&store, payload(&non_object))
+    let non_object = write_file(root, "bad_element.json", r#"[{"a":1},2]"#);
+    let error = ops::projects::create_project(&store, common::import_payload(&non_object))
         .expect_err("a non-object array element must fail");
     assert!(
         error
@@ -380,8 +335,8 @@ fn broken_inputs_report_element_or_line_numbers() {
         error
     );
 
-    let broken = write_file(&root, "broken.json", r#"[{"a":1},"#);
-    let error = ops::projects::create_project(&store, payload(&broken))
+    let broken = write_file(root, "broken.json", r#"[{"a":1},"#);
+    let error = ops::projects::create_project(&store, common::import_payload(&broken))
         .expect_err("broken JSON must fail");
     assert!(
         error.to_string().starts_with("Failed to parse JSON:"),
@@ -389,8 +344,8 @@ fn broken_inputs_report_element_or_line_numbers() {
         error
     );
 
-    let trailing = write_file(&root, "trailing.json", r#"[{"a":1}] trailing"#);
-    let error = ops::projects::create_project(&store, payload(&trailing))
+    let trailing = write_file(root, "trailing.json", r#"[{"a":1}] trailing"#);
+    let error = ops::projects::create_project(&store, common::import_payload(&trailing))
         .expect_err("trailing characters must fail");
     assert!(
         error.to_string().starts_with("Failed to parse JSON:"),
@@ -398,12 +353,8 @@ fn broken_inputs_report_element_or_line_numbers() {
         error
     );
 
-    let broken_lines = write_file(
-        &root,
-        "broken.jsonl",
-        "{\"a\":1}\n\n{\"a\":2,\n{\"a\":3}\n",
-    );
-    let error = ops::projects::create_project(&store, payload(&broken_lines))
+    let broken_lines = write_file(root, "broken.jsonl", "{\"a\":1}\n\n{\"a\":2,\n{\"a\":3}\n");
+    let error = ops::projects::create_project(&store, common::import_payload(&broken_lines))
         .expect_err("broken JSONL must fail");
     assert!(
         error.to_string().contains("line 3"),
@@ -411,24 +362,28 @@ fn broken_inputs_report_element_or_line_numbers() {
         error
     );
 
-    let non_object_line = write_file(&root, "bad_line.jsonl", "{\"a\":1}\n2\n");
-    let error = ops::projects::create_project(&store, payload(&non_object_line))
+    let non_object_line = write_file(root, "bad_line.jsonl", "{\"a\":1}\n2\n");
+    let error = ops::projects::create_project(&store, common::import_payload(&non_object_line))
         .expect_err("a non-object line must fail");
     assert!(
-        error.to_string().contains("JSONL line 2 is not a JSON object."),
+        error
+            .to_string()
+            .contains("JSONL line 2 is not a JSON object."),
         "unexpected error: {}",
         error
     );
 
-    assert!(store.try_all().unwrap().is_empty(), "failed imports must not register projects");
-    let _ = fs::remove_dir_all(root);
+    assert!(
+        store.try_all().unwrap().is_empty(),
+        "failed imports must not register projects"
+    );
 }
 
 #[test]
 fn load_project_reopens_a_streamed_json_array() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("create store");
-    let path = write_file(&root, "reopen.json", r#"[{"a":1},{"a":2},{"b":3}]"#);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "reopen.json", r#"[{"a":1},{"a":2},{"b":3}]"#);
     let summary = create(&store, &path);
 
     let loaded = load_project(
@@ -442,8 +397,6 @@ fn load_project_reopens_a_streamed_json_array() {
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
     assert_eq!(loaded.columns.len(), 2);
     assert_eq!(loaded_rows.len(), 3);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 mod common;

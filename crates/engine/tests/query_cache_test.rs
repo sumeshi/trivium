@@ -15,7 +15,7 @@ use trivium_engine::ops::bulk::{
     bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload,
 };
 use trivium_engine::ops::flags::UpdateAnnotationPayload;
-use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
+use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::ops::rows::{
     clear_result_cache, query_project_rows, reset_resolve_count, resolve_count, result_cache_stats,
     QueryRowsPayload, QueryRowsResponse, QuerySpec,
@@ -39,10 +39,9 @@ fn cache_test_guard() -> MutexGuard<'static, ()> {
     guard
 }
 
-fn setup_project() -> (std::path::PathBuf, ProjectsStore, Uuid) {
-    let root = std::env::temp_dir().join(format!("trivium-query-cache-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let csv = root.join("cache.csv");
+fn setup_project() -> (tempfile::TempDir, ProjectsStore, Uuid) {
+    let (root, store) = common::workspace();
+    let csv = root.path().join("cache.csv");
     let mut body = String::from("id,msg\n");
     for index in 0..ROWS {
         let msg = match index {
@@ -54,20 +53,7 @@ fn setup_project() -> (std::path::PathBuf, ProjectsStore, Uuid) {
     }
     fs::write(&csv, body).expect("failed to write fixture");
 
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
 
     (root, store, id)
 }
@@ -122,7 +108,7 @@ fn update(
 #[test]
 fn page_moves_reuse_one_search_and_sort() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
     let ids = common::column_ids(&store, id);
     let spec = QuerySpec {
         sort_key: Some(common::id(&ids, "id")),
@@ -145,14 +131,12 @@ fn page_moves_reuse_one_search_and_sort() {
     assert_eq!(stats.entries, 1);
     assert_eq!(stats.hits, 2);
     assert_eq!(stats.misses, 1);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn changed_condition_returns_new_ids_without_mixing() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
 
     let first = query(
         &store,
@@ -200,14 +184,12 @@ fn changed_condition_returns_new_ids_without_mixing() {
     );
     assert_eq!(row_ids(&again), vec![3]);
     assert_eq!(resolve_count(), 2, "the first result is still cached");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn annotation_filters_miss_after_an_annotation_update() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
 
     let priority = QuerySpec {
         filters: QueryFilters {
@@ -240,8 +222,6 @@ fn annotation_filters_miss_after_an_annotation_update() {
     let after = query(&store, id, bookmarked, 0, PAGE);
     assert_eq!(row_ids(&after), vec![2]);
     assert_eq!(resolve_count(), 4);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -297,13 +277,13 @@ fn cold_and_cached_pages_reject_a_missing_annotation_generation() {
         query(&store, id, spec.clone(), offset, PAGE);
         query(&store, id, search.clone(), offset, PAGE);
     }
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
 fn memo_and_flag_updates_keep_a_data_only_result_cached() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
     let ids = common::column_ids(&store, id);
     // T20a reads an unconditional page without resolving ids, so this T19
     // regression uses a sorted data-only spec to exercise the cache.
@@ -332,14 +312,12 @@ fn memo_and_flag_updates_keep_a_data_only_result_cached() {
     assert_eq!(third.annotated_total, 1);
     assert_eq!(third.annotated_filtered, 1);
     assert_eq!(third.rows[5].flag, "suspicious");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn eight_recent_searches_are_reused_and_the_ninth_evicts_the_lru() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
     let spec = |row| QuerySpec {
         filters: QueryFilters {
             search: Some(format!("r{row:02}")),
@@ -381,14 +359,12 @@ fn eight_recent_searches_are_reused_and_the_ninth_evicts_the_lru() {
     assert_eq!(stats.entries, 8);
     assert_eq!(stats.evictions, 2);
     assert!(stats.total_bytes <= stats.max_bytes);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
 
     let spec = QuerySpec {
         filters: QueryFilters {
@@ -414,8 +390,6 @@ fn filtered_data_only_hit_refreshes_the_result_internal_flagged_count() {
         second.annotated_filtered, 1,
         "the result-internal count must be refreshed on a cache hit"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -465,26 +439,33 @@ fn cold_and_cached_pages_only_decode_visible_annotations_after_edits() {
     assert_eq!(resolve_count(), 2);
     assert_eq!(result_cache_stats().hits, 4);
     clear_result_cache();
-    let located = ops::rows::locate_project_row(&store, ops::rows::LocateRowPayload {
-        project_id: id,
-        row_index: 50,
-        spec: QuerySpec {
-            filters: QueryFilters { search: Some("special".into()), ..Default::default() },
-            ..Default::default()
+    let located = ops::rows::locate_project_row(
+        &store,
+        ops::rows::LocateRowPayload {
+            project_id: id,
+            row_index: 50,
+            spec: QuerySpec {
+                filters: QueryFilters {
+                    search: Some("special".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
         },
-    }).unwrap();
+    )
+    .unwrap();
     assert_eq!(located.position, Some(1));
     let cold = page("special");
     assert_eq!(row_ids(&cold), [50]);
     assert_eq!((cold.annotated_total, cold.annotated_filtered), (2, 2));
     assert!(page("missing").rows.is_empty());
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
 fn undo_invalidates_a_flag_filtered_result() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
 
     let priority = QuerySpec {
         filters: QueryFilters {
@@ -525,14 +506,12 @@ fn undo_invalidates_a_flag_filtered_result() {
         "undo must invalidate the flag-filtered cached result"
     );
     assert_eq!(resolve_count(), 3, "undo must force a new resolution");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn deleting_a_project_drops_its_cached_results() {
     let _guard = cache_test_guard();
-    let (root, store, id) = setup_project();
+    let (_root, store, id) = setup_project();
     let ids = common::column_ids(&store, id);
 
     query(
@@ -552,6 +531,4 @@ fn deleting_a_project_drops_its_cached_results() {
         .expect("failed to delete project");
     assert_eq!(result_cache_stats().entries, 0);
     assert_eq!(result_cache_stats().total_bytes, 0);
-
-    let _ = fs::remove_dir_all(root);
 }

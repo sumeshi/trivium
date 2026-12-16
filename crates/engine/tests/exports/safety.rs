@@ -1,24 +1,15 @@
 //! Output transactions protect evidence and all active case storage, including aliases.
-use trivium_engine::annotation::AnnotationPatch;
 use std::{fs, path::PathBuf};
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::{
     ops::{self, export::ExportProjectPayload, projects::CreateProjectPayload, rows::QuerySpec},
     store::ProjectsStore,
 };
-use uuid::Uuid;
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip() {
-    let root =
-        Fixture(std::env::temp_dir().join(format!("trivium-csv-formulas-{}", Uuid::new_v4())));
-    fs::create_dir_all(&root.0).unwrap();
-    let source = root.0.join("source.csv");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.csv");
     let values = [
         "=1+1",
         "+SUM(A1:A2)",
@@ -36,18 +27,9 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
         writer.flush().unwrap();
     }
     let source_bytes = fs::read(&source).unwrap();
-    let store = ProjectsStore::new(root.0.clone()).unwrap();
-    let project = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let project =
+        ops::projects::create_project(&store, crate::common::import_payload(&source)).unwrap();
     for (row_index, value) in values.iter().enumerate() {
         ops::flags::update_annotation(
             &store,
@@ -63,7 +45,9 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
         .unwrap();
     }
     for include_annotations in [false, true] {
-        let destination = root.0.join(format!("export-{include_annotations}.csv"));
+        let destination = root
+            .path()
+            .join(format!("export-{include_annotations}.csv"));
         ops::export::export_project(
             &store,
             ExportProjectPayload {
@@ -135,27 +119,11 @@ fn spreadsheet_formula_candidates_keep_source_values_and_notes_on_csv_roundtrip(
 
 #[test]
 fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_output() {
-    let root =
-        Fixture(std::env::temp_dir().join(format!("trivium-output-safety-{}", Uuid::new_v4())));
-    fs::create_dir_all(&root.0).unwrap();
-    let source = root.0.join("source.csv");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.csv");
     fs::write(&source, b"seq,msg\n0,first\n1,last\n").unwrap();
-    let store = ProjectsStore::new(root.0.clone()).unwrap();
-    let create = || {
-        ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id
-    };
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let create = || crate::common::import(&store, &source);
     let first = create();
     let other = create();
     let payload = |destination: PathBuf, columns: Option<Vec<String>>| ExportProjectPayload {
@@ -189,7 +157,7 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
         );
     }
     assert_eq!(fs::read(&other_data).unwrap(), data_before);
-    let hardlink = root.0.join("data-alias.csv");
+    let hardlink = root.path().join("data-alias.csv");
     fs::hard_link(&other_data, &hardlink).unwrap();
     assert!(
         ops::export::export_project(&store, payload(hardlink.clone(), None))
@@ -198,7 +166,7 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
             .contains("managed case storage")
     );
     assert_eq!(fs::read(&hardlink).unwrap(), data_before);
-    let evidence_alias = root.0.join("evidence-alias.csv");
+    let evidence_alias = root.path().join("evidence-alias.csv");
     fs::hard_link(&source, &evidence_alias).unwrap();
     assert!(
         ops::export::export_project(&store, payload(evidence_alias, None))
@@ -208,7 +176,7 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
     );
     #[cfg(unix)]
     {
-        let alias = root.0.join("case-alias");
+        let alias = root.path().join("case-alias");
         std::os::unix::fs::symlink(store.project_dir(&other), &alias).unwrap();
         assert!(ops::export::export_project(
             &store,
@@ -218,7 +186,7 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
         .to_string()
         .contains("managed case storage"));
     }
-    let output = root.0.join("annotations.csv");
+    let output = root.path().join("annotations.csv");
     fs::write(&output, b"previous destination").unwrap();
     let mut overwrite = payload(output.clone(), Some(Vec::new()));
     overwrite.allow_overwrite = true;
@@ -229,7 +197,7 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
         csv::Reader::from_path(&output).unwrap().records().count(),
         2
     );
-    assert!(fs::read_dir(&root.0).unwrap().all(|entry| !entry
+    assert!(fs::read_dir(root.path()).unwrap().all(|entry| !entry
         .unwrap()
         .file_name()
         .to_string_lossy()

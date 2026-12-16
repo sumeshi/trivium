@@ -1,8 +1,8 @@
-use trivium_engine::annotation::AnnotationPatch;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::Value;
@@ -28,31 +28,21 @@ use trivium_engine::{
 use uuid::Uuid;
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-ioc-portable-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let store = ProjectsStore::new(root.join("workspace")).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
         Self { root, store }
     }
     fn case(&self, name: &str, body: &str) -> ProjectMeta {
-        let source = self.root.join(name);
+        let source = self.root.path().join(name);
         fs::write(&source, body).unwrap();
-        let meta = create_project(
-            &self.store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let meta = create_project(&self.store, crate::common::import_payload(&source))
+            .unwrap()
+            .meta;
         save_iocs(
             &self.store,
             SaveIocsPayload {
@@ -111,7 +101,7 @@ impl Fixture {
         columns: Option<Vec<String>>,
         annotated: bool,
     ) -> (PathBuf, ExportResult, ProjectMeta) {
-        let destination = self.root.join(name);
+        let destination = self.root.path().join(name);
         let result = export_project(
             &self.store,
             ExportProjectPayload {
@@ -163,11 +153,6 @@ impl Fixture {
         )
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
 
 fn cell(column: &str, value: &str) -> IocEntry {
     IocEntry {
@@ -204,7 +189,7 @@ fn write_cell_csv(path: &Path, source: &str, value: &str) {
 fn malformed_quotes_never_replace_saved_iocs_but_quoted_multiline_values_import() {
     let fixture = Fixture::new();
     let project = fixture.case("events.csv", "host\nalpha\nbeta\n");
-    let path = fixture.root.join("rules.csv");
+    let path = fixture.root.path().join("rules.csv");
     let saved = fixture.snapshot(project.id);
     for (bad, message) in [
         ("\"sample", "Unterminated quoted CSV field"),
@@ -261,7 +246,7 @@ fn csv_source_names_and_json_pointers_follow_fields_across_reordered_cases() {
             "the fixture must actually reorder internal IDs"
         );
         let value = " \"literal\" C:\\Windows\\日本語\r\n ";
-        let output = fixture.root.join("portable.csv");
+        let output = fixture.root.path().join("portable.csv");
         fixture
             .export(first.id, &output, vec![cell(old_id, value)])
             .unwrap();
@@ -279,7 +264,7 @@ fn csv_source_names_and_json_pointers_follow_fields_across_reordered_cases() {
         assert_eq!(fixture.snapshot(next.id).1, before.1);
         assert_eq!(fixture.snapshot(next.id).2, before.2);
         // Re-exporting the imported API rule still writes the stable source.
-        let second_output = fixture.root.join("portable-again.csv");
+        let second_output = fixture.root.path().join("portable-again.csv");
         fixture.export(next.id, &second_output, imported).unwrap();
         assert_eq!(fs::read(output).unwrap(), fs::read(second_output).unwrap());
     }
@@ -291,7 +276,7 @@ fn csv_import_treats_id_like_names_as_sources_and_never_falls_back_to_ids() {
     let meta = fixture.case("collision.csv", "ordinary,c000001\nfirst,literal\n");
     let actual_id = column(&meta, "c000001");
     assert_eq!(actual_id, "c000002");
-    let csv = fixture.root.join("collision-rule.csv");
+    let csv = fixture.root.path().join("collision-rule.csv");
     write_cell_csv(&csv, "c000001", "literal");
     assert_eq!(
         fixture.import(meta.id, &csv).unwrap(),
@@ -309,7 +294,7 @@ fn csv_import_treats_id_like_names_as_sources_and_never_falls_back_to_ids() {
         "{error}"
     );
     assert_eq!(fixture.snapshot(meta.id), before);
-    let output = fixture.root.join("collision-export.csv");
+    let output = fixture.root.path().join("collision-export.csv");
     fixture
         .export(meta.id, &output, vec![cell(actual_id, "literal")])
         .unwrap();
@@ -333,7 +318,7 @@ fn ambiguous_and_unnamed_sources_never_replace_rules_exports_or_annotations() {
         let fixture = Fixture::new();
         let meta = fixture.case("ambiguous.csv", body);
         let before = fixture.snapshot(meta.id);
-        let output = fixture.root.join("existing.csv");
+        let output = fixture.root.path().join("existing.csv");
         fs::write(&output, "existing output\n").unwrap();
         let error = fixture
             .export(meta.id, &output, vec![cell(&meta.columns[0].id, "literal")])
@@ -341,7 +326,7 @@ fn ambiguous_and_unnamed_sources_never_replace_rules_exports_or_annotations() {
             .to_string();
         assert!(error.contains(expected), "{error}");
         assert_eq!(fs::read_to_string(output).unwrap(), "existing output\n");
-        let input = fixture.root.join("invalid-source.csv");
+        let input = fixture.root.path().join("invalid-source.csv");
         write_cell_csv(&input, source, "literal");
         assert!(fixture.import(meta.id, &input).is_err());
         assert_eq!(fixture.snapshot(meta.id), before);
@@ -352,7 +337,7 @@ fn ambiguous_and_unnamed_sources_never_replace_rules_exports_or_annotations() {
 fn unnamed_csv_headers_keep_their_source_identity_and_named_ioc_bindings_after_export() {
     let fixture = Fixture::new();
     let first = fixture.case("original.csv", "id,,column 2\nx,left,right\n");
-    let rule = fixture.root.join("rules.csv");
+    let rule = fixture.root.path().join("rules.csv");
     fixture
         .export(
             first.id,
@@ -417,7 +402,7 @@ fn group_headers_do_not_bind_omitted_source_rules_to_metrics_or_unnamed_columns(
         ]
     );
     let retained = group(&["category", "", "column 2", "Count"]);
-    let path = fixture.root.join("rule.csv");
+    let path = fixture.root.path().join("rule.csv");
     for (name, value) in [("Count", "2"), ("column 2", "key")] {
         fixture
             .export(source.id, &path, vec![cell(column(&source, name), value)])
@@ -436,7 +421,7 @@ fn projected_annotation_exports_do_not_reuse_omitted_source_names() {
         "events.csv",
         "event,trivium-memo,trivium-memo_3\nX,no,other\nY,manual note,no\n",
     );
-    let rule = fixture.root.join("rule.csv");
+    let rule = fixture.root.path().join("rule.csv");
     fixture
         .export(
             source.id,
@@ -473,7 +458,7 @@ fn nested_group_metrics_do_not_recycle_source_names() {
     let second = fixture.group(&first, &["category"], None);
     assert_eq!(first.columns[2].source, "Count (4)");
     assert_eq!(second.columns[1].source, "Count (5)");
-    let path = fixture.root.join("rule.csv");
+    let path = fixture.root.path().join("rule.csv");
     for name in ["Count", "Count (3)"] {
         write_cell_csv(&path, name, "2");
         assert!(fixture.import(second.id, &path).is_err());
@@ -490,7 +475,7 @@ fn json_empty_keys_keep_their_distinct_pointer_headers() {
     let names = ["/host", "//host", "///host"];
     let all = fixture.group(&source, &names, None);
     let subset = fixture.group(&source, &names[1..], None);
-    let rule = fixture.root.join("rule.csv");
+    let rule = fixture.root.path().join("rule.csv");
     for (i, name) in names.iter().enumerate() {
         write_cell_csv(&rule, name, "a");
         let imported = fixture.import(all.id, &rule).unwrap();
@@ -522,7 +507,7 @@ fn query_ioc_csv_keeps_the_original_column_across_reordered_sources() {
         "message,host\nclear,alpha beta\nclear,gamma\nalpha beta,clear\ngamma,clear\n",
     );
     let rule = query_rule(r#"C000001:"alpha beta"|gamma -c000002:"blocked phrase""#);
-    let output = fixture.root.join("queries.csv");
+    let output = fixture.root.path().join("queries.csv");
     fixture
         .export(first.id, &output, vec![rule.clone()])
         .unwrap();
@@ -556,7 +541,7 @@ fn query_ioc_csv_keeps_the_original_column_across_reordered_sources() {
             [0, 1]
         );
     }
-    let exported_again = fixture.root.join("queries-again.csv");
+    let exported_again = fixture.root.path().join("queries-again.csv");
     fixture.export(next.id, &exported_again, imported).unwrap();
     assert_eq!(fs::read(output).unwrap(), fs::read(exported_again).unwrap());
 }
@@ -568,7 +553,7 @@ fn query_ioc_csv_rejects_legacy_positional_scopes_without_replacing_saved_rules(
         "target.csv",
         "host,c000000,c12345,c0000001,c000001_service\nalpha,clear,clear,clear,clear\n",
     );
-    let source = fixture.root.join("legacy.csv");
+    let source = fixture.root.path().join("legacy.csv");
     let before = fixture.snapshot(meta.id);
     for query in ["-C000001:alpha", "\u{feff} C000001:alpha"] {
         fs::write(
@@ -600,7 +585,7 @@ fn query_ioc_csv_rejects_legacy_positional_scopes_without_replacing_saved_rules(
 fn query_ioc_import_checks_every_named_scope_before_replacing_existing_rules() {
     let fixture = Fixture::new();
     let meta = fixture.case("target.csv", "host,host,service\nleft,right,clear\n");
-    let source = fixture.root.join("queries.csv");
+    let source = fixture.root.path().join("queries.csv");
     let before = fixture.snapshot(meta.id);
     for (query, expected) in [
         ("hostname:needle", "unknown query column"),
@@ -633,7 +618,7 @@ fn query_ioc_csv_rejects_unshareable_sources_before_overwriting() {
     ] {
         let fixture = Fixture::new();
         let meta = fixture.case("source.csv", &format!("{header}\nalpha,clear\n"));
-        let output = fixture.root.join("existing.csv");
+        let output = fixture.root.path().join("existing.csv");
         fs::write(&output, "existing output\n").unwrap();
         let error = fixture
             .export(meta.id, &output, vec![query_rule("c000001:alpha")])
@@ -686,7 +671,7 @@ fn quoted_generated_labels_do_not_make_unnamed_columns_portable() {
     assert_eq!(matching_rows(unnamed.id, query), [0]);
     assert_eq!(matching_rows(unnamed.id, "c000001:alpha"), [0]);
     let original = fixture.snapshot(unnamed.id);
-    let output = fixture.root.join("portable-query.csv");
+    let output = fixture.root.path().join("portable-query.csv");
     fs::write(&output, "existing output\n").unwrap();
     let error = fixture
         .export(unnamed.id, &output, vec![query_rule(query)])
@@ -727,7 +712,7 @@ fn query_ioc_csv_exports_json_display_names_as_source_pointers() {
     );
     let original = ["actor/name:alpha|beta", r#""actor name/id":alpha|beta"#];
     let expected = ["/actor/name:alpha|beta", r#""/actor name/id":alpha|beta"#];
-    let output = fixture.root.join("rules.csv");
+    let output = fixture.root.path().join("rules.csv");
     fixture
         .export(
             first.id,

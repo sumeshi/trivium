@@ -8,7 +8,7 @@ use trivium_engine::{
         histogram_series_annotated, histogram_series_ranged, Histogram, MAX_HISTOGRAM_BUCKETS,
     },
     models::FlagEntry,
-    ops::{self, projects::CreateProjectPayload, rows::QueryRowsPayload},
+    ops::{self, rows::QueryRowsPayload},
     store::ProjectsStore,
 };
 use uuid::Uuid;
@@ -34,19 +34,7 @@ impl Fixture {
         let source = root.path().join("decimals.csv");
         fs::write(&source, format!("n\n{}\n", values.join("\n"))).unwrap();
         let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-        let id = ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                path: source.to_string_lossy().into_owned(),
-                import_options: None,
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let id = common::import(&store, &source);
         let column = common::id(&common::column_ids(&store, id), "n");
         let flags = ["safe", "critical"]
             .into_iter()
@@ -355,19 +343,7 @@ fn json_negative_zero_is_numeric_without_rewriting_its_text() {
     let input = "{\"n\":-0,\"id\":\"001\"}\n{\"n\":1,\"id\":\"002\"}\n";
     fs::write(&source, input).unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let project_id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            path: source.to_string_lossy().into_owned(),
-            import_options: None,
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let project_id = common::import(&store, &source);
     let ids = common::column_ids(&store, project_id);
     let column = common::id(&ids, "/n");
     let loaded =

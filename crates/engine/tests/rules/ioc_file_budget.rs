@@ -11,12 +11,8 @@ use trivium_engine::{
     error::AppError,
     ioc::{prepare_ioc_entries, save_ioc_entries},
     models::IocEntry,
-    ops::{
-        iocs::{
-            export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
-            SaveIocsPayload,
-        },
-        projects::{create_project, CreateProjectPayload},
+    ops::iocs::{
+        export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload, SaveIocsPayload,
     },
     storage::load_setting_bytes,
     store::ProjectsStore,
@@ -40,19 +36,7 @@ impl Fixture {
         let evidence = root.path().join("evidence.csv");
         fs::write(&evidence, EVIDENCE).unwrap();
         let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-        let id = create_project(
-            &store,
-            CreateProjectPayload {
-                path: evidence.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-                import_options: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let id = crate::common::import(&store, &evidence);
         save_iocs(
             &store,
             SaveIocsPayload {

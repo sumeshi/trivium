@@ -8,19 +8,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use uuid::Uuid;
-
 use trivium_engine::error::AppError;
 use trivium_engine::models::{ProjectRow, ProjectSummary};
 use trivium_engine::ops;
-use trivium_engine::ops::projects::{CreateProjectPayload, ProjectRequest};
+use trivium_engine::ops::projects::ProjectRequest;
 use trivium_engine::store::ProjectsStore;
-
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-json-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
 
 fn write_file(root: &Path, name: &str, body: &str) -> PathBuf {
     let path = root.join(name);
@@ -33,16 +25,7 @@ fn create(store: &ProjectsStore, path: &Path) -> ProjectSummary {
 }
 
 fn import(store: &ProjectsStore, path: &Path) -> Result<ProjectSummary, AppError> {
-    ops::projects::create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
+    ops::projects::create_project(store, common::import_payload(path))
 }
 
 fn load_rows(store: &ProjectsStore, summary: &ProjectSummary) -> Vec<ProjectRow> {
@@ -78,19 +61,15 @@ fn label_ids(summary: &ProjectSummary) -> HashMap<String, String> {
 }
 
 fn cell_text<'a>(row: &'a ProjectRow, id: &str) -> Option<&'a str> {
-    row.cells
-        .get(id)
-        .expect("missing cell")
-        .text
-        .as_deref()
+    row.cells.get(id).expect("missing cell").text.as_deref()
 }
 
 #[test]
 fn json_array_becomes_one_row_per_element_with_later_keys() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = write_file(
-        &root,
+        root,
         "events.json",
         r#"[
   {"ts": "t1", "user": "alice"},
@@ -110,7 +89,10 @@ fn json_array_becomes_one_row_per_element_with_later_keys() {
         vec!["/ts", "/user", "/only_later"],
         "array elements share one column union"
     );
-    assert_eq!(summary.meta.total_records, 3, "the array itself is not one cell");
+    assert_eq!(
+        summary.meta.total_records, 3,
+        "the array itself is not one cell"
+    );
     let ids = source_ids(&summary);
     let rows = load_rows(&store, &summary);
     assert_eq!(rows.len(), 3);
@@ -125,16 +107,14 @@ fn json_array_becomes_one_row_per_element_with_later_keys() {
         cell_text(&rows[0], &ids["/only_later"]).is_none(),
         "an absent key stays null, not an empty string"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn json_single_object_becomes_one_row() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = write_file(
-        &root,
+        root,
         "single.json",
         r#"{"ts": "t1", "host": {"name": "WS01", "ip": "10.0.0.1"}}"#,
     );
@@ -151,15 +131,13 @@ fn json_single_object_becomes_one_row() {
         "nested objects use the shared JSON Pointer conversion"
     );
     assert_eq!(load_rows(&store, &summary).len(), 1);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn non_object_array_element_reports_its_position() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(&root, "bad_element.json", r#"[{"a": 1}, 2]"#);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "bad_element.json", r#"[{"a": 1}, 2]"#);
 
     let err = import(&store, &path).expect_err("a numeric array element must fail");
     assert!(
@@ -168,27 +146,16 @@ fn non_object_array_element_reports_its_position() {
         "unexpected error: {}",
         err
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn broken_json_fails_instead_of_falling_back_to_csv() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(&root, "broken.json", "{\"a\": 1,");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "broken.json", "{\"a\": 1,");
 
-    let err = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect_err("broken JSON must not be imported as CSV");
+    let err = ops::projects::create_project(&store, common::import_payload(&path))
+        .expect_err("broken JSON must not be imported as CSV");
     assert!(
         err.to_string().starts_with("Failed to parse JSON:"),
         "unexpected error: {}",
@@ -198,17 +165,15 @@ fn broken_json_fails_instead_of_falling_back_to_csv() {
         store.try_all().unwrap().is_empty(),
         "a failed import must not register a project"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn uppercase_json_and_ndjson_extensions_are_detected() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
 
     let json_path = write_file(
-        &root,
+        root,
         "EVENTS.JSON",
         r#"[{"ts": "t1"}, {"ts": "t2"}, {"ts": "t3"}]"#,
     );
@@ -216,28 +181,26 @@ fn uppercase_json_and_ndjson_extensions_are_detected() {
     assert_eq!(json_summary.meta.total_records, 3);
 
     let ndjson_path = write_file(
-        &root,
+        root,
         "EVENTS.NDJSON",
         "{\"ts\": \"t1\"}\n\n{\"ts\": \"t2\"}\n{\"ts\": \"t3\"}\n",
     );
     let ndjson_summary = create(&store, &ndjson_path);
     assert_eq!(ndjson_summary.meta.total_records, 3);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn csv_json_and_jsonl_import_the_same_three_records() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
 
     let csv_path = write_file(
-        &root,
+        root,
         "same.csv",
         "ts,user,count\n2024-01-01T00:00:01,alice,1\n2024-01-01T00:00:02,bob,2\n2024-01-01T00:00:03,carol,3\n",
     );
     let json_path = write_file(
-        &root,
+        root,
         "same.json",
         r#"[
   {"ts": "2024-01-01T00:00:01", "user": "alice", "count": 1},
@@ -246,7 +209,7 @@ fn csv_json_and_jsonl_import_the_same_three_records() {
 ]"#,
     );
     let jsonl_path = write_file(
-        &root,
+        root,
         "same.jsonl",
         "{\"ts\": \"2024-01-01T00:00:01\", \"user\": \"alice\", \"count\": 1}\n\
          {\"ts\": \"2024-01-01T00:00:02\", \"user\": \"bob\", \"count\": 2}\n\
@@ -283,16 +246,14 @@ fn csv_json_and_jsonl_import_the_same_three_records() {
         snapshots[0], snapshots[2],
         "CSV and JSONL must produce the same rows"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn jsonl_errors_keep_the_physical_line_number_across_blank_lines() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = write_file(
-        &root,
+        root,
         "broken.jsonl",
         "{\"a\": 1}\n\n{\"a\": 2,\n{\"a\": 3}\n",
     );
@@ -303,19 +264,13 @@ fn jsonl_errors_keep_the_physical_line_number_across_blank_lines() {
         "a blank line is skipped but the error must name line 3: {}",
         err
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn load_project_survives_json_array_import() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let path = write_file(
-        &root,
-        "reopen.json",
-        r#"[{"a": 1}, {"a": 2}, {"b": 3}]"#,
-    );
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let path = write_file(root, "reopen.json", r#"[{"a": 1}, {"a": 2}, {"b": 3}]"#);
     let summary = create(&store, &path);
 
     let loaded = ops::projects::load_project(
@@ -329,8 +284,6 @@ fn load_project_survives_json_array_import() {
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
     assert_eq!(loaded.columns.len(), 2, "union of /a and /b");
     assert_eq!(loaded_rows.len(), 3);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 use crate::common;

@@ -7,7 +7,7 @@ use trivium_engine::{
     condition::{Condition, Node, Op},
     ops::{
         self,
-        projects::{CreateProjectPayload, ProjectRequest},
+        projects::ProjectRequest,
         rows::{QueryRowsPayload, QuerySpec},
     },
     storage::load_flags,
@@ -35,17 +35,7 @@ fn flexible_dates_share_sort_filter_analysis_bulk_and_export_instants() {
         .join("\n");
     fs::write(&path, &source).unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let project = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            path: path.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-        },
-    )
-    .unwrap();
+    let project = ops::projects::create_project(&store, common::import_payload(&path)).unwrap();
     let id = project.meta.id;
     let column = project.meta.columns[0].id.clone();
     let loaded = ops::projects::load_project(&store, ProjectRequest { project_id: id }).unwrap();

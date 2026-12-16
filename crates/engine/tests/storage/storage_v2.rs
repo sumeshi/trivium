@@ -1,7 +1,7 @@
 //! Current project storage preserves column identities and original records.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use trivium_engine::ops::rows::QueryFilters;
 
 use chrono::Utc;
@@ -21,12 +21,6 @@ use trivium_engine::project_io::{
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
-
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-storage-v2-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
 
 fn column(id: &str, label: &str, source: &str, order: usize) -> ColumnMeta {
     ColumnMeta {
@@ -132,8 +126,9 @@ fn query(
 
 #[test]
 fn load_returns_metadata_and_hides_internal_columns() {
-    let root = temp_root();
-    let (store, id) = create_project_fixture(&root);
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (store, id) = create_project_fixture(root);
 
     let loaded = load_project(&store, ProjectRequest { project_id: id }).expect("load failed");
 
@@ -161,14 +156,13 @@ fn load_returns_metadata_and_hides_internal_columns() {
     assert!(!loaded.column_max_chars.contains_key("__original"));
     assert_eq!(common::cell_text(&loaded_rows[0], "c000001"), Some("alpha"));
     assert!(!loaded_rows[0].cells.contains_key("__original"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn same_label_columns_are_addressed_by_id() {
-    let root = temp_root();
-    let (store, id) = create_project_fixture(&root);
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (store, id) = create_project_fixture(root);
 
     let first = query(
         &store,
@@ -245,14 +239,13 @@ fn same_label_columns_are_addressed_by_id() {
         },
     );
     assert_eq!(original_only.total_filtered_rows, 0);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn original_records_preserve_types_nulls_and_missing_keys() {
-    let root = temp_root();
-    let (store, id) = create_project_fixture(&root);
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (store, id) = create_project_fixture(root);
 
     let records = read_original_records(&store.project_dir(&id)).expect("original records failed");
     assert_eq!(records.len(), 3);
@@ -278,14 +271,13 @@ fn original_records_preserve_types_nulls_and_missing_keys() {
     );
 
     assert_eq!(records[2], json!(["00123", "a,b", "9007199254740993"]));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn export_uses_labels_and_excludes_ids_and_internal_columns() {
-    let root = temp_root();
-    let (store, id) = create_project_fixture(&root);
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (store, id) = create_project_fixture(root);
     let destination = root.join("export.csv");
 
     export_project(
@@ -333,13 +325,12 @@ fn export_uses_labels_and_excludes_ids_and_internal_columns() {
     assert_eq!(records.len(), 4, "header plus three rows");
     assert_eq!(&records[1][6], "x");
     assert_eq!(&records[1][7], "alpha");
-
-    let _ = fs::remove_dir_all(root);
 }
 #[test]
 fn unsupported_storage_versions_are_rejected() {
-    let root = temp_root();
-    let (store, id) = create_project_fixture(&root);
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (store, id) = create_project_fixture(root);
     let mut meta = store.try_find(&id).unwrap().unwrap();
     validate_project_storage(&meta).unwrap();
     for version in [0, 1, 4] {
@@ -349,20 +340,19 @@ fn unsupported_storage_versions_are_rejected() {
             .to_string()
             .contains("Unsupported project storage version"));
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn column_mapping_uses_only_recorded_metadata() {
-    let root = temp_root();
-    let (store, id) = create_project_fixture(&root);
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let (store, id) = create_project_fixture(root);
     let mut meta = store.try_find(&id).unwrap().unwrap();
     meta.columns.clear();
     assert!(ProjectColumns::from_meta(&meta).columns().is_empty());
     for name in ["__rowid", "__original", "__trivium_source_record"] {
         assert!(is_internal_column(name));
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]

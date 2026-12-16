@@ -11,7 +11,7 @@ use trivium_engine::{
         bulk::{bulk_preview, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{create_project, CreateProjectPayload},
+        projects::create_project,
         rows::{
             clear_result_cache, locate_project_row, query_project_rows, result_cache_stats,
             LocateRowPayload, LocateRowResponse, QueryRowsPayload, QueryRowsResponse, QuerySpec,
@@ -41,18 +41,9 @@ impl Fixture {
         let path = root.path().join(format!("evidence.{extension}"));
         fs::write(&path, source).unwrap();
         let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-        let meta = create_project(
-            &store,
-            CreateProjectPayload {
-                path: path.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-                import_options: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let meta = create_project(&store, common::import_payload(&path))
+            .unwrap()
+            .meta;
         let columns = meta.columns.into_iter().map(|c| (c.source, c.id)).collect();
         Self {
             root,

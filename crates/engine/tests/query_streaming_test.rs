@@ -2,7 +2,6 @@
 use std::{
     collections::HashMap,
     fs,
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
 use trivium_engine::ops::rows::QueryFilters;
@@ -17,7 +16,6 @@ use trivium_engine::{
         bulk::BulkAnnotatePayload,
         export::ExportProjectPayload,
         flags::UpdateAnnotationPayload,
-        projects::CreateProjectPayload,
         rows::{
             clear_result_cache, locate_project_row, query_project_rows, resolve_project_target,
             resolve_target, LocateRowPayload, QueryRowsPayload, QuerySpec,
@@ -35,34 +33,21 @@ mod common;
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     columns: HashMap<String, String>,
 }
 impl Fixture {
     fn new(extension: &str, contents: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-query-stream-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join(format!("input.{extension}"));
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("input.{extension}"));
         fs::write(&source, contents).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let id = ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &source);
         // Exercise a reopened saved project, rather than an all-column frame.
         drop(store);
-        let store = ProjectsStore::new(root.clone()).unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         let columns = common::column_ids(&store, id);
         Self {
             root,
@@ -86,11 +71,6 @@ impl Fixture {
         .into_iter()
         .map(|row| row.row_index)
         .collect()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -140,7 +120,7 @@ fn persisted_unscoped_conditions_share_projection_for_query_export_bulk_and_loca
                 }
                 // Each consumer must prepare its own cold persisted target.
                 clear_result_cache();
-                let destination = fixture.root.join("filtered.csv");
+                let destination = fixture.root.path().join("filtered.csv");
                 ops::export::export_project(&fixture.store, ExportProjectPayload {
                     project_id: fixture.id, destination: destination.to_string_lossy().into_owned(),
                     scope: Some("filtered".into()), spec: spec.clone(), columns: Some(vec![id_column.clone()]),

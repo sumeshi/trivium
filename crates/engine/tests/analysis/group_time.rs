@@ -1,6 +1,6 @@
 //! Calendar grouping shares query scopes and produces exact datetime drill-downs.
-use trivium_engine::annotation::AnnotationPatch;
 use std::{collections::HashMap, fs, path::PathBuf};
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use serde_json::{json, Value};
@@ -12,7 +12,7 @@ use trivium_engine::{
         self,
         flags::UpdateAnnotationPayload,
         group::{open_group_csv, GroupTreeNode, GroupTreePayload, GroupTreeResponse},
-        projects::{CreateProjectPayload, ProjectRequest},
+        projects::ProjectRequest,
         rows::{QueryRowsPayload, QuerySpec},
     },
     store::ProjectsStore,
@@ -21,10 +21,16 @@ use uuid::Uuid;
 
 use crate::common;
 
-fn setup(rows: &[Value]) -> (PathBuf, ProjectsStore, Uuid, HashMap<String, String>) {
-    let root = std::env::temp_dir().join(format!("trivium-time-groups-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let path = root.join("events.jsonl");
+fn setup(
+    rows: &[Value],
+) -> (
+    tempfile::TempDir,
+    ProjectsStore,
+    Uuid,
+    HashMap<String, String>,
+) {
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.jsonl");
     fs::write(
         &path,
         rows.iter()
@@ -33,20 +39,9 @@ fn setup(rows: &[Value]) -> (PathBuf, ProjectsStore, Uuid, HashMap<String, Strin
             .join("\n"),
     )
     .unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let project = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap();
-    let ids = common::column_ids(&store, project.meta.id);
-    (root, store, project.meta.id, ids)
+    let id = common::import(&store, &path);
+    let ids = common::column_ids(&store, id);
+    (root, store, id, ids)
 }
 
 fn payload(
@@ -213,7 +208,7 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
         common::cell_text(&original.rows[1], &timestamp),
         rows[1]["ts"].as_str()
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -251,7 +246,7 @@ fn hour_groups_respect_search_flag_bookmark_and_condition_together() {
         grouped.nodes[0].range.as_ref().unwrap().end,
         "2026-11-15T00:00:00Z"
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -295,7 +290,7 @@ fn invalid_times_are_reported_and_existing_filters_can_exclude_them() {
     .unwrap_err()
     .to_string();
     assert!(mismatch.contains("matching granularity"), "{mismatch}");
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 type Endpoint<'a> = (&'a str, usize);
@@ -333,7 +328,7 @@ fn observed_first_and_last_break_timestamp_ties_by_source_row() {
             ("2026-11-15T03:12:29.000000002Z", 3)
         ))
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -393,7 +388,7 @@ fn observed_endpoints_use_filtered_rows_and_exact_instants_at_every_level() {
             ("2026-11-15T03:12:29.000000002Z", 0)
         ))
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -422,7 +417,10 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
         &store,
         &project.meta.id
     ));
-    assert_eq!(ops::projects::list_projects(&store).unwrap().projects.len(), 1);
+    assert_eq!(
+        ops::projects::list_projects(&store).unwrap().projects.len(),
+        1
+    );
     assert_eq!(project.meta.total_records, 5);
     assert_eq!(
         project.meta.source_file_name.as_deref(),
@@ -489,7 +487,7 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     .unwrap();
     assert!(!derived_path.exists());
     assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -589,5 +587,5 @@ fn grouped_csv_preserves_a_leading_bom_character_in_the_first_header() {
     assert_eq!(column.label, "\u{feff}Channel");
     let rows = common::rows(&store, project.meta.id);
     assert_eq!(common::cell_text(&rows[0], &column.id), Some("System"));
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

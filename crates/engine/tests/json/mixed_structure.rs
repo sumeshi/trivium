@@ -1,6 +1,6 @@
 //! Mixed source types at one object path must keep their actual cell values.
+use std::{collections::HashMap, fs};
 use trivium_engine::annotation::AnnotationPatch;
-use std::{collections::HashMap, fs, path::PathBuf};
 use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::{NamedFrom, Series};
@@ -10,45 +10,26 @@ use trivium_engine::{
         cell::{get_cell, GetCellPayload},
         export::{export_project, ExportProjectPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
+        projects::{create_project, load_project, ProjectRequest},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
     project_io::{read_original_records, read_project_dataframe},
     store::ProjectsStore,
 };
-use uuid::Uuid;
-
-struct Fixture(PathBuf);
-impl Fixture {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-json-mixed-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        Self(root)
-    }
-}
 
 #[test]
 fn existing_case_reads_preserve_storage_original_records_and_saved_annotations() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.join("workspace")).unwrap();
-    let source = fixture.0.join("old.jsonl");
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().join("workspace")).unwrap();
+    let source = fixture.path().join("old.jsonl");
     fs::write(
         &source,
         "{\"context\":{\"host\":\"foo\"}}\n{\"context\":\"bar\"}\n",
     )
     .unwrap();
-    let meta = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta;
+    let meta = create_project(&store, common::import_payload(&source))
+        .unwrap()
+        .meta;
     let parent = &meta
         .columns
         .iter()
@@ -118,27 +99,18 @@ fn existing_case_reads_preserve_storage_original_records_and_saved_annotations()
 
 #[test]
 fn excessive_parent_duplication_rejects_import_atomically_without_limiting_a_large_leaf() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.join("workspace")).unwrap();
-    let source = fixture.0.join("parent-budget.jsonl");
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().join("workspace")).unwrap();
+    let source = fixture.path().join("parent-budget.jsonl");
     let payload = "x".repeat(trivium_engine::import::jsonl::DEFAULT_BATCH_BYTES / 2 + 1024);
     let body = format!(
         "{{\"a\":0}}\n{{\"a\":{{\"b\":0}}}}\n{}\n",
         json!({"a":{"b":{"payload":payload}}})
     );
     fs::write(&source, &body).unwrap();
-    let error = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap_err()
-    .to_string();
+    let error = create_project(&store, common::import_payload(&source))
+        .unwrap_err()
+        .to_string();
     assert!(
         error.contains("record 3") && error.contains("parent-object") && error.contains("8388608"),
         "{error}"
@@ -148,20 +120,10 @@ fn excessive_parent_duplication_rejects_import_atomically_without_limiting_a_lar
     assert_eq!(fs::read_to_string(&source).unwrap(), body);
     // The pre-existing single-oversized-leaf behavior is not restricted by
     // the additional parent-copy budget.
-    let leaf = fixture.0.join("leaf.jsonl");
+    let leaf = fixture.path().join("leaf.jsonl");
     let large = "y".repeat(trivium_engine::import::jsonl::DEFAULT_BATCH_BYTES + 1);
     fs::write(&leaf, json!({"leaf":large}).to_string()).unwrap();
-    let imported = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: leaf.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap();
+    let imported = create_project(&store, common::import_payload(&leaf)).unwrap();
     assert_eq!(imported.meta.total_records, 1);
 }
 
@@ -169,22 +131,13 @@ fn excessive_parent_duplication_rejects_import_atomically_without_limiting_a_lar
 fn exact_large_numbers_keep_their_spelling_and_kind_through_import_page_and_full_cell() {
     let body = r#"{"wide":18446744073709551616,"negative":-170141183460469231731687303715884105729,"decimal":1.000000000000000000001,"exponent":4.2e-400,"text":"18446744073709551616","zero":-0}"#;
     for extension in ["json", "jsonl", "ndjson"] {
-        let fixture = Fixture::new();
-        let store = ProjectsStore::new(fixture.0.join("workspace")).unwrap();
-        let source = fixture.0.join(format!("numbers.{extension}"));
+        let fixture = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(fixture.path().join("workspace")).unwrap();
+        let source = fixture.path().join(format!("numbers.{extension}"));
         fs::write(&source, body).unwrap();
-        let meta = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let meta = create_project(&store, common::import_payload(&source))
+            .unwrap()
+            .meta;
         let page = query_project_rows(
             &store,
             QueryRowsPayload {
@@ -231,11 +184,6 @@ fn exact_large_numbers_keep_their_spelling_and_kind_through_import_page_and_full
         assert_eq!(fs::read_to_string(source).unwrap(), body);
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen() {
@@ -249,27 +197,18 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
         json!({"context":{"host":"baz"}}),
     ];
     for extension in ["json", "jsonl", "ndjson"] {
-        let fixture = Fixture::new();
-        let store = ProjectsStore::new(fixture.0.join("workspace")).unwrap();
-        let source = fixture.0.join(format!("source.{extension}"));
+        let fixture = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(fixture.path().join("workspace")).unwrap();
+        let source = fixture.path().join(format!("source.{extension}"));
         let body = if extension == "json" {
             serde_json::to_string(&records).unwrap()
         } else {
             records.iter().map(|record| format!("{record}\n")).collect()
         };
         fs::write(&source, &body).unwrap();
-        let meta = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let meta = create_project(&store, common::import_payload(&source))
+            .unwrap()
+            .meta;
         let columns: HashMap<_, _> = meta
             .columns
             .iter()
@@ -353,7 +292,7 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
                 &store,
                 ExportProjectPayload {
                     project_id: meta.id,
-                    destination: fixture.0.join(filename).to_string_lossy().into(),
+                    destination: fixture.path().join(filename).to_string_lossy().into(),
                     allow_overwrite: false,
                     scope: Some("all".into()),
                     spec: QuerySpec::default(),
@@ -376,7 +315,7 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
             "output.csv",
             Some(vec![parent.clone(), numeric_child.clone()]),
         ));
-        let mut reader = csv::Reader::from_path(fixture.0.join("output.csv")).unwrap();
+        let mut reader = csv::Reader::from_path(fixture.path().join("output.csv")).unwrap();
         let exported: Vec<_> = reader.records().map(Result::unwrap).collect();
         assert_eq!(
             exported
@@ -396,7 +335,7 @@ fn mixed_parent_objects_and_arrays_match_in_pages_cells_search_export_and_reopen
         );
         assert_eq!(fs::read_to_string(&source).unwrap(), body);
         drop(store);
-        let reopened = ProjectsStore::new(fixture.0.join("workspace")).unwrap();
+        let reopened = ProjectsStore::new(fixture.path().join("workspace")).unwrap();
         let loaded = load_project(
             &reopened,
             ProjectRequest {

@@ -4,20 +4,21 @@
 //! whole-project count by the difference for that row, and returns the entry
 //! plus a durable revision.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
+use trivium_engine::annotation::AnnotationPatch;
 
 use uuid::Uuid;
 
 use trivium_engine::models::{AnnotationChange, UpdateFlagResponse};
-use trivium_engine::ops;
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::storage::{load_page_flag_snapshot, project_database_path, project_revision};
 use trivium_engine::store::ProjectsStore;
 
-fn load_flag(path: &Path, index: usize) -> anyhow::Result<Option<trivium_engine::models::FlagEntry>> {
+fn load_flag(
+    path: &Path,
+    index: usize,
+) -> anyhow::Result<Option<trivium_engine::models::FlagEntry>> {
     Ok(load_page_flag_snapshot(path, &[index])?.0.remove(&index))
 }
 
@@ -31,23 +32,11 @@ fn write_fixture(root: &Path, rows: usize) -> PathBuf {
     path
 }
 
-fn setup(rows: usize) -> (PathBuf, ProjectsStore, Uuid) {
-    let root = std::env::temp_dir().join(format!("trivium-annotation-update-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture(&root, rows);
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    (root, store, summary.meta.id)
+fn setup(rows: usize) -> (tempfile::TempDir, ProjectsStore, Uuid) {
+    let (root, store) = crate::common::workspace();
+    let csv = write_fixture(root.path(), rows);
+    let id = crate::common::import(&store, &csv);
+    (root, store, id)
 }
 
 fn update(
@@ -81,7 +70,7 @@ fn database_path(store: &ProjectsStore, id: Uuid) -> PathBuf {
 
 #[test]
 fn annotation_change_describes_the_committed_transition() {
-    let (root, store, id) = setup(1);
+    let (_root, store, id) = setup(1);
     let added = update(
         &store,
         id,
@@ -140,13 +129,11 @@ fn annotation_change_describes_the_committed_transition() {
             tags_changed: true,
         })
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn updating_one_row_does_not_touch_other_annotations() {
-    let (root, store, id) = setup(20);
+    let (_root, store, id) = setup(20);
     let path = database_path(&store, id);
 
     update(&store, id, 0, Some("suspicious"), None, None, None).expect("row 0 update failed");
@@ -168,13 +155,11 @@ fn updating_one_row_does_not_touch_other_annotations() {
         .expect("row 0 entry missing");
     assert_eq!(updated.flag, "suspicious");
     assert_eq!(updated.memo.as_deref(), Some("changed"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn flagged_count_changes_by_difference_and_revision_increases() {
-    let (root, store, id) = setup(10);
+    let (_root, store, id) = setup(10);
 
     let first = update(&store, id, 0, Some("safe"), None, None, None).expect("update failed");
     let second =
@@ -201,10 +186,11 @@ fn flagged_count_changes_by_difference_and_revision_increases() {
     assert_eq!(memo_only.flagged_records, 3);
     assert!(memo_only.revision > cleared.revision);
 
-    let meta = store.try_find(&id).unwrap().expect("project metadata missing");
+    let meta = store
+        .try_find(&id)
+        .unwrap()
+        .expect("project metadata missing");
     assert_eq!(meta.flagged_records, 3);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -212,14 +198,24 @@ fn update_before_project_load_preserves_saved_sqlite_annotations() {
     let (root, store, id) = setup(10);
 
     update(
-        &store, id, 0, Some("safe"), Some(Some("saved memo")),
-        Some(vec!["saved"]), Some(true),
-    ).expect("initial update failed");
+        &store,
+        id,
+        0,
+        Some("safe"),
+        Some(Some("saved memo")),
+        Some(vec!["saved"]),
+        Some(true),
+    )
+    .expect("initial update failed");
     drop(store);
 
-    let reopened = ProjectsStore::new(root.clone()).expect("failed to reopen store");
+    let reopened = ProjectsStore::new(root.path().to_owned()).expect("failed to reopen store");
     assert_eq!(
-        reopened.try_find(&id).unwrap().expect("project").flagged_records,
+        reopened
+            .try_find(&id)
+            .unwrap()
+            .expect("project")
+            .flagged_records,
         1,
         "saved metadata is available before any project data is loaded"
     );
@@ -241,13 +237,11 @@ fn update_before_project_load_preserves_saved_sqlite_annotations() {
             .flag,
         "critical"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn count_write_failure_rolls_back_annotation_count_and_revision() {
-    let (root, store, id) = setup(5);
+    let (_root, store, id) = setup(5);
     let revision = project_revision(&store.project_dir(&id)).unwrap();
     let connection = rusqlite::Connection::open(project_database_path(&store.project_dir(&id)))
         .expect("open canonical database");
@@ -264,7 +258,14 @@ fn count_write_failure_rolls_back_annotation_count_and_revision() {
         load_flag(&database_path(&store, id), 0).expect("read row 0"),
         None
     );
-    assert_eq!(store.try_find(&id).unwrap().expect("project").flagged_records, 0);
+    assert_eq!(
+        store
+            .try_find(&id)
+            .unwrap()
+            .expect("project")
+            .flagged_records,
+        0
+    );
     assert_eq!(project_revision(&store.project_dir(&id)).unwrap(), revision);
 
     connection
@@ -276,16 +277,25 @@ fn count_write_failure_rolls_back_annotation_count_and_revision() {
     assert_eq!(saved.flagged_records, 1);
     assert!(saved.revision > revision);
     assert_eq!(
-        load_flag(&database_path(&store, id), 0).unwrap().unwrap().flag,
+        load_flag(&database_path(&store, id), 0)
+            .unwrap()
+            .unwrap()
+            .flag,
         "safe"
     );
-    assert_eq!(store.try_find(&id).unwrap().expect("project").flagged_records, 1);
-    let _ = fs::remove_dir_all(root);
+    assert_eq!(
+        store
+            .try_find(&id)
+            .unwrap()
+            .expect("project")
+            .flagged_records,
+        1
+    );
 }
 
 #[test]
 fn row_index_outside_the_project_is_rejected() {
-    let (root, store, id) = setup(10);
+    let (_root, store, id) = setup(10);
 
     let error = update(&store, id, 10, Some("safe"), None, None, None)
         .expect_err("row 10 must be out of range");
@@ -297,8 +307,6 @@ fn row_index_outside_the_project_is_rejected() {
         load_flag(&database_path(&store, id), 10).expect("failed to read row 10"),
         None
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -323,9 +331,10 @@ fn annotations_and_flagged_count_survive_reopening_the_store() {
         .expect("row 0 entry missing");
     drop(store);
 
-    let reopened = ProjectsStore::new(root.clone()).expect("failed to reopen store");
+    let reopened = ProjectsStore::new(root.path().to_owned()).expect("failed to reopen store");
     let meta = reopened
-        .try_find(&id).unwrap()
+        .try_find(&id)
+        .unwrap()
         .expect("project metadata missing after reopen");
     assert_eq!(meta.flagged_records, 2);
     assert_eq!(
@@ -339,6 +348,4 @@ fn annotations_and_flagged_count_survive_reopening_the_store() {
             .flag,
         "safe"
     );
-
-    let _ = fs::remove_dir_all(root);
 }

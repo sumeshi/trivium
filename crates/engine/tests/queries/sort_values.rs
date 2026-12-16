@@ -5,12 +5,10 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
-use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
 use trivium_engine::ops::rows::{
     locate_project_row, query_project_rows, LocateRowPayload, QueryRowsPayload, QuerySpec,
 };
 use trivium_engine::store::ProjectsStore;
-use uuid::Uuid;
 
 use crate::common;
 
@@ -58,19 +56,7 @@ fn source_numeric_spelling_is_shared_by_sort_and_ordered_conditions() {
         fs::write(&source, &bytes).unwrap();
         let cases = root.path().join(format!("cases-{extension}"));
         let store = ProjectsStore::new(cases.clone()).unwrap();
-        let project = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let project = common::import(&store, &source);
         let column = common::id(
             &common::column_ids(&store, project),
             if extension == "csv" {
@@ -195,19 +181,7 @@ fn internal_sort_ids_ignore_case_across_pages_location_and_export() {
     let source = root.path().join("values.csv");
     fs::write(&source, "value\n2\n1\n1\n").unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let project = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let project = common::import(&store, &source);
     let column = common::id(&common::column_ids(&store, project), "value");
     let uppercase = column.to_ascii_uppercase();
     assert_ne!(uppercase, column);
@@ -291,8 +265,7 @@ fn internal_sort_ids_ignore_case_across_pages_location_and_export() {
 
 #[test]
 fn exact_numeric_and_datetime_sort_survive_reopen_and_export_original_spellings() {
-    let root = std::env::temp_dir().join(format!("trivium-sort-values-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
+    let root = tempfile::tempdir().unwrap();
     for (name, values, ascending, descending) in [
         (
             "datetime",
@@ -320,27 +293,15 @@ fn exact_numeric_and_datetime_sort_survive_reopen_and_export_original_spellings(
             vec![4, 5, 2, 3, 0, 1, 6],
         ),
     ] {
-        let source = root.join(format!("{name}.csv"));
+        let source = root.path().join(format!("{name}.csv"));
         let source_bytes = format!("value\n{}\n", values.join("\n"));
         fs::write(&source, &source_bytes).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let project = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let project = common::import(&store, &source);
         let column = common::id(&common::column_ids(&store, project), "value");
         drop(store);
 
-        let store = ProjectsStore::new(root.clone()).unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         for (direction, expected) in [("asc", ascending), ("desc", descending)] {
             let spec = QuerySpec {
                 sort_key: Some(column.clone()),
@@ -373,7 +334,7 @@ fn exact_numeric_and_datetime_sort_survive_reopen_and_export_original_spellings(
                     .collect::<Vec<_>>(),
                 original_values
             );
-            let destination = root.join(format!("{name}-{direction}-export.csv"));
+            let destination = root.path().join(format!("{name}-{direction}-export.csv"));
             export_project(
                 &store,
                 ExportProjectPayload {
@@ -401,5 +362,5 @@ fn exact_numeric_and_datetime_sort_survive_reopen_and_export_original_spellings(
         }
         assert_eq!(fs::read_to_string(&source).unwrap(), source_bytes);
     }
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

@@ -5,7 +5,6 @@ use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::ops;
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 
@@ -30,24 +29,11 @@ fn payload(id: Uuid, search: Option<String>, condition: Option<Node>) -> QueryRo
 
 #[test]
 fn query_accepts_condition_and_keeps_search_syntax() {
-    let root = std::env::temp_dir().join(format!("trivium-cond-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let csv = root.join("rows.csv");
+    let root = tempfile::tempdir().unwrap();
+    let csv = root.path().join("rows.csv");
     fs::write(&csv, "name,n\na,1\nb,1700000000123456789\nc,3\n").unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let name_id = common::id(&ids, "name");
     let n_id = common::id(&ids, "n");
@@ -106,6 +92,4 @@ fn query_accepts_condition_and_keeps_search_syntax() {
     .unwrap();
     assert_eq!(both.total_filtered_rows, 1);
     assert_eq!(common::cell_text(&both.rows[0], &name_id), Some("a"));
-
-    let _ = fs::remove_dir_all(root);
 }

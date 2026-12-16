@@ -1,9 +1,9 @@
 //! A phrase must occur in one source cell; row-wide AND may span cells.
-use trivium_engine::ops::rows::QueryFilters;
 use crate::bound_eval;
 use bound_eval::{eval, search_to_node};
+use trivium_engine::ops::rows::QueryFilters;
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{collections::HashMap, fs};
 
 use polars::prelude::*;
 use serde_json::{json, Value};
@@ -16,7 +16,6 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         export::{export_project, ExportProjectPayload},
-        projects::{create_project, CreateProjectPayload},
         rows::{query_project_rows_with_projection, resolve_target, QueryRowsPayload, QuerySpec},
     },
     storage::load_flags,
@@ -208,7 +207,7 @@ fn owned_condition_evaluation_does_not_search_its_joined_cache_for_contains() {
 }
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     columns: HashMap<String, String>,
@@ -216,9 +215,8 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-phrase-cells-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join("source.csv");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("source.csv");
         fs::write(
             &path,
             concat!(
@@ -233,20 +231,8 @@ impl Fixture {
             ),
         )
         .unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let id = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: path.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &path);
         let columns = common::column_ids(&store, id);
         Self {
             root,
@@ -278,12 +264,6 @@ impl Fixture {
                 row.row_index
             })
             .collect()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -321,7 +301,7 @@ fn imported_phrase_membership_is_identical_in_hidden_projected_query_export_and_
         }),
         [1]
     );
-    let destination = fixture.root.join("phrase.csv");
+    let destination = fixture.root.path().join("phrase.csv");
     let exported = export_project(
         &fixture.store,
         ExportProjectPayload {

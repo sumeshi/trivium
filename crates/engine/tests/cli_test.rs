@@ -211,11 +211,10 @@ fn oversized_diff_csv_record_preserves_existing_destination() {
 
 #[test]
 fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
-    let root = std::env::temp_dir().join(format!("trivium-cli-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("source.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.jsonl");
     fs::write(&source, "{\"name\":\"alpha\",\"number\":9007199254740993,\"time\":\"2026-11-08T01:02:03.000000001+09:00\"}\n{\"name\":\"beta\",\"number\":9007199254740992}\n{\"name\":null}\n{}\n{\"name\":\"\"}\n").unwrap();
-    let workspace = root.join("workspace");
+    let workspace = root.path().join("workspace");
     let mut cli = Session::start(&workspace);
     let hello = cli.call("hello", json!({}));
     assert_eq!(hello["protocolVersion"], 1);
@@ -375,7 +374,7 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
         .as_str()
         .unwrap()
         .contains("serach"));
-    let exported = root.join("selected.csv");
+    let exported = root.path().join("selected.csv");
     assert_eq!(cli.call("export", json!({"projectId":id,"destination":exported,"scope":"selected","rowIndices":[0],"columns":[name,number,time]}))["rows"], 1);
     let mut csv = csv::Reader::from_path(exported).unwrap();
     let header = csv.headers().unwrap().clone();
@@ -406,20 +405,19 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     );
     assert_eq!(empty["rows"][0]["row_index"], 4);
     reopened.finish();
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
 fn internal_tag_scopes_are_rejected_at_the_json_boundary_without_stale_cached_membership() {
-    let root = std::env::temp_dir().join(format!("trivium-cli-tag-scopes-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("source.jsonl");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.jsonl");
     fs::write(
         &source,
         "{\"message\":\"alpha\"}\n{\"message\":\"literal @tag:triage\"}\n{\"message\":\"nul\\u0000value\"}\n",
     )
     .unwrap();
-    let mut cli = Session::start(&root.join("workspace"));
+    let mut cli = Session::start(&root.path().join("workspace"));
     let id = cli.call("import", json!({"path":source}))["meta"]["id"].clone();
     cli.call(
         "update_flag",
@@ -474,7 +472,7 @@ fn internal_tag_scopes_are_rejected_at_the_json_boundary_without_stale_cached_me
     assert_eq!(nul_tag["total_filtered_rows"], 1);
     assert_eq!(nul_tag["rows"][0]["row_index"], 2);
     cli.finish();
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -573,7 +571,7 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
 
 #[test]
 fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() {
-    let root = std::env::temp_dir().join(format!("trivium-cli-errors-{}", Uuid::new_v4()));
+    let root = tempfile::tempdir().unwrap();
     let missing = Command::new(env!("CARGO_BIN_EXE_trivium-cli"))
         .output()
         .unwrap();
@@ -582,7 +580,7 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
     assert!(String::from_utf8(missing.stderr)
         .unwrap()
         .contains("--workspace"));
-    let mut cli = Session::start(&root);
+    let mut cli = Session::start(&root.path().join("workspace"));
     for (request, code, id) in [
         ("broken\n", "invalid_json", Value::Null),
         ("[1,7,\"hello\",{}]\n", "invalid_request", Value::Null),
@@ -665,18 +663,17 @@ fn protocol_errors_are_structured_and_do_not_desynchronize_following_requests() 
     drop(cli.input.take());
     assert_eq!(cli.receive()["id"], "eof");
     cli.finish();
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
 fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investigation() {
-    let root = std::env::temp_dir().join(format!("trivium-cli-validation-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("source.csv");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.csv");
     fs::write(&source, "name\nalpha\nbeta\ngamma\n").unwrap();
-    let mut cli = Session::start(&root.join("workspace"));
+    let mut cli = Session::start(&root.path().join("workspace"));
     let id = cli.call("import", json!({"path":source}))["meta"]["id"].clone();
-    let destination = root.join("previous.csv");
+    let destination = root.path().join("previous.csv");
     fs::write(&destination, b"previous export").unwrap();
     cli.call(
         "update_flag",
@@ -783,22 +780,21 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
     );
     assert_eq!(unsorted["rows"][0]["row_index"], 0);
     cli.finish();
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
 fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests() {
     use trivium_engine::analysis::histogram::{DEFAULT_BUCKETS, MAX_HISTOGRAM_BUCKETS};
 
-    let root = std::env::temp_dir().join(format!("trivium-cli-histogram-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("source.csv");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.csv");
     fs::write(
         &source,
         "number,time\n1,2026-11-18T00:00:00Z\n2,2026-11-18T00:00:01Z\n",
     )
     .unwrap();
-    let mut cli = Session::start(&root.join("workspace"));
+    let mut cli = Session::start(&root.path().join("workspace"));
     let id = cli.call("import", json!({"path": source}))["meta"]["id"].clone();
     let loaded = cli.call("load", json!({"projectId": id}));
     for source_column in ["number", "time"] {
@@ -837,7 +833,7 @@ fn excessive_histogram_buckets_fail_without_interrupting_following_cli_requests(
         2
     );
     cli.finish();
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]

@@ -1,29 +1,25 @@
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{collections::HashMap, fs};
 
 use serde_json::{json, Value};
 use trivium_engine::{
     models::ProjectRow,
-    ops::{
-        dupes::{duplicate_rows, DupeMode, DupesPayload},
-        projects::{create_project, CreateProjectPayload},
-    },
+    ops::dupes::{duplicate_rows, DupeMode, DupesPayload},
     store::ProjectsStore,
 };
 use uuid::Uuid;
 
 use crate::common;
 
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn fixture(records: &[Value]) -> (Fixture, ProjectsStore, Uuid, HashMap<String, String>) {
-    let root = Fixture(std::env::temp_dir().join(format!("trivium-dupes-null-{}", Uuid::new_v4())));
-    fs::create_dir_all(&root.0).unwrap();
-    let source = root.0.join("source.jsonl");
+fn fixture(
+    records: &[Value],
+) -> (
+    tempfile::TempDir,
+    ProjectsStore,
+    Uuid,
+    HashMap<String, String>,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source.jsonl");
     fs::write(
         &source,
         records
@@ -32,20 +28,8 @@ fn fixture(records: &[Value]) -> (Fixture, ProjectsStore, Uuid, HashMap<String, 
             .collect::<String>(),
     )
     .unwrap();
-    let store = ProjectsStore::new(root.0.join("workspace")).unwrap();
-    let id = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &source);
     let columns = common::column_ids(&store, id);
     (root, store, id, columns)
 }

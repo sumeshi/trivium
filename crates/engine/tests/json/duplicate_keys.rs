@@ -1,40 +1,22 @@
 //! Duplicate JSON keys must fail import before either value can be discarded.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
-use std::path::{Path, PathBuf};
-
-use uuid::Uuid;
+use trivium_engine::annotation::AnnotationPatch;
 
 use trivium_engine::import::jsonl::{BatchLimits, JsonImporter, RecordFormat};
 use trivium_engine::jobs::JobContext;
 use trivium_engine::ops::cell::{get_cell, GetCellPayload};
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
-use trivium_engine::ops::projects::{create_project, CreateProjectPayload};
+use trivium_engine::ops::projects::create_project;
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{read_original_records, read_project_dataframe};
 use trivium_engine::storage::load_flags;
 use trivium_engine::store::ProjectsStore;
 
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-json-duplicates-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("create temp dir");
-    root
-}
-
-fn payload(path: &Path) -> CreateProjectPayload {
-    CreateProjectPayload {
-        import_options: None,
-        path: path.to_string_lossy().to_string(),
-        description: None,
-        delimiter: None,
-        restore_annotations: None,
-    }
-}
-
 #[test]
 fn duplicate_keys_report_the_source_record_and_decoded_key() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let store = ProjectsStore::new(root.join("cases")).expect("store");
     for (name, source, location, pointer) in [
         (
@@ -64,7 +46,7 @@ fn duplicate_keys_report_the_source_record_and_decoded_key() {
     ] {
         let path = root.join(name);
         fs::write(&path, source).expect("write source");
-        let error = create_project(&store, payload(&path))
+        let error = create_project(&store, crate::common::import_payload(&path))
             .expect_err("duplicate keys must fail")
             .to_string();
         assert!(error.contains(location), "{name}: {error}");
@@ -75,12 +57,13 @@ fn duplicate_keys_report_the_source_record_and_decoded_key() {
         assert!(error.contains(pointer), "{name}: {error}");
         assert_eq!(fs::read_to_string(&path).expect("source bytes"), source);
     }
-    fs::remove_dir_all(root).expect("cleanup");
+    directory.close().expect("cleanup");
 }
 
 #[test]
 fn nested_objects_and_objects_inside_arrays_reject_duplicates() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let store = ProjectsStore::new(root.join("cases")).expect("store");
     for (source, pointer) in [
         (r#"{"outer":{"id":1,"id":2}}"#, "/outer/id"),
@@ -92,18 +75,19 @@ fn nested_objects_and_objects_inside_arrays_reject_duplicates() {
     ] {
         let path = root.join("nested.json");
         fs::write(&path, source).expect("write source");
-        let error = create_project(&store, payload(&path))
+        let error = create_project(&store, crate::common::import_payload(&path))
             .expect_err("nested duplicate")
             .to_string();
         assert!(error.contains("Duplicate JSON key"), "{error}");
         assert!(error.contains(pointer), "{error}");
     }
-    fs::remove_dir_all(root).expect("cleanup");
+    directory.close().expect("cleanup");
 }
 
 #[test]
 fn separate_objects_keep_same_keys_and_exact_numbers() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let record = r#"{"first":{"id":1},"second":{"id":2},"items":[{"id":3},{"id":4}],"n":170141183460469231731687303715884105728,"decimal":1.2345678901234567890123456789,"exponent":1e+400,"nil":null,"empty":""}"#;
     for (name, source) in [
         ("single.json", record.to_owned()),
@@ -114,7 +98,8 @@ fn separate_objects_keep_same_keys_and_exact_numbers() {
         fs::write(&path, source).expect("write source");
         let store_root = root.join(format!("store-{name}"));
         let store = ProjectsStore::new(store_root).expect("store");
-        let project = create_project(&store, payload(&path)).expect("unique keys import");
+        let project = create_project(&store, crate::common::import_payload(&path))
+            .expect("unique keys import");
         let originals = read_original_records(&store.project_dir(&project.meta.id))
             .expect("stored original records");
         assert_eq!(originals[0]["first"]["id"], 1);
@@ -138,16 +123,18 @@ fn separate_objects_keep_same_keys_and_exact_numbers() {
             );
         }
     }
-    fs::remove_dir_all(root).expect("cleanup");
+    directory.close().expect("cleanup");
 }
 
 #[test]
 fn failed_duplicate_import_preserves_existing_case_and_removes_staging() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let store = ProjectsStore::new(root.join("store")).expect("store");
     let existing_source = root.join("existing.json");
     fs::write(&existing_source, r#"{"user":"existing"}"#).expect("existing source");
-    let existing = create_project(&store, payload(&existing_source)).expect("existing project");
+    let existing = create_project(&store, crate::common::import_payload(&existing_source))
+        .expect("existing project");
     update_annotation(
         &store,
         UpdateAnnotationPayload {
@@ -181,10 +168,15 @@ fn failed_duplicate_import_preserves_existing_case_and_removes_staging() {
     ] {
         let path = root.join(name);
         fs::write(&path, source).expect("write duplicate source");
-        let error = create_project(&store, payload(&path)).expect_err("reject duplicate import");
+        let error = create_project(&store, crate::common::import_payload(&path))
+            .expect_err("reject duplicate import");
         assert!(error.to_string().contains("Duplicate JSON key"), "{error}");
         assert_eq!(fs::read_to_string(&path).expect("source bytes"), source);
-        assert_eq!(store.try_all().unwrap().len(), 1, "no failed project registered");
+        assert_eq!(
+            store.try_all().unwrap().len(),
+            1,
+            "no failed project registered"
+        );
         assert_eq!(store.try_all().unwrap()[0].id, existing.meta.id);
         assert_eq!(
             load_flags(&store.database_path(&existing.meta.id)).expect("existing annotations"),
@@ -212,12 +204,13 @@ fn failed_duplicate_import_preserves_existing_case_and_removes_staging() {
                 .expect("existing case still readable");
         assert_eq!(frame.height(), 1);
     }
-    fs::remove_dir_all(root).expect("cleanup");
+    directory.close().expect("cleanup");
 }
 
 #[test]
 fn second_pass_also_rejects_duplicate_keys() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     for (name, format) in [
         ("data.json", RecordFormat::Json),
         ("data.jsonl", RecordFormat::JsonLines),
@@ -244,12 +237,13 @@ fn second_pass_also_rejects_duplicate_keys() {
         );
         assert_eq!(writes, 0);
     }
-    fs::remove_dir_all(root).expect("cleanup");
+    directory.close().expect("cleanup");
 }
 
 #[test]
 fn literal_number_marker_survives_import_originals_and_cell_details() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let record = r#"{"$serde_json::private::Number":"not a number","nested":{"$serde_json::private::Number":true},"nil":null,"n":1.234567890123456789}"#;
     for (name, source) in [
         ("single.json", record.to_owned()),
@@ -259,7 +253,8 @@ fn literal_number_marker_survives_import_originals_and_cell_details() {
         let path = root.join(name);
         fs::write(&path, source).expect("write source");
         let store = ProjectsStore::new(root.join(format!("store-{name}"))).expect("store");
-        let project = create_project(&store, payload(&path)).expect("import marker key");
+        let project = create_project(&store, crate::common::import_payload(&path))
+            .expect("import marker key");
         let originals = read_original_records(&store.project_dir(&project.meta.id))
             .expect("original records with marker key");
         assert_eq!(originals[0]["$serde_json::private::Number"], "not a number");
@@ -313,5 +308,5 @@ fn literal_number_marker_survives_import_originals_and_cell_details() {
             }
         }
     }
-    fs::remove_dir_all(root).expect("cleanup");
+    directory.close().expect("cleanup");
 }

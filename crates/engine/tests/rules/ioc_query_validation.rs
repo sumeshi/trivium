@@ -1,5 +1,5 @@
 //! A nonempty expression without a predicate must never annotate every row.
-use std::{fs, path::PathBuf};
+use std::fs;
 use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
@@ -15,7 +15,7 @@ use trivium_engine::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
         },
-        projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
+        projects::{load_project, ProjectRequest},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
     search::validate_search_query,
@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::common;
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
 }
@@ -38,25 +38,11 @@ impl Fixture {
     }
 
     fn with_csv(contents: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("trivium-invalid-ioc-query-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join("source.csv");
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.csv");
         fs::write(&source, contents).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let id = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &source);
         update_annotation(
             &store,
             UpdateAnnotationPayload {
@@ -95,12 +81,6 @@ impl Fixture {
             },
             preview_token: None,
         }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -190,7 +170,7 @@ fn invalid_ioc_queries_cannot_replace_saved_rules_or_mutate_annotations() {
             "{error}"
         );
 
-        let source = f.root.join("rules.csv");
+        let source = f.root.path().join("rules.csv");
         {
             let mut writer = csv::Writer::from_path(&source).unwrap();
             writer
@@ -248,7 +228,7 @@ fn unknown_and_ambiguous_ioc_scopes_fail_before_saving_or_exporting() {
     let saved = load_setting_bytes(&dir, "iocs").unwrap().unwrap();
     let flags = serde_json::to_value(load_flags(&f.store.database_path(&f.id)).unwrap()).unwrap();
     let revision = project_revision(&dir).unwrap();
-    let destination = f.root.join("existing-iocs.csv");
+    let destination = f.root.path().join("existing-iocs.csv");
     fs::write(&destination, "existing output").unwrap();
     let mut valid = rule(r#""Host Name":alpha|beta @tag:review :notepad "hostname:literal""#);
     valid.tag = "z-valid".into();
@@ -447,7 +427,7 @@ fn persisted_queries_and_exports_reject_nonempty_empty_filters_while_blank_searc
         .unwrap_err()
         .to_string();
         assert!(error.contains("Invalid search query"), "{error}");
-        let destination = f.root.join("export.csv");
+        let destination = f.root.path().join("export.csv");
         fs::write(&destination, "existing output").unwrap();
         assert!(export_project(
             &f.store,

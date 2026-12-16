@@ -350,25 +350,13 @@ fn csv_pipeline_preserves_a_literal_bom_in_headers_and_headerless_first_cells() 
 
 #[test]
 fn json_pipeline_does_not_hide_a_second_bom_in_the_actual_payload() {
-    use trivium_engine::{
-        ops::projects::{create_project, CreateProjectPayload},
-        store::ProjectsStore,
-    };
+    use trivium_engine::{ops::projects::create_project, store::ProjectsStore};
     let root = tempdir().unwrap();
     let source = root.path().join("source.json");
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let bytes = encode_unicode("\u{feff}{\"value\":1}", TextEncoding::Utf16Le, true);
     fs::write(&source, &bytes).unwrap();
-    let result = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    );
+    let result = create_project(&store, common::import_payload(&source));
     assert!(
         result.is_err(),
         "the second U+FEFF is data, not another marker to discard"

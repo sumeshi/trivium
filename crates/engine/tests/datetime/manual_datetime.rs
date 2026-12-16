@@ -3,13 +3,9 @@ use std::fs;
 
 use serde_json::{json, Value};
 use trivium_engine::{
-    ops::{
-        self,
-        projects::{CreateProjectPayload, ProjectRequest},
-    },
+    ops::{self, projects::ProjectRequest},
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 use crate::common;
 
@@ -41,24 +37,11 @@ fn mixed_datetime_analysis_counts_invalid_and_missing_without_changing_source_va
             "/Timestamp",
         ),
     ] {
-        let root = std::env::temp_dir().join(format!("trivium-manual-time-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join(format!("mixed.{extension}"));
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(format!("mixed.{extension}"));
         fs::write(&path, source).unwrap();
-        let store = ProjectsStore::new(root.join("workspace")).unwrap();
-        let id = ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: path.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+        let id = common::import(&store, &path);
         let ids = common::column_ids(&store, id);
         let column = common::id(&ids, timestamp_name);
         let loaded =
@@ -159,30 +142,17 @@ fn mixed_datetime_analysis_counts_invalid_and_missing_without_changing_source_va
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         drop(store);
-        fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
     }
 }
 
 #[test]
 fn explicit_datetime_analysis_reports_all_unparseable_rows_and_validates_bounds() {
-    let root = std::env::temp_dir().join(format!("trivium-invalid-time-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let path = root.join("invalid.csv");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("invalid.csv");
     fs::write(&path, "Timestamp\nN/A\nunknown\n").unwrap();
-    let store = ProjectsStore::new(root.join("workspace")).unwrap();
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+    let id = common::import(&store, &path);
     let column = common::id(&common::column_ids(&store, id), "Timestamp");
     let mut params = json!({"projectId":id,"column":column,"asDatetime":true,"focus":true});
     let histogram =
@@ -205,5 +175,5 @@ fn explicit_datetime_analysis_reports_all_unparseable_rows_and_validates_bounds(
     params["asDatetime"] = json!("datetime");
     assert!(serde_json::from_value::<ops::histogram::HistogramPayload>(params).is_err());
     drop(store);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

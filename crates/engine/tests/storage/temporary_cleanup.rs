@@ -4,9 +4,7 @@ use trivium_engine::{
     jobs::JobContext,
     ops::{
         group::open_group_csv,
-        projects::{
-            create_project, delete_project, list_projects, CreateProjectPayload, ProjectRequest,
-        },
+        projects::{delete_project, list_projects, ProjectRequest},
     },
     store::ProjectsStore,
 };
@@ -14,19 +12,7 @@ use uuid::Uuid;
 
 fn import_source(store: &ProjectsStore, source: &Path) -> Uuid {
     fs::write(source, "message\noriginal evidence\n").unwrap();
-    create_project(
-        store,
-        CreateProjectPayload {
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id
+    crate::common::import(store, source)
 }
 
 fn open_result(store: &ProjectsStore, source: Uuid) -> Uuid {

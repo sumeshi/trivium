@@ -14,7 +14,6 @@ use trivium_engine::{
     },
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 use crate::common;
 
@@ -205,11 +204,10 @@ fn decimal_ordering_keeps_digits_exponents_and_integer_boundaries_exact() {
 
 #[test]
 fn decimal_histogram_bounds_query_export_and_bulk_resolve_the_same_rows() {
-    let root = std::env::temp_dir().join(format!("trivium-decimal-condition-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("decimals.csv");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("decimals.csv");
     fs::write(&source, "n\n0.1\n1.5\n2.5\n").unwrap();
-    let store = ProjectsStore::new(root.join("workspace")).unwrap();
+    let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let project = ops::projects::create_project(
         &store,
         serde_json::from_value(json!({"path":source})).unwrap(),
@@ -246,7 +244,7 @@ fn decimal_histogram_bounds_query_export_and_bulk_resolve_the_same_rows() {
         {"column":n,"op":"ge","values":[bucket.start]},
         {"column":n,"op":"le","values":[bucket.end]},
     ]});
-    let destination = root.join("filtered.csv");
+    let destination = root.path().join("filtered.csv");
     let exported = ops::export::export_project(&store, serde_json::from_value(json!({
         "projectId":id,"destination":destination,"condition":condition,"includeAnnotations":false,
     })).unwrap()).unwrap();
@@ -288,5 +286,5 @@ fn decimal_histogram_bounds_query_export_and_bulk_resolve_the_same_rows() {
     );
     assert_eq!(fs::read_to_string(&source).unwrap(), "n\n0.1\n1.5\n2.5\n");
     drop(store);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

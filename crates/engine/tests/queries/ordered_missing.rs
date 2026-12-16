@@ -2,7 +2,7 @@
 use crate::bound_eval;
 use bound_eval::eval;
 
-use std::{borrow::Cow, collections::HashMap, fs, path::PathBuf};
+use std::{borrow::Cow, collections::HashMap, fs};
 
 use serde_json::{json, Value};
 use trivium_engine::{
@@ -10,7 +10,6 @@ use trivium_engine::{
     ops,
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 use crate::common;
 
@@ -127,13 +126,6 @@ fn prepared_bounds_keep_decimal_digits_offsets_and_nanoseconds_exact() {
     assert!(!eval(&predicate(Op::Lt, &[utc], false), &row).unwrap());
 }
 
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn saved_csv_and_jsonl_ranges_skip_gaps_without_changing_source_values() {
     const FIRST: &str = "2026-11-14T09:00:00.000000001+09:00";
@@ -151,17 +143,16 @@ fn saved_csv_and_jsonl_ranges_skip_gaps_without_changing_source_values() {
             json!({"Timestamp":LAST,"Number":"9007199254740993.000000000000000002","Event":"finish"}),
         ].map(|row| row.to_string()).join("\n"), 7),
     ] {
-        let root = Fixture(std::env::temp_dir().join(format!("trivium-ordered-gaps-{}", Uuid::new_v4())));
-        fs::create_dir_all(&root.0).unwrap();
-        let source = root.0.join(format!("events.{extension}"));
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("events.{extension}"));
         fs::write(&source, &bytes).unwrap();
         let id = {
-            let store = ProjectsStore::new(root.0.join("workspace")).unwrap();
+            let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
             ops::projects::create_project(&store, serde_json::from_value(json!({"path":source})).unwrap())
                 .unwrap().meta.id
         };
         // Reopen persisted storage rather than passing a complete DataFrame.
-        let store = ProjectsStore::new(root.0.join("workspace")).unwrap();
+        let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
         let ids = common::column_ids(&store, id);
         let timestamp = common::id(&ids, if extension == "csv" {"Timestamp"} else {"/Timestamp"});
         let number = common::id(&ids, if extension == "csv" {"Number"} else {"/Number"});
@@ -176,7 +167,7 @@ fn saved_csv_and_jsonl_ranges_skip_gaps_without_changing_source_values() {
         assert_eq!(common::cell_text(&result.rows[0], &timestamp), Some(FIRST));
         assert_eq!(common::cell_text(&result.rows[1], &timestamp), Some(LAST));
 
-        let destination = root.0.join("range.csv");
+        let destination = root.path().join("range.csv");
         let exported = ops::export::export_project(&store, serde_json::from_value(json!({
             "projectId":id,"destination":destination,"condition":range,"includeAnnotations":false,
         })).unwrap()).unwrap();

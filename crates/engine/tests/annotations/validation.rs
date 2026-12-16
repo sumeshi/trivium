@@ -1,6 +1,6 @@
 //! Invalid requested flags must not destroy annotations or the last bulk undo.
 
-use std::{fs, path::PathBuf};
+use std::fs;
 
 use trivium_engine::{
     annotation::AnnotationPatch,
@@ -8,7 +8,6 @@ use trivium_engine::{
     ops::{
         bulk::{bulk_preview, bulk_undo, bulk_update, BulkAnnotatePayload, BulkUndoPayload},
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{create_project, CreateProjectPayload},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
     storage::{load_flag_snapshot, load_flags, upsert_flag},
@@ -17,33 +16,20 @@ use trivium_engine::{
 use uuid::Uuid;
 
 struct Fixture {
-    root: PathBuf,
+    _root: tempfile::TempDir,
     store: ProjectsStore,
     project: Uuid,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-flag-validation-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join("source.csv");
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.csv");
         fs::write(&source, "name\nalpha\nbeta\ngamma\n").unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let project = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let project = crate::common::import(&store, &source);
         Self {
-            root,
+            _root: root,
             store,
             project,
         }
@@ -78,12 +64,6 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 #[test]
 fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact() {
     let fixture = Fixture::new();
@@ -104,11 +84,21 @@ fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact
             .preview_token,
     );
     for invalid in [
-        "critcal", "none", "safe|critical", "future", "SAFE", " critical ", "◯", "?", "✗",
+        "critcal",
+        "none",
+        "safe|critical",
+        "future",
+        "SAFE",
+        " critical ",
+        "◯",
+        "?",
+        "✗",
     ] {
         let mut single = fixture.update(Some(invalid));
         single.patch.memo = Some(Some("must not be saved".into()));
-        let error = update_annotation(&fixture.store, single).unwrap_err().to_string();
+        let error = update_annotation(&fixture.store, single)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("Invalid flag value"), "{error}");
         assert!(error.contains(invalid), "{error}");
 

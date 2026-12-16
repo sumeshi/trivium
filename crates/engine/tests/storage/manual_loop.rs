@@ -4,7 +4,6 @@
 //! bookmark-only result, and the long-integer IPC shape.
 
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use trivium_engine::ops::rows::QueryFilters;
 
@@ -17,7 +16,6 @@ use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
     query_project_rows, query_project_rows_with_projection, QueryRowsPayload, QueryRowsResponse,
     QuerySpec,
@@ -32,24 +30,9 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(FIXTURES).join(name)
 }
 
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-manual-loop-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
 fn import(store: &ProjectsStore, name: &str) -> (Uuid, HashMap<String, String>) {
-    let summary = ops::projects::create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: fixture(name).to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to import fixture");
+    let summary = ops::projects::create_project(store, common::import_payload(&fixture(name)))
+        .expect("failed to import fixture");
     let id = summary.meta.id;
     (id, common::column_ids(store, id))
 }
@@ -130,8 +113,8 @@ fn column_index(headers: &[String], name: &str) -> usize {
 
 #[test]
 fn csv_display_and_export_keep_the_t00_source_strings() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let (id, ids) = import(&store, "t00_source.csv");
 
     let response = query_all(&store, id, QuerySpec::default());
@@ -203,14 +186,11 @@ fn csv_display_and_export_keep_the_t00_source_strings() {
             );
         }
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn json_and_jsonl_display_the_same_exact_values() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (_directory, store) = common::workspace();
 
     let (jsonl_id, jsonl_ids) = import(&store, "t00_source.jsonl");
     let jsonl = query_all(&store, jsonl_id, QuerySpec::default());
@@ -284,14 +264,11 @@ fn json_and_jsonl_display_the_same_exact_values() {
         cell_text(&json.rows[2], &common::id(&json_ids, "/big")),
         Some("-9223372036854775808")
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn hidden_column_condition_and_search_match_without_returning_the_column() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (_directory, store) = common::workspace();
     let (id, ids) = import(&store, "t00_source.csv");
     let comma = common::id(&ids, "comma");
 
@@ -356,14 +333,12 @@ fn hidden_column_condition_and_search_match_without_returning_the_column() {
     let ipc = serde_json::to_value(&all_rows).expect("page response must serialize");
     assert!(ipc["rows"][0].get("data").is_none());
     assert!(ipc["rows"][0]["cells"].get(&comma).is_none());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn sorted_pages_selection_bulk_and_selected_export_agree() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let (id, ids) = import(&store, "t00_source.csv");
     let zip = common::id(&ids, "zip");
     let sorted = QuerySpec {
@@ -449,14 +424,12 @@ fn sorted_pages_selection_bulk_and_selected_export_agree() {
     assert!(exported
         .iter()
         .all(|row| row[tags_column] == r#"["reviewed"]"#));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let (id, _ids) = import(&store, "t00_source.jsonl");
 
     let empty = query_all(
@@ -491,7 +464,7 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
 
     drop(store);
 
-    let reopened = ProjectsStore::new(root.clone()).expect("failed to reopen store");
+    let reopened = ProjectsStore::new(root.to_owned()).expect("failed to reopen store");
     let restored = query_all(&reopened, id, QuerySpec::default());
     let row = restored
         .rows
@@ -552,14 +525,11 @@ fn annotations_survive_reopen_and_bookmark_only_is_empty_at_zero() {
         .expect("row 2 missing");
     assert_eq!(row.flag, "suspicious");
     assert_eq!(row.tags, vec!["pc".to_string(), "triage".to_string()]);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn ipc_json_sends_long_integers_as_plain_decimal_strings() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (_directory, store) = common::workspace();
     let (csv_id, csv_ids) = import(&store, "t00_source.csv");
     let response = query_all(&store, csv_id, QuerySpec::default());
     let value = serde_json::to_value(&response).expect("response must serialize");
@@ -590,6 +560,4 @@ fn ipc_json_sends_long_integers_as_plain_decimal_strings() {
         rows[0]["cells"][common::id(&jsonl_ids, "/big")]["text"].as_str(),
         Some("9223372036854775807")
     );
-
-    let _ = fs::remove_dir_all(root);
 }

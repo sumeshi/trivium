@@ -1,13 +1,13 @@
 //! Hiding every source column must retain row identities and annotations.
+use std::fs;
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
-use std::fs;
 
 use trivium_engine::{
     jobs::JobContext,
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{create_project, CreateProjectPayload},
+        projects::create_project,
         rows::{query_project_rows_with_projection, QueryRowsPayload, QuerySpec},
     },
     store::ProjectsStore,
@@ -96,23 +96,12 @@ fn verify_all_hidden(store: &ProjectsStore, id: Uuid, message: &str, value: &str
     }
 }
 
-
 #[test]
 fn imported_cases_can_hide_every_column_without_losing_annotation_controls() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let source = root.path().join("source.csv");
     fs::write(&source, "message,value\nfirst,1\nneedle,2\nlast,3\n").unwrap();
-    let imported = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap();
+    let imported = create_project(&store, crate::common::import_payload(&source)).unwrap();
     verify_all_hidden(&store, imported.meta.id, "c000001", "c000002");
 }

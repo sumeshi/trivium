@@ -30,23 +30,11 @@ fn write_fixture(root: &std::path::Path) -> PathBuf {
     path
 }
 
-fn setup() -> (PathBuf, ProjectsStore, Uuid) {
-    let root = std::env::temp_dir().join(format!("trivium-annotation-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture(&root);
-    let summary = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project");
-    (root, store, summary.meta.id)
+fn setup() -> (tempfile::TempDir, ProjectsStore, Uuid) {
+    let (root, store) = common::workspace();
+    let csv = write_fixture(root.path());
+    let id = common::import(&store, &csv);
+    (root, store, id)
 }
 
 fn update(
@@ -168,7 +156,7 @@ fn payloads_keep_the_omitted_and_explicit_clear_contract() {
 
 #[test]
 fn clearing_a_flag_keeps_memo_tags_and_bookmark() {
-    let (root, store, id) = setup();
+    let (_root, store, id) = setup();
     annotate_all_fields(&store, id, 0);
 
     let row = update(&store, id, 0, Some(""), None, None, None)
@@ -184,13 +172,11 @@ fn clearing_a_flag_keeps_memo_tags_and_bookmark() {
     assert_eq!(entry.memo.as_deref(), Some("note"));
     assert_eq!(entry.tags, vec!["pc".to_string(), "triage".to_string()]);
     assert!(entry.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn saving_a_memo_keeps_flag_tags_bookmark_and_other_rows() {
-    let (root, store, id) = setup();
+    let (_root, store, id) = setup();
     annotate_all_fields(&store, id, 0);
     update(
         &store,
@@ -215,13 +201,11 @@ fn saving_a_memo_keeps_flag_tags_bookmark_and_other_rows() {
     assert_eq!(other.memo.as_deref(), Some("second"));
     assert_eq!(other.tags, vec!["other".to_string()]);
     assert!(!other.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn omitted_fields_keep_values_and_explicit_empties_clear_them() {
-    let (root, store, id) = setup();
+    let (_root, store, id) = setup();
     annotate_all_fields(&store, id, 0);
     let original = stored(&store, id, 0).expect("entry missing");
 
@@ -249,13 +233,11 @@ fn omitted_fields_keep_values_and_explicit_empties_clear_them() {
         Some(false),
     );
     assert_eq!(stored(&store, id, 0), None);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_flag_clear_keeps_tags_bookmarks_and_memos() {
-    let (root, store, id) = setup();
+    let (_root, store, id) = setup();
     annotate_all_fields(&store, id, 0);
     update(&store, id, 1, None, None, Some(vec!["tag-only"]), None);
 
@@ -285,8 +267,6 @@ fn bulk_flag_clear_keeps_tags_bookmarks_and_memos() {
     assert_eq!(row0.memo, None);
     assert_eq!(row0.tags, vec!["pc".to_string(), "triage".to_string()]);
     assert!(row0.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -308,7 +288,7 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
         assert_eq!(saved.memo.as_deref(), Some(*note));
 
         // A fresh store reads the durable project rather than an in-memory draft.
-        let reopened = ProjectsStore::new(root.clone()).expect("reopen project store");
+        let reopened = ProjectsStore::new(root.path().to_owned()).expect("reopen project store");
         let loaded = load_project(&reopened, ProjectRequest { project_id: id })
             .expect("load reopened project");
 
@@ -336,7 +316,7 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
         );
         assert_eq!(updated.entry.unwrap().memo.as_deref(), Some(*note));
 
-        let destination = root.join(format!("note-{case}.csv"));
+        let destination = root.path().join(format!("note-{case}.csv"));
         export_project(
             &reopened,
             ExportProjectPayload {
@@ -383,7 +363,6 @@ fn note_text_survives_update_reopen_query_export_and_restore() {
     // Empty text still clears a memo without turning a whitespace-only note into deletion.
     update(&store, id, 0, None, Some(Some("")), None, None);
     assert_eq!(stored(&store, id, 0), None);
-    let _ = fs::remove_dir_all(root);
 }
 
 use crate::common;

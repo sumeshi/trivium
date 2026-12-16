@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 use trivium_engine::annotation::AnnotationPatch;
 
@@ -15,7 +15,7 @@ use trivium_engine::{
             export_iocs, import_iocs, save_iocs, ExportIocsPayload, ImportIocsPayload,
             SaveIocsPayload,
         },
-        projects::{create_project, CreateProjectPayload},
+        projects::create_project,
     },
     storage::{load_flags, load_setting_bytes, project_revision},
     store::ProjectsStore,
@@ -46,7 +46,7 @@ fn cell_rule(tag: &str, column: &str, value: &str) -> IocEntry {
 }
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     column: String,
@@ -54,9 +54,8 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-ioc-cell-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join("source.csv");
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source.csv");
         let mut writer = csv::Writer::from_path(&source).unwrap();
         writer.write_record(["message"]).unwrap();
         for value in ["alpha|beta", "", "powershell"] {
@@ -64,19 +63,10 @@ impl Fixture {
         }
         writer.flush().unwrap();
         drop(writer);
-        let store = ProjectsStore::new(root.join("workspace")).unwrap();
-        let meta = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta;
+        let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
+        let meta = create_project(&store, crate::common::import_payload(&source))
+            .unwrap()
+            .meta;
         let column = meta
             .columns
             .iter()
@@ -155,12 +145,6 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 fn write_csv(path: &Path, headers: &[&str], rows: Vec<Vec<String>>) {
     let mut writer = csv::Writer::from_path(path).unwrap();
     writer.write_record(headers).unwrap();
@@ -185,7 +169,7 @@ fn cell_csv_row(entry: &IocEntry) -> Vec<String> {
 fn query_rules_export_and_import_with_the_current_five_column_header() {
     let f = Fixture::new();
     let before = f.annotations();
-    let path = f.root.join("queries.csv");
+    let path = f.root.path().join("queries.csv");
     write_csv(
         &path,
         &["flag", "tag", "query", "column", "value"],
@@ -210,7 +194,7 @@ fn query_rules_export_and_import_with_the_current_five_column_header() {
     assert_eq!(load_ioc_entries(&project_dir).unwrap(), imported);
     f.save(imported.clone()).unwrap();
     assert_eq!(load_ioc_entries(&project_dir).unwrap(), imported);
-    let output = f.root.join("query-export.csv");
+    let output = f.root.path().join("query-export.csv");
     f.export(&output, None).unwrap();
     let mut csv = csv::Reader::from_path(&output).unwrap();
     assert_eq!(
@@ -252,7 +236,7 @@ fn cell_literals_survive_saved_rules_and_mixed_csv_roundtrips_without_auto_annot
         serde_json::to_value(load_ioc_entries(&f.store.project_dir(&f.id)).unwrap()).unwrap(),
         expected
     );
-    let output = f.root.join("mixed.csv");
+    let output = f.root.path().join("mixed.csv");
     f.export(&output, None).unwrap();
     let mut csv = csv::Reader::from_path(&output).unwrap();
     assert_eq!(
@@ -289,8 +273,8 @@ fn invalid_cell_definitions_preserve_saved_rules_annotations_and_existing_output
     let f = Fixture::new();
     let saved = f.rules_bytes();
     let annotations = f.annotations();
-    let output = f.root.join("existing.csv");
-    let source = f.root.join("invalid.csv");
+    let output = f.root.path().join("existing.csv");
+    let source = f.root.path().join("invalid.csv");
     fs::write(&output, b"existing export\n").unwrap();
     let mut ambiguous = cell_rule("both", &f.column, "literal");
     ambiguous.query = "powershell".into();
@@ -318,7 +302,7 @@ fn invalid_cell_definitions_preserve_saved_rules_annotations_and_existing_output
 fn noncanonical_csv_headers_do_not_replace_saved_rules() {
     let f = Fixture::new();
     let saved = f.rules_bytes();
-    let source = f.root.join("invalid-headers.csv");
+    let source = f.root.path().join("invalid-headers.csv");
     for headers in [
         vec!["flag", "tag", "query"],
         vec!["severity", "label", "value"],
@@ -357,7 +341,7 @@ fn unrecognized_cell_headers_do_not_silently_erase_saved_rules() {
     let f = Fixture::new();
     let before = f.rules_bytes();
     let annotations = f.annotations();
-    let source = f.root.join("misspelled-cell-headers.csv");
+    let source = f.root.path().join("misspelled-cell-headers.csv");
     // A blank query must not erase rules; a valid query must not silently
     // discard the unrecognized literal criteria and become broader.
     for query in ["", "powershell"] {
@@ -387,7 +371,7 @@ fn missing_csv_columns_do_not_silently_erase_saved_rules() {
     let f = Fixture::new();
     let before = f.rules_bytes();
     let annotations = f.annotations();
-    let source = f.root.join("incomplete-query-headers.csv");
+    let source = f.root.path().join("incomplete-query-headers.csv");
     for headers in [vec!["flag"], vec!["flag", "tag"]] {
         let mut row = vec!["critical".into()];
         row.resize(headers.len(), "review".into());
@@ -417,14 +401,14 @@ fn cell_value_budget_counts_utf8_bytes_and_preserves_the_last_valid_rules() {
     let saved = f.rules_bytes();
     let invalid = cell_rule("over-budget", &f.column, &"界".repeat(21_846));
     assert!(f.save(vec![invalid.clone()]).is_err());
-    let source = f.root.join("oversized.csv");
+    let source = f.root.path().join("oversized.csv");
     write_csv(
         &source,
         &["flag", "tag", "query", "column", "value"],
         vec![cell_csv_row(&invalid)],
     );
     assert!(f.import(&source).is_err());
-    let output = f.root.join("existing.csv");
+    let output = f.root.path().join("existing.csv");
     fs::write(&output, b"existing export\n").unwrap();
     assert!(f.export(&output, Some(vec![invalid])).is_err());
     assert_eq!(fs::read(&output).unwrap(), b"existing export\n");

@@ -7,7 +7,6 @@ use std::{
 };
 
 use polars::prelude::*;
-use uuid::Uuid;
 
 use trivium_engine::{
     jobs::{queue_job, request_cancel, JobContext, JobKind},
@@ -26,15 +25,14 @@ fn guard() -> MutexGuard<'static, ()> {
 }
 
 struct Fixture {
-    root: PathBuf,
+    _root: tempfile::TempDir,
     path: PathBuf,
 }
 
 impl Fixture {
     fn new(rows: usize, group_size: usize) -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-parquet-access-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join("data.parquet");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("data.parquet");
         let nanos: Vec<i64> = (0..rows)
             .map(|row| 1_700_000_000_000_000_000 + row as i64)
             .collect();
@@ -80,13 +78,7 @@ impl Fixture {
                 .unwrap();
         }
         writer.finish().unwrap();
-        Self { root, path }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
+        Self { _root: root, path }
     }
 }
 
@@ -344,11 +336,10 @@ fn two_million_row_first_middle_last_pages_have_constant_group_io() {
     let _lock = guard();
     let rows = 2_000_000usize;
     let group_rows = 50_000usize;
-    let root = std::env::temp_dir().join(format!("trivium-parquet-large-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
+    let root = tempfile::tempdir().unwrap();
     let fixture = Fixture {
-        path: root.join("data.parquet"),
-        root,
+        path: root.path().join("data.parquet"),
+        _root: root,
     };
     let frame = DataFrame::new_infer_height(vec![Series::new(
         "exact".into(),

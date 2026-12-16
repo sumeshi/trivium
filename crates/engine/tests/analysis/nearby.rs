@@ -199,19 +199,7 @@ impl Case {
         csv.flush().unwrap();
         drop(csv);
         let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-        let id = create_project(
-            &store,
-            CreateProjectPayload {
-                path: path.to_string_lossy().into(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-                import_options: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let id = common::import(&store, &path);
         let columns = common::column_ids(&store, id);
         Self {
             root,
@@ -389,17 +377,7 @@ fn nearby_json_keeps_original_types_missing_columns_and_collision_free_provenanc
         };
         fs::write(&path, &original).unwrap();
         let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-        let source = create_project(
-            &store,
-            CreateProjectPayload {
-                path: path.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-                import_options: None,
-            },
-        )
-        .unwrap();
+        let source = create_project(&store, common::import_payload(&path)).unwrap();
         let ids = common::column_ids(&store, source.meta.id);
         let result = open_nearby_csv(
             &store,
@@ -591,17 +569,7 @@ fn nearby_json_preserves_nested_fields_large_numbers_and_source_text() {
         "{\"time\":\"2026-12-03T12:00:00.000000001Z\",\"payload\":{\"id\":9007199254740993,\"text\":\"second\"},\"decimal\":1.2300000000000000001}\n",
     );
     fs::write(&path, original).unwrap();
-    let source = create_project(
-        &store,
-        CreateProjectPayload {
-            path: path.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-        },
-    )
-    .unwrap();
+    let source = create_project(&store, common::import_payload(&path)).unwrap();
     let column = source
         .meta
         .columns
@@ -722,18 +690,28 @@ fn nearby_only_decodes_annotations_in_the_selected_time_window() {
     let path = case.store.database_path(&case.id);
     let mut flags = HashMap::new();
     for row in [0, 2] {
-        flags.insert(row, FlagEntry {
-            flag: "critical".into(),
-            memo: None,
-            tags: vec![],
-            bookmarked: false,
-        });
+        flags.insert(
+            row,
+            FlagEntry {
+                flag: "critical".into(),
+                memo: None,
+                tags: vec![],
+                bookmarked: false,
+            },
+        );
     }
     save_flags(&path, &flags).unwrap();
-    rusqlite::Connection::open(path).unwrap()
-        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=2", []).unwrap();
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=2", [])
+        .unwrap();
     let mut payload = case.payload();
     payload.column_id.make_ascii_uppercase();
     let result = open_nearby_csv(&case.store, payload, &JobContext::none()).unwrap();
-    assert_eq!(load_flags(&case.store.database_path(&result.meta.id)).unwrap().len(), 1);
+    assert_eq!(
+        load_flags(&case.store.database_path(&result.meta.id))
+            .unwrap()
+            .len(),
+        1
+    );
 }

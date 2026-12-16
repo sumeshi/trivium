@@ -3,9 +3,8 @@
 //! Column stats, histograms, and time analysis must not silently ignore the
 //! bookmark-only or explicit search-column scope shown by the table.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
-use std::path::PathBuf;
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
@@ -13,7 +12,6 @@ use uuid::Uuid;
 use trivium_engine::ops;
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::histogram::HistogramPayload;
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::ops::stats::ColumnStatsPayload;
 use trivium_engine::ops::time::TimeAnalysisPayload;
@@ -22,14 +20,13 @@ use trivium_engine::store::ProjectsStore;
 use crate::common;
 
 fn setup() -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-panel-scope-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let path = root.join("panels.csv");
+    let (root, store) = common::workspace();
+    let path = root.path().join("panels.csv");
     let body = "id,group,ts\n\
                 row0,alpha,2024-01-01T00:00:01\n\
                 row1,alpha,2024-01-01T00:00:02\n\
@@ -38,20 +35,7 @@ fn setup() -> (
                 row4,alpha,2024-01-01T00:00:05\n\
                 row5,beta,2024-01-01T00:00:06\n";
     fs::write(&path, body).expect("failed to write fixture");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &path);
     let ids = common::column_ids(&store, id);
     (root, store, id, ids)
 }
@@ -73,7 +57,7 @@ fn bookmark(store: &ProjectsStore, id: Uuid, row_index: usize) {
 
 #[test]
 fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
     let id_column = common::id(&ids, "id");
     let group_column = common::id(&ids, "group");
     let ts_column = common::id(&ids, "ts");
@@ -209,6 +193,4 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
             ops::group::group_tree(&store, serde_json::from_value(params).unwrap()).unwrap();
         assert_eq!(grouped.total as u64, expected);
     }
-
-    let _ = fs::remove_dir_all(root);
 }

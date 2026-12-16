@@ -2,11 +2,10 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use polars::prelude::{DataFrame, NamedFrom, ParquetReader, SerReader, Series};
-use uuid::Uuid;
 
 use trivium_engine::import::{
     csv::{BatchLimits, CsvImporter},
@@ -17,27 +16,8 @@ use trivium_engine::jobs::{
     queue_job, request_cancel, JobContext, JobKind, JobProgress, ProgressFn,
 };
 use trivium_engine::models::ColumnMeta;
-use trivium_engine::ops::projects::{
-    create_project_with_job, load_project, CreateProjectPayload, ProjectRequest,
-};
+use trivium_engine::ops::projects::{create_project_with_job, load_project, ProjectRequest};
 use trivium_engine::storage::{compute_column_max_chars, COLUMN_WIDTH_SAMPLE_ROWS};
-use trivium_engine::store::ProjectsStore;
-
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-import-stream-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
-fn payload(path: &Path) -> CreateProjectPayload {
-    CreateProjectPayload {
-        import_options: None,
-        path: path.to_string_lossy().to_string(),
-        description: None,
-        delimiter: None,
-        restore_annotations: None,
-    }
-}
 
 fn import_with_limits(path: &Path, limits: BatchLimits) -> (Vec<ColumnMeta>, Vec<Vec<String>>) {
     let job = JobContext::none();
@@ -81,7 +61,8 @@ fn utf16_bytes(text: &str, big_endian: bool) -> Vec<u8> {
 
 #[test]
 fn quoted_newlines_commas_and_quotes_survive_tiny_buffers() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let path = root.join("quoted.csv");
     let body = concat!(
         "name,note,value\n",
@@ -105,13 +86,12 @@ fn quoted_newlines_commas_and_quotes_survive_tiny_buffers() {
     assert_eq!(rows[0], vec!["alice", "line1\nline2", "1"]);
     assert_eq!(rows[1], vec!["bob", "has \"quotes\", and, commas", "2"]);
     assert_eq!(rows[2], vec!["carol", "plain", "3"]);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn utf16_le_and_be_match_utf8_across_decode_and_csv_buffer_boundaries() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let prefix = concat!(
         "name,note,value\n",
         "\"alice\",\"line1\nline2\",1\n",
@@ -150,14 +130,12 @@ fn utf16_le_and_be_match_utf8_across_decode_and_csv_buffer_boundaries() {
         assert_eq!(rows, utf8_rows);
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn hundred_thousand_row_csv_imports_through_staged_batches() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("create store");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
     let path = root.join("large.csv");
     let mut body = String::from("id,msg\n");
     for index in 0..100_000 {
@@ -165,8 +143,12 @@ fn hundred_thousand_row_csv_imports_through_staged_batches() {
     }
     fs::write(&path, body).expect("write large fixture");
 
-    let summary = create_project_with_job(&store, payload(&path), &JobContext::none())
-        .expect("large CSV import");
+    let summary = create_project_with_job(
+        &store,
+        crate::common::import_payload(&path),
+        &JobContext::none(),
+    )
+    .expect("large CSV import");
     assert_eq!(summary.meta.total_records, 100_000);
 
     let loaded = load_project(
@@ -188,13 +170,12 @@ fn hundred_thousand_row_csv_imports_through_staged_batches() {
         "expected batched row groups, got {}",
         metadata.row_groups.len()
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn cancellation_between_batches_returns_cancelled() {
-    let root = temp_root();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
     let path = root.join("rows.csv");
     fs::write(&path, "id,msg\n1,a\n2,b\n3,c\n").expect("write fixture");
 
@@ -227,14 +208,12 @@ fn cancellation_between_batches_returns_cancelled() {
         .next_batch(&job)
         .expect_err("cancel must be seen at the next batch boundary");
     assert_eq!(error.to_string(), "Cancelled.");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn cancelled_import_leaves_no_staging_or_project() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("create store");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
     let path = root.join("cancel.csv");
     let mut body = String::from("id,msg\n");
     for index in 0..10 {
@@ -251,7 +230,7 @@ fn cancelled_import_leaves_no_staging_or_project() {
     });
     let job = JobContext::with_job(guard, Some(emit));
 
-    let error = create_project_with_job(&store, payload(&path), &job)
+    let error = create_project_with_job(&store, crate::common::import_payload(&path), &job)
         .expect_err("cancelled import must fail");
     assert_eq!(error.to_string(), "Cancelled.");
     assert!(
@@ -265,14 +244,12 @@ fn cancelled_import_leaves_no_staging_or_project() {
             .is_none(),
         "staging directory must be removed"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn column_width_estimate_uses_only_the_leading_sample() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("create store");
+    let (directory, store) = crate::common::workspace();
+    let root = directory.path();
     let path = root.join("widths.csv");
     let mut body = String::from("id,text\n");
     for index in 0..COLUMN_WIDTH_SAMPLE_ROWS + 50 {
@@ -286,8 +263,12 @@ fn column_width_estimate_uses_only_the_leading_sample() {
     }
     fs::write(&path, body).expect("write fixture");
 
-    let summary = create_project_with_job(&store, payload(&path), &JobContext::none())
-        .expect("create project");
+    let summary = create_project_with_job(
+        &store,
+        crate::common::import_payload(&path),
+        &JobContext::none(),
+    )
+    .expect("create project");
     let metrics = load_project(
         &store,
         ProjectRequest {
@@ -301,8 +282,6 @@ fn column_width_estimate_uses_only_the_leading_sample() {
     // must not enlarge the estimate.
     assert_eq!(metrics.get("c000002"), Some(&42));
     assert_eq!(metrics.get("c000001"), Some(&7));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]

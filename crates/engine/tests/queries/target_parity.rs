@@ -6,18 +6,15 @@
 //! columns": restricting output columns must not change the selected rows.
 
 use std::fs;
-use std::path::PathBuf;
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::condition::{Condition, Node, Op};
-use trivium_engine::ops;
 use trivium_engine::ops::bulk::{bulk_preview, bulk_update, BulkAnnotatePayload};
 use trivium_engine::ops::export::{export_project, ExportProjectPayload};
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{
     locate_project_row, query_project_rows, LocateRowPayload, QueryRowsPayload, QuerySpec,
 };
@@ -27,14 +24,13 @@ use trivium_engine::store::ProjectsStore;
 use crate::common;
 
 fn setup() -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-target-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let csv = root.join("targets.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("targets.csv");
     let mut body = String::from("id,hidden,cond,rank,msg\n");
     for index in 0..20 {
         let hidden = if index % 2 == 0 { "needle" } else { "other" };
@@ -45,20 +41,7 @@ fn setup() -> (
     }
     fs::write(&csv, body).expect("failed to write fixture");
 
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
 
     // 0 and 6 survive search + condition + suspicious/critical + bookmark; 12 is
     // bookmarked but only "safe" and 18 has no flag/bookmark.
@@ -193,7 +176,7 @@ fn query_export_and_bulk_preview_share_target_rows_and_order() {
 
     let exported_ids = export_column(
         &store,
-        &root,
+        root.path(),
         id,
         "id",
         "filtered",
@@ -206,7 +189,7 @@ fn query_export_and_bulk_preview_share_target_rows_and_order() {
     // must not change the selected rows or their order.
     let exported_msgs = export_column(
         &store,
-        &root,
+        root.path(),
         id,
         "msg",
         "filtered",
@@ -218,13 +201,11 @@ fn query_export_and_bulk_preview_share_target_rows_and_order() {
     let preview = bulk_preview(&store, bulk_payload(id, spec(&ids))).expect("preview failed");
     assert_eq!(preview.count, queried.len());
     assert!(!preview.preview_token.is_empty());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
 
     let preview = bulk_preview(&store, bulk_payload(id, spec(&ids))).expect("preview failed");
     assert_eq!(preview.count, 2);
@@ -279,13 +260,11 @@ fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
         !flags.contains_key(&1),
         "an unselected unannotated row must stay untouched"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn bulk_preview_token_detects_annotation_changes_in_the_target() {
-    let (root, store, id, ids) = setup();
+    let (_root, store, id, ids) = setup();
     let open_spec = QuerySpec {
         filters: QueryFilters {
             search: Some("needle".to_string()),
@@ -322,8 +301,6 @@ fn bulk_preview_token_detects_annotation_changes_in_the_target() {
         error.to_string().contains("Target changed; preview again."),
         "unexpected error: {error}"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -340,7 +317,7 @@ fn scope_all_applies_the_requested_sort_order() {
 
     let ids = export_column(
         &store,
-        &root,
+        root.path(),
         id,
         "id",
         "all",
@@ -350,8 +327,6 @@ fn scope_all_applies_the_requested_sort_order() {
     assert_eq!(ids.len(), 20, "scope=all exports every row");
     assert_eq!(ids.first().map(String::as_str), Some("r19"));
     assert_eq!(ids.last().map(String::as_str), Some("r00"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -380,7 +355,7 @@ fn filtered_sort_ties_keep_source_order_across_targets_and_annotation_revisions(
         assert_eq!(
             export_column(
                 &store,
-                &root,
+                root.path(),
                 id,
                 "id",
                 "filtered",
@@ -415,5 +390,4 @@ fn filtered_sort_ties_keep_source_order_across_targets_and_annotation_revisions(
             .count,
         1
     );
-    let _ = fs::remove_dir_all(root);
 }

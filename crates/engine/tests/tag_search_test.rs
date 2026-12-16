@@ -1,5 +1,5 @@
 //! Reserved tag operands share the normal Boolean query and annotation revision.
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fs, sync::Mutex};
 use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::{
@@ -14,7 +14,6 @@ use trivium_engine::{
         flags::UpdateAnnotationPayload,
         group::GroupTreePayload,
         iocs::SaveIocsPayload,
-        projects::CreateProjectPayload,
         rows::{
             clear_result_cache, resolve_project_target, QueryRowsPayload, QueryRowsResponse,
             QuerySpec,
@@ -31,7 +30,7 @@ mod common;
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     columns: HashMap<String, String>,
@@ -39,23 +38,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-tag-search-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join("events.csv");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("events.csv");
         fs::write(&path, "message,tag,kind\nalpha alert,source,a\nbeta normal,review source,b\nalpha normal,source,a\ngamma alert,review,c\nliteral @tag:review,other,d\nbeta alert,tag,b\n").unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let project = ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: path.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap();
-        let id = project.meta.id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &path);
         let columns = common::column_ids(&store, id);
         let fixture = Self {
             root,
@@ -154,12 +141,6 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
-}
-
 fn encoded_tag(tag: &str) -> String {
     tag.as_bytes()
         .iter()
@@ -242,7 +223,7 @@ fn structural_tag_rule_shares_filtered_export_and_bulk_targets() {
     )
     .unwrap();
     assert_eq!(preview.count, 1);
-    let destination = f.root.join("rule.csv");
+    let destination = f.root.path().join("rule.csv");
     let exported = ops::export::export_project(
         &f.store,
         ExportProjectPayload {
@@ -598,7 +579,7 @@ fn tag_result_scope_is_shared_by_group_stats_export_and_bulk_preview() {
     assert_eq!(grouped.total, 2);
     assert_eq!(grouped.nodes[0].label, "a");
     assert_eq!(grouped.nodes[0].count, 2);
-    let destination = f.root.join("tags.csv");
+    let destination = f.root.path().join("tags.csv");
     let exported = ops::export::export_project(
         &f.store,
         ExportProjectPayload {

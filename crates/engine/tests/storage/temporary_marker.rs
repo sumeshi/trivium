@@ -11,7 +11,7 @@ use std::{
 };
 
 use trivium_engine::{
-    ops::projects::{create_project, is_temporary_project, list_projects, CreateProjectPayload},
+    ops::projects::{is_temporary_project, list_projects},
     store::ProjectsStore,
 };
 
@@ -26,7 +26,8 @@ fn inspect_without_blocking(store: &ProjectsStore, id: uuid::Uuid, fifo: &Path) 
     let worker = thread::spawn(move || {
         let temporary = is_temporary_project(&worker_store, &id);
         let listed = list_projects(&worker_store).map(|listing| {
-            listing.projects
+            listing
+                .projects
                 .into_iter()
                 .map(|project| project.meta.id)
                 .collect::<Vec<_>>()
@@ -69,18 +70,7 @@ fn fifo_markers_and_symlinks_to_them_do_not_block_or_hide_saved_cases() {
     let source = root.path().join("ordinary.csv");
     fs::write(&source, b"message\nexact source\n").unwrap();
     let store = ProjectsStore::new(root.path().join("store")).unwrap();
-    let project = create_project(
-        &store,
-        CreateProjectPayload {
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-        },
-    )
-    .unwrap();
-    let id = project.meta.id;
+    let id = crate::common::import(&store, &source);
     let marker = store.project_dir(&id).join(MARKER);
     let fifo = root.path().join("marker-pipe");
     assert!(Command::new("mkfifo")

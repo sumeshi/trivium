@@ -3,13 +3,11 @@
 //!
 //! Most fixtures are inline. Gap and duplicate checks also call python3.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
-
-use uuid::Uuid;
 
 use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op};
 use trivium_engine::models::{IocEntry, ViewState};
@@ -57,12 +55,6 @@ const ROWS: [(&str, &str, &str, &str); 20] = [
     ("2024-01-01T00:00:20", "4688", "bob", "WS20"),
 ];
 
-fn temp_root() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("trivium-smoke-{}", Uuid::new_v4()));
-    fs::create_dir_all(&dir).expect("failed to create smoke temp dir");
-    dir
-}
-
 fn write_fixture_csv(root: &std::path::Path) -> PathBuf {
     let path = root.join("smoke.csv");
     let mut body = String::from("ts,EventID,host,user,proc,path,msg\n");
@@ -83,14 +75,13 @@ fn write_fixture_csv(root: &std::path::Path) -> PathBuf {
 }
 
 fn setup_project() -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     uuid::Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = write_fixture_csv(&root);
+    let (root, store) = common::workspace();
+    let csv = write_fixture_csv(root.path());
     let summary = ops::projects::create_project(
         &store,
         CreateProjectPayload {
@@ -125,7 +116,7 @@ fn query(store: &ProjectsStore, id: uuid::Uuid) -> ops::rows::QueryRowsResponse 
 
 #[test]
 fn create_and_load_project() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let response = ops::projects::load_project(&store, ProjectRequest { project_id: id })
         .expect("load failed");
 
@@ -170,14 +161,15 @@ fn create_and_load_project() {
         Some("string")
     );
 
-    let listed = ops::projects::list_projects(&store).expect("list failed").projects;
+    let listed = ops::projects::list_projects(&store)
+        .expect("list failed")
+        .projects;
     assert!(listed.iter().any(|s| s.meta.id == id));
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn search_scoping_and_operators() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
 
     let base = |search: Option<String>, search_columns: Option<Vec<String>>| {
         ops::rows::query_project_rows(
@@ -242,8 +234,6 @@ fn search_scoping_and_operators() {
     // OR with column carry-over: user:alice|bob covers all rows.
     let r = base(Some(common::search(&ids, "user", "alice|bob")), None);
     assert_eq!(r.total_filtered_rows, 20);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 fn eq_condition(column: &str, value: &str) -> Node {
@@ -264,7 +254,7 @@ fn and_group(children: Vec<Node>) -> Node {
 
 #[test]
 fn nested_condition_matches_either_group() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let user_id = common::id(&ids, "user");
     let event_id = common::id(&ids, "EventID");
     // (user = alice AND EventID = 4624) OR (user = bob AND EventID = 4688)
@@ -308,32 +298,18 @@ fn nested_condition_matches_either_group() {
             (Some("alice"), Some("4624")) | (Some("bob"), Some("4688"))
         )
     }));
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn nanosecond_integer_is_not_rounded() {
-    let root = temp_root();
-    let csv = root.join("ns.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("ns.csv");
     fs::write(
         &csv,
         "name,n,ts\na,1700000000123456789,2024-01-01T00:00:01\nb,2,2024-01-01T00:00:02\n",
     )
     .expect("failed to write ns csv");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let n_id = common::id(&ids, "n");
     let ts_id = common::id(&ids, "ts");
@@ -369,8 +345,6 @@ fn nanosecond_integer_is_not_rounded() {
     assert_eq!(response.total_filtered_rows, 1);
     let cell = common::cell_text(&response.rows[0], &n_id).expect("n");
     assert_eq!(cell, exact, "value was rounded");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 fn python_missing_unique(csv: &Path) -> serde_json::Value {
@@ -401,8 +375,8 @@ print(json.dumps(out))
 
 #[test]
 fn column_stats_match_python_counts() {
-    let root = temp_root();
-    let csv = root.join("stats.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("stats.csv");
     let mut body = String::from("user,event,note,token\n");
     for index in 0..30 {
         let user = match index % 5 {
@@ -428,20 +402,7 @@ fn column_stats_match_python_counts() {
     fs::write(&csv, body).expect("failed to write stats csv");
     let expected = python_missing_unique(&csv);
 
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let user_id = common::id(&ids, "user");
     let event_id = common::id(&ids, "event");
@@ -554,33 +515,18 @@ fn column_stats_match_python_counts() {
         },
     )
     .is_err());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn duplicate_rows_keep_every_occurrence() {
-    let root = temp_root();
-    let csv = root.join("dupes.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("dupes.csv");
     fs::write(
         &csv,
         "user,proc\nalice,cmd\nalice,cmd\nalice,cmd\nbob,cmd\n",
     )
     .expect("write");
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("create")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let user_id = common::id(&ids, "user");
     let proc_id = common::id(&ids, "proc");
@@ -629,8 +575,6 @@ fn duplicate_rows_keep_every_occurrence() {
         },
     )
     .is_err());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 fn python_duplicate_counts(csv: &Path) -> serde_json::Value {
@@ -663,8 +607,8 @@ print(json.dumps({
 
 #[test]
 fn duplicate_rows_match_fixture_duplicates() {
-    let root = temp_root();
-    let csv = root.join("fixture.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("fixture.csv");
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gen_fixture.py");
     let status = Command::new("python3")
         .arg(&script)
@@ -684,20 +628,7 @@ fn duplicate_rows_match_fixture_duplicates() {
     );
     assert_eq!(expected_dupes + expected_unique, expected_rows);
 
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("create")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let user_id = common::id(&ids, "user");
     let proc_id = common::id(&ids, "proc");
@@ -721,8 +652,6 @@ fn duplicate_rows_match_fixture_duplicates() {
     .expect("unique");
     assert_eq!(duplicates.rows.len() as u64, expected_dupes);
     assert_eq!(unique.rows.len() as u64, expected_unique);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 fn bucket_sum(buckets: &[trivium_engine::analysis::HistogramBucket]) -> u64 {
@@ -731,7 +660,7 @@ fn bucket_sum(buckets: &[trivium_engine::analysis::HistogramBucket]) -> u64 {
 
 #[test]
 fn histogram_bucket_sum_matches_filtered_rows() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let user_id = common::id(&ids, "user");
     let event_id = common::id(&ids, "EventID");
     let ts_id = common::id(&ids, "ts");
@@ -839,29 +768,14 @@ fn histogram_bucket_sum_matches_filtered_rows() {
         },
     )
     .is_err());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn histogram_places_values_in_equal_width_buckets() {
-    let root = temp_root();
-    let csv = root.join("hist.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("hist.csv");
     fs::write(&csv, "n,x\n0,0.0\n10,0.5\n20,1.0\n").expect("write");
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("create")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let n_id = common::id(&ids, "n");
     let x_id = common::id(&ids, "x");
@@ -906,13 +820,11 @@ fn histogram_places_values_in_equal_width_buckets() {
     assert_eq!(floats.buckets[0].count, 1);
     assert_eq!(floats.buckets[1].count, 2);
     assert_eq!(bucket_sum(&floats.buckets), 3);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn histogram_range_counts_outside_values() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let event_id = common::id(&ids, "EventID");
     let ts_id = common::id(&ids, "ts");
     let ints = ops::histogram::histogram(
@@ -1008,8 +920,6 @@ fn histogram_range_counts_outside_values() {
         },
     );
     assert!(reversed.is_err());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 fn python_fixture_gaps(csv: &Path) -> serde_json::Value {
@@ -1056,8 +966,8 @@ print(json.dumps({
 
 #[test]
 fn time_analysis_finds_fixture_gaps() {
-    let root = temp_root();
-    let csv = root.join("fixture.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("fixture.csv");
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gen_fixture.py");
     let status = Command::new("python3")
         .arg(&script)
@@ -1067,20 +977,7 @@ fn time_analysis_finds_fixture_gaps() {
         .expect("python3");
     assert!(status.success(), "gen_fixture failed");
     let expected = python_fixture_gaps(&csv);
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("create")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let ts_id = common::id(&ids, "ts");
     let analysis = ops::time::time_analysis(
@@ -1111,33 +1008,18 @@ fn time_analysis_finds_fixture_gaps() {
         analysis.sessions.iter().map(|span| span.count).sum::<u64>(),
         expected["rows"].as_u64().expect("rows")
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn time_analysis_gap_range_matches_bounds() {
-    let root = temp_root();
-    let csv = root.join("gaps.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("gaps.csv");
     fs::write(
         &csv,
         "ts\n2024-01-01T00:00:00\n2024-01-01T00:00:01\n2024-01-01T00:00:02\n2024-01-01T00:02:00\n",
     )
     .expect("write");
-    let store = ProjectsStore::new(root.clone()).expect("store");
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: csv.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("create")
-    .meta
-    .id;
+    let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let ts_id = common::id(&ids, "ts");
     let analysis = ops::time::time_analysis(
@@ -1199,13 +1081,11 @@ fn time_analysis_gap_range_matches_bounds() {
     )
     .expect("query");
     assert_eq!(queried.total_filtered_rows, 2);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn sort_and_pagination() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let event_id = common::id(&ids, "EventID");
     let r = ops::rows::query_project_rows(
         &store,
@@ -1245,12 +1125,11 @@ fn sort_and_pagination() {
     .expect("query failed");
     assert_eq!(r2.offset, 5);
     assert_ne!(r2.rows[0].row_index, r.rows[0].row_index);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn flag_update_and_flag_filter() {
-    let (root, store, id, _ids) = setup_project();
+    let (_root, store, id, _ids) = setup_project();
 
     let updated = ops::flags::update_annotation(
         &store,
@@ -1292,13 +1171,11 @@ fn flag_update_and_flag_filter() {
     assert_eq!(r.rows.len(), 1);
     assert_eq!(r.rows[0].row_index, 0);
     assert_eq!(r.rows[0].memo.as_deref(), Some("manual note"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn saving_iocs_does_not_flag_rows() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
 
     // User flag on an alice/4624 row (no IOC match) and on a 4625 row.
     ops::flags::update_annotation(
@@ -1362,8 +1239,6 @@ fn saving_iocs_does_not_flag_rows() {
         assert_eq!(row.flag, "");
         assert!(row.memo.is_none());
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -1398,7 +1273,7 @@ fn export_and_reimport_roundtrip() {
     )
     .expect("save iocs failed");
 
-    let destination = root.join("exported.csv");
+    let destination = root.path().join("exported.csv");
     ops::export::export_project(
         &store,
         ExportProjectPayload {
@@ -1463,13 +1338,11 @@ fn export_and_reimport_roundtrip() {
         .as_deref()
         .unwrap_or_default()
         .contains("[logon-fail]"));
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn delete_project_removes_files_and_meta() {
-    let (root, store, id, _ids) = setup_project();
+    let (_root, store, id, _ids) = setup_project();
     let project_dir = store.project_dir(&id);
     assert!(project_dir.exists());
 
@@ -1477,16 +1350,16 @@ fn delete_project_removes_files_and_meta() {
         .expect("delete failed");
 
     assert!(!project_dir.exists());
-    let listed = ops::projects::list_projects(&store).expect("list failed").projects;
+    let listed = ops::projects::list_projects(&store)
+        .expect("list failed")
+        .projects;
     assert!(listed.iter().all(|s| s.meta.id != id));
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn surrounding_rows_keep_hidden_values_and_time_order() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let csv = root.join("around.csv");
+    let (root, store) = common::workspace();
+    let csv = root.path().join("around.csv");
     // File order is not time order. Row 0 is the middle timestamp.
     fs::write(
         &csv,
@@ -1597,15 +1470,13 @@ ts,note,secret
         },
     );
     assert!(missing.unwrap_err().to_string().contains("Row not found"));
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn cross_project_search_matches_each_query() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let first_csv = write_fixture_csv(&root);
-    let second_csv = root.join("other.csv");
+    let (root, store) = common::workspace();
+    let first_csv = write_fixture_csv(root.path());
+    let second_csv = root.path().join("other.csv");
     fs::write(
         &second_csv,
         "\
@@ -1616,21 +1487,7 @@ ts,EventID,host,user,proc,path,msg
 ",
     )
     .expect("failed to write second fixture");
-    let create = |path: &std::path::Path| {
-        ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: path.to_string_lossy().to_string(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .expect("failed to create project")
-        .meta
-        .id
-    };
+    let create = |path: &std::path::Path| common::import(&store, path);
     let first = create(&first_csv);
     let second = create(&second_csv);
     let ids = common::column_ids(&store, first);
@@ -1711,12 +1568,11 @@ ts,EventID,host,user,proc,path,msg
     assert_eq!(bookmarked[0].total_filtered_rows, 0);
     assert_eq!(bookmarked[1].total_filtered_rows, 1);
     assert_eq!(bookmarked[1].rows[0].row_index, 2);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn grouping_counts_match_the_query_path() {
-    let (root, store, id, ids) = setup_project();
+    let (_root, store, id, ids) = setup_project();
     let grouped = ops::group::group_tree(
         &store,
         GroupTreePayload {
@@ -1736,5 +1592,4 @@ fn grouping_counts_match_the_query_path() {
         grouped.total
     );
     assert_eq!(grouped.nodes.len(), 3);
-    let _ = fs::remove_dir_all(root);
 }

@@ -1,7 +1,7 @@
 //! Portable preset files: save and load across projects.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
@@ -11,26 +11,9 @@ use trivium_engine::condition::{Condition, Group, GroupKind, Node, Op, TagCondit
 use trivium_engine::ops;
 use trivium_engine::ops::preset::PresetFilters;
 use trivium_engine::ops::preset::{load_preset, save_preset, LoadPresetPayload, SavePresetPayload};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::store::ProjectsStore;
 
 mod common;
-
-fn create_project(store: &ProjectsStore, path: &Path) -> Uuid {
-    ops::projects::create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id
-}
 
 fn write_csv(path: &Path, rows: usize) {
     let mut text = String::from("EventID,host,user,proc\n");
@@ -47,23 +30,21 @@ fn write_csv(path: &Path, rows: usize) {
 }
 
 fn setup() -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-preset-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (root, store) = common::workspace();
 
-    let path_a = root.join("a.csv");
+    let path_a = root.path().join("a.csv");
     write_csv(&path_a, 12);
-    let path_b = root.join("b.csv");
+    let path_b = root.path().join("b.csv");
     write_csv(&path_b, 8);
 
-    let id_a = create_project(&store, &path_a);
-    let id_b = create_project(&store, &path_b);
+    let id_a = common::import(&store, &path_a);
+    let id_b = common::import(&store, &path_b);
     let ids = common::column_ids(&store, id_a);
     (root, store, id_a, id_b, ids)
 }
@@ -133,7 +114,7 @@ fn load_payload(project_id: Option<Uuid>, source: &Path) -> LoadPresetPayload {
 #[test]
 fn preset_round_trips_between_projects() {
     let (root, store, id_a, id_b, ids) = setup();
-    let destination = root.join("preset.json");
+    let destination = root.path().join("preset.json");
     save_preset(&store, save_payload(id_a, &ids, &destination)).expect("save failed");
 
     let loaded = load_preset(&store, load_payload(Some(id_b), &destination)).expect("load failed");
@@ -145,17 +126,15 @@ fn preset_round_trips_between_projects() {
     assert_eq!(loaded.unknown_columns, Vec::<String>::new());
     assert!(loaded.column_order.is_none());
     assert!(loaded.column_widths.is_none());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
     let (root, store, source, _, ids) = setup();
-    let target_csv = root.join("reordered.csv");
+    let target_csv = root.path().join("reordered.csv");
     fs::write(&target_csv, "proc,host\ncmd,powershell\npowershell,other\n").unwrap();
-    let target = create_project(&store, &target_csv);
-    let destination = root.join("search-scope.json");
+    let target = common::import(&store, &target_csv);
+    let destination = root.path().join("search-scope.json");
     let mut payload = save_payload(source, &ids, &destination);
     let condition = Node::Condition(Condition {
         column: String::new(),
@@ -199,21 +178,20 @@ fn unscoped_rule_uses_the_restored_search_columns_after_reordering() {
     .unwrap();
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 1);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
     let (root, store, _, _, _) = setup();
-    let source_csv = root.join("joined-source.csv");
-    let target_csv = root.join("joined-target.csv");
+    let source_csv = root.path().join("joined-source.csv");
+    let target_csv = root.path().join("joined-target.csv");
     fs::write(&source_csv, "a,b\nfoo,bar\nbar,foo\n").unwrap();
     fs::write(&target_csv, "b,extra,a\nbar,,foo\nfoo,,bar\n").unwrap();
-    let source = create_project(&store, &source_csv);
-    let target = create_project(&store, &target_csv);
+    let source = common::import(&store, &source_csv);
+    let target = common::import(&store, &target_csv);
     let source_ids = common::column_ids(&store, source);
     let target_ids = common::column_ids(&store, target);
-    let destination = root.join("joined-preset.json");
+    let destination = root.path().join("joined-preset.json");
     let condition = Node::Condition(Condition {
         column: String::new(),
         op: Op::Regex,
@@ -274,9 +252,9 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
         assert_eq!(page.rows[0].row_index, 0);
     }
 
-    let duplicate_csv = root.join("joined-duplicate.csv");
+    let duplicate_csv = root.path().join("joined-duplicate.csv");
     fs::write(&duplicate_csv, "b,a,a\nbar,foo,multiple\n").unwrap();
-    let duplicate = create_project(&store, &duplicate_csv);
+    let duplicate = common::import(&store, &duplicate_csv);
     let error = load_preset(&store, load_payload(Some(duplicate), &destination)).unwrap_err();
     assert!(String::from(error).contains("Preset join column is ambiguous: a"));
 
@@ -285,13 +263,12 @@ fn joined_preset_keeps_explicit_and_all_column_order_after_reordering() {
     assert!(unchanged.filters.unwrap().search_columns.is_empty());
     let error = load_preset(&store, load_payload(Some(target), &destination)).unwrap_err();
     assert!(String::from(error).contains("Preset join column is ambiguous: a"));
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_reports_unknown_columns_case_insensitively() {
     let (root, store, id_a, id_b, ids) = setup();
-    let destination = root.join("preset.json");
+    let destination = root.path().join("preset.json");
     let condition = Node::Group(Group {
         kind: GroupKind::And,
         children: vec![
@@ -329,14 +306,12 @@ fn preset_reports_unknown_columns_case_insensitively() {
 
     let loaded = load_preset(&store, load_payload(Some(id_b), &destination)).expect("load failed");
     assert_eq!(loaded.unknown_columns, vec!["orwell".to_string()]);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_rejects_unsupported_version() {
     let (root, store, _id_a, id_b, _ids) = setup();
-    let destination = root.join("preset.json");
+    let destination = root.path().join("preset.json");
     for version in [1, 99] {
         let json = serde_json::json!({"version": version, "hiddenColumns": []});
         let original = serde_json::to_vec(&json).unwrap();
@@ -346,14 +321,12 @@ fn preset_rejects_unsupported_version() {
         assert_eq!(error.to_string(), "Unsupported preset version.");
         assert_eq!(fs::read(&destination).unwrap(), original);
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_without_condition_loads_sort_and_columns() {
     let (root, store, id_a, id_b, ids) = setup();
-    let destination = root.join("preset.json");
+    let destination = root.path().join("preset.json");
     save_preset(
         &store,
         SavePresetPayload {
@@ -378,22 +351,20 @@ fn preset_without_condition_loads_sort_and_columns() {
     assert_eq!(loaded.sort_key, Some(common::id(&ids, "EventID")));
     assert_eq!(loaded.sort_direction.as_deref(), Some("asc"));
     assert_eq!(loaded.unknown_columns, Vec::<String>::new());
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_maps_rules_hidden_columns_and_sort_after_source_reordering() {
     let (root, store, id_a, _id_b, ids) = setup();
-    let reordered = root.join("reordered.csv");
+    let reordered = root.path().join("reordered.csv");
     fs::write(
         &reordered,
         "proc,user,EventID,host\npowershell,alice,1,WS01\n",
     )
     .unwrap();
-    let target = create_project(&store, &reordered);
+    let target = common::import(&store, &reordered);
     let target_ids = common::column_ids(&store, target);
-    let destination = root.join("preset.json");
+    let destination = root.path().join("preset.json");
     save_preset(&store, save_payload(id_a, &ids, &destination)).unwrap();
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
     assert_eq!(file["version"], 2);
@@ -404,33 +375,31 @@ fn preset_maps_rules_hidden_columns_and_sort_after_source_reordering() {
     assert_eq!(loaded.hidden_columns, vec![target_ids["host"].clone()]);
     assert_eq!(loaded.sort_key, Some(target_ids["EventID"].clone()));
     assert!(loaded.unknown_columns.is_empty());
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_rejects_missing_or_ambiguous_source_names_in_a_different_schema() {
     let (root, store, id_a, _id_b, ids) = setup();
-    let destination = root.join("preset.json");
+    let destination = root.path().join("preset.json");
     save_preset(&store, save_payload(id_a, &ids, &destination)).unwrap();
     for (name, header) in [
         ("missing", "EventID,other,user,proc"),
         ("ambiguous", "host,EventID,user,proc,host"),
     ] {
-        let input = root.join(format!("{name}.csv"));
+        let input = root.path().join(format!("{name}.csv"));
         let values = if name == "ambiguous" {
             "WS01,1,alice,cmd,WS02"
         } else {
             "1,WS01,alice,cmd"
         };
         fs::write(&input, format!("{header}\n{values}\n")).unwrap();
-        let target = create_project(&store, &input);
+        let target = common::import(&store, &input);
         let error = load_preset(&store, load_payload(Some(target), &destination)).unwrap_err();
         assert!(
             String::from(error).contains("missing or ambiguous: host"),
             "{name}"
         );
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -438,13 +407,13 @@ fn matching_duplicate_header_schemas_preserve_their_source_positions() {
     let (root, store, _id_a, _id_b, _ids) = setup();
     let mut projects = Vec::new();
     for name in ["first", "second"] {
-        let input = root.join(format!("duplicate-{name}.csv"));
+        let input = root.path().join(format!("duplicate-{name}.csv"));
         fs::write(&input, "host,host,score\nleft,right,1\n").unwrap();
-        projects.push(create_project(&store, &input));
+        projects.push(common::import(&store, &input));
     }
     let source = store.try_find(&projects[0]).unwrap().unwrap();
     let target = store.try_find(&projects[1]).unwrap().unwrap();
-    let destination = root.join("duplicate.json");
+    let destination = root.path().join("duplicate.json");
     save_preset(
         &store,
         SavePresetPayload {
@@ -466,32 +435,30 @@ fn matching_duplicate_header_schemas_preserve_their_source_positions() {
     assert_eq!(loaded.hidden_columns, vec![target.columns[1].id.clone()]);
     assert_eq!(loaded.sort_key, Some(target.columns[0].id.clone()));
     assert!(loaded.unknown_columns.is_empty());
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn an_unmapped_id_never_silently_binds_to_an_extra_target_column() {
     let (root, store, id_a, _id_b, ids) = setup();
-    let destination = root.join("preset.json");
+    let destination = root.path().join("preset.json");
     let mut payload = save_payload(id_a, &ids, &destination);
     payload.hidden_columns = vec!["c000005".into()];
     save_preset(&store, payload).unwrap();
-    let input = root.join("extra.csv");
+    let input = root.path().join("extra.csv");
     fs::write(
         &input,
         "EventID,host,user,proc,extra\n1,WS01,alice,cmd,data\n",
     )
     .unwrap();
-    let target = create_project(&store, &input);
+    let target = common::import(&store, &input);
     let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
     assert_eq!(loaded.unknown_columns, vec!["c000005"]);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_output_requires_source_overwrite_consent_and_preserves_case_storage() {
     let (root, store, id_a, _id_b, ids) = setup();
-    let source = root.join("a.csv");
+    let source = root.path().join("a.csv");
     let parquet = store.project_dir(&id_a).join("data.parquet");
     let database = store.project_dir(&id_a).join("project.sqlite");
     for destination in [&source, &parquet, &database] {
@@ -504,17 +471,16 @@ fn preset_output_requires_source_overwrite_consent_and_preserves_case_storage() 
         );
         assert_eq!(fs::read(destination).unwrap(), before);
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_layout_remaps_reordered_sources_and_preserves_omission_and_resets() {
     let (root, store, source, _other, ids) = setup();
-    let input = root.join("reordered-layout.csv");
+    let input = root.path().join("reordered-layout.csv");
     fs::write(&input, "proc,user,EventID,host\ncmd,alice,1,WS01\n").unwrap();
-    let target = create_project(&store, &input);
+    let target = common::import(&store, &input);
     let target_ids = common::column_ids(&store, target);
-    let destination = root.join("layout.json");
+    let destination = root.path().join("layout.json");
     let mut payload = save_payload(source, &ids, &destination);
     payload.column_order = Some(vec![ids["proc"].clone(), ids["host"].clone()]);
     payload.column_widths = Some([(ids["host"].clone(), 347.0)].into());
@@ -548,13 +514,12 @@ fn preset_layout_remaps_reordered_sources_and_preserves_omission_and_resets() {
     let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
     assert!(loaded.column_order.is_none());
     assert!(loaded.column_widths.is_none());
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("invalid-layout.json");
+    let destination = root.path().join("invalid-layout.json");
     fs::write(&destination, "keep existing output").unwrap();
     let mut invalid_order = save_payload(source, &ids, &destination);
     invalid_order.column_order = Some(vec![ids["host"].clone(), ids["host"].to_uppercase()]);
@@ -584,13 +549,12 @@ fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
         fs::write(&destination, serde_json::to_vec(&file).unwrap()).unwrap();
         assert!(load_preset(&store, load_payload(Some(target), &destination)).is_err());
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn preset_layout_unknown_ids_and_ambiguous_names_cannot_bind_silently() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("unknown-layout.json");
+    let destination = root.path().join("unknown-layout.json");
     let mut payload = save_payload(source, &ids, &destination);
     payload.column_order = Some(vec!["missing-order".into()]);
     payload.column_widths = Some([("missing-width".into(), 347.0)].into());
@@ -609,19 +573,18 @@ fn preset_layout_unknown_ids_and_ambiguous_names_cannot_bind_silently() {
     payload.column_order = Some(vec![ids["host"].clone()]);
     payload.column_widths = Some([(ids["host"].clone(), 347.0)].into());
     save_preset(&store, payload).unwrap();
-    let input = root.join("duplicate-layout.csv");
+    let input = root.path().join("duplicate-layout.csv");
     fs::write(&input, "proc,host,user,host\ncmd,left,alice,right\n").unwrap();
-    let ambiguous = create_project(&store, &input);
+    let ambiguous = common::import(&store, &input);
     let error = load_preset(&store, load_payload(Some(ambiguous), &destination)).unwrap_err();
     assert!(String::from(error).contains("missing or ambiguous: host"));
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
     let (root, store, source, _other, ids) = setup();
-    let reordered = root.join("reordered-filters.csv");
-    let original = fs::read_to_string(root.join("a.csv")).unwrap();
+    let reordered = root.path().join("reordered-filters.csv");
+    let original = fs::read_to_string(root.path().join("a.csv")).unwrap();
     let mut text = String::from("proc,user,EventID,host\n");
     for record in original.lines().skip(1) {
         let values: Vec<_> = record.split(',').collect();
@@ -631,7 +594,7 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
         ));
     }
     fs::write(&reordered, text).unwrap();
-    let target = create_project(&store, &reordered);
+    let target = common::import(&store, &reordered);
     let target_ids = common::column_ids(&store, target);
     for project_id in [source, target] {
         for (row_index, flag, bookmarked) in [
@@ -659,7 +622,7 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
             .unwrap();
         }
     }
-    let destination = root.join("filter-snapshot.json");
+    let destination = root.path().join("filter-snapshot.json");
     let filters = PresetFilters {
         search: "powershell -\"日本語, <XML>ignored</XML>\"".into(),
         search_columns: vec![ids["proc"].clone()],
@@ -674,7 +637,7 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
     assert_eq!(file["filters"], serde_json::to_value(&filters).unwrap());
     drop(store);
 
-    let reopened = ProjectsStore::new(root.clone()).unwrap();
+    let reopened = ProjectsStore::new(root.path().to_owned()).unwrap();
     let loaded = load_preset(&reopened, load_payload(Some(target), &destination)).unwrap();
     let restored = loaded.filters.unwrap();
     assert_eq!(
@@ -726,13 +689,12 @@ fn filter_snapshot_survives_disk_reopen_and_reordered_source_query() {
         bytes,
         "loading never rewrites the preset"
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn absent_filter_snapshot_and_explicit_default_reset_remain_distinct() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("optional-filters.json");
+    let destination = root.path().join("optional-filters.json");
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
     assert!(
@@ -768,16 +730,15 @@ fn absent_filter_snapshot_and_explicit_default_reset_remain_distinct() {
             .filters,
         Some(defaults)
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("working-preset.json");
+    let destination = root.path().join("working-preset.json");
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let original = fs::read(&destination).unwrap();
-    let invalid_path = root.join("invalid-preset.json");
+    let invalid_path = root.path().join("invalid-preset.json");
     for (op, value) in [(Op::Regex, "["), (Op::Ge, "not a number or time")] {
         let rule = Node::Group(Group {
             kind: GroupKind::Or,
@@ -806,13 +767,12 @@ fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
             .to_string();
         assert!(error.contains(value), "{error}");
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn sort_direction_is_validated_even_without_preset_filters() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("sort.json");
+    let destination = root.path().join("sort.json");
     for direction in [None, Some("asc"), Some("desc")] {
         let mut payload = save_payload(source, &ids, &destination);
         payload.allow_overwrite = true;
@@ -832,7 +792,7 @@ fn sort_direction_is_validated_even_without_preset_filters() {
     assert_eq!(fs::read(&destination).unwrap(), original);
     let mut external: serde_json::Value = serde_json::from_slice(&original).unwrap();
     external["sortDirection"] = "dsec".into();
-    let invalid_path = root.join("external.json");
+    let invalid_path = root.path().join("external.json");
     fs::write(&invalid_path, external.to_string()).unwrap();
     assert!(
         load_preset(&store, load_payload(Some(target), &invalid_path))
@@ -840,13 +800,12 @@ fn sort_direction_is_validated_even_without_preset_filters() {
             .to_string()
             .contains("dsec")
     );
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("valid-filters.json");
+    let destination = root.path().join("valid-filters.json");
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let original = fs::read(&destination).unwrap();
     let defaults = PresetFilters {
@@ -899,7 +858,7 @@ fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
         serde_json::json!({"search": "", "searchColumns": [], "flagFilter": "safe|invalid", "bookmarkedOnly": false}),
         serde_json::json!({"search": "", "searchColumns": [ids["proc"], ids["proc"]], "flagFilter": "all", "bookmarkedOnly": false}),
     ].into_iter().enumerate() {
-        let path = root.join(format!("invalid-filters-{index}.json"));
+        let path = root.path().join(format!("invalid-filters-{index}.json"));
         let bytes = serde_json::to_vec(&serde_json::json!({"version": 2, "hiddenColumns": [], "filters": filters})).unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(load_preset(&store, load_payload(Some(target), &path)).is_err(), "case {index}");
@@ -908,13 +867,12 @@ fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
             "rejected loads must not change case settings");
     }
     assert_eq!(fs::read(&destination).unwrap(), original);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn search_scope_unknown_ids_and_ambiguous_source_names_cannot_bind_silently() {
     let (root, store, source, _other, ids) = setup();
-    let destination = root.join("search-scope.json");
+    let destination = root.path().join("search-scope.json");
     let mut payload = save_payload(source, &ids, &destination);
     payload.condition = None;
     payload.hidden_columns.clear();
@@ -926,13 +884,13 @@ fn search_scope_unknown_ids_and_ambiguous_source_names_cannot_bind_silently() {
         bookmarked_only: false,
     });
     save_preset(&store, payload).unwrap();
-    let input = root.join("extra-search-column.csv");
+    let input = root.path().join("extra-search-column.csv");
     fs::write(
         &input,
         "EventID,host,user,proc,extra\n1,WS01,alice,cmd,needle\n",
     )
     .unwrap();
-    let target = create_project(&store, &input);
+    let target = common::import(&store, &input);
     let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
     assert_eq!(loaded.unknown_columns, vec!["c000005"]);
     assert_eq!(loaded.filters.unwrap().search_columns, vec!["c000005"]);
@@ -957,22 +915,21 @@ fn search_scope_unknown_ids_and_ambiguous_source_names_cannot_bind_silently() {
             "WS01,cmd,alice,1,WS02",
         ),
     ] {
-        let input = root.join(format!("{name}-search-source.csv"));
+        let input = root.path().join(format!("{name}-search-source.csv"));
         fs::write(&input, format!("{header}\n{values}\n")).unwrap();
-        let target = create_project(&store, &input);
+        let target = common::import(&store, &input);
         let error = load_preset(&store, load_payload(Some(target), &destination)).unwrap_err();
         assert!(
             String::from(error).contains("missing or ambiguous: host"),
             "{name}"
         );
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("qualified-search.json");
+    let destination = root.path().join("qualified-search.json");
     let mut payload = save_payload(source, &ids, &destination);
     payload.condition = None;
     payload.hidden_columns.clear();
@@ -1002,28 +959,27 @@ fn qualified_search_is_checked_before_replacing_the_preset_file_or_view() {
             .contains("Unknown preset search column: missing"));
         assert_eq!(fs::read(&destination).unwrap(), original);
     }
-    let input = root.join("missing-qualified-column.csv");
+    let input = root.path().join("missing-qualified-column.csv");
     fs::write(&input, "proc\npowershell\n").unwrap();
-    let missing = create_project(&store, &input);
+    let missing = common::import(&store, &input);
     let error = load_preset(&store, load_payload(Some(missing), &destination)).unwrap_err();
     assert!(String::from(error).contains("Unknown preset search column: host"));
-    let input = root.join("ambiguous-qualified-column.csv");
+    let input = root.path().join("ambiguous-qualified-column.csv");
     fs::write(&input, "host,host\nleft,right\n").unwrap();
-    let ambiguous = create_project(&store, &input);
+    let ambiguous = common::import(&store, &input);
     let error = load_preset(&store, load_payload(Some(ambiguous), &destination)).unwrap_err();
     assert!(String::from(error).contains("Ambiguous search column: host"));
     assert_eq!(fs::read(&destination).unwrap(), original);
     assert!(load_preset(&store, load_payload(Some(target), &destination)).is_ok());
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() {
     let (root, store, source, _target, ids) = setup();
-    let input = root.join("reordered-qualified-columns.csv");
+    let input = root.path().join("reordered-qualified-columns.csv");
     fs::write(&input, "host,proc\nWS01,powershell\nWS02,cmd\n").unwrap();
-    let target = create_project(&store, &input);
-    let destination = root.join("reordered-qualified-search.json");
+    let target = common::import(&store, &input);
+    let destination = root.path().join("reordered-qualified-search.json");
     let search = "proc:powershell|cmd -host:\"WS02\"";
     let mut payload = save_payload(source, &ids, &destination);
     payload.condition = None;
@@ -1060,23 +1016,22 @@ fn qualified_source_labels_keep_their_text_and_result_after_schema_reordering() 
     .unwrap();
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 0);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering() {
     let (root, store, _, _, ids) = setup();
-    let input = root.join("unicode-saved.csv");
+    let input = root.path().join("unicode-saved.csv");
     fs::write(&input, "ΟΣ,İ\nneedle,correct value\n").unwrap();
-    let source = create_project(&store, &input);
-    let input = root.join("unicode-reordered.csv");
+    let source = common::import(&store, &input);
+    let input = root.path().join("unicode-reordered.csv");
     fs::write(
         &input,
         "İ,ΟΣ\ncorrect value,needle\ncorrect value,miss\nother,needle\n",
     )
     .unwrap();
-    let target = create_project(&store, &input);
-    let destination = root.join("unicode-qualified-search.json");
+    let target = common::import(&store, &input);
+    let destination = root.path().join("unicode-qualified-search.json");
     let search = "οσ:needle İ:\"correct value\"";
     let mut payload = save_payload(source, &ids, &destination);
     payload.condition = None;
@@ -1112,13 +1067,12 @@ fn qualified_unicode_labels_keep_their_text_and_result_after_schema_reordering()
     .unwrap();
     assert_eq!(page.total_filtered_rows, 1);
     assert_eq!(page.rows[0].row_index, 0);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn qualified_search_preflight_keeps_literal_colons_and_tags() {
     let (root, store, source, target, ids) = setup();
-    let destination = root.join("qualified-search-special.json");
+    let destination = root.path().join("qualified-search-special.json");
     for search in ["\"missing:literal\"", "@tag:review", "-@tag:*"] {
         let mut payload = save_payload(source, &ids, &destination);
         payload.allow_overwrite = true;
@@ -1141,13 +1095,12 @@ fn qualified_search_preflight_keeps_literal_colons_and_tags() {
             search
         );
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering() {
     let (root, store, source, same_schema, ids) = setup();
-    let destination = root.join("qualified-internal-id.json");
+    let destination = root.path().join("qualified-internal-id.json");
     let mut payload = save_payload(source, &ids, &destination);
     payload.condition = None;
     payload.hidden_columns.clear();
@@ -1162,9 +1115,9 @@ fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering
     save_preset(&store, payload).unwrap();
     let loaded = load_preset(&store, load_payload(Some(same_schema), &destination)).unwrap();
     assert_eq!(loaded.filters.unwrap().search, search);
-    let input = root.join("swapped-internal-id.csv");
+    let input = root.path().join("swapped-internal-id.csv");
     fs::write(&input, "host,proc\nWS01,powershell\n").unwrap();
-    let swapped = create_project(&store, &input);
+    let swapped = common::import(&store, &input);
     let error = load_preset(&store, load_payload(Some(swapped), &destination)).unwrap_err();
     assert!(String::from(error).contains("refers to a different source"));
 
@@ -1179,7 +1132,6 @@ fn qualified_internal_ids_cannot_silently_target_another_source_after_reordering
         let error = load_preset(&store, load_payload(Some(swapped), &destination)).unwrap_err();
         assert!(String::from(error).contains("Unknown preset search column"));
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -1200,9 +1152,9 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
         ),
     ] {
         let case = |filename: &str, data: &str| {
-            let path = root.join(format!("{name}-{filename}.csv"));
+            let path = root.path().join(format!("{name}-{filename}.csv"));
             fs::write(&path, data).unwrap();
-            create_project(&store, &path)
+            common::import(&store, &path)
         };
         let first = case("first", first_csv);
         let next = case("next", next_csv);
@@ -1227,7 +1179,7 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
             page.rows[0].row_index
         };
         assert_eq!((result_row(first), result_row(next)), (0, 1));
-        let path = root.join(format!("{name}.json"));
+        let path = root.path().join(format!("{name}.json"));
         save_preset(
             &store,
             SavePresetPayload {
@@ -1257,7 +1209,6 @@ fn a_portable_search_cannot_rebind_an_id_like_header_or_a_duplicate_header() {
             "{error}"
         );
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -1279,12 +1230,12 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
             "/actor/name:alpha",
         ),
     ] {
-        let source = root.join(filename);
-        let target = root.join(format!("{filename}-target.csv"));
+        let source = root.path().join(filename);
+        let target = root.path().join(format!("{filename}-target.csv"));
         fs::write(&source, source_text).unwrap();
         fs::write(&target, target_text).unwrap();
-        let source = create_project(&store, &source);
-        let target = create_project(&store, &target);
+        let source = common::import(&store, &source);
+        let target = common::import(&store, &target);
         let matched = |project_id, search: &str| {
             let page = ops::rows::query_project_rows(
                 &store,
@@ -1313,7 +1264,7 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
             ),
             (0, 0, 1)
         );
-        let path = root.join(format!("{filename}-preset.json"));
+        let path = root.path().join(format!("{filename}-preset.json"));
         let mut payload = save_payload(source, &ids, &path);
         payload.condition = None;
         payload.hidden_columns.clear();
@@ -1338,14 +1289,13 @@ fn preset_search_rejects_display_aliases_that_rebind_to_other_sources() {
             .to_string();
         assert!(error.contains("refers to a different source"), "{error}");
     }
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn named_preset_search_preserves_matching_csv_and_json_fields() {
     let (root, store, _, _, ids) = setup();
-    let csv = root.join("named-search.csv");
-    let json = root.join("named-search.jsonl");
+    let csv = root.path().join("named-search.csv");
+    let json = root.path().join("named-search.jsonl");
     fs::write(&csv, "host,Host Name\nalpha,matched phrase\nalpha,other\n").unwrap();
     fs::write(
         &json,
@@ -1355,11 +1305,11 @@ fn named_preset_search_preserves_matching_csv_and_json_fields() {
         ),
     )
     .unwrap();
-    let csv = create_project(&store, &csv);
-    let json = create_project(&store, &json);
+    let csv = common::import(&store, &csv);
+    let json = common::import(&store, &json);
     let search = r#"host:alpha "Host Name":"matched phrase""#;
     for (index, (source, target)) in [(csv, json), (json, csv)].into_iter().enumerate() {
-        let path = root.join(format!("cross-format-{index}.json"));
+        let path = root.path().join(format!("cross-format-{index}.json"));
         let mut payload = save_payload(source, &ids, &path);
         payload.condition = None;
         payload.hidden_columns.clear();
@@ -1395,5 +1345,4 @@ fn named_preset_search_preserves_matching_csv_and_json_fields() {
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, 0);
     }
-    let _ = fs::remove_dir_all(root);
 }

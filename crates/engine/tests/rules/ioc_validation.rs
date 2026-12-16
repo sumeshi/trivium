@@ -1,6 +1,6 @@
 //! Invalid IOC severities must never silently become Safe or replace rules.
 
-use std::{fs, path::PathBuf};
+use std::fs;
 
 use trivium_engine::{
     ioc::{load_ioc_entries, read_ioc_csv, save_ioc_entries},
@@ -10,7 +10,7 @@ use trivium_engine::{
             export_iocs, import_iocs, prepare_ioc_import, save_iocs, ExportIocsPayload,
             ImportIocsPayload, SaveIocsPayload,
         },
-        projects::{create_project, load_project, CreateProjectPayload, ProjectRequest},
+        projects::{create_project, load_project, ProjectRequest},
     },
     storage::{load_setting_bytes, save_setting_bytes},
     store::ProjectsStore,
@@ -29,31 +29,18 @@ fn rule(flag: &str) -> IocEntry {
     }
 }
 
-fn setup() -> (PathBuf, ProjectsStore, Uuid) {
-    let root = std::env::temp_dir().join(format!("trivium-ioc-validation-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("source.csv");
+fn setup() -> (tempfile::TempDir, ProjectsStore, Uuid) {
+    let (root, store) = common::workspace();
+    let source = root.path().join("source.csv");
     fs::write(&source, "command\npowershell\nnotepad\n").unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let summary = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap();
+    let summary = create_project(&store, common::import_payload(&source)).unwrap();
     (root, store, summary.meta.id)
 }
 
 #[test]
 fn csv_rejects_invalid_flags_with_the_physical_line_and_original_value() {
-    let root = std::env::temp_dir().join(format!("trivium-ioc-csv-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let path = root.join("rules.csv");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("rules.csv");
     for (value, query) in [
         ("critcal", "powershell"),
         ("", "powershell"),
@@ -88,7 +75,7 @@ fn csv_rejects_invalid_flags_with_the_physical_line_and_original_value() {
             .collect::<Vec<_>>(),
         ["safe", "suspicious", "critical"]
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -110,7 +97,9 @@ fn csv_invalid_flag_locations_match_physical_lines_across_line_endings_and_blank
         ] {
             fs::write(
                 &path,
-                format!("flag,tag,query,column,value{newline}{prefix}critcal,bad,powershell,,{newline}"),
+                format!(
+                    "flag,tag,query,column,value{newline}{prefix}critcal,bad,powershell,,{newline}"
+                ),
             )
             .unwrap();
             let error = read_ioc_csv(&path).unwrap_err().to_string();
@@ -154,7 +143,7 @@ fn preparing_a_valid_import_leaves_saved_rules_unchanged_until_commit() {
     let (root, store, id) = setup();
     let project_dir = store.project_dir(&id);
     save_ioc_entries(&project_dir, &[rule("critical")]).unwrap();
-    let source = root.join("rules.csv");
+    let source = root.path().join("rules.csv");
     fs::write(
         &source,
         "flag,tag,query,column,value\nsafe,imported,notepad,,\n",
@@ -174,7 +163,7 @@ fn preparing_a_valid_import_leaves_saved_rules_unchanged_until_commit() {
     assert_eq!(imported[0].tag, "imported");
     assert!(imported[0].pending_apply);
     assert_eq!(load_ioc_entries(&project_dir).unwrap(), imported);
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -183,7 +172,7 @@ fn failed_import_and_save_preserve_the_complete_existing_rule_set() {
     let project_dir = store.project_dir(&id);
     save_ioc_entries(&project_dir, &[rule("critical")]).unwrap();
     let before = load_setting_bytes(&project_dir, "iocs").unwrap().unwrap();
-    let source = root.join("invalid.csv");
+    let source = root.path().join("invalid.csv");
     fs::write(
         &source,
         "flag,tag,query,column,value\nsafe,valid,notepad,,\ncritcal,bad,powershell,,\n",
@@ -229,7 +218,7 @@ fn failed_import_and_save_preserve_the_complete_existing_rule_set() {
         before
     );
     assert_eq!(load_ioc_entries(&project_dir).unwrap()[0].flag, "critical");
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -265,7 +254,7 @@ fn corrupt_rules_remain_visible_without_blocking_the_case_or_becoming_safe() {
     );
 
     // Export validation also occurs before replacing an existing destination.
-    let destination = root.join("rules.csv");
+    let destination = root.path().join("rules.csv");
     fs::write(&destination, "existing export").unwrap();
     let error = export_iocs(
         &store,
@@ -284,5 +273,5 @@ fn corrupt_rules_remain_visible_without_blocking_the_case_or_becoming_safe() {
         load_setting_bytes(&project_dir, "iocs").unwrap().unwrap(),
         original
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }

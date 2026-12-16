@@ -1,6 +1,7 @@
 //! Format filters use the persisted query path shared by pages, exports and bulk.
+use crate::common;
+use std::{collections::HashMap, fs};
 use trivium_engine::ops::rows::QueryFilters;
-use std::{collections::HashMap, fs, path::PathBuf};
 use trivium_engine::{
     annotation::AnnotationPatch,
     condition::{Condition, FormatCondition, Group, GroupKind, Node, Op},
@@ -10,43 +11,27 @@ use trivium_engine::{
         bulk::BulkAnnotatePayload,
         export::ExportProjectPayload,
         preset::{LoadPresetPayload, SavePresetPayload},
-        projects::CreateProjectPayload,
         rows::{QueryRowsPayload, QuerySpec},
     },
     store::ProjectsStore,
 };
 use uuid::Uuid;
-use crate::common;
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     columns: HashMap<String, String>,
 }
 impl Fixture {
     fn new(extension: &str, contents: &str) -> Self {
-        let root =
-            std::env::temp_dir().join(format!("trivium-format-condition-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join(format!("input.{extension}"));
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(format!("input.{extension}"));
         fs::write(&source, contents).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let id = ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &source);
         drop(store);
-        let store = ProjectsStore::new(root.clone()).unwrap();
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
         let columns = common::column_ids(&store, id);
         Self {
             root,
@@ -76,11 +61,6 @@ impl Fixture {
         .into_iter()
         .map(|row| row.row_index)
         .collect()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 fn ipv4(root: &std::path::Path) -> FormatDefinition {
@@ -182,7 +162,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
             .join("\n");
         let fixture = Fixture::new("jsonl", &contents);
         let column = fixture.columns["/value"].clone();
-        let definition = list_formats(&fixture.root.join("formats"))
+        let definition = list_formats(&fixture.root.path().join("formats"))
             .unwrap()
             .into_iter()
             .find(|entry| entry.definition.id == id)
@@ -238,7 +218,7 @@ fn validated_patterns_have_the_same_raw_values_in_persisted_search_and_extracted
             ops::projects::list_projects(&fixture.store).unwrap().projects.len(),
             1
         );
-        let exported = fixture.root.join("extracted.csv");
+        let exported = fixture.root.path().join("extracted.csv");
         ops::export::export_project(
             &fixture.store,
             ExportProjectPayload {
@@ -268,7 +248,7 @@ fn saved_csv_and_jsonl_queries_match_any_source_cell_then_negate_the_aggregate()
         ("jsonl", "{\"source_id\":\"r0\",\"alpha\":\"src=10.0.0.1\",\"beta\":\"phone\"}\n{\"source_id\":\"r1\",\"alpha\":\"none\",\"beta\":\"8.8.8.8,8.8.4.4\"}\n{\"source_id\":\"r2\",\"alpha\":\"none\",\"beta\":\"256.1.2.3\"}\n{\"source_id\":\"r3\",\"alpha\":\"10.0.0.1\",\"beta\":\"09012345678\"}\n{\"source_id\":\"r4\",\"alpha\":\"AA\",\"beta\":\"BB\"}\n", "/"),
     ] {
         let f=Fixture::new(extension,contents);
-        let def=ipv4(&f.root);
+        let def=ipv4(f.root.path());
         let a=common::id(&f.columns,&format!("{prefix}alpha"));
         let b=common::id(&f.columns,&format!("{prefix}beta"));
         let id=common::id(&f.columns,&format!("{prefix}source_id"));
@@ -289,7 +269,7 @@ fn saved_csv_and_jsonl_queries_match_any_source_cell_then_negate_the_aggregate()
             },
             ..Default::default()
         };
-        let destination=f.root.join("matched.csv");
+        let destination=f.root.path().join("matched.csv");
         ops::export::export_project(&f.store,ExportProjectPayload {
             project_id:f.id,destination:destination.to_string_lossy().into_owned(),scope:Some("filtered".into()),
             spec:spec.clone(),columns:Some(vec![id]),row_indices:None,include_annotations:Some(false),allow_overwrite:false,
@@ -311,7 +291,7 @@ fn saved_csv_and_jsonl_queries_match_any_source_cell_then_negate_the_aggregate()
 fn format_snapshots_and_all_column_references_survive_portable_presets() {
     let first = Fixture::new("csv", "alpha,beta\n10.0.0.1,none\nnone,8.8.8.8\n");
     let second = Fixture::new("csv", "beta,alpha\nnone,10.0.0.1\n8.8.8.8,none\n");
-    let definition = ipv4(&first.root);
+    let definition = ipv4(first.root.path());
     let node = format(
         vec![
             common::id(&first.columns, "alpha"),
@@ -321,7 +301,7 @@ fn format_snapshots_and_all_column_references_survive_portable_presets() {
         Some("10.0.0.1"),
         false,
     );
-    let path = first.root.join("format-preset.json");
+    let path = first.root.path().join("format-preset.json");
     ops::preset::save_preset(
         &first.store,
         SavePresetPayload {
@@ -387,7 +367,7 @@ fn format_snapshots_and_all_column_references_survive_portable_presets() {
 #[test]
 fn invalid_format_scope_is_rejected_and_missing_cells_have_normal_negation_semantics() {
     let f = Fixture::new("jsonl", "{\"a\":\"10.0.0.1\"}\n{\"a\":null}\n{}\n");
-    let def = ipv4(&f.root);
+    let def = ipv4(f.root.path());
     let a = common::id(&f.columns, "/a");
     assert_eq!(f.query(format(vec![a], &def, None, true)), [1, 2]);
     for columns in [vec![], vec!["not-a-column".into()], vec!["".into()]] {

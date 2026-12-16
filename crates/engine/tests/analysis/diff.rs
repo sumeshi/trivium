@@ -7,41 +7,21 @@ use std::path::PathBuf;
 use csv::ReaderBuilder;
 use uuid::Uuid;
 
-use trivium_engine::ops;
 use trivium_engine::ops::diff::{diff_projects, DiffProjectsPayload, DiffResult};
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::store::ProjectsStore;
 
 use crate::common;
 
-fn create_project(store: &ProjectsStore, path: &std::path::Path) -> Uuid {
-    ops::projects::create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id
-}
-
 fn setup() -> (
-    PathBuf,
+    tempfile::TempDir,
     ProjectsStore,
     Uuid,
     Uuid,
     std::collections::HashMap<String, String>,
 ) {
-    let root = std::env::temp_dir().join(format!("trivium-diff-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (root, store) = common::workspace();
 
-    let path_a = root.join("a.csv");
+    let path_a = root.path().join("a.csv");
     let a = "ts,host,user,proc\n\
 2024-01-01T00:00:01,WS01,alice,powershell\n\
 2024-01-01T00:00:02,WS02,alice,powershell\n\
@@ -50,15 +30,15 @@ fn setup() -> (
 2024-01-01T00:00:05,WS05,carol,explorer\n";
     fs::write(&path_a, a).expect("failed to write fixture A");
 
-    let path_b = root.join("b.csv");
+    let path_b = root.path().join("b.csv");
     let b = "ts,host,user,proc\n\
 2024-01-01T00:00:11,WS01,alice,powershell\n\
 2024-01-01T00:00:12,WS02,bob,cmd\n\
 2024-01-01T00:00:13,WS03,dave,powershell\n";
     fs::write(&path_b, b).expect("failed to write fixture B");
 
-    let id_a = create_project(&store, &path_a);
-    let id_b = create_project(&store, &path_b);
+    let id_a = common::import(&store, &path_a);
+    let id_b = common::import(&store, &path_b);
     let ids = common::column_ids(&store, id_a);
     (root, store, id_a, id_b, ids)
 }
@@ -125,14 +105,12 @@ fn diff_preserves_duplicate_counts() {
     let bob = find_entry(&result, &ids, "bob", "cmd");
     assert_eq!(bob.status, "same");
     assert_eq!((bob.count_a, bob.count_b), (1, 1));
-
-    let _ = fs::remove_dir_all(_root);
 }
 
 #[test]
 fn diff_writes_unique_requested_columns_in_status_order() {
     let (root, store, id_a, id_b, ids) = setup();
-    let destination = root.join("diff.csv");
+    let destination = root.path().join("diff.csv");
     let user_id = common::id(&ids, "user");
     let proc_id = common::id(&ids, "proc");
     let mut request = payload(id_a, id_b, &ids, Some(destination.clone()));
@@ -191,8 +169,6 @@ fn diff_writes_unique_requested_columns_in_status_order() {
         }),
         "changed row with preserved counts is missing: {rows:?}"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -203,8 +179,8 @@ fn singleton_diff_preserves_raw_text_keys_in_result_and_csv() {
     let path_b = root.path().join("b.csv");
     fs::write(&path_a, "key,message\nalpha0,A\n").unwrap();
     fs::write(&path_b, "key,message\nalpha0,B\n").unwrap();
-    let a = create_project(&store, &path_a);
-    let b = create_project(&store, &path_b);
+    let a = common::import(&store, &path_a);
+    let b = common::import(&store, &path_b);
     let key = common::id(&common::column_ids(&store, a), "key");
     let destination = root.path().join("diff.csv");
 
@@ -237,7 +213,7 @@ fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
     let import = |name: &str, rows: &[&str]| {
         let path = root.path().join(name);
         fs::write(&path, rows.join("\n")).unwrap();
-        create_project(&store, &path)
+        common::import(&store, &path)
     };
     let null = r#"{"key":null}"#;
     let empty = r#"{"key":""}"#;
@@ -273,7 +249,7 @@ fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
 
 #[test]
 fn diff_reports_missing_key_column() {
-    let (root, store, id_a, id_b, ids) = setup();
+    let (_root, store, id_a, id_b, ids) = setup();
     for invalid in [
         "not_exists",
         "__original",
@@ -288,21 +264,17 @@ fn diff_reports_missing_key_column() {
             "unexpected error: {error}"
         );
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn compound_keys_with_embedded_separators_remain_distinct() {
-    let root = std::env::temp_dir().join(format!("trivium-diff-separator-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let a = root.join("a.jsonl");
-    let b = root.join("b.jsonl");
+    let (root, store) = common::workspace();
+    let a = root.path().join("a.jsonl");
+    let b = root.path().join("b.jsonl");
     fs::write(&a, "{\"left\":\"a\\u0001b\",\"right\":\"c\"}\n").unwrap();
     fs::write(&b, "{\"left\":\"a\",\"right\":\"b\\u0001c\"}\n").unwrap();
-    let id_a = create_project(&store, &a);
-    let id_b = create_project(&store, &b);
+    let id_a = common::import(&store, &a);
+    let id_b = common::import(&store, &b);
     let ids = common::column_ids(&store, id_a);
     let result = diff_projects(
         &store,
@@ -319,13 +291,12 @@ fn compound_keys_with_embedded_separators_remain_distinct() {
     assert_eq!(result.status_counts["only_a"], 1);
     assert_eq!(result.status_counts["only_b"], 1);
     assert_eq!(result.status_counts["same"], 0);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn diff_export_requires_confirmation_before_replacing_either_source_file() {
     let (root, store, id_a, id_b, ids) = setup();
-    for source in [root.join("a.csv"), root.join("b.csv")] {
+    for source in [root.path().join("a.csv"), root.path().join("b.csv")] {
         let before = fs::read(&source).unwrap();
         let error =
             diff_projects(&store, payload(id_a, id_b, &ids, Some(source.clone()))).unwrap_err();
@@ -334,5 +305,4 @@ fn diff_export_requires_confirmation_before_replacing_either_source_file() {
             .contains("Overwrite confirmation required:"));
         assert_eq!(fs::read(source).unwrap(), before);
     }
-    let _ = fs::remove_dir_all(root);
 }

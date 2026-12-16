@@ -1,8 +1,8 @@
 //! T23: export scopes, annotation columns, and atomic destination handling.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
@@ -19,12 +19,6 @@ use trivium_engine::store::ProjectsStore;
 
 use crate::common;
 
-fn temp_root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("trivium-export-scope-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("failed to create temp dir");
-    root
-}
-
 fn create(store: &ProjectsStore, root: &Path) -> Uuid {
     let path = root.join("events.csv");
     let text = "id,msg\n\
@@ -34,19 +28,7 @@ fn create(store: &ProjectsStore, root: &Path) -> Uuid {
                 3,gamma\n\
                 4,alpha\n";
     fs::write(&path, text).expect("failed to write fixture");
-    projects::create_project(
-        store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id
+    common::import(store, &path)
 }
 
 fn search_spec(id_column: String) -> QuerySpec {
@@ -97,9 +79,9 @@ fn column_index(headers: &[String], name: &str) -> usize {
 
 #[test]
 fn selected_scope_uses_query_order_and_drops_duplicates() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
     let ids = common::column_ids(&store, id);
     let id_column = common::id(&ids, "id");
 
@@ -135,8 +117,6 @@ fn selected_scope_uses_query_order_and_drops_duplicates() {
     let exported_ids: Vec<&str> = exported.iter().map(|row| row[index].as_str()).collect();
     assert_eq!(exported_ids, vec!["2", "0"]);
     assert_eq!(result.rows, 2);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -190,9 +170,9 @@ fn duplicate_output_column_ids_fail_even_when_no_rows_match() {
 
 #[test]
 fn selected_scope_rejects_rows_outside_the_applied_result() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
     let ids = common::column_ids(&store, id);
     let id_column = common::id(&ids, "id");
     let destination = root.join("outside.csv");
@@ -219,15 +199,13 @@ fn selected_scope_rejects_rows_outside_the_applied_result() {
         "unexpected error: {error}"
     );
     assert!(!destination.exists(), "no partial export may be written");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn empty_selection_is_an_error_and_never_falls_back() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
 
     for row_indices in [Some(Vec::new()), None] {
         let destination = root.join("no-selection.csv");
@@ -254,15 +232,13 @@ fn empty_selection_is_an_error_and_never_falls_back() {
         );
         assert!(!destination.exists(), "no file may be written");
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn filtered_scope_matches_query_row_ids_order_and_count() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
     let ids = common::column_ids(&store, id);
     let id_column = common::id(&ids, "id");
 
@@ -302,15 +278,13 @@ fn filtered_scope_matches_query_row_ids_order_and_count() {
     assert_eq!(exported_ids, expected);
     assert_eq!(result.rows, query.total_filtered_rows);
     assert_eq!(exported.len(), query.total_filtered_rows);
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn annotation_columns_are_independent_and_optional() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
     update_annotation(
         &store,
         UpdateAnnotationPayload {
@@ -373,32 +347,18 @@ fn annotation_columns_are_independent_and_optional() {
     assert_eq!(exported[0][bookmarked], "1");
     assert_eq!(exported[1][tags], "[]");
     assert_eq!(exported[1][bookmarked], "0");
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn data_column_with_trivium_name_renames_the_annotation_column() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = root.join("collision.csv");
     let text = "id,msg,trivium-tags-json\n\
                 0,alpha,source-a\n\
                 1,beta,source-b\n";
     fs::write(&path, text).expect("failed to write fixture");
-    let id = projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().to_string(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .expect("failed to create project")
-    .meta
-    .id;
+    let id = common::import(&store, &path);
     update_annotation(
         &store,
         UpdateAnnotationPayload {
@@ -442,16 +402,14 @@ fn data_column_with_trivium_name_renames_the_annotation_column() {
         "the alias mapping must be reported: {:?}",
         result.warnings
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn destination_equal_to_source_evidence_requires_confirmation() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
+    let (directory, store) = common::workspace();
+    let root = directory.path();
     let path = root.join("events.csv");
-    let id = create(&store, &root);
+    let id = create(&store, root);
     let before = fs::read_to_string(&path).expect("failed to read source");
 
     let error = export_project(
@@ -479,15 +437,13 @@ fn destination_equal_to_source_evidence_requires_confirmation() {
         before,
         "the evidence file must not be modified"
     );
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn failed_finalize_keeps_the_existing_destination_and_removes_the_temporary_file() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
 
     let destination = root.join("output.csv");
     fs::create_dir_all(&destination).expect("failed to create destination dir");
@@ -513,7 +469,7 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_temporary_file
         "keep",
         "the existing destination must not be broken"
     );
-    for entry in fs::read_dir(&root).expect("failed to list root") {
+    for entry in fs::read_dir(root).expect("failed to list root") {
         let name = entry.expect("entry").file_name();
         assert!(
             !name.to_string_lossy().starts_with("output.csv.tmp."),
@@ -521,15 +477,13 @@ fn failed_finalize_keeps_the_existing_destination_and_removes_the_temporary_file
             name
         );
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn cancelled_export_leaves_the_destination_untouched() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
     let destination = root.join("existing.csv");
     fs::write(&destination, "existing").expect("failed to write existing destination");
 
@@ -558,7 +512,7 @@ fn cancelled_export_leaves_the_destination_untouched() {
         "existing",
         "a cancelled export must not change the destination"
     );
-    for entry in fs::read_dir(&root).expect("failed to list root") {
+    for entry in fs::read_dir(root).expect("failed to list root") {
         let name = entry.expect("entry").file_name();
         assert!(
             !name.to_string_lossy().starts_with("existing.csv.tmp."),
@@ -566,15 +520,13 @@ fn cancelled_export_leaves_the_destination_untouched() {
             name
         );
     }
-
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
-    let root = temp_root();
-    let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-    let id = create(&store, &root);
+    let (directory, store) = common::workspace();
+    let root = directory.path();
+    let id = create(&store, root);
     update_annotation(
         &store,
         UpdateAnnotationPayload {
@@ -635,6 +587,4 @@ fn export_then_restore_roundtrips_tags_bookmark_and_memo() {
     assert_eq!(row.memo.as_deref(), Some("triage"));
     assert_eq!(row.tags, vec!["host".to_string(), "triage".to_string()]);
     assert!(row.bookmarked);
-
-    let _ = fs::remove_dir_all(root);
 }

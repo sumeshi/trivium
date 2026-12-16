@@ -14,34 +14,11 @@ use trivium_engine::{
     project_io::read_original_records,
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
-struct Fixture(PathBuf);
-
-impl Fixture {
-    fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-json-edge-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        Self(root)
-    }
-
-    fn source(&self, name: &str, body: &str) -> CreateProjectPayload {
-        let path = self.0.join(name);
-        fs::write(&path, body).unwrap();
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        }
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+fn source(root: &std::path::Path, name: &str, body: &str) -> CreateProjectPayload {
+    let path = root.join(name);
+    fs::write(&path, body).unwrap();
+    common::import_payload(&path)
 }
 
 #[test]
@@ -54,8 +31,8 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
         json!({"context": "", "wrapper": {}}),
     ];
     for extension in ["json", "jsonl", "ndjson"] {
-        let fixture = Fixture::new();
-        let store = ProjectsStore::new(fixture.0.clone()).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(fixture.path().to_owned()).unwrap();
         let body = if extension == "json" {
             serde_json::to_string(&records).unwrap()
         } else {
@@ -65,7 +42,7 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        let payload = fixture.source(&format!("source.{extension}"), &body);
+        let payload = source(fixture.path(), &format!("source.{extension}"), &body);
         let source = PathBuf::from(&payload.path);
         let meta = create_project(&store, payload).unwrap().meta;
         let ids: HashMap<_, _> = meta
@@ -154,7 +131,7 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
             records
         );
 
-        let destination = fixture.0.join("output.csv");
+        let destination = fixture.path().join("output.csv");
         export_project(
             &store,
             ExportProjectPayload {
@@ -186,7 +163,7 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
         assert_eq!(rows[0].get(inner), Some("{}"));
         assert_eq!(fs::read_to_string(source).unwrap(), body);
         drop(store);
-        let reopened = ProjectsStore::new(fixture.0.clone()).unwrap();
+        let reopened = ProjectsStore::new(fixture.path().to_owned()).unwrap();
         let loaded = load_project(
             &reopened,
             ProjectRequest {
@@ -203,10 +180,13 @@ fn nested_empty_objects_survive_import_query_full_cell_reopen_and_csv_export() {
 #[test]
 fn root_empty_objects_remain_records_without_a_synthetic_data_column() {
     for extension in ["json", "jsonl"] {
-        let fixture = Fixture::new();
-        let store = ProjectsStore::new(fixture.0.clone()).unwrap();
-        let imported =
-            create_project(&store, fixture.source(&format!("empty.{extension}"), "{}")).unwrap();
+        let fixture = tempfile::tempdir().unwrap();
+        let store = ProjectsStore::new(fixture.path().to_owned()).unwrap();
+        let imported = create_project(
+            &store,
+            source(fixture.path(), &format!("empty.{extension}"), "{}"),
+        )
+        .unwrap();
         assert_eq!(imported.meta.total_records, 1);
         assert!(imported.meta.columns.is_empty());
         let loaded = load_project(
@@ -225,8 +205,8 @@ fn root_empty_objects_remain_records_without_a_synthetic_data_column() {
 
 #[test]
 fn json_layout_detection_handles_whitespace_larger_than_the_read_buffer() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.clone()).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().to_owned()).unwrap();
     for (index, (prefix, document, expected_rows)) in [
         (" ".repeat(9_000), r#"[{"user":"alice"}]"#, 1),
         (
@@ -243,7 +223,7 @@ fn json_layout_detection_handles_whitespace_larger_than_the_read_buffer() {
         let body = format!("{prefix}{document}");
         let imported = create_project(
             &store,
-            fixture.source(&format!("spaces-{index}.json"), &body),
+            source(fixture.path(), &format!("spaces-{index}.json"), &body),
         )
         .unwrap();
         assert_eq!(imported.meta.total_records, expected_rows);
@@ -258,10 +238,10 @@ fn json_layout_detection_handles_whitespace_larger_than_the_read_buffer() {
 
 #[test]
 fn malformed_json_after_long_whitespace_reports_source_lines_and_rolls_back() {
-    let fixture = Fixture::new();
-    let store = ProjectsStore::new(fixture.0.clone()).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(fixture.path().to_owned()).unwrap();
     let body = format!("{}[{{\"user\":\"alice\"}}] invalid", "\n".repeat(9_000));
-    let error = create_project(&store, fixture.source("invalid.json", &body))
+    let error = create_project(&store, source(fixture.path(), "invalid.json", &body))
         .unwrap_err()
         .to_string();
     assert!(
@@ -270,7 +250,12 @@ fn malformed_json_after_long_whitespace_reports_source_lines_and_rolls_back() {
     );
     assert!(store.try_all().unwrap().is_empty());
     assert_eq!(fs::read_dir(store.staging_root()).unwrap().count(), 0);
-    assert_eq!(fs::read_dir(fixture.0.join("projects")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(fixture.path().join("projects"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 use crate::common;

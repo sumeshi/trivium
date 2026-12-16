@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use trivium_engine::ops::rows::QueryFilters;
 
@@ -12,8 +11,6 @@ use uuid::Uuid;
 use trivium_engine::condition::eval::{regex_compile_count, reset_regex_compile_count};
 use trivium_engine::condition::{Condition, Node, Op};
 use trivium_engine::jobs::{self, JobContext, JobKind};
-use trivium_engine::ops;
-use trivium_engine::ops::projects::CreateProjectPayload;
 use trivium_engine::ops::rows::{query_project_rows_with_job, QueryRowsPayload, QuerySpec};
 use trivium_engine::store::ProjectsStore;
 use trivium_engine::value_utils::{reset_stringified_columns, stringified_column_count};
@@ -25,7 +22,7 @@ mod common;
 static HOOK_LOCK: Mutex<()> = Mutex::new(());
 
 struct Fixture {
-    root: PathBuf,
+    _root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     ids: HashMap<String, String>,
@@ -33,28 +30,15 @@ struct Fixture {
 
 impl Fixture {
     fn create(csv: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-search-prep-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).expect("failed to create temp dir");
-        let path = root.join("rows.csv");
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("rows.csv");
         fs::write(&path, csv).expect("failed to write fixture");
 
-        let store = ProjectsStore::new(root.clone()).expect("failed to create store");
-        let id = ops::projects::create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: path.to_string_lossy().to_string(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .expect("failed to create project")
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).expect("failed to create store");
+        let id = common::import(&store, &path);
         let ids = common::column_ids(&store, id);
         Self {
-            root,
+            _root: root,
             store,
             id,
             ids,
@@ -78,12 +62,6 @@ impl Fixture {
         )
         .map(|response| response.total_filtered_rows)
         .map_err(|error| error.to_string())
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
