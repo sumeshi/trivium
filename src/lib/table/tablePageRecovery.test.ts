@@ -170,7 +170,11 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
  await queries.requestPage(0);await check();
  workspace.toggleRowSelection(0);
  workspace.scrollTop.set(maxScrollTop(30,640,get(workspace.rowHeight)));
- workspace.scrollLeft.set(80);await check();
+ const initialColumns=state().renderedColumns;
+ const initialPage=get(workspace.pageColumns);
+ workspace.scrollLeft.set(800);await check();
+ assert.notEqual(state().renderedColumns,initialColumns);
+ assert.equal(get(workspace.pageColumns),initialPage,'panning within a block preserves the page projection');
  assert.equal(calls.length,1,'small scrolls reuse the page');
  table.$inject_state({focusedColumnId:'c10'});
  workspace.scrollLeft.set(80*250);await settle();

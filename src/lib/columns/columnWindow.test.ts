@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { tableColumnLayout, visibleTableColumns } from "./columnWindow.ts";
+import { pageColumnWindow, tableColumnLayout, visibleTableColumns } from "./columnWindow.ts";
 import { frozenColumnViewport, horizontalScrollForColumn } from "./frozenColumns.ts";
 
 const annotations = 450;
@@ -127,4 +127,16 @@ test("frozen windows keep focused and gesturing columns individually and reuse u
   const left = horizontalScrollForColumn(2, layout, annotations, 6000, 1000);
   const focused = visibleTableColumns(layout, left, 1000, geometry(left), retained, 0);
   assert.ok(focused.includes(layout.columns[2]), "keyboard reveal mounts a previously offscreen frozen column");
+});
+
+test("panning retains remote columns once and fetches only their ordered blocks", () => {
+  const ids = Array.from({ length: 2049 }, (_, i) => `c${i}`);
+  const layout = tableColumnLayout(ids, ids, ids.map(() => 100), "c0", annotations);
+  const viewport = { ...annotationViewport, edge: annotations + 100 };
+  const retained = ["c2048", "c1", "c2048"];
+  const first = visibleTableColumns(layout, 100000, 1050, viewport, [], 2, retained);
+  const next = visibleTableColumns(layout, 100100, 1050, viewport, first, 2, retained);
+  assert.equal(next, first);
+  assert.deepEqual(pageColumnWindow(ids, next), [...ids.slice(0, 32), ...ids.slice(992, 1024), "c2048"]);
+  assert.equal(next.filter(column => column.id === "c2048").length, 1);
 });

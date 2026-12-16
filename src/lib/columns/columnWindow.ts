@@ -28,7 +28,8 @@ export function tableColumnLayout(
     left += width;
     return column;
   });
-  return { columns, width: left, frozenCount };
+  const byId = new Map(columns.map(column => [column.id, column]));
+  return { columns, byId, width: left, frozenCount };
 }
 
 export type TableColumnLayout = ReturnType<typeof tableColumnLayout>;
@@ -37,10 +38,19 @@ function columnRange(
   layout: readonly TableColumn[], from: number, to: number, left: number, right: number, buffer: number,
 ): [number, number] {
   let start = from;
-  while (start < to && layout[start].left + layout[start].width <= left) start += 1;
+  let high = to;
+  while (start < high) {
+    const mid = Math.floor((start + high) / 2);
+    if (layout[mid].left + layout[mid].width <= left) start = mid + 1;
+    else high = mid;
+  }
   let end = start;
   while (end < to && layout[end].left < right) end += 1;
-  return [Math.max(from, start - buffer), Math.min(to, end + buffer)];
+  // Round the overscan inward so small pans reuse the same mounted columns.
+  if (!buffer) return [start, end];
+  const first = Math.ceil(start / buffer) * buffer - buffer;
+  const last = Math.floor(end / buffer) * buffer + buffer;
+  return [Math.max(from, first), Math.min(to, last)];
 }
 
 /** Window the frozen prefix and scrolling suffix in their own coordinate systems. */
@@ -60,10 +70,13 @@ export function visibleTableColumns(
     frozen.pan + Math.min(viewport, frozen.pinnedWidth), frozen.pan + viewport, buffer);
   const [scrollingStart, scrollingEnd] = columnRange(columns, frozenCount, columns.length,
     offset + Math.min(viewport, frozen.edge), offset + viewport, buffer);
-  // Preserve the original grid indexes, including individually retained columns.
-  const next = columns.filter((column, index) =>
-    (index >= frozenStart && index < frozenEnd) || (index >= scrollingStart && index < scrollingEnd)
-    || retainedIds.includes(column.id));
+  const next = columns.slice(frozenStart, frozenEnd).concat(columns.slice(scrollingStart, scrollingEnd));
+  for (const id of retainedIds) {
+    const column = id === null ? undefined : layout.byId.get(id);
+    if (!column || next.includes(column)) continue;
+    const after = next.findIndex(item => item.index > column.index);
+    next.splice(after < 0 ? next.length : after, 0, column);
+  }
   // Reuse row props while small horizontal movements keep the same window.
   return next.length === previous.length && next.every((column, index) => column === previous[index]) ? previous : next;
 }
@@ -76,5 +89,6 @@ export function pageColumnWindow(visible: string[], rendered: readonly TableColu
   if (visible.length <= 5 * COLUMN_BLOCK) return visible;
   if (!rendered.length) return visible.slice(0, COLUMN_BLOCK);
   const blocks = new Set(rendered.map(column => Math.floor(column.index / COLUMN_BLOCK)));
-  return visible.filter((_, index) => blocks.has(Math.floor(index / COLUMN_BLOCK)));
+  return [...blocks].sort((a, b) => a - b).flatMap(block =>
+    visible.slice(block * COLUMN_BLOCK, (block + 1) * COLUMN_BLOCK));
 }

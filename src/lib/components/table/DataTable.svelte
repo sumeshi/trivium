@@ -164,7 +164,7 @@
   $: columnLayout = tableColumnLayout($orderedColumns, $visibleColumns,
     $visibleColumns.map((column) => resolveColumnWidth(column, columnWidths)), $frozenThrough, annotationLayout.dataStart);
   $: lastFrozen = columnLayout.columns[columnLayout.frozenCount - 1]?.id ?? null;
-  $: focusedColumn = focusedColumnId ? columnLayout.columns.find(column => column.id === focusedColumnId) : undefined;
+  $: focusedColumn = focusedColumnId ? columnLayout.byId.get(focusedColumnId) : undefined;
   $: frozenViewport = frozenColumnViewport(columnLayout, stickyWidth, $tableWidth, $scrollLeft,
     focusedColumn?.frozen ? undefined : focusedColumn?.width);
   $: {
@@ -621,7 +621,7 @@
   const revealResizeHandle = (handle: HTMLElement, columnId: string | null) => {
     const body = get(bodyScrollEl), header = get(headerScrollEl);
     if ((columnId === null && annotationLayout.pinNote) || !body || !header) return;
-    const frozen = columnLayout.columns.some(column => column.id === columnId && column.frozen);
+    const frozen = columnId !== null && columnLayout.byId.get(columnId)?.frozen;
     const viewportStart = body.getBoundingClientRect().left + body.clientLeft;
     const pinned = columnId !== null && !frozen ? Math.max(stickyWidth, frozenViewport.edge) : stickyWidth;
     const left = viewportStart + pinned;
@@ -1060,7 +1060,7 @@
   {#key columnMenu}
     <ColumnContextMenu columnId={columnMenu.columnId}
       label={$columnLabels.get(columnMenu.columnId) ?? columnMenu.columnId}
-      frozen={columnLayout.columns.some(column => column.id === columnMenu?.columnId && column.frozen)}
+      frozen={columnLayout.byId.get(columnMenu.columnId)?.frozen ?? false}
       displayFormat={$columnFormats[columnMenu.columnId] ?? 'original'}
       columnKind={columnKinds[columnMenu.columnId]}
       x={columnMenu.x} y={columnMenu.y}

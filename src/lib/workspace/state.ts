@@ -436,8 +436,14 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   );
 
   const columnWindow = writable<readonly TableColumn[]>([]);
-  const pageColumns = derived([visibleColumns, columnWindow],
-    ([visible, rendered]) => pageColumnWindow(visible, rendered));
+  let projection: string[] = [];
+  const pageColumns = derived([visibleColumns, columnWindow], ([visible, rendered], set) => {
+    const next = pageColumnWindow(visible, rendered);
+    if (next === projection || (next.length === projection.length &&
+      next.every((id, index) => id === projection[index]))) return;
+    projection = next;
+    set(next);
+  }, projection);
 
   const toggleSort = (column: string) => {
     if (get(sortKey) === column) {
