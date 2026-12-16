@@ -141,7 +141,20 @@ jobs:
 
       - name: Run UI tests
         shell: bash
-        run: npm run test:ui
+        env:
+          NO_COLOR: "1"
+        run: |
+          if ! npm run test:ui 2>&1 | tee "$RUNNER_TEMP/trivium-ui.log"; then
+            awk '
+              /^test at / { report = 1 }
+              report && (/^test at / || /Error \[ERR_|ETIMEDOUT|\[eval1\]:[0-9]+/) {
+                gsub(/%/, "%25")
+                print "::error title=UI tests::" substr($0, 1, 240)
+                if (++lines == 15) exit
+              }
+            ' "$RUNNER_TEMP/trivium-ui.log"
+            exit 1
+          fi
 
       - name: Build portable application
         run: npm run tauri build -- --no-bundle
