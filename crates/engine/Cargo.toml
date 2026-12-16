@@ -33,3 +33,18 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = "0.1"
+
+[features]
+test-support = []
+
+# Integration tests link the library without cfg(test).
+[dev-dependencies]
+trivium-engine = { path = ".", features = ["test-support"] }
+
+[[bin]]
+name = "bench"
+required-features = ["test-support"]
+
+[[bin]]
+name = "architecture_bench"
+required-features = ["test-support"]

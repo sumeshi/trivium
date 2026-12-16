@@ -8,6 +8,8 @@ mod singleflight;
 mod sort;
 mod stream;
 mod target;
+#[cfg(feature = "test-support")]
+mod test_support;
 
 pub(super) use labels::{resolve_search_column, rewrite_search_scopes};
 pub use locate::{
@@ -15,15 +17,15 @@ pub use locate::{
 };
 pub(crate) use page::{materialize_row, page_projection};
 pub(super) use project_target::{hash_row_ids, resolve_population};
+#[cfg(feature = "test-support")]
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::cache_remove_project;
 pub(super) use result_cache::spec_depends_on_annotations;
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
 pub(crate) use sort::cancellable_order;
-pub use target::{
-    reset_resolve_count, resolve_count, resolve_target, spec_token_json, QueryFilters, QuerySpec,
-    ResolvedTarget,
-};
+pub use target::{spec_token_json, QueryFilters, QuerySpec};
+#[cfg(feature = "test-support")]
+pub use test_support::{reset_resolve_count, resolve_count, resolve_target, ResolvedTarget};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -302,8 +304,7 @@ pub fn query_project_rows_with_selection(
         store,
         &meta,
         &payload.spec,
-        columns,
-        total_rows,
+        &columns,
         snapshot,
         job,
     )?;

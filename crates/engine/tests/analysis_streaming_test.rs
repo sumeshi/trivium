@@ -1,6 +1,6 @@
 //! Scope parity and actual projected decoding through the public engine APIs.
+use std::collections::HashMap;
 use trivium_engine::annotation::AnnotationPatch;
-use std::{collections::HashMap, fs, path::PathBuf};
 use trivium_engine::ops::rows::QueryFilters;
 use trivium_engine::{
     jobs::JobContext,
@@ -8,30 +8,21 @@ use trivium_engine::{
         self,
         export::ExportProjectPayload,
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::CreateProjectPayload,
         rows::{QueryRowsPayload, QuerySpec},
         stats::ColumnStatsPayload,
     },
     project_io::{
-        project_data_reads, project_read_stats, reset_project_read_counters,
+        project_full_reads, project_read_stats, reset_project_read_counters,
         reset_project_read_stats, PROJECT_BATCH_ROWS,
     },
     store::ProjectsStore,
 };
-use uuid::Uuid;
 mod common;
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_columns() {
-    let root = Fixture(std::env::temp_dir().join(format!("trivium-stream-{}", Uuid::new_v4())));
-    fs::create_dir_all(&root.0).unwrap();
-    let path = root.0.join("events.csv");
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.csv");
     let mut csv = csv::Writer::from_path(&path).unwrap();
     csv.write_record(["id", "cohort", "rank", "ts", "unused"])
         .unwrap();
@@ -56,20 +47,8 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         .unwrap();
     }
     csv.flush().unwrap();
-    let store = ProjectsStore::new(root.0.clone()).unwrap();
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let id = common::import(&store, &path);
     let ids = common::column_ids(&store, id);
     for row in [3, 9999, 19998] {
         update_annotation(
@@ -128,9 +107,9 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         "cache hit scans only through the last matching source row"
     );
     assert!(stats_reads.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
-    assert_eq!(project_data_reads(), 0, "no all-column DataFrame reads");
+    assert_eq!(project_full_reads(), 0, "no all-column DataFrame reads");
     reset_project_read_stats();
-    let destination = root.0.join("sorted.csv");
+    let destination = root.path().join("sorted.csv");
     let result = ops::export::export_project_with_job(
         &store,
         ExportProjectPayload {
@@ -176,7 +155,7 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         "only id/rank chunks should decode: {reads:?}"
     );
     reset_project_read_stats();
-    let selected = root.0.join("selected.csv");
+    let selected = root.path().join("selected.csv");
     let first = query.rows[0].row_index;
     let result = ops::export::export_project(
         &store,

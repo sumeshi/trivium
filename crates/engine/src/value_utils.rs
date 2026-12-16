@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Mutex, OnceLock};
 
 use chrono::{DateTime, Utc};
 use polars::prelude::{AnyValue, DataFrame, Series, TimeUnit};
@@ -17,45 +16,26 @@ use crate::project_io::INTERNAL_ORIGINAL;
 
 pub(crate) mod bounded_text;
 
-/// Test instrumentation: how many times each column was converted to text
-/// during condition/search evaluation.
-///
-/// This exists so tests can assert that a condition on one column does not
-/// stringify unrelated columns. Production code only records into it from the
-/// query evaluation path.
-static STRINGIFIED_COLUMNS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+#[cfg(feature = "test-support")]
+pub use instrumentation::*;
+#[cfg(feature = "test-support")]
+mod instrumentation {
+    use super::HashMap;
+    use parking_lot::Mutex;
+    use std::sync::LazyLock;
+    static COUNTS: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
 
-fn stringified_columns() -> &'static Mutex<HashMap<String, u64>> {
-    STRINGIFIED_COLUMNS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-/// Batch recording keeps instrumentation allocation/locking out of hot loops.
-pub fn record_stringified_column_count(column: &str, count: u64) {
-    if count == 0 {
-        return;
+    pub(crate) fn record_stringified_column_count(column: &str, count: u64) {
+        if count > 0 {
+            *COUNTS.lock().entry(column.to_string()).or_default() += count;
+        }
     }
-    let mut counts = stringified_columns()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *counts.entry(column.to_string()).or_insert(0) += count;
-}
-
-/// Test instrumentation: stringifications recorded for one column.
-pub fn stringified_column_count(column: &str) -> u64 {
-    stringified_columns()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get(column)
-        .copied()
-        .unwrap_or(0)
-}
-
-/// Clears the test-instrumentation counters.
-pub fn reset_stringified_columns() {
-    stringified_columns()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
+    pub fn stringified_column_count(column: &str) -> u64 {
+        COUNTS.lock().get(column).copied().unwrap_or(0)
+    }
+    pub fn reset_stringified_columns() {
+        COUNTS.lock().clear();
+    }
 }
 
 pub fn anyvalue_to_json(value: &AnyValue) -> Value {
@@ -249,7 +229,9 @@ fn build_value_cell(
             let datetime = match value {
                 AnyValue::Date(_)
                 | AnyValue::Datetime(_, _, _)
-                | AnyValue::DatetimeOwned(_, _, _) if format.is_none() => {
+                | AnyValue::DatetimeOwned(_, _, _)
+                    if format.is_none() =>
+                {
                     datetime_value_nanos(value, None).map(|nanos| (nanos, 0))
                 }
                 AnyValue::Time(_) if format.is_none() => None,

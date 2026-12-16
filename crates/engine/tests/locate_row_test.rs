@@ -1,14 +1,13 @@
 //! Original-row lookup must share the displayed query order and stay bounded.
 
-use trivium_engine::annotation::AnnotationPatch;
-use trivium_engine::ops::rows::QueryFilters;
 use std::{
     collections::HashMap,
     fs::{self, File},
     io::{BufWriter, Write},
-    path::PathBuf,
     sync::{Arc, Mutex},
 };
+use trivium_engine::annotation::AnnotationPatch;
+use trivium_engine::ops::rows::QueryFilters;
 
 use chrono::Utc;
 use polars::prelude::*;
@@ -19,7 +18,6 @@ use trivium_engine::{
     models::{ColumnMeta, ProjectMeta},
     ops::{
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::{create_project, CreateProjectPayload},
         rows::{
             locate_project_row, locate_project_row_with_job, query_project_rows,
             reset_resolve_count, resolve_count, LocateRowPayload, LocateRowResponse,
@@ -27,7 +25,7 @@ use trivium_engine::{
         },
     },
     project_io::{
-        last_column_read_projection, project_data_reads, project_full_reads, project_page_reads,
+        last_column_read_projection, project_full_reads, project_page_reads,
         reset_project_read_counters,
     },
     store::ProjectsStore,
@@ -37,10 +35,14 @@ mod common;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-fn csv_fixture() -> (PathBuf, ProjectsStore, Uuid, HashMap<String, String>) {
-    let root = std::env::temp_dir().join(format!("trivium-locate-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("rows.csv");
+fn csv_fixture() -> (
+    tempfile::TempDir,
+    ProjectsStore,
+    Uuid,
+    HashMap<String, String>,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("rows.csv");
     let mut output = BufWriter::new(File::create(&source).unwrap());
     writeln!(output, "key,group,note").unwrap();
     for index in 0..5199 {
@@ -53,20 +55,8 @@ fn csv_fixture() -> (PathBuf, ProjectsStore, Uuid, HashMap<String, String>) {
     }
     output.flush().unwrap();
     drop(output);
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let id = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let id = common::import(&store, &source);
     let ids = common::column_ids(&store, id);
     (root, store, id, ids)
 }
@@ -102,7 +92,7 @@ fn update(store: &ProjectsStore, id: Uuid, row: usize, flag: Option<&str>, bookm
 #[test]
 fn lookup_5199_source_rows_and_bounds_needs_no_frame_page_or_resolution() {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let (root, store, id, _) = csv_fixture();
+    let (_root, store, id, _) = csv_fixture();
     reset_project_read_counters();
     reset_resolve_count();
     for row in [0, 2599, 5198] {
@@ -114,17 +104,16 @@ fn lookup_5199_source_rows_and_bounds_needs_no_frame_page_or_resolution() {
     for row in [5199, usize::MAX] {
         assert_eq!(locate(&store, id, row, QuerySpec::default()).position, None);
     }
-    assert_eq!(project_data_reads(), 0);
+    assert_eq!(project_full_reads(), 0);
     assert_eq!(project_page_reads(), 0);
     assert_eq!(resolve_count(), 0);
     drop(store);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn filtered_descending_lookup_matches_actual_pages_and_reuses_their_ids() {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let (root, store, id, ids) = csv_fixture();
+    let (_root, store, id, ids) = csv_fixture();
     let key = common::id(&ids, "key");
     let group = common::id(&ids, "group");
     let note = common::id(&ids, "note");
@@ -189,19 +178,18 @@ fn filtered_descending_lookup_matches_actual_pages_and_reuses_their_ids() {
         "lookup and page share the cached result"
     );
     assert_eq!(
-        project_data_reads(),
+        project_full_reads(),
         0,
         "cache hits must not read source values"
     );
     assert_eq!(project_page_reads(), 0);
     drop(store);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn annotation_dependent_lookup_invalidates_flag_and_bookmark_results() {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let (root, store, id, ids) = csv_fixture();
+    let (_root, store, id, ids) = csv_fixture();
     update(&store, id, 5, Some("critical"), None);
     update(&store, id, 50, Some("suspicious"), None);
     let spec = QuerySpec {
@@ -233,13 +221,12 @@ fn annotation_dependent_lookup_invalidates_flag_and_bookmark_results() {
     update(&store, id, 5, None, Some(false));
     assert_eq!(locate(&store, id, 5, bookmarked).position, None);
     drop(store);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn running_lookup_observes_cancellation_before_source_data_reads() {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let (root, store, id, _) = csv_fixture();
+    let (_root, store, id, _) = csv_fixture();
     let guard = queue_job(JobKind::Query, Some(id)).unwrap();
     let callback: ProgressFn = Arc::new(|progress| {
         request_cancel(progress.id);
@@ -257,17 +244,15 @@ fn running_lookup_observes_cancellation_before_source_data_reads() {
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "Cancelled.");
-    assert_eq!(project_data_reads(), 0);
+    assert_eq!(project_full_reads(), 0);
     drop(job);
     drop(store);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads() {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let root = std::env::temp_dir().join(format!("trivium-locate-2m-{}", Uuid::new_v4()));
-    let store = ProjectsStore::new(root.clone()).unwrap();
+    let (_root, store) = common::workspace();
     let id = Uuid::new_v4();
     let directory = store.project_dir(&id);
     fs::create_dir_all(&directory).unwrap();
@@ -345,5 +330,4 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
     assert_eq!(resolve_count(), 0);
     assert_eq!(project_page_reads(), 3);
     drop(store);
-    let _ = fs::remove_dir_all(root);
 }

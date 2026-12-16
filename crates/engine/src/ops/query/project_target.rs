@@ -1,6 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use sha2::{Digest, Sha256};
+#[cfg(feature = "test-support")]
 use uuid::Uuid;
 
 use super::{
@@ -17,7 +18,6 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::{FlagEntry, ProjectMeta},
-    project_io::record_column_read_projection,
     storage::{load_flag_snapshot, AnnotationVersion},
     store::ProjectsStore,
 };
@@ -28,8 +28,6 @@ mod tests;
 /// An operation-scoped snapshot. Only IDs/counts enter the bounded result
 /// cache; full annotation snapshots live only as long as the caller needs them.
 pub struct ResolvedProjectTarget {
-    pub total_rows: usize,
-    pub columns: Vec<String>,
     pub ids: Arc<Vec<usize>>,
     pub annotated_total: usize,
     pub annotated_filtered: usize,
@@ -52,6 +50,7 @@ pub(in crate::ops) fn hash_row_ids(
     Ok(format!("{:x}", hash.finalize()))
 }
 
+#[cfg(feature = "test-support")]
 pub fn resolve_project_target(
     store: &ProjectsStore,
     project_id: Uuid,
@@ -73,15 +72,14 @@ pub(super) fn resolve_project_target_with_resolved_labels(
     spec: &QuerySpec,
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
-    let total_rows = meta.total_records;
     let columns = meta
         .columns
         .iter()
         .map(|column| column.id.clone())
-        .collect();
+        .collect::<Vec<_>>();
     job.check_cancelled()?;
     let snapshot = load_flag_snapshot(&store.database_path(&meta.id)).map_err(AppError::from)?;
-    resolve_project_target_with_metadata(store, meta, spec, columns, total_rows, snapshot, job)
+    resolve_project_target_with_metadata(store, meta, spec, &columns, snapshot, job)
 }
 
 /// Reuse the caller's validated columns, row count, resolved search labels and annotation snapshot.
@@ -89,17 +87,17 @@ pub(super) fn resolve_project_target_with_metadata(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     spec: &QuerySpec,
-    columns: Vec<String>,
-    total_rows: usize,
+    columns: &[String],
     snapshot: (HashMap<usize, FlagEntry>, AnnotationVersion),
     job: &JobContext,
 ) -> Result<ResolvedProjectTarget, AppError> {
     job.check_cancelled()?;
+    let total_rows = meta.total_records;
     let (flags, version) = snapshot;
     let flags = Arc::new(flags);
     let annotated_total = count_flagged_rows(&flags, total_rows);
     let (key, result) =
-        resolve_population(store, meta, spec, &columns, Some((&flags, version)), job)?;
+        resolve_population(store, meta, spec, columns, Some((&flags, version)), job)?;
     let annotated_filtered =
         result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
             Ok(result
@@ -109,8 +107,6 @@ pub(super) fn resolve_project_target_with_metadata(
                 .count())
         })?;
     Ok(ResolvedProjectTarget {
-        total_rows,
-        columns,
         ids: result.ids,
         result_token: result.result_token,
         annotated_total,
@@ -207,7 +203,8 @@ pub(super) fn resolve_ordered(
             None
         };
         job.report_progress(1, Some(3), Some("Evaluating query".into()));
-        record_column_read_projection(&projection);
+        #[cfg(feature = "test-support")]
+        crate::project_io::record_column_read_projection(&projection);
         let (filtered, annotated_filtered) = resolve_batches(
             &path,
             total_rows,

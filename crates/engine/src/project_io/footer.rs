@@ -17,7 +17,7 @@ const MAX_FOOTER_BYTES: usize = 16 * 1024 * 1024;
 pub(super) struct ProjectFooter {
     pub project_ids: Vec<Option<String>>,
     pub num_rows: usize,
-    pub schema: Vec<String>,
+    pub schema: Arc<[String]>,
 }
 
 fn summary(metadata: FileMetadata) -> Arc<ProjectFooter> {

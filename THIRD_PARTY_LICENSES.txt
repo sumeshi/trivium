@@ -1,5 +1,5 @@
 Trivium third-party copyright notices and license terms
-Cargo.lock SHA256: da5ce14d02b1f145dcbe258d154d2f9d9651a99530b6c29ad30a38d3cde15fb5
+Cargo.lock SHA256: bf1b03339654837b61db68040dcbe4551779b2ce26ef923609508413809c9c47
 package-lock.json SHA256: 7479649f9334242a8f9f42f63c3e5db49407289d145b980ab3a457ec178c1b3a
 rust-toolchain.toml SHA256: f715f440167e20fd8ea9afa0498c3d1ab80174cfcb8cbc895f106a34d907a1e1
 Rust targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin

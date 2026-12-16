@@ -5901,6 +5901,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "trivium-engine",
  "ts-rs",
  "uuid",
  "winapi-util",

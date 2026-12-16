@@ -7,7 +7,7 @@
 //! python3 scripts/gen_fixture.py --rows 100000 --seed 42 --out fixtures/bench-100k.csv
 //! python3 scripts/gen_fixture.py --rows 100000 --seed 42 --variant long \
 //!     --out fixtures/bench-long-100k.csv
-//! cargo run --release -p trivium-engine --bin bench -- fixtures/bench-100k.csv ...
+//! cargo run --release -p trivium-engine --features test-support --bin bench -- fixtures/bench-100k.csv ...
 //! ```
 //!
 //! Each fixture runs in a child process of the same binary so `VmHWM` belongs
@@ -32,7 +32,7 @@ use trivium_engine::ops::rows::{
     clear_result_cache, query_project_rows_with_job, reset_resolve_count, resolve_count,
     result_cache_stats, QuerySpec,
 };
-use trivium_engine::project_io::{project_data_reads, reset_project_data_reads};
+use trivium_engine::project_io::{project_full_reads, reset_project_read_counters};
 use trivium_engine::store::ProjectsStore;
 
 #[path = "bench/refinement.rs"]
@@ -206,7 +206,7 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
 
     refinement::measure(&store, &meta)?;
 
-    reset_project_data_reads();
+    reset_project_read_counters();
     let mut flag_save = Samples::new("flag_save");
     measure(&mut flag_save, |index| {
         update_annotation(
@@ -227,8 +227,8 @@ fn run_fixture(fixture: &str) -> Result<(), AppError> {
     out(
         "flag_save_check",
         format!(
-            "project_data_reads={} (0 = no full original read)",
-            project_data_reads()
+            "project_full_reads={} (0 = no full original read)",
+            project_full_reads()
         ),
     );
 

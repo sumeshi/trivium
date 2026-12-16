@@ -1,3 +1,4 @@
+use parking_lot::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
@@ -58,4 +59,43 @@ pub(super) fn record_group(bytes: u64) {
 pub(super) fn record_batch(rows: usize) {
     DECODED_ROWS.fetch_add(rows as u64, Ordering::Relaxed);
     MAX_BATCH_ROWS.fetch_max(rows as u64, Ordering::Relaxed);
+}
+
+static FULL_READS: AtomicU64 = AtomicU64::new(0);
+static PAGE_READS: AtomicU64 = AtomicU64::new(0);
+static PAGE_COLUMNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static READ_COLUMNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub(super) fn record_full_read() {
+    FULL_READS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(super) fn record_page_read(columns: &[String]) {
+    PAGE_READS.fetch_add(1, Ordering::Relaxed);
+    *PAGE_COLUMNS.lock() = columns.to_vec();
+}
+
+pub(crate) fn record_column_read_projection(columns: &[String]) {
+    *READ_COLUMNS.lock() = columns.to_vec();
+}
+
+pub fn last_page_projection() -> Vec<String> {
+    PAGE_COLUMNS.lock().clone()
+}
+pub fn last_column_read_projection() -> Vec<String> {
+    READ_COLUMNS.lock().clone()
+}
+pub fn project_full_reads() -> u64 {
+    FULL_READS.load(Ordering::Relaxed)
+}
+pub fn project_page_reads() -> u64 {
+    PAGE_READS.load(Ordering::Relaxed)
+}
+
+pub fn reset_project_read_counters() {
+    reset_project_read_stats();
+    FULL_READS.store(0, Ordering::Relaxed);
+    PAGE_READS.store(0, Ordering::Relaxed);
+    PAGE_COLUMNS.lock().clear();
+    READ_COLUMNS.lock().clear();
 }

@@ -4,7 +4,6 @@ use crate::{
     condition::{eval::PreparedCondition, GroupKind, PreparedNode},
     error::AppError,
     jobs::JobContext,
-    value_utils::record_stringified_column_count,
 };
 
 use super::EVAL_BATCH_ROWS;
@@ -114,9 +113,9 @@ fn scan(
     if remaining == 0 {
         return Ok(mask);
     }
-    for (name, series) in source {
+    for (_name, series) in source {
         let strings = series.str().expect("validated string column");
-        let count = if let Some(selected) = &selected {
+        let _count = if let Some(selected) = &selected {
             scan_column(
                 condition,
                 selected.iter().map(|row| (*row, strings.get(*row))),
@@ -133,7 +132,8 @@ fn scan(
                 job,
             )?
         };
-        record_stringified_column_count(name, count);
+        #[cfg(feature = "test-support")]
+        crate::value_utils::record_stringified_column_count(_name, _count);
         if remaining == 0 {
             break;
         }

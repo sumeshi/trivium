@@ -1,13 +1,11 @@
-use std::{path::Path, sync::atomic::Ordering};
+use std::path::Path;
 
 use anyhow::{anyhow, Result};
 use polars::prelude::{DataFrame, IntoSeries, NewChunkedArray, StringChunked, UInt32Chunked};
 
 use crate::jobs::JobContext;
 
-use super::{
-    last_page_projection_store, record_projection, ProjectBatchReader, PROJECT_PAGE_READS,
-};
+use super::ProjectBatchReader;
 
 /// Taking StringView rows shares the source buffers. Retain only selected text
 /// before accumulating page batches, so sparse pages release unrelated values.
@@ -48,8 +46,8 @@ pub fn read_page_dataframe_with_job(
     if limit == 0 {
         return Ok(DataFrame::empty());
     }
-    PROJECT_PAGE_READS.fetch_add(1, Ordering::Relaxed);
-    record_projection(last_page_projection_store(), columns);
+    #[cfg(feature = "test-support")]
+    super::read_stats::record_page_read(columns);
     let mut reader =
         ProjectBatchReader::for_range(path, columns, offset, offset.saturating_add(limit))?;
     let mut output = reader.empty_frame()?;
@@ -80,8 +78,8 @@ pub fn read_page_rows_dataframe_with_job(
     if rows.is_empty() {
         return Ok(DataFrame::empty());
     }
-    PROJECT_PAGE_READS.fetch_add(1, Ordering::Relaxed);
-    record_projection(last_page_projection_store(), columns);
+    #[cfg(feature = "test-support")]
+    super::read_stats::record_page_read(columns);
     let mut reader = ProjectBatchReader::for_rows(path, columns, rows)?;
     let mut output = reader.empty_frame()?;
     if rows.iter().any(|row| *row >= reader.total_rows()) {

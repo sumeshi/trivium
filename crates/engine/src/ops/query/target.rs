@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use polars::prelude::DataFrame;
 use serde::{Deserialize, Serialize};
@@ -10,25 +9,6 @@ use crate::models::FlagEntry;
 
 use super::page::{flag_population, FlagFilterMask};
 use super::search::PreparedQuery;
-use super::sort::sort_row_indices;
-
-/// Number of `resolve_target` calls since process start.
-///
-/// Test instrumentation only: repeated page requests for one result must not
-/// increment this.
-static RESOLVE_COUNT: AtomicU64 = AtomicU64::new(0);
-
-/// Test hook: reads the `resolve_target` call counter.
-#[doc(hidden)]
-pub fn resolve_count() -> u64 {
-    RESOLVE_COUNT.load(Ordering::Relaxed)
-}
-
-/// Test hook: resets the `resolve_target` call counter.
-#[doc(hidden)]
-pub fn reset_resolve_count() {
-    RESOLVE_COUNT.store(0, Ordering::Relaxed);
-}
 
 /// Filter criteria shared by table queries and population analyses.
 ///
@@ -83,70 +63,11 @@ impl QuerySpec {
     }
 }
 
-/// Rows selected by a `QuerySpec`, in display order, plus annotation counts
-/// that share the query path's definitions.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedTarget {
-    /// Original row ids in display order.
-    pub filtered: Vec<usize>,
-    /// Rows with a non-empty user flag inside `filtered`.
-    pub annotated_filtered: usize,
-    /// Rows with a non-empty user flag in the whole project.
-    pub annotated_total: usize,
-}
-
-/// Resolves a `QuerySpec` to original row ids in display order.
-///
-/// The in-memory/reference path shares membership evaluation with persisted
-/// batch searches. Output-column restrictions never change the search scope.
-pub fn resolve_target(
-    df: &DataFrame,
-    spec: &QuerySpec,
-    all_columns: &[String],
-    flags: &HashMap<usize, FlagEntry>,
-    job: &JobContext,
-) -> Result<ResolvedTarget, AppError> {
-    spec.validate_filter()?;
-    // An empty search scope is the same as "every data column".
-    let search_columns = spec
-        .filters
-        .search_columns
-        .as_deref()
-        .filter(|requested| !requested.is_empty());
-    let prepared = PreparedQuery::prepare(
-        all_columns,
-        search_columns,
-        spec.filters.search.as_deref(),
-        spec.filters.condition.as_ref(),
-    )?;
-    record_resolution();
-    let mut filtered = Vec::new();
-    let annotated_filtered =
-        append_matching_rows(df, 0, spec, &prepared, flags, None, &mut filtered, job)?;
-    let filtered = sort_row_indices(
-        df,
-        filtered,
-        spec.sort_key.as_deref(),
-        spec.sort_direction.as_deref(),
-        None,
-        job,
-    )?;
-    Ok(ResolvedTarget {
-        filtered,
-        annotated_filtered,
-        annotated_total: count_flagged_rows(flags, df.height()),
-    })
-}
-
 pub(super) fn count_flagged_rows(flags: &HashMap<usize, FlagEntry>, total_rows: usize) -> usize {
     flags
         .iter()
         .filter(|(index, entry)| **index < total_rows && entry.is_flagged())
         .count()
-}
-
-pub(super) fn record_resolution() {
-    RESOLVE_COUNT.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Shared membership evaluation for an in-memory frame or one decoded batch.

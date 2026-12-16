@@ -209,6 +209,7 @@ pub(super) fn source_order(indices: &[usize], job: &JobContext) -> Result<Vec<us
 }
 
 /// Sort only the selected original row ids, retaining source order for ties.
+#[cfg(feature = "test-support")]
 pub fn sort_row_indices(
     df: &DataFrame,
     mut indices: Vec<usize>,
@@ -231,21 +232,12 @@ pub fn sort_row_indices(
     }) else {
         return Err(unknown_sort_column(sort_key));
     };
-    let series = series.as_materialized_series();
-    // Query targets already arrive in source order. Normalize only an unusual
-    // caller-provided subset, then stable value comparisons retain that order
-    // without making every equal value a distinct key.
     if !indices.is_sorted() {
         indices = source_order(&indices, job)?;
     }
-    let mut keys = Vec::with_capacity(indices.len());
-    for (position, &row) in indices.iter().enumerate() {
-        if position.is_multiple_of(1024) {
-            job.check_cancelled()?;
-        }
-        keys.push(build_sort_key(series, row, datetime_format));
-    }
-    sort_by_keys(indices, &keys, sort_direction, job)
+    let mut sort = BatchSort::new(series.name(), datetime_format.cloned());
+    sort.append(df, 0, &indices, job)?;
+    sort.finish(indices, sort_direction, job)
 }
 
 fn sort_by_keys(

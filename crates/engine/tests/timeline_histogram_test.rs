@@ -1,22 +1,21 @@
-use trivium_engine::annotation::AnnotationPatch;
 use std::collections::HashMap;
 use std::fs;
 use std::sync::Mutex;
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use polars::prelude::*;
-use uuid::Uuid;
 
 use trivium_engine::analysis::histogram::{histogram_series_annotated, Histogram};
 use trivium_engine::models::FlagEntry;
 use trivium_engine::ops::{
     flags::{update_annotation, UpdateAnnotationPayload},
     histogram::{histogram, HistogramPayload, HistogramRange},
-    projects::{create_project, CreateProjectPayload},
+    projects::create_project,
     time::{time_analysis, TimeAnalysisPayload},
 };
 use trivium_engine::project_io::{
-    project_data_reads, project_read_stats, reset_project_read_counters, reset_project_read_stats,
+    project_full_reads, project_read_stats, reset_project_read_counters, reset_project_read_stats,
 };
 use trivium_engine::storage::remove_setting;
 use trivium_engine::store::ProjectsStore;
@@ -282,24 +281,11 @@ fn uniform_period_is_not_arbitrarily_zoomed_and_numeric_flags_are_accurate() {
 #[test]
 fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read() {
     let _io = PROJECT_IO.lock().unwrap();
-    let root = std::env::temp_dir().join(format!("trivium-timeline-{}", Uuid::new_v4()));
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("timeline.csv");
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("timeline.csv");
     fs::write(&source, "ts,cohort\n2024-01-01T00:00:00.000000001,keep\n2024-01-01T00:00:00.000000002,keep\n2024-01-01T00:00:00.000000003,keep\n2024-01-01T00:00:00.000000004,drop\n").unwrap();
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let id = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    let id = common::import(&store, &source);
     let ids = common::column_ids(&store, id);
     for (row_index, value) in [
         (0, "safe"),
@@ -343,7 +329,7 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
     )
     .unwrap();
     assert_eq!(
-        project_data_reads(),
+        project_full_reads(),
         0,
         "timeline must not materialize unrelated source columns"
     );
@@ -371,7 +357,6 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
         0
     );
     drop(store);
-    let _ = fs::remove_dir_all(root);
 }
 
 #[test]
@@ -392,17 +377,7 @@ fn sparse_analysis_skips_unselected_groups_and_keeps_original_annotations() {
     }
     csv.flush().unwrap();
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-    let project = create_project(
-        &store,
-        CreateProjectPayload {
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-        },
-    )
-    .unwrap();
+    let project = create_project(&store, common::import_payload(&source)).unwrap();
     let project_id = project.meta.id;
     for (row_index, name, tag, bookmarked) in [
         (0, "safe", "first", true),
@@ -470,17 +445,7 @@ fn empty_json_analysis_reuses_the_whole_column_kind_with_or_without_cached_metad
     )
     .unwrap();
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-    let project = create_project(
-        &store,
-        CreateProjectPayload {
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-            import_options: None,
-        },
-    )
-    .unwrap();
+    let project = create_project(&store, common::import_payload(&source)).unwrap();
     let params = serde_json::json!({"projectId": project.meta.id, "column": project.meta.columns[0].id,
         "bookmarkedOnly": true});
     for (cached, decoded_rows) in [(true, 0), (false, 2)] {
@@ -518,19 +483,7 @@ fn tag_counts_follow_the_same_filtered_nanosecond_intervals_as_total_events() {
     )
     .unwrap();
     let store = ProjectsStore::new(root.path().to_owned()).unwrap();
-    let project_id = create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into_owned(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let project_id = common::import(&store, &source);
     for (row_index, tags) in [
         (0, &["review", "review", "urgent"][..]),
         (1, &["review"]),

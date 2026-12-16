@@ -1,7 +1,7 @@
 //! Scoped display labels and JSON Pointers must identify the same population
 //! in the table, navigation, export, annotations and auxiliary panels.
 
-use std::{collections::HashMap, fs, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fs, sync::Mutex};
 use trivium_engine::ops::rows::QueryFilters;
 
 use serde::de::DeserializeOwned;
@@ -15,7 +15,6 @@ use trivium_engine::{
         export::{export_project, ExportProjectPayload},
         group::{group_tree, GroupTreePayload},
         histogram::{histogram, HistogramPayload},
-        projects::{create_project, CreateProjectPayload},
         rows::{
             locate_project_row, query_project_rows, reset_resolve_count, resolve_count,
             LocateRowPayload, QueryRowsPayload, QuerySpec,
@@ -23,10 +22,7 @@ use trivium_engine::{
         stats::{column_stats, ColumnStatsPayload},
         time::{time_analysis, TimeAnalysisPayload},
     },
-    project_io::{
-        last_column_read_projection, project_data_reads, project_full_reads,
-        reset_project_read_counters,
-    },
+    project_io::{last_column_read_projection, project_full_reads, reset_project_read_counters},
     storage::load_flags,
     store::ProjectsStore,
 };
@@ -35,7 +31,7 @@ mod common;
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct Fixture {
-    root: PathBuf,
+    root: tempfile::TempDir,
     store: ProjectsStore,
     id: Uuid,
     columns: HashMap<String, String>,
@@ -43,24 +39,11 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str, content: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("trivium-search-label-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let source = root.join(name);
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join(name);
         fs::write(&source, content).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let id = create_project(
-            &store,
-            CreateProjectPayload {
-                import_options: None,
-                path: source.to_string_lossy().into_owned(),
-                description: None,
-                delimiter: None,
-                restore_annotations: None,
-            },
-        )
-        .unwrap()
-        .meta
-        .id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &source);
         let columns = common::column_ids(&store, id);
         Self {
             root,
@@ -116,12 +99,6 @@ impl Fixture {
         let mut value = value;
         value["projectId"] = json!(self.id);
         serde_json::from_value(value).unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -226,7 +203,7 @@ fn qualified_search_budgets_the_original_bytes_across_query_endpoints() {
     let quoted = format!("{quoted_prefix}{}", "a".repeat(LIMIT - quoted_prefix.len()));
     assert_eq!(fixture.search(&quoted), [0, 2]);
 
-    let destination = fixture.root.join("matching.csv");
+    let destination = fixture.root.path().join("matching.csv");
     let exported = export_project(
         &fixture.store,
         fixture.payload(json!({"destination": destination, "scope": "filtered", "search": search})),
@@ -420,7 +397,7 @@ fn label_and_id_queries_share_projected_resolution_cache_and_navigation() {
     .unwrap();
     assert_eq!(located.position, Some(2));
     assert_eq!(
-        project_data_reads(),
+        project_full_reads(),
         0,
         "Lookup must reuse the table's resolved IDs"
     );
@@ -451,7 +428,7 @@ fn export_bulk_and_panels_apply_the_same_label_search_as_the_table() {
         sort_direction: Some("desc".into()),
     };
     assert_eq!(fixture.query(spec.clone()), [2, 0]);
-    let destination = fixture.root.join("export.csv");
+    let destination = fixture.root.path().join("export.csv");
     let exported = export_project(
         &fixture.store,
         ExportProjectPayload {

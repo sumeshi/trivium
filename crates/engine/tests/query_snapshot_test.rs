@@ -13,16 +13,14 @@ use trivium_engine::{
         self,
         bulk::{bulk_preview, bulk_update, BulkAnnotatePayload},
         flags::{update_annotation, UpdateAnnotationPayload},
-        projects::CreateProjectPayload,
         rows::{resolve_project_target, QuerySpec},
     },
     project_io::{
-        last_column_read_projection, last_page_projection, project_data_reads, project_read_stats,
+        last_column_read_projection, last_page_projection, project_full_reads, project_read_stats,
         reset_project_read_counters, INTERNAL_ROW_ID,
     },
     store::ProjectsStore,
 };
-use uuid::Uuid;
 
 mod common;
 
@@ -31,23 +29,10 @@ static TEST_LOCK: Mutex<()> = Mutex::new(());
 #[test]
 fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let root = std::env::temp_dir().join(format!("trivium-query-annotations-{}", Uuid::new_v4()));
-    let store = ProjectsStore::new(root.clone()).unwrap();
-    let source = root.join("values.csv");
+    let (root, store) = common::workspace();
+    let source = root.path().join("values.csv");
     fs::write(&source, "value\n5\n8\n13\n").unwrap();
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let id = common::import(&store, &source);
     update_annotation(
         &store,
         UpdateAnnotationPayload {
@@ -98,7 +83,7 @@ fn annotation_only_and_constant_group_queries_need_no_source_value_reads() {
         &[0, 1, 2],
         "constant query lost the source row count"
     );
-    fs::remove_dir_all(root).unwrap();
+    root.close().unwrap();
 }
 
 #[test]
@@ -191,15 +176,11 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
         ("csv", "text,number,time,big\n,0007,2026-11-08T01:02:03.000000001+09:00,hidden\nΟΣ,9007199254740993,2026-11-07T16:02:03.000000002Z,hidden\n", "text", "number", "time", vec![0]),
         ("jsonl", "{\"text\":null,\"number\":\"0007\",\"time\":\"2026-11-08T01:02:03.000000001+09:00\",\"big\":\"hidden\"}\n{\"text\":\"ΟΣ\",\"number\":9007199254740993,\"time\":\"2026-11-07T16:02:03.000000002Z\",\"big\":\"hidden\"}\n{}\n{\"text\":\"\"}\n", "/text", "/number", "/time", vec![3]),
     ] {
-        let root = std::env::temp_dir().join(format!("trivium-query-snapshot-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let path = root.join(format!("source.{extension}"));
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(format!("source.{extension}"));
         fs::write(&path, source).unwrap();
-        let store = ProjectsStore::new(root.clone()).unwrap();
-        let id = ops::projects::create_project(&store, CreateProjectPayload {
-            import_options: None,
-            path: path.to_string_lossy().into_owned(), description: None, delimiter: None, restore_annotations: None,
-        }).unwrap().meta.id;
+        let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+        let id = common::import(&store, &path);
         let columns = common::column_ids(&store, id);
         let job = JobContext::none();
         let text = common::id(&columns, text_source);
@@ -219,7 +200,7 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
         reset_project_read_counters();
         let unfiltered = resolve_project_target(&store, id, &QuerySpec::default(), &job).unwrap();
         assert_eq!(project_read_stats().decoded_rows, 0, "source order must use metadata, not a full frame");
-        assert_eq!(unfiltered.ids.len(), unfiltered.total_rows);
+        assert_eq!(unfiltered.ids.len(), if extension == "csv" { 2 } else { 4 });
 
         let scoped = condition(time, Op::Gt, "2026-11-07T16:02:03.000000001Z");
         // This result is still among the two cached entries from the loop.
@@ -263,7 +244,7 @@ fn csv_and_jsonl_preserve_raw_values_and_share_cached_ids_without_mixing_annotat
         let changed = resolve_project_target(&store, id, &flagged, &job).unwrap();
         assert!(changed.ids.is_empty(), "annotation-dependent IDs were reused after an edit");
         assert_eq!(target.flags.get(&1).unwrap().flag, "critical");
-        fs::remove_dir_all(root).unwrap();
+        root.close().unwrap();
     }
 }
 
@@ -274,19 +255,7 @@ fn single_and_selected_bulk_annotations_never_decode_source_cells() {
     let source = root.path().join("annotations.csv");
     fs::write(&source, "id,value\n0,zero\n1,one\n2,two\n3,three\n").unwrap();
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
-    let id = ops::projects::create_project(
-        &store,
-        CreateProjectPayload {
-            import_options: None,
-            path: source.to_string_lossy().into(),
-            description: None,
-            delimiter: None,
-            restore_annotations: None,
-        },
-    )
-    .unwrap()
-    .meta
-    .id;
+    let id = common::import(&store, &source);
     for (row_index, flag, memo, bookmarked) in [
         (0, Some("safe"), None, None),
         (1, None, Some("note"), None),
@@ -317,7 +286,7 @@ fn single_and_selected_bulk_annotations_never_decode_source_cells() {
             0,
             "single annotation decoded source cells"
         );
-        assert_eq!(project_data_reads(), 0);
+        assert_eq!(project_full_reads(), 0);
     }
     let mut request = BulkAnnotatePayload {
         project_id: id,
@@ -338,7 +307,7 @@ fn single_and_selected_bulk_annotations_never_decode_source_cells() {
         0,
         "selection preview decoded source cells"
     );
-    assert_eq!(project_data_reads(), 0);
+    assert_eq!(project_full_reads(), 0);
     request.preview_token = Some(preview.preview_token);
     reset_project_read_counters();
     assert_eq!(bulk_update(&store, request).unwrap().updated, 2);
@@ -347,7 +316,7 @@ fn single_and_selected_bulk_annotations_never_decode_source_cells() {
         0,
         "selection apply decoded source cells"
     );
-    assert_eq!(project_data_reads(), 0);
+    assert_eq!(project_full_reads(), 0);
     let saved = trivium_engine::storage::load_flags(&store.database_path(&id)).unwrap();
     assert_eq!(saved.len(), 4);
     assert_eq!(saved[&0].flag, "safe");

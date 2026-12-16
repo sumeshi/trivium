@@ -17,6 +17,7 @@ use polars_parquet::read::{
 
 use crate::jobs::JobContext;
 
+#[cfg(feature = "test-support")]
 use super::read_stats::{record_batch, record_group, record_io};
 
 pub const PROJECT_BATCH_ROWS: usize = 8192;
@@ -26,6 +27,7 @@ struct TrackedFile(File);
 impl Read for TrackedFile {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         let count = self.0.read(bytes)?;
+        #[cfg(feature = "test-support")]
         record_io(count);
         Ok(count)
     }
@@ -337,6 +339,7 @@ impl ProjectBatchReader {
                         })
                         .collect::<Result<Vec<_>>>()?;
                     let frame = DataFrame::new(end - start, columns)?;
+                    #[cfg(feature = "test-support")]
                     record_batch(frame.height());
                     active.next_row = end;
                     let offset = self.offset;
@@ -355,6 +358,7 @@ impl ProjectBatchReader {
         let Some(group) = self.groups.get(self.group_index) else {
             return Ok(false);
         };
+        #[cfg(feature = "test-support")]
         let mut bytes_read = 0;
         let columns = self
             .schema
@@ -375,7 +379,10 @@ impl ProjectBatchReader {
                         self.file
                             .read_exact(&mut bytes)
                             .context("failed to read projected Parquet column")?;
-                        bytes_read += length as u64;
+                        #[cfg(feature = "test-support")]
+                        {
+                            bytes_read += length as u64;
+                        }
                         Ok(CompressedColumn {
                             metadata: column.into(),
                             bytes: bytes.into(),
@@ -385,6 +392,7 @@ impl ProjectBatchReader {
             })
             .collect::<Result<Vec<_>>>()?;
         self.group_index += 1;
+        #[cfg(feature = "test-support")]
         record_group(bytes_read);
         self.offset = group.start + group.decode.start;
         self.active = Some(ActiveGroup {

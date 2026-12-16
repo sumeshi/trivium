@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::fmt;
+#[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use regex::{Regex, RegexBuilder};
@@ -18,16 +19,19 @@ pub use bound::BoundNode;
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
 
+#[cfg(feature = "test-support")]
 /// Test instrumentation: regex compilations in this process.
 ///
 /// Query evaluation compiles every pattern once during preparation, so the
 /// count for one query is proportional to the number of patterns, not rows.
 static REGEX_COMPILES: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(feature = "test-support")]
 pub fn regex_compile_count() -> u64 {
     REGEX_COMPILES.load(AtomicOrdering::SeqCst)
 }
 
+#[cfg(feature = "test-support")]
 /// Resets the test instrumentation counter.
 pub fn reset_regex_compile_count() {
     REGEX_COMPILES.store(0, AtomicOrdering::SeqCst);
@@ -439,6 +443,7 @@ fn ascii_contains(hay: &[u8], needle: &[u8]) -> bool {
 }
 
 fn compile_regex(pattern: &str) -> Result<Regex, EvalError> {
+    #[cfg(feature = "test-support")]
     REGEX_COMPILES.fetch_add(1, AtomicOrdering::SeqCst);
     RegexBuilder::new(pattern)
         .size_limit(2 * 1024 * 1024)

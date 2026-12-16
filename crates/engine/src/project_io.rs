@@ -1,29 +1,31 @@
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 use anyhow::{bail, Context, Result};
 use polars::io::parquet::write::{BatchedWriter, KeyValueMetadata};
 use polars::prelude::{
-    AnyValue, DataFrame, DataType, Field, ParquetReader, ParquetWriter, Schema, SerReader,
+    DataFrame, DataType, Field, ParquetReader, ParquetWriter, Schema, SerReader,
 };
-use serde_json::Value;
 
 use crate::models::{ColumnMeta, ProjectMeta};
-use crate::value_utils::anyvalue_to_search_string;
 
 mod footer;
 mod page;
+#[cfg(feature = "test-support")]
 mod read_stats;
 mod reader;
+#[cfg(feature = "test-support")]
+mod test_support;
+#[cfg(feature = "test-support")]
+pub use test_support::*;
 
 pub use page::{
     read_page_dataframe, read_page_dataframe_with_job, read_page_rows_dataframe,
     read_page_rows_dataframe_with_job,
 };
-pub use read_stats::{project_read_stats, reset_project_read_stats, ProjectReadStats};
+#[cfg(feature = "test-support")]
+pub use read_stats::*;
 pub use reader::{ProjectBatch, ProjectBatchReader, PROJECT_BATCH_ROWS};
 
 /// Internal row id column.
@@ -57,120 +59,11 @@ pub fn is_internal_column(name: &str) -> bool {
     name == INTERNAL_ROW_ID || name == INTERNAL_ORIGINAL || name == INTERNAL_SOURCE_RECORD
 }
 
-/// Number of [`read_project_dataframe`] calls since process start.
-///
-/// Test instrumentation only: annotation updates must not increment this.
-pub static PROJECT_DATA_READS: AtomicU64 = AtomicU64::new(0);
-/// Number of full-frame parquet reads since process start.
-///
-/// Test instrumentation only. [`read_project_dataframe`] increments this;
-/// page and column projections do not.
-pub static PROJECT_FULL_READS: AtomicU64 = AtomicU64::new(0);
-/// Number of page reads made through [`read_page_dataframe`] since process
-/// start, including reads that serve an arbitrary row-id page.
-///
-/// Test instrumentation only.
-pub static PROJECT_PAGE_READS: AtomicU64 = AtomicU64::new(0);
-
-fn last_page_projection_store() -> &'static Mutex<Vec<String>> {
-    static PROJECTION: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-    PROJECTION.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn last_column_read_projection_store() -> &'static Mutex<Vec<String>> {
-    static PROJECTION: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-    PROJECTION.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-fn record_projection(store: &'static Mutex<Vec<String>>, columns: &[String]) {
-    let mut recorded = store
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    recorded.clear();
-    recorded.extend_from_slice(columns);
-}
-
-/// Reads the counter maintained by [`read_project_dataframe`]. Test-only.
-pub fn project_data_reads() -> u64 {
-    PROJECT_DATA_READS.load(Ordering::Relaxed)
-}
-
-/// Full-frame reads made through [`read_project_dataframe`]. Test-only.
-pub fn project_full_reads() -> u64 {
-    PROJECT_FULL_READS.load(Ordering::Relaxed)
-}
-
-/// Page reads made through [`read_page_dataframe`]. Test-only.
-pub fn project_page_reads() -> u64 {
-    PROJECT_PAGE_READS.load(Ordering::Relaxed)
-}
-
-/// Record projected streaming query reads alongside materialized reads.
-pub(crate) fn record_column_read_projection(columns: &[String]) {
-    record_projection(last_column_read_projection_store(), columns);
-}
-
-/// Column projection of the most recent page read. Test-only.
-pub fn last_page_projection() -> Vec<String> {
-    last_page_projection_store()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-}
-
-/// Column projection of the most recent projected column read. Test-only.
-pub fn last_column_read_projection() -> Vec<String> {
-    last_column_read_projection_store()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
-}
-
-/// Resets [`PROJECT_DATA_READS`] and the recorded projections. Test-only.
-pub fn reset_project_data_reads() {
-    PROJECT_DATA_READS.store(0, Ordering::Relaxed);
-}
-
-/// Resets both full-read and page-read counters and their projections.
-/// Test-only.
-pub fn reset_project_read_counters() {
-    reset_project_read_stats();
-    PROJECT_DATA_READS.store(0, Ordering::Relaxed);
-    PROJECT_FULL_READS.store(0, Ordering::Relaxed);
-    PROJECT_PAGE_READS.store(0, Ordering::Relaxed);
-    last_page_projection_store()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
-    last_column_read_projection_store()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clear();
-}
-
-pub fn read_project_dataframe(path: &Path) -> Result<DataFrame> {
-    PROJECT_DATA_READS.fetch_add(1, Ordering::Relaxed);
-    PROJECT_FULL_READS.fetch_add(1, Ordering::Relaxed);
-    ParquetReader::new(File::open(path)?)
-        .finish()
-        .context("failed to read parquet file")
-}
-
 /// All column names in the file, including internal storage columns.
 ///
 /// This reads the parquet footer only; it never materializes rows.
 pub fn read_project_schema_columns(path: &Path) -> Result<Vec<String>> {
-    let mut reader = ParquetReader::new(File::open(path)?);
-    let schema = reader.schema().context("failed to read parquet schema")?;
-    Ok(schema.iter_names().map(ToString::to_string).collect())
-}
-
-/// Row count from the parquet footer, without materializing any column.
-pub fn read_project_row_count(path: &Path) -> Result<usize> {
-    let mut reader = ParquetReader::new(File::open(path)?);
-    reader
-        .num_rows()
-        .context("failed to read parquet row count")
+    Ok(read_project_schema_and_row_count(path)?.0)
 }
 
 /// Schema names and row count from one cached Parquet footer.
@@ -189,7 +82,10 @@ pub fn read_project_schema_and_row_count(path: &Path) -> Result<(Vec<String>, us
 }
 
 /// Check the immutable evidence against its SQLite registration before using row IDs.
-pub(crate) fn project_data_schema(path: &Path, meta: &ProjectMeta) -> Result<Vec<String>> {
+pub(crate) fn project_data_schema(
+    path: &Path,
+    meta: &ProjectMeta,
+) -> Result<std::sync::Arc<[String]>> {
     let mut file = match File::open(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             bail!("Project data file missing.")
@@ -235,7 +131,8 @@ pub fn read_project_columns_with_job(
     job: &crate::jobs::JobContext,
 ) -> Result<DataFrame> {
     job.check_cancelled()?;
-    record_projection(last_column_read_projection_store(), columns);
+    #[cfg(feature = "test-support")]
+    record_column_read_projection(columns);
     let mut reader = ProjectBatchReader::open(path, columns)?;
     let mut output = reader.empty_frame()?;
     while let Some(batch) = reader.next_with_job(job) {
@@ -243,14 +140,6 @@ pub fn read_project_columns_with_job(
     }
     job.check_cancelled()?;
     Ok(output)
-}
-
-pub fn write_project_dataframe(path: &Path, df: &mut DataFrame) -> Result<()> {
-    let file =
-        File::create(path).with_context(|| format!("failed to create parquet file {:?}", path))?;
-    let writer = ParquetWriter::new(file);
-    writer.finish(df).context("failed to write parquet file")?;
-    Ok(())
 }
 
 /// Writes project Parquet one bounded batch at a time.
@@ -337,33 +226,4 @@ impl ProjectColumns {
             .map(|column| column.label.clone())
             .unwrap_or_else(|| id.to_string())
     }
-}
-
-/// Reads and parses the `__original` column, one JSON value per row.
-///
-/// CSV projects store a string array of the original cells; JSON projects
-/// store the original object. JSON numbers are parsed by `serde_json` without
-/// rounding, and a missing key stays missing while an explicit null stays null.
-pub fn read_original_records(project_dir: &Path) -> Result<Vec<Value>> {
-    let df = read_project_dataframe(&project_dir.join("data.parquet"))?;
-    let series = df.column(INTERNAL_ORIGINAL).with_context(|| {
-        format!(
-            "project at {:?} has no {} column",
-            project_dir, INTERNAL_ORIGINAL
-        )
-    })?;
-    let mut records = Vec::with_capacity(series.len());
-    for index in 0..series.len() {
-        let value = series.get(index)?;
-        let parsed = match value {
-            AnyValue::Null => Value::Null,
-            other => {
-                let text = anyvalue_to_search_string(&other).unwrap_or_default();
-                crate::import::parse_json_value(text.as_bytes())
-                    .with_context(|| format!("failed to parse original record at row {}", index))?
-            }
-        };
-        records.push(parsed);
-    }
-    Ok(records)
 }

@@ -113,7 +113,7 @@ impl ProjectsStore {
         Ok(self.open_project(id)?.map(|(meta, _)| meta))
     }
 
-    pub(crate) fn project_data(&self, id: &Uuid) -> Result<(ProjectMeta, Vec<String>)> {
+    pub(crate) fn project_data(&self, id: &Uuid) -> Result<(ProjectMeta, Arc<[String]>)> {
         let (meta, schema, _) = self.open_project_data(id)?;
         Ok((meta, schema))
     }
@@ -121,7 +121,7 @@ impl ProjectsStore {
     pub(crate) fn open_project_data(
         &self,
         id: &Uuid,
-    ) -> Result<(ProjectMeta, Vec<String>, Connection)> {
+    ) -> Result<(ProjectMeta, Arc<[String]>, Connection)> {
         let (meta, db) = self
             .open_project(id)?
             .ok_or_else(|| anyhow!("Project not found."))?;

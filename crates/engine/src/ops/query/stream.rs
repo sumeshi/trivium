@@ -13,7 +13,7 @@ use crate::{
 use super::{
     search::PreparedQuery,
     sort::{source_order, BatchSort},
-    target::{append_matching_rows, record_resolution, QuerySpec},
+    target::{append_matching_rows, QuerySpec},
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -28,7 +28,8 @@ pub(super) fn resolve_batches(
     mut sort: Option<BatchSort<'_>>,
     job: &JobContext,
 ) -> Result<(Vec<usize>, usize), AppError> {
-    record_resolution();
+    #[cfg(feature = "test-support")]
+    super::test_support::record_resolution();
     if cached_order.is_some_and(<[usize]>::is_empty) {
         return Ok((Vec::new(), 0));
     }

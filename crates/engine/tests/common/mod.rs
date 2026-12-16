@@ -6,12 +6,36 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use uuid::Uuid;
 
 use trivium_engine::models::ProjectRow;
-use trivium_engine::ops::projects::{self, ProjectRequest};
+use trivium_engine::ops::projects::{self, CreateProjectPayload, ProjectRequest};
 use trivium_engine::store::ProjectsStore;
+
+pub fn workspace() -> (tempfile::TempDir, ProjectsStore) {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().to_owned()).unwrap();
+    (root, store)
+}
+
+pub fn import_payload(path: &Path) -> CreateProjectPayload {
+    CreateProjectPayload {
+        path: path.to_string_lossy().into_owned(),
+        import_options: None,
+        description: None,
+        delimiter: None,
+        restore_annotations: None,
+    }
+}
+
+pub fn import(store: &ProjectsStore, path: &Path) -> Uuid {
+    projects::create_project(store, import_payload(path))
+        .unwrap()
+        .meta
+        .id
+}
 
 /// Maps original source name (CSV header / JSON Pointer) to internal column id.
 pub fn column_ids(store: &ProjectsStore, project_id: Uuid) -> HashMap<String, String> {

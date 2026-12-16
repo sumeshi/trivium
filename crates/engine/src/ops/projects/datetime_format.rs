@@ -133,7 +133,7 @@ pub fn save_datetime_format(
 fn project_column(
     store: &ProjectsStore,
     request: &mut DateTimeFormatRequest,
-) -> Result<(ProjectMeta, Vec<String>), AppError> {
+) -> Result<(ProjectMeta, std::sync::Arc<[String]>), AppError> {
     let (meta, schema) = store.project_data(&request.project_id)?;
     request.column_id = meta.require_column(&request.column_id)?.id.clone();
     Ok((meta, schema))

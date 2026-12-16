@@ -10,7 +10,7 @@ use crate::condition::{parse_resolved_search_node, Node, PreparedNode};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
-use crate::value_utils::{anyvalue_to_search_string, record_stringified_column_count};
+use crate::value_utils::anyvalue_to_search_string;
 
 /// Fixed evaluation batch. Cancellation is checked at each boundary.
 const EVAL_BATCH_ROWS: usize = 1024;
@@ -200,7 +200,7 @@ impl PreparedQuery {
         // once null is mapped to false before applying Ne/negation. More
         // complex predicates retain the borrowed evaluator below.
         if let Some((column, values, inverted)) = node.exact_text_comparison() {
-            let (name, series) = required_series
+            let (_name, series) = required_series
                 .iter()
                 .find(|(name, _)| *name == column)
                 .or_else(|| {
@@ -229,7 +229,11 @@ impl PreparedQuery {
                         *matched &= *eligible;
                     }
                 }
-                record_stringified_column_count(name, (series.len() - series.null_count()) as u64);
+                #[cfg(feature = "test-support")]
+                crate::value_utils::record_stringified_column_count(
+                    _name,
+                    (series.len() - series.null_count()) as u64,
+                );
                 job.check_cancelled()?;
                 return Ok(Some(mask));
             }
@@ -262,7 +266,9 @@ impl PreparedQuery {
         let mut cells = Vec::with_capacity(required_series.len());
         let mut unscoped_cells = Vec::with_capacity(join_series.len());
         let mut joined = String::new();
+        #[cfg(feature = "test-support")]
         let mut required_counts = vec![0; required_series.len()];
+        #[cfg(feature = "test-support")]
         let mut joined_counts = vec![0; join_series.len()];
 
         let outcome = (|| {
@@ -277,16 +283,22 @@ impl PreparedQuery {
                         continue;
                     }
                     cells.clear();
-                    for (slot, (_, series)) in required_series.iter().enumerate() {
+                    for (_, series) in &required_series {
                         let text = series.get(row_idx).ok().and_then(borrow_text);
-                        required_counts[slot] += u64::from(text.is_some());
+                        #[cfg(feature = "test-support")]
+                        {
+                            required_counts[cells.len()] += u64::from(text.is_some());
+                        }
                         cells.push(text);
                     }
                     unscoped_cells.clear();
                     joined.clear();
-                    for (slot, (_, series)) in join_series.iter().enumerate() {
+                    for (_, series) in &join_series {
                         let text = series.get(row_idx).ok().and_then(borrow_text);
-                        joined_counts[slot] += u64::from(text.is_some());
+                        #[cfg(feature = "test-support")]
+                        {
+                            joined_counts[unscoped_cells.len()] += u64::from(text.is_some());
+                        }
                         if self.needs_joined_text {
                             if let Some(text) = &text {
                                 append_searchable(&mut joined, text);
@@ -316,11 +328,13 @@ impl PreparedQuery {
             }
             Ok(Some(mask))
         })();
+        #[cfg(feature = "test-support")]
         for ((name, _), count) in required_series.iter().zip(required_counts) {
-            record_stringified_column_count(name, count);
+            crate::value_utils::record_stringified_column_count(name, count);
         }
+        #[cfg(feature = "test-support")]
         for ((name, _), count) in join_series.iter().zip(joined_counts) {
-            record_stringified_column_count(name, count);
+            crate::value_utils::record_stringified_column_count(name, count);
         }
         outcome
     }
