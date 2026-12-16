@@ -62,7 +62,16 @@ jobs:
         with:
           cache-on-failure: true
 
-      - name: Quality gates
+      - name: Check project metadata and fixtures
+        shell: bash
+        run: |
+          python tests/check_build_identity.py
+          python scripts/third_party_licenses.py --check
+          python tests/package_artifacts_test.py
+          python tests/gen_fixture_test.py
+          bash scripts/check_rust_size.sh
+
+      - name: Check and test Rust engine
         shell: bash
         run: |
           rust_gate() {
@@ -115,17 +124,24 @@ jobs:
             fi
             return "$rust_status"
           }
-          python tests/check_build_identity.py
-          python scripts/third_party_licenses.py --check
-          python tests/package_artifacts_test.py
-          python tests/gen_fixture_test.py
-          bash scripts/check_rust_size.sh
           rust_gate clippy cargo clippy --locked -p trivium-engine --all-targets -- -D warnings
           rust_gate tests cargo test --locked -p trivium-engine
-          cargo run --locked -p trivium-engine --bin export_contracts -- --check
-          npm run lint
-          npm run lint:test
-          npm run test:ui
+
+      - name: Verify generated contracts
+        shell: bash
+        run: cargo run --locked -p trivium-engine --bin export_contracts -- --check
+
+      - name: Check Svelte components
+        shell: bash
+        run: npm run lint
+
+      - name: Type-check tests
+        shell: bash
+        run: npm run lint:test
+
+      - name: Run UI tests
+        shell: bash
+        run: npm run test:ui
 
       - name: Build portable application
         run: npm run tauri build -- --no-bundle
