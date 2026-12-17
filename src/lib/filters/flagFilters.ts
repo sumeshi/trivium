@@ -4,10 +4,15 @@ import type { FlagFilterSelection, FlagFilterValue } from "../types";
 export const FLAG_FILTER_VALUES: readonly FlagFilterSelection[] = [
   "safe", "suspicious", "critical", "none",
 ];
+const everyFlag = FLAG_FILTER_VALUES.join("|");
+
+export function isUnrestrictedFlagFilter(value: string): boolean {
+  return value === "all" || value === everyFlag;
+}
 
 export function parseFlagFilter(value: unknown): FlagFilterSelection[] | null {
   if (typeof value !== "string") return null;
-  if (value === "all") return [...FLAG_FILTER_VALUES];
+  if (isUnrestrictedFlagFilter(value)) return [...FLAG_FILTER_VALUES];
   if (value === "empty") return [];
   const tokens = value.split("|");
   if (tokens.some((token) => !FLAG_FILTER_VALUES.includes(token as FlagFilterSelection))) {

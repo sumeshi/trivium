@@ -215,7 +215,7 @@ test("an unsupported flag filter is rejected without widening the saved result",
 });
 
 test("canonical composite flags restore from the current DTO", () => {
-  for (const flagFilter of ["safe|critical|none", "safe|suspicious|critical|none", "none", "all"] as const) {
+  for (const flagFilter of ["safe|critical|none", "safe|suspicious|critical|none", "none", "all", "empty"] as const) {
     const state = stored({ flagFilter });
     assert.equal(savedViewFromUnknown(state, columns)?.flagFilter, flagFilter);
     assert.deepEqual(viewStateWarnings(state, columns), []);

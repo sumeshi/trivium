@@ -2,6 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { temporaryHint } from '../../analysis/logs';
   import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
+  import { isUnrestrictedFlagFilter } from '../../filters/flagFilters';
   import { useWorkspace } from '../../workspace/context';
   const { appliedFilters, resultStatus, queryError, columnLabels, search, searchColumns,
     flagFilter, bookmarkedOnly, conditionTree } = useWorkspace();
@@ -11,7 +12,7 @@
   let expanded = false;
   $: description = describeAppliedFilters($appliedFilters, $columnLabels);
   $: canClear = description.active || $search !== '' || $searchColumns.length > 0 ||
-    $flagFilter !== 'all' || $bookmarkedOnly || $conditionTree.children.length > 0 || ($conditionTree.snippets?.length ?? 0) > 0;
+    !isUnrestrictedFlagFilter($flagFilter) || $bookmarkedOnly || $conditionTree.children.length > 0 || ($conditionTree.snippets?.length ?? 0) > 0;
 </script>
 
 <footer class="applied-filter-status" bind:offsetHeight={height} class:has-filters={description.active} aria-label="Applied filters">

@@ -80,13 +80,21 @@ test("a comma inside one heading cannot look like multiple search columns", () =
   assert.equal(summary(["c"]), 'Search: alpha  /  Search in: "event, user"');
 });
 
-test("filter status can clear an empty OR and identifies duplicate headers by source position", () => runSvelteTest(String.raw`
+test("filter status tracks flag scope, empty OR and duplicate headers", () => runSvelteTest(String.raw`
 const { createWorkspaceController } = await import('./src/lib/workspace/controller.ts');
 const workspace = globalThis.__workspace = createWorkspaceController();
 const columns = ['c1', 'c2'];
 workspace.projectDetail.set({ columns, columns_meta: columns.map(id => ({ id, label: 'event' })) });
 workspace.columnOrder.set(['c2', 'c1']);
 const panel = await mountHeadless(await compileHeadless('filters/FilterStatus'));
+for (const [flagFilter, active] of [['safe|suspicious|critical|none', false], ['empty', true], ['all', false]]) {
+  workspace.flagFilter.set(flagFilter);
+  workspace.appliedFilters.update(filters => ({ ...filters, flagFilter }));
+  await tick();
+  const status = panel.$capture_state();
+  assert.equal(status.description.active, active);
+  assert.equal(status.canClear, active);
+}
 const apply = async condition => {
   workspace.appliedFilters.update(filters => ({ ...filters, condition }));
   await tick();

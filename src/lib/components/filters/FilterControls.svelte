@@ -8,7 +8,7 @@
   import { MAX_GROUP_LEVELS } from '../../analysis/grouping';
   import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../analysis/grouping';
   import type { FlagFilterSelection } from '../../types';
-  import { parseFlagFilter, toggleFlagFilter } from '../../filters/flagFilters';
+  import { isUnrestrictedFlagFilter, parseFlagFilter, toggleFlagFilter } from '../../filters/flagFilters';
   import { showToast } from '../../utils/toast';
   import ConditionEditor from './ConditionEditor.svelte';
   import BookmarksMenu from '../annotations/BookmarksMenu.svelte';
@@ -250,7 +250,7 @@
   const dispatch = createEventDispatcher();
 
   $: selectedFlags = parseFlagFilter($flagFilter) ?? [];
-  $: filteringFlags = selectedFlags.length < FLAG_FILTER_OPTIONS.length;
+  $: filteringFlags = !isUnrestrictedFlagFilter($flagFilter);
   $: flagLabel = !filteringFlags ? 'All rows' : FLAG_FILTER_OPTIONS
     .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label).join(', ') || 'No rows';
 
