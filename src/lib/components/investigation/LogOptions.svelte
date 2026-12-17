@@ -3,8 +3,8 @@
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
-  import { configureLog, countLog, type LogSource, type OpenLog } from '../../analysis/logs';
-  import { createPanelRequest } from '../../panelRequest';
+  import { configureLog, countLog, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
+  import { createLatestRequest } from '../../utils/latestRequest';
   import { useWorkspace } from '../../workspace/context';
 
   export let backend: Backend;
@@ -14,54 +14,61 @@
   export let columnId: string | undefined;
   const dispatch = createEventDispatcher<{ submit: OpenLogsPayload }>();
   const reads = useWorkspace().createReadScope();
-  let loading = false, error = '', within = !literal;
-  const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
+  const request = createLatestRequest();
+  let loading = true, within = !literal;
   let sources: LogSource[] = [];
+  let unavailable: { name: string; error: string }[] = [];
   let preview = new Map<string, LogInput>();
+  let failures = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout>;
   let editing = '';
   $: total = [...preview.values()].reduce((n, item) => n + item.expectedCount, 0);
 
-  onMount(() => {
-    void request.run(async current => {
-      const result = [];
-      for (const log of logs) {
-        if (!current()) break;
-        const active = log.id === projectDetail.project.meta.id;
-        const data = active ? projectDetail : await reads.run('schema', backend, id => backend.loadProject(log.id, id));
-        result.push(configureLog(log, data, active ? columnId : undefined));
-      }
-      return result;
-    }, result => sources = result);
-  });
+  async function loadSources() {
+    const ticket = request.next();
+    const current = () => request.isCurrent(ticket);
+    const result: LogSource[] = [];
+    const failed: typeof unavailable = [];
+    await scanLogs(logs, current, async log => {
+      const active = log.id === projectDetail.project.meta.id;
+      const data = active ? projectDetail : await reads.run('schema', backend, id => backend.loadProject(log.id, id));
+      return configureLog(log, data, active ? columnId : undefined);
+    }, (_, source) => result.push(source), (log, error) => failed.push({ name: log.name, error }));
+    if (!current()) return;
+    sources = result;
+    unavailable = failed;
+    loading = false;
+  }
+  onMount(() => { void loadSources(); });
   onDestroy(() => { clearTimeout(timer); request.dispose(); reads.dispose(); });
 
-  $: scope = JSON.stringify([literal, within, sources.map(s => [s.enabled, s.time])]);
-  $: if (scope && sources.length) schedule(scope);
+  let lastWithin = within;
+  $: scope = sources.length ? JSON.stringify([within, sources.map(s => [s.enabled, s.time])]) : '';
+  $: if (scope) schedule();
 
-  let previous = '';
-  function schedule(key: string) {
-    if (previous === key) return;
-    previous = key;
+  function schedule() {
     clearTimeout(timer);
     reads.cancelAll();
-    request.invalidate();
-    preview = new Map();
-    error = '';
-    loading = false;
+    const ticket = request.next();
+    const current = () => request.isCurrent(ticket);
     const selected = sources.filter(s => s.enabled && s.time);
-    if (!selected.length) return;
-    loading = true;
-    timer = setTimeout(() => {
-      void request.run(async current => {
-        const counts = new Map<string, LogInput>();
-        for (const log of selected) {
-          if (!current()) break;
-          counts.set(log.id, await reads.run('count', backend,
-            requestId => countLog(backend, log, literal, requestId, within, log.time)));
-        }
-        return counts;
-      }, counts => preview = counts);
+    const previous = preview;
+    preview = new Map();
+    failures = new Map();
+    for (const log of selected) {
+      const input = previous.get(log.id);
+      if (lastWithin === within && input?.time === log.time) preview.set(log.id, input);
+    }
+    lastWithin = within;
+    const pending = selected.filter(log => !preview.has(log.id));
+    loading = pending.length > 0;
+    if (!loading) return;
+    timer = setTimeout(async () => {
+      await scanLogs(pending, current,
+        log => reads.run('count', backend, id => countLog(backend, log, literal, id, within, log.time)),
+        (log, input) => preview = preview.set(log.id, input),
+        (log, error) => failures = failures.set(log.id, error));
+      if (current()) loading = false;
     }, 200);
   }
 
@@ -70,11 +77,11 @@
       const input = preview.get(log.id);
       return input?.expectedCount ? [{ ...input, fields: log.fields.filter(id => id !== log.time) }] : [];
     });
-    if (!loading && inputs.length) dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
+    if (!loading && !failures.size && inputs.length) dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
   }
 </script>
 
-{#if sources.length}
+{#if sources.length || unavailable.length}
   <div class="controls">
     {#if literal}<strong class="literal" title={literal}>{literal}</strong>{/if}
     <label><input type="checkbox" bind:checked={within}/>Use current tab filters</label>
@@ -94,6 +101,9 @@
             <td><button class="ghost compact-action" aria-expanded={editing === log.id} aria-label={`Event fields for ${log.name}`}
               on:click={() => editing = editing === log.id ? '' : log.id}>{log.fields.filter(id => id !== log.time).length} {editing === log.id ? '▴' : '▾'}</button></td>
           </tr>
+          {#if failures.has(log.id)}
+            <tr><td colspan="4"><span role="alert">{log.name} · {failures.get(log.id)}</span></td></tr>
+          {/if}
           {#if editing === log.id}
             <tr><td colspan="4"><div class="fields">
               {#each log.columns as id}
@@ -104,24 +114,26 @@
             </div></td></tr>
           {/if}
         {/each}
+        {#each unavailable as item}
+          <tr><td>{item.name}</td><td colspan="3"><span role="alert" title={item.error}>Unavailable</span></td></tr>
+        {/each}
       </tbody>
     </table>
   </div>
   <div class="controls">
     <span role="status">{loading ? 'Counting…' : `${total.toLocaleString()} events with timestamps`}</span>
-    <button class="primary" disabled={loading || !total} on:click={submit}>Open in new tab</button>
+    <button class="primary" disabled={loading || !!failures.size || !total} on:click={submit}>Open in new tab</button>
   </div>
-{:else if !error}
+{:else}
   {loading ? 'Loading logs…' : 'Open a source log to begin.'}
 {/if}
-{#if error}<span role="alert">{error}</span>{/if}
 
 <style>
   .literal { max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   table { table-layout: fixed; }
   th:nth-child(3), .count { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
   th:last-child { width: 65px; }
-  td { vertical-align: middle; }
+  td { vertical-align: middle; overflow-wrap: anywhere; }
   td label, select { max-width: 100%; }
   select { width: 100%; }
   label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

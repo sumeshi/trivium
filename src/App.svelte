@@ -630,7 +630,7 @@ The project stays in Recent either way.`,
               logOrigins={logOrigins.get($projectState.selectedProjectId)}
               on:openLogResults={event => openLogResults(event.detail)}
               getOpenLogs={() => openProjects.filter(p => !$projectState.temporaryProjectIds.includes(p.meta.id))
-                .map(({ meta }) => ({ id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name, firstColumn: meta.columns[0]?.id, filters: sessions.get(meta.id)?.appliedFilters }))}
+                .map(({ meta }) => ({ id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name, filters: sessions.get(meta.id)?.appliedFilters }))}
               {backend}
               closing={closing || !closeReady}
               temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}

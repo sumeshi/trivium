@@ -1,5 +1,6 @@
 import { formatTimelineNanos } from "./timelineRange.ts";
-import { emptyFilters } from "../filters/searchScope.ts";
+import { errorMessage } from "../errors.ts";
+import { effectiveSearchColumns, emptyFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
 import type { LogInput } from "../generated/engine";
 import type { ConditionNode, LoadProjectResponse, QueryFilters } from "../types";
@@ -8,7 +9,7 @@ import { initialDatetimeColumn } from "./analysisColumns.ts";
 
 export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string; columnId?: string };
 export type RowTarget = { projectId: string; rowIndex: number };
-export type OpenLog = { id: string; name: string; firstColumn?: string; filters?: QueryFilters };
+export type OpenLog = { id: string; name: string; filters?: QueryFilters };
 
 export type LogOrigins = { source: string } | { timeline: ReadonlyMap<string, string> };
 
@@ -39,6 +40,22 @@ export function logLabels(logs: OpenLog[]): Map<string, string> {
   return labels;
 }
 
+export async function scanLogs<T extends OpenLog, R>(
+  logs: readonly T[], current: () => boolean, read: (log: T) => Promise<R>,
+  success: (log: T, value: R) => void, failure: (log: T, message: string) => void,
+) {
+  for (const log of logs) {
+    if (!current()) return;
+    let result: R;
+    try { result = await read(log); }
+    catch (error) {
+      if (current()) failure(log, errorMessage(error));
+      continue;
+    }
+    if (current()) success(log, result);
+  }
+}
+
 export function configureLog(log: OpenLog, detail: LoadProjectResponse, clicked?: string) {
   const { columns, column_kinds, columns_meta } = detail;
   const time = initialDatetimeColumn(columns, column_kinds);
@@ -56,10 +73,11 @@ const earliestInstant = formatTimelineNanos(-(1n << 63n)) + "Z";
 export function logFilters(log: OpenLog, literal: string, within: boolean, time?: string): QueryFilters {
   const filters = within ? log.filters : emptyFilters();
   if (!filters) throw new Error(`Open ${log.name} first to load its filters.`);
+  const searchColumns = effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition);
   const rules: ConditionNode[] = filters.condition ? [filters.condition] : [];
   if (literal) rules.push({ column: "", op: "contains", values: [literal], negated: false });
   if (time) rules.push({ column: time, op: "ge", values: [earliestInstant], negated: false });
-  return { ...filters, condition: rules.length <= 1 ? rules[0] ?? null : { kind: "and", children: rules } };
+  return { ...filters, searchColumns, condition: rules.length <= 1 ? rules[0] ?? null : { kind: "and", children: rules } };
 }
 
 export async function countLog(api: Backend, log: OpenLog, literal: string, requestId: string,
@@ -69,9 +87,8 @@ export async function countLog(api: Backend, log: OpenLog, literal: string, requ
     if (saved.status === "missing") within = false;
   }
   const filters = logFilters(log, literal, within, time);
-  const column = time || log.firstColumn;
   const page = await api.queryProjectRows({
-    ...filters, projectId: log.id, pageColumns: column ? [column] : undefined,
+    ...filters, projectId: log.id, pageColumns: [],
     sortKey: null, sortDirection: "asc", offset: 0, limit: 1, requestId,
   });
   return { projectId: log.id, name: log.name, time: time ?? null, filters, fields: [],

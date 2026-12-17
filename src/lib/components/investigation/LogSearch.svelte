@@ -2,9 +2,8 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Backend } from '../../backend';
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
-  import { countLog, type OpenLog } from '../../analysis/logs';
+  import { countLog, scanLogs, type OpenLog } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
-  import { errorMessage } from '../../errors';
 
   export let backend: Backend;
   export let projectId: string;
@@ -18,20 +17,15 @@
   $: matched = logs.filter(log => results.get(log.id)?.expectedCount);
   $: total = [...results.values()].reduce((sum, input) => sum + input.expectedCount, 0);
   $: checked = results.size + errors.size;
-  $: ordered = [...matched, ...logs.filter(log => !results.get(log.id)?.expectedCount)];
+  $: ordered = [...matched, ...logs.filter(log => errors.has(log.id)),
+    ...logs.filter(log => !errors.has(log.id) && !results.get(log.id)?.expectedCount)];
 
-  async function scan() {
-    for (const log of logs) {
-      if (!alive) return;
-      try {
-        const input = await reads.run('search', backend, id => countLog(backend, log, literal, id));
-        if (alive) results = results.set(log.id, input);
-      } catch (error) {
-        if (alive) errors = errors.set(log.id, errorMessage(error));
-      }
-    }
-  }
-  onMount(() => { void scan(); });
+  onMount(() => {
+    void scanLogs(logs, () => alive,
+      log => reads.run('search', backend, id => countLog(backend, log, literal, id)),
+      (log, input) => results = results.set(log.id, input),
+      (log, error) => errors = errors.set(log.id, error));
+  });
   onDestroy(() => { alive = false; reads.dispose(); });
 </script>
 
@@ -60,7 +54,7 @@
   </table>
 </div>
 <div class="controls">
-  <span role="status">{total.toLocaleString()} matches in {matched.length} logs · {checked}/{logs.length} checked</span>
+  <span role="status">{total.toLocaleString()} matches in {matched.length} logs · {checked}/{logs.length} checked{#if errors.size} · {errors.size} unavailable{/if}</span>
   <button class="primary" disabled={!total || checked < logs.length} on:click={() => dispatch('merge', matched)}>Unified timeline…</button>
 </div>
 
