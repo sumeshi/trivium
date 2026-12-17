@@ -309,16 +309,29 @@ fn preset_reports_unknown_columns_case_insensitively() {
 }
 
 #[test]
+fn preset_accepts_matching_major_and_minor_and_rejects_legacy_numbers() {
+    let (root, store, _, _, _) = setup();
+    let path = root.path().join("preset.json");
+    let mut version = semver::Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+    version.patch += 1;
+    fs::write(&path, serde_json::json!({"version": version}).to_string()).unwrap();
+    let loaded = load_preset(&store, load_payload(None, &path)).unwrap();
+    assert_eq!(loaded.version, version);
+    fs::write(&path, r#"{"version":2}"#).unwrap();
+    assert!(load_preset(&store, load_payload(None, &path)).is_err());
+}
+
+#[test]
 fn preset_rejects_unsupported_version() {
     let (root, store, _id_a, id_b, _ids) = setup();
     let destination = root.path().join("preset.json");
-    for version in [1, 99] {
+    for version in ["0.6.2", "99.0.1"] {
         let json = serde_json::json!({"version": version, "hiddenColumns": []});
         let original = serde_json::to_vec(&json).unwrap();
         fs::write(&destination, &original).unwrap();
         let error = load_preset(&store, load_payload(Some(id_b), &destination))
             .expect_err("unsupported versions must fail");
-        assert_eq!(error.to_string(), "Unsupported preset version.");
+        assert!(error.to_string().contains(version), "{error}");
         assert_eq!(fs::read(&destination).unwrap(), original);
     }
 }
@@ -367,7 +380,7 @@ fn preset_maps_rules_hidden_columns_and_sort_after_source_reordering() {
     let destination = root.path().join("preset.json");
     save_preset(&store, save_payload(id_a, &ids, &destination)).unwrap();
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&destination).unwrap()).unwrap();
-    assert_eq!(file["version"], 2);
+    assert_eq!(file["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(file["columns"][1]["source"], "host");
     let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
     assert_ne!(ids["host"], target_ids["host"]);
@@ -542,7 +555,8 @@ fn invalid_preset_layout_is_rejected_before_replacing_a_file_or_applying() {
         serde_json::json!({"columnWidths": {ids["host"].clone(): 0}}),
         serde_json::json!({"columnWidths": {"": 200}}),
     ] {
-        let mut file = serde_json::json!({"version": 2, "hiddenColumns": []});
+        let mut file =
+            serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "hiddenColumns": []});
         file.as_object_mut()
             .unwrap()
             .extend(layout.as_object().unwrap().clone());
@@ -859,7 +873,7 @@ fn invalid_filter_snapshots_cannot_overwrite_a_saved_file_or_load() {
         serde_json::json!({"search": "", "searchColumns": [ids["proc"], ids["proc"]], "flagFilter": "all", "bookmarkedOnly": false}),
     ].into_iter().enumerate() {
         let path = root.path().join(format!("invalid-filters-{index}.json"));
-        let bytes = serde_json::to_vec(&serde_json::json!({"version": 2, "hiddenColumns": [], "filters": filters})).unwrap();
+        let bytes = serde_json::to_vec(&serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "hiddenColumns": [], "filters": filters})).unwrap();
         fs::write(&path, &bytes).unwrap();
         assert!(load_preset(&store, load_payload(Some(target), &path)).is_err(), "case {index}");
         assert_eq!(fs::read(&path).unwrap(), bytes);

@@ -17,6 +17,7 @@ polars-buffer = "0.55.2"
 polars-parquet = { version = "0.55.2", default-features = false }
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 same-file = "1"
+semver = { version = "1", features = ["serde"] }
 tempfile = "3.27"
 tokio = { version = "1", features = ["sync"] }
 ts-rs = { version = "11", features = ["uuid-impl", "chrono-impl", "serde-json-impl", "no-serde-warnings"] }

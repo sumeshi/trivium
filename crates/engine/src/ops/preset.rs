@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::Context as _;
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -32,7 +33,7 @@ pub struct PresetFilters {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PresetFile {
-    pub version: u32,
+    pub version: Version,
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
@@ -57,7 +58,7 @@ pub struct PresetFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub column_widths: Option<HashMap<String, f64>>,
-    /// Source identities make v2 presets portable across reordered columns.
+    /// Source identities make presets portable across reordered columns.
     #[serde(default)]
     pub columns: Vec<ColumnMeta>,
 }
@@ -96,6 +97,7 @@ pub struct LoadPresetPayload {
 
 #[derive(Debug, Serialize)]
 pub struct PresetData {
+    pub version: Version,
     pub name: Option<String>,
     pub condition: Option<Node>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,7 +135,7 @@ pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<
         .ok_or_else(|| AppError::Message("Project not found.".into()))?;
 
     let preset = PresetFile {
-        version: 2,
+        version: Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version"),
         name: payload.name,
         condition: payload.condition,
         filters: payload.filters,
@@ -165,8 +167,12 @@ pub fn load_preset(
     let mut preset: PresetFile = serde_json::from_slice(json)
         .with_context(|| format!("failed to parse preset {}", payload.source))
         .map_err(AppError::from)?;
-    if preset.version != 2 {
-        return Err(AppError::Message("Unsupported preset version.".into()));
+    let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version");
+    if (preset.version.major, preset.version.minor) != (current.major, current.minor) {
+        return Err(AppError::Message(format!(
+            "This preset was saved with Trivium {}. This build supports {}.{}.x presets.",
+            preset.version, current.major, current.minor
+        )));
     }
     validate_preset(&preset)?;
 
@@ -182,6 +188,7 @@ pub fn load_preset(
     };
 
     Ok(PresetData {
+        version: preset.version,
         name: preset.name,
         condition: preset.condition,
         filters: preset.filters,

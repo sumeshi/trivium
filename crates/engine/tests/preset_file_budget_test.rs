@@ -17,8 +17,9 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 fn write_padded(path: &Path, size: usize) {
     let mut file = File::create(path).unwrap();
-    let json = r#"{"version":2,"name":"調査 雪"}"#.as_bytes();
-    file.write_all(json).unwrap();
+    let json =
+        serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "name":"調査 雪"}).to_string();
+    file.write_all(json.as_bytes()).unwrap();
     io::copy(
         &mut io::repeat(b' ').take((size - json.len()) as u64),
         &mut file,
@@ -44,18 +45,19 @@ fn unicode_presets_accept_only_one_file_prefix_utf8_bom() {
     let store = ProjectsStore::new(root.path().join("workspace")).unwrap();
     let path = root.path().join("windows-editor.json");
     {
-        let version = 2;
-        let text = format!("\u{feff}\n{{\"version\":{version},\"name\":\"調査\u{feff}保存\"}}");
+        let version = env!("CARGO_PKG_VERSION");
+        let text = format!("\u{feff}\n{{\"version\":\"{version}\",\"name\":\"調査\u{feff}保存\"}}");
         fs::write(&path, &text).unwrap();
         assert_eq!(load(&store, &path).unwrap(), "調査\u{feff}保存");
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
+    let valid = serde_json::json!({"version":env!("CARGO_PKG_VERSION")}).to_string();
     for text in [
-        "\u{feff}\u{feff}{\"version\":2,\"name\":\"Double prefix\"}",
-        " \u{feff}{\"version\":2,\"name\":\"After whitespace\"}",
-        "{\"version\":2,\"name\":\"Trailing\"}\u{feff}",
+        format!("\u{feff}\u{feff}{valid}"),
+        format!(" \u{feff}{valid}"),
+        format!("{valid}\u{feff}"),
     ] {
-        fs::write(&path, text).unwrap();
+        fs::write(&path, &text).unwrap();
         assert!(load(&store, &path)
             .unwrap_err()
             .contains("failed to parse preset"));
@@ -98,8 +100,10 @@ fn oversized_encoded_output_cannot_replace_a_saved_preset_or_publish_a_new_one()
     )
     .unwrap();
     let previous = root.path().join("saved.json");
-    let saved = b"{\"version\":2,\"name\":\"Saved investigation\"}";
-    fs::write(&previous, saved).unwrap();
+    let saved =
+        serde_json::json!({"version": env!("CARGO_PKG_VERSION"), "name":"Saved investigation"})
+            .to_string();
+    fs::write(&previous, &saved).unwrap();
     let new = root.path().join("new.json");
     for path in [&previous, &new] {
         let error = save_preset(
@@ -123,7 +127,7 @@ fn oversized_encoded_output_cannot_replace_a_saved_preset_or_publish_a_new_one()
         .unwrap_err();
         assert!(error.to_string().contains("32 MiB"), "{error}");
     }
-    assert_eq!(fs::read(&previous).unwrap(), saved);
+    assert_eq!(fs::read_to_string(&previous).unwrap(), saved);
     assert_eq!(load(&store, &previous).unwrap(), "Saved investigation");
     assert!(!new.exists());
     assert_eq!(fs::read(&source).unwrap(), evidence);
