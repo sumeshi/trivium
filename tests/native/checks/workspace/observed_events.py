@@ -320,7 +320,7 @@ def _nearby(web, project_id, original, columns, evidence):
                 const menu=document.querySelector('.cell-context-menu');
                 return menu ? [...menu.querySelectorAll(':scope > button')].map(b=>b.textContent.trim()) : null;
             """), bool, "native cell menu opens")
-            assert actions == ["Copy value", "Search", "Filter in", "Filter out",
+            assert actions == ["Copy value", "Search", "Search across logs…", "Filter in", "Filter out",
                                "Create IOC rule…", "Show nearby events…"], actions
             separators = web.script("""
                 return [...document.querySelectorAll('.cell-context-menu > [role=separator]')].map(line => {
@@ -330,7 +330,7 @@ def _nearby(web, project_id, original, columns, evidence):
                             rect.height === 1 && rect.width > 0 && getComputedStyle(line).borderTopStyle === 'solid'];
                 });
             """)
-            assert separators == [["Search", "Filter in", True],
+            assert separators == [["Search across logs…", "Filter in", True],
                                   ["Filter out", "Create IOC rule…", True]], separators
         else:
             _right_click(web, f"{selector} .cell.index")
