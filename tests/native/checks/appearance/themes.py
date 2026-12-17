@@ -5,13 +5,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from row_navigation import wait_for
+from runtime import REPO_ROOT
 
 if TYPE_CHECKING:
     from workspace_ui import NativeApp
 
 
 def verify_themes(app: NativeApp, root: Path, evidence: Path, report: dict[str, Any]) -> None:
-    definitions = Path(__file__).resolve().parents[2] / "definitions"
+    definitions = REPO_ROOT / "definitions"
     theme_definitions = [json.loads(path.read_text(encoding="utf-8")) for path in (definitions / "themes").glob("*.json")]
     catalog = {definition["id"]: definition for definition in theme_definitions}
     base_tokens = json.loads((definitions / "theme-base.json").read_text(encoding="utf-8"))

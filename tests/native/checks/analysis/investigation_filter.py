@@ -7,6 +7,7 @@ import uuid
 from checks.table.column_pin import _key
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
+from runtime import REPO_ROOT
 
 
 def _leaves(node: dict | None) -> list[dict]:
@@ -92,7 +93,7 @@ def _show_full_period(web, project_id: str, column: str, expected_rules: dict, e
 def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, report: dict) -> None:
     outer_query, outer_total = web.query(), web.state()["total"]
     source = root / f"mixed-datetime-{uuid.uuid4().hex[:8]}.csv"
-    fixture = Path(__file__).resolve().parents[3] / "fixtures" / "mixed-datetime.csv"
+    fixture = REPO_ROOT / "tests" / "fixtures" / "mixed-datetime.csv"
     source.write_bytes(fixture.read_bytes())
     original = source.read_bytes()
     case = web.command("create_project", {"path": str(source)})

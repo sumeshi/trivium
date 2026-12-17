@@ -18,6 +18,8 @@ from urllib.request import build_opener, ProxyHandler
 from urllib.parse import urlsplit
 from startup_diagnostics import startup_diagnostics
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
 # The CDP server belongs to this test and listens on loopback.
 open_loopback = build_opener(ProxyHandler({})).open
 

@@ -11,6 +11,7 @@ from typing import Any
 import uuid
 
 from row_navigation import wait_for
+from runtime import REPO_ROOT
 
 
 def _settle(web) -> None:
@@ -99,7 +100,7 @@ def _header_and_search(web, data, evidence, report) -> None:
     export = web.script("const e=document.querySelector('[aria-label=\"Export rows\"]');return e&&{text:e.textContent.trim(),title:e.title};")
     assert export and export["text"] == "" and export["title"], export
     web.named("Workspace options")
-    version = json.loads((Path(__file__).resolve().parents[4] / "package.json").read_text(encoding="utf-8"))["version"]
+    version = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     assert version in web.script("return document.querySelector('[aria-label=\"Application version\"]').textContent;")
     web.named("Workspace options")
     web.named("Open project menu")
