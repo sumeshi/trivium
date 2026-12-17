@@ -246,6 +246,7 @@ export interface Backend extends ExtractBackend {
   exportImportReport(args: ExportImportReportArgs): Promise<ExportImportReportResult>;
   deleteProject(projectId: string): Promise<void>;
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse>;
+  saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void>;
   previewDateTimeFormat(projectId: string, columnId: string, pattern: string | null): Promise<DateTimeFormatPreview>;
   saveDateTimeFormat(projectId: string, columnId: string, pattern: string | null): Promise<DateTimeFormatSetting>;
   validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation>;
@@ -483,6 +484,10 @@ class NativeBackend implements Backend {
       request: { projectId: projectId },
       requestId,
     });
+  }
+
+  saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void> {
+    return acceptSave(() => invoke("save_project_description", { projectId, expected, description }));
   }
 
   validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation> {

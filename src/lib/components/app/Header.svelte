@@ -4,6 +4,7 @@
   import type { Backend } from '../../backend';
   import { theme, setTheme, themeOptions } from '../../appearance/theme';
   import AppearanceDialog from './AppearanceDialog.svelte';
+  import DescriptionDialog from './DescriptionDialog.svelte';
   import ImportReportDialog from './ImportReportDialog.svelte';
   import { importNeedsAttention, importReportSummary, shortSha } from '../../imports/importOptions';
   import { parseTheme } from '../../appearance/themeModel';
@@ -12,6 +13,7 @@
   import { tableTextSize, TABLE_TEXT_SIZES, DEFAULT_TABLE_TEXT_SIZE, adjustTableTextSize, setTableTextSize } from '../../appearance/tableTextSize';
 
   export let temporary = false;
+  export let closing = false;
   export let projectDetail: LoadProjectResponse | null;
   export let backend: Backend | undefined = undefined;
 
@@ -20,22 +22,26 @@
   let workspaceOptionsSummary: HTMLElement;
   let menuOpen = false;
   let appearanceOpen = false;
+  let descriptionOpen = false;
+  let descriptionDialog: DescriptionDialog | null = null;
   let importReportOpen = false;
   let importReportTrigger: HTMLElement | null = null;
   let projectMenuButton: HTMLButtonElement;
   let appearanceDialog: AppearanceDialog | null = null;
   let importReportDialog: ImportReportDialog | null = null;
-  let reportProjectId = projectDetail?.project.meta.id ?? null;
+  let menuProjectId = projectDetail?.project.meta.id ?? null;
 
   export function canAutoNavigate(): boolean {
-    return !importReportDialog?.isChoosingExportDestination();
+    return !descriptionOpen && !importReportDialog?.isChoosingExportDestination();
   }
 
   export function unsavedDraftMessage(): string | null {
+    if (descriptionDialog?.hasChanges()) return 'Save or cancel your description changes before closing.';
     return appearanceDialog?.hasUnsavedTheme() ? 'Save or cancel your theme changes before closing.' : null;
   }
 
   export function focusUnsavedDraft(): void {
+    descriptionDialog?.focusDraft();
     appearanceDialog?.focusThemeDraft();
   }
 
@@ -44,8 +50,9 @@
   }
 
   $: meta = projectDetail?.project.meta;
-  $: if ((meta?.id ?? null) !== reportProjectId) {
-    reportProjectId = meta?.id ?? null;
+  $: if ((meta?.id ?? null) !== menuProjectId) {
+    menuProjectId = meta?.id ?? null;
+    descriptionOpen = false;
     importReportOpen = false;
     importReportTrigger = null;
   }
@@ -185,6 +192,9 @@
           </div>
         </div>
         <button type="button" class="menu-action" on:click={() => { menuOpen = false; appearanceOpen = true; }}>Appearance…</button>
+        {#if meta && !temporary}
+          <button type="button" class="menu-action" on:click={() => { menuOpen = false; descriptionOpen = true; }}>Edit description…</button>
+        {/if}
         {#if meta?.import_report}
           <button type="button" class="menu-action" on:click={() => openImportReport(workspaceOptionsSummary)}>Import report…</button>
         {/if}
@@ -221,6 +231,10 @@
 </header>
 
 {#if appearanceOpen}<AppearanceDialog bind:this={appearanceDialog} on:close={() => { appearanceOpen = false; void restoreHeaderFocus(); }} />{/if}
+{#if descriptionOpen && meta && backend && !temporary}
+  <DescriptionDialog bind:this={descriptionDialog} {backend} {closing} projectId={meta.id} description={meta.description}
+    on:descriptionSaved on:close={() => { descriptionOpen = false; void restoreHeaderFocus(); }} />
+{/if}
 {#if importReportOpen && meta?.import_report}
   {#key meta.id}
     <ImportReportDialog bind:this={importReportDialog} {backend} projectId={meta.id} report={meta.import_report} {fileName} format={meta.source_format} on:close={closeImportReport} />

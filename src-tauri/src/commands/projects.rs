@@ -104,6 +104,25 @@ pub async fn load_project(
 }
 
 #[tauri::command]
+pub async fn save_project_description(
+    state: State<'_, AppState>,
+    project_id: uuid::Uuid,
+    expected: Option<String>,
+    description: Option<String>,
+) -> Result<(), String> {
+    let store = state.projects.clone();
+    run_storage(project_id, move || {
+        ops::projects::save_project_description(
+            &store,
+            project_id,
+            expected.as_deref(),
+            description.as_deref(),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn preview_datetime_format(
     state: State<'_, AppState>,
     request: DateTimeFormatRequest,

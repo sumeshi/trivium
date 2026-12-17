@@ -88,6 +88,32 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
     Ok(())
 }
 
+pub(crate) fn update_description(
+    project_dir: &Path,
+    project_id: uuid::Uuid,
+    expected: Option<&str>,
+    description: Option<&str>,
+) -> Result<()> {
+    let mut db = connect_existing(project_dir)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let meta = read_metadata(&tx)?.context("Project not found.")?;
+    if meta.id != project_id {
+        bail!("Saved case metadata ID does not match project {project_id}.");
+    }
+    if meta.description.as_deref() == description {
+        return Ok(());
+    }
+    if meta.description.as_deref() != expected {
+        bail!("The description changed. Reload the saved project before editing it again.");
+    }
+    tx.execute(
+        "UPDATE project_state SET metadata=json_set(metadata,'$.description',?1) WHERE singleton=1",
+        [description],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub(crate) fn update_datetime_format(
     project_dir: &Path,
     column: String,

@@ -17,7 +17,7 @@ pub use metadata::{
     insert_project_meta, project_revision, project_was_registered, read_project_meta,
     remove_project_meta, update_project_meta,
 };
-pub(crate) use metadata::{open_project_meta, update_datetime_format};
+pub(crate) use metadata::{open_project_meta, update_datetime_format, update_description};
 pub use settings::{
     load_setting, load_setting_bytes, remove_setting, save_setting, save_setting_bytes,
     save_setting_bytes_checked,

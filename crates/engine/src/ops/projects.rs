@@ -439,6 +439,26 @@ pub struct ProjectRequest {
     pub project_id: Uuid,
 }
 
+pub fn save_project_description(
+    store: &ProjectsStore,
+    project_id: Uuid,
+    expected: Option<&str>,
+    description: Option<&str>,
+) -> Result<(), AppError> {
+    if is_temporary_project(store, &project_id) {
+        return Err(AppError::Message(
+            "Temporary descriptions are read-only.".into(),
+        ));
+    }
+    crate::storage::update_description(
+        &store.project_dir(&project_id),
+        project_id,
+        expected,
+        description,
+    )?;
+    Ok(())
+}
+
 /// Removes a project directory and clears related caches.
 pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<(), AppError> {
     let Some(meta) = store

@@ -206,6 +206,40 @@ fn updating_datetime_formats_preserves_unrelated_metadata() {
 }
 
 #[test]
+fn description_edits_preserve_other_metadata_and_reject_stale_writes() {
+    use crate::ops::projects::save_project_description;
+
+    let fixture = Fixture::new();
+    let (store, id) = fixture.import_csv("event\nlogin\n");
+    let dir = store.project_dir(&id);
+    let db = sqlite::connect_existing(&dir).unwrap();
+    db.execute(
+        "UPDATE project_state SET metadata=json_set(metadata,'$.extra',42)",
+        [],
+    )
+    .unwrap();
+    let description = Some("Host \"A\"\n2026-05-18");
+    save_project_description(&store, id, None, description).unwrap();
+    assert!(save_project_description(&store, id, None, Some("stale")).is_err());
+    assert_eq!(
+        store.try_find(&id).unwrap().unwrap().description.as_deref(),
+        description
+    );
+    save_project_description(&store, id, description, None).unwrap();
+    assert!(store.try_find(&id).unwrap().unwrap().description.is_none());
+    let extra: i64 = db
+        .query_row(
+            "SELECT json_extract(metadata,'$.extra') FROM project_state",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(extra, 42);
+    store.remove(&id).unwrap();
+    assert!(save_project_description(&store, id, None, Some("deleted")).is_err());
+}
+
+#[test]
 fn registration_uses_the_transactional_annotation_count() {
     let fixture = Fixture::new();
     sqlite::open_for_registration(fixture.path()).unwrap();

@@ -102,12 +102,32 @@ def _header_and_search(web, data, evidence, report) -> None:
     web.named("Workspace options")
     version = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     assert version in web.script("return document.querySelector('[aria-label=\"Application version\"]').textContent;")
+    web.named("Edit description…", ".workspace-options")
+    field = 'dialog textarea[aria-label="Description"]'
+    web.write(field, "VPN sign-ins")
+    web.named("Save", "dialog[open]")
+    wait_for(lambda: web.script("return document.querySelector('.project-description')?.textContent;"),
+             lambda text: text == "VPN sign-ins", "saved description appears in Workspace options")
     web.named("Workspace options")
+    web.named("Edit description…", ".workspace-options")
+    assert web.script("return arguments[0].value;", web.node(field)) == "VPN sign-ins"
+    web.write(field, "discard")
+    web.named("Cancel", "dialog[open]")
+    saved = web.command("load_project", {"projectId": data["id"]}, request=True)
+    assert saved["project"]["meta"]["description"] == "VPN sign-ins"
     web.named("Open project menu")
+    assert "VPN sign-ins" in web.script("return document.querySelector('.project-list').textContent;")
     recent = web.script("return [...document.querySelectorAll('.project-card')].find(e=>e.querySelector('.project-name')?.textContent.trim()===arguments[0])?.querySelector('.project-hash')?.title;", data["name"])
     assert recent and data["sha"] in recent, recent
     web.named("Close workspace menu", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.drawer-backdrop');"), bool, "project drawer backdrop removed")
+    web.named("Workspace options")
+    web.named("Edit description…", ".workspace-options")
+    web.write(field, "")
+    web.named("Save", "dialog[open]")
+    wait_for(lambda: web.script("return !document.querySelector('dialog[open], .project-description');"),
+             bool, "clearing the project description removes it from Workspace options")
+    assert web.command("load_project", {"projectId": data["id"]}, request=True)["project"]["meta"]["description"] is None
     example = web.script("return document.querySelector('[role=searchbox]').placeholder")
     assert example == '"alpha bravo" charlie | delta -echo', example
     web.named("Search syntax help")

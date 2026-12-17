@@ -457,14 +457,13 @@ export function createProjectController(
     }
   }
 
-  function updateSummary(payload: {
-    projectId?: string; flagged: number;
-  }) {
+  function updateSummary(payload: { projectId?: string; flagged: number } | { projectId: string; description: string | null }) {
     state.update((value) => {
       if (!value.projectDetail || !value.selectedProjectId ||
         (payload.projectId && payload.projectId !== value.selectedProjectId)) return value;
       const meta = {
-        ...value.projectDetail.project.meta, flagged_records: payload.flagged,
+        ...value.projectDetail.project.meta,
+        ...("flagged" in payload ? { flagged_records: payload.flagged } : { description: payload.description }),
       };
       if (temporaryProjects.has(meta.id)) temporaryProjects.set(meta.id, { meta });
       return {
