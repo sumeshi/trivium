@@ -129,10 +129,10 @@ def _header_and_search(web, data, evidence, report) -> None:
              bool, "clearing the project description removes it from Workspace options")
     assert web.command("load_project", {"projectId": data["id"]}, request=True)["project"]["meta"]["description"] is None
     example = web.script("return document.querySelector('[role=searchbox]').placeholder")
-    assert example == '"alpha bravo" charlie | delta -echo', example
+    assert example == '"Lorem ipsum" dolor | sit -amet', example
     web.named("Search syntax help")
     help_text = web.script("return document.querySelector('#search-syntax-help').textContent;")
-    assert all(token in help_text for token in ('"alpha bravo"', "alpha | bravo", "-charlie", "(AND)", "(OR)", "(NOT)", "column:value", "@tag:review", "@tag:*", "regular expressions")), help_text
+    assert all(token in help_text for token in ('"Lorem ipsum"', "Lorem | ipsum", "-amet", "(AND)", "(OR)", "(NOT)", "column:value", "@tag:review", "@tag:*", "colons", "Filter → Rules", "regex")), help_text
     web.named("Close search syntax", "#search-syntax-help")
     before = web.state()["headers"]
     web.named("Choose search columns")

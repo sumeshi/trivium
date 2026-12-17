@@ -129,11 +129,6 @@
             />
             <span>Selected rows ({snapshot.selectedCount})</span>
           </label>
-          {#if snapshot.selectedCount === 0}
-            <p class="export-hint">
-              Select rows in the table to export an explicit selection.
-            </p>
-          {/if}
         </div>
       </fieldset>
 
@@ -188,11 +183,6 @@
         <input type="checkbox" bind:checked={includeAnnotations} />
         <span>Include annotations (flags, note, tags, bookmark)</span>
       </label>
-      <p class="export-hint">
-        {includeAnnotations
-          ? 'Adds independent trivium-* columns. Tags are separate from the note.'
-          : 'Adds no current annotations.'}
-      </p>
       {#if !canExport}
         <p class="export-hint" role="alert">Choose at least one column or include annotations.</p>
       {/if}

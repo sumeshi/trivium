@@ -2,7 +2,7 @@
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import { useWorkspace } from '../../workspace/context';
-  import { SEARCH_EXAMPLES, SEARCH_PLACEHOLDER, SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
+  import { RULES_FEATURES, SEARCH_EXAMPLES, SEARCH_PLACEHOLDER, SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { createCompositionGuard } from '../../utils/keyboard';
   import { columnLabelList } from '../../columns/columnLabelFilter';
   import ColumnList from './ColumnList.svelte';
@@ -158,7 +158,6 @@
         on:click={() => searchColumns.set([])}>All data columns</button>
       <ColumnList {columns} labels={$columnLabels} selection={new Set($searchColumns)} prefix="search-column"
         searchLabel="Find a search column" toggle={toggleSearchColumn} />
-      <p class="scope-footnote">No selected columns means all data columns.</p>
     </div>
   {:else if helpOpen}
     <div class="popover search-popover search-help" id="search-syntax-help" role="note" aria-label="Search syntax">
@@ -169,14 +168,12 @@
           <dt><code>{query}</code></dt><dd>{meaning}</dd>
         {/each}
       </dl>
-      <p>Quote literal colons: <code>"https://example.test"</code>.</p>
-      <p>For grouped AND/OR, comparisons, dates or regular expressions, use <strong>Filter → Rules</strong>.</p>
+      <p>Use <strong>Filter → Rules</strong> for {RULES_FEATURES}.</p>
     </div>
   {/if}
   {#if patternsOpen || patternDirty}
     <div class="popover search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns" hidden={!patternsOpen}>
       <PanelHeader compact title="Patterns" closeLabel="Close search patterns" closeTitle="Close" on:click={dismissPopover} />
-      <p>Patterns narrow the current search. All selected patterns must match.</p>
       <PatternPicker bind:this={patternPicker} bind:dirty={patternDirty} on:choose={(event) => { addPatternSnippet(event.detail); patternsOpen = false; searchInput?.focus(); }} />
     </div>
   {/if}
@@ -206,9 +203,9 @@
   .search-help dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 9px; margin: 8px 0; }
   .search-help dt, .search-help dd { margin: 0; }
   .search-help dd { color: var(--muted); }
+  .search-help strong { white-space: nowrap; }
   .all-search-columns { width: 100%; padding: 5px 7px; text-align: left; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--fg); font-size: 11px; margin: 4px 0 7px; }
   .all-search-columns.active { border-color: var(--accent-border); background: var(--accent-soft); }
   .scope-panel :global(.column-list) { max-height: min(300px, 40vh); }
-  .scope-footnote { font-size: 10px; }
   button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>

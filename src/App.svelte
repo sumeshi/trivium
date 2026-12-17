@@ -661,7 +661,7 @@ The project stays in Recent either way.`,
       {:else}
         <div class="empty-workspace">
           <h2>Select a project</h2>
-          <p>Open the project menu or import a CSV, JSON, or JSONL file to begin.</p>
+          <p>Open the project menu or import a CSV, JSON, or JSONL file.</p>
         </div>
       {/if}
     </main>
