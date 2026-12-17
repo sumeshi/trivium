@@ -32,6 +32,7 @@ export default defineConfig({
     svelte(),
   ],
   server: {
+    watch: { ignored: ['**/target/**'] },
     port: 5173,
     strictPort: true
   },
