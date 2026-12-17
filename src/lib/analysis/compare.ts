@@ -2,6 +2,8 @@ import type { GetRowCellsResult, QueryProjectRowsResponse } from "../backend";
 import { isRowSelected, selectionCount, type RowSelection } from "../table/selection.ts";
 import type { Cell } from "../types";
 
+export const MAX_COMPARE_ROWS = 100;
+
 export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
 
@@ -13,6 +15,7 @@ export async function loadComparison(selection: RowSelection, columnCount: numbe
 }): Promise<ComparedRow[]> {
   const rows: ComparedRow[] = [];
   const count = selectionCount(selection);
+  if (count > MAX_COMPARE_ROWS) throw new Error(`Compare rows is limited to ${MAX_COMPARE_ROWS} rows.`);
   const tooLarge = "Selection too large to compare. Select fewer rows.";
   let remaining = 16 * 1024 * 1024 - count * Math.max(columnCount, 1) * 64;
   if (remaining < 0) throw new Error(tooLarge);

@@ -54,6 +54,7 @@
   white-space: nowrap;
 }
 .row-link:hover { color: var(--fg); }
+.row-link[aria-disabled="true"] { color: var(--muted); text-decoration: none; cursor: not-allowed; }
 .row-link:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
 .table-scroll {

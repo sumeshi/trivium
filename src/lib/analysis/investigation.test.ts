@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { countLog, readOrigin, logLabels } from "./logs.ts";
-import { difference, groupRows, loadComparison } from "./compare.ts";
+import { difference, groupRows, loadComparison, MAX_COMPARE_ROWS } from "./compare.ts";
 import type { Cell } from "../types";
 
 function cell(text: string): Cell {
@@ -63,7 +63,22 @@ test("whole-result comparison follows sorted pages, skips excluded IDs and expan
   const rows = await loadComparison(selection, 1, source);
   assert.deepEqual(rows.map(r => [r.index, r.cells.value.text]), [[19, "19"], [8, "8, full text"]]);
   await assert.rejects(loadComparison({ ...selection, all: { total: 3, token: "old" } }, 1, source), /results changed/);
-  await assert.rejects(loadComparison({ ...selection, all: { total: 2_000_000 } }, 1, source), /too large/);
+  await assert.rejects(loadComparison(selection, 150_000, source), /too large/);
+});
+
+test("comparison checks the selected count before reading rows or pages", async () => {
+  const ids = new Set(Array.from({ length: MAX_COMPARE_ROWS }, (_, i) => i));
+  let reads = 0;
+  const source = {
+    current: () => true, progress: () => {},
+    readRow: async () => { reads++; return { value: cell("a") }; },
+    readPage: async () => assert.fail("no pages should be requested"),
+  };
+  assert.equal((await loadComparison({ ids }, 1, source)).length, MAX_COMPARE_ROWS);
+  ids.add(MAX_COMPARE_ROWS);
+  await assert.rejects(loadComparison({ ids }, 1, source), /limited to/);
+  await assert.rejects(loadComparison({ all: { total: MAX_COMPARE_ROWS + 2 }, ids: new Set([1]) }, 1, source), /limited to/);
+  assert.equal(reads, MAX_COMPARE_ROWS);
 });
 
 test("origin lookup reads only trace columns and rejects missing or invalid references", async () => {

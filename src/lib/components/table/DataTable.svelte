@@ -13,6 +13,7 @@
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
   import { visibleColumnWidth } from '../../columns/columnAutoFit';
+  import { MAX_COMPARE_ROWS } from '../../analysis/compare';
   import type { ColumnDisplayFormat } from '../../analysis/dateDisplay';
   import TableRow from './TableRow.svelte';
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';
@@ -526,6 +527,7 @@
     const next = recycleSlots(virtualRows, (row) => row.position, rowSlots);
     if (next !== rowSlots) rowSlots = next;
   }
+  $: overComparisonLimit = $selectedCount > MAX_COMPARE_ROWS;
   $: if (selectAllEl) {
     selectAllEl.indeterminate = $selectedCount > 0 && $selectedCount < $totalFilteredRows;
   }
@@ -831,8 +833,9 @@
         <span>(<strong>{$selectedCount}</strong> selected)</span>
       {/if}
       {#if $selectedCount >= 2 && !$selectionNeedsValidation && $queryCountKnown}
-        <a class="row-link" href="#investigation-title" aria-haspopup="dialog"
-          on:click|preventDefault={() => dispatch('investigate', { mode: 'compare' })}>Compare rows…</a>
+        <a class="row-link" href="#investigation-title" aria-haspopup="dialog" aria-disabled={overComparisonLimit}
+          title={`Compare up to ${MAX_COMPARE_ROWS} rows`}
+          on:click|preventDefault={() => !overComparisonLimit && dispatch('investigate', { mode: 'compare' })}>Compare rows…</a>
       {/if}
     </div>
     <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>

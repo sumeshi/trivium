@@ -60,6 +60,8 @@ def verify_investigation(web, data, root, evidence):
     assert web.script("return arguments[0].previousElementSibling.textContent.trim()", link) == "(2 selected)"
     web.tap(web.node('[aria-label="Select row 3"]'))
     web.tap(link)
+    web.node(".investigation .controls select")
+    web.choose(".investigation .controls select", "1")
     web.named("Choose fields to ignore", dialog)
     picker_top = "return document.querySelector('[aria-controls=ignored-fields]').getBoundingClientRect().top"
     top = web.script(picker_top)
@@ -71,6 +73,11 @@ def verify_investigation(web, data, root, evidence):
     wait_for(lambda: web.script("return document.querySelector('.investigation mark')?.textContent"),
              lambda text: text == "d", "Only changed agent text is marked")
     assert "2 patterns" in web.script("return document.querySelector('.investigation').textContent")
+    assert web.script("return document.querySelector('.investigation select').selectedOptions[0].textContent") == "Row 2 (2)"
+    web.named("Choose fields to ignore", dialog)
+    web.named("Deselect all", "#ignored-fields")
+    web.named("Close fields to ignore", "#ignored-fields")
+    assert web.script("return document.querySelector('.investigation .indices button').textContent") == "#2"
     _dismiss_on_backdrop(web, dialog)
     _menu(web, first["id"])
     web.named("Unified timeline…", ".project-tab-context-menu")

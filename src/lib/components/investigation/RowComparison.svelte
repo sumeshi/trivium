@@ -29,7 +29,7 @@
   let pendingIgnored = ignored;
   let choosingFields = false;
   let onlyChanges = true, loading = false, error = '';
-  let loaded = 0, baseline = 0, offset = 0;
+  let loaded = 0, baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
   onMount(() => {
     const query = { projectId, ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
@@ -39,7 +39,10 @@
       readRow: rowIndex => reads.run('row', backend, requestId => backend.getRowCells({ projectId, rowIndex, requestId })),
       readPage: offset => reads.run('page', backend, requestId => backend.queryProjectRows({ ...query, offset, limit, requestId })),
       current, progress: count => loaded = count,
-    }), result => rows = result);
+    }), result => {
+      rows = result;
+      baselineRow = rows[0]?.index ?? 0;
+    });
   });
   onDestroy(() => { request.dispose(); reads.dispose(); });
 
@@ -47,10 +50,10 @@
   $: if (!choosingFields && pendingIgnored !== ignored) ignored = pendingIgnored;
   $: fields = columns.filter(id => !ignored.has(id));
   $: patterns = groupRows(rows, fields);
-  $: if (patterns.length) { baseline = 0; offset = 0; }
-  $: base = patterns[baseline];
+  $: if (patterns.length) offset = 0;
+  $: base = patterns.find(pattern => pattern.indices.includes(baselineRow));
   $: others = patterns.filter(pattern => pattern !== base);
-  $: shown = onlyChanges ? fields.filter(id => others.some(p => differs(base.cells[id], p.cells[id]))) : fields;
+  $: shown = onlyChanges && base ? fields.filter(id => others.some(p => differs(base.cells[id], p.cells[id]))) : fields;
 </script>
 
 {#if loading}
@@ -61,9 +64,10 @@
   <div class="controls">
     <strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>
     <label>Baseline
-      <select bind:value={baseline} on:change={() => offset = 0}>
-        {#each patterns as pattern, i}
-          <option value={i}>Row {pattern.indices[0] + 1} ({pattern.indices.length})</option>
+      <select bind:value={baselineRow} on:change={() => offset = 0}>
+        {#each patterns as pattern}
+          {@const row = pattern === base ? baselineRow : pattern.indices[0]}
+          <option value={row}>Row {row + 1} ({pattern.indices.length})</option>
         {/each}
       </select>
     </label>

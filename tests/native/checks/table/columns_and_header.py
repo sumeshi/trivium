@@ -17,6 +17,9 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     header = web.node('[aria-label="Select all matching rows"]')
     web.tap(header)
     assert web.state()["selectionTotal"] == expected < data["total"]
+    compare = web.node('.table-meta a[aria-disabled="true"]')
+    web.tap(compare)
+    assert not web.script("return !!document.querySelector('.investigation')")
     web.script("const v=document.querySelector('.virtual-viewport');v.scrollTop=v.scrollHeight;")
     wait_for(lambda: web.state()["selectedIds"], lambda ids: data["total"] in ids, "last matching row is selected")
     web.tap(header)
