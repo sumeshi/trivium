@@ -53,7 +53,11 @@ function retainDelimiters(delimiters: ReadonlyMap<string, string>, paths: readon
   return retained;
 }
 
-export function createProjectController(backend: Backend, canAutoNavigate = () => true) {
+export function createProjectController(
+  backend: Backend,
+  canAutoNavigate = () => true,
+  confirmDuplicate?: (name: string, existing: string) => Promise<boolean>,
+) {
   // Only the active detail is retained; inactive tabs have IDs and UI snapshots.
   let disposed = false;
   const reads = createOwnedRequests();
@@ -189,6 +193,14 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
     }
   }
 
+  function duplicatePrompt(current: ProjectsState, project?: ProjectSummary) {
+    const meta = project?.meta;
+    if (!confirmDuplicate || !meta?.source_sha256 || current.openProjectIds.includes(meta.id)) return;
+    const match = current.projects.find(({ meta: other }) => other.source_sha256 === meta.source_sha256
+      && current.openProjectIds.includes(other.id) && !temporaryProjects.has(other.id));
+    if (match) return confirmDuplicate(meta.source_file_name || meta.name, match.meta.source_file_name || match.meta.name);
+  }
+
   /** Reports whether this selection has published a ready case. */
   async function selectProject(projectId: string): Promise<boolean> {
     if (deletingProjects.has(projectId)) throw new Error("This project is being deleted. Wait for it to finish.");
@@ -197,6 +209,12 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
       // Reselecting a tab claims navigation without invalidating its pending read.
       navigationRevision += 1;
       return current.projectDetail !== null;
+    }
+    if (!current.openProjectIds.includes(projectId)) {
+      const revision = navigationRevision;
+      const prompt = duplicatePrompt(current, current.projects.find(item => item.meta.id === projectId));
+      if (prompt && (!await prompt || revision !== navigationRevision || deletingProjects.has(projectId)
+        || !get(state).projects.some(item => item.meta.id === projectId))) return false;
     }
     return loadProjectDetail(projectId);
   }
@@ -272,6 +290,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
     if (!current.pendingFilePaths.length) throw new Error("Select a CSV, JSON, JSONL, or NDJSON file first.");
     if (current.creating) throw new Error("Files are already being imported.");
     const navigationAtStart = navigationRevision;
+    let lastOpened: string | undefined;
     const paths = [...current.pendingFilePaths];
     const importOptions = { ...current.pendingImportOptions };
     const result: ProjectImportResult = { imported: [], failures: [], cancelled: false };
@@ -293,6 +312,17 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
           });
           result.imported.push(summary);
           if (disposed) continue;
+          importRequestId = null;
+          let open = true;
+          try {
+            const prompt = duplicatePrompt(get(state), summary);
+            if (prompt) open = await prompt;
+          } catch (error) {
+            open = false;
+            result.openError = errorMessage(error, "Could not confirm opening the duplicate project.");
+          }
+          if (disposed) continue;
+          if (open) lastOpened = summary.meta.id;
           // A list read started before this import may omit its new project.
           // Supersede it and refresh the complete list once the batch finishes.
           listGeneration += 1;
@@ -301,7 +331,7 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
           state.update((value) => ({
             ...value, projects: [summary, ...value.projects.filter((item) => item.meta.id !== summary.meta.id)],
             isLoadingProjects: false,
-            openProjectIds: value.openProjectIds.includes(summary.meta.id)
+            openProjectIds: !open || value.openProjectIds.includes(summary.meta.id)
               ? value.openProjectIds : [...value.openProjectIds, summary.meta.id],
           }));
         } catch (error) {
@@ -330,10 +360,9 @@ export function createProjectController(backend: Backend, canAutoNavigate = () =
       } else resetPending();
       // A user may navigate or start a note while importing. Keep the new tabs
       // available without replacing a newer choice or a view with an unsaved draft.
-      const last = result.imported.at(-1);
-      if (last) {
-        if (navigationAtStart === navigationRevision && get(state).openProjectIds.includes(last.meta.id) && canAutoNavigate()) {
-          try { await loadProjectDetail(last.meta.id); }
+      if (result.imported.length) {
+        if (lastOpened && navigationAtStart === navigationRevision && get(state).openProjectIds.includes(lastOpened) && canAutoNavigate()) {
+          try { await loadProjectDetail(lastOpened); }
           catch (error) { result.openError = errorMessage(error, "Could not open the imported project."); }
         }
         try { await loadProjects(true); }

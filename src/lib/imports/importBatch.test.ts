@@ -457,3 +457,28 @@ test("normal close drains the whole accepted batch through the actual native bac
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("identical source bytes can open as independent projects without prompting on tab switches", async () => {
+  const { backend, projects } = fixture();
+  const prompts: string[][] = [];
+  const controller = createProjectController(backend, undefined, async (...names) => {
+    prompts.push(names);
+    return prompts.length > 1;
+  });
+  const create = backend.createProject;
+  backend.createProject = async args => {
+    const project = await create(args);
+    project.meta.source_sha256 = "a".repeat(64);
+    return project;
+  };
+  controller.setPendingFiles(["access.csv", "copy.csv"]);
+  const result = await controller.createProjects();
+  assert.equal(result.imported.length, 2);
+  assert.equal(projects.length, 2);
+  assert.deepEqual(get(controller.state).openProjectIds, ["access.csv"]);
+  assert.equal(get(controller.state).selectedProjectId, "access.csv");
+  assert.equal(await controller.selectProject("copy.csv"), true);
+  assert.equal(await controller.selectProject("access.csv"), true);
+  assert.deepEqual(get(controller.state).openProjectIds, ["access.csv", "copy.csv"]);
+  assert.deepEqual(prompts, [["copy.csv", "access.csv"], ["copy.csv", "access.csv"]]);
+});

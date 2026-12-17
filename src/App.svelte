@@ -5,7 +5,7 @@
   import { listen } from '@tauri-apps/api/event';
   import { getCurrentWebview } from '@tauri-apps/api/webview';
   import type { UnlistenFn } from '@tauri-apps/api/event';
-  import { open } from '@tauri-apps/plugin-dialog';
+  import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { annotationVersions } from './lib/annotations/annotationVersions';
   import { createBackend } from './lib/backend';
   import { listenToJobEvents } from './lib/jobEvents';
@@ -37,7 +37,11 @@
   // The window's native close guard is installed before any editable UI opens.
   sealSaveAdmission();
   const backend: Backend = createBackend();
-  const projectController = createProjectController(backend, canAutoNavigate);
+  const projectController = createProjectController(backend, canAutoNavigate, (name, existing) =>
+    confirm(`“${name}” has the same SHA-256 as the open log “${existing}”. Open it in a separate tab?
+
+The project stays in Recent either way.`,
+      { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }));
   const projectState = projectController.state;
   const canCreateProject = projectController.canCreateProject;
   const projectExports = createProjectExports(backend, queueToast, showToast);
