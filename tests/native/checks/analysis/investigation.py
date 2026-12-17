@@ -21,7 +21,7 @@ def verify_investigation(web, data, root, evidence):
         ), encoding="utf-8")
         cases.append(web.command("create_project", {"path": str(path)})["meta"])
     first, second = cases
-    undated = root / f"vpn-{uuid.uuid4().hex[:8]}.csv"
+    undated = root / f"vpn-{uuid.uuid4().hex}.csv"
     undated.write_text("account,ip\ntoken-x7,192.0.2.1\nother,192.0.2.2\n", encoding="utf-8")
     vpn = web.command("create_project", {"path": str(undated)})["meta"]
     cases.append(vpn)
@@ -59,6 +59,15 @@ def verify_investigation(web, data, root, evidence):
 
     total_logs = len(_tabs(web))
 
+    def check_temporary_tab(project_id):
+        assert web.script("""
+          const tab=document.getElementById('project-tab-'+arguments[0]);
+          const icon=tab.querySelector('.temporary-icon');
+          const original=document.getElementById('project-tab-'+arguments[1]);
+          return Math.round(icon?.getBoundingClientRect().width)===Number(icon?.getAttribute('width')) && !original.querySelector('.temporary-icon')
+            && tab.title.includes('Export before closing') && tab.getAttribute('aria-label').includes('Temporary result');
+        """, project_id, first["id"]), "Only temporary results are marked, including inactive tabs"
+
     def search():
         _open_cell_menu(web, first["columns"][1]["id"])
         _settle(web)
@@ -73,6 +82,7 @@ def verify_investigation(web, data, root, evidence):
     web.named("1 ↗", dialog)
     matches = wait_for(lambda: _active(web), lambda tab: tab and tab not in previous, "undated matches tab", 10)
     web.results(1)
+    check_temporary_tab(matches)
     web.click(web.node('.data-row[data-row-index="0"] .stickyData'))
     web.named("Go to source row", ".row-detail-dialog")
     wait_for(lambda: _active(web), lambda tab: tab == vpn["id"], "open the matching source log")
@@ -110,6 +120,7 @@ def verify_investigation(web, data, root, evidence):
     web.wait_ipc("locate_project_row", checkpoint, {"projectId": second["id"], "rowIndex": 0})
     assert web.results(1)["search"] == "xyz"
     web.node('.data-row[data-row-index="0"] .index[aria-current="location"]')
+    check_temporary_tab(result)
     web.named("Close Unified timeline.csv")
     wait_for_tab_closed(web, result)
     open_project(web, data["name"])

@@ -12,6 +12,8 @@
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
   export let tabLabels = new Map<string, string>();
+  const temporaryHint = 'Temporary result. Export before closing this tab to keep the data and annotations.';
+  $: temporaryIds = new Set(temporaryProjectIds);
   const filename = (project: ProjectSummary) => project.meta.source_file_name || project.meta.name;
   $: label = (project: ProjectSummary) => tabLabels.get(project.meta.id) || filename(project);
   let tabList: HTMLDivElement;
@@ -108,7 +110,7 @@
 
   // Counts/annotations may replace summary objects without changing tab layout.
   // Those updates must not move a manually scrolled strip back to its selection.
-  $: layoutKey = JSON.stringify([selectedProjectId, projects.map((project) => [project.meta.id, label(project)])]);
+  $: layoutKey = JSON.stringify([selectedProjectId, temporaryProjectIds, projects.map((project) => [project.meta.id, label(project)])]);
   $: void refreshLayout(layoutKey);
 
   const scrollTabs = (direction: -1 | 1) => {
@@ -158,6 +160,7 @@
   <div class="project-tabs" bind:this={tabList} role="tablist" aria-label="Open projects"
     on:wheel|nonpassive={handleWheel} on:scroll={updateScrollEdges}>
     {#each projects as project, index (project.meta.id)}
+      {@const temporary = temporaryIds.has(project.meta.id)}
       <div class="project-tab" class:active={selectedProjectId === project.meta.id} role="presentation">
         <button
           class="tab-label"
@@ -169,16 +172,27 @@
           aria-haspopup="menu" aria-expanded={menuState?.projectId === project.meta.id}
           tabindex={selectedProjectId === project.meta.id || (!selectedProjectId && index === 0) ? 0 : -1}
           disabled={busy}
-          title={label(project)}
+          title={temporary ? `${label(project)}\n${temporaryHint}` : label(project)}
+          aria-label={temporary ? `Temporary result · ${label(project)}` : undefined}
           on:click={() => selectProject(project.meta.id)}
           on:contextmenu={(event) => openMenu(event, project.meta.id)}
           on:keydown={(event) => navigate(event, index)}
-        ><span>{filename(project)}</span>{label(project).slice(filename(project).length)}</button>
+        >
+          {#if temporary}
+            <svg class="temporary-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"
+              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v1M13 2v6h6" />
+              <circle cx="17" cy="17" r="5.5" />
+              <path d="M17 14v3l2 1" />
+            </svg>
+          {/if}
+          <span>{filename(project)}</span>{label(project).slice(filename(project).length)}
+        </button>
         <button
           class="tab-close"
           type="button"
           aria-label={`Close ${label(project)}`}
-          title={temporaryProjectIds.includes(project.meta.id) ? 'Close temporary CSV; export to keep it' : 'Close tab; saved project and annotations are kept'}
+          title={temporary ? 'Close and remove this temporary result' : 'Close tab and keep the project and annotations'}
           tabindex={selectedProjectId === project.meta.id ? 0 : -1}
           disabled={busy} aria-haspopup="menu"
           on:click={() => closeProject(project.meta.id)}
@@ -216,6 +230,7 @@
   button { height: 27px; border: 0; border-radius: 0; background: transparent; color: inherit; box-shadow: none; }
   .tab-label { display: flex; align-items: center; min-width: 0; padding: 2px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; text-align: left; }
   .tab-label span { overflow: hidden; text-overflow: ellipsis; margin-right: 3px; }
+  .temporary-icon { flex: none; margin-right: 5px; color: var(--accent); }
   .tab-close { display: flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; padding: 0; }
   .tab-scroll { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; padding: 0; color: var(--muted); }
   .tab-scroll:disabled { opacity: .3; cursor: default; }
