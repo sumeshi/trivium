@@ -40,11 +40,17 @@ def verify_timeline_gestures(web: WorkspaceView, data: dict[str, Any], report: d
         wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "histogram"), None), lambda entry: bool(entry and "result" in entry), f"{action} completes")
     def drag_period() -> None:
         point = web.script("const r=document.querySelector('.timeline-svg').getBoundingClientRect();return {x:Math.round(r.left+r.width*.3),to:Math.round(r.left+r.width*.7),y:Math.round(r.top+r.height*.5)};")
-        web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse", "parameters": {"pointerType": "mouse"}, "actions": [
+        mouse = {"type": "pointer", "id": "native-mouse", "parameters": {"pointerType": "mouse"}}
+        web.request("POST", web.route("actions"), {"actions": [{**mouse, "actions": [
             {"type": "pointerMove", "x": point["x"], "y": point["y"], "duration": 0, "origin": "viewport"},
-            {"type": "pointerDown", "button": 0}, {"type": "pointerMove", "x": point["to"], "y": point["y"], "duration": 150, "origin": "viewport"},
-            {"type": "pointerUp", "button": 0}
+            {"type": "pointerDown", "button": 0},
+            {"type": "pointerMove", "x": point["to"], "y": point["y"], "duration": 150, "origin": "viewport"}
         ]}]})
+        try:
+            overlay = web.node(".timeline-svg .selection")
+            assert web.script("return Number(getComputedStyle(arguments[0]).fillOpacity) < 1", overlay), "Bars remain visible while dragging"
+        finally:
+            web.request("POST", web.route("actions"), {"actions": [{**mouse, "actions": [{"type": "pointerUp", "button": 0}]}]})
 
     def show_full_period() -> None:
         start = web.checkpoint()

@@ -50,11 +50,11 @@ test("timeline labels distinguish literal whitespace and reserved labels from em
   assert.equal(timelineTagLabel("line\nbreak"), '"line\\nbreak"');
 });
 
-test("normal drawer widths have an intermediate axis label and exact nanosecond endpoints", () => {
+test("a normal drawer fits five ticks and a narrow one keeps the midpoint and exact endpoints", () => {
   const range = { min: "2026-11-12T00:00:00.000000001", max: "2026-11-12T00:00:00.000000101" };
-  const narrow = timelineAxisTicks(range, 340), wide = timelineAxisTicks(range, 1000);
+  const narrow = timelineAxisTicks(range, 340), wide = timelineAxisTicks(range, 538);
   assert.equal(narrow.length, 3);
-  assert.equal(wide.length, 5);
+  assert.deepEqual(wide.map(tick => tick.position), [0, .25, .5, .75, 1]);
   assert.deepEqual(narrow.map((tick) => tick.position), [0, .5, 1]);
   assert.equal(parseTimelineNanos(narrow[1].value)! - parseTimelineNanos(range.min)!, 50n);
   assert.equal(narrow[0].secondary, ".000000001");
@@ -64,6 +64,7 @@ test("normal drawer widths have an intermediate axis label and exact nanosecond 
 
 test("axis dates distinguish midnight crossings and offset values normalize only for display", () => {
   const ticks = timelineAxisTicks({ min: "2026-11-12T23:59:59.000000001Z", max: "2026-11-13T09:00:01.000000001+09:00" }, 500);
+  assert.equal(ticks.length, 3);
   assert.equal(ticks[0].secondary, "2026-11-12");
   assert.equal(ticks.at(-1)!.secondary, "2026-11-13");
   assert.equal(ticks.at(-1)!.primary, "00:00:01");
@@ -92,12 +93,12 @@ test("quantized ticks inspect their exact instants even when pointer coordinates
   const range = { min: "2026-11-12T00:00:00", max: "2026-11-12T00:00:00.000000003" };
   const width = 538;
   const ticks = timelineAxisTicks(range, width, 60);
-  assert.deepEqual(ticks.map(tick => tick.position), [0, 1 / 3, 1]);
+  assert.deepEqual(ticks.map(tick => tick.position), [0, 1 / 3, 2 / 3, 1]);
   const offsets = ticks.map(tick => parseTimelineNanos(tick.value)! - parseTimelineNanos(range.min)!);
-  assert.deepEqual(offsets, [0n, 1n, 3n]);
+  assert.deepEqual(offsets, [0n, 1n, 2n, 3n]);
   for (const [index, tick] of ticks.entries()) {
     const closestPixel = Math.round(tick.x) / width;
-    assert.equal(timelineBucketAt(closestPixel, 60, 3n), [0, 20, 59][index]);
+    assert.equal(timelineBucketAt(closestPixel, 60, 3n), [0, 20, 40, 59][index]);
   }
   assert.equal(timelineBucketAt(.5, 60, 6_000_000_000n), 30);
   assert.equal(timelineBucketAt(.5, 1, 0n), 0);

@@ -87,11 +87,15 @@ export function timelineAxisTicks(range: TimelineRange | null, width: number, bu
   const domain = timelineDomain(range);
   if (!domain) return [];
   const { first, span } = domain;
-  const desired = width >= 720 ? 5 : 3;
-  // A sub-nanosecond duplicate label is impossible; narrow spans use fewer
-  // unique ticks rather than repeating keys or inventing fractional precision.
-  const count = span < BigInt(desired) ? Number(span) + 1 : desired;
   const subsecond = span < 1_000_000_000n;
+  let count = span < 4n ? Number(span) + 1 : 5;
+  while (count > 2) {
+    // The edge label and half its neighbour must fit in the shortest interval.
+    const step = span / BigInt(count - 1);
+    const gap = !subsecond && step < 1_000_000_000n ? 190 : 115;
+    if (width * Number(step) / Number(span) >= gap) break;
+    count = count === 5 ? 3 : count - 1;
+  }
   const fractionalClock = !subsecond && span < BigInt(count - 1) * 1_000_000_000n;
   const quantized = isQuantizedSpan(span, bucketCount);
   return Array.from({ length: count }, (_, index) => {

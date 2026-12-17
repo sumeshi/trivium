@@ -217,8 +217,8 @@
 
   const bucketTitle = (bucket: HistogramBucket, mode: typeof view, tags: ReturnType<typeof timelineTagCounts> | null = null) => {
     const total = `[${bucket.start}, ${bucket.end}${bucket.end_inclusive ? "]" : ")"}\nTotal: ${bucket.count}`;
-    if (mode === "tags") return tags ? `${total} · ${tags.map(({ tag, count }) => `${timelineTagLabel(tag)}: ${count}`).join(" · ")}` : total;
-    return `${total} · Critical: ${bucket.flags.critical} · Suspicious: ${bucket.flags.suspicious} · Safe: ${bucket.flags.safe} · Unflagged: ${bucket.flags.unflagged}`;
+    if (mode === "tags") return tags ? `${total}\n${tags.map(({ tag, count }) => `${timelineTagLabel(tag)}: ${count}`).join("\n")}` : total;
+    return `${total}\nCritical: ${bucket.flags.critical}\nSuspicious: ${bucket.flags.suspicious}\nSafe: ${bucket.flags.safe}\nUnflagged: ${bucket.flags.unflagged}`;
   };
 
   const barHeight = (count: number, max: number) => max > 0 ? (count / max) * (PLOT_BOTTOM - PLOT_TOP) : 0;
@@ -542,7 +542,7 @@
         </details>
       {:else}
         <p class="condition-count">{loading ? "Loading timeline…" : column ? "No datetime events." : "No time column selected."}</p>
-        {#if histogram}<p class="condition-count">Missing {histogram.missing.toLocaleString()} · Unparseable {histogram.invalid.toLocaleString()}</p>{/if}
+        {#if histogram}<p class="condition-count">Missing {histogram.missing.toLocaleString()}, Unparseable {histogram.invalid.toLocaleString()}</p>{/if}
       {/if}
     {/if}
   </div>
@@ -584,7 +584,7 @@
   .timeline-detail-counts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; font-size: 10.5px; font-variant-numeric: tabular-nums; }
   .bar { opacity: .85; }
   .timeline-bucket:hover .bar, .timeline-bucket.inspected .bar { opacity: 1; }
-  .selection { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; pointer-events: none; }
+  .selection { fill: var(--accent); fill-opacity: .16; stroke: var(--accent); stroke-width: 1; pointer-events: none; }
   .axis { stroke: var(--border); stroke-width: 1; }
   .axis-label { fill: var(--muted); font-size: 11px; }
   .bucket-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 180px; overflow: auto; }
