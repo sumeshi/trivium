@@ -131,7 +131,7 @@ mockIPC(command=>{
  return new Promise((_,reject)=>{rejectRead=reject;started();});
 });
 const panel=await mountHeadless(await compileHeadless('filters/PresetControls'));
-const applying=panel.$capture_state().applyPreset();
+const applying=panel.$capture_state().loadPreset();
 await entered;
 let drained=false;
 const closing=flushAllSaves().then(()=>{drained=true;});
@@ -162,7 +162,7 @@ const readStarted=new Promise(resolve=>{startRead=resolve;});
 const api={loadViewState:()=>restoring,saveViewState:async args=>{viewWrites.push(args.state);},cancelRequest:async()=>0,
  savePreset:async payload=>{exported.push(payload);},
  loadPreset:async()=>{loads++;startRead();await reading;
-  return {condition:null,hiddenColumns:['c1'],columnWidths:{c1:347},sortKey:null,sortDirection:'asc',unknown_columns:[],
+  return {version:'0.7.0',condition:null,hiddenColumns:['c1'],columnWidths:{c1:347},sortKey:null,sortDirection:'asc',unknown_columns:[],
     filters:{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true}};},
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:1,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0}},
@@ -188,7 +188,7 @@ const Filters=await compileHeadless('filters/FilterControls');
 const controls=await mountHeadless(Filters);
 controls.$inject_state({presetControls:panel,activeTool:'presets'});project.$inject_state({filterControls:controls});
 await panel.$capture_state().savePreset();
-await panel.$capture_state().applyPreset();
+await panel.$capture_state().loadPreset();
 assert.equal(pickers,0,'an uninitialized view cannot open a preset picker');
 assert.equal(loads,0);assert.deepEqual(exported,[],'temporary defaults cannot escape into a saved file');
 assert.equal(get(workspace.search),'');
@@ -196,7 +196,7 @@ release({status:'ok',state:original});await settle();
 assert.equal(project.$capture_state().initialized,true);
 assert.equal(get(workspace.search),'saved-original');
 panel.$set({ready:project.$capture_state().initialized});await tick();
-const loadingPreset=panel.$capture_state().applyPreset();
+const loadingPreset=panel.$capture_state().loadPreset();
 await pickerStarted;
 assert.equal(project.canAutoNavigate(),false,'an automatic result must not displace the pending Open dialog');
 assert.equal(controls.$capture_state().closeTool(false),false,'the owning tool stays mounted while its picker is active');
@@ -213,6 +213,10 @@ controls.$capture_state().handleEscape({key:'Escape',defaultPrevented:false,
 assert.equal(escapeConsumed,true);
 assert.equal(controls.$capture_state().activeTool,'presets');
 readPreset();await loadingPreset;await settle();
+assert.equal(get(workspace.search),'saved-original');
+assert.equal(panel.$capture_state().preview.data.version,'0.7.0');
+panel.$capture_state().applyPreset();await settle();
+assert.equal(panel.$capture_state().preview,null);
 assert.equal(project.canAutoNavigate(),true);
 assert.equal(controls.$capture_state().closeTool(false),true);
 assert.equal(pickers,1);assert.equal(loads,1);

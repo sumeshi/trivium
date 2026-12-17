@@ -7,3 +7,5 @@ For larger changes, please open an issue before starting so we can discuss wheth
 ## Development
 
 To work on the app, reopen the repository in the [Dev Container](.devcontainer/devcontainer.json).
+
+For UI changes, reuse [shared components](src/lib/components) and follow the [color guidelines](src/app.css) across themes.

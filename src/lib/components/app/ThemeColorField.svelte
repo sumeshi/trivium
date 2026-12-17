@@ -25,5 +25,5 @@
   .color-swatch { width: 28px; padding: 2px; cursor: pointer; }
   .color-code { width: 86px; padding: 3px 6px; font: 11px var(--font-mono); }
   .color-code.invalid { border-color: var(--danger); }
-  input:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>

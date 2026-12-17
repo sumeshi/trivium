@@ -101,7 +101,7 @@
 
 <svelte:window on:mousedown={outside} on:focusin={outside} on:scroll|capture={scrolling} on:resize={() => close()} />
 
-<div class="cell-context-menu column-context-menu" bind:this={menu}
+<div class="popover cell-context-menu column-context-menu" bind:this={menu}
   style={`left: ${left}px; top: ${top}px;`} role="menu" aria-label={`${showingOffsets ? 'UTC offset' : 'Column actions'}: ${label}`}
   data-column-kind={columnKind ?? 'unknown'}
   on:keydown={keydown} tabindex="-1">

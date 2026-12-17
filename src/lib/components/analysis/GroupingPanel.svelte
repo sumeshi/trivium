@@ -430,7 +430,7 @@
       </nav>
     {/if}
   {:else if !loading && !error}
-    <p class="group-summary">Choose a column to group.</p>
+    <p class="group-summary">No grouping columns selected.</p>
   {/if}
 </section>
 

@@ -28,7 +28,7 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     web.write('input[aria-label="Find a column"]', "")
     assert web.script("return document.querySelectorAll('#visible-column-menu li').length;") == 27
     assert web.script("return [...document.querySelectorAll('#visible-column-menu li input')].every(e=>e.checked);")
-    web.named("Done", "#visible-column-menu")
+    web.named("Close visible columns", "#visible-column-menu")
     after = web.query()
     assert all(before.get(key) == after.get(key) for key in ["search", "searchColumns", "condition", "flagFilter"]), (before, after)
     sha = web.element('[aria-label="Copy full SHA-256"]')
@@ -46,7 +46,7 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     web.named("Choose visible columns")
     web.write('input[aria-label="Find a column"]', "col_27")
     web.click(web.element('#visible-column-menu li input'))
-    web.named("Done", "#visible-column-menu")
+    web.named("Close visible columns", "#visible-column-menu")
     wait_for(lambda: web.command("load_view_state", {"projectId": data["id"]}, request=True)["state"],
              lambda state: bool(state and reveal_column in state.get("hiddenColumns", [])),
              "hidden column is included in the saved view before reopening")
@@ -62,7 +62,7 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     web.named("Choose visible columns")
     web.write('input[aria-label="Find a column"]', "col_27")
     web.click(web.element('#visible-column-menu li input'))
-    web.named("Done", "#visible-column-menu")
+    web.named("Close visible columns", "#visible-column-menu")
     web.horizontal(web.script("const e=document.querySelector('.virtual-viewport');return e.scrollWidth-e.clientWidth-e.scrollLeft;"))
     revealed = wait_for(lambda: web.script("const cell=document.querySelector('.data-row:not(.loading) [data-column-id=\"'+arguments[0]+'\"] .cell-text');return cell?{row:Number(cell.closest('.data-row').dataset.rowIndex),text:cell.textContent.trim()}:null;", reveal_column),
                         lambda value: bool(value and value["text"] and value["text"] != "Loading…"),

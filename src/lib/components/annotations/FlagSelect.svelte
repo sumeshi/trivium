@@ -144,7 +144,7 @@
   </button>
   {#if expanded && menuPosition}
     <ul
-      class="flag-select-menu"
+      class="popover flag-select-menu"
       role="listbox"
       aria-label="Flag options"
       bind:this={menuEl}

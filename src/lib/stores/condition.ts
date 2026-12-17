@@ -146,17 +146,24 @@ export function createConditionState(scope: {
     const nodes = ids.map(id => root.children.find(node => node.id === id));
     return nodes.every(Boolean) ? JSON.stringify(nodes) : null;
   };
-  const missingConditions = (root: EditorGroup, children: EditorCondition[]) => {
-    const seen = new Set(root.kind === "and" ? root.children.map(node => JSON.stringify(toNode(node))) : []);
+  const keyOf = (node: EditorNode) => node.type === "format"
+    ? JSON.stringify([node.columns, formatDefinitionKey(node.format), node.negated, node.equals])
+    : JSON.stringify(toNode(node));
+  const missingConditions = (root: EditorGroup, children: EditorNode[]) => {
+    const seen = new Set(root.kind === "and" ? root.children.map(keyOf) : []);
     return children.filter(node => {
-      const condition = toNode(node);
-      if (!condition) return true;
-      const key = JSON.stringify(condition);
+      const key = keyOf(node);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
   };
+  function narrow(children: EditorNode[]): boolean {
+    const added = missingConditions(get(tree), children);
+    if (!added.length) return false;
+    conditionTree.update(root => appendConditionsAnd(root, added));
+    return true;
+  }
   const groupPathPresent = (root: EditorGroup, expected: EditorCondition[]) =>
     root.kind === "and" && missingConditions(root, expected).length === 0;
 
@@ -232,19 +239,12 @@ export function createConditionState(scope: {
       type: "condition", id: crypto.randomUUID(), column, op: "in", value,
       exact: true, negated: false,
     }));
-    conditionTree.update(root => appendConditionsAnd(root, missingConditions(root, children)));
+    narrow(children);
   }
 
   /** Tags are literal annotation values, independent of the text search scope. */
   function addTagFilter(tag: string): boolean {
-    let added = false;
-    conditionTree.update(root => {
-      if (root.kind === "and" && root.children.some(child =>
-        child.type === "tag" && !child.negated && child.tag === tag)) return root;
-      added = true;
-      return appendConditionsAnd(root, [{ type: "tag", id: crypto.randomUUID(), tag, negated: false }]);
-    });
-    return added;
+    return narrow([{ type: "tag", id: crypto.randomUUID(), tag, negated: false }]);
   }
 
   /** One replaceable group drilldown; repeated clicks do not add more Rules. */
@@ -384,12 +384,12 @@ export function createConditionState(scope: {
     }) as EditorGroup);
   }
 
-  function addFormatCondition(groupId: string, columns: readonly string[], format: FormatDefinition, equals?: string): void {
+  function filterByFormat(columns: readonly string[], format: FormatDefinition, equals?: string): boolean {
+    if (!columns.length) return false;
     const child: EditorFormatCondition = { type: "format", id: crypto.randomUUID(),
       columns: [...columns], format: structuredClone(format), negated: false,
       ...(equals === undefined ? {} : { equals }) };
-    edit(root => mapNode(root, node => node.type === "group" && node.id === groupId
-      ? { ...node, children: [...node.children, child] } : node) as EditorGroup);
+    return narrow([child]);
   }
 
   const patternColumns = derived([scope.columns ?? writable<readonly string[]>([]),
@@ -542,7 +542,7 @@ export function createConditionState(scope: {
     snapshotGroupFilter, restoreGroupFilter,
     filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition,
     filterByRange, activePeriod, clearTimelineRange, addCondition, addGroup,
-    addFormatCondition, setConditionFormat, patchFormatCondition, addTagFilter, patchTagCondition,
+    filterByFormat, setConditionFormat, patchFormatCondition, addTagFilter, patchTagCondition,
     patternSnippets, addPatternSnippet, removePatternSnippet,
     removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelHeader from '../PanelHeader.svelte';
   import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
@@ -157,12 +158,11 @@
   onDestroy(cancelEditing);
 </script>
 
-<div class="appearance-backdrop" role="presentation">
+<div class="dialog-backdrop appearance-backdrop" role="presentation">
   <!-- This modal owns the keyboard focus loop and prevents table shortcuts. -->
-  <div bind:this={dialog} class="appearance-dialog" role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="appearance-title" tabindex="-1" on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end}>
-    <header><h2 id="appearance-title">Appearance</h2>
-      <button class="close" aria-label="Close appearance" title="Close" disabled={busy} on:click={() => dispatch('close')}>×</button>
-    </header>
+  <div bind:this={dialog} class="dialog-surface appearance-dialog" role="dialog" aria-modal="true" aria-busy={busy} aria-labelledby="appearance-title" tabindex="-1" on:keydown={keydown} on:compositionstart={composition.start} on:compositionend={composition.end}>
+    <PanelHeader divided id="appearance-title" title="Appearance" closeLabel="Close appearance" closeTitle="Close"
+      disabled={busy} on:click={() => dispatch('close')} />
     <div class="appearance-content">
       <section class="settings-section" aria-labelledby="appearance-theme-title">
         <h3 id="appearance-theme-title">Theme</h3>
@@ -170,9 +170,9 @@
           {#each $themeOptions as option}<option value={option.value}>{option.label}</option>{/each}
         </select>
         <div class="actions dialog-actions">
-          <button bind:this={editColorsButton} disabled={busy || Boolean(draft)} on:click={editColors}>Edit colors</button>
-          <button disabled={busy || Boolean(draft)} on:click={importTheme}>Import JSON…</button>
-          <button disabled={busy || Boolean(draft)} on:click={exportCurrent}>Export theme…</button>
+          <button class="ghost" bind:this={editColorsButton} disabled={busy || Boolean(draft)} on:click={editColors}>Edit colors</button>
+          <button class="ghost" disabled={busy || Boolean(draft)} on:click={importTheme}>Import JSON…</button>
+          <button class="ghost" disabled={busy || Boolean(draft)} on:click={exportCurrent}>Export theme…</button>
         </div>
         {#if draft && paintedDraft}
           <div class="theme-editor" aria-label="Theme color editor" aria-busy={busy}>
@@ -186,8 +186,8 @@
             </fieldset>
             {#if contrastWarning}<p class="contrast-warning" role="status">{contrastWarning}</p>{/if}
             <div class="editor-actions dialog-actions">
-              <button class="reset-colors" disabled={busy} title="Restore the colors from when editing started" on:click={resetColors}>Reset colors</button>
-              <button disabled={busy} on:click={discardColors}>Cancel editing</button>
+              <button class="ghost reset-colors" disabled={busy} title="Restore the colors from when editing started" on:click={resetColors}>Reset colors</button>
+              <button class="ghost" disabled={busy} on:click={discardColors}>Cancel editing</button>
               <button class="primary" disabled={busy || !validDraft} on:click={saveColors}>Save theme</button>
             </div>
           </div>
@@ -195,8 +195,8 @@
       </section>
       <section class="settings-section" aria-labelledby="appearance-background-title">
         <div class="settings-heading"><h3 id="appearance-background-title">Table wallpaper</h3><span>PNG / JPEG / WebP</span></div>
-        <div class="actions dialog-actions"><button disabled={busy} on:click={chooseWallpaper}>Choose image…</button>
-          <button disabled={busy || !canRemoveWallpaper} on:click={() => run(clearWallpaper)}>Remove</button></div>
+        <div class="actions dialog-actions"><button class="ghost" disabled={busy} on:click={chooseWallpaper}>Choose image…</button>
+          <button class="ghost" disabled={busy || !canRemoveWallpaper} on:click={() => run(clearWallpaper)}>Remove</button></div>
         <label class="check"><input type="checkbox" disabled={busy || !$wallpaper.image} checked={$wallpaper.settings.enabled} on:change={event => changeWallpaper({ enabled: event.currentTarget.checked })} />Enable background</label>
         <div class="setting"><label for="wallpaper-strength">Strength</label><output for="wallpaper-strength">{$wallpaper.settings.strength}%</output></div>
         <input id="wallpaper-strength" type="range" min="0" max="100" step="1" disabled={busy || !$wallpaper.image} value={$wallpaper.settings.strength} on:input={event => changeWallpaper({ strength: Number(event.currentTarget.value) })} />
@@ -208,18 +208,15 @@
 </div>
 
 <style>
-  .appearance-backdrop { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 12%, transparent); }
-  .appearance-dialog { width: min(460px, 94vw); max-height: min(720px, 92vh); display: flex; flex-direction: column; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--fg); box-shadow: var(--shadow-strong); }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--border); }
-  h2 { margin: 0; font-size: 14px; font-weight: 600; }
-  .close { border: 0; background: transparent; color: var(--muted); font-size: 23px; width: 28px; height: 28px; padding: 0; }
+  .appearance-backdrop { z-index: 200; }
+  .appearance-dialog { width: min(460px, 94vw); max-height: min(720px, 92vh); display: flex; flex-direction: column; }
   .appearance-content { overflow-y: auto; min-height: 0; padding: 0 14px 12px; }
   .settings-section { display: grid; gap: 8px; padding: 13px 0; }
   .settings-section + .settings-section { border-top: 1px solid var(--border); }
   h3 { margin: 0; font-size: 12px; font-weight: 600; }
   .settings-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
   .settings-heading span { color: var(--muted); font-size: 10px; }
-  select, button { border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); color: var(--fg); padding: 5px 8px; font-size: 12px; }
+  select { border: 1px solid var(--border); border-radius: 4px; background: var(--surface-weak); color: var(--fg); padding: 5px 8px; font-size: 12px; }
   select { min-width: 100px; }
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .actions button { flex: 1 1 0; min-width: max-content; }
@@ -227,11 +224,10 @@
   .theme-name { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 7px; font-size: 11px; }
   .theme-name input { width: 100%; min-width: 0; height: 28px; padding: 4px 7px; font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
   .theme-name input[aria-invalid=true] { border-color: var(--danger); }
-  .theme-name input:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  .theme-name input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   fieldset { display: grid; gap: 3px; min-width: 0; margin: 0; padding: 0; border: 0; }
   .editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
   .editor-actions .reset-colors { margin-inline-end: auto; }
-  .editor-actions .primary { color: var(--accent-fill-text); background: var(--accent-fill); border-color: var(--accent-fill-border); }
   .contrast-warning { color: var(--warning); }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   .setting { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
@@ -241,5 +237,5 @@
   .status { margin-top: 5px; overflow-wrap: anywhere; }
   .error { color: var(--danger); }
   button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
-  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 </style>

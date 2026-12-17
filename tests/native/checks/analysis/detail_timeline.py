@@ -501,7 +501,7 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
         web.results(len(records))
         web.named("Choose visible columns")
         web.tap(web.node(f'#column-{hidden}'))
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
         report["followup_detail"] = _details(web, project_id, source.name, columns, records[0], len(records), evidence)

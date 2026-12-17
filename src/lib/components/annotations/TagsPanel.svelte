@@ -150,7 +150,7 @@
   .tag-filter { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 23px; width: 23px; height: 23px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--muted); }
   .tag-search, .tag-filter { cursor: pointer; }
   .tag-search:hover, .tag-filter:hover { border-color: var(--accent-border); background: var(--accent-soft); color: var(--fg); }
-  .tag-search:focus-visible, .tag-filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .tag-search:focus-visible, .tag-filter:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   nav { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding-top: 7px; color: var(--muted); }
   nav button[aria-disabled='true'] { opacity: .5; cursor: default; }
 </style>

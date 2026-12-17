@@ -109,12 +109,12 @@ def _header_and_search(web, data, evidence, report) -> None:
     web.named("Search syntax help")
     help_text = web.script("return document.querySelector('#search-syntax-help').textContent;")
     assert all(token in help_text for token in ("error timeout", "error | warning", "-noise", "column:value", "regular expressions")), help_text
-    web.named("Done", "#search-syntax-help")
+    web.named("Close search syntax", "#search-syntax-help")
     before = web.state()["headers"]
     web.named("Choose search columns")
     checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='cohort')?.querySelector('input');")
     web.click(checkbox)
-    web.named("Done", "#search-column-menu")
+    web.named("Close search columns", "#search-column-menu")
     web.write('[aria-label="Search rows"]', "keep")
     web.applied(search="keep", searchColumns=[data["columns"]["cohort"]])
     web.results(data["total"] - data["total"] // 5)
@@ -167,16 +167,15 @@ def _column_and_dates(web, data, report) -> None:
     """, offset)
     _valid_value_check(web, "datetime", "ge", offset, checkpoint)
     compact_help = web.script("""
-      const input=document.querySelector('.condition-value[aria-label="Value"]'),check=document.querySelector('.value-check'),help=document.querySelector('.value-help'),rules=document.querySelector('.rules-help');
+      const input=document.querySelector('.condition-value[aria-label="Value"]'),check=document.querySelector('.value-check'),help=document.querySelector('.value-help');
       return {checkHeight:check.getBoundingClientRect().height,lineHeight:parseFloat(getComputedStyle(check).lineHeight),
         helpWidth:help.getBoundingClientRect().width,helpHeight:help.getBoundingClientRect().height,
         described:input.getAttribute('aria-describedby').split(' ').includes(help.id),title:input.title,description:help.textContent,
-        extraHint:!!document.querySelector('.engine-hint'),rulesHeight:rules.getBoundingClientRect().height,rulesLineHeight:parseFloat(getComputedStyle(rules).lineHeight)};
+        extraHint:!!document.querySelector('.engine-hint')};
     """)
     assert compact_help["checkHeight"] == 0 and not compact_help["extraHint"], compact_help
     assert compact_help["helpWidth"] <= 1 and compact_help["helpHeight"] <= 1 and compact_help["described"], compact_help
     assert "9 fractional digits" in compact_help["title"] and compact_help["title"] == compact_help["description"], compact_help
-    assert compact_help["rulesHeight"] <= compact_help["rulesLineHeight"] + 1, compact_help
     web.named("Choose UTC date and time")
     assert web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').value;") == offset
     web.script("for(const [label,value] of [['UTC date','2026-11-12'],['UTC time','13:14:15']]){const e=document.querySelector('input[aria-label=\"'+label+'\"]');e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));}")
@@ -222,6 +221,16 @@ def _check_sticky(web, selector: str, label: str, *, query_loading: bool = False
     if query_loading:
         assert any(c["queryCovered"] for c in state["cells"]), "Pending query status must cover the body, not the header"
     return state
+
+
+def panel_style(web, selector: str) -> dict:
+    return web.script("""
+      const panel=arguments[0], box=getComputedStyle(panel);
+      const close=panel.querySelector('button.dialog-close[aria-label] svg').closest('button');
+      return {background:box.backgroundColor, color:box.color, border:box.borderTop,
+        outline:box.outlineStyle, radius:box.borderTopLeftRadius, shadow:box.boxShadow,
+        close:[close.offsetWidth,close.offsetHeight]};
+    """, web.node(selector))
 
 
 def _theme(web, name: str) -> None:

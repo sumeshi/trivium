@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from checks.table.column_pin import _key
-from checks.workspace.feedback import _settle
+from checks.workspace.feedback import _settle, panel_style
 from row_navigation import wait_for
 
 
@@ -130,6 +130,7 @@ def _tap_blank(web, selector: str) -> dict:
 
 def _verify_toolbar_popup_escape(web) -> None:
     web.drawer("Groups")
+    menus = {}
     for button, popup in ((".flag-trigger", "#flag-filter-menu"), (".column-picker>button", "#visible-column-menu"),
                           (".scope-trigger", "#search-column-menu"), (".search-help-trigger", "#search-syntax-help"),
                           (".patterns-trigger", "#search-pattern-menu")):
@@ -137,6 +138,8 @@ def _verify_toolbar_popup_escape(web) -> None:
         web.script("arguments[0].focus({preventScroll:true});", trigger)
         _key(web, "\ue007")
         wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);", popup), bool, f"{popup} opens")
+        if popup != "#flag-filter-menu":
+            menus[popup] = panel_style(web, popup)
         if popup == "#search-pattern-menu":
             web.named("New pattern", popup)
             web.write('[aria-label="Pattern name"]', "Keep this draft")
@@ -150,21 +153,22 @@ def _verify_toolbar_popup_escape(web) -> None:
             assert web.script("return document.querySelector('[aria-label=\"Pattern name\"]').value;") == "Keep this draft"
             web.named("Cancel", popup)
             _key(web, "\ue00c")
+    assert all(style == menus["#visible-column-menu"] for style in menus.values()), menus
     _key(web, "\ue00c")
     wait_for(lambda: web.script("return !document.querySelector('#analysis-drawer');"), bool, "a second Escape closes Groups")
 
 
-def _verify_column_chooser_done(web) -> None:
+def _verify_column_chooser_close(web) -> None:
     for button, popup, following in ((".scope-trigger", "#search-column-menu", ".search-help-trigger"),
                                      (".column-picker>button", "#visible-column-menu", ".export-button")):
         trigger = web.node(button)
         web.script("arguments[0].focus({preventScroll:true});", trigger)
         _key(web, "\ue007")
-        done = web.node(f'{popup} .search-popover-head button' if popup == '#search-column-menu' else f'{popup} .column-close')
-        web.script("arguments[0].focus({preventScroll:true});", done)
+        close = web.node(f'{popup} .dialog-close')
+        web.script("arguments[0].focus({preventScroll:true});", close)
         _key(web, "\ue007")
         wait_for(lambda: web.script("return !document.querySelector(arguments[0])&&document.activeElement===arguments[1];", popup, trigger),
-            bool, f"Done closes {popup} and restores the chooser button")
+            bool, f"Closing {popup} restores focus to the chooser button")
         _key(web, "\ue004")
         wait_for(lambda: web.script("return document.activeElement===document.querySelector(arguments[0]);", following),
             bool, "Tab continues from the chooser button")
@@ -295,7 +299,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
     assert web.script("return document.querySelector('#tool-tab-stats').getAttribute('aria-selected');") == "true", "Reopening a category keeps its last chosen tool"
     web.close_drawer()
     _verify_toolbar_popup_escape(web)
-    _verify_column_chooser_done(web)
+    _verify_column_chooser_close(web)
     _verify_toolbar_popup_tab_exit(web)
     _verify_workspace_options_keyboard(web)
     switches = []
@@ -336,7 +340,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
                 """)
                 assert popup["left"] >= 0 and popup["right"] <= popup["width"], popup
                 assert popup["top"] >= 0 and popup["bottom"] <= popup["height"], popup
-                web.named("Done", "#visible-column-menu")
+                web.named("Close visible columns", "#visible-column-menu")
             _tap_blank(web, '.project-title')
         web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
         _settle(web)
@@ -359,9 +363,9 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
         web.named("Choose visible columns")
         web.tap(web.node('input[aria-label="Find a column"]'))
         assert web.script("return !!document.querySelector('#analysis-drawer');"), "Column picker interactions keep the panel"
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
         web.named("Search syntax help")
-        web.named("Done", "#search-syntax-help")
+        web.named("Close search syntax", "#search-syntax-help")
         assert web.script("return !!document.querySelector('#analysis-drawer');"), "Other popovers are meaningful controls"
 
         web.tap(web.node('.data-row button[data-column-id]'))
@@ -395,11 +399,13 @@ def verify_condition_buttons(web, evidence: Path, report: dict) -> None:
         _settle(web)
         rules = web.script("""
           const root=document.querySelector('.condition-editor'),kind=root.querySelector('.group-kind'),s=getComputedStyle(kind);
-          return {help:root.querySelector('.rules-help')?.textContent.trim(),font:parseFloat(s.fontSize),
+          return {help:document.querySelector('#tool-tab-conditions').title,
+            empty:root.querySelector('.empty-group')?.textContent.trim(),inline:!!root.querySelector('.rules-help'),font:parseFloat(s.fontSize),
             width:kind.getBoundingClientRect().width,oldCount:!!root.querySelector('.condition-count'),
             oldMeaning:!!root.querySelector('.group-meaning'),toolbarPattern:!!root.querySelector('.group-toolbar .add-format')};
         """)
-        assert rules["help"] == "Changes apply automatically: show rows matching these rules.", rules
+        assert "Changes apply automatically" in rules["help"] and not rules["inline"], rules
+        assert rules["empty"] == "No filter rules defined.", rules
         assert rules["font"] == 11 and rules["width"] <= 60, rules
         assert not rules["oldCount"] and not rules["oldMeaning"] and not rules["toolbarPattern"], rules
         buttons = web.script("""

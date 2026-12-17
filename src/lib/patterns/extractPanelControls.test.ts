@@ -15,31 +15,39 @@ const Extract=await compileHeadless('patterns/ExtractPanel');
 const panel=await mountHeadless(Extract);
 `;
 
-test('Extract column popover dismisses independently and preserves its selected columns', () => runSvelteTest(fixture + String.raw`
-let triggerFocus=0,inputFocus=0;
-const picker={closest:()=>({getBoundingClientRect:()=>({bottom:800})}),getBoundingClientRect:()=>({bottom:200})};
-panel.$inject_state({columnPicker:picker,columnTrigger:{focus:()=>triggerFocus++},columnInput:{focus:()=>inputFocus++}});
+test('Extract includes hidden data by default and keeps selections in source order', () => runSvelteTest(fixture + String.raw`
+const Picker=await compileHeadless('filters/ColumnPicker');
+const {selected,selection}=panel.$capture_state();
+assert.deepEqual(selected,['first','second']);
+const picker=await mountHeadless(Picker,{columns:selected,labels:new Map(),selection,compact:true});
+picker.$on('change',({detail})=>panel.$set({selectedColumns:[...detail]}));
+picker.$capture_state().toggleColumn('first');
 await tick();
-let state=panel.$capture_state();
-assert.deepEqual(state.selected,['first','second'],'default extraction includes hidden data columns');
-await state.toggleColumns();
-assert.equal(panel.$capture_state().columnMenuOpen,true);
-assert.equal(inputFocus,1);
-state.toggleColumn('first');
+assert.deepEqual(panel.$capture_state().selected,['second']);
+panel.$set({selectedColumns:['second','first']});
 await tick();
-assert.deepEqual(panel.$capture_state().selectedColumns,['second']);
-state.outside({composedPath:()=>[picker]});
-assert.equal(panel.$capture_state().columnMenuOpen,true,'internal checkbox clicks keep the picker open');
-let prevented=0,stopped=0;
-state.escape({key:'Escape',preventDefault:()=>prevented++,stopPropagation:()=>stopped++});
-assert.equal(panel.$capture_state().columnMenuOpen,false);
-assert.equal(triggerFocus,1);
-assert.equal(prevented,1);
-assert.equal(stopped,1,'Escape is consumed before the parent drawer handler');
-assert.deepEqual(panel.$capture_state().selectedColumns,['second']);
-await state.toggleColumns();
-state.outside({composedPath:()=>[]});
-assert.equal(panel.$capture_state().columnMenuOpen,false);
+assert.deepEqual(panel.$capture_state().selected,['first','second']);
+picker.$destroy();panel.$destroy();workspace.dispose();
+`));
+
+test('Extract filters selected columns once across the whole expression without creating a tab', () => runSvelteTest(fixture + String.raw`
+const {get}=await import('svelte/store');
+const format={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
+workspace.filterByValues([{column:'first',value:'A'},{column:'first',value:'B'}]);
+workspace.conditionTree.update(root=>({...root,kind:'or'}));
+const before=get(workspace.conditionPayload);
+panel.$on('extract',()=>assert.fail('filtering opened a tab'));
+panel.$set({selectedColumns:['second'],scope:'all'});
+await tick();
+panel.$capture_state().filter(format);
+panel.$capture_state().filter(format);
+assert.deepEqual(get(workspace.conditionPayload),{kind:'and',children:[
+  before,{columns:['second'],format,negated:false},
+]});
+panel.$set({selectedColumns:[]});
+await tick();
+panel.$capture_state().filter({...format,pattern:'other'});
+assert.equal(get(workspace.conditionTree).children.length,2);
 panel.$destroy();workspace.dispose();
 `));
 

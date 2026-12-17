@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { errorMessage } from '../../errors';
@@ -36,7 +37,7 @@
   let fields: ReadonlyMap<string, DetailField> = new Map();
   let loadedKey = '';
   let copyingTarget: DetailTarget | null = null;
-  let closeButton: HTMLButtonElement | null = null;
+  let closeButton: HTMLButtonElement | undefined;
   let dialogEl: HTMLDivElement | null = null;
   let scrollEl: HTMLDivElement | null = null;
   let previousFocus: HTMLElement | null = null;
@@ -348,8 +349,8 @@
 <svelte:window on:keydown|capture={blockHistoryShortcut} />
 
 {#if $expandedCell}
-  <div class="cell-dialog-backdrop" role="presentation" on:click={handleBackdropClick}>
-    <div class="cell-dialog row-detail-dialog" role="dialog" aria-modal="true"
+  <div class="dialog-backdrop cell-dialog-backdrop" role="presentation" on:click={handleBackdropClick}>
+    <div class="dialog-surface cell-dialog row-detail-dialog" role="dialog" aria-modal="true"
       aria-labelledby="row-detail-title" tabindex="-1" bind:this={dialogEl} on:keydown={handleDialogKey}>
       <div class="cell-dialog-header">
         <h3 id="row-detail-title" class="row-detail-title">
@@ -368,7 +369,7 @@
           </button>
         {/if}
         <div class="row-detail-navigation">
-          <button type="button" class="ghost dialog-close" aria-label="Previous row" title="Previous row in current results"
+          <button type="button" class="ghost row-action" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
             on:click={(event) => moveRow(-1, event)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
@@ -376,26 +377,23 @@
           <span class="row-detail-position" role="status" aria-label="Position in current results" title="Position in current results">
             {navigationState.position === null ? '—' : `${navigationState.position + 1}/${navigationState.total}`}
           </span>
-          <button type="button" class="ghost dialog-close" aria-label="Next row" title="Next row in current results"
+          <button type="button" class="ghost row-action" aria-label="Next row" title="Next row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position >= navigationState.total - 1}
             on:click={(event) => moveRow(1, event)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg>
           </button>
-          <button type="button" class="ghost dialog-close" aria-label="Bookmark row"
+          <button type="button" class="ghost row-action" aria-label="Bookmark row"
             aria-pressed={$expandedCell.row.bookmarked} title={$expandedCell.row.bookmarked ? 'Remove bookmark' : 'Bookmark row'}
             disabled={!$backend} on:click={toggleBookmark}>
             <BookmarkIcon filled={$expandedCell.row.bookmarked} />
           </button>
-          <button type="button" class="ghost dialog-close" aria-label="Copy all fields"
+          <button type="button" class="ghost row-action" aria-label="Copy all fields"
             title={shownColumns.length < $orderedColumns.length ? 'Copy all fields, including hidden columns' : 'Copy all fields'}
             aria-busy={copyingTarget === $expandedCell} aria-disabled={copyingTarget === $expandedCell}
             disabled={!$backend || !$orderedColumns.length} on:click={copyAllFields}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
           </button>
-          <button type="button" class="ghost dialog-close" bind:this={closeButton}
-            aria-label="Close" title="Close row details" on:click={closeCell}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-          </button>
+          <PanelAction icon="close" label="Close" title="Close row details" bind:element={closeButton} on:click={closeCell} />
         </div>
       </div>
       {#if navigationState.error}<p class="memo-error" role="alert">{navigationState.error}</p>{/if}

@@ -429,7 +429,7 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
         _assert_rule_switch(web, 0, True)
         assert web.script("return [...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Save & apply'&&!e.disabled);"), "An On draft saves and applies"
         cell_layout = _editor_layout(web)
-        assert web.script("return [...document.querySelectorAll('.ioc-controls button')].find(button=>button.textContent.trim()==='Add rule')?.disabled;"), "A second new rule cannot replace an unsaved draft"
+        assert web.script("return [...document.querySelectorAll('.ioc-controls button')].find(button=>button.getAttribute('aria-label')==='Add rule')?.disabled;"), "A second new rule cannot replace an unsaved draft"
         web.write('[aria-label="Rule tag 1"]', "cell-review")
         web.close_drawer()
         _panel(web)

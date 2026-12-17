@@ -232,7 +232,7 @@
 />
 
 <div
-  class="cell-context-menu"
+  class="popover cell-context-menu"
   bind:this={menuEl}
   style={`left: ${left}px; top: ${top}px;`}
   role="menu"

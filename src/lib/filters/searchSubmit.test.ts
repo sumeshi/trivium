@@ -152,7 +152,9 @@ for(const [search,sortKey] of [['alpha','c2'],['beta','c2']]){
  backend.loadPreset=async()=>({filters:{search,searchColumns:[],flagFilter:'all',bookmarkedOnly:false},
    condition:null,unknown_columns:[],hiddenColumns:[],sortKey,sortDirection:'asc'});
  requests.length=0;
- await preset.$capture_state().applyPreset();await settle();
+ await preset.$capture_state().loadPreset();await settle();
+ assert.equal(requests.length,0,'previewing does not submit a search');
+ preset.$capture_state().applyPreset();await settle();
  assert.equal(preset.$capture_state().notice,'Preset applied.');
  assert.equal(pendingSearch().length,0);
  assert.deepEqual(requests.map(r=>[r.search,r.sortKey]),[[search,sortKey]]);

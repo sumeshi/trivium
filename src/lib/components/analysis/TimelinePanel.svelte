@@ -541,7 +541,7 @@
           </ol>
         </details>
       {:else}
-        <p class="condition-count">{loading ? "Loading timeline…" : column ? "No datetime events." : "Choose a column to analyze as datetime."}</p>
+        <p class="condition-count">{loading ? "Loading timeline…" : column ? "No datetime events." : "No time column selected."}</p>
         {#if histogram}<p class="condition-count">Missing {histogram.missing.toLocaleString()} · Unparseable {histogram.invalid.toLocaleString()}</p>{/if}
       {/if}
     {/if}
@@ -573,7 +573,7 @@
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
   .timeline-flag-marker { stroke: var(--surface-weak); stroke-width: .7; }
   .inspection-cursor { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; pointer-events: none; }
-  .timeline-svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .timeline-svg:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
   .timeline-bucket-detail { margin: 6px 0; padding: 6px 0; border-block: 1px solid var(--border); }
   .timeline-detail-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 3px; font-size: 11px; }
   .timeline-detail-heading span { font-variant-numeric: tabular-nums; }

@@ -29,6 +29,7 @@ export type IocEntry = Wire.IocEntry & { id?: string };
 export type ColumnKind = "null" | "int" | "float" | "datetime" | "string";
 export type PresetFilters = Omit<QueryFilters, "condition">;
 export interface PresetData {
+  version: string;
   name?: string | null;
   condition?: ConditionNode | null;
   hiddenColumns: string[];

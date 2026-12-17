@@ -236,5 +236,5 @@
   .tab-scroll:disabled { opacity: .3; cursor: default; }
   button:hover:not(:disabled) { background: var(--hover); }
   .tab-label:disabled, .tab-close:disabled { opacity: .5; cursor: wait; }
-  button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: -2px; }
+  button:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelAction from '../PanelAction.svelte';
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { FLAG_FILTER_OPTIONS } from '../../table/state';
@@ -57,16 +58,16 @@
     { id: 'annotations', label: 'Mark', first: 'bulk' },
   ] as const;
   const tools = [
-    { id: 'conditions', label: 'Rules', group: 'filters' },
-    { id: 'extract', label: 'Extract', group: 'filters' },
-    { id: 'presets', label: 'Presets', group: 'filters' },
-    { id: 'timeline', label: 'Timeline', group: 'analysis' },
-    { id: 'time', label: 'Time analysis', group: 'analysis' },
-    { id: 'stats', label: 'Column stats', group: 'analysis' },
-    { id: 'groups', label: 'Groups', group: 'analysis' },
-    { id: 'bulk', label: 'Bulk annotate', group: 'annotations' },
-    { id: 'iocs', label: 'IOC rules', group: 'annotations' },
-    { id: 'tags', label: 'Tags', group: 'annotations' },
+    { id: 'conditions', label: 'Rules', group: 'filters', help: 'Filter rows with AND and OR rules. Changes apply automatically.' },
+    { id: 'extract', label: 'Extract', group: 'filters', help: 'Filter by a pattern or open matching values in a new tab.' },
+    { id: 'presets', label: 'Presets', group: 'filters', help: 'Save a view or preview its filters, sorting and layout before applying it.' },
+    { id: 'timeline', label: 'Timeline', group: 'analysis', help: 'Plot events over time. Drag across intervals to filter rows.' },
+    { id: 'time', label: 'Time analysis', group: 'analysis', help: 'Find gaps between events. Click an interval to filter rows.' },
+    { id: 'stats', label: 'Column stats', group: 'analysis', help: 'Inspect value counts and rare values. Click a value to filter rows.' },
+    { id: 'groups', label: 'Groups', group: 'analysis', help: 'Group results by one or more columns and inspect matching rows.' },
+    { id: 'bulk', label: 'Bulk annotate', group: 'annotations', help: 'Apply flags, notes, tags or bookmarks to multiple rows.' },
+    { id: 'iocs', label: 'IOC rules', group: 'annotations', help: 'Manage indicator rules. Only the selected rule runs on save.' },
+    { id: 'tags', label: 'Tags', group: 'annotations', help: 'Count tags in the current results and filter by tag.' },
   ] as const;
   type Tool = typeof tools[number]['id'];
   type ToolGroup = typeof groups[number]['id'];
@@ -393,7 +394,7 @@
         {#if selectedFlags.length > 0}<span class="flag-filter-indicator" aria-hidden="true"></span>{/if}
       </button>
       {#if flagMenuOpen}
-        <div class="flag-menu" id="flag-filter-menu" role="group" aria-label="Flag filters">
+        <div class="popover flag-menu" id="flag-filter-menu" role="group" aria-label="Flag filters">
           {#each FLAG_FILTER_OPTIONS as option}
             <label class="flag-checkbox-option" class:active={selectedFlags.includes(option.value)}>
               <input type="checkbox" checked={selectedFlags.includes(option.value)}
@@ -422,7 +423,7 @@
     <div class="filter-secondary">
     <SearchControls bind:this={searchControls} on:open={() => { flagMenuOpen = columnsOpen = bookmarkMenuOpen = false; }} on:submit />
 
-    <ColumnPicker columns={$projectDetail?.columns ?? []} labels={$columnLabels} hidden={$hiddenColumns}
+    <ColumnPicker columns={$projectDetail?.columns ?? []} labels={$columnLabels} selection={$hiddenColumns} inverted
       bind:open={columnsOpen} on:open={() => { flagMenuOpen = bookmarkMenuOpen = false; searchControls?.close(); }}
       on:change={event => hiddenColumns.set(event.detail)} />
 
@@ -441,16 +442,11 @@
       bind:this={drawerEl} tabindex="-1" style={`top: ${toolbarHeight + 4}px;`}>
       <div class="analysis-head">
         <h3 id="analysis-tool-label">{categoryLabel}</h3>
-        <button type="button" class="analysis-close" aria-label="Close analysis panel"
-          title="Close panel" on:click={() => closeTool()}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="m6 6 12 12M6 18 18 6" />
-          </svg>
-        </button>
+        <PanelAction icon="close" label="Close analysis panel" title="Close panel" on:click={() => closeTool()} />
       </div>
       <div class="analysis-tabs" role="tablist" aria-label={`${categoryLabel} tools`}>
         {#each categoryTools as tool}
-          <button type="button" role="tab" id={`tool-tab-${tool.id}`} aria-selected={activeTool === tool.id}
+          <button type="button" role="tab" id={`tool-tab-${tool.id}`} title={tool.help} aria-selected={activeTool === tool.id}
             tabindex={activeTool === tool.id ? 0 : -1} aria-controls="analysis-tool-content"
             on:click={() => void selectTool(tool.id)} on:keydown={(event) => void moveToolTab(event, tool.id)}>{tool.label}</button>
         {/each}
@@ -557,21 +553,8 @@
   .analysis-tabs button:hover { color: var(--fg); background: var(--surface-weak); }
   .tool-groups { display: flex; align-items: center; flex: 0 0 auto; gap: 3px; margin-left: 3px; padding-left: 8px; border-left: 1px solid var(--border); }
   .export-button { width: 33px; min-width: 33px; padding: 0; justify-content: center; }
-  button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
-  .analysis-close {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 27px;
-    height: 27px;
-    padding: 0;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    color: var(--muted);
-    background: transparent;
-  }
-  .analysis-close:hover { background: var(--surface-weak); color: var(--fg); }
   .analysis-body { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
   .analysis-body.extract-content { display: flex; flex-direction: column; overflow: hidden; }
   .analysis-drawer-footer { flex: 0 0 auto; padding: 5px 10px; border-top: 1px solid var(--border); }

@@ -1,10 +1,12 @@
 <script lang="ts">
+  import PanelAction from '../PanelAction.svelte';
   import { chooseSaveDestination } from '../../saveDestination';
   import { errorMessage } from "../../errors";
   import { get } from 'svelte/store';
   import { open } from '@tauri-apps/plugin-dialog';
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import { applyPresetView, changedPresetLayout } from '../../presets/presetView';
+  import type { PresetData } from "../../types";
+  import { applyPresetView, changedPresetLayout, presetPreview } from '../../presets/presetView';
   import { presetFileName } from '../../presets/presetFileName';
   import { normalizeSearchText } from '../../filters/searchScope';
   import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
@@ -13,7 +15,7 @@
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
-    conditionPayload, backend, hiddenColumns, projectDetail, sortDirection, sortKey, columnOrder,
+    conditionPayload, backend, hiddenColumns, columnLabels, projectDetail, sortDirection, sortKey, columnOrder,
     search, searchColumns, flagFilter, bookmarkedOnly,
   } = workspace;
 
@@ -24,7 +26,8 @@
 
   let error = '';
   let notice = '';
-  let warning = '';
+  let preview: { projectId: string; name: string; data: PresetData } | null = null;
+  $: if (preview && (!ready || preview.projectId !== $projectDetail?.project.meta.id)) preview = null;
   let phase: 'choosing-destination' | 'writing-preset' | 'reading-preset' | null = null;
   let destroyed = false;
   onDestroy(() => { destroyed = true; });
@@ -37,7 +40,7 @@
   const clearMessages = () => {
     error = '';
     notice = '';
-    warning = '';
+    preview = null;
   };
 
   const savePreset = async () => {
@@ -89,7 +92,7 @@
     }
   };
 
-  const applyPreset = async () => {
+  const loadPreset = async () => {
     if (!ready || !$backend || !$projectDetail || phase) {
       return;
     }
@@ -113,43 +116,69 @@
         });
         if (!isCurrent()) return;
         if (preset.unknown_columns.length > 0) {
-          warning = `Unknown columns: ${preset.unknown_columns.join(', ')}`;
+          error = `Unknown columns: ${preset.unknown_columns.join(', ')}`;
           return;
         }
-        applyPresetView(workspace, preset);
-        if (preset.columnWidths !== undefined) dispatch('columnWidths', { ...preset.columnWidths });
-        dispatch('submit');
-        notice = 'Preset applied.';
+        preview = { projectId, data: preset, name: preset.name || source.split(/[\\/]/).pop() || 'Preset' };
       });
     } catch (err) {
       console.error(err);
-      if (isCurrent()) error = errorMessage(err, 'Failed to apply preset.');
+      if (isCurrent()) error = errorMessage(err, 'Failed to load preset.');
     } finally {
       phase = null;
     }
   };
+
+  function applyPreset() {
+    if (!preview || phase || !ready || destroyed || get(workspace.currentProjectId) !== preview.projectId) return;
+    const { data } = preview;
+    preview = null;
+    applyPresetView(workspace, data);
+    if (data.columnWidths !== undefined) dispatch('columnWidths', { ...data.columnWidths });
+    dispatch('submit');
+    notice = 'Preset applied.';
+  }
 </script>
 
-<div class="stats-panel">
-  <p class="condition-count preset-description">Saves search, flag / bookmark filters, rules, hidden columns, sort and column layout.</p>
+<div class="stats-panel preset-panel">
   <div class="preset-actions">
-    <button type="button" class="ghost compact-action" on:click={savePreset} disabled={busy || !ready}>
-      Save preset file
-    </button>
-    <button type="button" class="ghost compact-action" on:click={applyPreset} disabled={busy || !ready}>
-      Load preset file
-    </button>
+    <div class="preset-title">
+      {#if preview}
+        <strong title={preview.name}>{preview.name}</strong>
+        <span>Trivium {preview.data.version}</span>
+      {:else if !error}
+        <span role="status">{busy ? (phase === 'reading-preset' ? 'Loading preset…' : 'Saving preset…') : notice || 'No preset loaded.'}</span>
+      {/if}
+    </div>
+    <PanelAction icon="load" label="Load preset file" title="Load preset for preview"
+      on:click={loadPreset} disabled={busy || !ready} />
+    <PanelAction icon="save" label="Save preset file" title="Save current view as a preset"
+      on:click={savePreset} disabled={busy || !ready || !!preview} />
   </div>
   {#if error}
-    <p class="condition-count">{error}</p>
-  {:else if warning}
-    <p class="condition-count">{warning}</p>
-  {:else if notice}
-    <p class="condition-count">{notice}</p>
+    <p class="panel-error" role="alert">{error}</p>
+  {:else if preview}
+    <p>Apply replaces the settings listed below in this tab. Other settings stay unchanged.</p>
+    <dl aria-label="Preset preview">
+      {#each presetPreview(preview.data, $columnLabels, $searchColumns) as [label, value]}
+        <div><dt>{label}</dt><dd>{value}</dd></div>
+      {/each}
+    </dl>
+    <div class="preset-actions">
+      <button type="button" class="ghost compact-action" on:click={() => preview = null}>Cancel</button>
+      <button type="button" class="primary compact-action" on:click={applyPreset}>Apply</button>
+    </div>
   {/if}
 </div>
 
 <style>
-  .preset-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-  .preset-actions button { flex: 1 1 8rem; min-width: 0; height: auto; min-height: 27px; padding-block: 4px; }
+  .preset-panel { font-size: 12px; color: var(--muted); min-width: 0; }
+  .preset-actions { display: flex; align-items: center; gap: 6px; }
+  .preset-title { flex: 1; min-width: 0; }
+  strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+  dl + .preset-actions button { flex: 1; }
+  dl { border-block: 1px solid var(--border); }
+  dl div { display: grid; grid-template-columns: minmax(90px, 32%) minmax(0, 1fr); gap: 8px; padding: 5px 0; }
+  dl div + div { border-top: 1px solid var(--border); }
+  dd { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); user-select: text; }
 </style>

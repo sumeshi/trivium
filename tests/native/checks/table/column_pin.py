@@ -346,7 +346,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
             "hidden boundary is retained in saved settings")
         web.named("Choose visible columns")
         web.click(web.script("return document.getElementById('column-'+arguments[0]);", boundary))
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
         _prefix(web, [first, third, boundary], "showing frozen boundary restores it without changing other pins")
         _unchanged_query(web, checkpoint, before)
 
@@ -378,7 +378,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         wait_for(lambda: web.state()["headers"], lambda names: not names, "all data headers hidden")
         assert not web.script("return !!document.querySelector('#visible-column-menu [aria-label=\"Unfreeze data columns\"]');"), "The visibility picker only controls visibility"
         web.named("Select all", "#visible-column-menu")
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
         _prefix(web, [first, hidden, third, boundary], "visibility changes preserve the frozen boundary")
         _action(web, "timestamp", "Unfreeze data columns")
         _saved(web, data["id"], lambda state: state.get("frozenThrough") == "", "column context menu persists the unfreeze choice")
@@ -395,7 +395,7 @@ def verify_column_pinning(web, data, root: Path, evidence: Path, report: dict) -
         # through the real native APIs, then verify an ordinary reopen.
         web.close_drawer()
         if web.script("return !!document.querySelector('#visible-column-menu');"):
-            web.named("Done", "#visible-column-menu")
+            web.named("Close visible columns", "#visible-column-menu")
         web.named(f"Close {data['filename']}")
         wait_for_tab_closed(web, data["id"])
         wait_for(lambda: [entry for entry in web.trace() if entry["name"] == "save_view_state"

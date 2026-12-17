@@ -185,7 +185,7 @@
     <p class="condition-count" role="status">Loading column stats…</p>
   {:else if stats}
     <section class="stat-section" aria-label="Most frequent values">
-      <h3>Top values <small>Click a value to filter</small></h3>
+      <h3>Top values</h3>
       <ValueCountList column={stats.column} items={stats.top} on:submit />
     </section>
   {/if}
@@ -235,7 +235,6 @@
   .stats-controls select { width: 100%; min-width: 0; }
   .stat-section { display: grid; gap: 7px; }
   h3 { font-size: 11px; font-weight: 600; color: var(--fg); margin: 0; }
-  h3 small { font-size: 10px; font-weight: 400; margin-left: 7px; color: var(--muted); }
   .rare-section { border-top: 1px solid var(--border); padding-top: 9px; }
   summary { cursor: pointer; color: var(--muted); font-size: 11px; }
   summary span { font-variant-numeric: tabular-nums; margin-left: 5px; }

@@ -178,7 +178,7 @@
           <circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" />
         </svg>
       </summary>
-      <div class="workspace-options">
+      <div class="popover workspace-options">
         <label class="theme-setting">
           <span>Theme</span>
           <select aria-label="Theme" value={$theme} on:change={changeTheme}>
@@ -323,7 +323,7 @@
   }
   .icon-button::-webkit-details-marker { display: none; }
   .icon-button:hover, .workspace-menu[open] > summary { background: var(--surface-weak); color: var(--fg); }
-  button:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  button:focus-visible, summary:focus-visible, select:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .workspace-menu { position: relative; }
   .workspace-options {
     position: absolute;
@@ -334,10 +334,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 6px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    box-shadow: var(--shadow-soft);
   }
   .theme-setting { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 5px 6px; font-size: 12px; }
   .table-text-setting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 5px 6px; font-size: 12px; }

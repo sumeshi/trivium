@@ -52,7 +52,7 @@
   .clear-filters { flex-shrink: 0; padding: 2px 5px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--fg); font-size: inherit; }
   .clear-filters:hover:not(:disabled), .filter-summary:hover { color: var(--accent); }
   .clear-filters:disabled { opacity: .45; cursor: default; }
-  button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; max-height: min(160px, 25vh); overflow: auto; padding: 5px 4px 8px; border-top: 1px solid var(--border); }
   dt { color: var(--muted); }
   dd { margin: 0; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); }

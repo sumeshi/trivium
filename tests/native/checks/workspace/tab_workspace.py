@@ -78,7 +78,7 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
     configured_before = web.script(configured_columns_js)
     expected_columns = [column for label, column in data["columns"].items() if label != "col_27"]
     assert configured_before == expected_columns, configured_before
-    web.named("Done", "#visible-column-menu")
+    web.named("Close visible columns", "#visible-column-menu")
     web.write('.row-jump input[type="number"]', "242")
     web.button("Go")
     wait_for(web.state, lambda state: any(row["id"] == 242 and row["top"] >= state["top"] - 1 and row["bottom"] <= state["bottom"] + 1 for row in state.get("rows", [])), "original242fullyvisible")
@@ -119,7 +119,7 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
     web.named("Choose visible columns")
     configured_after = web.script(configured_columns_js)
     assert configured_after == configured_before, (configured_before, configured_after)
-    web.named("Done", "#visible-column-menu")
+    web.named("Close visible columns", "#visible-column-menu")
     web.drawer("Conditions")
     restored = web.script("return {kinds:[...document.querySelectorAll('select[aria-label=\"Combine conditions\"]')].map(e=>e.value),values:[...document.querySelectorAll('.condition-value[aria-label=\"Value\"]')].map(e=>e.value)};")
     assert restored == conditions, restored

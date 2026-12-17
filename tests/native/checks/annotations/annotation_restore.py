@@ -41,14 +41,18 @@ def _source_display(web, columns: list[dict], first_record: list[str], total: in
     web.script("arguments[0].scrollIntoView({block:'nearest'});", choice)
     web.tap(choice)
     wait_for(web.visible_column_count, lambda count: count == 1, "column picker restores the source column")
-    web.named("Done", "#visible-column-menu")
+    web.named("Close visible columns", "#visible-column-menu")
     web.results(total)
     web.tap(web.node(f'.data-row[data-row-index="0"] [data-column-id="{columns[0]["id"]}"]'))
+    web.node('.row-detail-field')
+    assert web.script("return document.querySelectorAll('.row-detail-field').length") == 1
+    if len(columns) > 1:
+        web.named("Show hidden columns", ".row-detail-dialog")
     for column, value in zip(columns, first_record):
         selector = f'.row-detail-field[data-column-id="{column["id"]}"]'
         web.script("document.querySelector(arguments[0]).scrollIntoView({block:'nearest'});", selector)
         wait_for(lambda: web.script("const e=document.querySelector(arguments[0])?.querySelector('.row-field-value');return e?e.dataset.valueKind==='empty'?'':e.textContent:null;", selector),
-                 lambda actual: actual == value, f"restored full-record field {column['label']} displays the exact source text")
+                 lambda actual: actual == value.replace("\r\n", "\n").replace("\r", "\n"), f"restored full-record field {column['label']} displays the exact source text")
     web.named("Close", ".row-detail-dialog")
 
 

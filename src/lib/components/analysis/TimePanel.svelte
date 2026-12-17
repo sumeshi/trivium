@@ -122,7 +122,6 @@
       <p class="condition-count" role="status">Analyzing time…</p>
     {:else if analysis}
       <p class="condition-count">Missing {analysis.missing.toLocaleString()} · Unparseable {analysis.invalid.toLocaleString()}</p>
-      <p class="time-help">Click an interval to filter. Hover for the original timestamps.</p>
       <details class="time-section" bind:open={gapsOpen}>
         <summary>Gaps <span>{analysis.gaps.length.toLocaleString()}</span></summary>
         {#if gapsOpen}<TimeSpanList column={analysis.column} spans={analysis.gaps} kind="gap" />{/if}
@@ -136,7 +135,7 @@
         {#if burstsOpen}<TimeSpanList column={analysis.column} spans={analysis.bursts} kind="burst" />{/if}
       </details>
     {:else if !column}
-      <p class="condition-count">Choose a column to analyze as datetime.</p>
+      <p class="condition-count">No time column selected.</p>
     {/if}
   {:else}
     <p class="condition-count">This project has no columns.</p>
@@ -148,7 +147,6 @@
   .time-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 10px; }
   .time-settings label { display: flex; flex-direction: column; gap: 3px; font-size: 10px; color: var(--muted); }
   .time-settings input { width: 100%; min-width: 0; }
-  .time-help { margin: 0; color: var(--muted); font-size: 10px; }
   .time-section { border-top: 1px solid var(--border); padding-top: 8px; }
   summary { cursor: pointer; font-size: 11px; color: var(--fg); }
   summary span { color: var(--muted); margin-left: 5px; font-variant-numeric: tabular-nums; }

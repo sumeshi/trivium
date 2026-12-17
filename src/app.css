@@ -45,7 +45,8 @@ button, input, select, textarea, optgroup {
 
 :disabled { cursor: default; }
 textarea { resize: vertical; }
-input::placeholder, textarea::placeholder { opacity: 1; color: #9ca3af; }
+input::placeholder, textarea::placeholder { opacity: 1; color: var(--muted); }
+input[type="radio"] { accent-color: var(--accent); }
 input[type="search"] { appearance: textfield; outline-offset: -2px; }
 input[type="search"]::-webkit-search-decoration { appearance: none; }
 
@@ -58,6 +59,13 @@ input[type="search"]::-webkit-search-decoration { appearance: none; }
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
+  /* Use --surface for panels, --surface-weak for secondary controls and --surface-strong for headers.
+     Use --border for outlines and dividers. Reserve --border-strong for small controls and hover borders.
+     Use --fg for text, --muted for secondary labels and --accent for links.
+     Use --hover on hover, --focus-ring for keyboard focus and --accent-soft for selection.
+     Use --accent-fill with --accent-fill-text for primary actions.
+     Reserve --positive for success, --warning for caution and --danger for errors or destructive actions. */
+  --focus-ring: 2px solid var(--accent-border);
   --accent-fill: var(--accent);
   --accent-fill-border: var(--accent);
   --accent-fill-text: var(--accent-contrast);
@@ -139,7 +147,7 @@ input[type="checkbox"]:indeterminate::before {
 }
 
 input[type="checkbox"]:hover:not(:disabled) { border-color: var(--accent); }
-input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+input[type="checkbox"]:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media (forced-colors: active) {
@@ -248,9 +256,114 @@ input[type="checkbox"]:disabled { opacity: 0.5; cursor: not-allowed; }
   }
 }
 
-/* Shared action sizing is opt-in; table and compact in-dialog controls keep
-   their own dimensions. Semantic button colors remain with each dialog. */
-:is([role="dialog"], [role="alertdialog"], .cell-dialog) .dialog-actions > button {
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.dialog-backdrop,
+dialog::backdrop {
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+}
+
+dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 20px;
+}
+
+dialog,
+.dialog-surface,
+.popover {
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-strong);
+}
+
+dialog:focus,
+.dialog-surface:focus {
+  outline: none;
+}
+
+.popover {
+  border-radius: var(--radius);
+}
+
+.ghost,
+.primary,
+.destructive {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ghost {
+  border-color: var(--border);
+  background: var(--surface-weak);
+  color: var(--fg);
+}
+
+.ghost:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.ghost:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.destructive {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ghost:focus-visible,
+.primary:focus-visible,
+.destructive:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.primary {
+  background: var(--accent-fill);
+  color: var(--accent-fill-text);
+  border-color: var(--accent-fill-border);
+}
+
+.primary:not(:disabled):hover {
+  filter: brightness(1.06);
+}
+
+.primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.compact-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+:is(dialog, [role="dialog"], [role="alertdialog"], .cell-dialog) .dialog-actions > button {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;

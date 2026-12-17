@@ -96,7 +96,7 @@
           />
         {/each}
         {#if node.children.length === 0}
-          <p class="empty-group">{node.literalEmpty ? (node.kind === 'or' ? 'Matches no rows.' : 'Matches all rows.') : 'Add a condition or nested group.'}</p>
+          <p class="empty-group">{node.literalEmpty ? (node.kind === 'or' ? 'Matches no rows.' : 'Matches all rows.') : isRoot ? 'No filter rules defined.' : 'No conditions in this group.'}</p>
         {/if}
         </div>
       {/if}

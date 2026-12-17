@@ -1,6 +1,9 @@
 import { get } from "svelte/store";
 import type { PresetData } from "../types";
 import type { WorkspaceController } from "../workspace/controller";
+import { columnLabelList } from "../columns/columnLabelFilter.ts";
+import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
+import { emptyFilters } from "../filters/searchScope.ts";
 import { presetCondition } from "../stores/condition.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 
@@ -21,12 +24,35 @@ export function changedPresetLayout(
   return layout;
 }
 
+export function presetPreview(preset: PresetData, labels: ReadonlyMap<string, string>, currentSearchColumns: string[]) {
+  const { filters, sortKey, sortDirection, columnOrder, columnWidths } = preset;
+  const summary = describeAppliedFilters({
+    ...emptyFilters(), searchColumns: currentSearchColumns, ...filters, condition: preset.condition ?? null,
+  }, labels);
+  const values = new Map(summary.filters.map(item => [item.label, item.value]));
+  const names = (ids: string[]) => columnLabelList(ids, labels);
+  const items: [string, string][] = [];
+  if (filters) {
+    items.push(["Search", filters.search || "None"], ["Search in", names(filters.searchColumns) || "All columns"],
+      ["Flags", values.get("Flags") ?? "All"], ["Bookmarks", values.get("Bookmarks") ?? "All rows"]);
+  }
+  items.push(["Rules", values.get("Rules") ?? "None"],
+    ["Hidden columns", names(preset.hiddenColumns) || "None"],
+    ["Sort", sortKey ? `${names([sortKey])} ${sortDirection === "desc" ? "↓" : "↑"}` : "None"]);
+  if (columnOrder) items.push(["Column order", names(columnOrder) || "Source order"]);
+  if (columnWidths) {
+    const widths = Object.entries(columnWidths).map(([id, width]) => `${names([id])} ${width}px`);
+    items.push(["Column widths", widths.join(", ") || "Default"]);
+  }
+  return items;
+}
+
 type PresetWorkspace = Pick<WorkspaceController,
   "conditionTree" | "hiddenColumns" | "sortKey" | "sortDirection" | "sortRevision" | "columnOrder"
   | "search" | "searchColumns" | "flagFilter" | "bookmarkedOnly">;
 
 /** Apply exactly the view fields saved by the preset, in this case only. */
-export function applyPresetView(workspace: PresetWorkspace, preset: PresetData): void {
+export function applyPresetView(workspace: PresetWorkspace, preset: Omit<PresetData, "version">): void {
   if (preset.filters !== undefined) {
     workspace.search.set(preset.filters.search);
     workspace.searchColumns.restore(preset.filters.searchColumns);

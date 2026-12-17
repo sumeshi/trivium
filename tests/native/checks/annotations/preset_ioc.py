@@ -43,6 +43,7 @@ def _rows(web, project_id: str) -> list[dict]:
 def _load_preset(web, source: Path) -> None:
     _picker(web, source)
     web.named("Load preset file", "#analysis-drawer")
+    web.named("Apply", ".preset-panel")
     wait_for(lambda: web.script("return document.querySelector('#analysis-drawer').textContent;"),
              lambda text: "Preset applied." in text, "preset application completes")
     _settle(web)
@@ -190,7 +191,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         picker = web.script("return window.__presetIocPicker.calls[0];")
         assert picker["name"] == "choose_save_destination" and picker["args"] == {
             "kind": "preset", "suggestedName": f"trivium-preset-{source.stem}.json", "projectId": project_id}, picker
-        assert saved["version"] == 2 and [item["source"] for item in saved["columns"]] == ["host", "message", "score"], saved
+        assert saved["version"] == case["meta"]["created_with_version"] and [item["source"] for item in saved["columns"]] == ["host", "message", "score"], saved
         assert saved["columnOrder"] == [] and saved["columnWidths"] == {}, "New default-layout presets explicitly restore source defaults"
         assert saved["filters"] == {"search": "", "searchColumns": [], "flagFilter": "all", "bookmarkedOnly": False}
         layout = _layout_presets(web, project_id, ids, preset_path, root)
@@ -212,6 +213,17 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         valid_path.write_text(json.dumps(valid), encoding="utf-8")
         _picker(web, valid_path)
         web.named("Load preset file", "#analysis-drawer")
+        panel = ".preset-panel"
+        preview = web.node('[aria-label="Preset preview"]')
+        text = web.script("return arguments[0].textContent", preview)
+        assert "alpha" in text and "message" in text and "score" in text, text
+        assert web.query() == before and web.visible_column_count() == 3
+        web.screenshot(evidence / "preset-preview.png")
+        web.named("Cancel", panel)
+        assert web.query() == before and web.visible_column_count() == 3
+        _picker(web, valid_path)
+        web.named("Load preset file", panel)
+        web.named("Apply", panel)
         web.applied(condition=valid["condition"], sortKey=ids["message"], sortDirection="desc")
         web.results(1)
         assert web.visible_column_count() == 2

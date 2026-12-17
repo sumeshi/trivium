@@ -1,9 +1,11 @@
 <script lang="ts">
+  import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import { useWorkspace } from '../../workspace/context';
   import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { createCompositionGuard } from '../../utils/keyboard';
-  import { columnLabelList, filterColumnLabels } from '../../columns/columnLabelFilter';
+  import { columnLabelList } from '../../columns/columnLabelFilter';
+  import ColumnList from './ColumnList.svelte';
   import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
   import PatternPicker from '../patterns/PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
@@ -17,7 +19,6 @@
   let patternsOpen = false;
   let patternDirty = false;
   let patternPicker: PatternPicker | undefined;
-  let scopeSearch = '';
   let scopeTrigger: HTMLButtonElement | null = null;
   let helpTrigger: HTMLButtonElement | null = null;
   let patternsTrigger: HTMLButtonElement | null = null;
@@ -25,7 +26,6 @@
   let popoverAbove = false;
   let popoverBounds = '';
   $: columns = $projectDetail?.columns ?? [];
-  $: scopeColumns = filterColumnLabels(columns, $columnLabels, scopeSearch);
   $: selectedNames = columnLabelList($searchColumns, $columnLabels) || 'all data columns';
   $: scopeLabel = $searchColumns.length === 0 ? 'All columns' : $searchColumns.length === 1
     ? selectedNames : `${$searchColumns.length} columns`;
@@ -152,26 +152,18 @@
       aria-controls="search-syntax-help" aria-expanded={helpOpen} on:click={() => openSearchPopover('help')}>?</button>
   </div>
   {#if scopeOpen}
-    <div class="search-popover scope-panel" id="search-column-menu" role="group" aria-label="Search columns">
-      <div class="search-popover-head"><strong>Search columns</strong><button type="button" on:click={dismissPopover}>Done</button></div>
+    <div class="popover search-popover scope-panel" id="search-column-menu" role="group" aria-label="Search columns">
+      <PanelHeader compact title="Search columns" closeLabel="Close search columns" closeTitle="Close" on:click={dismissPopover} />
       <p>Search text and patterns in selected columns. <code>column:value</code> targets a named column.</p>
       <button type="button" class="all-search-columns" class:active={$searchColumns.length === 0}
         on:click={() => searchColumns.set([])}>All data columns</button>
-      <input type="search" class="column-search" aria-label="Find a search column" placeholder="Find column" bind:value={scopeSearch} />
-      <div class="search-column-list">
-        {#each scopeColumns as column}
-          <label title={$columnLabels.get(column)}>
-            <input type="checkbox" checked={$searchColumns.includes(column)} on:change={() => toggleSearchColumn(column)} />
-            <span>{$columnLabels.get(column)}</span>
-          </label>
-        {/each}
-        {#if scopeColumns.length === 0}<p>No matching columns</p>{/if}
-      </div>
+      <ColumnList {columns} labels={$columnLabels} selection={new Set($searchColumns)} prefix="search-column"
+        searchLabel="Find a search column" toggle={toggleSearchColumn} />
       <p class="scope-footnote">No selected columns means all data columns.</p>
     </div>
   {:else if helpOpen}
-    <div class="search-popover search-help" id="search-syntax-help" role="note" aria-label="Search syntax">
-      <div class="search-popover-head"><strong>Search syntax</strong><button type="button" on:click={dismissPopover}>Done</button></div>
+    <div class="popover search-popover search-help" id="search-syntax-help" role="note" aria-label="Search syntax">
+      <PanelHeader compact title="Search syntax" closeLabel="Close search syntax" closeTitle="Close" on:click={dismissPopover} />
       <p>Case-insensitive text search.</p>
       <dl>
         {#each SEARCH_EXAMPLES as [query, meaning]}
@@ -183,8 +175,8 @@
     </div>
   {/if}
   {#if patternsOpen || patternDirty}
-    <div class="search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns" hidden={!patternsOpen}>
-      <div class="search-popover-head"><strong>Patterns</strong><button type="button" aria-label="Close search patterns" title="Close" on:click={dismissPopover}>×</button></div>
+    <div class="popover search-popover" id="search-pattern-menu" role="group" aria-label="Search patterns" hidden={!patternsOpen}>
+      <PanelHeader compact title="Patterns" closeLabel="Close search patterns" closeTitle="Close" on:click={dismissPopover} />
       <p>Patterns narrow the current search. All selected patterns must match.</p>
       <PatternPicker bind:this={patternPicker} bind:dirty={patternDirty} on:choose={(event) => { addPatternSnippet(event.detail); patternsOpen = false; searchInput?.focus(); }} />
     </div>
@@ -208,10 +200,8 @@
   .pattern-chip { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; padding: 1px 3px 1px 5px; border: 1px solid var(--accent-border); border-radius: 4px; color: var(--fg); background: var(--accent-soft); font-size: 10px; }
   .pattern-chip > span { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pattern-chip button { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 18px; border: 0; padding: 0; color: var(--fg); background: transparent; }
-  .search-popover { position: absolute; top: calc(100% + var(--popover-gap)); right: var(--popover-right, 0px); width: min(430px, calc(100vw - 30px), var(--popover-width, 100vw)); max-height: var(--popover-height); overflow-y: auto; overscroll-behavior: contain; z-index: 45; padding: 9px; border: 1px solid var(--border-strong); border-radius: 5px; background: var(--surface); box-shadow: var(--shadow-soft); color: var(--fg); font-size: 11px; }
+  .search-popover { position: absolute; top: calc(100% + var(--popover-gap)); right: var(--popover-right, 0px); width: min(430px, calc(100vw - 30px), var(--popover-width, 100vw)); max-height: var(--popover-height); overflow-y: auto; overscroll-behavior: contain; z-index: 45; padding: 9px; font-size: 11px; }
   .popover-above .search-popover { top: auto; bottom: calc(100% + var(--popover-gap)); }
-  .search-popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
-  .search-popover-head button { border: 0; padding: 2px 4px; background: transparent; color: var(--accent); font-size: 11px; }
   .search-popover p { margin: 5px 0; color: var(--muted); line-height: 1.5; }
   .search-popover code { font-family: var(--font-mono); color: var(--fg); }
   .search-help dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 9px; margin: 8px 0; }
@@ -219,11 +209,7 @@
   .search-help dd { color: var(--muted); }
   .all-search-columns { width: 100%; padding: 5px 7px; text-align: left; border: 1px solid var(--border); border-radius: 4px; background: transparent; color: var(--fg); font-size: 11px; margin: 4px 0 7px; }
   .all-search-columns.active { border-color: var(--accent-border); background: var(--accent-soft); }
-  .search-column-list { display: flex; flex-direction: column; max-height: min(300px, 40vh); overflow: auto; }
-  .search-column-list label { display: flex; align-items: center; gap: 7px; min-height: 25px; padding: 3px 5px; color: var(--fg); font-size: 11px; }
-  .search-column-list label:hover { background: var(--surface-weak); }
-  .search-column-list input { accent-color: var(--accent); flex-shrink: 0; }
-  .search-column-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scope-panel :global(.column-list) { max-height: min(300px, 40vh); }
   .scope-footnote { font-size: 10px; }
-  button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>

@@ -145,7 +145,7 @@ def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
     kept = columns[:6]
     for column in kept:
         web.tap(web.node(f'#column-{column}'))
-    web.named('Done', '#visible-column-menu')
+    web.named('Close visible columns', '#visible-column-menu')
     web.write('[aria-label="Search rows"]', '')
     web.results(total)
     _settle(web)
@@ -167,7 +167,7 @@ def _empty_result_recovery(web, columns: list[str], total: int) -> dict:
         web.request('POST', web.route('window/rect'), {'width': 1280, 'height': 827})
         web.named('Choose visible columns')
         web.named('Select all', '#visible-column-menu')
-        web.named('Done', '#visible-column-menu')
+        web.named('Close visible columns', '#visible-column-menu')
         _settle(web)
     return {'recovered': recovered, 'resized': resized}
 

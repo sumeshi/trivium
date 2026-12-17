@@ -119,7 +119,7 @@
 }
 
 .header-cell:focus-visible {
-  outline: 2px solid var(--accent-border);
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -354,7 +354,7 @@
 
 .column-sort:focus-visible,
 .column-actions-trigger:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -537,7 +537,7 @@
 }
 
 .memo-button:focus-visible {
-  outline: 2px solid var(--accent-border);
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }
 
@@ -602,7 +602,7 @@
 }
 
 .cell:focus-visible {
-  outline: 2px solid var(--accent-border);
+  outline: var(--focus-ring);
   outline-offset: -2px;
 }
 

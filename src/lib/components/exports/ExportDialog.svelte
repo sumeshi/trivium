@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { isTabKey } from '../../utils/keyboard';
   import type { ExportOptions, ExportSnapshot } from '../../table/state';
@@ -93,9 +94,9 @@
   };
 </script>
 
-<div class="cell-dialog-backdrop" role="presentation">
+<div class="dialog-backdrop cell-dialog-backdrop" role="presentation">
   <div
-    class="cell-dialog export-dialog"
+    class="dialog-surface cell-dialog export-dialog"
     bind:this={dialogEl}
     role="dialog"
     aria-modal="true"
@@ -103,13 +104,8 @@
     tabindex="-1"
     on:keydown={keyboard}
   >
-    <div class="cell-dialog-header">
-      <h3 id="export-dialog-title">Export CSV</h3>
-      <button type="button" class="ghost dialog-close" bind:this={closeButton} aria-label="Close" title="Close export dialog"
-        on:click={() => dispatch('close')}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-      </button>
-    </div>
+    <PanelHeader id="export-dialog-title" title="Export CSV" closeTitle="Close export dialog"
+      bind:closeButton on:click={() => dispatch('close')} />
 
     <div class="export-body">
       <fieldset class="export-section">

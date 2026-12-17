@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelHeader from '../PanelHeader.svelte';
   import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onMount, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
@@ -21,7 +22,10 @@
   let matches: OpenLog[] | null = null;
   $: timeline = investigation.mode === 'timeline' || !!matches;
   const comparing = investigation.mode === 'compare';
-  onMount(() => dialog.showModal());
+  onMount(() => {
+    dialog.showModal();
+    dialog.focus({ preventScroll: true });
+  });
   onDestroy(() => {
     reads.dispose();
     dialog?.close();
@@ -32,10 +36,8 @@
 <dialog class="investigation" class:comparing aria-labelledby="investigation-title" bind:this={dialog}
   use:dismissOnBackdrop={() => dispatch('close')}
   on:cancel|preventDefault={() => dispatch('close')} on:keydown|stopPropagation>
-  <header>
-    <h2 id="investigation-title">{comparing ? 'Compare rows' : timeline ? 'Unified timeline' : 'Search across logs'}</h2>
-    <button class="ghost compact-action" on:click={() => dispatch('close')}>Close</button>
-  </header>
+  <PanelHeader id="investigation-title" title={comparing ? 'Compare rows' : timeline ? 'Unified timeline' : 'Search across logs'}
+    on:click={() => dispatch('close')} />
   {#if comparing}
     <RowComparison {projectDetail} {selected} {readRow} on:jump />
   {:else if !timeline}
@@ -48,24 +50,13 @@
 
 <style>
   dialog {
-    position: fixed;
-    inset: 0;
-    margin: auto;
     width: min(660px, 92vw);
     max-height: 90vh;
-    padding: 16px;
-    border: 1px solid var(--border-strong);
-    border-radius: 10px;
-    color: var(--fg);
-    background: var(--surface);
-    box-shadow: var(--shadow-strong);
     font-size: 12px;
   }
   dialog.comparing { width: min(1120px, 92vw); }
   dialog[open] { display: flex; flex-direction: column; gap: 12px; }
-  dialog::backdrop { background: color-mix(in srgb, var(--bg) 65%, transparent); }
-  header, dialog :global(.controls) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  h2 { font-size: 16px; margin: 0 auto 0 0; }
+  dialog :global(.controls) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   dialog :global(.scroll) { overflow: auto; min-height: 80px; }
   dialog :global(label) { display: inline-flex; gap: 5px; align-items: center; }
   dialog :global(summary) { cursor: pointer; color: var(--accent); }

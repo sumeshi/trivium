@@ -145,7 +145,7 @@
           </tbody>
         </table>
       {:else if selectedPattern === ''}
-        <p>Enter a format to preview it.</p>
+        <p>No format specified.</p>
       {:else}
         <p>No non-empty values were found in the sampled rows.</p>
       {/if}
@@ -153,7 +153,7 @@
     <p>Source values stay unchanged.</p>
     {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
     <div class="dialog-actions">
-      <button type="button" aria-disabled={saving} on:click={cancel}>Cancel</button>
+      <button type="button" class="ghost" aria-disabled={saving} on:click={cancel}>Cancel</button>
       <button type="submit" class="primary" aria-disabled={saving || selectedPattern === ''}>
         {saving ? 'Applying…' : 'Apply'}
       </button>
@@ -163,30 +163,20 @@
 
 <style>
   dialog {
-    position: fixed;
-    inset: 0;
-    margin: auto;
     width: min(520px, calc(100vw - 32px));
     max-height: calc(100vh - 32px);
-    padding: 16px;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--fg);
     overflow-y: auto;
-    box-shadow: var(--shadow-strong);
   }
-  dialog::backdrop { background: color-mix(in srgb, var(--bg) 65%, transparent); }
   form, label, section { display: grid; gap: 6px; }
   form { gap: 12px; }
   h2, h3, p { margin: 0; }
-  h2 { font-size: 14px; font-weight: 600; }
+  h2 { font-size: 1rem; }
   h3, p, label, details { font-size: 12px; }
   p, td span { color: var(--muted); }
   .column-name, td, .error { overflow-wrap: anywhere; }
   input, select { width: 100%; min-width: 0; }
   input { padding: 5px 7px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); color: var(--fg); font-family: var(--font-mono); }
-  input:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  input:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   summary { cursor: pointer; width: fit-content; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; margin: 6px 0; }
   dd { margin: 0; }

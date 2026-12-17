@@ -53,7 +53,7 @@
   .progress-source { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
   .progress-heading button { padding: 3px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-weak); color: var(--fg); font: inherit; cursor: pointer; }
   .progress-heading button:hover { border-color: var(--accent-border); }
-  .progress-heading button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  .progress-heading button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .progress-detail { justify-content: space-between; color: var(--muted); }
   .progress-count { flex-shrink: 0; font-variant-numeric: tabular-nums; }
   progress { width: 100%; height: 5px; accent-color: var(--accent); }

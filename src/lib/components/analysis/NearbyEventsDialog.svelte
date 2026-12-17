@@ -107,7 +107,7 @@
       <p class="dialog-status" role="status">This row has no valid timestamp.</p>
     {/if}
     <div class="dialog-actions">
-      <button type="button" on:click={cancel}>Cancel</button>
+      <button type="button" class="ghost" on:click={cancel}>Cancel</button>
       <button type="submit" class="primary" disabled={checking || !availableColumns.has(columnId)}>{checking ? 'Checking timestamps…' : 'Open new tab'}</button>
     </div>
   </form>
@@ -115,21 +115,11 @@
 
 <style>
   dialog {
-    position: fixed;
-    inset: 0;
-    margin: auto;
     width: min(340px, calc(100vw - 32px));
-    padding: 16px;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--fg);
-    box-shadow: var(--shadow-strong);
   }
-  dialog::backdrop { background: color-mix(in srgb, var(--bg) 65%, transparent); }
   form, label { display: grid; gap: 6px; }
   form { gap: 12px; }
-  h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  h2 { margin: 0; font-size: 1rem; }
   label { font-size: 12px; }
   select { width: 100%; }
   .dialog-status { margin: 0; font-size: 12px; color: var(--muted); }

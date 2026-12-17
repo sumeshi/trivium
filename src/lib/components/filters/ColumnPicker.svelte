@@ -1,41 +1,40 @@
 <script lang="ts">
+  import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher } from 'svelte';
-  import { filterColumnLabels } from '../../columns/columnLabelFilter';
-  import { virtualWindow } from '../../table/virtualScroll';
+  import ColumnList from './ColumnList.svelte';
 
   export let columns: readonly string[];
   export let labels: ReadonlyMap<string, string>;
-  export let hidden: ReadonlySet<string>;
+  export let selection: ReadonlySet<string>;
+  export let inverted = false;
+  export let disabled = false;
   export let open = false;
   export let id = 'visible-column-menu';
   export let heading = 'Visible columns';
   export let compact = false;
+  export let title: string | undefined = undefined;
+  export let closeLabel: string | undefined = undefined;
 
   const dispatch = createEventDispatcher<{ open: void; change: Set<string> }>();
-  const rowHeight = 26;
   let picker: HTMLDivElement;
   let trigger: HTMLButtonElement;
-  let list: HTMLUListElement;
-  let search = '';
-  let scrollTop = 0;
 
-  $: count = hidden.size ? columns.reduce((n, col) => n + Number(!hidden.has(col)), 0) : columns.length;
-  $: matching = open && search ? filterColumnLabels(columns, labels, search) : columns;
-  $: rows = virtualWindow(scrollTop, matching.length, 440, 32, rowHeight);
-  $: title = compact ? `Event fields for ${heading}` : 'Choose visible columns';
+  $: selected = selection.size ? columns.reduce((n, col) => n + Number(selection.has(col)), 0) : 0;
+  $: count = inverted ? columns.length - selected : selected;
+  $: triggerLabel = title ?? 'Choose ' + heading.toLowerCase();
 
   function toggleColumn(column: string) {
-    const next = new Set(hidden);
+    const next = new Set(selection);
     if (next.has(column)) next.delete(column);
     else next.add(column);
     dispatch('change', next);
   }
 
   function setAllColumns(visible: boolean) {
-    dispatch('change', new Set(visible ? [] : columns));
+    dispatch('change', new Set(visible === inverted ? [] : columns));
   }
 
-  function done() {
+  function dismiss() {
     open = false;
     trigger.focus({ preventScroll: true });
   }
@@ -63,7 +62,7 @@
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
-      done();
+      dismiss();
     };
     const controller = new AbortController();
     const { signal } = controller;
@@ -80,10 +79,10 @@
 
 <div class="column-picker" bind:this={picker}>
   <button type="button" class="tool-button" class:compact bind:this={trigger}
-    aria-expanded={open} aria-controls={id} aria-label={title} {title}
+    aria-expanded={open} aria-controls={id} aria-label={triggerLabel} title={triggerLabel} {disabled}
     on:click={() => {
       open = !open;
-      if (open) { search = ''; scrollTop = 0; dispatch('open'); }
+      if (open) dispatch('open');
     }}>
     <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
       <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -93,50 +92,27 @@
     <span class="count-chip">{count}/{columns.length}</span>
   </button>
   {#if open}
-    <div class="column-panel" {id} use:showPanel role="group" aria-label={heading}>
-      <div class="column-panel-head">
-        <span title={heading}>{heading}</span>
-        <button type="button" class="column-close" on:click={done}>Done</button>
-      </div>
+    <div class="popover column-panel" {id} use:showPanel role="group" aria-label={heading}>
+      <PanelHeader compact title={heading} closeLabel={closeLabel ?? 'Close ' + heading.toLowerCase()}
+        closeTitle="Close" on:click={dismiss} />
       <div class="column-actions">
         <button type="button" on:click={() => setAllColumns(true)}>Select all</button>
         <button type="button" on:click={() => setAllColumns(false)}>Deselect all</button>
       </div>
-      <input class="column-search" type="search" aria-label="Find a column" placeholder="Find column"
-        bind:value={search} on:input={() => { list.scrollTop = scrollTop = 0; }} />
-      <ul bind:this={list} on:scroll={() => scrollTop = list.scrollTop}
-        style:--before={rows.start * rowHeight + 'px'} style:--after={(matching.length - rows.end) * rowHeight + 'px'}>
-        {#each matching.slice(rows.start, rows.end) as column, index (column)}
-          {@const key = compact ? `${id}-${column}` : `column-${column}`}
-          <li aria-posinset={rows.start + index + 1} aria-setsize={matching.length}>
-            <input type="checkbox" id={key} checked={!hidden.has(column)} on:change={() => toggleColumn(column)} />
-            <label for={key} title={labels.get(column)}>{labels.get(column) ?? column}</label>
-          </li>
-        {/each}
-      </ul>
-      {#if !matching.length}<p class="column-empty">No matching columns</p>{/if}
+      <ColumnList {columns} {labels} {selection} {inverted} prefix={compact ? id : 'column'} toggle={toggleColumn} />
     </div>
   {/if}
 </div>
 
 <style>
-  .compact { height: 28px; width: 100%; padding: 0 6px; gap: 4px; border-radius: 5px; }
-  .compact .count-chip { padding: 0 4px; }
+  .compact { height: 29px; width: 100%; padding: 0 6px; gap: 4px; border-radius: 5px; }
+  .compact .count-chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
   .column-panel { max-height: min(440px, 65vh); max-width: calc(100vw - 16px); text-align: left; }
-  .column-panel-head span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: 6px; }
-  .column-close { flex: none; white-space: nowrap; }
   .column-actions { display: flex; gap: 6px; padding: 0 6px 7px; }
   .column-actions button {
     flex: 1; padding: 4px 5px; border: 1px solid var(--border); border-radius: 4px;
     background: var(--surface-weak); color: var(--fg); font-size: 11px;
   }
   .column-actions button:hover { border-color: var(--accent-border); }
-  .column-search { width: 100%; margin-bottom: 5px; min-height: 27px; }
-  .column-panel ul { display: block; min-height: 0; overscroll-behavior: contain; }
-  ul::before, ul::after { display: block; content: ''; height: var(--before); }
-  ul::after { height: var(--after); }
-  .column-panel li { padding: 3px 6px; height: 26px; }
-  .column-panel li label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .column-empty { margin: 6px; color: var(--muted); font-size: 11px; }
-  button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  button:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>

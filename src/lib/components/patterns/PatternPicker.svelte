@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelAction from '../PanelAction.svelte';
   import { chooseSaveDestination, exportDefinitionFile } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
@@ -41,9 +42,8 @@
     catch { /* The shared catalog displays the load error. */ }
     finally { if (!destroyed) loading = false; }
   }
-  type PatternAction = MouseEvent & { currentTarget: HTMLButtonElement };
-  function focusedButton(event: PatternAction) {
-    return event.currentTarget === document.activeElement ? event.currentTarget : null;
+  function focusedButton(event: MouseEvent) {
+    return event.currentTarget === document.activeElement ? event.currentTarget as HTMLButtonElement : null;
   }
   function listFocusTarget(triggerId: string | null) {
     return (triggerId && pickerEl?.querySelector<HTMLButtonElement>(`[data-edit-pattern="${CSS.escape(triggerId)}"]`)) || newPatternButton;
@@ -57,20 +57,20 @@
     const control = target();
     if (control?.isConnected) control.focus();
   }
-  function newPattern(event: PatternAction) {
+  function newPattern(event: MouseEvent) {
     const source = focusedButton(event);
     editTriggerId = null;
     original = null; name = pattern = valueGroup = error = ''; editing = 'new';
     void focusPatternControl(source, () => patternName);
   }
-  function cancelEdit(event: PatternAction) {
+  function cancelEdit(event: MouseEvent) {
     const source = focusedButton(event);
     const triggerId = editTriggerId;
     editTriggerId = null;
     editing = null; error = '';
     void focusPatternControl(source, () => listFocusTarget(triggerId));
   }
-  function edit(entry: FormatCatalogEntry, event: PatternAction) {
+  function edit(entry: FormatCatalogEntry, event: MouseEvent) {
     const source = focusedButton(event);
     editTriggerId = entry.definition.id;
     original = entry.builtin ? null : entry.definition;
@@ -79,7 +79,7 @@
     json = JSON.stringify(definition, null, 2); error = ''; editing = 'json';
     void focusPatternControl(source, () => definitionEditor);
   }
-  async function storePattern(event: PatternAction) {
+  async function storePattern(event: MouseEvent) {
     const service = get(backend);
     if (!service || busy) return;
     const source = focusedButton(event);
@@ -112,7 +112,7 @@
     catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not delete pattern.'); }
     finally { if (!destroyed) busy = false; }
   }
-  async function importPattern(event: PatternAction) {
+  async function importPattern(event: MouseEvent) {
     const service = get(backend);
     if (!service || busy) return;
     const button = focusedButton(event);
@@ -181,16 +181,10 @@
             on:click={() => dispatch('choose', structuredClone(entry.definition))}>
             <PatternLabel {entry} descriptionId={`search-pattern-${entry.definition.id}`} /><span class="pattern-expression">{entry.definition.pattern}</span>
           </button>
-          <button type="button" class="pattern-icon" data-edit-pattern={entry.definition.id} aria-label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={(event) => edit(entry, event)} disabled={busy}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z" /></svg>
-          </button>
-          <button type="button" class="pattern-icon" aria-label={`Export ${entry.definition.name}`} title="Export definition" on:click={() => exportPattern(entry.definition)} disabled={busy}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 15v6h16v-6" /></svg>
-          </button>
+          <PanelAction icon="edit" data-edit-pattern={entry.definition.id} label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={(event) => edit(entry, event)} disabled={busy} />
+          <PanelAction icon="save" label={`Export ${entry.definition.name}`} title="Export definition" on:click={() => exportPattern(entry.definition)} disabled={busy} />
           {#if !entry.builtin}
-            <button type="button" class="pattern-icon" aria-label={`Delete ${entry.definition.name}`} title="Delete definition" on:click={() => remove(entry)} disabled={busy}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" /></svg>
-            </button>
+            <PanelAction icon="delete" label={`Delete ${entry.definition.name}`} title="Delete definition" on:click={() => remove(entry)} disabled={busy} />
           {/if}
         </div>
       {/each}
@@ -199,9 +193,7 @@
     <div class="pattern-actions">
       <button type="button" class="ghost compact-action" bind:this={newPatternButton} on:click={newPattern} disabled={busy}>New pattern</button>
       <button type="button" class="ghost compact-action" on:click={importPattern} disabled={busy}>Import JSON</button>
-      <button type="button" class="pattern-icon" aria-label="Reload pattern definitions" title="Reload definitions" on:click={() => { const service = get(backend); if (service) void ensureFormatsLoaded(service, true).catch(() => {}); }} disabled={busy || loading}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-2l2 7M4 12l2 7a7 7 0 0 0 12-2" /></svg>
-      </button>
+      <PanelAction icon="reload" label="Reload pattern definitions" title="Reload definitions" on:click={() => { const service = get(backend); if (service) void ensureFormatsLoaded(service, true).catch(() => {}); }} disabled={busy || loading} />
     </div>
   {/if}
   {#if error || $formatCatalogError}<p class="pattern-error" role="alert">{error || $formatCatalogError}</p>{/if}
@@ -217,13 +209,11 @@
   .pattern-select { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: start; gap: 2px; padding: 5px; text-align: left; border: 0; background: transparent; color: var(--fg); }
   .pattern-expression { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 400 10px/14px var(--font-mono); }
   .pattern-select:hover { background: var(--surface-weak); }
-  .pattern-icon { flex: 0 0 25px; width: 25px; height: 25px; display: inline-flex; align-items: center; justify-content: center; padding: 2px; color: var(--muted); border: 1px solid transparent; background: transparent; border-radius: 4px; }
-  .pattern-icon:hover { color: var(--fg); background: var(--surface-weak); }
   .pattern-actions { display: flex; gap: 5px; align-items: center; justify-content: flex-end; margin-top: 7px; }
   .pattern-form { display: grid; gap: 6px; }
   label { display: grid; gap: 3px; color: var(--muted); }
   p { margin: 5px 0; color: var(--muted); }
   .pattern-error { color: var(--danger); overflow-wrap: anywhere; white-space: pre-wrap; }
   button:disabled { opacity: .5; cursor: default; }
-  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 </style>

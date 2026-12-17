@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import type { ImportOptions as ImportOptionsData, ProjectSummary } from '../../types';
@@ -114,17 +115,8 @@
         <p class="eyebrow">Workspace</p>
         <h2 id="workspace-projects-title">Projects</h2>
       </div>
-      <button
-        bind:this={closeButton}
-        type="button"
-        class="icon-button"
-        on:click={() => dispatch('close')}
-        aria-label="Close workspace menu"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <path d="M6 6l12 12M18 6 6 18" />
-        </svg>
-      </button>
+      <PanelAction icon="close" label="Close workspace menu" bind:element={closeButton}
+        on:click={() => dispatch('close')} />
     </header>
 
     <div class="drawer-content">

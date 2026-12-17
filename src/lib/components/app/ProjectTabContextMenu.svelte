@@ -59,7 +59,7 @@
 
 <svelte:window on:mousedown={outside} on:scroll|capture={scrolling} on:resize={() => close()} />
 
-<div class="project-tab-context-menu" bind:this={menu} role="menu" aria-label={`Tab actions: ${label}`}
+<div class="popover project-tab-context-menu" bind:this={menu} role="menu" aria-label={`Tab actions: ${label}`}
   style={`left: ${left}px; top: ${top}px;`} tabindex="-1" on:keydown={keydown}>
   <span class="tab-menu-label" title={label}>{label}</span>
   <button type="button" role="menuitem" disabled={disabled} title="Close this tab; export temporary CSVs to keep them" on:click={() => choose('close')}>Close</button>
@@ -70,9 +70,6 @@
 </div>
 
 <style>
-  .project-tab-context-menu { position: fixed; z-index: 220; display: flex; flex-direction: column; min-width: min(176px, calc(100vw - 16px)); max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 16px); padding: 4px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-strong); box-shadow: var(--shadow-strong); }
+  .project-tab-context-menu { position: fixed; z-index: 220; display: flex; flex-direction: column; min-width: min(176px, calc(100vw - 16px)); max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 16px); padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
   .tab-menu-label { padding: 4px 7px 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 10.5px; }
-  button { min-height: 27px; padding: 4px 8px; border: 0; border-radius: 3px; background: transparent; color: var(--fg); font: inherit; font-size: 11px; text-align: left; white-space: normal; }
-  button:hover:not(:disabled), button:focus-visible { background: var(--accent-soft); outline: none; }
-  button:disabled { opacity: .45; cursor: default; }
 </style>

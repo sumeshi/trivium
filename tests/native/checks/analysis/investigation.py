@@ -3,7 +3,7 @@ import uuid
 
 from checks.analysis.detail_timeline import _open_cell_menu
 from checks.workspace.tab_menu import _active, _menu, _tabs
-from checks.workspace.feedback import _settle
+from checks.workspace.feedback import _settle, panel_style
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
@@ -39,6 +39,9 @@ def verify_investigation(web, data, root, evidence):
     web.results(1)
     open_project(web, first["name"])
     web.results(3)
+    web.named("Export rows")
+    export_style = panel_style(web, ".export-dialog")
+    web.named("Close", ".export-dialog")
     web.tap(web.node('[aria-label="Select visible rows"]'))
     web.named("Compare rows…")
     web.named("Ignore fields (0)", dialog)
@@ -78,6 +81,7 @@ def verify_investigation(web, data, root, evidence):
         assert web.script("return document.querySelector('.investigation strong').textContent") == "token-x7"
 
     search()
+    assert panel_style(web, dialog) == export_style, "Cross-log dialogs use the same frame and close control as Export"
     web.screenshot(evidence / "log-search.png")
     previous = _tabs(web)
     web.named("1 ↗", dialog)
@@ -117,14 +121,14 @@ def verify_investigation(web, data, root, evidence):
     assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "1000/1000"
     web.named("Deselect all", picker)
     web.script("const list=document.querySelector(arguments[0]);list.scrollTop=list.scrollHeight", picker + " ul")
-    wait_for(lambda: web.script("return document.querySelector(arguments[0])?.textContent", picker+" li:last-child label"),
+    wait_for(lambda: web.script("return document.querySelector(arguments[0])?.textContent.trim()", picker+" li:last-child label"),
              lambda text: text == "field_997", "last of 1,000 event fields is reachable")
     assert web.script("return document.querySelectorAll(arguments[0]).length", picker+" li") < 100
     web.write(picker + ' input[type=search]', 'client')
     web.tap(web.node(picker + ' li label'))
     assert web.script("return document.querySelector(arguments[0])?.checked", picker + ' li input')
     web.screenshot(evidence / "log-fields.png")
-    web.named("Done", picker)
+    web.named("Close event fields", picker)
     assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "1/1000"
     count(4)
     web.screenshot(evidence / "log-preview.png")

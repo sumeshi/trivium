@@ -105,7 +105,8 @@
             <td>
               {#if log.time}
                 <ColumnPicker compact id={`event-columns-${log.id}`} heading={log.name}
-                  columns={eventColumns(log)} labels={log.labels} hidden={log.hidden}
+                  title={'Event fields for ' + log.name} closeLabel="Close event fields"
+                  columns={eventColumns(log)} labels={log.labels} selection={log.hidden} inverted
                   on:change={event => log.hidden = event.detail} />
               {/if}
             </td>
@@ -120,12 +121,12 @@
       </tbody>
     </table>
   </div>
-  <div class="controls">
+  <div class="controls dialog-actions">
     <span role="status">{loading ? 'Counting…' : `${total.toLocaleString()} events with timestamps`}</span>
     <button class="primary" disabled={loading || !!failures.size || !total} on:click={submit}>Open in new tab</button>
   </div>
 {:else}
-  {loading ? 'Loading logs…' : 'Open a source log to begin.'}
+  {loading ? 'Loading logs…' : 'No source logs open.'}
 {/if}
 
 <style>

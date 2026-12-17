@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelHeader from '../PanelHeader.svelte';
   import { chooseSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { isTabKey } from '../../utils/keyboard';
@@ -128,17 +129,12 @@
   $: positionLabel = format === 'json' ? 'Element' : 'Line';
 </script>
 
-<div class="import-report-backdrop" role="presentation" on:click={closeOutside}>
+<div class="dialog-backdrop import-report-backdrop" role="presentation" on:click={closeOutside}>
   <!-- The modal owns its keyboard focus and lets the report scroll with arrow keys. -->
-  <div class="import-report-dialog" role="dialog" aria-modal="true" aria-labelledby="import-report-title"
+  <div class="dialog-surface import-report-dialog" role="dialog" aria-modal="true" aria-labelledby="import-report-title"
     tabindex="-1" on:keydown={keyboard}>
-    <header>
-      <h3 id="import-report-title">{showSkipped ? 'Skipped records' : 'Import report'}</h3>
-      <button type="button" class="dialog-close" bind:this={closeButton} aria-label="Close import report" title="Close import report"
-        on:click={() => dispatch('close')}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-      </button>
-    </header>
+    <PanelHeader divided id="import-report-title" title={showSkipped ? 'Skipped records' : 'Import report'}
+      closeLabel="Close import report" bind:closeButton on:click={() => dispatch('close')} />
     <!-- A keyboard-focusable scroll region is the modal's second tab stop. -->
     <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
     <div id="import-report-body" class="report-body" role="region" bind:this={reportBody} tabindex="0"
@@ -213,21 +209,21 @@
           {#if error}<p class="report-error" role="alert">{error}</p>{/if}
           {#if notice}<p class="report-hint" role="status">{notice}</p>{/if}
         </div>
-        <div class="report-actions">
+        <div class="report-actions dialog-actions">
           {#if showSkipped && (previewPageIndex > 0 || previewPage?.nextCursor != null)}
-            <button type="button" disabled={previewLoading || previewPageIndex === 0}
+            <button type="button" class="ghost" disabled={previewLoading || previewPageIndex === 0}
               on:click={() => changePage(previewPageIndex - 1)}>Previous</button>
-            <button type="button" disabled={previewLoading || previewPage?.nextCursor == null}
+            <button type="button" class="ghost" disabled={previewLoading || previewPage?.nextCursor == null}
               on:click={() => changePage(previewPageIndex + 1)}>Next</button>
           {/if}
           {#if showSkipped && !previewPage && previewError}
-            <button type="button" on:click={() => changePage(0)}>Retry</button>
+            <button type="button" class="ghost" on:click={() => changePage(0)}>Retry</button>
           {/if}
           {#if report.skippedRecords > 0}
-            <button type="button" aria-controls="import-report-body"
+            <button type="button" class="ghost" aria-controls="import-report-body"
               on:click={togglePreview}>{showSkipped ? 'Report details' : 'Preview skipped'}</button>
           {/if}
-          <button type="button" disabled={exporting || report.fullDiagnostics !== true}
+          <button type="button" class="ghost" disabled={exporting || report.fullDiagnostics !== true}
             title={report.fullDiagnostics === true ? undefined : 'This import has no complete diagnostic journal to export.'}
             on:click={exportReport}>{exporting ? 'Exporting…' : 'Export JSONL'}</button>
         </div>
@@ -237,12 +233,8 @@
 </div>
 
 <style>
-  .import-report-backdrop { position: fixed; inset: 0; z-index: 220; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 65%, transparent); }
-  .import-report-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--fg); }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid var(--border); }
-  h3 { margin: 0; font-size: 13px; }
-  .dialog-close { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); }
-  .dialog-close:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+  .import-report-backdrop { z-index: 220; }
+  .import-report-dialog { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: min(680px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
   .report-body { overflow: auto; min-height: 0; padding: 12px; font-size: 11px; line-height: 1.5; }
   .report-file { margin: 0 0 10px; overflow-wrap: anywhere; font-weight: 600; }
   dl { display: grid; grid-template-columns: minmax(140px, auto) 1fr; gap: 3px 16px; margin: 0 0 12px; }
@@ -262,6 +254,4 @@
   footer p { margin: 0; }
   .report-error { color: var(--critical); }
   .report-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-  .report-actions button { border: 1px solid var(--border); border-radius: 4px; padding: 5px 9px; font-size: 11px; background: var(--surface); color: var(--fg); }
-  .report-actions button:disabled { opacity: .5; }
 </style>

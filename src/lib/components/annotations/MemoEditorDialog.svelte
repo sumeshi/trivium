@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
@@ -248,7 +249,7 @@
   <!-- svelte-ignore a11y-click-events-have-key-events -->
   <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
   <div
-    class="cell-dialog-backdrop"
+    class="dialog-backdrop cell-dialog-backdrop"
     bind:this={backdropEl}
     role="dialog"
     aria-modal="true"
@@ -257,14 +258,9 @@
     tabindex="-1"
     on:keydown={handleMemoBackdropKey}
   >
-    <div class="cell-dialog memo-dialog">
-      <div class="cell-dialog-header">
-        <h3>Note · row {$memoEditor.rowIndex + 1}</h3>
-        <button type="button" class="ghost dialog-close" aria-label="Close note editor" title="Close note editor"
-          on:click={closeMemoEditor} disabled={memoSaving}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-        </button>
-      </div>
+    <div class="dialog-surface cell-dialog memo-dialog">
+      <PanelHeader title={`Note · row ${$memoEditor.rowIndex + 1}`} closeLabel="Close note editor"
+        disabled={memoSaving} on:click={closeMemoEditor} />
       <label class="memo-editor-label">
         <span>Note</span>
         <textarea

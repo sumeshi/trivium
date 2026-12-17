@@ -194,14 +194,14 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.named("Choose visible columns")
         web.named("Deselect all", "#visible-column-menu")
         wait_for(lambda: web.state()["headers"], lambda value: not value, "all data columns hidden")
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
         web.tap(_badge(web, 0))
         _key(web, "\ue004")
         wait_for(lambda: web.script("return !document.querySelector('.row-tags-menu')&&document.activeElement.classList.contains('row-tags-button');"),
                  bool, "Tab exits the tag menu without losing focus when every data column is hidden")
         web.named("Choose visible columns")
         web.named("Select all", "#visible-column-menu")
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
 
         _scope(web, "id")  # Annotation terms do not depend on source search columns.
         before = web.query()

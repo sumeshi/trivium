@@ -114,7 +114,6 @@
 </script>
 
 <div class="stats-panel bulk-form">
-  <p class="bulk-help bulk-wide">Apply flags, notes, or tags to the rows you choose.</p>
   <label class="bulk-field bulk-inline">Rows
     <select bind:value={target} aria-label="Bulk target" disabled={busy} on:change={invalidate}>
       <option value="selection" disabled={$selectedCount === 0}>Selected ({$selectedCount})</option>
@@ -170,7 +169,6 @@
 
 <style>
   .bulk-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
-  .bulk-help { color: var(--muted); font-size: 10px; line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bulk-field { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
   .bulk-field > label { color: var(--muted); }
   .bulk-inline { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 6px; }
@@ -190,7 +188,7 @@
   .bulk-flag-safe.selected { background: var(--flag-safe-selected-bg, var(--positive)); color: var(--flag-safe-selected-fg, var(--flag-selected-text)); border-color: var(--flag-safe-selected-border, var(--positive)); }
   .bulk-flag-suspicious.selected { background: var(--flag-suspicious-selected-bg, var(--warning)); color: var(--flag-suspicious-selected-fg, var(--flag-selected-text)); border-color: var(--flag-suspicious-selected-border, var(--warning)); }
   .bulk-flag-critical.selected { background: var(--flag-critical-selected-bg, var(--danger)); color: var(--flag-critical-selected-fg, var(--flag-selected-text)); border-color: var(--flag-critical-selected-border, var(--danger)); }
-  .bulk-flag:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .bulk-flag:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .bulk-clear { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   .bulk-tag { display: flex; gap: 5px; }
   .bulk-tag select { flex: 0 0 92px; }

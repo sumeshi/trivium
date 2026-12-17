@@ -79,7 +79,7 @@
   onDestroy(() => { ticket += 1; reads.dispose(); });
 </script>
 
-<div class="bookmark-menu" id="bookmark-menu" role="group" aria-label="Bookmark options">
+<div class="popover bookmark-menu" id="bookmark-menu" role="group" aria-label="Bookmark options">
   <label class="bookmark-filter">
     <input type="checkbox" checked={$bookmarkedOnly} on:change={toggleFilter} />
     Show bookmarked rows only
@@ -129,10 +129,6 @@
     /* Leave room for the history controls before the trigger on narrow windows. */
     width: min(256px, calc(100vw - 110px));
     padding: 5px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    box-shadow: var(--shadow-strong);
     font-size: 12px;
   }
 

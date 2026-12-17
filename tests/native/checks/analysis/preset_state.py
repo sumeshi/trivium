@@ -42,7 +42,7 @@ def verify_preset_filter_snapshot(web, data: dict, case: dict, source: Path, ids
     web.write('[aria-label="Search rows"]', "beacon")
     web.named("Choose search columns")
     web.click(web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='message').querySelector('input');"))
-    web.named("Done", "#search-column-menu")
+    web.named("Close search columns", "#search-column-menu")
     web.flags(["safe", "none"])
     web.named("Bookmarks")
     web.tap(web.node('.bookmark-menu .bookmark-filter input[type="checkbox"]'))
@@ -202,6 +202,7 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
                    project_id, ids["score"])
         _picker(web, delayed_path)
         web.named("Load preset file", "#analysis-drawer")
+        web.named("Apply", ".preset-panel")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool,
                  "the saved view response for the applied preset is held")
         assert web.visible_column_count() == 2, "the preset applies before the saved view response"
@@ -209,7 +210,7 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         assert actual_query == baseline_query, {"actual": actual_query, "baseline": baseline_query}
         web.named("Choose visible columns")
         web.click(web.element(f'#column-{ids["host"]}'))
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
         assert web.visible_column_count() == 1
         web.script("window.__workspaceHold.release();delete window.__workspaceHold;")
         latest_hidden = {ids["score"], ids["host"]}
@@ -224,6 +225,7 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
                    project_id, ids["score"])
         _picker(web, delayed_path)
         web.named("Load preset file", "#analysis-drawer")
+        web.named("Apply", ".preset-panel")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "another preset save is held")
         assert web.visible_column_count() == 2
         web.close_drawer()

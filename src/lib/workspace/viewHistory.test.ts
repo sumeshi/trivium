@@ -44,7 +44,7 @@ test("replacing a saved format definition keeps the previous matcher in history"
   const conditions = createConditionState();
   const history = createViewHistory();
   const oldFormat = { schemaVersion: 1 as const, id: "local-pattern", name: "Local pattern", pattern: "old" };
-  conditions.addFormatCondition("root", ["c1"], oldFormat, "old");
+  conditions.filterByFormat(["c1"], oldFormat, "old");
   const previous = structuredClone(get(conditions.conditionTree));
   history.resetHistory(previous, 19);
   const id = previous.children[0].id;
@@ -60,7 +60,7 @@ test("replacing a saved format definition keeps the previous matcher in history"
 test("format validation and exact-value mode changes are structural while value typing is coalesced", () => {
   const conditions = createConditionState();
   const history = createViewHistory();
-  conditions.addFormatCondition("root", ["c1"], {
+  conditions.filterByFormat(["c1"], {
     schemaVersion: 1, id: "address", name: "Address", pattern: "[0-9.]+",
   });
   const id = get(conditions.conditionTree).children[0].id;

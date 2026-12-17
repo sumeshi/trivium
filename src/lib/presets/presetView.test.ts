@@ -1,8 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { applyPresetView, changedPresetLayout } from "./presetView.ts";
+import { applyPresetView, changedPresetLayout, presetPreview } from "./presetView.ts";
 import { createWorkspaceController } from "../workspace/controller.ts";
+
+test("the preview distinguishes omitted settings from explicit resets and shows grouped rules", () => {
+  const labels = new Map([["c1", "Name"], ["c2", "Address"]]);
+  const base = { version: "0.7.0", hiddenColumns: [], sortKey: null, sortDirection: null, unknown_columns: [] };
+  assert.deepEqual(presetPreview(base, labels, ["c1"]), [
+    ["Rules", "None"], ["Hidden columns", "None"], ["Sort", "None"],
+  ]);
+  const summary = Object.fromEntries(presetPreview({
+    ...base, sortKey: "c1", sortDirection: "desc", hiddenColumns: ["c2"], columnOrder: [], columnWidths: { c1: 125 },
+    filters: { search: "test", searchColumns: ["c2"], flagFilter: "critical", bookmarkedOnly: true },
+    condition: { kind: "or", children: [
+      { column: "c1", op: "eq", values: ["abc"], negated: false },
+      { column: "c2", op: "contains", values: ["xyz"], negated: false },
+    ] },
+  }, labels, ["c1"]));
+  assert.deepEqual(summary, {
+    Search: "test", "Search in": "Address", Flags: "Critical", Bookmarks: "Bookmarked rows only",
+    Rules: '(Name = "abc" OR Address contains "xyz")', "Hidden columns": "Address", Sort: "Name ↓",
+    "Column order": "Source order", "Column widths": "Name 125px",
+  });
+});
 
 function setup() {
   const workspace = createWorkspaceController();

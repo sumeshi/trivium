@@ -44,10 +44,10 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
         web.applied(search="alpha")
         web.results(2)
         web.named("Choose search columns")
-        scope_choices = '#search-column-menu .search-column-list label'
+        scope_choices = '#search-column-menu .column-list label'
         assert labels(scope_choices) == expected
-        first = web.node(f'{scope_choices}:first-child input')
-        second = web.node(f'{scope_choices}:last-child input')
+        first = web.node(f'{scope_choices} input')
+        second = web.node(f'{scope_choices} input', 1)
         for index, checkbox in enumerate((first, second)):
             if index:
                 web.tap(first)
@@ -56,16 +56,16 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
             assert [row["id"] for row in web.results(1)["rows"]] == [index + 1]
             assert web.script("return document.querySelector('.scope-current').textContent.trim();") == expected[index]
             assert expected[index] in web.script("return document.querySelector('.scope-trigger').title;")
-        web.named("Done", "#search-column-menu")
+        web.named("Close search columns", "#search-column-menu")
 
         web.named("Choose visible columns")
         assert labels('#visible-column-menu li label') == expected
-        web.named("Done", "#visible-column-menu")
+        web.named("Close visible columns", "#visible-column-menu")
         _extract_panel(web)
         web.named("Choose extraction columns", ".extract-panel")
-        extract_choices = '#extraction-column-list .column-list label'
+        extract_choices = '#extraction-column-list li label'
         assert labels(extract_choices) == expected
-        web.write('[aria-label="Find an extraction column"]', "(column 2)")
+        web.write('#extraction-column-list [aria-label="Find a column"]', "(column 2)")
         assert labels(extract_choices) == [expected[1]]
     finally:
         web.close_drawer()
@@ -255,7 +255,7 @@ def _scan(web, project_id, values):
       state.observer=new MutationObserver(()=>state.samples.push(bounds()));
       state.observer.observe(document.querySelector('.extract-panel'),{attributes:true,subtree:true,childList:true});
     """)
-    web.named("IPv4-like", ".extract-panel")
+    web.named("Extract IPv4-like in a new tab", ".extract-panel")
     entry = wait_for(lambda: next((item for item in reversed(web.trace(after=checkpoint))
         if item["name"] == "extract_values" and item["request"].get("projectId") == project_id), None),
         lambda value: bool(value and ("result" in value or "error" in value)), "real extraction creates a CSV")
@@ -357,7 +357,12 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.close_drawer()
         open_project(web, case["meta"]["name"]); web.results(3)
         search = '"network variants":"192.0.2.1:443"'
-        web.write('[aria-label="Search rows"]', search)
+        # Paste the complete expression to avoid submitting an unmatched quote on a slow driver.
+        web.script("""
+          const input=document.querySelector('[aria-label="Search rows"]');
+          input.value=arguments[0];
+          input.dispatchEvent(new Event('input',{bubbles:true}));
+        """, search)
         web.applied(search=search); web.results(1)
         assert web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(e=>Number(e.dataset.rowIndex));") == [0]
         web.write('[aria-label="Search rows"]', "")
@@ -394,7 +399,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='cohort')?.querySelector('input');")
         web.tap(checkbox); web.results(0)
         web.named("All data columns", "#search-column-menu"); web.results(2)
-        web.named("Done", "#search-column-menu")
+        web.named("Close search columns", "#search-column-menu")
         web.named("Remove pattern IPv4-like"); web.results(3)
         custom_id = _custom_pattern(web, f"Native token {project_id[:8]}")
         _action(web, columns["second"], "Hide this column")
@@ -402,38 +407,47 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.write('[aria-label="Search rows"]', "cohort:keep"); _key(web, "\ue007")
         web.applied(search="cohort:keep"); web.results(2)
         saved_query = web.query()
+        _extract_panel(web)
+        web.named("Filter by IPv4-like", ".extract-panel")
+        web.results(1)
+        assert web.query()["search"] == "cohort:keep"
+        assert web.script("return document.querySelector('.data-row:not(.loading)').dataset.rowIndex;") == "0"
+        web.close_drawer()
+        web.named("Back")
+        web.results(2)
+        assert web.query() == saved_query
         project_ids = {item["meta"]["id"] for item in web.saved_projects()}
 
         _extract_panel(web)
         presentation = web.script("""
           const panel=document.querySelector('.extract-panel'),body=panel.closest('.analysis-body'),
             source=panel.querySelector('.scope-setting'),select=source.querySelector('select'),
-            trigger=panel.querySelector('.column-trigger'),search=panel.querySelector('[aria-label="Find an extraction pattern"]'),
+            trigger=panel.querySelector('.column-picker > button'),search=panel.querySelector('[aria-label="Find an extraction pattern"]'),
             list=panel.querySelector('.pattern-list'),rect=e=>e.getBoundingClientRect(),padding=parseFloat(getComputedStyle(body).paddingBottom);
-          return {help:panel.querySelector('.extract-help').textContent.trim(),label:source.childNodes[0].textContent.trim(),
+          return {help:document.querySelector('#tool-tab-extract').title,label:source.childNodes[0].textContent.trim(),
             options:[...select.options].map(e=>e.textContent.trim()),sameRow:Math.abs(rect(select).top-rect(trigger).top)<=1,
             sourceWidth:rect(select).width,gap:rect(list).top-rect(search).bottom,
             bottom:rect(list).bottom,expectedBottom:rect(body).bottom-padding,
             outerScroll:body.scrollHeight>body.clientHeight+1};
         """)
-        assert presentation["help"] == "Extract matching values into a background tab, grouped by value.", presentation
+        assert "Filter" in presentation["help"] and "new tab" in presentation["help"], presentation
         assert presentation["label"] == "From" and presentation["options"] == ["Current results", "All rows"], presentation
         assert presentation["sameRow"] and presentation["sourceWidth"] <= 140 and presentation["gap"] >= 8, presentation
         assert abs(presentation["bottom"]-presentation["expectedBottom"]) <= 1 and not presentation["outerScroll"], presentation
         assert web.script("return document.querySelector('[aria-label=\"Extraction rows\"]').value;") == "filtered"
         assert web.script("""
-          const buttons=[...document.querySelectorAll('.extract-panel .pattern-button')],
-            ipv4=buttons.find(e=>e.getAttribute('aria-label')==='IPv4-like'),
-            custom=buttons.find(e=>e.getAttribute('aria-label')===arguments[0]);
+          const rows=[...document.querySelectorAll('.extract-panel .pattern-row')],
+            ipv4=rows.find(e=>e.querySelector('strong').textContent==='IPv4-like'),
+            custom=rows.find(e=>e.querySelector('strong').textContent===arguments[0]);
           return ipv4?.textContent.includes('10.0.0.1')&&!ipv4.textContent.includes('Custom')&&
             custom?.textContent.includes('Custom')&&custom.textContent.includes('TOKEN-99');
         """, f"Native token {project_id[:8]}"), "Extract shows example values and marks edited user definitions"
         assert web.script("""
-          return [...document.querySelectorAll('.extract-panel .pattern-button')].every(button=>{
-            const bounds=button.getBoundingClientRect(),sample=button.querySelector('.pattern-example');
-            return !sample||sample.getBoundingClientRect().bottom<=bounds.bottom-2;
+          return [...document.querySelectorAll('.extract-panel .pattern-row')].every(row=>{
+            const bounds=row.getBoundingClientRect(),sample=row.querySelector('.pattern-example');
+            return row.querySelectorAll('button').length===2 && (!sample||sample.getBoundingClientRect().bottom<=bounds.bottom-2);
           });
-        """), "Example captions must fit inside their buttons when the list scrolls"
+        """), "Example captions must fit inside their rows when the list scrolls"
         web.screenshot(evidence / "extract-pattern-examples.png")
         before_picker = web.script("const r=document.querySelector('.extract-panel .pattern-list').getBoundingClientRect();return {top:r.top,height:r.height};")
         web.named("Choose extraction columns", ".extract-panel")
@@ -443,16 +457,16 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
           return {overlay:getComputedStyle(menu).position,left:m.left,right:m.right,bodyLeft:b.left,bodyRight:b.right,
             list:{top:list.top,height:list.height}};
         """)
-        assert picker["overlay"] == "absolute" and picker["list"] == before_picker, picker
+        assert picker["overlay"] == "fixed" and picker["list"] == before_picker, picker
         assert picker["left"] >= picker["bodyLeft"] and picker["right"] <= picker["bodyRight"], picker
         _key(web, "\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('#extraction-column-list')&&!!document.querySelector('.extract-panel')&&document.activeElement.getAttribute('aria-label')==='Choose extraction columns';"),
                  bool, "Escape closes only the extraction column popover and restores its trigger focus")
         web.named("Choose extraction columns", ".extract-panel")
         web.named("Deselect all", ".extract-panel")
-        wait_for(lambda: web.script("return document.querySelectorAll('.extract-panel .pattern-button').length;"),
+        wait_for(lambda: web.script("return document.querySelectorAll('.extract-panel .pattern-row button').length;"),
                  lambda count: count > 0, "extraction pattern buttons are loaded")
-        assert web.script("return [...document.querySelectorAll('.extract-panel .pattern-button')].every(e=>e.disabled);")
+        assert web.script("return [...document.querySelectorAll('.extract-panel .pattern-row button')].every(e=>e.disabled);")
         web.named("Select all", ".extract-panel")
         variants = {"10[.]0[.]0[.]1": {"count": 1, "rows": 1},
             "192.0.2.1:443": {"count": 1, "rows": 1}, "192.0.2.0/24": {"count": 1, "rows": 1}}
@@ -503,7 +517,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         assert web.script("return document.querySelector('[aria-label=\"Extraction rows\"]').value;") == "all"
         web.named("Choose extraction columns", ".extract-panel")
         web.named("Deselect all", ".extract-panel")
-        second_column = web.script("return [...document.querySelectorAll('#extraction-column-list label')].find(e=>e.textContent.trim()==='second')?.querySelector('input');")
+        second_column = web.script("return [...document.querySelectorAll('#extraction-column-list label')].find(e=>e.textContent.trim()==='second')?.control;")
         web.tap(second_column)
         third = _scan(web, project_id, ["10.0.0.1", "8.8.8.8"])
         generated.append(third)
@@ -512,7 +526,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         assert all(value["count"] == value["rows"] == 1 for value in third["values"].values())
         web.tab(project_id); web.results(2)
         assert web.script("return !!document.querySelector('.extract-panel');")
-        assert web.script("return document.querySelector('[aria-label=\"Choose extraction columns\"] .column-count').textContent.trim();") == f"1/{len(columns)}"
+        assert web.script("return document.querySelector('[aria-label=\"Choose extraction columns\"] .count-chip').textContent.trim();") == f"1/{len(columns)}"
         assert web.script("return document.querySelector('[aria-label=\"Extraction rows\"]').value;") == "all"
         _close_generated(web, third)
         web.tab(second["id"]); web.results(1)

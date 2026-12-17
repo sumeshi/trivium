@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PanelAction from '../PanelAction.svelte';
   import { chooseSaveDestination } from '../../saveDestination';
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
@@ -116,24 +117,22 @@
 
 <div class="ioc-panel" bind:this={panel} aria-label="IOC rules">
   <div class="ioc-controls">
-    <button type="button" class="ghost compact-action" on:click={add} disabled={busy || Boolean(draft)}
-      title={draft ? 'Save or discard the new rule before adding another.' : undefined}>Add rule</button>
-    <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} rules · All rows</span>
+    <PanelAction icon="add" label="Add rule" on:click={add} disabled={busy || Boolean(draft)}
+      title={draft ? 'Save or discard the new rule before adding another.' : 'Add rule'} />
+    {#if $editorState.entries.length}
+      <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} {$editorState.entries.length === 1 ? 'rule' : 'rules'} · All rows</span>
+    {/if}
     <span class="ioc-spacer"></span>
-    <button type="button" class="icon-button" aria-label="Import IOC rules" title="Replace saved rules from CSV. Apply them when ready."
-      on:click={() => void pick('import')} disabled={busy}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M4 18v3h16v-3" /></svg>
-    </button>
-    <button type="button" class="icon-button" aria-label="Export IOC rules" title="Export these rules to CSV"
-      on:click={() => void pick('export')} disabled={busy}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 18v3h16v-3" /></svg>
-    </button>
+    <PanelAction icon="load" label="Import IOC rules" title="Replace saved rules from CSV. Apply them when ready."
+      on:click={() => void pick('import')} disabled={busy} />
+    <PanelAction icon="save" label="Export IOC rules" title="Export these rules to CSV"
+      on:click={() => void pick('export')} disabled={busy} />
   </div>
   <div class="ioc-content">
-    <div class="ioc-editor" aria-label="Edit selected IOC rule">
     {#if activeEntry}
       {@const entry = activeEntry}
       {@const id = entry.id ?? ''}
+      <div class="ioc-editor" aria-label="Edit selected IOC rule">
         <div class="ioc-labels">
           <span class="condition-count">Rule {activeIndex + 1}</span>
           <FlagSelect value={entry.flag} disabled={busy} on:change={event => iocEditor.update(id, 'flag', event.detail)} />
@@ -174,10 +173,10 @@
           {:else if !entry.pendingApply && id !== $editorState.draftId && id !== $editorState.applyId}
             <button type="button" class="ghost compact-action" disabled={busy}
               title="Select this saved rule to run once when saving" on:click={() => iocEditor.selectForApply(id, true)}>Run on save</button>
-          {:else}<p class="condition-count ioc-intro">Only the rule switched on runs when you save.</p>{/if}
+          {/if}
         </div>
-    {:else}<p class="condition-count ioc-empty">Add a rule to start.</p>{/if}
-    </div>
+      </div>
+    {/if}
     <div class="ioc-table" role="list" aria-label="Registered IOC rules">
       {#if $editorState.entries.length === 0}<p class="condition-count ioc-empty">No rules</p>{/if}
       {#each $editorState.entries as entry, index (entry.id)}
@@ -208,10 +207,8 @@
           {:else}
             <span class="ioc-rule-status">Saved</span>
           {/if}
-          <button type="button" class="icon-button danger" aria-label={`Delete rule ${index + 1}`} title="Delete rule"
-            on:click={() => remove(id)} disabled={busy}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></svg>
-          </button>
+          <PanelAction icon="delete" label={`Delete rule ${index + 1}`} title="Delete rule"
+            on:click={() => remove(id)} disabled={busy} />
           </div>
         </div>
       {/each}
@@ -234,16 +231,14 @@
 <style>
   .ioc-panel { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0; height: 100%; }
   .ioc-controls, .ioc-rule-actions, .ioc-footer { display: flex; align-items: center; gap: 6px; }
-  .ioc-controls .icon-button { padding: 4px 7px; }
   .ioc-spacer { flex: 1; }
-  .ioc-intro, .ioc-empty { margin: 0; }
+  .ioc-empty { margin: 0; }
   .ioc-editor-status { display: flex; align-items: center; flex: 0 0 27px; min-width: 0; }
-  .ioc-intro { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ioc-content { display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 7fr); flex: 1; min-width: 0; min-height: 0; gap: 6px; }
   .ioc-editor { display: flex; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; overflow: hidden auto; scrollbar-gutter: stable; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
   .ioc-labels { display: grid; grid-template-columns: 48px 112px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; flex: 0 0 auto; }
   .ioc-rule-body { display: flex; flex-direction: column; gap: 5px; flex: 1 0 auto; min-width: 0; min-height: 61px; }
-  .ioc-editor .ioc-empty { margin: auto 0; }
+  .ioc-table:only-child { grid-row: 1 / -1; }
   .ioc-table { min-width: 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
   .ioc-row { display: flex; align-items: center; min-width: 0; min-height: 42px; border-bottom: 1px solid var(--border); border-left: 2px solid transparent; }
   .ioc-row.selected { border-left-color: var(--accent-border); background: var(--accent-soft); }
@@ -265,12 +260,11 @@
   .ioc-labels input { width: 100%; }
   .ioc-cell-label { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
   .ioc-editor input, .ioc-editor textarea, .ioc-editor select { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
-  .ioc-editor input:focus-visible, .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: 2px solid var(--accent-border); outline-offset: -2px; }
+  .ioc-editor input:focus-visible, .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
   .ioc-query { display: flex; align-items: flex-start; flex: 1; min-width: 0; }
   .ioc-query textarea { font-family: inherit; line-height: 14px; resize: none; scrollbar-width: none; }
   .ioc-cell-value { flex: 1; min-height: 40px; resize: none; font-family: var(--font-mono); }
   .ioc-rule-actions { flex: 0 0 auto; gap: 3px; padding-right: 3px; }
-  .ioc-rule-actions .icon-button { width: 25px; height: 25px; padding: 4px; }
   .ioc-apply, .ioc-rule-status { flex: 0 0 58px; color: var(--muted); font-size: 11px; }
   .ioc-apply { display: flex; align-items: center; gap: 5px; min-height: 26px; cursor: pointer; }
   .ioc-rule-status { text-align: center; }
@@ -278,7 +272,7 @@
   .ioc-apply input::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
   .ioc-apply input:checked { justify-content: flex-end; border-color: var(--accent-border); background: var(--accent-soft); color: var(--accent); }
   .ioc-apply input:disabled { opacity: .55; cursor: default; }
-  .ioc-apply input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .ioc-apply input:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
   @media (forced-colors: active) { .ioc-apply input { appearance: auto; } .ioc-apply input::after { content: none; } }
   .ioc-query-error { color: var(--danger); font-size: 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .ioc-footer { flex-wrap: wrap; flex: 0 0 auto; padding-top: 6px; background: var(--surface); border-top: 1px solid var(--border); }

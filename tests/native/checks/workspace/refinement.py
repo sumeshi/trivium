@@ -17,7 +17,7 @@ def _scope(web, label: str) -> None:
     checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()===arguments[0])?.querySelector('input');", label)
     assert checkbox, label
     web.click(checkbox)
-    web.named("Done", "#search-column-menu")
+    web.named("Close search columns", "#search-column-menu")
 
 
 def _scope_without_search(web, data, report) -> None:
