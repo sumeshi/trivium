@@ -13,7 +13,7 @@
   export let id = 'visible-column-menu';
   export let heading = 'Visible columns';
   export let compact = false;
-  export let showLabel = !compact;
+  export let label = compact ? '' : 'Columns';
   export let title: string | undefined = undefined;
   export let closeLabel: string | undefined = undefined;
 
@@ -87,7 +87,7 @@
       if (open) dispatch('open');
     }}>
     <Icon name="columns" size={14} />
-    {#if showLabel}<span class="tool-label">Columns</span>{/if}
+    {#if label}<span class="tool-label">{label}</span>{/if}
     <span class="count-chip">{count}/{columns.length}</span>
   </button>
   {#if open}

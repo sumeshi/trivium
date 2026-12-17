@@ -22,7 +22,7 @@
     {#each $formats as entry (entry.definition.id)}<option value={entry.definition.id}>{entry.definition.name}</option>{/each}
   </select>
   <div class="format-options">
-    <ColumnPicker compact showLabel {columns} labels={$columnLabels} selection={new Set(node.columns)}
+    <ColumnPicker compact label="Columns" {columns} labels={$columnLabels} selection={new Set(node.columns)}
       id={'format-columns-' + node.id} heading="Format columns"
       on:change={({ detail }) => patchFormatCondition(node.id, { columns: [...detail] })} />
     <label class="format-not"><input type="checkbox" checked={node.negated} on:change={event => patchFormatCondition(node.id, { negated: event.currentTarget.checked })} />Not</label>

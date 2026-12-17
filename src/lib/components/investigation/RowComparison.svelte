@@ -7,6 +7,7 @@
   import { groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
   import { columnPickerLabels } from '../../columns/columnLabelFilter';
   import { createPanelRequest } from '../../panelRequest';
+  import ColumnPicker from '../filters/ColumnPicker.svelte';
 
   export let projectDetail: LoadProjectResponse;
   export let selected: number[];
@@ -17,7 +18,7 @@
   const projectId = project.meta.id;
   const pageSize = 8;
   let rows: ComparedRow[] = [];
-  let ignored: string[] = [];
+  let ignored = new Set<string>();
   let onlyChanges = true, loading = false, error = '';
   let loaded = 0, baseline = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
@@ -38,7 +39,7 @@
   });
   onDestroy(request.dispose);
 
-  $: fields = columns.filter(id => !ignored.includes(id));
+  $: fields = columns.filter(id => !ignored.has(id));
   $: patterns = groupRows(rows, fields);
   $: if (patterns.length) { baseline = 0; offset = 0; }
   $: base = patterns[baseline];
@@ -61,19 +62,13 @@
       </select>
     </label>
     <label><input type="checkbox" bind:checked={onlyChanges}/>Differences only</label>
+    <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
+      {columns} {labels} selection={ignored} on:change={event => ignored = event.detail} />
     {#if others.length > pageSize}
       <button disabled={!offset} on:click={() => offset -= pageSize}>Previous</button>
       <button disabled={offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>
     {/if}
   </div>
-  <details>
-    <summary>Ignore fields ({ignored.length})</summary>
-    <div class="fields">
-      {#each columns as id}
-        <label><input type="checkbox" value={id} bind:group={ignored}/>{labels.get(id)}</label>
-      {/each}
-    </div>
-  </details>
   {@const visible = [base, ...others.slice(offset, offset + pageSize)]}
   <div class="scroll">
     <table>
@@ -107,7 +102,6 @@
 {/if}
 
 <style>
-  details { max-height: 25vh; overflow: auto; }
   .indices { display: flex; flex-wrap: wrap; gap: 3px; max-height: 75px; overflow: auto; margin-top: 4px; }
   .value { min-width: 180px; max-width: 420px; }
   mark { background: var(--danger-soft); color: var(--danger); font-weight: 600; }

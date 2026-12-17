@@ -50,10 +50,21 @@ def verify_investigation(web, data, root, evidence):
     web.named("Export rows")
     export_style = panel_style(web, ".export-dialog")
     _dismiss_on_backdrop(web, ".export-dialog")
-    web.tap(web.node('[aria-label="Select visible rows"]'))
-    web.named("Compare rows…")
-    web.named("Ignore fields (0)", dialog)
-    web.tap(web.node(".investigation .fields input"))
+    table_top = "return document.querySelector('.table-scroll').getBoundingClientRect().top"
+    top = web.script(table_top)
+    web.tap(web.node('[aria-label="Select row 1"]'))
+    assert not web.script("return !!document.querySelector('.table-meta a')")
+    web.tap(web.node('[aria-label="Select row 2"]'))
+    link = web.node(".table-meta-left a")
+    assert web.script(table_top) == top, "Showing Compare rows must not move the table"
+    assert web.script("return arguments[0].previousElementSibling.textContent.trim()", link) == "(2 selected)"
+    web.tap(web.node('[aria-label="Select row 3"]'))
+    web.tap(link)
+    web.named("Choose fields to ignore", dialog)
+    web.write('#ignored-fields input[type=search]', 'time')
+    web.tap(web.node("#ignored-fields li label"))
+    web.named("Close fields to ignore", "#ignored-fields")
+    assert web.script("return document.querySelector('.investigation .count-chip').textContent") == "1/3"
     wait_for(lambda: web.script("return document.querySelector('.investigation mark')?.textContent"),
              lambda text: text == "d", "Only changed agent text is marked")
     assert "2 patterns" in web.script("return document.querySelector('.investigation').textContent")

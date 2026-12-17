@@ -59,8 +59,6 @@
   dialog :global(.controls) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   dialog :global(.scroll) { overflow: auto; min-height: 80px; }
   dialog :global(label) { display: inline-flex; gap: 5px; align-items: center; }
-  dialog :global(summary) { cursor: pointer; color: var(--accent); }
-  dialog :global(.fields) { display: flex; flex-wrap: wrap; gap: 10px; padding: 8px; overflow-wrap: anywhere; }
   dialog :global(table) { border-collapse: separate; border-spacing: 0; width: 100%; text-align: left; }
   dialog :global(th), dialog :global(td) { padding: 7px; border-bottom: 1px solid var(--border); vertical-align: top; }
   dialog :global(th) { background: var(--surface); position: sticky; top: 0; }

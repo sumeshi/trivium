@@ -849,11 +849,11 @@
       {#if $selectedCount > 0}
         <span>(<strong>{$selectedCount}</strong> selected)</span>
       {/if}
+      {#if $selectedCount >= 2 && !$selectionNeedsValidation && $queryCountKnown}
+        <a class="row-link" href="#investigation-title" aria-haspopup="dialog"
+          on:click|preventDefault={() => dispatch('investigate', { mode: 'compare' })}>Compare rows…</a>
+      {/if}
     </div>
-    {#if $selectedCount >= 2}
-      <button class="ghost compact-action" disabled={$selectionNeedsValidation || !$queryCountKnown}
-        on:click={() => dispatch('investigate', { mode: 'compare' })}>Compare rows…</button>
-    {/if}
     <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>
   </div>
   {#if $queryError && $queryCountKnown}

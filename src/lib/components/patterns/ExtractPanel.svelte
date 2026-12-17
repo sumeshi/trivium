@@ -62,7 +62,7 @@
         <option value="all">All rows</option>
       </select>
     </label>
-    <ColumnPicker compact showLabel {columns} {selection} labels={$columnLabels} id="extraction-column-list"
+    <ColumnPicker compact label="Columns" {columns} {selection} labels={$columnLabels} id="extraction-column-list"
       heading="Extraction columns" disabled={Boolean(pending)} bind:open={columnMenuOpen}
       on:change={({ detail }) => selectedColumns = detail.size === columns.length ? null : [...detail]} />
   </div>
