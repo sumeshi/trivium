@@ -80,6 +80,29 @@ def _timestamp_cell(web, column, row_id):
     """, row_id, column)
 
 
+def _cell_bounds(web, columns):
+    _jump(web, ANCHOR_ID)
+    start = web.checkpoint()
+    web.click(web.node(f'.data-row[data-row-index="{ANCHOR_ID}"] [data-column-id="{columns["Channel"]}"]'))
+    web.node('.row-detail-dialog [aria-label="First / Last Seen"]')
+    assert not any(item["name"] == "group_tree" for item in web.trace(after=start))
+    web.named("First / Last Seen", ".row-detail-dialog")
+
+    def bounds():
+        return web.script("""
+          return [...document.querySelectorAll('.row-detail-dialog time')].map(e=>
+            [e.dateTime, e.parentElement.textContent.trim().split('#').pop()]);
+        """)
+
+    wait_for(bounds, lambda values: values == [[FIRST_AUDIT_SECURITY, "10"], [ANCHOR, "8"]],
+             "cell occurrences respect the search and break ties by source row")
+    web.choose('[aria-label="Observation time column"]', columns["ReceivedAt"])
+    wait_for(bounds, lambda values: values == [[ANCHOR, "8"], ["2026-11-15T03:00:00Z", "3"]],
+             "cell occurrences follow the chosen time column")
+    web.named("Close", ".row-detail-dialog")
+    _settle(web)
+
+
 def _groups(web, project_id, columns, evidence):
     web.drawer("Groups")
     checkpoint = web.checkpoint()
@@ -459,6 +482,7 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
         web.applied(projectId=project_id, sortKey=timestamp, sortDirection="desc")
         query = web.query()
 
+        _cell_bounds(web, columns)
         _groups(web, project_id, columns, evidence)
         _timezone(web, case["meta"], source, timestamp, query, root)
         _nearby(web, project_id, query, columns, evidence)

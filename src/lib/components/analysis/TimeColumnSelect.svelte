@@ -7,20 +7,20 @@
 
   export let column: string | null = null;
   export let label = "Datetime column";
-  export let source: "timeline" | "time-analysis";
+  export let source: "timeline" | "time-analysis" | undefined = undefined;
 
   $: columns = $projectDetail?.columns ?? [];
   $: kinds = $projectDetail?.column_kinds ?? {};
   $: choices = datetimeAnalysisColumns(columns, kinds);
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: if (projectId && column !== "") {
-    const saved = activePeriod(source)?.column;
+    const saved = source && activePeriod(source)?.column;
     if (saved && columns.includes(saved)) column = saved;
     else if (column === null || !columns.includes(column)) column = initialDatetimeColumn(columns, kinds);
   }
 
   const selectColumn = async (next: string) => {
-    const period = activePeriod(source);
+    const period = source && activePeriod(source);
     if (next && period && period.column !== next) {
       removeNode(period.id);
       // Publish the new scope before the panel requests the next column.
@@ -31,7 +31,7 @@
   };
 </script>
 
-<label title="Changing columns clears the interval selected in this panel. Missing and unparseable values are counted and skipped. Source values stay unchanged.">
+<label title={source ? "Changing columns clears the interval selected in this panel. Missing and unparseable values are counted and skipped. Source values stay unchanged." : "Missing and invalid timestamps are skipped."}>
   Column
   <select value={column} aria-label={label} on:change={event => selectColumn(event.currentTarget.value)}>
     <option value="">Choose a datetime column</option>

@@ -11,6 +11,7 @@
   import type { DetailField, DetailTarget } from '../../table/rowDetails';
   import type { GetCellResult } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
+  import CellObservations from './CellObservations.svelte';
   import { normalizeRow } from '../../table/state';
   import { annotationVersions } from '../../annotations/annotationVersions';
 
@@ -127,7 +128,7 @@
     if (event.key === 'Escape') {
       event.preventDefault();
       closeCell();
-    } else if (scrollEl && dialogEl?.contains(document.activeElement)
+    } else if (scrollEl && dialogEl?.contains(document.activeElement) && document.activeElement?.tagName !== 'SELECT'
       && ['PageDown', 'PageUp', 'Home', 'End'].includes(event.key)) {
       event.preventDefault();
       const page = Math.max(1, scrollEl.clientHeight * 0.9);
@@ -135,7 +136,7 @@
         : scrollEl.scrollTop + (event.key === 'PageDown' ? page : -page);
       scrollEl.focus({ preventScroll: true });
     } else if (isTabKey(event) && dialogEl) {
-      const items = [...dialogEl.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]')];
+      const items = [...dialogEl.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), [tabindex="0"]')];
       const first = items[0], last = items.at(-1);
       if (event.shiftKey && document.activeElement === first && last) {
         event.preventDefault(); last.focus();
@@ -381,6 +382,16 @@
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c4-4 9 4 14 0v10c-5 4-10-4-14 0" /></svg>
                 </button>
               </dd>
+              {#if column === $expandedCell.columnId && navigationScope}
+                {@const text = detailFilterValue(value)}
+                {#if text !== null}
+                  <dd class="observations">
+                    {#key sourceKey + navigationScope.key}
+                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} />
+                    {/key}
+                  </dd>
+                {/if}
+              {/if}
             </div>
           {/each}
         </dl>
@@ -403,6 +414,7 @@
   dt { padding: 4px 8px; color: var(--fg); line-height: 20px; }
   .row-field-label { font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
   dd { margin: 0; min-width: 0; }
+  .observations { grid-column: 1 / -1; padding: 0 8px 5px; }
   .row-field-body { padding: 4px 8px; }
   .row-field-actions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 3px 3px 3px 0; }
   .row-field-actions button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); opacity: .7; }
