@@ -73,9 +73,6 @@
 </details>
 
 <style>
-  .import-preview { margin: 10px 0; font-size: 11px; }
-  summary { cursor: pointer; padding: 4px 0; }
-  summary[aria-disabled="true"] { color: var(--muted); cursor: default; }
   section { margin-top: 7px; min-width: 0; }
   .preview-heading, .preview-caption { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 10px; }
   .preview-heading { margin-bottom: 5px; }

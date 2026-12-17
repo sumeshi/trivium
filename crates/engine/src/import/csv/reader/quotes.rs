@@ -70,7 +70,7 @@ impl State {
 }
 
 /// Keep only records whose boundary is known when the sample ends mid-file.
-pub(crate) fn complete_prefix(bytes: &[u8], complete: bool, separator: u8) -> (&[u8], bool) {
+pub(crate) fn complete_prefix(bytes: &[u8], complete: bool, separator: u8) -> &[u8] {
     let mut state = State::Start;
     let mut end = 0;
     for (offset, &byte) in bytes.iter().enumerate() {
@@ -81,9 +81,9 @@ pub(crate) fn complete_prefix(bytes: &[u8], complete: bool, separator: u8) -> (&
         }
     }
     if complete && !matches!(state, State::Quoted) {
-        (bytes, false)
+        bytes
     } else {
-        (&bytes[..end], end != bytes.len())
+        &bytes[..end]
     }
 }
 

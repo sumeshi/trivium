@@ -217,17 +217,8 @@
         <div class="section-head">
           <h3>Recent</h3>
           {#if isLoadingProjects && projects.length > 0}<span class="project-refresh-state" role="status">Refreshing…</span>{/if}
-          <button
-            class="icon-button"
-            disabled={isLoadingProjects}
-            on:click={() => dispatch('loadProjects')}
-            aria-label="Refresh projects"
-            title="Refresh projects"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
-            </svg>
-          </button>
+          <PanelAction icon="reload" label="Refresh projects" disabled={isLoadingProjects}
+            on:click={() => dispatch('loadProjects')} />
         </div>
 
         {#if projectsError}
@@ -370,24 +361,6 @@
     letter-spacing: -0.02em;
   }
 
-  .icon-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--muted);
-  }
-
-  .icon-button:hover {
-    background: var(--surface-weak);
-    border-color: var(--border);
-    color: var(--fg);
-  }
-
   .import-panel {
     display: flex;
     flex-direction: column;
@@ -398,6 +371,9 @@
     background: var(--surface-weak);
   }
 
+  .import-panel > :global(details) { font-size: 11px; }
+  .import-panel :global(summary) { cursor: pointer; padding: 4px 0; }
+  .import-panel :global(summary[aria-disabled="true"]) { color: var(--muted); cursor: default; }
   .import-progress { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .import-help { min-width: 0; margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

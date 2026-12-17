@@ -490,14 +490,7 @@ fn source_prefix_and_display_limits_do_not_scan_or_return_the_remaining_data() {
         [vec![Some("first".into()), Some("complete".into())]]
     );
     assert!(result.truncated);
-    assert!(result
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("bounded source sample")));
-    assert!(result
-        .warnings
-        .iter()
-        .any(|warning| warning.contains("An incomplete CSV record at the end of the sample")));
+    assert!(result.warnings.is_empty());
 
     let mut source = String::new();
     for index in 0..25 {
@@ -507,6 +500,7 @@ fn source_prefix_and_display_limits_do_not_scan_or_return_the_remaining_data() {
         source.push_str(&(vec!["長".repeat(300); 25].join(",") + "\n"));
     }
     let (_root, result) = sample("wide.csv", source, ImportOptions::default());
+    assert!(result.warnings.is_empty());
     assert!(result.columns.len() <= 20);
     assert!(result.rows.len() <= 20);
     assert!(result
@@ -746,10 +740,8 @@ fn json_preview_enforces_the_distinct_column_limit_across_sampled_records() {
         let (_, preview) = sample(name, valid, ImportOptions::default());
         assert_eq!(preview.rows.len(), 2);
         assert_eq!(preview.columns.len(), 20);
-        assert_eq!(
-            preview.warnings,
-            ["Only the first 20 sampled columns are shown."]
-        );
+        assert!(preview.truncated);
+        assert!(preview.warnings.is_empty());
         assert_json_schema_limit(
             name,
             &invalid,
@@ -772,6 +764,23 @@ fn json_preview_charges_escaped_paths_to_the_same_byte_limit_as_import() {
         &source,
         "JSON record 1 exceeds the 8388608-byte limit for total flattened column paths",
     );
+}
+
+#[test]
+fn json_sample_boundaries_are_not_parse_errors() {
+    let large = "x".repeat(MAX_PREVIEW_BYTES);
+    for json in [
+        format!(r#"{{"a":"{large}"}}"#),
+        format!(r#"[{{"a":1}},{{"a":"{large}"}}]"#),
+    ] {
+        let (_, result) = sample("large.json", json, ImportOptions::default());
+        assert!(result.truncated);
+        assert!(result.warnings.is_empty());
+    }
+    for json in [r#"{"a":"#.to_owned(), format!("[invalid,{large}]")] {
+        let (_, result) = sample("broken.json", json, ImportOptions::default());
+        assert!(!result.warnings.is_empty());
+    }
 }
 
 #[test]

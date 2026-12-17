@@ -13,12 +13,9 @@ use crate::{
     jobs::JobContext,
 };
 
-fn record(raw: &[u8]) -> Result<Value, String> {
-    let value = parse_json_value(raw).map_err(|error| error.to_string())?;
-    if value.is_object() {
-        Ok(value)
-    } else {
-        Err("Record is not a JSON object.".into())
+fn warn_parse_error(preview: &mut ImportPreview, error: serde_json::Error) {
+    if !preview.truncated || !error.is_eof() {
+        preview.warning(format!("JSON sample: {error}"));
     }
 }
 
@@ -138,7 +135,7 @@ fn array(
     }
     if !stopped {
         if let Err(error) = parsed.and_then(|()| parser.end()) {
-            preview.warning(format!("The JSON sample is incomplete or invalid: {error}"));
+            warn_parse_error(preview, error);
             preview.truncated = true;
         }
     }
@@ -154,10 +151,14 @@ pub(super) fn preview(
     let values = if text.trim_start().starts_with('[') {
         array(text, recover, preview, job)?
     } else {
-        match record(text.as_bytes()) {
-            Ok(value) => vec![(1, value)],
+        match parse_json_value(text.as_bytes()) {
+            Ok(value) if value.is_object() => vec![(1, value)],
+            Ok(_) => {
+                preview.warning("JSON sample: Record is not a JSON object.");
+                Vec::new()
+            }
             Err(error) => {
-                preview.warning(format!("JSON sample: {error}"));
+                warn_parse_error(preview, error);
                 Vec::new()
             }
         }
@@ -171,7 +172,6 @@ fn display(
     job: &JobContext,
 ) -> Result<(), AppError> {
     let mut pointers = Vec::new();
-    let mut wide = false;
     let mut paths = JsonColumnPaths::default();
     for (record, value) in &values {
         job.check_cancelled()?;
@@ -179,13 +179,9 @@ fn display(
             if order < MAX_COLUMNS {
                 pointers.push(pointer.to_owned());
             } else {
-                wide = true;
+                preview.truncated = true;
             }
         })?;
-    }
-    if wide {
-        preview.truncated = true;
-        preview.warning("Only the first 20 sampled columns are shown.");
     }
     preview.columns = pointers
         .iter()

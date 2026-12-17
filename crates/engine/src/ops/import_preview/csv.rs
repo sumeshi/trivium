@@ -39,7 +39,7 @@ fn reader(
 }
 
 fn candidate(source: &[u8], complete: bool, separator: u8) -> Option<usize> {
-    let (prefix, _) = complete_prefix(source, complete, separator);
+    let prefix = complete_prefix(source, complete, separator);
     let (mut reader, positions) = reader(prefix, separator, true);
     let mut row = csv::StringRecord::new();
     let mut count = 0;
@@ -89,15 +89,11 @@ pub(super) fn preview(
     }
     // At real EOF the quote checker can report the malformed record and its
     // source line. Only discard an unfinished record from a bounded sample.
-    let (prefix, omitted) = if complete {
-        (source, false)
+    let prefix = if complete {
+        source
     } else {
         complete_prefix(source, false, separator)
     };
-    if omitted {
-        result.truncated = true;
-        result.warning("An incomplete CSV record at the end of the sample is not shown.");
-    }
     let (mut reader, positions) = reader(prefix, separator, options.recover || restore_annotations);
     let mut headers = Vec::new();
     let mut expected = 0;
@@ -237,10 +233,7 @@ pub(super) fn preview(
     if unequal {
         result.warning("Sampled CSV records have different field counts. Strict import will reject unequal records.");
     }
-    if width > MAX_COLUMNS {
-        result.truncated = true;
-        result.warning("Only the first 20 columns are shown.");
-    }
+    result.truncated |= width > MAX_COLUMNS;
     result.columns = (0..width.min(MAX_COLUMNS))
         .map(|index| {
             let label = headers

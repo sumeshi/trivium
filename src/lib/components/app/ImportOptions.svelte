@@ -11,7 +11,7 @@
 </script>
 
 <details class="import-options">
-  <summary>Import options <span>{options.recover ? 'Recovery' : 'Strict'}</span></summary>
+  <summary>Import options</summary>
   <div class="options-fields">
     <label class="encoding-field">
       <span>Encoding</span>
@@ -43,9 +43,6 @@
 </details>
 
 <style>
-  .import-options { margin: 10px 0; font-size: 11px; }
-  summary { cursor: pointer; padding: 4px 0; }
-  summary span { color: var(--muted); margin-left: 6px; font-size: 10px; }
   .options-fields { display: grid; gap: 8px; padding-top: 8px; }
   .encoding-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
   select { width: 100%; min-width: 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); font-size: 11px; }

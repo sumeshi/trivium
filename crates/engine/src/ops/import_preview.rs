@@ -148,10 +148,9 @@ pub fn preview_import_from_path_with_job(
         warnings: Vec::new(),
     };
     let format = crate::import::source_format(path);
-    let mut whole_sample = complete;
-    let mut decode_text = |result: &mut ImportPreview| {
+    let decode_text = |result: &mut ImportPreview| {
         let (text, decoded_complete) = decode::prefix(&bytes, encoding, complete, result, job)?;
-        whole_sample = decoded_complete;
+        result.truncated |= !decoded_complete;
         Ok::<_, AppError>(text)
     };
     match format {
@@ -180,7 +179,7 @@ pub fn preview_import_from_path_with_job(
                 .map_or(bytes.as_slice(), |text| text.as_bytes());
             csv::preview(
                 sample,
-                whole_sample,
+                !result.truncated,
                 payload.delimiter.as_deref(),
                 &options,
                 payload.restore_annotations.unwrap_or(false),
@@ -188,10 +187,6 @@ pub fn preview_import_from_path_with_job(
                 job,
             )?;
         }
-    }
-    if !whole_sample {
-        result.truncated = true;
-        result.warning("Only a bounded source sample is shown. The full import may find additional records or errors.");
     }
     job.check_cancelled()?;
     Ok(result)
