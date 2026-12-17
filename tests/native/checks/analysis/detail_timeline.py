@@ -413,6 +413,7 @@ def _timeline(web, project_id: str, evidence: Path) -> dict:
     assert not any(entry["name"] == "histogram" for entry in web.trace(after=reads_before)), "Inspecting intervals must not aggregate again"
     intervals = web.script("return document.querySelector('.bucket-list').closest('details').querySelector('summary');")
     web.click(intervals)
+    assert web.script("return document.querySelectorAll('.bucket-list button')[arguments[0]].firstElementChild.textContent;", index) == details["start"]
     aligned = web.script("const button=document.querySelector('.bucket-list button'),r=button.getBoundingClientRect(),mid=(r.top+r.bottom)/2;return {align:getComputedStyle(button).alignItems,offsets:[...button.children].map(e=>{const b=e.getBoundingClientRect();return Math.abs((b.top+b.bottom)/2-mid);})};")
     assert aligned["align"] == "center" and all(offset <= 1 for offset in aligned["offsets"]), aligned
     web.click(intervals)

@@ -4,8 +4,7 @@
   import type { Backend } from "../../backend";
   import type { Histogram, HistogramBucket, QueryFilters } from "../../types";
   import {
-    formatTimelineNanos, panTimelineRange, parseTimelineNanos, shortTimelineLabel,
-    zoomTimelineRange,
+    formatTimelineNanos, panTimelineRange, parseTimelineNanos, zoomTimelineRange,
   } from "../../analysis/timelineRange";
   import type { TimelineRange } from "../../analysis/timelineRange";
   import { requestTimelineHistogram } from "../../analysis/timelineRequests";
@@ -533,9 +532,9 @@
           <summary class="condition-count">Time intervals ({buckets.length})</summary>
           <ol class="bucket-list">
             {#each buckets as bucket, index (`${index}:${bucket.start}`)}
-              <li><button type="button" class="ghost" title={bucketTitle(bucket, view, tagBreakdown ? timelineTagCounts(tagBreakdown, index) : null)} disabled={bucket.count === 0}
+              <li><button type="button" class="analysis-row-action" title={bucketTitle(bucket, view, tagBreakdown ? timelineTagCounts(tagBreakdown, index) : null)} disabled={bucket.count === 0}
                 on:focus={() => inspectedIndex = index} on:click={() => selectBuckets(index, index)}>
-                <span>{shortTimelineLabel(bucket.start)}</span><strong>{bucket.count.toLocaleString()}</strong>
+                <span>{bucket.start}</span><span class="bucket-count">{bucket.count.toLocaleString()}</span>
               </button></li>
             {/each}
           </ol>
@@ -588,5 +587,7 @@
   .axis { stroke: var(--border); stroke-width: 1; }
   .axis-label { fill: var(--muted); font-size: 11px; }
   .bucket-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 180px; overflow: auto; }
-  .bucket-list button { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 8px; text-align: left; }
+  .bucket-list li { border-top: 1px solid var(--border); }
+  .bucket-list button { align-items: center; justify-content: space-between; width: 100%; gap: 8px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .bucket-count { color: var(--muted); white-space: nowrap; }
 </style>

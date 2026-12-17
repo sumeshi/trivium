@@ -396,7 +396,7 @@
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class:expanded={expanded.has(row.key)}><path d="m9 5 7 7-7 7" /></svg>
             </button>
           {:else}<span class="leaf-mark" aria-hidden="true"></span>{/if}
-          <button type="button" class="group-value" on:click={() => applyPath(row.path)}
+          <button type="button" class="analysis-row-action group-value" on:click={() => applyPath(row.path)}
             title={`Filter by ${pathLabel($columnLabels, tree.columns, row.path)} (${row.node.count.toLocaleString()} rows)`}>
             <span class="group-value-column">{$columnLabels.get(tree.columns[row.depth]) ?? tree.columns[row.depth]}</span><span class="group-value-divider" aria-hidden="true">›</span><span class="group-value-label">{groupDisplayValue(row.node)}</span>
           </button>
@@ -447,7 +447,7 @@
   .icon-button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: transparent; color: var(--muted); }
   .icon-button:hover:not(:disabled, [aria-disabled="true"]), .text-button:hover:not(:disabled) { color: var(--fg); background: var(--accent-soft); }
   .icon-button[aria-disabled="true"]:not(:disabled) { opacity: .45; cursor: default; }
-  .icon-button:focus-visible, .expand-group:focus-visible, .group-value:focus-visible, .group-occurrence:focus-visible, .text-button:focus-visible, .path-part:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+  .icon-button:focus-visible, .expand-group:focus-visible, .group-occurrence:focus-visible, .text-button:focus-visible, .path-part:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   button:disabled { opacity: .4; }
   .group-levels { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }
   .group-levels li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; padding-left: calc(5px + min(var(--level-depth), 3) * 5px); border-left: 2px solid var(--border); }
@@ -490,8 +490,7 @@
   .expand-group, .leaf-mark { display: inline-flex; align-items: center; justify-content: center; justify-self: end; width: 19px; height: 25px; background: transparent; border: 0; padding: 0; color: var(--muted); }
   .expand-group:hover { color: var(--fg); }
   .expand-group svg.expanded { transform: rotate(90deg); }
-  .group-value { display: flex; align-items: baseline; gap: 5px; min-width: 0; min-height: 25px; padding: 3px 6px; background: transparent; border: 1px solid transparent; border-radius: 3px; color: var(--fg); font-size: 11px; text-align: left; }
-  .group-value:hover { border-color: var(--accent-border); background: var(--accent-soft); }
+  .group-value { align-items: baseline; gap: 5px; }
   .group-value-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .group-value-column { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; }
   .group-path { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; color: var(--muted); font-size: 10px; }
