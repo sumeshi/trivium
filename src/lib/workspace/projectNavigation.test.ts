@@ -4,6 +4,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 const appFixture = String.raw`
 globalThis.window={};
 globalThis.HTMLElement=class {};
+globalThis.HTMLOptionElement=class extends HTMLElement {};
 document.querySelector=()=>null;
 const {get}=await import('svelte/store');
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
