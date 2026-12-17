@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
@@ -12,11 +11,11 @@ from row_navigation import open_project, wait_for
 
 def _verify_bookmarks_tab_exit(web, last_control: str) -> None:
     web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", last_control)
-    _key(web, "\ue004")
+    web.press("\ue004")
     wait_for(lambda: web.script("""
       return document.activeElement===document.querySelector('.flag-trigger')&&!document.querySelector('.bookmark-menu');
     """), bool, "Tab closes Bookmarks and keeps focus on the Flag filter")
-    _key(web, "\ue00c")
+    web.press("\ue00c")
     _settle(web)
     assert web.script("return document.activeElement===document.querySelector('.flag-trigger');")
 
@@ -115,7 +114,7 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
         open_menu()
         wait_for(entries, bool, "bookmark menu reloads")
         web.script("document.querySelector('.bookmark-menu button[aria-label^=\"Go to bookmarked row \"]').focus();")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: closed() and web.script("return document.activeElement?.getAttribute('aria-label')==='Bookmarks';"),
                  bool, "Escape closes bookmarks and restores the star's focus")
         open_menu()

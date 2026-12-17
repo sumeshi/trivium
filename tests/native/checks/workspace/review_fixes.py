@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 import uuid
 
-from checks.table.column_pin import _key, _saved
+from checks.table.column_pin import _saved
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
@@ -18,7 +18,7 @@ def _ids(web) -> list[int]:
 
 def _search(web, query: str, expected: list[int]) -> None:
     web.write('[aria-label="Search rows"]', query)
-    _key(web, "\ue007")
+    web.press("\ue007")
     web.applied(search=query)
     web.results(len(expected))
     wait_for(lambda: _ids(web), lambda value: value == expected, f"actual table rows for {query!r}")
@@ -27,7 +27,7 @@ def _search(web, query: str, expected: list[int]) -> None:
 def _query_failure(web, project_id: str, report: dict) -> None:
     checkpoint = web.checkpoint()
     web.write('[aria-label="Search rows"]', "|")
-    _key(web, "\ue007")
+    web.press("\ue007")
 
     def failed():
         return web.script("""
@@ -74,7 +74,7 @@ def _cancel_search(web, project_id: str, other_project_id: str, report: dict) ->
       projectId:arguments[0],search:arguments[1],ready:false,release:null};""", project_id, query)
     try:
         web.write('[aria-label="Search rows"]', query)
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return window.__workspaceHold.ready;"), bool, "hold the native search response")
         search = next(entry for entry in web.trace(after=checkpoint)
                       if entry["name"] == "query_project_rows" and entry["request"].get("search") == query)
@@ -138,7 +138,7 @@ def _resize_note(web, case: dict, source: Path, report: dict) -> None:
     for key, width in [("\ue012", 190), ("\ue011", 120), ("\ue014", 130),
                        ("\ue010", 600), ("\ue011", 120), ("\ue014", 130),
                        ("\ue014", 140), ("\ue014", 150)]:
-        _key(web, key)
+        web.press(key)
         current = _note_width(web, width)
         assert all(abs(current["data"][column] - value) <= 1 for column, value in before["data"].items()
             if column in current["data"]), (before, current)
@@ -222,8 +222,8 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
           search.focus();
           search.setSelectionRange(search.value.length,search.value.length);
         """)
-        _key(web, "l")
-        _key(web, "\ue007")
+        web.press("l")
+        web.press("\ue007")
         web.applied(projectId=project_id, search=multiline + "l")
         web.results(1)
         wait_for(lambda: _ids(web), lambda value: value == [2], "editing a restored multiline query keeps the two terms")

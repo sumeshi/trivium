@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
@@ -49,33 +48,30 @@ def _verify_note_keyboard_owner(web, message_column: str) -> None:
 
     opener = web.node('.data-row[data-row-index="1"] .memo-button')
     web.script("arguments[0].focus({preventScroll:true});", opener)
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("return document.activeElement===document.querySelector('.memo-dialog textarea');"),
              bool, "keyboard opens Note and focuses the draft")
     web.script("document.querySelector('.memo-dialog .tag-chip-remove').focus();")
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("""
       return !document.querySelector('.memo-dialog .tag-chip-remove')
         &&document.activeElement===document.querySelector('.memo-dialog [aria-label="Add tags"]');
     """), bool, "removing the last tag focuses the Add tags field")
 
-    _key(web, "\ue004", 3)
+    web.press("\ue004", 3)
     assert web.script("return document.activeElement===document.querySelector('.memo-dialog .primary');")
     back = web.node('.history-buttons [aria-label="Back"]')
     assert not web.script("return arguments[0].disabled;", back)
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "note-history-key", "actions": [
-        {"type": "keyDown", "value": "\ue00a"}, {"type": "keyDown", "value": "\ue012"},
-        {"type": "keyUp", "value": "\ue012"}, {"type": "keyUp", "value": "\ue00a"},
-    ]}]})
+    web.press("\ue012", modifier="alt")
     _settle(web)
     assert not web.script("return arguments[0].disabled;", back), "Note owns the background history shortcut"
     assert web.query()["condition"] == condition
 
-    _key(web, "\ue00c")
+    web.press("\ue00c")
     wait_for(lambda: web.script("""
       return !document.querySelector('.memo-dialog')&&document.activeElement===arguments[0];
     """, opener), bool, "Escape closes Note and restores the original row button")
-    _key(web, "\ue004")
+    web.press("\ue004")
     assert web.script("return document.activeElement===arguments[0].parentElement.querySelector('.row-tags-button');", opener)
     web.named("Clear all filters")
     web.applied(condition=None)
@@ -86,12 +82,9 @@ def _verify_note_focus(web, owner: str) -> dict:
     _editor(web)
     _draft(web, '.memo-dialog textarea', "Retain this note if saving fails")
     web.script("document.querySelector('.memo-dialog .primary').focus();")
-    _key(web, "\ue004")
+    web.press("\ue004")
     assert web.script("return document.activeElement===document.querySelector('.memo-dialog [aria-label=\"Close note editor\"]');"), "Tab must wrap inside the note editor"
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "note-reverse-tab", "actions": [
-        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
-    ]}]})
+    web.press("\ue004", modifier="shift")
     assert web.script("return document.activeElement===document.querySelector('.memo-dialog .primary');"), "Shift+Tab must wrap to Save"
     # Reject one delayed IPC write; retries still use the real engine. This
     # exercises the dialog's failure path without changing the case database.
@@ -112,7 +105,7 @@ def _verify_note_focus(web, owner: str) -> dict:
         web.named("Save", ".memo-dialog")
         wait_for(lambda: web.script("return !!window.__noteFocus.release;"), bool, "note write waits before its injected failure")
         for _ in range(3):
-            _key(web, "\ue004")
+            web.press("\ue004")
             assert web.script("return document.activeElement===document.querySelector('.memo-dialog').parentElement;"), "All-disabled note controls must not let Tab reach the table"
         web.script("window.__noteFocus.release();")
         wait_for(lambda: web.script("return !!document.querySelector('.memo-error')&&document.activeElement===document.querySelector('.memo-dialog textarea');"), bool, "failed save restores focus to the retained draft")
@@ -191,7 +184,7 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         _editor(web, 1)
         wait_for(lambda: web.script("return document.activeElement===document.querySelector('.memo-dialog textarea');"),
                  bool, "the reopened note owns the next typed character")
-        _key(web, "x")
+        web.press("x")
         assert web.script("return document.querySelector('.memo-dialog textarea').value;") == displayed_note + "x"
         web.named("Save", ".memo-dialog")
         _saved(web)
@@ -229,21 +222,18 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         """)
         assert tag_probes == {"prevented": [False] * 4, "tags": 0, "draft": "調査中"}, tag_probes
         web.async_script("const done=arguments[arguments.length-1];setTimeout(()=>done(true),100);")
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return [...document.querySelectorAll('.memo-dialog .tag-chip')].map(e=>e.firstChild.textContent.trim());"),
                  lambda tags: tags == ["調査中"], "normal Enter commits one tag without saving the note")
         assert web.script("return !!document.querySelector('.memo-dialog');")
 
         # Trusted Shift+Enter inserts a newline; a later Enter saves normally.
         web.script("const e=document.querySelector('.memo-dialog textarea');e.focus();e.setSelectionRange(e.value.length,e.value.length);")
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "memo-enter", "actions": [
-            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue007"},
-            {"type": "keyUp", "value": "\ue007"}, {"type": "keyUp", "value": "\ue008"},
-        ]}]})
+        web.press("\ue007", modifier="shift")
         final = "日本語 <alice@example.org>\n"
         assert web.script("return document.querySelector('.memo-dialog textarea').value;") == final
         assert not any(entry["name"] == "update_flag" for entry in web.trace(after=before))
-        _key(web, "\ue007")
+        web.press("\ue007")
         _saved(web)
         assert _stored(web, owner)["memo"] == final and _stored(web, owner)["tags"] == ["調査中"]
 

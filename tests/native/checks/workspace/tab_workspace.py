@@ -127,17 +127,13 @@ def verify_tab_workspace(web: WorkspaceView, data: dict[str, Any], root: Path, e
     web.close_drawer()
     web.request("POST", web.route("window/rect"), {"width": 320, "height": 827})
     web.tap(web.element(f'#project-tab-{data["id"]}'))
-    def arrow(value: str) -> None:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "native-keyboard", "actions": [
-            {"type": "keyDown", "value": value}, {"type": "keyUp", "value": value}
-        ]}]})
-    arrow("\ue014")
+    web.press("\ue014")
     wait_for(lambda: web.state()["active"], lambda value: value == f"project-tab-{second_id}", "ArrowRight switches to second narrow tab")
     narrow = wait_for(lambda: web.script("const p=document.querySelector('.project-tabs'),e=p.querySelector('[aria-selected=true]'),r=e.getBoundingClientRect();return {left:r.left,right:r.right,width:innerWidth,overflow:p.scrollWidth>p.clientWidth,scroll:p.scrollLeft};"),
                       lambda value: value["overflow"] and value["left"] >= -1 and value["right"] <= value["width"] + 1, "selected overflow tab is revealed")
     web.tap(web.element(f'#project-tab-{second_id}'))
     web.screenshot(evidence / "narrow-tabs.png")
-    arrow("\ue012")
+    web.press("\ue012")
     wait_for(lambda: web.state()["active"], lambda value: value == f"project-tab-{data["id"]}", "ArrowLeft switches back to first narrow tab")
     web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
     web.applied(projectId=data["id"], search="keep")

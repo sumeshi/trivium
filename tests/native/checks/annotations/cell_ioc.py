@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from fixture_cleanup import delete_fixture_project
 from checks.workspace.feedback import _settle
 from row_navigation import ELEMENT, open_project, wait_for
@@ -121,35 +120,33 @@ def _verify_severity_keyboard(web) -> None:
         """, selector), lambda state: state == {"value": value, "focus": focus, "expanded": expanded},
             f"severity value is {value} and focus is on {focus}")
 
-    _key(web, "\ue007")  # Enter opens the selected severity.
+    web.press("\ue007")  # Enter opens the selected severity.
     check("critical", "Critical", True)
-    _key(web, "\ue015")  # ArrowDown previews the next option without editing the rule.
+    web.press("\ue015")  # ArrowDown previews the next option without editing the rule.
     check("critical", "Suspicious", True)
-    _key(web, "\ue00c")
+    web.press("\ue00c")
     check("critical", "trigger", False)
-    _key(web, "\ue015")
+    web.press("\ue015")
     check("critical", "Critical", True)
-    _key(web, "\ue010")
+    web.press("\ue010")
     check("critical", "Safe", True)
-    _key(web, "\ue00d")  # Space commits the focused option.
+    web.press("\ue00d")  # Space commits the focused option.
     check("safe", "trigger", False)
-    _key(web, "\ue007")
+    web.press("\ue007")
     check("safe", "Safe", True)
-    _key(web, "\ue004")
+    web.press("\ue004")
     check("safe", "Rule tag 1", False)
     web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", selector)
-    _key(web, "\ue007")
+    web.press("\ue007")
     check("safe", "Safe", True)
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "ioc-severity-back-tab", "actions": [
-        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"}]}]})
+    web.press("\ue004", modifier="shift")
     check("safe", "Export IOC rules", False)
     web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", selector)
-    _key(web, "\ue007")
+    web.press("\ue007")
     check("safe", "Safe", True)
-    _key(web, "\ue011")
+    web.press("\ue011")
     check("safe", "Critical", True)
-    _key(web, "\ue007")
+    web.press("\ue007")
     check("critical", "trigger", False)
 
 

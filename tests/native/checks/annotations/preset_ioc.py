@@ -8,7 +8,6 @@ from pathlib import Path
 import sqlite3
 import uuid
 
-from checks.table.column_pin import _key
 from checks.table.column_presentation import _focus_resize, _order, _reorder, _width
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
@@ -110,7 +109,7 @@ def _layout_presets(web, project_id: str, ids: dict[str, str], plain_path: Path,
     custom_order = [ids[name] for name in ["score", "host", "message"]]
     _reorder(web, ids["score"], ids["host"], custom_order)
     _focus_resize(web, ids["host"])
-    _key(web, "\ue014", 2)
+    web.press("\ue014", 2)
     custom_width = defaults[ids["host"]] + 20
     wait_for(lambda: _width(web, ids["host"]),
              lambda widths: all(abs(width - custom_width) <= 1 for width in widths.values()),
@@ -128,7 +127,7 @@ def _layout_presets(web, project_id: str, ids: dict[str, str], plain_path: Path,
     web.close_drawer()
     _reorder(web, ids["score"], ids["message"], source_order, after=True)
     _focus_resize(web, ids["host"])
-    _key(web, "\ue014")
+    web.press("\ue014")
     wait_for(lambda: _width(web, ids["host"])["header"],
              lambda width: abs(width - custom_width - 10) <= 1, "the current layout differs from the saved preset")
     assert _order(web) == source_order, _order(web)

@@ -211,6 +211,24 @@ def _x11_open():
     return x11, display
 
 
+def press_x11_escape(count: int) -> None:
+    from ctypes import CDLL, c_int, c_ubyte, c_uint, c_ulong, c_void_p
+
+    xtest = CDLL("libXtst.so.6")
+    x11, display = _x11_open()
+    try:
+        x11.XKeysymToKeycode.argtypes, x11.XKeysymToKeycode.restype = [c_void_p, c_ulong], c_ubyte
+        xtest.XTestFakeKeyEvent.argtypes, xtest.XTestFakeKeyEvent.restype = [c_void_p, c_uint, c_int, c_ulong], c_int
+        keycode = x11.XKeysymToKeycode(display, 0xFF1B)
+        assert keycode, "The native keyboard must support Escape"
+        for _ in range(count):
+            assert xtest.XTestFakeKeyEvent(display, keycode, 1, 0)
+            assert xtest.XTestFakeKeyEvent(display, keycode, 0, 0)
+        x11.XSync(display, 0)
+    finally:
+        x11.XCloseDisplay(display)
+
+
 def _x11_children(x11, display) -> list[int]:
     from ctypes import POINTER, byref, c_int, c_uint, c_ulong, c_void_p
     parent, root, count, children = c_ulong(), c_ulong(), c_uint(), POINTER(c_ulong)()

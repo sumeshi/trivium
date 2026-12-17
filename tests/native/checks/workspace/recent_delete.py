@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
@@ -94,7 +93,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         assert all(saved[field] == value for field, value in annotation.items()), saved
 
         web.named(f"Delete {name}", ".workspace-drawer")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('.delete-project-dialog');"), bool, "Escape cancels deletion")
         assert _recent(web, name) and web.state()["active"] == before
         _failed_reload_retry(web, owner, case["meta"]["created_with_version"], root, evidence, report)

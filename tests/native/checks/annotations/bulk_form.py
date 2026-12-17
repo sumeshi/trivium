@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 
@@ -41,12 +40,12 @@ def _bulk_keyboard_action(web, owner: str, action: str, count: int, *, enabled_a
     start = web.checkpoint()
     web.script("window.__workspaceHold={name:arguments[0],projectId:arguments[1],ready:false};", command, owner)
     try:
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real bulk response is held")
         assert web.script("""
           return document.activeElement===arguments[0]&&arguments[0].getAttribute('aria-disabled')==='true';
         """, button), "the pending operation keeps its focused button"
-        _key(web, "\ue007")
+        web.press("\ue007")
         assert len(_calls(web, start, owner, command)) == 1, "Enter while busy must not request another write"
         if action == 'Apply':
             assert len(_calls(web, start, owner, 'bulk_preview')) == 1, "Enter while busy must not start another preview"
@@ -217,10 +216,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         _bulk_keyboard_action(web, project_id, "Apply", 1, enabled_after=False)
         web.results(0)
         assert web.script("return document.activeElement===document.querySelector('.bulk-actions .primary');")
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "bulk-keyboard", "actions": [
-            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-            {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
-        ]}]})
+        web.press("\ue004", modifier="shift")
         _bulk_keyboard_action(web, project_id, "Undo", 1)
         web.results(1)
         assert _rows(web, project_id) == original

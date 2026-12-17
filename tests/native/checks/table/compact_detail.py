@@ -36,11 +36,6 @@ def _wheel(web, delta: int) -> None:
         {"type": "scroll", **point, "deltaX": 0, "deltaY": delta, "duration": 0}]}]})
 
 
-def _key(web, value: str) -> None:
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "dense-row-detail-keys", "actions": [
-        {"type": "keyDown", "value": value}, {"type": "keyUp", "value": value}]}]})
-
-
 def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -> None:
     long_value = ('Original text with "quotes", commas, spaces and a newline\n' + 'x' * 220 + '\n') * 36
     last_value = "LAST-18446744073709551615"
@@ -99,11 +94,11 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             scroll = web.element('[aria-label="Row fields"]')
             assert web.script("return arguments[0].tabIndex;", scroll) == 0
             web.script("arguments[0].focus();", scroll)
-            _key(web, "\ue011")  # Home
+            web.press("\ue011")  # Home
             wait_for(lambda: _geometry(web, columns["last_field"]), lambda g: g["scroll"]["top"] <= 1, "Home returns to the first detail field")
-            _key(web, "\ue00f")  # PageDown
+            web.press("\ue00f")  # PageDown
             wait_for(lambda: _geometry(web, columns["last_field"]), lambda g: g["scroll"]["top"] > 0, "PageDown scrolls the modal rather than the table")
-            _key(web, "\ue010")  # End
+            web.press("\ue010")  # End
             _settle(web)
             keyboard_end = wait_for(lambda: _geometry(web, columns["last_field"]),
                 lambda g: g["last"]["visible"] and g["last"]["clickable"], "End exposes a clickable last detail field")
@@ -115,14 +110,10 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             checks.append({"height": height, "before": before, "wheel_end": wheel_end, "keyboard_end": keyboard_end})
             if height == 827:
                 first = web.script("const e=document.querySelector('.row-detail-dialog a.row-detail-number');e.focus();return e.textContent;")
-                web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "dense-row-detail-keys", "actions": [{"type": "keyDown", "value": "\ue008"}]}]})
-                try:
-                    _key(web, "\ue004")
-                finally:
-                    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "dense-row-detail-keys", "actions": [{"type": "keyUp", "value": "\ue008"}]}]})
+                web.press("\ue004", modifier="shift")
                 wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
                     lambda label: label == "First / Last Seen for last_field", "Shift+Tab wraps within the row inspector")
-                _key(web, "\ue004")
+                web.press("\ue004")
                 wait_for(lambda: web.script("return document.activeElement.textContent;"),
                     lambda label: label == first, "Tab returns from the last field action to the first enabled control")
                 web.named("Close", ".row-detail-dialog")
@@ -135,7 +126,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
         finally:
             web.script("window.__detailCopyAudit?.restore();delete window.__detailCopyAudit;")
         web.script("document.querySelector('[aria-label=\"Row fields\"]').focus();")
-        _key(web, "\ue010")
+        web.press("\ue010")
         _settle(web)
         wait_for(lambda: _geometry(web, columns["last_field"]),
             lambda g: g["last"]["visible"] and g["last"]["clickable"], "last field actions remain reachable after copying")

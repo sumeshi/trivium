@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _settle, panel_style
 from row_navigation import wait_for
 
@@ -33,26 +32,23 @@ def _geometry(web) -> dict:
 def _verify_projects_drawer_keyboard(web) -> None:
     opener = '[aria-label="Open project menu"]'
     web.script("document.querySelector(arguments[0]).focus();", opener)
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("""
       const drawer=document.querySelector('.workspace-drawer');
       return drawer?.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label')==='Close workspace menu';
     """), bool, "opening Projects puts focus on its close button")
 
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "projects-drawer", "actions": [
-        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
-    ]}]})
+    web.press("\ue004", modifier="shift")
     assert web.script("""
       const drawer=document.querySelector('.workspace-drawer');
       return drawer.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label')!=='Close workspace menu';
     """), "Shift+Tab wraps within Projects"
-    _key(web, "\ue004")
+    web.press("\ue004")
     assert web.script("""
       const drawer=document.querySelector('.workspace-drawer');
       return drawer.contains(document.activeElement)&&document.activeElement.getAttribute('aria-label')==='Close workspace menu';
     """), "Tab from the last Projects control wraps to its first"
-    _key(web, "\ue00c")
+    web.press("\ue00c")
     wait_for(lambda: web.script("""
       return !document.querySelector('.workspace-drawer')&&document.activeElement===document.querySelector(arguments[0]);
     """, opener), bool, "Escape dismisses Projects and restores focus to its opener")
@@ -136,25 +132,25 @@ def _verify_toolbar_popup_escape(web) -> None:
                           (".patterns-trigger", "#search-pattern-menu")):
         trigger = web.node(button)
         web.script("arguments[0].focus({preventScroll:true});", trigger)
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);", popup), bool, f"{popup} opens")
         if popup != "#flag-filter-menu":
             menus[popup] = panel_style(web, popup)
         if popup == "#search-pattern-menu":
             web.named("New pattern", popup)
             web.write('[aria-label="Pattern name"]', "Keep this draft")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("""
           return !document.querySelector(arguments[0])?.getClientRects().length&&document.activeElement===arguments[1]
             &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
         """, popup, trigger), bool, f"Escape dismisses {popup} without closing Groups")
         if popup == "#search-pattern-menu":
-            _key(web, "\ue007")
+            web.press("\ue007")
             assert web.script("return document.querySelector('[aria-label=\"Pattern name\"]').value;") == "Keep this draft"
             web.named("Cancel", popup)
-            _key(web, "\ue00c")
+            web.press("\ue00c")
     assert all(style == menus["#visible-column-menu"] for style in menus.values()), menus
-    _key(web, "\ue00c")
+    web.press("\ue00c")
     wait_for(lambda: web.script("return !document.querySelector('#analysis-drawer');"), bool, "a second Escape closes Groups")
 
 
@@ -163,13 +159,13 @@ def _verify_column_chooser_close(web) -> None:
                                      (".column-picker>button", "#visible-column-menu", ".export-button")):
         trigger = web.node(button)
         web.script("arguments[0].focus({preventScroll:true});", trigger)
-        _key(web, "\ue007")
+        web.press("\ue007")
         close = web.node(f'{popup} .dialog-close')
         web.script("arguments[0].focus({preventScroll:true});", close)
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return !document.querySelector(arguments[0])&&document.activeElement===arguments[1];", popup, trigger),
             bool, f"Closing {popup} restores focus to the chooser button")
-        _key(web, "\ue004")
+        web.press("\ue004")
         wait_for(lambda: web.script("return document.activeElement===document.querySelector(arguments[0]);", following),
             bool, "Tab continues from the chooser button")
 
@@ -181,17 +177,17 @@ def _verify_toolbar_popup_tab_exit(web) -> None:
         (".scope-trigger", "#search-column-menu", 'input[type="checkbox"]', ".column-picker>button"),
     ):
         web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", trigger)
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return !!document.querySelector(arguments[0]);", popup), bool, f"{popup} opens")
         web.script("""
           const controls=document.querySelector(arguments[0]).querySelectorAll(arguments[1]);
           controls[controls.length-1].focus();
         """, popup, last)
-        _key(web, "\ue004")
+        web.press("\ue004")
         wait_for(lambda: web.script("""
           return !document.querySelector(arguments[0])&&document.activeElement===document.querySelector(arguments[1]);
         """, popup, following), bool, f"Tab closes {popup} and keeps focus on the following control")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         _settle(web)
         assert web.script("return document.activeElement===document.querySelector(arguments[0]);", following)
 
@@ -201,12 +197,12 @@ def _verify_workspace_options_keyboard(web) -> None:
 
     def open_menu():
         web.script("arguments[0].focus();", summary)
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return !!document.querySelector('.workspace-menu[open]');"), bool,
                  "Workspace options opens from the keyboard")
 
     def escape_keeps_groups(description):
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("""
           return !document.querySelector('.workspace-menu[open]')&&document.activeElement===arguments[0]
             &&document.querySelector('#tool-tab-groups')?.getAttribute('aria-selected')==='true';
@@ -214,7 +210,7 @@ def _verify_workspace_options_keyboard(web) -> None:
 
     web.drawer("Groups")
     open_menu()
-    _key(web, "\ue004")
+    web.press("\ue004")
     assert web.script("return document.activeElement.getAttribute('aria-label');") == "Theme"
     escape_keeps_groups("Escape closes Workspace options and keeps Groups open")
     web.close_drawer()
@@ -224,20 +220,17 @@ def _verify_workspace_options_keyboard(web) -> None:
       const actions=document.querySelectorAll('.workspace-options .menu-action:not(:disabled)');
       actions[actions.length-1].focus();
     """)
-    _key(web, "\ue004")
+    web.press("\ue004")
     destination = wait_for(lambda: web.script("""
       const focus=document.activeElement;
       return !document.querySelector('.workspace-menu[open]')&&focus!==document.body
         &&!focus.closest('.workspace-menu')?focus:null;
     """), bool, "Tab closes Workspace options and leaves focus on the following control")
-    _key(web, "\ue00c")
+    web.press("\ue00c")
     assert web.script("return document.activeElement===arguments[0];", destination)
 
     open_menu()
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "workspace-options", "actions": [
-        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
-    ]}]})
+    web.press("\ue004", modifier="shift")
     wait_for(lambda: web.script("""
       const focus=document.activeElement;
       return !document.querySelector('.workspace-menu[open]')&&focus!==document.body&&!focus.closest('.workspace-menu');
@@ -250,7 +243,7 @@ def _verify_workspace_options_keyboard(web) -> None:
         if not web.script("return arguments[0].disabled;", reset):
             web.tap(reset)
         web.script("document.querySelector('[aria-label=\"Increase table text size\"]').focus();")
-        _key(web, "\ue007", 3)
+        web.press("\ue007", 3)
         wait_for(lambda: web.script("""
           return document.activeElement===arguments[0]&&arguments[0].textContent.trim()==='145%';
         """, reset), bool, "reaching the maximum moves focus to Reset table text size")
@@ -265,7 +258,7 @@ def _verify_workspace_options_keyboard(web) -> None:
             open_menu()
         if not web.script("return document.querySelector('.table-text-reset').disabled;"):
             web.tap(web.node('.table-text-reset'))
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         web.close_drawer()
 
     open_menu()
@@ -273,7 +266,7 @@ def _verify_workspace_options_keyboard(web) -> None:
       [...document.querySelectorAll('.workspace-options .menu-action')]
         .find(button=>button.textContent.trim()==='Copy source path').focus();
     """)
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("""
       return !document.querySelector('.workspace-menu[open]')&&document.activeElement===arguments[0];
     """, summary), bool, "Copy source path closes Workspace options and restores focus")
@@ -431,10 +424,8 @@ def verify_condition_buttons(web, evidence: Path, report: dict) -> None:
             and button["borderAlpha"] > 0 and button["reachable"] for button in buttons), buttons
         assert "Condition" in buttons[0]["text"] and "Group" in buttons[1]["text"], buttons
         web.script("document.querySelector('.condition-editor [aria-label=\"Add condition\"]').focus();")
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "condition-button-focus", "actions": [
-            {"type": "keyDown", "value": "\ue004"}, {"type": "keyUp", "value": "\ue004"},
-            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-            {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"}]}]})
+        web.press("\ue004")
+        web.press("\ue004", modifier="shift")
         focus = web.script("const e=document.activeElement,s=getComputedStyle(e);return {name:e.getAttribute('aria-label'),visible:e.matches(':focus-visible'),outline:parseFloat(s.outlineWidth)};")
         assert focus["name"] == "Add condition" and focus["visible"] and focus["outline"] >= 2, focus
         web.screenshot(evidence / "condition-add-buttons.png")

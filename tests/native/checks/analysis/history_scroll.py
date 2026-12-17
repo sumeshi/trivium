@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project
@@ -26,7 +25,7 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         detail = web.command("load_project", {"projectId": owner}, request=True)
         cohort = next(column["id"] for column in detail["columns_meta"] if column["label"] == "cohort")
         web.write('input[aria-label="Original row number"]', "4001")
-        _key(web, "\ue007")
+        web.press("\ue007")
         web.result(5199, 4001)
         web.drawer("Conditions")
         _settle(web)

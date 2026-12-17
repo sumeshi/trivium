@@ -1,13 +1,5 @@
 """Keyboard interaction stays inside the actual native CSV export dialog."""
 from row_navigation import wait_for
-from checks.table.column_pin import _key as native_key
-
-
-def _key(web, value: str, shift: bool = False) -> None:
-    actions = [{"type": "keyDown", "value": value}, {"type": "keyUp", "value": value}]
-    if shift:
-        actions = [{"type": "keyDown", "value": "\ue008"}, *actions, {"type": "keyUp", "value": "\ue008"}]
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "export-focus", "actions": actions}]})
 
 
 def verify_export_focus(web, report: dict) -> None:
@@ -23,15 +15,15 @@ def verify_export_focus(web, report: dict) -> None:
       window.addEventListener('keydown',window.__exportFocusListener);""")
     try:
         focused = set()
-        for shift in [False, True]:
+        for modifier in [None, "shift"]:
             for _ in range(12):
-                _key(web, "\ue004", shift)
+                web.press("\ue004", modifier=modifier)
                 assert web.script("return document.querySelector('.export-dialog').contains(document.activeElement);"), "Tab must not reach the background table"
                 focused.add(web.script("return [...document.querySelectorAll('.export-dialog button,.export-dialog input')].indexOf(document.activeElement);"))
         assert web.script("return window.__exportFocusObserved.tabs;") == 24, "Every Tab must reach the owned WebView"
         assert len(focused) > 2, "Real Tab input must move among dialog controls"
         assert web.script("return window.__exportFocusKeys;") == 0, "Export keyboard input leaked into workspace shortcuts"
-        native_key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('.export-dialog');"),
             bool, "Escape closes the export dialog")
         assert web.script("return window.__exportFocusObserved.escapes;") == 1, "A native Escape must reach the dialog"

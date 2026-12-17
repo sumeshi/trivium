@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _clear, _settle
 from fixture_cleanup import delete_fixture_project
 from checks.workspace.refinement import _scope
@@ -147,18 +146,14 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
     def focused_item():
         return web.script("return document.activeElement?.closest('.cell-context-menu')&&document.activeElement.textContent.trim();")
 
-    def press_menu_key(key):
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "cell-menu", "actions": [
-            {"type": "keyDown", "value": key}, {"type": "keyUp", "value": key}]}]})
-
     wait_for(focused_item, lambda text: text == "Copy value", "the NULL menu focuses its first enabled action")
     for key, label in [("\ue015", nearby), ("\ue013", "Copy value"), ("\ue010", nearby), ("\ue011", "Copy value")]:
-        press_menu_key(key)
+        web.press(key)
         wait_for(focused_item, lambda text: text == label, "menu navigation skips disabled actions")
     _copy_audit(web)
     selector = f'.data-row[data-row-index="2"] button[data-column-id="{column_id}"]'
     try:
-        press_menu_key("\ue007")
+        web.press("\ue007")
         _copy_notice(web, "Copied cell value.")
         copied = web.script("return window.__detailCopyAudit.values;")
         assert copied and all(value == "null" for value in copied), "Enter copies the exact explicit null spelling"
@@ -171,7 +166,7 @@ def _missing_cell_actions(web, project_id: str, filename: str, column_id: str, t
 
     web.drawer("Groups")
     context(2)
-    press_menu_key("\ue00c")
+    web.press("\ue00c")
     wait_for(lambda: web.script("""
       return !document.querySelector('.cell-context-menu')
         && !!document.querySelector('#analysis-drawer')
@@ -238,8 +233,7 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
             if label == 'huge':
                 button = web.node(f'.row-detail-dialog [aria-label="Copy {label}"]')
                 web.script("arguments[0].focus();", button)
-                web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "detail-copy-keyboard", "actions": [
-                    {"type": "keyDown", "value": "\ue007"}, {"type": "keyUp", "value": "\ue007"}]}]})
+                web.press("\ue007")
             else:
                 web.named(f"Copy {label}", ".row-detail-dialog")
             _copy_notice(web, f"Copied {label}.")
@@ -290,14 +284,12 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     web.named("Next row", ".row-detail-navigation")
     _detail_position(web, filename, 2, total - 1, 3)
     web.script("document.querySelector('.row-detail-dialog [aria-label=\"Previous row\"]').focus();")
-    _key(web, "\ue007")
+    web.press("\ue007")
     _detail_position(web, filename, 1, total - 1, 2)
     assert web.script("return document.querySelector('.row-detail-dialog').contains(document.activeElement);")
     back = web.node('[aria-label="Back"][title="Previous rules (Alt+Left)"]')
     assert not web.script("return arguments[0].disabled;", back)
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "detail-history-key", "actions": [
-        {"type": "keyDown", "value": "\ue00a"}, {"type": "keyDown", "value": "\ue012"},
-        {"type": "keyUp", "value": "\ue012"}, {"type": "keyUp", "value": "\ue00a"}]}]})
+    web.press("\ue012", modifier="alt")
     _settle(web)
     assert not web.script("return arguments[0].disabled;", back), "The modal blocks the background history shortcut"
     assert web.query()["condition"] == filter_out
@@ -348,13 +340,13 @@ def _verify_timeline_pan_focus(web) -> None:
     left = web.node('.timeline-panel [aria-label="Pan left"]')
     right = web.node('.timeline-panel [aria-label="Pan right"]')
     web.script("document.querySelector('.timeline-panel [aria-label=\"Zoom in\"]').focus();")
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("return !arguments[0].disabled&&!arguments[1].disabled;", left, right),
              bool, "zooming in allows panning both ways")
     web.script("arguments[0].focus();", left)
     for trigger, opposite in ((left, right), (right, left)):
         for _ in range(8):
-            _key(web, "\ue007")
+            web.press("\ue007")
             _settle(web)
             if web.script("return arguments[0].disabled;", trigger):
                 break
@@ -409,8 +401,7 @@ def _timeline(web, project_id: str, evidence: Path) -> dict:
     assert details["start"] in bucket["title"] and details["end"] in bucket["title"], (bucket, details)
     reads_before = web.checkpoint()
     web.script("document.querySelector('.timeline-svg').focus();")
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "timeline-detail-inspect", "actions": [
-        {"type": "keyDown", "value": "\ue012"}, {"type": "keyUp", "value": "\ue012"}]}]})
+    web.press("\ue012")
     wait_for(lambda: web.script("return document.querySelector('.timeline-bucket-detail').dataset.bucketIndex;"),
         lambda value: value == str(max(0, int(index) - 1)), "keyboard inspection selects a neighboring interval")
     point = web.script("const r=arguments[0].getBoundingClientRect();return {x:Math.round((r.left+r.right)/2),y:Math.round((r.top+r.bottom)/2)};", marker)

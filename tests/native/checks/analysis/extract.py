@@ -11,7 +11,6 @@ from pathlib import Path
 import sys
 import uuid
 
-from checks.table.column_pin import _key
 from checks.table.column_presentation import _action
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
@@ -91,14 +90,14 @@ def _verify_pattern_editor_focus(web) -> None:
       [...document.querySelectorAll('#search-pattern-menu .pattern-actions button')]
         .find(button=>button.textContent.trim()==='New pattern').focus();
     """)
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("""
       return document.activeElement===document.querySelector('#search-pattern-menu [aria-label="Pattern name"]');
     """), bool, "New pattern focuses its name field")
-    _key(web, "n")
+    web.press("n")
     assert web.script("return document.querySelector('[aria-label=\"Pattern name\"]').value;") == "n"
     web.script("document.querySelector('#search-pattern-menu .pattern-form .pattern-actions button').focus();")
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("""
       const active=document.activeElement,picker=active.closest('#search-pattern-menu');
       return !!picker?.getClientRects().length&&!picker.querySelector('.pattern-form')
@@ -111,7 +110,7 @@ def _verify_pattern_editor_focus(web) -> None:
         _settle(web)
         copy_label = "Copy IPv4-like"
         web.script("document.querySelector('#search-pattern-menu [aria-label=\"Copy IPv4-like\"]').focus();")
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("""
           return document.activeElement===document.querySelector('#search-pattern-menu .definition-json');
         """), bool, "Copy focuses the pattern definition JSON")
@@ -126,7 +125,7 @@ def _verify_pattern_editor_focus(web) -> None:
         """)
         assert editor["fits"] and editor["scroll"] > 0 and editor["actions"] == [True, True], editor
         web.script("document.querySelector('#search-pattern-menu .pattern-form .pattern-actions button').focus();")
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("""
           const active=document.activeElement,picker=active.closest('#search-pattern-menu');
           return !!picker?.getClientRects().length&&!picker.querySelector('.pattern-form')
@@ -404,7 +403,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         custom_id = _custom_pattern(web, f"Native token {project_id[:8]}")
         _action(web, columns["second"], "Hide this column")
         assert not web.script("return !!document.querySelector(arguments[0]);", f'.data-header [data-column-id="{columns["second"]}"]')
-        web.write('[aria-label="Search rows"]', "cohort:keep"); _key(web, "\ue007")
+        web.write('[aria-label="Search rows"]', "cohort:keep"); web.press("\ue007")
         web.applied(search="cohort:keep"); web.results(2)
         saved_query = web.query()
         _extract_panel(web)
@@ -468,7 +467,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         """)
         assert picker["overlay"] == "fixed" and picker["list"] == before_picker, picker
         assert picker["left"] >= picker["bodyLeft"] and picker["right"] <= picker["bodyRight"], picker
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('#extraction-column-list')&&!!document.querySelector('.extract-panel')&&document.activeElement.getAttribute('aria-label')==='Choose extraction columns';"),
                  bool, "Escape closes only the extraction column popover and restores its trigger focus")
         web.named("Choose extraction columns", ".extract-panel")
@@ -511,7 +510,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         wait_for(lambda: web.script("""
           return document.querySelector('.data-row[data-position="0"] [data-column-id="'+arguments[0]+'"] .cell-text')?.textContent.trim()??null;
         """, second["columns"]["Value"]), lambda value: value == "10.0.0.1", "numeric Count descending puts the most frequent value first")
-        web.write('[aria-label="Search rows"]', "Value:8.8.8.8"); _key(web, "\ue007")
+        web.write('[aria-label="Search rows"]', "Value:8.8.8.8"); web.press("\ue007")
         web.applied(search="Value:8.8.8.8"); web.results(1)
         destination = root / "trivium-extract-ipv4-native.csv"
         exported = _export(web, destination, second["id"])

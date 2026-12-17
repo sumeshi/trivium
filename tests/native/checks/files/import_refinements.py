@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from checks.files.import_recovery import _install_picker, _pick, _set_checkbox, _import, _values
 from row_navigation import open_project, wait_for
@@ -39,17 +38,17 @@ def _verify_import_report_keyboard_return(web) -> None:
     indicator = web.node('[aria-label="View import report"]')
     for trigger in (summary, indicator):
         web.script("arguments[0].focus();", trigger)
-        _key(web, "\ue007")
+        web.press("\ue007")
         if trigger == summary:
             web.script("""
               [...document.querySelectorAll('.workspace-options button')]
                 .find(button=>button.textContent.trim()==='Import report…').focus();
             """)
-            _key(web, "\ue007")
+            web.press("\ue007")
         wait_for(lambda: web.script("""
           return document.activeElement===document.querySelector('.import-report-dialog .dialog-close');
         """), bool, "opening Import report focuses its Close button")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("""
           return !document.querySelector('.import-report-dialog')&&document.activeElement===arguments[0];
         """, trigger), bool, "Escape closes Import report and restores its visible control")

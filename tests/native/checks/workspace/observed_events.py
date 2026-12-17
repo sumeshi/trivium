@@ -5,7 +5,7 @@ import csv
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key, _saved
+from checks.table.column_pin import _saved
 from checks.analysis.extract import _close_generated
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
@@ -267,16 +267,16 @@ def _groups(web, project_id, columns, evidence):
 def _verify_utc_grid_keyboard(web, heading):
     web.script("document.querySelector(arguments[0]).focus({preventScroll:true});", f"{heading} .column-sort")
     _settle(web)
-    _key(web, "\ue015")
+    web.press("\ue015")
     trigger = wait_for(lambda: web.script("return document.querySelector('.column-context-menu .show-utc-offsets');"),
                        bool, "keyboard opens datetime column actions")
     web.script("arguments[0].focus();", trigger)
-    _key(web, "\ue007")
+    web.press("\ue007")
     focused_offset = lambda: web.script("return document.activeElement.getAttribute('aria-label');")
     wait_for(focused_offset, lambda label: label == "UTC+00:00", "UTC grid focuses the default offset")
     for key, label in [("\ue015", "UTC+03:30"), ("\ue013", "UTC+00:00"),
                        ("\ue014", "UTC+01:00"), ("\ue012", "UTC+00:00")]:
-        _key(web, key)
+        web.press(key)
         assert focused_offset() == label, "Arrow keys follow the grid layout"
 
 

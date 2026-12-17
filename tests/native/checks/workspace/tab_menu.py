@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
@@ -21,7 +20,7 @@ def _active(web) -> str:
 
 def _delete_tab_with_keyboard(web, owner: str, next_control: str) -> None:
     web.script("document.getElementById(arguments[0]).focus({preventScroll:true});", f"project-tab-{owner}")
-    _key(web, "\ue017")
+    web.press("\ue017")
     wait_for_tab_closed(web, owner)
     wait_for(lambda: web.script("return document.activeElement===document.querySelector(arguments[0]);", next_control),
              bool, "deleting a tab focuses the selected neighbor or the Projects button")
@@ -31,9 +30,7 @@ def _menu(web, owner: str, keyboard: bool = False) -> str:
     tab = web.node(f"#project-tab-{owner}")
     if keyboard:
         web.script("arguments[0].focus({preventScroll:true});", tab)
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "tab-context-keyboard", "actions": [
-            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue03a"},
-            {"type": "keyUp", "value": "\ue03a"}, {"type": "keyUp", "value": "\ue008"}]}]})
+        web.press("\ue03a", modifier="shift")
         mode = "WebDriver Shift+F10"
     else:
         point = web.script("const e=arguments[0],r=e.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);return {x,y,hit:e.contains(document.elementFromPoint(x,y))};", tab)
@@ -94,7 +91,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         pointer_mode = _menu(web, base)
         assert _active(web) == c["id"], "Context-clicking an inactive tab must not select it"
         web.screenshot(evidence / "project-tab-close-menu.png")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('.project-tab-context-menu')&&document.activeElement.id===arguments[0];", f"project-tab-{base}"),
                  bool, "Escape returns focus to the inactive context tab")
         assert _active(web) == c["id"]
@@ -160,7 +157,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
             "close_all_then_recent_restores_filters_and_annotations": True}
     finally:
         if web.script("return !!document.querySelector('.project-tab-context-menu');"):
-            _key(web, "\ue00c")
+            web.press("\ue00c")
         if web.script("return !!document.querySelector('.ioc-panel')&&[...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Discard'&&!e.disabled);"):
             web.named("Discard", ".ioc-panel")
         web.close_drawer()

@@ -32,7 +32,7 @@ from urllib.error import URLError
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_escape, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -185,6 +185,19 @@ class WebView:
 
     def click(self, element: dict[str, str]) -> None:
         self.request("POST", self.route(f"element/{element[ELEMENT]}/click"), {})
+
+    def press(self, key: str, count: int = 1, *, modifier: str | None = None) -> None:
+        if count < 1:
+            return
+        if os.name != "nt" and key == "\ue00c" and not modifier:
+            # WebKit can drop Escape keydown from WebDriver actions.
+            press_x11_escape(count)
+            return
+        actions = [{"type": "keyDown", "value": key}, {"type": "keyUp", "value": key}] * count
+        if modifier:
+            code = {"shift": "\ue008", "alt": "\ue00a"}[modifier]
+            actions = [{"type": "keyDown", "value": code}, *actions, {"type": "keyUp", "value": code}]
+        self.request("POST", self.route("actions"), {"actions": [{"type": "key", "id": "keyboard", "actions": actions}]})
 
     def input(self, selector: str, text: str, *, enter: bool = False) -> None:
         element = self.element(selector)

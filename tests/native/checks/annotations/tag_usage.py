@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _check_sticky, _settle
 from checks.workspace.refinement import _scope
 from checks.analysis.refinement_grouping import _rows
@@ -36,7 +35,7 @@ def _verify_tag_page_focus(web, total: int) -> None:
     web.script("document.querySelector('.tags-panel nav button:last-child').focus();")
     for first, last, focus in ((101, 200, "Next"), (201, total, "Previous"),
                                (101, 200, "Previous"), (1, 100, "Next")):
-        _key(web, "\ue007")
+        web.press("\ue007")
         expect_page(first, last, focus)
     web.close_drawer()
 
@@ -170,24 +169,24 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         _settle(web)
 
         web.script("document.querySelector('.data-row[data-row-index=\"0\"] .memo-button').focus();")
-        _key(web, "\ue004")
+        web.press("\ue004")
         assert web.script("return document.activeElement.classList.contains('row-tags-button');")
-        _key(web, "\ue00d")
+        web.press("\ue00d")
         wait_for(lambda: web.script("return !!document.querySelector('.row-tags-menu')?.contains(document.activeElement);"),
                  bool, "Space opens the row's tags and focuses its menu")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('.row-tags-menu');"), bool, "Escape closes tags")
         assert web.script("return document.activeElement.classList.contains('row-tags-button');")
-        _key(web, "\ue00d")
+        web.press("\ue00d")
         wait_for(lambda: web.script("return !!document.querySelector('.row-tags-menu')?.contains(document.activeElement);"),
                  bool, "the second keyboard-open finishes moving focus into the tag menu")
         trigger = _badge(web, 0)
         assert web.script("arguments[0].focus({preventScroll:true});return document.activeElement===arguments[0]&&!!document.querySelector('.row-tags-menu');",
                           trigger), "The open tag menu must survive returning focus to its own trigger"
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('.row-tags-menu')&&document.activeElement===arguments[0];", trigger),
                  bool, "Escape also closes tags while focus is still on their trigger")
-        _key(web, "\ue004")
+        web.press("\ue004")
         wait_for(lambda: web.script("return document.activeElement.dataset.columnId;"),
                  lambda value: value == columns["id"], "Tab after tags reaches the first logical data column")
 
@@ -196,7 +195,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         wait_for(lambda: web.state()["headers"], lambda value: not value, "all data columns hidden")
         web.named("Close visible columns", "#visible-column-menu")
         web.tap(_badge(web, 0))
-        _key(web, "\ue004")
+        web.press("\ue004")
         wait_for(lambda: web.script("return !document.querySelector('.row-tags-menu')&&document.activeElement.classList.contains('row-tags-button');"),
                  bool, "Tab exits the tag menu without losing focus when every data column is hidden")
         web.named("Choose visible columns")

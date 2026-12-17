@@ -12,19 +12,6 @@ from checks.table.recycled_input import verify_recycled_inputs
 from runtime import context_click
 
 
-def _keys(web, key: str, count: int) -> None:
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "wide-table-keys", "actions": [
-        action for _ in range(count) for action in ({"type": "keyDown", "value": key}, {"type": "keyUp", "value": key})]}]})
-
-
-def _shift_tabs(web, count: int) -> None:
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "wide-table-keys", "actions": [{"type": "keyDown", "value": "\ue008"}]}]})
-    try:
-        _keys(web, "\ue004", count)
-    finally:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "wide-table-keys", "actions": [{"type": "keyUp", "value": "\ue008"}]}]})
-
-
 def _wheel(web, delta: int) -> None:
     point = web.script("const r=document.querySelector('.virtual-viewport').getBoundingClientRect();return {x:Math.round(r.left+r.width*.7),y:Math.round(r.top+80)};")
     previous = web.state()["scrollTop"]
@@ -86,13 +73,13 @@ def _clipped_header_context_menu(web) -> None:
         _settle(web)
         assert web.script("return !!document.querySelector('.column-context-menu');")
         assert web.state()["scrollLeft"] == left
-        _keys(web, "\ue00c", 1)
+        web.press("\ue00c")
         _settle(web)
         assert web.script("return !document.querySelector('.column-context-menu') && document.activeElement===document.querySelector(arguments[0]);", selector)
         assert web.state()["scrollLeft"] == left
     finally:
         if web.script("return !!document.querySelector('.column-context-menu');"):
-            _keys(web, "\ue00c", 1)
+            web.press("\ue00c")
         web.script("document.querySelector('.virtual-viewport').scrollLeft=arguments[0];", initial)
         _settle(web)
 
@@ -104,7 +91,7 @@ def _reverse_tab_reveals_previous_row(web, last_column: str) -> None:
     """)
     _settle(web)
     web.script("arguments[0].focus({preventScroll:true});", web.node('.data-row[data-position="20"] .select-cell input'))
-    _shift_tabs(web, 1)
+    web.press("\ue004", modifier="shift")
     wait_for(lambda: web.script("""
       const el=document.activeElement, row=el.closest('.data-row');
       const view=document.querySelector('.virtual-viewport'), rect=el.getBoundingClientRect();
@@ -121,9 +108,7 @@ def _offscreen_cell_context_menu(web, column: str) -> None:
     _horizontal_wheel(web, 1800)
     assert web.script("return document.activeElement===arguments[0] && arguments[0].getBoundingClientRect().right<0;", owner)
     try:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "wide-cell-context-menu", "actions": [
-            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue03a"},
-            {"type": "keyUp", "value": "\ue03a"}, {"type": "keyUp", "value": "\ue008"}]}]})
+        web.press("\ue03a", modifier="shift")
         wait_for(lambda: web.script("""
           const menu=document.querySelector('.cell-context-menu[aria-label="Cell actions"]');
           if(!menu||!menu.contains(document.activeElement))return false;
@@ -131,7 +116,7 @@ def _offscreen_cell_context_menu(web, column: str) -> None:
           return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight;
         """), bool, "Shift+F10 keeps actions for an offscreen cell visible and focused")
     finally:
-        _keys(web, "\ue00c", 1)
+        web.press("\ue00c")
         _horizontal_wheel(web, 0)
 
 
@@ -202,31 +187,31 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         web.named(f"Actions for column {names[0]}")
         wait_for(lambda: web.script("return !!document.activeElement.closest('.column-context-menu');"),
                  bool, "column actions receive focus")
-        _shift_tabs(web, 1)
+        web.press("\ue004", modifier="shift")
         wait_for(lambda: web.script("""
           return !document.querySelector('.column-context-menu')
             && document.activeElement.getAttribute('aria-label')==='Scroll table horizontally';
         """), bool, "Shift+Tab closes column actions and keeps focus on the newly reached scrollbar")
 
         web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus();")
-        _keys(web, "\ue004", 1)
+        web.press("\ue004")
         assert web.script("return document.activeElement.getAttribute('aria-label');") == "Resize column Note"
-        _keys(web, "\ue004", 1)
-        _keys(web, "\ue004", 59)
+        web.press("\ue004")
+        web.press("\ue004", 59)
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[59]], "all middle-header Tab inputs finish before an independent wheel gesture")
         _settle(web)
         web.script("window.__wideFocusedHeader=document.activeElement;")
         _horizontal_wheel(web, 0)
         assert web.script("return document.activeElement===window.__wideFocusedHeader&&document.activeElement.closest('[data-column-id]')?.dataset.columnId;" ) == columns[names[59]], "A focused offscreen header must retain its original DOM identity"
-        _keys(web, "\ue004", 1)
+        web.press("\ue004")
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[60]], "Tab resumes at the logical column after a horizontal wheel")
         web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus();")
-        _keys(web, "\ue004", 1)
+        web.press("\ue004")
         assert web.script("return document.activeElement.getAttribute('aria-label');") == "Resize column Note"
-        _keys(web, "\ue004", 1)
-        _keys(web, "\ue004", 119)
+        web.press("\ue004")
+        web.press("\ue004", 119)
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[-1]], "119 real Tabs reach the last of120 configured columns")
         _settle(web)
@@ -235,14 +220,14 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         assert target["left"] >= last["viewport"]["left"] + 450 and target["right"] <= last["viewport"]["right"] + 1, last
         assert len(last["headers"]) < 16 and max(last["cellCounts"]) < 16, last
         web.script("document.querySelector('.data-row .memo-button').focus();")
-        _keys(web, "\ue004", 1)
+        web.press("\ue004")
         wait_for(lambda: web.script("return !!document.activeElement.closest('.data-row')&&document.activeElement.dataset.columnId;"),
             lambda value: value == columns[names[0]], "Tab from Note reveals the first logical data column after horizontal scrolling")
         web.script("document.querySelector('.data-row .select-cell input').focus();")
-        _shift_tabs(web, 1)
+        web.press("\ue004", modifier="shift")
         wait_for(lambda: web.script("return !!document.activeElement.closest('.data-header')&&document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[-1]], "Shift+Tab from the first row reveals the final logical header")
-        _shift_tabs(web, 119)
+        web.press("\ue004", 119, modifier="shift")
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[0]], "Shift+Tab restores the first column without skipping unmounted headers")
         _reverse_tab_reveals_previous_row(web, columns[names[-1]])
@@ -296,7 +281,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
                 bool, "the next page's first loaded row is visible beside loading placeholders")
             assert web.script("return !!document.querySelector('.data-row[data-position=\"1499\"].loading');")
             web.script("document.querySelector('.data-row[data-position=\"1500\"] .select-cell input').focus({preventScroll:true});")
-            _shift_tabs(web, 1)
+            web.press("\ue004", modifier="shift")
             wait_for(lambda: web.script("return !!document.activeElement.closest('.data-header')&&document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
                 lambda value: value == columns[names[-1]], "Shift+Tab skips the held loading page and reaches the last header")
         finally:

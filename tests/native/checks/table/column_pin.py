@@ -1,7 +1,6 @@
 """Real header-menu column visibility and cumulative frozen-prefix checks."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import time
 import uuid
@@ -90,35 +89,9 @@ def _unchanged_query(web, start: int, before: dict) -> None:
     assert not reads, reads
 
 
-def _key(web, key: str, count: int = 1) -> None:
-    if count < 1:
-        return
-    if os.name != "nt" and key == "\ue00c":
-        # WebKit can drop Escape keydown from WebDriver actions.
-        from ctypes import CDLL, c_int, c_ubyte, c_uint, c_ulong, c_void_p
-        from runtime import _x11_open
-
-        xtest = CDLL("libXtst.so.6")
-        x11, display = _x11_open()
-        try:
-            x11.XKeysymToKeycode.argtypes, x11.XKeysymToKeycode.restype = [c_void_p, c_ulong], c_ubyte
-            xtest.XTestFakeKeyEvent.argtypes, xtest.XTestFakeKeyEvent.restype = [c_void_p, c_uint, c_int, c_ulong], c_int
-            keycode = x11.XKeysymToKeycode(display, 0xFF1B)
-            assert keycode, "The native keyboard must support Escape"
-            for _ in range(count):
-                assert xtest.XTestFakeKeyEvent(display, keycode, 1, 0)
-                assert xtest.XTestFakeKeyEvent(display, keycode, 0, 0)
-            x11.XSync(display, 0)
-        finally:
-            x11.XCloseDisplay(display)
-        return
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "column-pin-keyboard", "actions": [
-        action for _ in range(count) for action in ({"type": "keyDown", "value": key}, {"type": "keyUp", "value": key})]}]})
-
-
 def _focus_column(web, index: int, column_id: str):
     web.script("document.querySelector('.data-header [data-column-id] .column-sort').focus();")
-    _key(web, "\ue004", index)
+    web.press("\ue004", index)
     _settle(web)
     state = _geometry(web)
     active = web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;")
@@ -140,7 +113,7 @@ def _oversized_prefix(web, data, evidence: Path, checks: dict) -> None:
     web.command("save_view_state", {"projectId": data["id"], "state": saved})
     open_project(web, data["name"]); web.results(data["total"])
     _focus_column(web, 3, wide[-1])
-    _key(web, "\ue015")  # The focused header's actual keyboard context-menu action.
+    web.press("\ue015")  # The focused header's actual keyboard context-menu action.
     before, checkpoint = web.query(), web.checkpoint()
     web.named("Freeze columns through this column", ".column-context-menu")
     _horizontal_to(web, 1600)
@@ -191,22 +164,22 @@ def _wide_column_resize(web) -> dict:
     try:
         _horizontal_to(web, 0)
         web.script("document.querySelector('.column-sort[aria-label=score]').focus({preventScroll:true});")
-        _key(web, "\ue032")
+        web.press("\ue032")
         wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column score", "F2 enters score column resizing")
-        _key(web, "\ue010")
+        web.press("\ue010")
         wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column score" and item["width"] == 932,
             "End makes the score column wider than a narrow viewport")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         web.request("POST", web.route("window/rect"), {"width": 640, "height": original["height"]})
         _settle(web)
         web.script("document.querySelector('.note-heading [role=slider]').focus({preventScroll:true});")
-        _key(web, "\ue004", 2)
+        web.press("\ue004", 2)
         assert web.script("return document.activeElement.getAttribute('aria-label');") == "score"
-        _key(web, "\ue032")
+        web.press("\ue032")
         return wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column score" and item["visible"] and item["aligned"],
             "F2 reveals the wide score column's resize handle")
     finally:
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         web.request("POST", web.route("window/rect"), {"width": original["width"], "height": original["height"]})
         _settle(web)
 
@@ -223,7 +196,7 @@ def _narrow_note(web, project_id: str) -> dict:
     try:
         _horizontal_to(web, 0)
         web.script("document.querySelector('.note-heading [role=slider]').focus();")
-        _key(web, "\ue010")  # End sets the largest user-selected Note width.
+        web.press("\ue010")  # End sets the largest user-selected Note width.
         _saved(web, project_id, lambda state: state.get("noteColumnWidth") == 600, "wide Note preference saved")
         for width, pinned in ((800, True), (320, False)):
             web.request("POST", web.route("window/rect"), {"width": width, "height": original["height"]})
@@ -231,7 +204,7 @@ def _narrow_note(web, project_id: str) -> dict:
             measurement = wait_for(note, lambda item: item["pinned"] == pinned and (not pinned or item["width"] < 600),
                                    "Note adjusts its pinning to leave evidence reachable")
             web.script("document.querySelector('.table-horizontal-scroll').focus();")
-            _key(web, "\ue010")
+            web.press("\ue010")
             geometry = _geometry(web)
             assert geometry["scroll"] > 0, geometry
             assert any(item["visible"] and item["topmost"] for item in geometry["headers"]), geometry
@@ -240,10 +213,10 @@ def _narrow_note(web, project_id: str) -> dict:
             if not pinned:
                 web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus({preventScroll:true});")
                 assert web.script("return document.activeElement.getAttribute('aria-label');") == "Select visible rows"
-                _key(web, "\ue004")
+                web.press("\ue004")
                 for key, expected in ((None, 600), ("\ue012", 590), ("\ue014", 600)):
                     if key:
-                        _key(web, key)
+                        web.press(key)
                     wait_for(lambda: _focused_resize(web), lambda item: item["name"] == "Resize column Note"
                         and item["width"] == expected and item["visible"] and item["aligned"],
                         f"The unpinned Note resize handle remains visible and aligned at width {expected}")
@@ -263,7 +236,7 @@ def _narrow_row_note_focus(web) -> dict:
         web.script("document.querySelector('.virtual-viewport').scrollTop=0;")
         _horizontal_to(web, 1200)
         web.script("document.querySelector('.data-row[data-position=\"0\"] .flag-safe').focus({preventScroll:true});")
-        _key(web, "\ue004")
+        web.press("\ue004")
         focused = wait_for(lambda: web.script("""
           const view=document.querySelector('.virtual-viewport'),root=view.getBoundingClientRect();
           const row=view.querySelector('.data-row[data-position="0"]'),note=row.querySelector('.memo-button');
@@ -279,7 +252,7 @@ def _narrow_row_note_focus(web) -> dict:
               .map(e=>e.scrollLeft)).size===1};
         """), lambda item: all(item.values()), "Tab reveals the leading edge of a row Note beside the fixed controls")
         row_number = web.script("return Number(document.activeElement.closest('.data-row').dataset.rowIndex)+1;")
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return document.querySelector('.memo-dialog')?.closest('[role=dialog]').getAttribute('aria-label');"),
             lambda label: label == f"Edit note for row {row_number}", "Enter opens the focused row's Note editor")
         return {**focused, "enter_opens_note": True}

@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 import uuid
 
-from checks.table.column_pin import _key, _menu_items, _prefix, _saved
+from checks.table.column_pin import _menu_items, _prefix, _saved
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
@@ -19,7 +19,7 @@ def _menu(web, column: str) -> list[str]:
     assert header, column
     web.script("arguments[0].focus({preventScroll:true});", header)
     _settle(web)  # Focus can reveal an offscreen column; finish that scroll before opening its menu.
-    _key(web, "\ue015")
+    web.press("\ue015")
     return _menu_items(web)
 
 
@@ -149,15 +149,15 @@ def _reorder(web, source: str, target: str, expected: list[str], after: bool = F
 
 def _focus_resize(web, column: str) -> None:
     web.script("document.querySelector('.data-header [data-column-id=\"'+arguments[0]+'\"] .column-sort').focus({preventScroll:true});", column)
-    _key(web, "\ue032")  # F2 enters the same resize handle used by pointer dragging.
+    web.press("\ue032")  # F2 enters the same resize handle used by pointer dragging.
     wait_for(lambda: web.script("return document.activeElement.classList.contains('column-resize-handle')&&document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
              lambda value: value == column, "F2 focuses the column's resize handle")
 
 
 def _fit_visible(web, column: str) -> dict:
     _focus_resize(web, column)
-    _key(web, "\ue011")  # Home, followed by twenty 10px steps, starts at 280px.
-    _key(web, "\ue014", 20)
+    web.press("\ue011")  # Home, followed by twenty 10px steps, starts at 280px.
+    web.press("\ue014", 20)
     _horizontal_to(web, 0)
     web.script("const v=document.querySelector('.virtual-viewport'),h=document.querySelector('.data-row').getBoundingClientRect().height;v.scrollTop=Math.max(0,79*h-v.clientHeight);")
     overscan = wait_for(lambda: web.script("""
@@ -230,7 +230,7 @@ def _blocked_restore_actions(web, project_id: str, first: str) -> dict:
         _settle(web)
         assert not web.script("return !!document.querySelector('.column-context-menu');"), \
             "A header must not open editable column actions while its saved view is restoring"
-        _key(web, "\ue00c")  # Dismiss any platform context menu before the next real input.
+        web.press("\ue00c")  # Dismiss any platform context menu before the next real input.
         _click_points(web, [points["picker"]])
         _settle(web)
         assert not web.script("return !!document.querySelector('#visible-column-menu');"), \
@@ -393,7 +393,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
             assert item["label"] == f"[{expected_type}]", item
             assert item["rightOfName"] and item["sameLine"], item
             types.append(item)
-            _key(web, "\ue00c")
+            web.press("\ue00c")
         auto_fit = _fit_visible(web, columns["message"])
         # This scenario tests layout against an applied query. One input event
         # avoids debounce requests for unfinished operators on slower runners.
@@ -425,21 +425,19 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
                 {"type": "pointerUp", "button": 0}]}]})
         wait_for(lambda: _width(web, columns["created"]), lambda value: abs(value["header"] - initial_width - 64) <= 1, "drag resizes the source column")
         _focus_resize(web, columns["created"])
-        _key(web, "\ue014")
+        web.press("\ue014")
         final_width = initial_width + 74
         widths = wait_for(lambda: _width(web, columns["created"]),
             lambda value: all(abs(width - final_width) <= 1 for width in value.values()), "header and body share keyboard-adjusted column width")
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         wait_for(lambda: web.script("return document.activeElement.classList.contains('column-sort')&&document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
                  lambda value: value == columns["created"], "Escape returns from resizing to the same header")
         _focus_resize(web, columns["created"])
-        _key(web, "\ue004")
+        web.press("\ue004")
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
                  lambda value: value == columns["record"], "Tab leaves resizing for the next logical header")
         _focus_resize(web, columns["record"])
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "presentation-resize-back", "actions": [
-            {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-            {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"}]}]})
+        web.press("\ue004", modifier="shift")
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
                  lambda value: value == columns["created"], "Shift+Tab leaves resizing for the previous logical header")
         assert _order(web) == desired, _order(web)
@@ -463,7 +461,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         _action(web, columns["created"], "Show ISO datetime")
         items = _menu(web, columns["not_time"])
         assert not any(item in ["Show ISO datetime", "Show original values"] for item in items), items
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         saved = _saved(web, project_id, lambda state: state.get("columnOrder") == desired
             and abs(state.get("columnWidths", {}).get(columns["created"], 0) - final_width) <= 1
             and state.get("columnFormats", {}).get(columns["created"]) == "iso", "column presentation saved")
@@ -490,7 +488,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         assert _value(web, columns["not_time"]) == timestamps[0], "A saved ISO setting cannot convert a globally Text column"
         assert not web.script("return !!document.querySelector('.data-row [data-column-id=\"'+arguments[0]+'\"].datetime-error');", columns["not_time"])
         assert not any(item in ["Show ISO datetime", "Show original values"] for item in _menu(web, columns["not_time"]))
-        _key(web, "\ue00c")
+        web.press("\ue00c")
         _prefix(web, desired[:2], "saved reordered frozen prefix reopens")
         assert source.read_bytes() == original
         web.screenshot(evidence / "column-presentation.png")

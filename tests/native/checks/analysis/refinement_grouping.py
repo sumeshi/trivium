@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 from checks.workspace.feedback import _settle
@@ -20,17 +19,17 @@ def _verify_column_group_keyboard(web, column: str) -> None:
       heading.focus({preventScroll:true});
     """, column)
     _settle(web)
-    _key(web, "\ue015")
+    web.press("\ue015")
     wait_for(lambda: web.script("return !!document.querySelector('.column-context-menu')?.contains(document.activeElement);"),
         bool, "ArrowDown opens the column menu and focuses its first action")
-    _key(web, "\ue015", 2)
+    web.press("\ue015", 2)
     assert web.script("return document.activeElement.textContent.trim();") == "Group by this column"
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("""
       const level=document.querySelector('#group-level-0');
       return level?.value===arguments[0]&&document.activeElement===level&&!document.querySelector('.column-context-menu');
     """, column), bool, "keyboard Group by this column focuses the selected grouping level")
-    _key(web, "\ue004")
+    web.press("\ue004")
     wait_for(lambda: web.script("return document.activeElement.id;"), lambda value: value == "group-calendar-0",
         "Tab continues to the grouping level's next control")
 
@@ -38,7 +37,7 @@ def _verify_column_group_keyboard(web, column: str) -> None:
 def _verify_keyboard_group_move(web, column_label: str, direction: str, destination: int, boundary: bool) -> None:
     move = web.node(f'[aria-label="Move group {column_label} {direction}"]')
     web.script("arguments[0].focus({preventScroll:true});", move)
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("""
       const move=arguments[0],position=arguments[1],boundary=arguments[2];
       const level=document.querySelector('#group-level-'+position);
@@ -46,7 +45,7 @@ def _verify_keyboard_group_move(web, column_label: str, direction: str, destinat
         &&document.activeElement===(boundary?level:move);
     """, move, destination, boundary), bool, "keyboard reordering retains focus on the moved level")
     if boundary:
-        _key(web, "\ue004")
+        web.press("\ue004")
         wait_for(lambda: web.script("return document.activeElement.id;"),
             lambda value: value == f"group-calendar-{destination}", "Tab continues from the moved group's column control")
 
@@ -54,7 +53,7 @@ def _verify_keyboard_group_move(web, column_label: str, direction: str, destinat
 def _verify_keyboard_group_removal(web, selector: str, focus_id: str) -> None:
     button = web.node(selector)
     web.script("arguments[0].focus({preventScroll:true});", button)
-    _key(web, "\ue007")
+    web.press("\ue007")
     wait_for(lambda: web.script("return document.activeElement.id;"), lambda value: value == focus_id,
         "keyboard removal focuses the adjacent grouping level or Add level")
 
@@ -65,14 +64,14 @@ def _verify_keyboard_recalculate(web, project_id: str) -> None:
     checkpoint = web.checkpoint()
     web.script("window.__workspaceHold={name:'group_tree',projectId:arguments[0]};", project_id)
     try:
-        _key(web, "\ue007")
+        web.press("\ue007")
         wait_for(lambda: web.script("return window.__workspaceHold?.ready;"), bool, "recalculation response is held")
         assert web.script("""
           const button=arguments[0];
           return document.activeElement===button&&!button.disabled
             &&button.getAttribute('aria-disabled')==='true';
         """, button), "Recalculate remains focused while busy"
-        _key(web, "\ue007")
+        web.press("\ue007")
         _settle(web)
         assert len([entry for entry in web.trace(after=checkpoint) if entry["name"] == "group_tree"]) == 1
     finally:
@@ -80,7 +79,7 @@ def _verify_keyboard_recalculate(web, project_id: str) -> None:
     wait_for(lambda: web.script("""
       return document.activeElement===arguments[0]&&arguments[0].getAttribute('aria-disabled')==='false';
     """, button), bool, "Recalculate remains focused after completing")
-    _key(web, "\ue004")
+    web.press("\ue004")
     wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
              lambda label: label == "Open group results in a new tab", "Tab continues from Recalculate")
 

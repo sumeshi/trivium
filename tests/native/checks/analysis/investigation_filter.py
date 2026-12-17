@@ -4,7 +4,6 @@ from __future__ import annotations
 from pathlib import Path
 import uuid
 
-from checks.table.column_pin import _key
 from fixture_cleanup import delete_fixture_project
 from row_navigation import open_project, wait_for
 from runtime import REPO_ROOT
@@ -44,8 +43,8 @@ def _range_from_first_bucket(web, project_id: str, column: str, expected_leaves:
              lambda count: count >= 1, "timeline for the applied Rules")
     before = web.checkpoint()
     web.script("document.querySelector('.timeline-svg').focus();")
-    _key(web, "\ue011")  # Home
-    _key(web, "\ue007")  # Enter selects the exact bucket interval.
+    web.press("\ue011")  # Home
+    web.press("\ue007")  # Enter selects the exact bucket interval.
     wait_for(lambda: next((entry for entry in reversed(web.trace(after=before))
              if entry["name"] == "query_project_rows" and "result" in entry
              and "searchColumns" in entry["request"]), None), bool, "new timeline range query completes")

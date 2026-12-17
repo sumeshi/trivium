@@ -14,10 +14,9 @@ def _end_native_select(web) -> None:
     # Finish WebKit's native select interaction before subsequent XTest input.
     if os.name == "nt":
         return
-    from checks.table.column_pin import _key
     from checks.workspace.feedback import _settle
 
-    _key(web, "\ue00c")
+    web.press("\ue00c")
     _settle(web)
     web.drawer("Conditions")
 

@@ -12,7 +12,6 @@ import struct
 import uuid
 import zlib
 
-from checks.table.column_pin import _key
 from checks.workspace.feedback import _horizontal_to, _settle
 from native_file_picker import approve_test_input, approve_test_output
 from row_navigation import open_project, wait_for
@@ -111,10 +110,7 @@ def _strength(web, value: int) -> None:
     current = web.script("return Number(document.querySelector('#wallpaper-strength').value);")
     web.script("document.querySelector('#wallpaper-strength').focus();")
     key = "\ue014" if value > current else "\ue012"
-    actions = [action for _ in range(abs(value - current))
-               for action in ({"type": "keyDown", "value": key}, {"type": "keyUp", "value": key})]
-    if actions:
-        web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "appearance-range", "actions": actions}]})
+    web.press(key, abs(value - current))
     wait_for(lambda: web.script("return Number(document.querySelector('#wallpaper-strength').value);"),
              lambda actual: actual == value, "native range keys update background strength")
 
@@ -147,8 +143,8 @@ def _verify_focus_during_save(web) -> None:
     try:
         web.choose(selector, "dark" if previous == "light" else "light")
         wait_for(lambda: web.script("return !!window.__appearanceWrite.release;"), bool, "theme save reaches the held preference write")
-        _key(web, "\ue004", 2)
-        _key(web, "\ue007")
+        web.press("\ue004", 2)
+        web.press("\ue007")
         assert web.script("""
           const dialog=document.querySelector('.appearance-dialog');
           return dialog?.contains(document.activeElement)&&!document.querySelector('.workspace-drawer');
@@ -167,14 +163,11 @@ def _verify_focus_during_save(web) -> None:
 def _verify_tab_wrap(web) -> None:
     first = web.node('.appearance-dialog [aria-label="Close appearance"]')
     web.script("arguments[0].focus();", first)
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "appearance-reverse-tab", "actions": [
-        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"},
-    ]}]})
+    web.press("\ue004", modifier="shift")
     assert web.script("""
       return document.activeElement.closest('.appearance-dialog') && document.activeElement.textContent.trim()==='Choose image…';
     """), "Shift+Tab wraps from Close to the last available setting"
-    _key(web, "\ue004")
+    web.press("\ue004")
     assert web.script("return document.activeElement===arguments[0];", first), "Tab wraps to Close"
 
 

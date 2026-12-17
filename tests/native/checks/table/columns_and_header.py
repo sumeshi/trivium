@@ -87,9 +87,7 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     first = web.script("return document.querySelector('.data-header button');")
     web.tap(first)
     web.applied(sortKey=data["columns"]["source_id"], sortDirection="asc")
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "native-keyboard", "actions": [
-        action for _ in range(26) for action in [{"type": "keyDown", "value": "\ue004"}, {"type": "keyUp", "value": "\ue004"}]
-    ]}]})
+    web.press("\ue004", 26)
     focused = wait_for(lambda: web.script("const e=document.activeElement;return {label:e?.querySelector('.header-label')?.textContent.trim(),body:document.querySelector('.virtual-viewport').scrollLeft,header:document.querySelector('.table-header-scroll').scrollLeft};"),
                        lambda value: value.get("label") == "col_27" and value["body"] > 0 and value["body"] == value["header"], "keyboard reveals last of27columns")
     web.horizontal(-focused["body"])

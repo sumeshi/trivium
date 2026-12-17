@@ -77,10 +77,8 @@ def _checkboxes(web, report) -> None:
     mixed = wait_for(lambda: web.script(_CHECKBOX), lambda value: value["mixed"], "themed mixed header checkbox")
     assert mixed["markerHeight"] < checked["markerHeight"] and mixed["transform"] != initial["transform"], mixed
     web.script("arguments[0].focus();", header)
-    web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "refinement-checkbox-focus", "actions": [
-        {"type": "keyDown", "value": "\ue004"}, {"type": "keyUp", "value": "\ue004"},
-        {"type": "keyDown", "value": "\ue008"}, {"type": "keyDown", "value": "\ue004"},
-        {"type": "keyUp", "value": "\ue004"}, {"type": "keyUp", "value": "\ue008"}]}]})
+    web.press("\ue004")
+    web.press("\ue004", modifier="shift")
     focused = wait_for(lambda: web.script(_CHECKBOX), lambda value: value["focusVisible"], "trusted keyboard checkbox focus")
     assert focused["outline"] != "none" and focused["outlineWidth"] >= 2, focused
     for _ in range(2):
