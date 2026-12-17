@@ -4,6 +4,7 @@
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
   import { countLog, scanLogs, type OpenLog } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
+  import PanelAction from '../PanelAction.svelte';
 
   export let backend: Backend;
   export let projectId: string;
@@ -32,20 +33,23 @@
 <strong title={literal}>{literal}</strong>
 <div class="scroll">
   <table>
-    <thead><tr><th>Log</th><th>Matches</th></tr></thead>
+    <thead><tr><th>Log</th><th class="matches">Matches</th><th class="open" aria-label="Open results"></th></tr></thead>
     <tbody>
       {#each ordered as log (log.id)}
         {@const result = results.get(log.id)}
         <tr>
           <td>{log.name}</td>
-          <td>
-            {#if result?.expectedCount}
-              <button class="ghost compact-action" title="Open matching rows in a new tab"
-                on:click={() => dispatch('submit', { projectId, logs: [result] })}>{result.expectedCount.toLocaleString()} ↗</button>
-            {:else if errors.has(log.id)}
+          <td class="matches">
+            {#if errors.has(log.id)}
               <span role="alert" title={errors.get(log.id)}>Unavailable</span>
             {:else}
-              {result ? '0' : '…'}
+              {result?.expectedCount.toLocaleString() ?? '…'}
+            {/if}
+          </td>
+          <td class="open">
+            {#if result?.expectedCount}
+              <PanelAction icon="open" label={`Open matches from ${log.name} in a new tab`}
+                on:click={() => dispatch('submit', { projectId, logs: [result] })} />
             {/if}
           </td>
         </tr>
@@ -55,15 +59,16 @@
 </div>
 <div class="controls dialog-actions">
   <span role="status">
-    {total.toLocaleString()} {total === 1 ? 'match' : 'matches'} in {matched.length} {matched.length === 1 ? 'log' : 'logs'} ·
-    {checked}/{logs.length} checked{#if errors.size} · {errors.size} unavailable{/if}
+    {total.toLocaleString()} {total === 1 ? 'match' : 'matches'} in {matched.length} {matched.length === 1 ? 'log' : 'logs'}
+    ({checked}/{logs.length} checked{#if errors.size}, {errors.size} unavailable{/if})
   </span>
   <button class="primary" disabled={!total || checked < logs.length} on:click={() => dispatch('merge', matched)}>Unified timeline…</button>
 </div>
 
 <style>
   strong { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12vh; overflow: auto; user-select: text; font-family: var(--font-mono); }
-  td { overflow-wrap: anywhere; }
-  th:last-child, td:last-child { width: 110px; text-align: right; font-variant-numeric: tabular-nums; }
+  tbody td { vertical-align: middle; overflow-wrap: anywhere; }
+  .matches { width: 1%; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+  .open { width: 1%; padding: 2px 0; }
   .primary { margin-left: auto; }
 </style>

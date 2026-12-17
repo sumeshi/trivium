@@ -26,6 +26,22 @@ const workspace=project.$capture_state().workspace;
 globalThis.__workspace=workspace;
 `;
 
+test('a tab switched before the search delay supplies its latest filters to the unified timeline', () => runSvelteTest(projectFixture + String.raw`
+const {copyWorkspaceSession}=await import('./src/lib/workspace/session.ts');
+workspace.search.set('allowed');
+workspace.searchColumns.set(['c2']);
+workspace.addFilterCondition('c1','eq','vpn');
+await settle();
+assert.equal(pendingSearch().length,1);
+assert.equal(get(workspace.appliedFilters).search,'');
+const snapshot=copyWorkspaceSession(project.snapshotSession());
+assert.equal(snapshot.logFilters.search,snapshot.view.search);
+assert.equal(snapshot.logFilters.search,'allowed');
+assert.deepEqual(snapshot.logFilters.searchColumns,['c2']);
+assert.deepEqual(snapshot.logFilters.condition,get(workspace.conditionPayload));
+project.$destroy();
+`));
+
 test('Enter flushes one pending search with the latest scope and rules without restarting unchanged results', () => runSvelteTest(projectFixture + String.raw`
 const Search=await compileHeadless('filters/SearchControls');
 const search=await mountHeadless(Search);

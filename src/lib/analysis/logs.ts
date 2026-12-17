@@ -6,9 +6,11 @@ import type { LoadProjectResponse, QueryFilters } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { datetimeAnalysisColumns } from "./analysisColumns.ts";
 
+export const temporaryHint = 'Closing this tab discards the temporary data and its annotations.';
+
 export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string };
 export type RowTarget = { projectId: string; rowIndex: number };
-export type OpenLog = { id: string; name: string; filters?: QueryFilters };
+export type OpenLog = { id: string; name: string; filters?: QueryFilters; temporary?: boolean };
 
 export type LogOrigins = { source: string } | { timeline: ReadonlyMap<string, string> };
 
@@ -63,7 +65,7 @@ export function configureLog(log: OpenLog, detail: LoadProjectResponse) {
   const { columns, column_kinds, columns_meta } = detail;
   const times = datetimeAnalysisColumns(columns, column_kinds).inferred;
   const labels = columnPickerLabels(columns, new Map(columns_meta.map(c => [c.id, c.label])));
-  return { ...log, columns, labels, times, time: times[0] ?? "", enabled: times.length > 0, hidden: new Set<string>() };
+  return { ...log, columns, labels, times, time: times[0] ?? "", enabled: times.length > 0 && !log.temporary, hidden: new Set<string>() };
 }
 
 export type LogSource = ReturnType<typeof configureLog>;

@@ -5,6 +5,7 @@
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
   import { configureLog, countLog, eventColumns, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
   import { createLatestRequest } from '../../utils/latestRequest';
+  import TemporaryIcon from '../TemporaryIcon.svelte';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
   import { useWorkspace } from '../../workspace/context';
 
@@ -91,7 +92,13 @@
       <tbody>
         {#each sources as log (log.id)}
           <tr>
-            <td><label title={log.name}><input type="checkbox" disabled={!log.time} bind:checked={log.enabled}/><span>{log.name}</span></label></td>
+            <td>
+              <label title={log.temporary ? `${log.name} (temporary view)` : log.name}>
+                <input type="checkbox" disabled={!log.time} bind:checked={log.enabled} />
+                {#if log.temporary}<TemporaryIcon />{/if}
+                <span>{log.name}</span>
+              </label>
+            </td>
             <td>
               {#if log.times.length}
                 <select aria-label={`Time column for ${log.name}`} bind:value={log.time} title={log.labels.get(log.time)}>
@@ -112,7 +119,7 @@
             </td>
           </tr>
           {#if failures.has(log.id)}
-            <tr><td colspan="4"><span role="alert">{log.name} · {failures.get(log.id)}</span></td></tr>
+            <tr><td colspan="4"><span role="alert">{log.name}: {failures.get(log.id)}</span></td></tr>
           {/if}
         {/each}
         {#each unavailable as item}

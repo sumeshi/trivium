@@ -2,6 +2,8 @@
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import type { ProjectSummary } from '../../types';
+  import { temporaryHint } from '../../analysis/logs';
+  import TemporaryIcon from '../TemporaryIcon.svelte';
   import ProjectTabContextMenu from './ProjectTabContextMenu.svelte';
 
   export let projects: ProjectSummary[] = [];
@@ -12,7 +14,6 @@
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
   export let tabLabels = new Map<string, string>();
-  const temporaryHint = 'Temporary result. Export before closing this tab to keep the data and annotations.';
   $: temporaryIds = new Set(temporaryProjectIds);
   const filename = (project: ProjectSummary) => project.meta.source_file_name || project.meta.name;
   $: label = (project: ProjectSummary) => tabLabels.get(project.meta.id) || filename(project);
@@ -173,18 +174,13 @@
           tabindex={selectedProjectId === project.meta.id || (!selectedProjectId && index === 0) ? 0 : -1}
           disabled={busy}
           title={temporary ? `${label(project)}\n${temporaryHint}` : label(project)}
-          aria-label={temporary ? `Temporary result · ${label(project)}` : undefined}
+          aria-label={temporary ? `${label(project)} (temporary view)` : undefined}
           on:click={() => selectProject(project.meta.id)}
           on:contextmenu={(event) => openMenu(event, project.meta.id)}
           on:keydown={(event) => navigate(event, index)}
         >
           {#if temporary}
-            <svg class="temporary-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"
-              fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9 21H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v1M13 2v6h6" />
-              <circle cx="17" cy="17" r="5.5" />
-              <path d="M17 14v3l2 1" />
-            </svg>
+            <TemporaryIcon />
           {/if}
           <span>{filename(project)}</span>{label(project).slice(filename(project).length)}
         </button>
@@ -229,8 +225,8 @@
   .project-tab.active { border-bottom-color: var(--accent); background: var(--surface); color: var(--fg); }
   button { height: 27px; border: 0; border-radius: 0; background: transparent; color: inherit; box-shadow: none; }
   .tab-label { display: flex; align-items: center; min-width: 0; padding: 2px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; text-align: left; }
+  .tab-label :global(.temporary-icon) { margin-right: 5px; }
   .tab-label span { overflow: hidden; text-overflow: ellipsis; margin-right: 3px; }
-  .temporary-icon { flex: none; margin-right: 5px; color: var(--accent); }
   .tab-close { display: flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; padding: 0; }
   .tab-scroll { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; padding: 0; color: var(--muted); }
   .tab-scroll:disabled { opacity: .3; cursor: default; }

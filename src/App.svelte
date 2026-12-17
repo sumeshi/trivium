@@ -161,6 +161,7 @@ The project stays in Recent either way.`,
 
   const sessions = new Map<string, WorkspaceSession>();
   const pendingDeletions = new Set<string>();
+  $: activeTemporary = $projectState.selectedProjectId !== null && $projectState.temporaryProjectIds.includes($projectState.selectedProjectId);
   $: projectsById = new Map($projectState.projects.map(project => [project.meta.id, project]));
   $: recentProjects = sidebarOpen
     ? $projectState.projects.filter(project => !$projectState.temporaryProjectIds.includes(project.meta.id)) : [];
@@ -633,11 +634,13 @@ The project stays in Recent either way.`,
               {jumpToSource}
               logOrigins={logOrigins.get($projectState.selectedProjectId)}
               on:openLogResults={event => openLogResults(event.detail)}
-              getOpenLogs={() => openProjects.filter(p => !$projectState.temporaryProjectIds.includes(p.meta.id))
-                .map(({ meta }) => ({ id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name, filters: sessions.get(meta.id)?.appliedFilters }))}
+              getOpenLogs={() => openProjects.map(({ meta }) => ({
+                id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name,
+                filters: sessions.get(meta.id)?.logFilters, temporary: $projectState.temporaryProjectIds.includes(meta.id),
+              }))}
               {backend}
               closing={closing || !closeReady}
-              temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}
+              temporary={activeTemporary}
               projectDetail={$projectState.projectDetail}
               session={$projectState.retrySavedView ? null : sessions.get($projectState.selectedProjectId) ?? null}
               extractPending={$extractState.pending}

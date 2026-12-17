@@ -288,7 +288,7 @@
   export function snapshotSession(): WorkspaceSession | null {
     const snapshot = view.snapshotSession();
     if (snapshot) {
-      snapshot.appliedFilters = structuredClone(get(appliedFilters));
+      snapshot.logFilters = structuredClone(get(filterInputs));
       snapshot.extractPanel = filterControls?.snapshotExtraction() ?? session?.extractPanel;
       snapshot.analysisInputs = filterControls?.snapshotAnalysisInputs()
         ?? (session?.projectId === snapshot.projectId ? session.analysisInputs : undefined);
@@ -925,7 +925,7 @@
 
   {#if investigation}
     <InvestigationDialog {investigation} {projectDetail} {backend}
-      logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id ? { ...log, filters: $appliedFilters } : log)}
+      logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id ? { ...log, filters: $filterInputs } : log)}
       selected={[...$selectedRowIds]}
       on:close={() => investigation = null}
       on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}

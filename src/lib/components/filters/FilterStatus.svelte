@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
+  import { temporaryHint } from '../../analysis/logs';
   import { describeAppliedFilters } from '../../filters/appliedFilterSummary';
   import { useWorkspace } from '../../workspace/context';
   const { appliedFilters, resultStatus, queryError, columnLabels, search, searchColumns,
@@ -25,7 +26,7 @@
     {:else}
       <span class="filter-summary-empty">No filters applied</span>
     {/if}
-    {#if temporary}<span class="temporary-result" title="This generated CSV is removed when its tab closes. Export it to keep the data and annotations.">Temporary CSV · export to keep</span>{/if}
+    {#if temporary}<span class="temporary-result" title={temporaryHint}>Temporary view (discarded on close)</span>{/if}
     <button type="button" class="clear-filters" aria-label="Clear all filters"
       title="Clear search, search columns, rules, flags and bookmark filters"
       disabled={!canClear} on:click={() => { expanded = false; dispatch('clear'); }}>Clear filters</button>

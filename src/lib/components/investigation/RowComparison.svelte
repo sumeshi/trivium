@@ -51,7 +51,7 @@
   <span role="alert">{error}</span>
 {:else if base}
   <div class="controls">
-    <strong>{rows.length} rows · {patterns.length} {patterns.length === 1 ? 'pattern' : 'patterns'}</strong>
+    <strong>{rows.length} rows, {patterns.length} {patterns.length === 1 ? 'pattern' : 'patterns'}</strong>
     <label>Baseline
       <select bind:value={baseline} on:change={() => offset = 0}>
         {#each patterns as pattern, i}
@@ -79,7 +79,7 @@
       <thead><tr><th>Field</th>
         {#each visible as pattern}
           <th>
-            {pattern === base ? 'Baseline' : 'Pattern'} · {pattern.indices.length} {pattern.indices.length === 1 ? 'row' : 'rows'}
+            {pattern === base ? 'Baseline' : 'Pattern'} ({pattern.indices.length} {pattern.indices.length === 1 ? 'row' : 'rows'})
             <div class="indices">
               {#each pattern.indices as index}
                 <button on:click={() => dispatch('jump', { projectId, rowIndex: index })}>#{index + 1}</button>

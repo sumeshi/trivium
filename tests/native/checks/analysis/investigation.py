@@ -8,6 +8,14 @@ from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
 
+def _dismiss_on_backdrop(web, selector):
+    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse",
+        "parameters": {"pointerType": "mouse"}, "actions": [
+            {"type": "pointerMove", "x": 3, "y": 3, "origin": "viewport"},
+            {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
+    wait_for(lambda: web.script("return !document.querySelector(arguments[0])", selector), bool, f"backdrop dismisses {selector}")
+
+
 def verify_investigation(web, data, root, evidence):
     dialog = ".investigation"
     cases = []
@@ -41,7 +49,7 @@ def verify_investigation(web, data, root, evidence):
     web.results(3)
     web.named("Export rows")
     export_style = panel_style(web, ".export-dialog")
-    web.named("Close", ".export-dialog")
+    _dismiss_on_backdrop(web, ".export-dialog")
     web.tap(web.node('[aria-label="Select visible rows"]'))
     web.named("Compare rows…")
     web.named("Ignore fields (0)", dialog)
@@ -49,11 +57,7 @@ def verify_investigation(web, data, root, evidence):
     wait_for(lambda: web.script("return document.querySelector('.investigation mark')?.textContent"),
              lambda text: text == "d", "Only changed agent text is marked")
     assert "2 patterns" in web.script("return document.querySelector('.investigation').textContent")
-    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse",
-        "parameters": {"pointerType": "mouse"}, "actions": [
-            {"type": "pointerMove", "x": 3, "y": 3, "origin": "viewport"},
-            {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
-    wait_for(lambda: web.script("return !document.querySelector('.investigation')"), bool, "backdrop dismisses comparison")
+    _dismiss_on_backdrop(web, dialog)
     _menu(web, first["id"])
     web.named("Unified timeline…", ".project-tab-context-menu")
     web.node(".investigation select")
@@ -68,8 +72,9 @@ def verify_investigation(web, data, root, evidence):
           const tab=document.getElementById('project-tab-'+arguments[0]);
           const icon=tab.querySelector('.temporary-icon');
           const original=document.getElementById('project-tab-'+arguments[1]);
-          return Math.round(icon?.getBoundingClientRect().width)===Number(icon?.getAttribute('width')) && !original.querySelector('.temporary-icon')
-            && tab.title.includes('Export before closing') && tab.getAttribute('aria-label').includes('Temporary result');
+          return icon && Math.abs(icon.getBoundingClientRect().width - parseFloat(getComputedStyle(tab).fontSize)) < 1
+            && !original.querySelector('.temporary-icon')
+            && tab.title.includes('discards') && tab.getAttribute('aria-label').includes('temporary view');
         """, project_id, first["id"]), "Only temporary results are marked, including inactive tabs"
 
     def search():
@@ -84,7 +89,13 @@ def verify_investigation(web, data, root, evidence):
     assert panel_style(web, dialog) == export_style, "Cross-log dialogs use the same frame and close control as Export"
     web.screenshot(evidence / "log-search.png")
     previous = _tabs(web)
-    web.named("1 ↗", dialog)
+    assert web.script("""
+      return [...document.querySelectorAll('.investigation tbody tr')].every(row => {
+        const count = row.querySelector('.matches');
+        return !count.querySelector('button') && !!row.querySelector('button') === (Number(count.textContent) > 0);
+      });
+    """)
+    web.named(f"Open matches from {undated.name} in a new tab", dialog)
     matches = wait_for(lambda: _active(web), lambda tab: tab and tab not in previous, "undated matches tab", 10)
     web.results(1)
     check_temporary_tab(matches)
@@ -147,6 +158,15 @@ def verify_investigation(web, data, root, evidence):
     assert web.results(1)["search"] == "xyz"
     web.node('.data-row[data-row-index="0"] .index[aria-current="location"]')
     check_temporary_tab(result)
+    _menu(web, result)
+    assert not web.script("return !!document.querySelector('.project-tab-context-menu [aria-label=\"Copy source path\"]')")
+    web.named("Unified timeline…", ".project-tab-context-menu")
+    temporary = web.node('.investigation label:has(.temporary-icon) input')
+    assert web.script("return !arguments[0].disabled && !arguments[0].checked", temporary), "Derived events are opt-in"
+    web.tap(temporary)
+    wait_for(lambda: web.script("return arguments[0].closest('tr').querySelector('.count').textContent.trim()", temporary),
+             lambda text: text == "4", "a temporary timeline can contribute its timestamped rows")
+    web.named("Close", dialog)
     web.named("Close Unified timeline.csv")
     wait_for_tab_closed(web, result)
     open_project(web, data["name"])

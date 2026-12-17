@@ -27,7 +27,7 @@ export function reportViewConflict(writer: ViewWriter | undefined, notify: (mess
 export interface WorkspaceSession {
   projectId: string;
   view: ViewState;
-  appliedFilters?: QueryFilters;
+  logFilters?: QueryFilters;
   selectedRowIds: number[];
   selectionSignature: string;
   cancelledSearchPage?: number;
@@ -46,7 +46,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
   return {
     projectId: session.projectId,
     view: structuredClone(session.view),
-    ...(session.appliedFilters ? { appliedFilters: structuredClone(session.appliedFilters) } : {}),
+    ...(session.logFilters ? { logFilters: structuredClone(session.logFilters) } : {}),
     selectedRowIds: [...session.selectedRowIds],
     selectionSignature: session.selectionSignature,
     ...(session.cancelledSearchPage !== undefined ? { cancelledSearchPage: session.cancelledSearchPage } : {}),

@@ -290,7 +290,7 @@ def _open_generated(web, case):
     assert list(columns) == ["Value", "Count", "Rows"], columns
     ranked = _ranking(web, case["expected_values"], columns)
     assert not web.script("return !!document.querySelector('.extract-view');"), "Results reuse the existing table"
-    assert web.script("return document.querySelector('.applied-filter-status .temporary-result')?.textContent.includes('Temporary CSV');")
+    assert web.script("return document.querySelector('.applied-filter-status .temporary-result')?.textContent.includes('Temporary view (discarded on close)');")
     case.update({"columns": columns, "values": ranked})
 
 
