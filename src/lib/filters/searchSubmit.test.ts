@@ -66,11 +66,11 @@ assert.equal(submitted.sortKey,'c2');assert.equal(submitted.sortDirection,'desc'
 assert.equal(workspace.snapshotHistory().entries.length,2,'the rule edit records one history entry');
 expireSearch();await settle();assert.equal(requests.length,initial+1);
 
-workspace.scrollTop.set(900);workspace.selectedRowIds.set(new Set([7]));
+workspace.scrollTop.set(900);workspace.rowSelection.set({ ids: new Set([7]) });
 const history=workspace.snapshotHistory();
 enter();await settle();
 assert.equal(requests.length,initial+1,'unchanged Enter never forces another query');
-assert.equal(get(workspace.scrollTop),900);assert.deepEqual([...get(workspace.selectedRowIds)],[7]);
+assert.equal(get(workspace.scrollTop),900);assert.deepEqual([...get(workspace.rowSelection).ids],[7]);
 assert.deepEqual(workspace.snapshotHistory(),history,'unchanged Enter keeps history and selection intact');
 workspace.search.set('next');await settle();
 assert.equal(requests.length,initial+1);assert.equal(pendingSearch().length,1);

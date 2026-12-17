@@ -92,7 +92,7 @@
     totalRows, totalFilteredRows, appliedResultLoading, queryCountKnown, resultStatus, queryError, flaggedCount,
     expandedCell, memoEditor, scrollLeft,
     bodyScrollEl, headerScrollEl, currentProjectId,
-    viewGeneration, invalidateViewRequests, selectedRowIds, selectionNeedsValidation, appliedFilters, sortRevision,
+    viewGeneration, invalidateViewRequests, rowSelection, selectedCount, selectionNeedsValidation, appliedFilters, sortRevision,
     conditionPayload, conditionTree,
   } = workspace;
 
@@ -487,8 +487,8 @@
     const canLoadRows = queries.initialize(filters, cancelledSearchPage);
     pendingViewport = savedResult?.viewport;
     if (savedResult) {
-      selectedRowIds.set(new Set(savedResult.selectedRowIds));
-      if (savedResult.selectedRowIds.length > 0) queries.invalidateSelection();
+      rowSelection.set(savedResult.rowSelection);
+      if (get(selectedCount) > 0) queries.invalidateSelection();
     }
     lastSearchValue = filters.search;
     lastFlagFilter = filters.flagFilter;
@@ -718,7 +718,7 @@
     // the new result returns. Do not open a dialog whose counts and export
     // target disagree. This covers a scrolled position too, where the first
     // request is not page 0.
-    if ($appliedResultLoading || !$queryCountKnown || (get(selectionNeedsValidation) && get(selectedRowIds).size > 0)) {
+    if ($appliedResultLoading || !$queryCountKnown || (get(selectionNeedsValidation) && get(selectedCount) > 0)) {
       const failure = get(queryError);
       const pending = $appliedResultLoading || (get(selectionNeedsValidation) && !failure);
       dispatch('notify', {
@@ -734,11 +734,11 @@
       searchColumns: [...filters.searchColumns],
       sortKey: $sortKey,
       sortDirection: $sortDirection,
-      rowIndices: Array.from($selectedRowIds),
+      selection: $rowSelection,
       // The metadata preserves the evidence row count while a query loads.
       totalRows: projectDetail.project.meta.total_records,
       totalFilteredRows: $totalFilteredRows,
-      selectedCount: $selectedRowIds.size,
+      selectedCount: $selectedCount,
       allColumns: [...projectDetail.columns],
       annotationSourceLabels: labelsFor(projectDetail.annotation_source_columns),
       possibleAnnotationLabels: labelsFor(projectDetail.possible_annotation_columns),
@@ -927,7 +927,6 @@
   {#if investigation}
     <InvestigationDialog {investigation} {projectDetail} {backend}
       logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id ? { ...log, filters: $filterInputs } : log)}
-      selected={[...$selectedRowIds]}
       on:close={() => investigation = null}
       on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
       on:jump={event => { investigation = null; jumpToSource(event.detail); }} />

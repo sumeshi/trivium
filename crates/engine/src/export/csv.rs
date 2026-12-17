@@ -15,7 +15,7 @@ use crate::{
     jobs::JobContext,
     ops::{
         analysis_data::AnalysisSource,
-        query::{QuerySpec, ResultRequest},
+        query::{select_result_rows, QuerySpec, ResultRequest, SelectionMode},
     },
     project_io::INTERNAL_ROW_ID,
     store::ProjectsStore,
@@ -29,11 +29,9 @@ use uuid::Uuid;
 
 /// Export selection.
 ///
-/// `scope = "filtered"` (default) exports the rows selected by the flattened
-/// `QuerySpec`; `"all"` exports every row in the requested sort order;
-/// `"selected"` requires every selected row to belong to the `QuerySpec` result
-/// and keeps the result order. Input/output column restriction is `columns`; search scope
-/// is `QuerySpec.searchColumns`.
+/// `filtered` (default) exports the query result and `all` exports every row.
+/// `selected` and `filteredExcept` include or exclude IDs in query order.
+/// Output columns are independent of `QuerySpec.searchColumns`.
 ///
 /// `includeAnnotations = true` (default) adds the independent `trivium-*`
 /// columns. `false` writes only data columns.
@@ -51,8 +49,7 @@ pub struct ExportProjectPayload {
     /// Output only these base columns (derived trivium columns are kept).
     #[serde(default)]
     pub columns: Option<Vec<String>>,
-    /// Required when `scope = "selected"`. Duplicates are ignored and ids are
-    /// emitted in the applied `QuerySpec` order.
+    /// Included source IDs for "selected" or exclusions for "filteredExcept".
     #[serde(default, rename = "rowIndices")]
     pub row_indices: Option<Vec<usize>>,
     /// Whether to add the derived annotation columns.
@@ -112,10 +109,27 @@ pub fn export_project_with_job(
     };
     job.report_progress(0, Some(3), Some("Resolving export rows".into()));
     let mut source = AnalysisSource::open(store, payload.project_id, spec, job)?;
-    if scope == "filtered" {
+    if matches!(scope, "filtered" | "filteredExcept") {
         source.check_result(request.expected_result_token.as_deref())?;
     }
-    source.ids = export_ids(scope, &payload, source.meta.total_records, &source.ids)?;
+    match scope {
+        "all" | "filtered" => {}
+        "selected" | "filteredExcept" => {
+            let rows = payload.row_indices.as_deref().unwrap_or_default();
+            if let Some(invalid) = rows.iter().find(|id| **id >= source.meta.total_records) {
+                return Err(AppError::Message(format!(
+                    "Selected row id {invalid} is out of range."
+                )));
+            }
+            let mode = if scope == "selected" {
+                SelectionMode::Include
+            } else {
+                SelectionMode::Exclude
+            };
+            source.ids = Arc::new(select_result_rows(rows, &source.ids, mode, job)?);
+        }
+        other => return Err(AppError::Message(format!("Unknown export scope: {other}."))),
+    }
     let destination = PathBuf::from(&payload.destination);
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
     let columns = match &payload.columns {
@@ -350,46 +364,6 @@ pub fn export_project_with_job(
         columns: headers,
         warnings,
     })
-}
-
-fn export_ids(
-    scope: &str,
-    payload: &ExportProjectPayload,
-    total: usize,
-    ids: &Arc<Vec<usize>>,
-) -> Result<Arc<Vec<usize>>, AppError> {
-    match scope {
-        "all" | "filtered" => Ok(ids.clone()),
-        "selected" => {
-            let requested = payload
-                .row_indices
-                .as_ref()
-                .ok_or_else(|| AppError::Message("Selected export requires row indices.".into()))?;
-            if requested.is_empty() {
-                return Err(AppError::Message(
-                    "Select at least one row to export.".into(),
-                ));
-            }
-            if let Some(invalid) = requested.iter().find(|id| **id >= total) {
-                return Err(AppError::Message(format!(
-                    "Selected row id {invalid} is out of range."
-                )));
-            }
-            let mut remaining: HashSet<usize> = requested.iter().copied().collect();
-            let result = ids
-                .iter()
-                .copied()
-                .filter(|id| remaining.remove(id))
-                .collect::<Vec<_>>();
-            if !remaining.is_empty() {
-                return Err(AppError::Message(
-                    "Selected rows are no longer in the current result. Select again.".into(),
-                ));
-            }
-            Ok(Arc::new(result))
-        }
-        other => Err(AppError::Message(format!("Unknown export scope: {other}."))),
-    }
 }
 
 fn write_headers(writer: &mut impl Write, headers: &[String]) -> Result<(), AppError> {

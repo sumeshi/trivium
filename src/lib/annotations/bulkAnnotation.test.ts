@@ -11,7 +11,7 @@ const filters = {
 };
 const blank = { flag: "keep" as const, memo: "", clearMemo: false, tag: "", tagOperation: "add" as const };
 const args = (): BulkAnnotateArgs => buildBulkAnnotateArgs({
-  projectId: "p1", target: "filtered", selectedRowIds: [], filters,
+  projectId: "p1", target: "filtered", selection: { ids: new Set() }, filters,
   sortKey: "c000001", sortDirection: "desc",
   patch: buildBulkPatch({ ...blank, tag: "review" }),
 });
@@ -53,11 +53,11 @@ test("clearing a flag or note is explicit and can be combined with tag removal",
 });
 
 test("the bulk payload shares the applied query and freezes selected row IDs", () => {
-  const selected = [4, 2];
-  const input = { projectId: "p1", target: "selection" as const, selectedRowIds: selected, filters,
+  const selected = new Set([4, 2]);
+  const input = { projectId: "p1", target: "selection" as const, selection: { ids: selected }, filters,
     sortKey: null, sortDirection: "asc" as const, patch: { add_tags: ["tag"] } };
   const result = buildBulkAnnotateArgs(input);
-  selected.push(99);
+  selected.add(99);
   assert.deepEqual(result.rowIndices, [4, 2]);
   assert.deepEqual(result.searchColumns, ["c000002"]);
   assert.equal(result.bookmarkedOnly, true);
@@ -259,7 +259,7 @@ for(const [target,changeProject] of [['all',false],['all',true],['filtered',fals
  workspace.currentProjectId.set(owner);
  workspace.projectDetail.set({project:{meta:{id:owner,total_records:2}},columns:['c1']});
  workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(2);
- workspace.selectedRowIds.set(new Set([0]));
+ workspace.rowSelection.set({ ids: new Set([0]) });
  workspace.appliedFilters.update(filters=>({...filters,search:'old search',searchColumns:['c1']}));
  workspace.backend.set(createBackend());
  const panel=await mountHeadless(Panel);
@@ -283,7 +283,7 @@ for(const [target,changeProject] of [['all',false],['all',true],['filtered',fals
   workspace.flagFilter.set('critical');workspace.bookmarkedOnly.set(true);
   workspace.appliedFilters.update(filters=>({...filters,search:'new search',searchColumns:[],flagFilter:'critical',bookmarkedOnly:true}));
   workspace.sortKey.set('c1');workspace.sortDirection.set('desc');
-  workspace.selectedRowIds.set(new Set([1]));workspace.totalFilteredRows.set(1);
+  workspace.rowSelection.set({ ids: new Set([1]) });workspace.totalFilteredRows.set(1);
  }
  release({count:2,previewToken:'token-for-captured-scope'});await running;await tick();
  if(target==='all'){

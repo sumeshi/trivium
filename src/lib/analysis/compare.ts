@@ -1,7 +1,54 @@
+import type { GetRowCellsResult, QueryProjectRowsResponse } from "../backend";
+import { isRowSelected, selectionCount, type RowSelection } from "../table/selection.ts";
 import type { Cell } from "../types";
 
 export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
+
+export async function loadComparison(selection: RowSelection, columnCount: number, source: {
+  readRow: (index: number) => Promise<GetRowCellsResult>;
+  readPage: (offset: number) => Promise<QueryProjectRowsResponse>;
+  current: () => boolean;
+  progress: (loaded: number) => void;
+}): Promise<ComparedRow[]> {
+  const rows: ComparedRow[] = [];
+  const count = selectionCount(selection);
+  const tooLarge = "Selection too large to compare. Select fewer rows.";
+  let remaining = 16 * 1024 * 1024 - count * Math.max(columnCount, 1) * 64;
+  if (remaining < 0) throw new Error(tooLarge);
+  const append = (index: number, cells: GetRowCellsResult) => {
+    for (const cell of Object.values(cells)) remaining -= cell.text?.length ?? 0;
+    if (remaining < 0) throw new Error(tooLarge);
+    rows.push({ index, cells });
+    source.progress(rows.length);
+  };
+
+  if (!selection.all) {
+    for (const index of selection.ids) {
+      if (!source.current()) break;
+      append(index, await source.readRow(index));
+    }
+    return rows;
+  }
+
+  const { total, token } = selection.all;
+  const changed = "The current results changed. Refresh the table and try again.";
+  for (let offset = 0; offset < total;) {
+    if (!source.current()) return [];
+    const page = await source.readPage(offset);
+    if (page.result_token !== token || page.total_filtered_rows !== total || page.offset !== offset || !page.rows.length) {
+      throw new Error(changed);
+    }
+    for (const { row_index: index, cells } of page.rows) {
+      if (!source.current()) return [];
+      if (!isRowSelected(selection, index)) continue;
+      append(index, Object.values(cells).some(cell => cell.truncated) ? await source.readRow(index) : cells);
+    }
+    offset += page.rows.length;
+  }
+  if (rows.length !== count) throw new Error(changed);
+  return rows;
+}
 
 export function groupRows(rows: ComparedRow[], fields: string[]): Pattern[] {
   const patterns = new Map<string, Pattern>();

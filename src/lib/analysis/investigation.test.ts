@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { countLog, readOrigin, logLabels } from "./logs.ts";
-import { difference, groupRows } from "./compare.ts";
+import { difference, groupRows, loadComparison } from "./compare.ts";
 import type { Cell } from "../types";
 
 function cell(text: string): Cell {
@@ -40,6 +40,30 @@ test("comparison groups full typed values after exclusions and highlights Unicod
   assert.deepEqual(difference(cell(prefix + "😀abc"), cell(prefix + "😁abc")),
     { prefix, change: "😁", suffix: "abc" });
   assert.equal(difference(cell("abc"), cell("ac")).change, "∅");
+});
+
+test("whole-result comparison follows sorted pages, skips excluded IDs and expands truncated cells", async () => {
+  const selection = { all: { total: 3, token: "sorted" }, ids: new Set([11]) };
+  const row = (row_index: number, truncated = false) => ({
+    row_index, cells: { value: { ...cell(String(row_index)), truncated } },
+    flag: "", memo: null, tags: [], bookmarked: false,
+  });
+  const source = {
+    current: () => true, progress: () => {},
+    readRow: async (id: number) => {
+      assert.equal(id, 8);
+      return { value: cell("8, full text") };
+    },
+    readPage: async (offset: number) => ({
+      offset, rows: offset ? [row(8, true)] : [row(19), row(11, true)],
+      result_token: "sorted", total_filtered_rows: 3, total_rows: 30,
+      annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
+    }),
+  };
+  const rows = await loadComparison(selection, 1, source);
+  assert.deepEqual(rows.map(r => [r.index, r.cells.value.text]), [[19, "19"], [8, "8, full text"]]);
+  await assert.rejects(loadComparison({ ...selection, all: { total: 3, token: "old" } }, 1, source), /results changed/);
+  await assert.rejects(loadComparison({ ...selection, all: { total: 2_000_000 } }, 1, source), /too large/);
 });
 
 test("origin lookup reads only trace columns and rejects missing or invalid references", async () => {

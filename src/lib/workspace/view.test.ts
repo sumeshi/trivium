@@ -50,7 +50,7 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   workspace.sortDirection.set("desc");
   workspace.filterByValue("c1", "filter");
   workspace.recordAppliedCondition(4, get(workspace.conditionTree), 2999);
-  workspace.selectedRowIds.set(new Set([2, 4567]));
+  workspace.rowSelection.set({ ids: new Set([2, 4567]) });
   workspace.columnOrder.set(['c1']);
   workspace.columnFormats.set({ c1: 'iso' });
   workspace.hiddenColumns.set(new Set(["c1"]));
@@ -66,7 +66,7 @@ test("workspace snapshots capture owned controls/history/IDs and flush a stable 
   assert.equal(snapshot.view.sortDirection, "desc");
   assert.deepEqual(snapshot.view.columnOrder, ['c1']);
   assert.deepEqual(snapshot.view.columnFormats, { c1: 'iso' });
-  assert.deepEqual(snapshot.selectedRowIds, [2, 4567]);
+  assert.deepEqual(snapshot.rowSelection.ids, new Set([2, 4567]));
   assert.equal(snapshot.history.index, 1);
   assert.equal(snapshot.scrollLeft, 200);
   assert.equal(JSON.stringify(snapshot).includes("never retain this row"), false);

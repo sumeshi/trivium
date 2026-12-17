@@ -151,14 +151,13 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
             assert combined[index]["tags"] == original[index]["tags"] + ["combined tag"]
             assert combined[index]["bookmarked"] == original[index]["bookmarked"]
         assert combined[1] == original[1]
-        # Select delivered rows after the completed annotation refresh.
         web.results(2)
         # Keep selection target selected after clearing the selection: Undo
         # still refers to the previous durable operation, not the form target.
-        web.click(web.element('input[aria-label="Select visible rows"]'))
+        web.click(web.element('input[aria-label="Select all matching rows"]'))
         wait_for(web.state, lambda state: state["selectionTotal"] == 2, "the two matching rows are selected")
         web.choose('select[aria-label="Bulk target"]', "selection")
-        web.click(web.element('input[aria-label="Select visible rows"]'))
+        web.click(web.element('input[aria-label="Select all matching rows"]'))
         wait_for(web.state, lambda state: state["selectionTotal"] == 0, "selection becomes empty")
         assert web.script("return document.querySelector('.bulk-actions .ghost').getAttribute('aria-disabled')==='false';")
         _bulk_action(web, "Undo", 2)

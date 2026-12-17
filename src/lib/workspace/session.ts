@@ -1,3 +1,4 @@
+import type { RowSelection } from "../table/selection";
 import type { Backend } from "../backend";
 import type { QueryFilters, ViewState } from "../types";
 import type { History } from "./viewState";
@@ -28,7 +29,7 @@ export interface WorkspaceSession {
   projectId: string;
   view: ViewState;
   logFilters?: QueryFilters;
-  selectedRowIds: number[];
+  rowSelection: RowSelection;
   selectionSignature: string;
   cancelledSearchPage?: number;
   history: History;
@@ -47,7 +48,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
     projectId: session.projectId,
     view: structuredClone(session.view),
     ...(session.logFilters ? { logFilters: structuredClone(session.logFilters) } : {}),
-    selectedRowIds: [...session.selectedRowIds],
+    rowSelection: structuredClone(session.rowSelection),
     selectionSignature: session.selectionSignature,
     ...(session.cancelledSearchPage !== undefined ? { cancelledSearchPage: session.cancelledSearchPage } : {}),
     history: structuredClone(session.history),

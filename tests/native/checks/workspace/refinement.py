@@ -56,14 +56,14 @@ def _scope_without_search(web, data, report) -> None:
 
 
 _CHECKBOX = """
-const e=document.querySelector('[aria-label="Select visible rows"]'),s=getComputedStyle(e),m=getComputedStyle(e,'::before');
+const e=document.querySelector('[aria-label="Select all matching rows"]'),s=getComputedStyle(e),m=getComputedStyle(e,'::before');
 return {checked:e.checked,mixed:e.indeterminate,appearance:s.appearance||s.webkitAppearance,background:s.backgroundColor,
   transform:m.transform,markerHeight:parseFloat(m.height),focusVisible:e.matches(':focus-visible'),outline:s.outlineStyle,outlineWidth:parseFloat(s.outlineWidth)};
 """
 
 
 def _checkboxes(web, report) -> None:
-    header = web.element('input[aria-label="Select visible rows"]')
+    header = web.element('input[aria-label="Select all matching rows"]')
     initial = web.script(_CHECKBOX)
     assert not initial["checked"] and not initial["mixed"] and initial["appearance"] == "none", initial
     web.click(header)
@@ -71,7 +71,8 @@ def _checkboxes(web, report) -> None:
     assert checked["transform"] != initial["transform"] and checked["markerHeight"] >= 8, (initial, checked)
     view = web.state()
     visible = [row["id"] for row in view["rows"] if row["bottom"] > view["top"] and row["top"] < view["bottom"]]
-    assert sorted(view["selectedIds"]) == sorted(visible), (view["selectedIds"], visible)
+    assert view["selectionTotal"] == view["total"] > len(visible)
+    assert set(visible).issubset(view["selectedIds"])
     first = web.element(f'input[aria-label="Select row {visible[0]}"]')
     web.click(first)
     mixed = wait_for(lambda: web.script(_CHECKBOX), lambda value: value["mixed"], "themed mixed header checkbox")

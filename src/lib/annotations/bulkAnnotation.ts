@@ -1,5 +1,6 @@
 import type { AnnotationPatch, Backend, BulkAnnotateArgs } from "../backend";
 import type { BulkApplied, QueryFilters } from "../types";
+import { selectionTarget, type RowSelection } from "../table/selection.ts";
 import { BulkPreviewStaleError, isBulkPreviewStale } from "../errors.ts";
 
 export type BulkTarget = "selection" | "filtered" | "all";
@@ -28,7 +29,7 @@ export function buildBulkPatch(input: {
 export function buildBulkAnnotateArgs(input: {
   projectId: string;
   target: BulkTarget;
-  selectedRowIds: number[];
+  selection: RowSelection;
   resultToken?: string;
   filters: QueryFilters;
   sortKey: string | null;
@@ -37,13 +38,11 @@ export function buildBulkAnnotateArgs(input: {
 }): BulkAnnotateArgs {
   const { projectId, target, patch } = input;
   if (target === "all") return { projectId, target, ...patch };
+  const { scope, ...rows } = selectionTarget(target, input.selection, input.resultToken);
   return {
     projectId,
-    target,
-    ...(target === "selection"
-      ? { rowIndices: [...input.selectedRowIds] }
-      : {}),
-    ...(target === "filtered" && input.resultToken ? { expectedResultToken: input.resultToken } : {}),
+    target: scope,
+    ...rows,
     ...input.filters,
     search: input.filters.search.trim() || undefined,
     searchColumns: [...input.filters.searchColumns],

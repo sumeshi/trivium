@@ -270,7 +270,7 @@ function view(search = "keep"): ViewState {
 
 test("tab snapshots isolate controls, history and original-ID selections without retaining row payloads", () => {
   const snapshot: WorkspaceSession = {
-    projectId: "a", view: view(), selectedRowIds: [5, 89], selectionSignature: "query-a", scrollLeft: 180,
+    projectId: "a", view: view(), rowSelection: { ids: new Set([5, 89]), all: { total: 100, token: "saved" } }, selectionSignature: "query-a", scrollLeft: 180,
     history: { index: 0, entries: [{ condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] }, offset: 299 }] },
     writable: false,
     extractPanel: { open: true, selectedColumns: ['c1'], scope: 'all' },
@@ -284,7 +284,8 @@ test("tab snapshots isolate controls, history and original-ID selections without
   const copied = copyWorkspaceSession({ ...snapshot, rowsCache: new Map([[5, { huge: "unused" }]]) } as WorkspaceSession);
   snapshot.view.search = "edited";
   snapshot.view.columnWidths.c1 = 900;
-  snapshot.selectedRowIds.push(999);
+  snapshot.rowSelection.ids = new Set([999]);
+  snapshot.rowSelection.all!.total = 200;
   snapshot.history.entries[0].offset = 0;
   snapshot.extractPanel!.selectedColumns!.push('c2');
   snapshot.analysisInputs!.time.gapSeconds = 60;
@@ -293,7 +294,7 @@ test("tab snapshots isolate controls, history and original-ID selections without
   snapshot.analysisInputs!.timeline.fullPeriodScope = null;
   assert.equal(copied.view.search, "keep");
   assert.deepEqual(copied.view.columnWidths, { c1: 200 });
-  assert.deepEqual(copied.selectedRowIds, [5, 89]);
+  assert.deepEqual(copied.rowSelection, { ids: new Set([5, 89]), all: { total: 100, token: "saved" } });
   assert.equal(copied.history.entries[0].offset, 299);
   assert.equal(copied.scrollLeft, 180);
   assert.equal(copied.writable, false);

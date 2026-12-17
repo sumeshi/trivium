@@ -380,7 +380,7 @@ test("a jump to a removed bookmark refreshes the filtered result before reportin
   assert.match(notices[0], /not in the current filtered result/);
   assert.equal(get(workspace.totalFilteredRows), 1);
   assert.deepEqual([...get(workspace.positionToRowIndex)], [[0, 1]]);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [1]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [1]);
   workspace.dispose();
 });
 
@@ -543,9 +543,9 @@ test("empty or whitespace search scope changes preserve cached pages, selection,
   assert.equal(queries.revision, revision); assert.equal(queries.signature, signature);
   assert.strictEqual(get(workspace.rowsCache), cached); assert.strictEqual(get(workspace.appliedFilters), applied);
   assert.equal(get(workspace.scrollTop), 640); assert.equal(get(workspace.scrollLeft), 80);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [23]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [23]);
   assert.deepEqual(view.buildViewState().searchColumns, ["c1"], "unused picker changes still persist");
-  assert.deepEqual(view.snapshotSession()?.selectedRowIds, [23]);
+  assert.deepEqual(view.snapshotSession()?.rowSelection.ids, new Set([23]));
   assert.equal(view.snapshotSession()?.selectionSignature, queries.signature);
   workspace.dispose();
 });
@@ -675,7 +675,7 @@ test("a late page cannot erase a successful annotation after its old cache page 
   assert.equal(get(workspace.rowsCache).get(2)?.flag, "critical");
   assert.equal(get(workspace.filteredFlaggedCount), 1);
   assert.equal(queries.revision, revision);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [2]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [2]);
   workspace.dispose();
   forgetAnnotationVersion(projectId);
 });

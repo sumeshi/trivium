@@ -10,7 +10,7 @@
   import { useWorkspace } from "../../workspace/context";
 
   const workspace = useWorkspace();
-  const { resultStatus, backend, projectDetail, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;
+  const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;
   const dispatch = createEventDispatcher<{ refresh: void }>();
   let target: BulkTarget = "filtered";
   let flag: BulkFlag = "keep";
@@ -34,7 +34,7 @@
   const subscriptions = [workspace.currentProjectId, workspace.appliedFilters,
     workspace.search, workspace.searchColumns, workspace.flagFilter,
     workspace.bookmarkedOnly, workspace.conditionPayload,
-    workspace.sortKey, workspace.sortDirection, workspace.selectedRowIds].map(store => {
+    workspace.sortKey, workspace.sortDirection, rowSelection].map(store => {
     let initial = true;
     return store.subscribe(() => {
       if (initial) { initial = false; return; }
@@ -53,7 +53,8 @@
   $: allRowCount = $projectDetail?.project.meta.total_records ?? 0;
   $: selectedTargetEmpty = target === "selection" && $selectedCount === 0;
   $: selectionUnavailable = target === "selection" && $selectionNeedsValidation;
-  $: filteredResultUnavailable = target === "filtered" && $resultStatus !== "ready";
+  $: usesResult = target === "filtered" || (target === "selection" && !!$rowSelection.all);
+  $: filteredResultUnavailable = usesResult && $resultStatus !== "ready";
   $: targetEmpty = selectedTargetEmpty || (target === "filtered" && $totalFilteredRows === 0) || (target === "all" && allRowCount === 0);
   $: patch = buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation });
   $: hasPatch = Object.keys(patch).length > 0;
@@ -62,7 +63,7 @@
 
   const captureArgs = () => buildBulkAnnotateArgs({
     projectId: get(workspace.currentProjectId) ?? "", target,
-    selectedRowIds: Array.from(get(workspace.selectedRowIds)),
+    selection: get(rowSelection),
     resultToken: get(workspace.resultToken),
     filters: get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
     sortDirection: get(workspace.sortDirection),
@@ -78,7 +79,7 @@
     const api = get(backend), owner = get(workspace.currentProjectId);
     if (!api || !owner || busy) return;
     if (operation === "apply" && cannotApply) return;
-    if (operation === "apply" && target === "filtered" && workspace.annotationResultPending()) {
+    if (operation === "apply" && usesResult && workspace.annotationResultPending()) {
       count = null;
       error = "Wait for annotation changes to finish before applying to current results.";
       return;
@@ -89,7 +90,7 @@
     const owned = () => alive && get(workspace.currentProjectId) === owner;
     const current = () => owned() && generation === ticket
       && !(target === "selection" && get(selectionNeedsValidation))
-      && (target !== "filtered" || get(resultStatus) === "ready");
+      && (!usesResult || get(resultStatus) === "ready");
     busy = true; error = ""; count = null;
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect

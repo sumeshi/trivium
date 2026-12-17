@@ -158,7 +158,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     resetCache();
     workspace.appliedFilters.set(applied);
     workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
-    if (get(workspace.selectedRowIds).size === 0) workspace.selectionNeedsValidation.set(false);
+    if (get(workspace.selectedCount) === 0) workspace.selectionNeedsValidation.set(false);
     return !pageReadsPaused();
   };
 
@@ -167,7 +167,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     workspace.selectionNeedsValidation.set(true);
   };
   const requireSelectionCheck = () => {
-    if (get(workspace.selectedRowIds).size > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
+    if (get(workspace.selectedCount) > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
   };
 
   const loadPage = async (pageIndex: number, force = false, explicit = true, observe?: PageObserver): Promise<void> => {
@@ -216,12 +216,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               request.running = true;
               const writeVersion = annotationWriteVersion(projectId);
               const selectionToCheck = get(workspace.selectionNeedsValidation)
-                ? { revision: selectionRevision, selected: get(workspace.selectedRowIds) } : null;
+                ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
               timing?.mark("dispatched");
               const response = await reads.run(key, options.backend, (requestId) =>
                 options.backend.queryProjectRows({
                   ...payload, requestId,
-                  ...(selectionToCheck?.selected.size ? { selectedRowIds: [...selectionToCheck.selected] } : {}),
+                  ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
+                    ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
                 }));
               timing?.mark("responded");
               const isFresh = () => isCurrent() && writeVersion === annotationWriteVersion(projectId)
@@ -239,8 +240,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               }
               const needsMembershipCheck = () => {
                 if (!get(workspace.selectionNeedsValidation) || response.total_filtered_rows === 0) return false;
-                const currentSelection = get(workspace.selectedRowIds);
-                return currentSelection.size > 0 && (selectionToCheck?.revision !== selectionRevision
+                const currentSelection = get(workspace.rowSelection);
+                return !currentSelection.all && currentSelection.ids.size > 0 && (selectionToCheck?.revision !== selectionRevision
                   || selectionToCheck.selected !== currentSelection);
               };
               if (needsMembershipCheck()) return false;
@@ -251,10 +252,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               if (!isFresh()) return false;
               if (needsMembershipCheck()) return false;
               if (get(workspace.selectionNeedsValidation)) {
-                const matching = get(workspace.selectedRowIds).size === 0 || response.total_filtered_rows === 0
-                  ? [] : response.matching_selected_row_ids;
-                if (!matching) throw new Error("Could not check selected rows. Retry the query.");
-                workspace.reconcileSelection(matching);
+                workspace.reconcileSelection(response.total_filtered_rows, response.result_token, response.matching_selected_row_ids);
                 workspace.selectionNeedsValidation.set(false);
               }
               workspace.resultToken.set(response.result_token);

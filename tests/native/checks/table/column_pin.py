@@ -211,8 +211,8 @@ def _narrow_note(web, project_id: str) -> dict:
             assert any(item["visible"] and item["topmost"] for item in geometry["cells"]), geometry
             assert len(geometry["annotationHeaders"]) == (4 if pinned else 3), geometry
             if not pinned:
-                web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus({preventScroll:true});")
-                assert web.script("return document.activeElement.getAttribute('aria-label');") == "Select visible rows"
+                web.script("document.querySelector('.data-header [aria-label=\"Select all matching rows\"]').focus({preventScroll:true});")
+                assert web.script("return document.activeElement.getAttribute('aria-label');") == "Select all matching rows"
                 web.press("\ue004")
                 for key, expected in ((None, 600), ("\ue012", 590), ("\ue014", 600)):
                     if key:

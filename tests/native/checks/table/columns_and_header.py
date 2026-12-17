@@ -14,6 +14,16 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     expected = sum(i % 5 != 0 for i in range(1, data["total"] + 1))
     web.applied(search="cohort:keep")
     web.results(expected)
+    header = web.node('[aria-label="Select all matching rows"]')
+    web.tap(header)
+    assert web.state()["selectionTotal"] == expected < data["total"]
+    web.script("const v=document.querySelector('.virtual-viewport');v.scrollTop=v.scrollHeight;")
+    wait_for(lambda: web.state()["selectedIds"], lambda ids: data["total"] in ids, "last matching row is selected")
+    web.tap(header)
+    assert web.state()["selectionTotal"] == 0
+    web.script("document.querySelector('.virtual-viewport').scrollTop=0;")
+    web.node('[aria-label="Select row 1"]')
+    assert not web.state()["selectedIds"], "clearing on the last page must clear the first page"
     before = web.query()
     web.named("Choose visible columns")
     web.named("Deselect all", "#visible-column-menu")

@@ -60,6 +60,27 @@ function setup(columns = ["c1"]) {
   return { workspace, queries, calls, cancelled, show, pages, finish };
 }
 
+test("whole-result selection survives a refresh but never expands to changed results", async () => {
+  const { workspace, queries, calls, finish } = setup();
+  const first = queries.requestPage(0);
+  await settle();
+  calls[0].resolve(undefined, "initial");
+  await first;
+  workspace.selectAllRows(true);
+  workspace.toggleRowSelection(PAGE_SIZE);
+  for (const token of ["initial", "changed"]) {
+    const refresh = queries.applyFilters(get(workspace.appliedFilters), false, true);
+    await settle();
+    const last = calls.at(-1)!;
+    assert.equal(last.args.selectedRowIds, undefined);
+    last.resolve(undefined, token);
+    await refresh;
+    assert.equal(get(workspace.selectionNeedsValidation), false);
+    assert.equal(get(workspace.selectedCount), token === "initial" ? TOTAL - 1 : 0);
+  }
+  await finish();
+});
+
 test("pages with changed membership restart the result before publishing a new token", async () => {
   const { workspace, queries, calls, pages, finish } = setup();
   const first = queries.requestPage(0);
@@ -81,7 +102,7 @@ test("pages with changed membership restart the result before publishing a new t
   calls[2].resolve([], "different");
   await settle();
   assert.equal(get(workspace.resultToken), "different");
-  assert.equal(get(workspace.selectedRowIds).size, 0);
+  assert.equal(get(workspace.rowSelection).ids.size, 0);
   await finish();
 });
 
@@ -106,7 +127,7 @@ test("revealing a column rechecks selections when the result changed while the c
   calls[2].resolve([0], "changed");
   await settle();
   assert.equal(get(workspace.resultToken), "changed");
-  assert.deepEqual([...get(workspace.selectedRowIds)], [0]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [0]);
   assert.equal(get(workspace.selectionNeedsValidation), false);
   assert.equal(calls.length, 3);
   await finish();
@@ -123,7 +144,7 @@ test("annotation refresh keeps only current result selections, including other p
   assert.deepEqual(calls[0].args.selectedRowIds, [12, retained]);
   assert.equal(get(workspace.selectionNeedsValidation), true);
   workspace.toggleRowSelection(22);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [12, retained]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [12, retained]);
 
   // A second commit races the first check. It must recheck the current IDs,
   // not trust the first snapshot or clear the pending membership guard.
@@ -132,11 +153,11 @@ test("annotation refresh keeps only current result selections, including other p
   calls[0].resolve([12]);
   await settle();
   assert.deepEqual(calls[1].args.selectedRowIds, [12, retained]);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [12, retained]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [12, retained]);
   assert.equal(get(workspace.selectionNeedsValidation), true);
   calls[1].resolve([retained]);
   await pending;
-  assert.deepEqual([...get(workspace.selectedRowIds)], [retained]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [retained]);
   assert.equal(get(workspace.selectionNeedsValidation), false);
 
   const page = queries.requestPage(3);
@@ -144,7 +165,7 @@ test("annotation refresh keeps only current result selections, including other p
   assert.equal(calls[2].args.selectedRowIds, undefined);
   calls[2].resolve();
   await page;
-  assert.deepEqual([...get(workspace.selectedRowIds)], [retained]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [retained]);
   await finish();
   forgetAnnotationVersion("queue-test");
 });
@@ -309,7 +330,7 @@ test("rapid jumps discard queued offscreen pages without resetting cached rows o
   assert.deepEqual(pages(), [5, 6, 30, 31, 29]);
   assert.equal(queries.revision, revision);
   assert.equal(queries.signature, signature);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [7]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [7]);
   await finish();
 });
 
@@ -505,12 +526,12 @@ test("paging after an external bookmark change refreshes positions and selected 
   assert.deepEqual(membershipCheck.args.selectedRowIds, [0, 501]);
   assert.equal(get(workspace.selectionNeedsValidation), true);
   workspace.toggleRowSelection(250);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [0, 501]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [0, 501]);
   membershipCheck.resolve(501, 9, 1, [501]);
   await changedPage;
   assert.equal(get(workspace.resultToken), "rows-9");
 
-  assert.deepEqual([...get(workspace.selectedRowIds)], [501]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [501]);
   assert.equal(get(workspace.selectionNeedsValidation), false);
   assert.deepEqual([...get(workspace.loadedPages)], [2]);
   assert.deepEqual([...get(workspace.positionToRowIndex)], [[500, 501]]);
@@ -531,7 +552,7 @@ test("paging after an external bookmark change refreshes positions and selected 
   const readsBeforeEmpty = calls.length;
   await page(2, 0, 10, 0, true);
   assert.equal(calls.length, readsBeforeEmpty + 1, "an empty result needs no membership read");
-  assert.equal(get(workspace.selectedRowIds).size, 0);
+  assert.equal(get(workspace.rowSelection).ids.size, 0);
   assert.equal(get(workspace.selectionNeedsValidation), false);
   workspace.dispose();
 });
@@ -768,7 +789,7 @@ test("visibility refreshes every cached page and retires old responses while pre
   assert.equal(get(workspace.appliedFilters), applied);
   assert.equal(get(workspace.queryCountKnown), true);
   assert.equal(get(workspace.totalFilteredRows), TOTAL);
-  assert.deepEqual([...get(workspace.selectedRowIds)], [0]);
+  assert.deepEqual([...get(workspace.rowSelection).ids], [0]);
   assert.equal(get(workspace.scrollTop), top);
   assert.equal(get(workspace.scrollLeft), 170);
   assert.equal(get(workspace.rowsCache).size, 0, "offscreen pages with omitted cells must also be dropped");

@@ -89,7 +89,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     const queryError = get(workspace.queryError);
     workspace.rememberOffset(viewport.logicalRow);
     return {
-      projectId, view: buildViewState(viewport.logicalRow), selectedRowIds: [...get(workspace.selectedRowIds)],
+      projectId, view: buildViewState(viewport.logicalRow), rowSelection: structuredClone(get(workspace.rowSelection)),
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable: canSave(), writer,

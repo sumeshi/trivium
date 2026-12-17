@@ -88,7 +88,7 @@ previous=state().virtualRows;slots=state().rowSlots;
 workspace.scrollTop.set(101*get(workspace.rowHeight));await tick();
 assert.equal(state().virtualRows,previous);
 assert.equal(state().rowSlots,slots);
-assert.equal(state().visibleRowIds[0],101);
+assert.equal(state().windowGeometry.visibleStart,101);
 workspace.scrollTop.set(104*get(workspace.rowHeight));await tick();
 const retained=new Map(previous.map(item=>[item.position,item]));
 const retainedSlots=new Map(slots.map(entry=>[entry.value.position,entry]));
@@ -319,7 +319,7 @@ for(const action of ['toggle','show-all','save-failure']){
  assert.deepEqual(get(workspace.visibleColumns),['c1','c2']);
  assert.equal(get(workspace.rowsCache).get(0)?.displayCache.c2,'restored source value',
   action+': a visible source cell must replace the loading placeholder without another filter or tab change');
- assert.deepEqual([...get(workspace.selectedRowIds)],[0],'presentation changes keep the evidence selection');
+ assert.deepEqual([...get(workspace.rowSelection).ids],[0],'presentation changes keep the evidence selection');
  assert.deepEqual(requests.at(-1).pageColumns,['c1','c2']);
  if(action==='save-failure'){
   const failed=assert.rejects(closeSave,/View write failed/);

@@ -291,7 +291,7 @@ pub fn query_project_rows_with_selection(
             result_token: cached.result_token,
             offset,
             matching_selected_row_ids: selected_row_ids
-                .map(|ids| selected_in_result(ids, &cached.ids, job))
+                .map(|ids| select_result_rows(ids, &cached.ids, SelectionMode::Reconcile, job))
                 .transpose()?,
         });
     }
@@ -332,7 +332,7 @@ pub fn query_project_rows_with_selection(
         total_filtered_rows: filtered_ids.len(),
         offset,
         matching_selected_row_ids: selected_row_ids
-            .map(|ids| selected_in_result(ids, &filtered_ids, job))
+            .map(|ids| select_result_rows(ids, &filtered_ids, SelectionMode::Reconcile, job))
             .transpose()?,
     })
 }
@@ -343,23 +343,49 @@ fn page_row_ids(ids: &[usize], offset: usize, limit: usize) -> &[usize] {
     &ids[start..end]
 }
 
-pub(super) fn selected_in_result(
+pub(crate) enum SelectionMode {
+    Reconcile,
+    Include,
+    Exclude,
+}
+
+/// Refreshes may drop stale IDs. Writes must match every requested ID.
+pub(crate) fn select_result_rows(
     selected: &[usize],
     result: &[usize],
+    mode: SelectionMode,
     job: &JobContext,
 ) -> Result<Vec<usize>, AppError> {
+    let exclude = matches!(mode, SelectionMode::Exclude);
+    if selected.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
+        return Err(AppError::Message(if exclude {
+            "Missing excluded row indices.".into()
+        } else {
+            "Select at least one row.".into()
+        }));
+    }
     let mut unchecked: std::collections::HashSet<_> = selected.iter().copied().collect();
-    let mut matching = Vec::new();
+    let count = if exclude {
+        result.len().saturating_sub(unchecked.len())
+    } else {
+        unchecked.len().min(result.len())
+    };
+    let mut matching = Vec::with_capacity(count);
     for (position, &id) in result.iter().enumerate() {
-        if unchecked.is_empty() {
+        if !exclude && unchecked.is_empty() {
             break;
         }
         if position.is_multiple_of(4096) {
             job.check_cancelled()?;
         }
-        if unchecked.remove(&id) {
+        if unchecked.remove(&id) != exclude {
             matching.push(id);
         }
+    }
+    if !unchecked.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
+        return Err(AppError::Message(
+            "Selected rows are no longer in the current result. Select again.".into(),
+        ));
     }
     Ok(matching)
 }

@@ -204,6 +204,52 @@ fn query_export_and_bulk_preview_share_target_rows_and_order() {
 }
 
 #[test]
+fn filtered_exceptions_apply_by_original_id_to_both_export_and_bulk() {
+    let (root, store, id, ids) = setup();
+    let mut query = spec(&ids);
+    query.filters.bookmarked_only = None;
+    query.filters.flag_filter = None;
+    assert_eq!(query_ids(&store, id, query.clone()), [18, 12, 6, 0]);
+    let mut bulk = bulk_payload(id, query.clone());
+    bulk.target = "filteredExcept".into();
+    for invalid in [None, Some(vec![]), Some(vec![1]), Some(vec![20])] {
+        bulk.row_indices = invalid;
+        assert!(bulk_preview(&store, bulk.clone()).is_err());
+    }
+    bulk.row_indices = Some(vec![12, 6]);
+    let destination = root.path().join("selected.csv");
+    export_project(
+        &store,
+        ExportProjectPayload {
+            project_id: id,
+            destination: destination.to_string_lossy().into_owned(),
+            allow_overwrite: false,
+            scope: Some(bulk.target.clone()),
+            spec: query,
+            columns: Some(vec![common::id(&ids, "id")]),
+            row_indices: bulk.row_indices.clone(),
+            include_annotations: Some(false),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(destination)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["id", "r18", "r00"]
+    );
+
+    let preview = bulk_preview(&store, bulk.clone()).unwrap();
+    assert_eq!(preview.count, 2);
+    bulk.preview_token = Some(preview.preview_token);
+    assert_eq!(bulk_update(&store, bulk).unwrap().updated, 2);
+    let mut safe = QuerySpec::default();
+    safe.filters.flag_filter = Some("safe".into());
+    assert_eq!(query_ids(&store, id, safe), [0, 12, 18]);
+}
+
+#[test]
 fn bulk_update_requires_the_preview_token_and_applies_only_that_target() {
     let (_root, store, id, ids) = setup();
 

@@ -2,8 +2,7 @@ import { derived, get, writable } from "svelte/store";
 import type { AnnotationPatch, Backend } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, QueryFilters } from "../types";
 import { createWorkspacePages } from "./pages.ts";
-import { emptySelection, selectionAfterScopeChange, setRowsSelected, toggleRowId } from "../table/selection.ts";
-import type { SelectionScope } from "../table/selection";
+import { emptySelection, selectionCount, toggleRowId } from "../table/selection.ts";
 import { pageColumnWindow } from "../columns/columnWindow.ts";
 import type { TableColumn } from "../columns/columnWindow";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
@@ -161,56 +160,45 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     }));
   }
 
-  /**
-   * Explicit row selection, keyed by original row id. Row objects are never
-   * copied here, so page-cache eviction does not affect the selection.
-   */
-  const selectedRowIds = writable<Set<number>>(new Set());
-  const selectedCount = derived(selectedRowIds, (ids) => ids.size);
+  const rowSelection = writable(emptySelection());
+  const selectedCount = derived(rowSelection, selectionCount);
   const selectionNeedsValidation = writable(false);
-  let selectionScope: SelectionScope | null = null;
+  let selectionScope: { projectId: string | null; specSignature: string } | null = null;
 
   function toggleRowSelection(rowIndex: number): void {
     if (get(selectionNeedsValidation)) return;
-    selectedRowIds.update((selected) => toggleRowId(selected, rowIndex));
+    rowSelection.update((selection) => toggleRowId(selection, rowIndex));
   }
 
-  /** Selects or clears only the delivered rows (usually the rendered viewport). */
-  function selectVisibleRows(
-    rowIndices: readonly number[],
-    isSelected = true
-  ): void {
-    if (get(selectionNeedsValidation)) return;
-    selectedRowIds.update((selected) =>
-      setRowsSelected(selected, rowIndices, isSelected)
-    );
+  function selectAllRows(checked: boolean): void {
+    const total = get(totalFilteredRows);
+    if (!get(queryCountKnown) || !total || get(selectionNeedsValidation)) return;
+    rowSelection.set(checked ? { all: { total, token: get(resultToken) }, ids: new Set() } : emptySelection());
   }
 
   function clearSelection(): void {
-    selectedRowIds.set(emptySelection());
+    rowSelection.set(emptySelection());
   }
 
-  function reconcileSelection(matchingIds: readonly number[]): void {
+  function reconcileSelection(total: number, token?: string, matchingIds?: number[]): void {
+    const { ids, all } = get(rowSelection);
+    if (all) {
+      // Never extend a previous Select all to rows newly matching the same query.
+      if (all.total !== total || all.token !== token) clearSelection();
+      return;
+    }
+    if (!ids.size) return;
+    if (!total) return clearSelection();
+    if (!matchingIds) throw new Error("Could not check selected rows. Retry the query.");
     const matching = new Set(matchingIds);
-    const current = get(selectedRowIds);
-    const selected = new Set([...current].filter(id => matching.has(id)));
-    if (selected.size !== current.size) selectedRowIds.set(selected);
+    const retained = new Set([...ids].filter(id => matching.has(id)));
+    if (retained.size !== ids.size) rowSelection.set({ ids: retained });
   }
 
-  /**
-   * Ties the selection to a project and applied QuerySpec. A new project,
-   * filter, search scope, condition, or sort starts a new selection; page moves
-   * inside the same scope keep it.
-   */
-  function syncSelectionScope(
-    projectId: string | null,
-    specSignature: string
-  ): void {
-    const next: SelectionScope = { projectId, specSignature };
-    selectedRowIds.update((selected) =>
-      selectionAfterScopeChange(selected, selectionScope, next)
-    );
-    selectionScope = next;
+  function syncSelectionScope(projectId: string | null, specSignature: string): void {
+    if (selectionScope?.projectId === projectId && selectionScope.specSignature === specSignature) return;
+    clearSelection();
+    selectionScope = { projectId, specSignature };
   }
 
   const expandedCell = writable<{
@@ -294,7 +282,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     const projectId = get(currentProjectId);
     if (projectId) invalidateAnnotationAnalyses(projectId, revision);
     if (unseenChange) {
-      if (get(selectedRowIds).size > 0 && annotationChangeAffectsResult(get(appliedFilters))) {
+      if (get(selectedCount) > 0 && annotationChangeAffectsResult(get(appliedFilters))) {
         selectionNeedsValidation.set(true);
       }
       resetPageCache();
@@ -512,7 +500,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     invalidateViewRequests();
     pendingPages.set(new Set());
     resetPageCache();
-    selectedRowIds.set(new Set());
+    clearSelection();
     selectionNeedsValidation.set(false);
     selectionScope = null;
     expandedCell.set(null);
@@ -558,13 +546,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     flaggedCount,
     filteredFlaggedCount,
     positionToRowIndex,
-    selectedRowIds,
+    rowSelection,
     selectedCount,
     selectionNeedsValidation,
     reconcileSelection,
     toggleRowSelection,
-    selectVisibleRows,
-    clearSelection,
+    selectAllRows,
     syncSelectionScope,
     expandedCell,
     memoEditor,

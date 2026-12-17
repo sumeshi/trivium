@@ -16,7 +16,7 @@ const snapshot: ExportSnapshot = {
   bookmarkedOnly: true,
   sortKey: "c000001",
   sortDirection: "desc",
-  rowIndices: [4, 2],
+  selection: { ids: new Set([4, 2]) },
   totalRows: 10,
   totalFilteredRows: 3,
   selectedCount: 2,

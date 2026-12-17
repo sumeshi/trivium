@@ -6,6 +6,7 @@
 }
 
 .table-meta {
+  container-type: inline-size;
   white-space: nowrap;
   display: flex;
   align-items: center;
@@ -26,6 +27,13 @@
 .table-meta-left > span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+@container (width < 530px) {
+  .table-meta-left:has(.row-link) .frozen-overflow-hint { display: none; }
+}
+@container (width < 380px) {
+  .table-meta-left:has(.row-link) .result-total { display: none; }
 }
 
 .table-meta strong {

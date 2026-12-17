@@ -193,7 +193,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
             && document.activeElement.getAttribute('aria-label')==='Scroll table horizontally';
         """), bool, "Shift+Tab closes column actions and keeps focus on the newly reached scrollbar")
 
-        web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus();")
+        web.script("document.querySelector('.data-header [aria-label=\"Select all matching rows\"]').focus();")
         web.press("\ue004")
         assert web.script("return document.activeElement.getAttribute('aria-label');") == "Resize column Note"
         web.press("\ue004")
@@ -207,7 +207,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         web.press("\ue004")
         wait_for(lambda: web.script("return document.activeElement.closest('[data-column-id]')?.dataset.columnId;"),
             lambda value: value == columns[names[60]], "Tab resumes at the logical column after a horizontal wheel")
-        web.script("document.querySelector('.data-header [aria-label=\"Select visible rows\"]').focus();")
+        web.script("document.querySelector('.data-header [aria-label=\"Select all matching rows\"]').focus();")
         web.press("\ue004")
         assert web.script("return document.activeElement.getAttribute('aria-label');") == "Resize column Note"
         web.press("\ue004")

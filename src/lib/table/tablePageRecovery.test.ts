@@ -91,7 +91,7 @@ for (const hideWhileReading of [false, true]) {
    assert.ok(estimatePageBytes([...get(workspace.rowsCache).values()])<=PAGE_CACHE_MAX_BYTES);
  }
  assert.equal(get(workspace.largePages).size, 0);
- assert.deepEqual([...get(workspace.selectedRowIds)], [101]);
+ assert.deepEqual([...get(workspace.rowSelection).ids], [101]);
  assert.ok(calls.every(args => args.search === 'needle' && args.flagFilter === 'critical'
    && args.limit===size && args.offset%size===0));
  const reads=calls.length;await settle();assert.equal(calls.length,reads);
@@ -186,7 +186,7 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
  for(const column of ['c0','c10','c2047']) assert.equal(last.displayCache[column],value(0,column));
  assert.equal(last.cells.c250,undefined,'the abandoned projection cannot replace the last window');
  assert.equal(get(workspace.visibleColumns).length,2048,'the export projection is independent');
- assert.deepEqual([...get(workspace.selectedRowIds)],[0]);
+ assert.deepEqual([...get(workspace.rowSelection).ids],[0]);
  assert.ok(calls.every(args=>args.pageColumns.length<columns.length&&args.searchColumns[0]==='c999'));
  workspace.hiddenColumns.set(new Set(columns.filter(id=>id!=='c999')));await check();
  assert.equal(state().virtualRows.at(-1).row.displayCache.c999,value(0,'c999'));

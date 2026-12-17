@@ -5,7 +5,6 @@
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
   import type { Investigation, OpenLog, RowTarget } from '../../analysis/logs';
-  import { useWorkspace } from '../../workspace/context';
   import LogSearch from './LogSearch.svelte';
   import LogOptions from './LogOptions.svelte';
   import RowComparison from './RowComparison.svelte';
@@ -14,10 +13,7 @@
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
   export let logs: OpenLog[];
-  export let selected: number[];
   const dispatch = createEventDispatcher<{ close: void; jump: RowTarget; submit: import('../../generated/engine').OpenLogsPayload }>();
-  const reads = useWorkspace().createReadScope();
-  const readRow = (target: RowTarget) => reads.run('row', backend, requestId => backend.getRowCells({ ...target, requestId }));
   let dialog: HTMLDialogElement;
   let matches: OpenLog[] | null = null;
   $: timeline = investigation.mode === 'timeline' || !!matches;
@@ -27,7 +23,6 @@
     dialog.focus({ preventScroll: true });
   });
   onDestroy(() => {
-    reads.dispose();
     dialog?.close();
   });
 </script>
@@ -39,7 +34,7 @@
   <PanelHeader id="investigation-title" title={comparing ? 'Compare rows' : timeline ? 'Unified timeline' : 'Search across logs'}
     on:click={() => dispatch('close')} />
   {#if comparing}
-    <RowComparison {projectDetail} {selected} {readRow} on:jump />
+    <RowComparison {projectDetail} {backend} on:jump />
   {:else if !timeline}
     <LogSearch {backend} logs={logs.filter(log => !log.temporary)} projectId={projectDetail.project.meta.id} literal={investigation.value ?? ''}
       on:submit on:merge={event => matches = event.detail} />

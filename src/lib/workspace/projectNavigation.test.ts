@@ -51,7 +51,7 @@ await state.projectController.loadProjects();
 const extract=()=>state.startExtraction({sourceName:'a.csv',request:{projectId:'a',columns:['c1'],scope:'filtered',
   search:'host:ws01',format:{schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'}}});
 const groups=()=>state.startGroupResults({projectId:'a',groupColumns:['c1'],timeColumn:'time',groupSortBy:'count',groupSortDirection:'desc'});
-const tabSession=(id,view,writable=true)=>({projectId:id,view,selectedRowIds:[],selectionSignature:'scope',
+const tabSession=(id,view,writable=true)=>({projectId:id,view,rowSelection:{ids:new Set()},selectionSignature:'scope',
  history:{entries:[],index:0},scrollLeft:0,writable});
 `;
 

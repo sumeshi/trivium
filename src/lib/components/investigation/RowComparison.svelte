@@ -1,17 +1,24 @@
 <script lang="ts">
   import { formatCount } from '../../utils/formatCount';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import type { GetRowCellsResult } from '../../backend';
+  import { get } from 'svelte/store';
+  import type { Backend } from '../../backend';
+  import { useWorkspace } from '../../workspace/context';
+  import { projectedPageSize } from '../../table/pageCache';
+  import { selectionCount } from '../../table/selection';
   import type { LoadProjectResponse } from '../../types';
   import type { RowTarget } from '../../analysis/logs';
-  import { groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
+  import { loadComparison, groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
   import { columnPickerLabels } from '../../columns/columnLabelFilter';
   import { createPanelRequest } from '../../panelRequest';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
   export let projectDetail: LoadProjectResponse;
-  export let selected: number[];
-  export let readRow: (target: RowTarget) => Promise<GetRowCellsResult>;
+  export let backend: Backend;
+  const workspace = useWorkspace();
+  const reads = workspace.createReadScope();
+  const selection = get(workspace.rowSelection);
+  const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, columns_meta, project } = projectDetail;
   const labels = columnPickerLabels(columns, new Map(columns_meta.map(c => [c.id, c.label])));
@@ -19,26 +26,25 @@
   const pageSize = 8;
   let rows: ComparedRow[] = [];
   let ignored = new Set<string>();
+  let pendingIgnored = ignored;
+  let choosingFields = false;
   let onlyChanges = true, loading = false, error = '';
   let loaded = 0, baseline = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
   onMount(() => {
-    void request.run(async current => {
-      const result = [];
-      let size = 0;
-      for (const index of selected) {
-        if (!current()) break;
-        const cells = await readRow({ projectId, rowIndex: index });
-        for (const cell of Object.values(cells)) size += 64 + (cell.text?.length ?? 0);
-        if (size > 16 * 1024 * 1024) throw new Error('Selection too large to compare. Select fewer rows.');
-        result.push({ index, cells });
-        loaded = result.length;
-      }
-      return result;
-    }, result => rows = result);
+    const query = { projectId, ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
+      sortDirection: get(workspace.sortDirection) };
+    const limit = projectedPageSize(columns, projectDetail.column_max_chars ?? {});
+    void request.run(current => loadComparison(selection, columns.length, {
+      readRow: rowIndex => reads.run('row', backend, requestId => backend.getRowCells({ projectId, rowIndex, requestId })),
+      readPage: offset => reads.run('page', backend, requestId => backend.queryProjectRows({ ...query, offset, limit, requestId })),
+      current, progress: count => loaded = count,
+    }), result => rows = result);
   });
-  onDestroy(request.dispose);
+  onDestroy(() => { request.dispose(); reads.dispose(); });
 
+  // Regroup on close so the dialog stays under the picker while choosing fields.
+  $: if (!choosingFields && pendingIgnored !== ignored) ignored = pendingIgnored;
   $: fields = columns.filter(id => !ignored.has(id));
   $: patterns = groupRows(rows, fields);
   $: if (patterns.length) { baseline = 0; offset = 0; }
@@ -48,7 +54,7 @@
 </script>
 
 {#if loading}
-  <span role="status">Reading rows… {loaded} / {selected.length}</span>
+  <span role="status">Reading rows… {loaded} / {total}</span>
 {:else if error}
   <span role="alert">{error}</span>
 {:else if base}
@@ -63,7 +69,7 @@
     </label>
     <label><input type="checkbox" bind:checked={onlyChanges}/>Differences only</label>
     <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
-      {columns} {labels} selection={ignored} on:change={event => ignored = event.detail} />
+      {columns} {labels} bind:open={choosingFields} selection={pendingIgnored} on:change={event => pendingIgnored = event.detail} />
     {#if others.length > pageSize}
       <button disabled={!offset} on:click={() => offset -= pageSize}>Previous</button>
       <button disabled={offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>

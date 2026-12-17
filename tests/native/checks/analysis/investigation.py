@@ -61,8 +61,11 @@ def verify_investigation(web, data, root, evidence):
     web.tap(web.node('[aria-label="Select row 3"]'))
     web.tap(link)
     web.named("Choose fields to ignore", dialog)
+    picker_top = "return document.querySelector('[aria-controls=ignored-fields]').getBoundingClientRect().top"
+    top = web.script(picker_top)
     web.write('#ignored-fields input[type=search]', 'time')
     web.tap(web.node("#ignored-fields li label"))
+    assert web.script(picker_top) == top, "Choosing fields must not move the picker trigger"
     web.named("Close fields to ignore", "#ignored-fields")
     assert web.script("return document.querySelector('.investigation .count-chip').textContent") == "1/3"
     wait_for(lambda: web.script("return document.querySelector('.investigation mark')?.textContent"),

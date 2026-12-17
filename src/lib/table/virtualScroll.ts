@@ -60,7 +60,7 @@ export function clampRow(row: number, totalRows: number): number {
 function scaleOffset(offset: number, from: number, to: number): number {
   if (from === to) return offset;
   const scaled = (offset / from) * to;
-  // A rounding error at a row boundary can include an offscreen row in selection.
+  // A rounding error at a row boundary can shift the visible range by one row.
   const pixel = Math.round(scaled);
   return Math.abs(scaled - pixel) <= 2 * Number.EPSILON * scaled ? pixel : scaled;
 }

@@ -24,7 +24,7 @@
   import type { CachedRow, VirtualRow } from '../../table/state';
   import type { CellKind, ColumnKind } from '../../types';
   import type { SaveDateTimeFormat } from '../../backend';
-  import { headerSelectionState } from '../../table/selection';
+  import { isRowSelected } from '../../table/selection';
   import CellContextMenu from './CellContextMenu.svelte';
   import NearbyEventsDialog from '../analysis/NearbyEventsDialog.svelte';
   import { deferredTimeColumns, nearbyTimeColumns } from '../../analysis/nearbyEvents';
@@ -47,8 +47,8 @@
     orderedColumns, columnOrder, columnFormats, columnWindow, pageColumns,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
-    positionToRowIndex, largePages, overflowPages, pageSize, selectedRowIds, selectedCount, selectionNeedsValidation,
-    selectVisibleRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
+    positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionNeedsValidation,
+    selectAllRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
 
@@ -526,28 +526,9 @@
     const next = recycleSlots(virtualRows, (row) => row.position, rowSlots);
     if (next !== rowSlots) rowSlots = next;
   }
-  // The header must never select just the loaded part of the viewport.
-  function selectionIds(rows: VirtualRow[], start: number, end: number): number[] {
-    const ids: number[] = [];
-    for (let i = start; i < end; i++) {
-      const row = rows[i]?.row;
-      if (!row) return [];
-      ids.push(row.row_index);
-    }
-    return ids;
-  }
-  $: selectionStart = windowGeometry.visibleStart - startIndex;
-  $: selectionEnd = windowGeometry.visibleEnd - startIndex;
-  $: visibleRowIds = selectionIds(virtualRows, selectionStart, selectionEnd);
-  $: headerState = headerSelectionState(visibleRowIds, $selectedRowIds);
   $: if (selectAllEl) {
-    selectAllEl.indeterminate = headerState === 'some';
+    selectAllEl.indeterminate = $selectedCount > 0 && $selectedCount < $totalFilteredRows;
   }
-
-  const toggleVisibleRows = () => {
-    if (visibleRowIds.length === 0) return;
-    selectVisibleRows(visibleRowIds, headerState !== 'all');
-  };
 
   const mirrorHorizontal = (left: number) => {
     const header = get(headerScrollEl), footer = horizontalScrollEl;
@@ -838,7 +819,7 @@
     <div class="table-meta-left">
       {#if $queryCountKnown}
         <strong>{$totalFilteredRows.toLocaleString()}</strong>
-        <span>of {formatCount($totalRows, 'row')}</span>
+        <span class="result-total">of {formatCount($totalRows, 'row')}</span>
       {:else}
         <strong>{$queryError?.cancelled ? 'Search canceled' : $queryError ? 'Result unavailable' : 'Loading rows…'}</strong>
         <span>({formatCount($totalRows, 'source row')})</span>
@@ -887,11 +868,11 @@
             <input
               type="checkbox"
               bind:this={selectAllEl}
-              checked={headerState === 'all'}
-              disabled={visibleRowIds.length === 0 || $selectionNeedsValidation}
-              on:change={toggleVisibleRows}
-              aria-label="Select visible rows"
-              title="Select or clear the rows currently on screen"
+              checked={$selectedCount > 0 && $selectedCount === $totalFilteredRows}
+              disabled={!$queryCountKnown || !$totalFilteredRows || $selectionNeedsValidation}
+              on:change={event => selectAllRows(event.currentTarget.checked)}
+              aria-label="Select all matching rows"
+              title="Select or clear all matching rows"
             />
           </div>
           <div class="header-cell sticky-index" class:sticky={annotationLayout.pinControls}>#</div>
@@ -995,7 +976,7 @@
                 row={item.row} position={item.position} {projectId}
                 jumpTarget={rowLocation !== null && item.row?.row_index === rowLocation.rowIndex && (!rowLocation.bookmark || item.row.bookmarked === true)}
                 {hasDatetimeColumn} hiddenColumns={$hiddenColumns}
-                selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
+                selected={item.row ? isRowSelected($rowSelection, item.row.row_index) : false}
                 selectionDisabled={$selectionNeedsValidation}
                 {largePage} showLargeNotice={largePage && (item.position === startIndex || item.position % $pageSize === 0)}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}

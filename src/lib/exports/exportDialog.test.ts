@@ -18,7 +18,7 @@ const element=new HTMLElement('dialog');
 element.contains=target=>controls.includes(target);
 element.querySelectorAll=selector=>selector.includes(':not(:disabled)')?controls.filter(item=>!item.disabled):controls;
 const snapshot={search:'evidence',searchColumns:['c1'],condition:null,flagFilter:'all',bookmarkedOnly:false,
- sortKey:null,sortDirection:'asc',rowIndices:[4,9],totalRows:100,totalFilteredRows:10,selectedCount:2,
+ sortKey:null,sortDirection:'asc',selection:{ids:new Set([4,9])},totalRows:100,totalFilteredRows:10,selectedCount:2,
  allColumns:['c1','c2','c3'],visibleColumns:['c1'],annotationSourceLabels:new Map([['c2','trivium-memo_2']])};
 const original=structuredClone(snapshot);
 const Dialog=await compileHeadless('exports/ExportDialog');
@@ -221,7 +221,7 @@ for(const selected of [false,true]){
  state().openExportDialog();
  assert.equal(state().exportSnapshot.resultToken,'rows-1');
  assert.equal(state().exportSnapshot.totalFilteredRows,1);
- assert.deepEqual(state().exportSnapshot.rowIndices,[]);
+ assert.deepEqual(state().exportSnapshot.selection.ids,new Set());
  finishNote();await note;
  panel.$destroy();view.$destroy();
 }

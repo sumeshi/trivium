@@ -1,3 +1,4 @@
+import { selectionTarget } from "../table/selection.ts";
 import { formatCount } from "../utils/formatCount.ts";
 import { get, writable } from "svelte/store";
 import type { Backend, ExportProjectArgs } from "../backend";
@@ -34,8 +35,7 @@ export function buildExportArgs(
   return {
     projectId,
     destination,
-    scope: options.scope,
-    ...(options.scope === "filtered" && snapshot.resultToken ? { expectedResultToken: snapshot.resultToken } : {}),
+    ...selectionTarget(options.scope, snapshot.selection, snapshot.resultToken),
     search: snapshot.search,
     searchColumns: snapshot.searchColumns,
     condition: snapshot.condition,
@@ -43,9 +43,6 @@ export function buildExportArgs(
     bookmarkedOnly: snapshot.bookmarkedOnly,
     sortKey: snapshot.sortKey,
     sortDirection: snapshot.sortDirection,
-    ...(options.scope === "selected"
-      ? { rowIndices: snapshot.rowIndices }
-      : {}),
     ...(options.columns ? { columns: options.columns } : {}),
     includeAnnotations: options.includeAnnotations,
   };

@@ -1,4 +1,5 @@
 import type { FlagEntry, FlagSymbol, ProjectRow, QueryFilters } from "../types";
+import type { RowSelection } from "./selection";
 import { buildCellCaches } from "../ipcValues.ts";
 import { ROW_HEIGHT } from "./virtualScroll.ts";
 export { annotationVersions } from "../annotations/annotationVersions.ts";
@@ -53,8 +54,7 @@ export type ExportSnapshot = QueryFilters & {
   resultToken?: string;
   sortKey: string | null;
   sortDirection: "asc" | "desc";
-  /** Original row ids of the explicit selection at dialog open. */
-  rowIndices: number[];
+  selection: RowSelection;
   totalRows: number;
   totalFilteredRows: number;
   selectedCount: number;

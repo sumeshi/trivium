@@ -109,7 +109,7 @@ export interface SaveViewStateArgs {
   state: ViewState;
 }
 
-export type ExportScope = "all" | "filtered" | "selected";
+export type ExportScope = "all" | "filtered" | "filteredExcept" | "selected";
 
 export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
   expectedResultToken?: string;
@@ -121,7 +121,7 @@ export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
   scope?: ExportScope;
   /** Output columns only; search scope is `searchColumns`. */
   columns?: string[];
-  /** Required for the `"selected"` scope. Ids keep the query result order. */
+  /** Included IDs for "selected", excluded IDs for "filteredExcept". */
   rowIndices?: number[];
   /** Adds the independent `trivium-*` columns; defaults to true. */
   includeAnnotations?: boolean;
@@ -220,7 +220,7 @@ export interface OpenGroupCsvArgs extends GroupTreeArgs {
 export interface BulkAnnotateArgs extends AnnotationPatch, Partial<QuerySpec>, RequestOwned {
   expectedResultToken?: string;
   projectId: string;
-  target: "selection" | "filtered" | "all";
+  target: "selection" | "filtered" | "filteredExcept" | "all";
   rowIndices?: number[];
   /** Token returned by `bulkPreview`; required by `bulkUpdate`. */
   previewToken?: string;

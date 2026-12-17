@@ -15,17 +15,17 @@ use crate::{
 
 use super::analysis_data::AnalysisSource;
 use super::query::{
-    hash_row_ids, is_unconditional_page, selected_in_result, spec_token_json, QuerySpec,
-    ResultRequest,
+    hash_row_ids, is_unconditional_page, select_result_rows, spec_token_json, QuerySpec,
+    ResultRequest, SelectionMode,
 };
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BulkAnnotatePayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
-    /// "selection" | "filtered" | "all"
+    /// "selection" | "filtered" | "filteredExcept" | "all"
     pub target: String,
-    /// Original row indices for the selection target.
+    /// Included source IDs for "selection" or exclusions for "filteredExcept".
     #[serde(default, rename = "rowIndices")]
     pub row_indices: Option<Vec<usize>>,
     #[serde(flatten)]
@@ -69,9 +69,17 @@ fn resolve_bulk_target(
     payload.spec.validate_filter()?;
     let mut spec = payload.spec.clone();
     let (ids, version) = match payload.target.as_str() {
-        "filtered" => {
-            let resolved = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
+        "filtered" | "filteredExcept" => {
+            let mut resolved = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
             resolved.check_result(request.expected_result_token.as_deref())?;
+            if payload.target == "filteredExcept" {
+                resolved.ids = Arc::new(select_result_rows(
+                    payload.row_indices.as_deref().unwrap_or_default(),
+                    &resolved.ids,
+                    SelectionMode::Exclude,
+                    job,
+                )?);
+            }
             spec.resolve_search_labels(&resolved.meta.columns)?;
             (resolved.ids, resolved.annotation_version)
         }
@@ -102,11 +110,7 @@ fn resolve_bulk_target(
                 && !is_unconditional_page(&membership)
             {
                 let resolved = AnalysisSource::open(store, payload.project_id, &membership, job)?;
-                if selected_in_result(&ids, &resolved.ids, job)?.len() != ids.len() {
-                    return Err(AppError::Message(
-                        "Selected rows are no longer in the current result. Select again.".into(),
-                    ));
-                }
+                select_result_rows(&ids, &resolved.ids, SelectionMode::Include, job)?;
                 resolved.annotation_version
             } else {
                 annotation_version(&store.project_dir(&payload.project_id))
