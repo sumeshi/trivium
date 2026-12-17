@@ -17,10 +17,10 @@ FLAGS = [("Safe", "safe"), ("Suspicious", "suspicious"), ("Critical", "critical"
 def verify_flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, report: dict[str, Any]) -> None:
     total, checked = data["total"], []
     for step in range(16):
-        mask = step ^ (step >> 1)
+        mask = 15 ^ step ^ (step >> 1)
         tokens = [token for index, (_, token) in enumerate(FLAGS) if mask & (1 << index)]
         wire = web.flags(tokens)
-        expected = total if not tokens else total * len(tokens) // 4
+        expected = total * len(tokens) // 4
         web.results(expected)
         query = web.query()
         assert query["flagFilter"] == wire and not query.get("search") and query.get("condition") is None, query
@@ -41,6 +41,11 @@ def verify_flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, re
             assert not tokens or active in tokens, (tokens, row)
         web.drawer("Bulk annotation")
         web.write('input[aria-label="Bulk tag"]', f"filter-check-{mask}")
+        if not tokens:
+            assert web.script("return document.querySelector('.bulk-actions .primary').getAttribute('aria-disabled') === 'true'")
+            web.close_drawer()
+            checked.append({"selection": tokens, "rows": 0, "export_rows": 0, "bulk_disabled": True})
+            continue
         before = web.checkpoint()
         web.named("Apply", ".bulk-form")
         applied = wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "bulk_update" and "result" in entry), None), bool, "actual direct bulk annotation")
@@ -71,11 +76,11 @@ def verify_flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, re
     web.refreshed(before)
     assert all("native-ui" not in row["tags"] for row in web.command("query_project_rows", {"projectId": data["id"], "offset": 0, "limit": total})["rows"])
     web.close_drawer()
-    web.flags([])
+    web.flags()
     web.results(total)
     web.drawer("Bulk annotation")
     web.named("Set bulk flag Safe", ".bulk-form")
-    web.write('input[aria-label="Bulk note"]', "delayed bulk audit")
+    web.write('textarea[aria-label="Bulk note"]', "delayed bulk audit")
     before = web.checkpoint()
     web.script("window.__workspaceHold={name:'bulk_update',projectId:arguments[0],ready:false,release:null};", data["id"])
     try:

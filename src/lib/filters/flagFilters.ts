@@ -5,10 +5,10 @@ export const FLAG_FILTER_VALUES: readonly FlagFilterSelection[] = [
   "safe", "suspicious", "critical", "none",
 ];
 
-/** Null means an unknown saved value; [] means no restriction. */
 export function parseFlagFilter(value: unknown): FlagFilterSelection[] | null {
   if (typeof value !== "string") return null;
-  if (value === "all") return [];
+  if (value === "all") return [...FLAG_FILTER_VALUES];
+  if (value === "empty") return [];
   const tokens = value.split("|");
   if (tokens.some((token) => !FLAG_FILTER_VALUES.includes(token as FlagFilterSelection))) {
     return null;
@@ -25,7 +25,8 @@ export function isFlagFilterValue(value: unknown): value is FlagFilterValue {
 export function encodeFlagFilter(values: Iterable<FlagFilterSelection>): FlagFilterValue {
   const selected = new Set(values);
   const ordered = FLAG_FILTER_VALUES.filter((value) => selected.has(value));
-  return ordered.length === 0 ? "all" : ordered.join("|") as FlagFilterValue;
+  if (ordered.length === FLAG_FILTER_VALUES.length) return "all";
+  return ordered.length ? ordered.join("|") as FlagFilterValue : "empty";
 }
 
 export function toggleFlagFilter(value: FlagFilterValue, flag: FlagFilterSelection): FlagFilterValue {

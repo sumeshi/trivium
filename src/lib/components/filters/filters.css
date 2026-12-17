@@ -115,25 +115,6 @@
   padding-left: 10px;
 }
 
-.condition-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  align-items: center;
-}
-
-.condition-row select,
-.condition-row input[type='text'] {
-  min-width: 8rem;
-}
-
-.filters .condition-not {
-  flex-direction: row;
-  align-items: center;
-  text-transform: none;
-  letter-spacing: 0;
-}
-
 .condition-count {
   color: var(--muted);
   font-size: 11px;
@@ -145,7 +126,8 @@
 .filters select,
 .condition-editor input[type='text'],
 .condition-editor select,
-.stats-panel input,
+.stats-panel input:where(:not([type='checkbox'])),
+.stats-panel textarea,
 .stats-panel select {
   height: 32px;
   padding: 0 9px;
@@ -163,7 +145,8 @@
 .filters select:focus,
 .condition-editor input[type='text']:focus,
 .condition-editor select:focus,
-.stats-panel input:focus,
+.stats-panel input:where(:not([type='checkbox'])):focus,
+.stats-panel textarea:focus,
 .stats-panel select:focus {
   border-color: var(--accent-border);
   box-shadow: 0 0 0 3px var(--accent-soft);

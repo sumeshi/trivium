@@ -228,13 +228,13 @@ fn all_sixteen_flag_selections_share_query_stats_histogram_export_and_bulk_targe
             .map(|(_, token)| *token)
             .collect();
         let filter = if selected.is_empty() {
-            "all".into()
+            "empty".into()
         } else {
             selected.join("|")
         };
         let expected: Vec<usize> = (0..8)
             .rev()
-            .filter(|row| selection == 0 || selection & (1 << (row % 4)) != 0)
+            .filter(|row| selection & (1 << (row % 4)) != 0)
             .collect();
         fixture.assert_population(&filter, &expected);
     }

@@ -2,7 +2,7 @@ import { appendConditionsAnd } from "./conditionFilters.ts";
 import { columnLabelList } from "../columns/columnLabelFilter.ts";
 import type { ConditionNode, QueryFilters } from "../types";
 import type { WorkspaceController } from "../workspace/controller";
-import { parseFlagFilter } from "./flagFilters.ts";
+import { FLAG_FILTER_VALUES, parseFlagFilter } from "./flagFilters.ts";
 import { normalizeSearchText, ruleUsesSearchScope } from "./searchScope.ts";
 
 const operators: Record<string, string> = {
@@ -62,14 +62,14 @@ export function describeAppliedFilters(filters: QueryFilters, labels: ReadonlyMa
     result.push({ label: "Search in", value: columnLabelList(filters.searchColumns, labels) || "All data columns" });
   }
   const selectedFlags = parseFlagFilter(filters.flagFilter);
-  if (selectedFlags && selectedFlags.length > 0 && selectedFlags.length < 4) {
-    result.push({ label: "Flags", value: selectedFlags.map((flag) => flagNames[flag]).join(" + ") });
+  if (selectedFlags && selectedFlags.length < FLAG_FILTER_VALUES.length) {
+    result.push({ label: "Flags", value: selectedFlags.map((flag) => flagNames[flag]).join(" + ") || "No rows" });
   }
   if (filters.bookmarkedOnly) result.push({ label: "Bookmarks", value: "Bookmarked rows only" });
   const emptyRoot = condition && "children" in condition && condition.kind === "and" && !condition.children.length;
   if (condition && !emptyRoot) result.push({ label: "Rules", value: describeCondition(condition, labels, filters.searchColumns) });
   return { filters: result, active: result.length > 0,
-    text: result.length ? result.map(({ label, value }) => `${label}: ${value}`).join(" · ") : "No filters applied" };
+    text: result.length ? result.map(({ label, value }) => `${label}: ${value}`).join("  /  ") : "No filters applied" };
 }
 
 /** Clear investigation filters without altering columns, sorting or evidence annotations. */

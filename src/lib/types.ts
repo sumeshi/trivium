@@ -15,7 +15,7 @@ export type ProjectRow = Omit<Wire.ProjectRow, "cells"> & { cells: Record<string
 export type FlagEntry = Wire.FlagEntry;
 export type FlagFilterSelection = FlagSymbol | "none";
 /** Multiple selected flags use canonical pipe-separated tokens. */
-export type FlagFilterValue = "all" | FlagFilterSelection |
+export type FlagFilterValue = "all" | "empty" | FlagFilterSelection |
   `${FlagFilterSelection}|${string}`;
 export type CompareOp = Wire.Op;
 export type ConditionNode = Wire.Node;

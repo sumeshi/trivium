@@ -13,8 +13,12 @@ def _rows(web, project_id: str) -> list[dict]:
     return web.command("query_project_rows", {"projectId": project_id, "offset": 0, "limit": 10})["rows"]
 
 
+def _bulk_status(action: str, count: int) -> str:
+    return f"{count} {'row' if count == 1 else 'rows'} {'applied' if action == 'Apply' else 'restored'}"
+
+
 def _bulk_action(web, action: str, count: int) -> int:
-    expected = f"{count} rows {'applied' if action == 'Apply' else 'restored'}"
+    expected = _bulk_status(action, count)
     start = web.checkpoint()
     web.named(action, ".bulk-form")
     wait_for(lambda: web.script("return document.querySelector('.bulk-form [role=status]')?.textContent;"),
@@ -32,7 +36,7 @@ def _calls(web, start: int, project_id: str, name: str) -> list[dict]:
 def _bulk_keyboard_action(web, owner: str, action: str, count: int, *, enabled_after: bool = True) -> None:
     button = web.node('.bulk-actions .primary' if action == 'Apply' else '.bulk-actions .ghost')
     command = 'bulk_update' if action == 'Apply' else 'bulk_undo'
-    expected = f"{count} rows {'applied' if action == 'Apply' else 'restored'}"
+    expected = _bulk_status(action, count)
     assert web.script("return document.activeElement===arguments[0];", button)
     start = web.checkpoint()
     web.script("window.__workspaceHold={name:arguments[0],projectId:arguments[1],ready:false};", command, owner)
@@ -70,8 +74,6 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.write('[aria-label="Search rows"]', "match")
         web.applied(search="match"); web.results(2)
         web.drawer("Bulk annotation")
-        purpose = web.script("return document.querySelector('.bulk-form')?.firstElementChild.textContent.trim();")
-        assert purpose == "Apply flags, notes, or tags to the rows you choose.", purpose
         actions = web.script("""
           return [...document.querySelectorAll('.bulk-actions > button')].map(button => {
             const style = getComputedStyle(button);
@@ -86,8 +88,12 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert not web.script("return [...document.querySelectorAll('.bulk-form input')].some(e=>e.placeholder==='Keep');")
         assert web.script("return [...document.querySelectorAll('[aria-label=\"Bulk flag\"] button')].map(e=>e.getAttribute('aria-label'));") == [
             "Set bulk flag Critical", "Set bulk flag Suspicious", "Set bulk flag Safe", "Clear bulk flags"]
-        note_heading = web.script("const heading=document.querySelector('.bulk-field-heading'),note=heading.querySelector('label[for=bulk-note]').getBoundingClientRect(),clear=heading.querySelector('.bulk-clear').getBoundingClientRect();return {note:(note.top+note.bottom)/2,clear:(clear.top+clear.bottom)/2};")
-        assert abs(note_heading["note"] - note_heading["clear"]) <= 1, "Clear note belongs beside the Note label"
+        assert web.script("""
+          const rect = selector => document.querySelector(selector).getBoundingClientRect();
+          const controls = ['[aria-label="Bulk target"]', '.bulk-flag-buttons', '.bulk-tag', '.bulk-clear'].map(rect);
+          return controls.every((r,i) => Math.abs(r.left - controls[0].left) < 1 && (!i || r.top > controls[i-1].bottom))
+            && rect('#bulk-note').top > controls[3].bottom && rect('#bulk-note').height > rect('#bulk-tag').height;
+        """), "Bulk controls align above a multiline note"
         assert web.script("return document.querySelector('.bulk-actions .primary').getAttribute('aria-disabled')==='true';")
         web.named("Set bulk flag Safe", ".bulk-form")
         assert web.script("return document.querySelector('[aria-label=\"Set bulk flag Safe\"]').getAttribute('aria-pressed');") == "true"
@@ -126,15 +132,15 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.choose('select[aria-label="Bulk tag action"]', "add")
 
         web.named("Set bulk flag Critical", ".bulk-form")
-        web.write('input[aria-label="Bulk note"]', "combined note")
+        web.write('textarea[aria-label="Bulk note"]', "combined note\ue007second line")
         web.write('input[aria-label="Bulk tag"]', "combined tag")
         start = _bulk_action(web, "Apply", 2)
         updates = _calls(web, start, project_id, "bulk_update")
-        assert len(updates) == 1 and updates[0]["request"]["flag"] == "critical" and updates[0]["request"]["memo"] == "combined note", updates
+        assert len(updates) == 1 and updates[0]["request"]["flag"] == "critical" and updates[0]["request"]["memo"] == "combined note\nsecond line", updates
         assert updates[0]["request"]["add_tags"] == ["combined tag"]
         combined = _rows(web, project_id)
         for index in [0, 2]:
-            assert combined[index]["flag"] == "critical" and combined[index]["memo"] == "combined note"
+            assert combined[index]["flag"] == "critical" and combined[index]["memo"] == "combined note\nsecond line"
             assert combined[index]["tags"] == original[index]["tags"] + ["combined tag"]
             assert combined[index]["bookmarked"] == original[index]["bookmarked"]
         assert combined[1] == original[1]

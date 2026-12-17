@@ -13,12 +13,14 @@ use crate::value_utils::CellColumns;
 pub(super) struct FlagFilterMask(u8);
 
 impl FlagFilterMask {
-    const ALL: Self = Self(u8::MAX);
+    const ALL: Self = Self(1 | 2 | 4 | 8);
 
     pub(super) fn parse(filter: Option<&str>) -> Result<Self, AppError> {
         let filter = filter.unwrap_or("all");
-        if filter == "all" {
-            return Ok(Self::ALL);
+        match filter {
+            "all" => return Ok(Self::ALL),
+            "empty" => return Ok(Self(0)),
+            _ => {}
         }
         let mut mask = 0;
         let mut previous = 0;
@@ -46,11 +48,11 @@ impl FlagFilterMask {
     }
 
     pub(super) fn matches_population(&self, population: u8) -> bool {
-        self.0 == Self::ALL.0 || self.0 & population != 0
+        self.0 & population != 0
     }
 
     pub(super) fn is_unrestricted(&self) -> bool {
-        matches!(self.0, 15 | u8::MAX)
+        self.0 == Self::ALL.0
     }
 }
 
@@ -81,8 +83,6 @@ pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> 
         && filters.bookmarked_only != Some(true)
 }
 
-/// No selection and selecting every normalized flag population are both
-/// unrestricted, while the UI can retain their distinct checkbox state.
 pub(super) fn is_unrestricted_flag_filter(filter: Option<&str>) -> bool {
     FlagFilterMask::parse(filter).is_ok_and(|filter| filter.is_unrestricted())
 }

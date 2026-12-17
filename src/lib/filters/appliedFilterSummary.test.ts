@@ -37,6 +37,7 @@ test("all flag populations and a column scope without text do not falsely report
   const allFlags = describeAppliedFilters({ ...base(), flagFilter: "safe|suspicious|critical|none",
     condition: { kind: "and", children: [] } }, labels);
   assert.equal(allFlags.active, false);
+  assert.equal(describeAppliedFilters({ ...base(), flagFilter: "empty" }, labels).text, "Flags: No rows");
   assert.equal(describeAppliedFilters({ ...base(), flagFilter: "suspicious|critical" }, labels).filters[0].value, "Suspicious + Critical");
 });
 
@@ -65,18 +66,18 @@ test("unscoped contains reads individual cells while comparisons join columns in
   ] };
   const selected = describeAppliedFilters({ ...base(), searchColumns: ["c3", "c1"], condition }, labels);
   assert.equal(selected.text,
-    'Search in: Message, Host · Rules: (Any search column contains "alpha" OR Search columns joined with spaces = "alpha beta")');
+    'Search in: Message, Host  /  Rules: (Any search column contains "alpha" OR Search columns joined with spaces = "alpha beta")');
   assert.match(describeAppliedFilters({ ...base(), condition }, labels).text, /joined with spaces in source order/);
   assert.equal(describeAppliedFilters({ ...base(), searchColumns: ["c1"], condition: rule }, labels).text,
-    'Search in: Host · Rules: Search column = "alpha beta"');
+    'Search in: Host  /  Rules: Search column = "alpha beta"');
 });
 
 test("a comma inside one heading cannot look like multiple search columns", () => {
   const names = new Map([["a", "event"], ["b", "user"], ["c", "event, user"]]);
   const summary = (searchColumns: string[]) =>
     describeAppliedFilters({ ...base(), search: "alpha", searchColumns }, names).text;
-  assert.equal(summary(["a", "b"]), "Search: alpha · Search in: event, user");
-  assert.equal(summary(["c"]), 'Search: alpha · Search in: "event, user"');
+  assert.equal(summary(["a", "b"]), "Search: alpha  /  Search in: event, user");
+  assert.equal(summary(["c"]), 'Search: alpha  /  Search in: "event, user"');
 });
 
 test("filter status can clear an empty OR and identifies duplicate headers by source position", () => runSvelteTest(String.raw`

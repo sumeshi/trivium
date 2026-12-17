@@ -65,7 +65,7 @@
     { id: 'time', label: 'Time analysis', group: 'analysis', help: 'Find gaps between events. Click an interval to filter rows.' },
     { id: 'stats', label: 'Column stats', group: 'analysis', help: 'Inspect value counts and rare values. Click a value to filter rows.' },
     { id: 'groups', label: 'Groups', group: 'analysis', help: 'Group results by one or more columns and inspect matching rows.' },
-    { id: 'bulk', label: 'Bulk annotate', group: 'annotations', help: 'Apply flags, notes, tags or bookmarks to multiple rows.' },
+    { id: 'bulk', label: 'Bulk annotate', group: 'annotations', help: 'Apply flags, tags or notes to multiple rows.' },
     { id: 'iocs', label: 'IOC rules', group: 'annotations', help: 'Manage indicator rules. Only the selected rule runs on save.' },
     { id: 'tags', label: 'Tags', group: 'annotations', help: 'Count tags in the current results and filter by tag.' },
   ] as const;
@@ -250,8 +250,9 @@
   const dispatch = createEventDispatcher();
 
   $: selectedFlags = parseFlagFilter($flagFilter) ?? [];
-  $: selectedFlagNames = FLAG_FILTER_OPTIONS
-    .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label);
+  $: filteringFlags = selectedFlags.length < FLAG_FILTER_OPTIONS.length;
+  $: flagLabel = !filteringFlags ? 'All rows' : FLAG_FILTER_OPTIONS
+    .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label).join(', ') || 'No rows';
 
   const toggleFlagMenu = () => {
     flagMenuOpen = !flagMenuOpen;
@@ -380,18 +381,18 @@
         type="button"
         class="flag-trigger"
         class:open={flagMenuOpen}
-        class:filtered={selectedFlags.length > 0}
+        class:filtered={filteringFlags}
         on:click={toggleFlagMenu}
-        aria-label={`Filter by flag: ${selectedFlagNames.join(', ') || 'All rows'}`}
-        aria-pressed={selectedFlags.length > 0}
-        title={`Filter by flag: ${selectedFlagNames.join(', ') || 'All rows'}; no selection shows all rows`}
+        aria-label={`Filter by flag: ${flagLabel}`}
+        aria-pressed={filteringFlags}
+        title={`Filter by flag: ${flagLabel}`}
         aria-controls="flag-filter-menu"
         aria-expanded={flagMenuOpen}
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 21V4m0 0c4-3 10 3 14 0v11c-4 3-10-3-14 0" />
         </svg>
-        {#if selectedFlags.length > 0}<span class="flag-filter-indicator" aria-hidden="true"></span>{/if}
+        {#if filteringFlags}<span class="flag-filter-indicator" aria-hidden="true"></span>{/if}
       </button>
       {#if flagMenuOpen}
         <div class="popover flag-menu" id="flag-filter-menu" role="group" aria-label="Flag filters">
@@ -403,7 +404,7 @@
               <span>{option.label}</span>
             </label>
           {/each}
-          <button type="button" class="clear-flag-filter" title="Clear flag selection and show all rows"
+          <button type="button" class="clear-flag-filter" title="Select all flags and unflagged rows"
             on:click={() => flagFilter.set('all')}>Show all</button>
         </div>
       {/if}

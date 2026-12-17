@@ -94,7 +94,7 @@ def verify_analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, re
                       "critical": sum(i % 4 == 2 and i % 5 != 0 for i in range(1, data["total"] + 1)), "suspicious": 0, "unflagged": 0}
     wait_for(flag_totals, lambda value: value == expected_flags, "timeline shares search and flag selections")
     web.close_drawer()
-    web.flags([])
+    web.flags()
     web.write('[aria-label="Search rows"]', "")
     web.applied(search="", flagFilter="all")
     web.results(data["total"])

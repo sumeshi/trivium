@@ -69,7 +69,7 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
         assert web.script("return document.querySelector(arguments[0])?.textContent;",
                           f"{row}.bookmarked .memo-text") == "Check surrounding rows"
 
-        web.flags([])
+        web.flags()
         web.results(3)
         web.named("Bookmarks")
         web.tap(web.node('.bookmark-menu .bookmark-filter input'))

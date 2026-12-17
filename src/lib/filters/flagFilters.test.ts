@@ -12,19 +12,22 @@ test("all sixteen flag selections round-trip without special combination options
     const encoded = encodeFlagFilter([...selected].reverse());
     assert.deepEqual(parseFlagFilter(encoded), selected);
     assert.ok(isFlagFilterValue(encoded));
-    assert.equal(encoded, selected.length ? selected.join("|") : "all");
+    assert.equal(encoded, mask === 15 ? "all" : selected.length ? selected.join("|") : "empty");
   }
 });
 
-test("checkbox changes allow any combination and clearing the last one restores all", () => {
-  let current = toggleFlagFilter("all", "critical");
+test("all checks every box and clearing the last box matches no rows", () => {
+  assert.deepEqual(parseFlagFilter("all"), FLAG_FILTER_VALUES);
+  assert.equal(toggleFlagFilter("all", "critical"), "safe|suspicious|none");
+  assert.equal(toggleFlagFilter("safe|suspicious|none", "critical"), "all");
+  let current = toggleFlagFilter("empty", "critical");
   current = toggleFlagFilter(current, "safe");
   current = toggleFlagFilter(current, "none");
   assert.equal(current, "safe|critical|none");
   current = toggleFlagFilter(current, "critical");
   current = toggleFlagFilter(current, "none");
   assert.equal(current, "safe");
-  assert.equal(toggleFlagFilter(current, "safe"), "all");
+  assert.equal(toggleFlagFilter(current, "safe"), "empty");
 });
 
 test("only canonical flag selections are accepted", () => {

@@ -2,7 +2,7 @@ import { get } from "svelte/store";
 import { annotationChanges } from "../annotations/annotationVersions.ts";
 import type { AnnotationChange } from "../generated/engine";
 import type { ConditionNode, QueryFilters } from "../types";
-import { parseFlagFilter } from "../filters/flagFilters.ts";
+import { FLAG_FILTER_VALUES, parseFlagFilter } from "../filters/flagFilters.ts";
 import { normalizeFlag } from "../table/state.ts";
 import type { WorkspaceController } from "./controller";
 
@@ -18,11 +18,12 @@ function conditionReadsTags(node: ConditionNode | null): boolean {
 
 export function annotationChangeAffectsResult(filters: QueryFilters, change?: AnnotationChange): boolean {
   const selected = parseFlagFilter(filters.flagFilter) ?? [];
+  if (!selected.length) return false;
   const readsTags = /@tag"?:/i.test(filters.search) || conditionReadsTags(filters.condition);
-  if (!change) return filters.bookmarkedOnly || readsTags || (selected.length > 0 && selected.length < 4);
+  if (!change) return filters.bookmarkedOnly || readsTags || selected.length < FLAG_FILTER_VALUES.length;
 
   const matches = (flag: string, bookmarked: boolean) =>
-    (!filters.bookmarkedOnly || bookmarked) && (selected.length === 0 || selected.includes(normalizeFlag(flag) || "none"));
+    (!filters.bookmarkedOnly || bookmarked) && selected.includes(normalizeFlag(flag) || "none");
   const before = matches(change.previousFlag, change.bookmarkChanged ? !change.bookmarked : change.bookmarked);
   const after = matches(change.flag, change.bookmarked);
   return before !== after || (after && readsTags && change.tagsChanged);

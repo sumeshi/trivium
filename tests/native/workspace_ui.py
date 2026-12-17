@@ -144,7 +144,7 @@ def emit_workspace_js_errors(errors: list[dict[str, Any]], stages: list[str]) ->
         summaries.add((stage if stage in stages else "setup/restart", category,
                        column if type(column) is int and 0 < column <= 2_000_000 else 0))
     for stage, category, column in sorted(summaries):
-        print(f"::error title=Native WebView JavaScript::{stage} · {category} · script column {column}", flush=True)
+        print(f"::error title=Native WebView JavaScript::{stage}, {category}, script column {column}", flush=True)
 
 
 def emit_workspace_failure(stage: str, error: Exception) -> None:
@@ -391,10 +391,14 @@ class WorkspaceView(WebView):
         if before is not None and after is not None:
             assert abs(after - before) <= 1, "Analysis must not reduce table height"
 
-    def flags(self, tokens: list[str]) -> str:
+    def flags(self, tokens: list[str] | None = None) -> str:
         self.close_drawer()
         if not self.script("return !!document.querySelector('#flag-filter-menu');"):
             self.click(self.element('button[aria-controls="flag-filter-menu"]'))
+        if tokens is None:
+            self.named("Show all", "#flag-filter-menu")
+            assert self.script("return [...document.querySelectorAll('#flag-filter-menu input')].every(e=>e.checked)")
+            tokens = [token for _, token in FLAGS]
         for label, token in FLAGS:
             checkbox = self.script("return [...document.querySelectorAll('#flag-filter-menu label')].find(e=>e.textContent.trim()===arguments[0])?.querySelector('input');", label)
             assert checkbox, label
@@ -404,7 +408,7 @@ class WorkspaceView(WebView):
         actual = self.script("return [...document.querySelectorAll('#flag-filter-menu label')].filter(e=>e.querySelector('input').checked).map(e=>e.textContent.trim());")
         assert actual == [label for label, token in [FLAGS[2], FLAGS[1], FLAGS[0], FLAGS[3]] if token in tokens]
         self.click(self.element('button[aria-controls="flag-filter-menu"]'))
-        wire = "|".join(token for _, token in FLAGS if token in tokens) or "all"
+        wire = "all" if len(tokens) == len(FLAGS) else "|".join(token for _, token in FLAGS if token in tokens) or "empty"
         self.applied(flagFilter=wire)
         return wire
 

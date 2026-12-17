@@ -157,7 +157,7 @@ def _ordered_export(web, owner: str, root: Path, report: dict) -> None:
         assert web.script("return !document.querySelector('.export-dialog') && !window.__boundaryTransport.pickers;")
 
         # An unfiltered count is already valid, but the CSV must still wait for both saves.
-        web.flags([])
+        web.flags()
         web.results(2)
         _export(web, unfiltered, 2)
         web.async_script("const done=arguments[arguments.length-1];setTimeout(()=>done(true),150);")

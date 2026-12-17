@@ -114,39 +114,29 @@
 </script>
 
 <div class="stats-panel bulk-form">
-  <label class="bulk-field bulk-inline">Rows
+  <label class="bulk-field">Rows
     <select bind:value={target} aria-label="Bulk target" disabled={busy} on:change={invalidate}>
       <option value="selection" disabled={$selectedCount === 0}>Selected ({$selectedCount})</option>
       <option value="filtered">Current results ({$resultStatus === 'ready' ? $totalFilteredRows : $resultStatus === 'pending' ? '…' : 'unavailable'})</option>
       <option value="all">All rows ({allRowCount})</option>
     </select>
   </label>
-  <div class="bulk-field bulk-inline">
+  <div class="bulk-field">
     <span title="Unselected flags stay unchanged">Flag</span>
     <div class="bulk-flag-buttons" role="group" aria-label="Bulk flag">
       {#each FLAG_OPTIONS as option}
         <button type="button" class={`bulk-flag bulk-flag-${option.value}`} class:selected={flag === option.value}
           aria-label={`Set bulk flag ${option.label}`} aria-pressed={flag === option.value}
           title={`Set ${option.label}; click again to leave flags unchanged`} disabled={busy}
-          on:click={() => chooseFlag(option.value)}>{option.hint} {option.label}</button>
+          on:click={() => chooseFlag(option.value)}>{option.hint}<span> {option.label}</span></button>
       {/each}
       <button type="button" class="bulk-flag bulk-unflag" class:selected={flag === ''}
         aria-label="Clear bulk flags" aria-pressed={flag === ''}
         title="Remove flags from target rows; click again to leave flags unchanged" disabled={busy}
-        on:click={() => chooseFlag('')}>Unflagged</button>
+        on:click={() => chooseFlag('')}>–<span> Unflagged</span></button>
     </div>
   </div>
-  <div class="bulk-field bulk-wide">
-    <div class="bulk-field-heading">
-      <label for="bulk-note">Note</label>
-      <label class="bulk-clear" title="Remove notes from matching rows">
-        <input type="checkbox" bind:checked={clearMemo} disabled={busy} on:change={event => { if (event.currentTarget.checked) memo = ""; invalidate(); }} />
-        Clear note
-      </label>
-    </div>
-    <input id="bulk-note" bind:value={memo} placeholder="Add or replace note" aria-label="Bulk note" disabled={busy || clearMemo} on:input={invalidate} />
-  </div>
-  <div class="bulk-field bulk-wide">
+  <div class="bulk-field">
     <label for="bulk-tag">Tag</label>
     <div class="bulk-tag">
       <select bind:value={tagOperation} aria-label="Bulk tag action" disabled={busy} on:change={invalidate}>
@@ -157,27 +147,33 @@
         disabled={busy || tagOperation === 'clear'} on:input={invalidate} />
     </div>
   </div>
-  <div class="bulk-actions bulk-wide">
+  <div class="bulk-field">
+    <label for="bulk-note">Note</label>
+    <label class="bulk-clear" title="Remove notes from matching rows">
+      <input type="checkbox" bind:checked={clearMemo} disabled={busy} on:change={event => { if (event.currentTarget.checked) memo = ""; invalidate(); }} />
+      Clear note
+    </label>
+    <textarea id="bulk-note" rows="3" bind:value={memo} placeholder="Add or replace note" aria-label="Bulk note"
+      disabled={busy || clearMemo} on:input={invalidate}></textarea>
+  </div>
+  <div class="bulk-actions">
     <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>
     <button type="button" class="primary compact-action" on:click={() => void run("apply")}
       aria-disabled={busy || cannotApply}>Apply</button>
   </div>
-  {#if count !== null}<span class="condition-count bulk-wide" role="status">{count.toLocaleString()} rows {resultKind}</span>{/if}
-  {#if selectedTargetEmpty}<span class="condition-count bulk-wide">No rows selected</span>{/if}
-  {#if error}<p class="condition-count bulk-wide" role="alert">{error}</p>{/if}
+  {#if count !== null}<span class="condition-count" role="status">{count.toLocaleString()} {count === 1 ? 'row' : 'rows'} {resultKind}</span>{/if}
+  {#if selectedTargetEmpty}<span class="condition-count">No rows selected</span>{/if}
+  {#if error}<p class="condition-count" role="alert">{error}</p>{/if}
 </div>
 
 <style>
   .bulk-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
-  .bulk-field { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
-  .bulk-field > label { color: var(--muted); }
-  .bulk-inline { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 6px; }
-  .bulk-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .bulk-wide { grid-column: 1 / -1; }
+  .bulk-field { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
   .bulk-field input:not([type=checkbox]), .bulk-field select { min-width: 0; width: 100%; }
+  .bulk-field textarea { grid-column: 1 / -1; min-width: 0; min-height: 64px; height: auto; resize: vertical; padding: 7px 9px; }
   .bulk-flag-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; gap: 4px; min-height: 31px; }
-  @container (width < 360px) {
-    .bulk-flag-buttons { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @container (width < 400px) {
+    .bulk-flag span { display: none; }
   }
   .bulk-flag { padding: 4px 5px; border: 1px solid var(--border); border-radius: 4px; background: transparent; font: inherit; white-space: nowrap; }
   .bulk-flag-safe { color: var(--positive); }
@@ -189,9 +185,9 @@
   .bulk-flag-suspicious.selected { background: var(--flag-suspicious-selected-bg, var(--warning)); color: var(--flag-suspicious-selected-fg, var(--flag-selected-text)); border-color: var(--flag-suspicious-selected-border, var(--warning)); }
   .bulk-flag-critical.selected { background: var(--flag-critical-selected-bg, var(--danger)); color: var(--flag-critical-selected-fg, var(--flag-selected-text)); border-color: var(--flag-critical-selected-border, var(--danger)); }
   .bulk-flag:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
-  .bulk-clear { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-  .bulk-tag { display: flex; gap: 5px; }
-  .bulk-tag select { flex: 0 0 92px; }
+  .bulk-clear { display: inline-flex; justify-self: start; align-items: center; gap: 5px; white-space: nowrap; }
+  .bulk-tag { display: flex; min-width: 0; gap: 5px; }
+  .bulk-tag select { flex: 0 0 116px; }
   .bulk-tag input { flex: 1; }
   .bulk-actions { display: flex; align-items: center; gap: 5px; }
   .bulk-actions .primary { flex: 1; }
