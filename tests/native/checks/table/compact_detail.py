@@ -114,7 +114,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             web.screenshot(evidence / f"dense-detail-last-{height}.png")
             checks.append({"height": height, "before": before, "wheel_end": wheel_end, "keyboard_end": keyboard_end})
             if height == 827:
-                first = web.script("const e=document.querySelector('.row-detail-dialog button:not(:disabled)');e.focus();return e.getAttribute('aria-label');")
+                first = web.script("const e=document.querySelector('.row-detail-dialog a.row-detail-number');e.focus();return e.textContent;")
                 web.request("POST", web.route("actions"), {"actions": [{"type": "key", "id": "dense-row-detail-keys", "actions": [{"type": "keyDown", "value": "\ue008"}]}]})
                 try:
                     _key(web, "\ue004")
@@ -123,7 +123,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
                 wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
                     lambda label: label == "First / Last Seen for last_field", "Shift+Tab wraps within the row inspector")
                 _key(web, "\ue004")
-                wait_for(lambda: web.script("return document.activeElement.getAttribute('aria-label');"),
+                wait_for(lambda: web.script("return document.activeElement.textContent;"),
                     lambda label: label == first, "Tab returns from the last field action to the first enabled control")
                 web.named("Close", ".row-detail-dialog")
         _copy_audit(web)

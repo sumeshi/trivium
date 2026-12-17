@@ -41,6 +41,7 @@ def _detail_position(web, filename: str, position: int, total: int, source_row: 
         previousDisabled:previous.disabled, nextDisabled:next.disabled};
     """), lambda value: value and value["counter"] == expected and value["title"] == expected_title,
          f"row detail shows source row #{source_row} at result {expected}")
+    assert web.script("return document.querySelector('.row-detail-title a')?.textContent") == f"#{source_row}"
     assert observed["previous"] == "Previous row" and observed["next"] == "Next row" and observed["aligned"], observed
     assert observed["previousDisabled"] == (position == 1) and observed["nextDisabled"] == (position == total), observed
 
@@ -202,7 +203,7 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     web.screenshot(evidence / "row-detail-visible.png")
     web.named("Show hidden columns", ".cell-dialog-header")
     wait_for(lambda: web.script("return document.querySelector(arguments[0])?.querySelector('.row-field-value')?.textContent", hidden),
-             lambda text: text == first_row["hidden_value"], "revealing a hidden column loads its full value")
+             lambda text: text == "  hidden first line\nsecond\nthird\nlast  ", "revealing a hidden column loads its full value")
     fields = web.script("return [...document.querySelectorAll('.row-detail-field')].map(e=>{const s=getComputedStyle(e);return {column:e.dataset.columnId,borders:[s.borderTopWidth,s.borderRightWidth,s.borderBottomWidth,s.borderLeftWidth].map(parseFloat)};});")
     assert len(fields) == len(columns) and all(any(width > 0 for width in item["borders"]) for item in fields), fields
     assert web.script("return arguments[0].querySelector('.row-field-value').textContent;", _field(web, columns["huge"])) == "18446744073709551615"

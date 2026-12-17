@@ -85,7 +85,7 @@ def verify_investigation(web, data, root, evidence):
     web.results(1)
     check_temporary_tab(matches)
     web.click(web.node('.data-row[data-row-index="0"] .stickyData'))
-    web.named("Go to source row", ".row-detail-dialog")
+    web.tap(web.node('.row-detail-dialog a.row-detail-number[title="Go to source row"]'))
     wait_for(lambda: _active(web), lambda tab: tab == vpn["id"], "open the matching source log")
     wait_for(lambda: web.script("return document.querySelector('.row-detail-dialog')?.textContent"),
              lambda text: text and "token-x7" in text and "not in the current results" in text,
@@ -138,7 +138,7 @@ def verify_investigation(web, data, root, evidence):
     assert rows[1]["cells"]["c000004"]["text"] == "client=xyz"
     web.click(web.node('.data-row[data-row-index="1"] .stickyData'))
     checkpoint = web.script("return performance.now()")
-    web.named("Go to source row", ".row-detail-dialog")
+    web.tap(web.node('.row-detail-dialog a.row-detail-number[title="Go to source row"]'))
     web.wait_ipc("locate_project_row", checkpoint, {"projectId": second["id"], "rowIndex": 0})
     assert web.results(1)["search"] == "xyz"
     web.node('.data-row[data-row-index="0"] .index[aria-current="location"]')

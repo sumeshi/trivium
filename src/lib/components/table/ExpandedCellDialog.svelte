@@ -170,7 +170,7 @@
         : scrollEl.scrollTop + (event.key === 'PageDown' ? page : -page);
       scrollEl.focus({ preventScroll: true });
     } else if (isTabKey(event) && dialogEl) {
-      const items = [...dialogEl.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), [tabindex="0"]')];
+      const items = [...dialogEl.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), select:not(:disabled), [tabindex="0"]')];
       const first = items[0], last = items.at(-1);
       if (event.shiftKey && document.activeElement === first && last) {
         event.preventDefault(); last.focus();
@@ -353,10 +353,17 @@
       aria-labelledby="row-detail-title" tabindex="-1" bind:this={dialogEl} on:keydown={handleDialogKey}>
       <div class="cell-dialog-header">
         <h3 id="row-detail-title" class="row-detail-title">
-          <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<button class="row-detail-number ghost" title="Go to source row" aria-label="Go to source row" disabled={!logOrigins && !navigationState.busy && navigationState.position === null} on:click={jumpToRow}>- #{$expandedCell.rowIndex + 1}</button>
+          <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>
+          <span class="separator" aria-hidden="true">-</span>
+          {#if logOrigins || navigationState.position !== null}
+            <a class="row-detail-number row-link" href={`#project-panel-${$expandedCell.projectId}`}
+              title="Go to source row" on:click|preventDefault={jumpToRow}>#{$expandedCell.rowIndex + 1}</a>
+          {:else}
+            <span class="row-detail-number">#{$expandedCell.rowIndex + 1}</span>
+          {/if}
         </h3>
         {#if $visibleColumns.length < $orderedColumns.length}
-          <button type="button" class="ghost compact-action" aria-expanded={showHiddenColumns} on:click={toggleHiddenColumns}>
+          <button type="button" class="ghost compact-action hidden-toggle" aria-expanded={showHiddenColumns} on:click={toggleHiddenColumns}>
             {showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns'}
           </button>
         {/if}
@@ -385,10 +392,10 @@
             disabled={!$backend || !$orderedColumns.length} on:click={copyAllFields}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
           </button>
-        <button type="button" class="ghost dialog-close" bind:this={closeButton}
-          aria-label="Close" title="Close row details" on:click={closeCell}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
-        </button>
+          <button type="button" class="ghost dialog-close" bind:this={closeButton}
+            aria-label="Close" title="Close row details" on:click={closeCell}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>
         </div>
       </div>
       {#if navigationState.error}<p class="memo-error" role="alert">{navigationState.error}</p>{/if}
@@ -416,7 +423,7 @@
                   {:else if value.text === ''}
                     <span class="row-field-value row-field-empty" data-value-kind="empty">Empty string</span>
                   {:else}
-                    <pre class="row-field-value">{displayText(value)}</pre>
+                    <pre class="row-field-value">{displayText(value).replace(/\r\n?/g, '\n')}</pre>
                   {/if}
                 {:else}
                   <span class="row-field-empty">Loading full value…</span>
@@ -466,24 +473,24 @@
 
 <style>
   .cell-dialog-header { flex-wrap: wrap; gap: 6px 12px; }
-  .row-detail-title { display: flex; align-items: baseline; gap: .25em; flex: 1 1 120px; min-width: 0; }
+  .cell-dialog-header .row-detail-title { display: flex; align-items: baseline; gap: 6px; flex: 1 1 150px; min-width: 0; font-size: 14px; font-weight: 600; }
+  .separator { color: var(--muted); font-weight: 400; }
   .row-detail-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row-detail-number { flex: none; white-space: nowrap; }
-  .row-detail-number { padding: 0; font: inherit; color: var(--accent); }
   .row-detail-navigation { display: flex; align-items: center; gap: 3px; flex: none; margin-inline-start: auto; }
-  .row-detail-navigation button[aria-pressed="true"] { color: var(--accent); }
+  .row-detail-navigation button[aria-pressed="true"] { color: var(--bookmark); }
   .row-detail-position { min-width: 3ch; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-  .row-fields { display: block; margin: 0; border: 1px solid var(--border); border-radius: 4px; }
-  .row-detail-field { display: grid; grid-template-columns: minmax(110px, 20%) minmax(0, 1fr) 99px; min-height: 29px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; min-width: 0; }
+  .row-fields { --field-label: minmax(110px, 20%); display: block; margin: 0; border: 1px solid var(--border); border-radius: 4px; }
+  .row-detail-field { display: grid; grid-template-columns: var(--field-label) minmax(0, 1fr) 99px; min-height: 29px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; min-width: 0; }
   .row-detail-field:last-child { border-bottom: 0; }
-  .row-detail-field.is-focus { border-left-color: var(--accent); background: var(--surface-weak); }
+  .row-detail-field.is-focus, .row-detail-field:has(.observations) { border-left-color: var(--accent); background: var(--surface-weak); }
   dt { padding: 4px 8px; color: var(--fg); line-height: 20px; }
   .row-field-label { font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
   dd { margin: 0; min-width: 0; }
-  .observations { grid-column: 1 / -1; padding: 0 8px 5px; }
-  .row-field-body { padding: 4px 8px; }
+  .observations { grid-column: 1 / -1; padding-bottom: 5px; }
+  .row-field-body { padding: 5px 8px; }
   .row-field-actions { display: flex; align-items: flex-start; justify-content: flex-end; gap: 2px; padding: 3px 3px 3px 0; }
-  .row-field-actions button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); opacity: .7; }
+  .row-field-actions button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--muted); opacity: .85; }
   .row-detail-field:hover .row-field-actions button:not(:disabled),
   .row-detail-field:focus-within .row-field-actions button:not(:disabled) { color: var(--fg); opacity: 1; }
   .row-field-actions button:hover:not(:disabled), .row-field-actions button:focus-visible:not(:disabled) { background: var(--surface-weak); }
@@ -494,5 +501,16 @@
   @media (hover: none), (pointer: coarse), (prefers-contrast: more), (forced-colors: active) {
     .row-field-actions button:not(:disabled) { color: var(--fg); opacity: 1; }
   }
-  @media (max-width: 480px) { .row-detail-field { grid-template-columns: minmax(76px, 28%) minmax(0, 1fr) 99px; } }
+  @media (max-width: 620px) {
+    .cell-dialog-header .row-detail-title { flex-basis: 100%; }
+    .row-detail-field { grid-template-columns: minmax(0, 1fr) 99px; }
+    .row-field-actions { grid-area: 1 / 2; }
+    .row-field-body { grid-column: 1 / -1; padding-top: 0; }
+    .row-fields { --field-label: 95px; }
+  }
+  @media (max-width: 460px) {
+    .cell-dialog-header { gap: 4px; }
+    button.hidden-toggle { font-size: 10.5px; padding: 0 5px; }
+    .row-detail-navigation { gap: 1px; }
+  }
 </style>

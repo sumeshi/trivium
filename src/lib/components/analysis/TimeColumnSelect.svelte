@@ -6,6 +6,7 @@
   const dispatch = createEventDispatcher<{ submit: void }>();
 
   export let column: string | null = null;
+  export let caption = "Column";
   export let label = "Datetime column";
   export let source: "timeline" | "time-analysis" | undefined = undefined;
 
@@ -32,7 +33,7 @@
 </script>
 
 <label title={source ? "Changing columns clears the interval selected in this panel. Missing and unparseable values are counted and skipped. Source values stay unchanged." : "Missing and invalid timestamps are skipped."}>
-  Column
+  <span>{caption}</span>
   <select value={column} aria-label={label} on:change={event => selectColumn(event.currentTarget.value)}>
     <option value="">Choose a datetime column</option>
     {#if choices.inferred.length > 0}
