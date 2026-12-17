@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fmt};
+use std::{collections::HashMap, fmt, io};
 
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
 use serde_json::{value::RawValue, Value};
@@ -14,7 +14,8 @@ use crate::{
 };
 
 fn warn_parse_error(preview: &mut ImportPreview, error: serde_json::Error) {
-    if !preview.truncated || !error.is_eof() {
+    let incomplete = error.is_eof() || error.io_error_kind() == Some(io::ErrorKind::UnexpectedEof);
+    if !preview.truncated || !incomplete {
         preview.warning(format!("JSON sample: {error}"));
     }
 }
@@ -112,6 +113,22 @@ impl<'de> Visitor<'de> for Array<'_> {
     }
 }
 
+// RawValue reports a number cut short at EOF as invalid syntax. Keep the byte
+// limit distinct from a real end of file.
+struct ArraySample<'a> {
+    bytes: &'a [u8],
+    truncated: bool,
+}
+
+impl io::Read for ArraySample<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.truncated && self.bytes.is_empty() && !buf.is_empty() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        self.bytes.read(buf)
+    }
+}
+
 fn array(
     text: &str,
     recover: bool,
@@ -121,7 +138,10 @@ fn array(
     let mut values = Vec::new();
     let mut stopped = false;
     let mut fatal = None;
-    let mut parser = serde_json::Deserializer::from_reader(text.as_bytes());
+    let mut parser = serde_json::Deserializer::from_reader(ArraySample {
+        bytes: text.as_bytes(),
+        truncated: preview.truncated,
+    });
     let parsed = parser.deserialize_seq(Array {
         values: &mut values,
         preview,

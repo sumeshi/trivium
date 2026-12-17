@@ -777,9 +777,37 @@ fn json_sample_boundaries_are_not_parse_errors() {
         assert!(result.truncated);
         assert!(result.warnings.is_empty());
     }
-    for json in [r#"{"a":"#.to_owned(), format!("[invalid,{large}]")] {
+    for json in [
+        r#"{"a":"#.to_owned(),
+        format!("[invalid,{large}]"),
+        format!(r#"[{{"n":1.x}},"{large}"]"#),
+    ] {
         let (_, result) = sample("broken.json", json, ImportOptions::default());
         assert!(!result.warnings.is_empty());
+    }
+}
+
+#[test]
+fn numbers_cut_by_the_sample_limit_only_warn_at_real_eof() {
+    let start = r#"[{"n":1},{"n":"#;
+    for number in ["-", "0.", "1e", "1E+", "1e-"] {
+        let padding = " ".repeat(MAX_PREVIEW_BYTES - start.len() - number.len());
+        let prefix = format!("{start}{padding}{number}");
+        let (_, result) = sample(
+            "split.json",
+            format!("{prefix}2}}]"),
+            ImportOptions::default(),
+        );
+        assert!(result.truncated);
+        assert_eq!(result.rows, [vec![Some("1".into())]]);
+        assert!(
+            result.warnings.is_empty(),
+            "{number}: {:?}",
+            result.warnings
+        );
+
+        let (_, broken) = sample("broken.json", prefix, ImportOptions::default());
+        assert!(!broken.warnings.is_empty(), "{number}");
     }
 }
 
