@@ -27,7 +27,7 @@ NOTE = "Pending close: <alice@example.org> <CommandLine>whoami</CommandLine>"
 
 def _new_case(web, root: Path, label: str) -> tuple[dict, Path]:
     source = root / f"close-{label}-{uuid.uuid4().hex[:8]}.csv"
-    source.write_text("source_id,message\nr-0000000,synthetic close\n", encoding="utf-8")
+    source.write_text(f"source_id,message\nr-0000000,synthetic close {label}\n", encoding="utf-8")
     case = web.command("create_project", {"path": str(source)})
     return case, source
 

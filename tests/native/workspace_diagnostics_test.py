@@ -137,6 +137,17 @@ class WorkspaceDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("private", annotation)
         self.assertNotIn(str(Path(__file__).resolve().parent), annotation)
 
+    def test_nested_check_reports_the_checkpoint_without_its_arguments(self):
+        from checks.workspace.graceful_close import _open_case
+
+        with patch("checks.workspace.graceful_close.open_project", side_effect=AssertionError("private")):
+            try:
+                _open_case(None, {"meta": {"name": "private"}})
+            except AssertionError as error:
+                annotation = self.capture("normal close drains saves before exit", error)
+        self.assertRegex(annotation, r"AssertionError at graceful_close\.py:[0-9]+")
+        self.assertNotIn("private", annotation)
+
     def test_picker_failure_only_publishes_its_fixed_step_and_bounded_counts(self):
         observation = {"ownedDialogs": 1, "titleMatches": 0, "okButtons": 999999,
                        "window": 846931, "filenameFields": "private.csv", "value": "/private/path"}

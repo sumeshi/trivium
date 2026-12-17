@@ -247,7 +247,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
 
         cancelled_source = root / f"refinement-cancel-{token}.csv"
         source_paths.append(cancelled_source)
-        cancelled_source.write_bytes(originals[batch_semicolon])
+        cancelled_source.write_text("host;message\nx;cancel\ny;retry\n", encoding="utf-8")
         retried = _cancel_import_and_retry(web, cancelled_source, report)
         created.append((retried["id"], cancelled_source))
         assert web.script("return window.__refinementDialog.count;") == 5

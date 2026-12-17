@@ -165,7 +165,8 @@ def emit_workspace_failure(stage: str, error: Exception) -> None:
     location = ""
     for frame, line in traceback.walk_tb(error.__traceback__):
         path = Path(frame.f_code.co_filename).resolve()
-        if path.parent == native and re.fullmatch(r"[a-z_][a-z0-9_]{0,63}\.py", path.name):
+        owned = path.parent == native or native / "checks" in path.parents
+        if owned and re.fullmatch(r"[a-z_][a-z0-9_]{0,63}\.py", path.name):
             # Prefer the checkpoint over shared wait/driver wrappers.
             wrapper = path.name == "row_navigation.py" or (
                 path.name == "workspace_ui.py" and isinstance(frame.f_locals.get("self"), WebView))

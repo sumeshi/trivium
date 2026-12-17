@@ -340,9 +340,8 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
     dotfile = root / ".csv"
     csv.write_text("host\tmessage\nalpha\tone\nbeta\ttwo\n", encoding="utf-8")
     jsonl.write_text('{"host":"gamma","message":"three"}\n{"host":"delta","message":"four"}\n', encoding="utf-8")
-    note_import.write_text("host,message\nnew,one\nnew,two\n", encoding="utf-8")
-    saving_import.write_bytes(note_import.read_bytes())
-    drawer_import.write_bytes(note_import.read_bytes())
+    for path in (note_import, saving_import, drawer_import):
+        path.write_text(f"host,message\n{path.stem},one\n{path.stem},two\n", encoding="utf-8")
     unsupported.write_text("Not a supported data file", encoding="utf-8")
     directory.mkdir()
     dotfile.write_bytes(csv.read_bytes())
