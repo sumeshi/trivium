@@ -12,17 +12,19 @@
   import type { GetCellResult } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
   import { readOrigin, type LogOrigins } from '../../analysis/logs';
+  import BookmarkIcon from '../annotations/BookmarkIcon.svelte';
   import CellObservations from './CellObservations.svelte';
   import { normalizeRow } from '../../table/state';
   import { annotationVersions } from '../../annotations/annotationVersions';
 
   const {
-    backend, columnLabels, expandedCell, hiddenColumns, projectDetail,
+    backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
-    viewGeneration, totalFilteredRows,
+    viewGeneration, totalFilteredRows, saveAnnotation,
   } = useWorkspace();
   export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
+  let showHiddenColumns = false;
   const reads = createReadScope();
   const navigationReads = createReadScope();
   const dispatch = createEventDispatcher<{
@@ -125,6 +127,15 @@
   }
 
   const closeCell = () => { expandedCell.set(null); restoreFocus(); };
+  async function toggleBookmark() {
+    const target = $expandedCell;
+    if (!target) return;
+    try {
+      await saveAnnotation(target.projectId, target.row, { bookmarked: !target.row.bookmarked });
+    } catch (error) {
+      if (alive) dispatch('notify', { message: errorMessage(error, 'Failed to save bookmark.'), tone: 'error' });
+    }
+  }
   const handleBackdropClick = (event: MouseEvent) => {
     if (event.target === event.currentTarget) closeCell();
   };
@@ -178,13 +189,15 @@
         return bounds.bottom >= box.top - 48 && bounds.top <= box.bottom + 48;
       }).map((field) => field.dataset.columnId!));
   };
-  const revealFocus = async (key: string, columnId: string, focusClose: boolean) => {
+  const revealFocus = async (key: string, columnId?: string, focusClose = false) => {
     await tick();
     if (key !== loadedKey) return;
     if (focusClose) closeButton?.focus({ preventScroll: true });
-    const field = [...(scrollEl?.querySelectorAll<HTMLElement>('[data-column-id]') ?? [])]
-      .find((item) => item.dataset.columnId === columnId);
-    field?.scrollIntoView({ block: 'nearest' });
+    if (columnId) {
+      const field = [...(scrollEl?.querySelectorAll<HTMLElement>('[data-column-id]') ?? [])]
+        .find((item) => item.dataset.columnId === columnId);
+      field?.scrollIntoView({ block: 'nearest' });
+    }
     fieldObserver?.disconnect();
     fieldObserver = null;
     if (!scrollEl) return;
@@ -208,7 +221,12 @@
 
   const handleFieldScroll = () => { if (!fieldObserver) visibleFields(); };
 
-  $: detailColumns = $projectDetail?.columns ?? [];
+  $: shownColumns = showHiddenColumns ? $orderedColumns : $visibleColumns;
+  function toggleHiddenColumns() {
+    showHiddenColumns = !showHiddenColumns;
+    if (observationColumn && $hiddenColumns.has(observationColumn)) observationColumn = null;
+    void revealFocus(loadedKey);
+  }
   $: sourceKey = $expandedCell
     ? `${$expandedCell.projectId}\u0000${$expandedCell.rowIndex}\u0000${$expandedCell.columnId}` : '';
   $: navigationScope = $expandedCell && $projectDetail?.project.meta.id === $expandedCell.projectId ? {
@@ -230,9 +248,10 @@
     }
     observationColumn = null;
     loadedKey = sourceKey;
-    details.load($expandedCell, detailColumns, $expandedCell.row.cells);
+    details.load($expandedCell, $orderedColumns, $expandedCell.row.cells);
     void revealFocus(sourceKey, $expandedCell.columnId, focusClose);
   } else if (!sourceKey && loadedKey) {
+    showHiddenColumns = false;
     fieldObserver?.disconnect();
     fieldObserver = null;
     loadedKey = '';
@@ -286,13 +305,14 @@
     const project = get(projectDetail);
     if (!alive || !api || !target || copyingTarget === target || target.projectId !== project?.project.meta.id) return;
     const labels = get(columnLabels);
+    const columns = get(orderedColumns);
     copyingTarget = target;
     try {
       const cells = await reads.run('copy-row', api, requestId => api.getRowCells({
         projectId: target.projectId, rowIndex: target.rowIndex, requestId,
       }));
       if (!isCurrentTarget(target)) return;
-      const text = detailCopyRow(project.columns, labels, cells);
+      const text = detailCopyRow(columns, labels, cells);
       if (text === null) {
         dispatch('notify', { message: 'This row has no field values to copy.', tone: 'error' });
         return;
@@ -335,6 +355,11 @@
         <h3 id="row-detail-title" class="row-detail-title">
           <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<button class="row-detail-number ghost" title="Go to source row" aria-label="Go to source row" disabled={!logOrigins && !navigationState.busy && navigationState.position === null} on:click={jumpToRow}>- #{$expandedCell.rowIndex + 1}</button>
         </h3>
+        {#if $visibleColumns.length < $orderedColumns.length}
+          <button type="button" class="ghost compact-action" aria-expanded={showHiddenColumns} on:click={toggleHiddenColumns}>
+            {showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns'}
+          </button>
+        {/if}
         <div class="row-detail-navigation">
           <button type="button" class="ghost dialog-close" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
@@ -349,9 +374,15 @@
             on:click={(event) => moveRow(1, event)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg>
           </button>
-          <button type="button" class="ghost dialog-close" aria-label="Copy all fields" title="Copy all fields"
+          <button type="button" class="ghost dialog-close" aria-label="Bookmark row"
+            aria-pressed={$expandedCell.row.bookmarked} title={$expandedCell.row.bookmarked ? 'Remove bookmark' : 'Bookmark row'}
+            disabled={!$backend} on:click={toggleBookmark}>
+            <BookmarkIcon filled={$expandedCell.row.bookmarked} />
+          </button>
+          <button type="button" class="ghost dialog-close" aria-label="Copy all fields"
+            title={shownColumns.length < $orderedColumns.length ? 'Copy all fields, including hidden columns' : 'Copy all fields'}
             aria-busy={copyingTarget === $expandedCell} aria-disabled={copyingTarget === $expandedCell}
-            disabled={!$backend || detailColumns.length === 0} on:click={copyAllFields}>
+            disabled={!$backend || !$orderedColumns.length} on:click={copyAllFields}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
           </button>
         <button type="button" class="ghost dialog-close" bind:this={closeButton}
@@ -365,7 +396,7 @@
       <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
       <div class="row-detail-scroll" bind:this={scrollEl} tabindex="0" role="region" aria-label="Row fields" on:scroll={handleFieldScroll}>
         <dl class="row-fields">
-          {#each detailColumns as column}
+          {#each shownColumns as column (column)}
             {@const field = fields.get(column)}
             {@const value = field?.state === 'loaded' ? field.value : undefined}
             {@const label = labelFor(column)}
@@ -424,6 +455,8 @@
                 {/if}
               {/if}
             </div>
+          {:else}
+            <dt class="row-field-empty">All columns are hidden.</dt>
           {/each}
         </dl>
       </div>
@@ -438,6 +471,7 @@
   .row-detail-number { flex: none; white-space: nowrap; }
   .row-detail-number { padding: 0; font: inherit; color: var(--accent); }
   .row-detail-navigation { display: flex; align-items: center; gap: 3px; flex: none; margin-inline-start: auto; }
+  .row-detail-navigation button[aria-pressed="true"] { color: var(--accent); }
   .row-detail-position { min-width: 3ch; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
   .row-fields { display: block; margin: 0; border: 1px solid var(--border); border-radius: 4px; }
   .row-detail-field { display: grid; grid-template-columns: minmax(110px, 20%) minmax(0, 1fr) 99px; min-height: 29px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; min-width: 0; }

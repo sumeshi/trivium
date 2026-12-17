@@ -76,6 +76,29 @@ for (const firstSucceeds of [true, false]) {
   }
 }
 
+test("row details reconcile bookmarks outside the page cache without changing a later target", async () => {
+  const state = setup("detail");
+  const { workspace, gates, entries } = state;
+  const target = normalizeRow(row(8));
+  workspace.openCell("detail", "c1", "8", target);
+  const open = get(workspace.expandedCell)!;
+  const failed = workspace.saveAnnotation("detail", target, { bookmarked: false });
+  assert.equal(open.row.bookmarked, false);
+  gates[0].reject(new Error("disk full"));
+  await assert.rejects(failed, /disk full/);
+  assert.equal(get(workspace.expandedCell), open);
+  assert.deepEqual(open.row, target);
+
+  const saving = workspace.saveAnnotation("detail", target, { bookmarked: false });
+  workspace.openCell("detail", "c1", "2", normalizeRow(row()));
+  gates[1].resolve();
+  await saving;
+  assert.deepEqual(entries.get(8), { ...baseline, bookmarked: false });
+  assert.equal(get(workspace.expandedCell)?.row.bookmarked, true);
+  assertAnnotation(state, "", 0);
+  workspace.dispose();
+});
+
 test("failed toggle-off restores a preceding successful flag, including counts", async () => {
   const state = setup("flag-toggle");
   const clicked = get(state.workspace.rowsCache).get(2)!;

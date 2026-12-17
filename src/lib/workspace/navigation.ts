@@ -136,7 +136,7 @@ export function createWorkspaceNavigation(
           }));
           if (!isFresh()) return;
           const row = page?.rows[0];
-          const column = get(workspace.projectDetail)?.columns[0];
+          const column = get(workspace.visibleColumns)[0] ?? get(workspace.orderedColumns)[0];
           if (!column || row?.row_index !== rowIndex) throw new Error("Source row unavailable.");
           workspace.openCell(projectId, column, row.cells[column]?.text ?? "", normalizeRow(row));
           return true;

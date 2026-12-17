@@ -11,6 +11,7 @@
   import { showToast } from '../../utils/toast';
   import ConditionEditor from './ConditionEditor.svelte';
   import BookmarksMenu from '../annotations/BookmarksMenu.svelte';
+  import BookmarkIcon from '../annotations/BookmarkIcon.svelte';
   import SearchControls from './SearchControls.svelte';
   import StatsPanel from '../analysis/StatsPanel.svelte';
   import TagsPanel from '../annotations/TagsPanel.svelte';
@@ -365,9 +366,7 @@
       <button type="button" class="tool-button bookmark-toggle" class:active={$bookmarkedOnly || bookmarkMenuOpen}
         aria-label="Bookmarks" title="Bookmarks" aria-expanded={bookmarkMenuOpen} aria-controls="bookmark-menu"
         on:click={toggleBookmarks}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z" />
-        </svg>
+        <BookmarkIcon />
       </button>
       {#if bookmarkMenuOpen}
         <BookmarksMenu jumpReady={bookmarkJumpReady} on:close={() => closeBookmarks()}

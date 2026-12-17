@@ -220,7 +220,6 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     columnId: string;
     /** List preview; never treated as the full value. */
     preview: string;
-    /** Row snapshot for the surrounding-row view; annotation is not edited here. */
     row: CachedRow;
   } | null>(null);
   const memoEditor = writable<MemoEditorTarget | null>(null);
@@ -318,6 +317,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     state.displayedFlag = flag;
     const previouslyBlocked = get(largePages);
     updateCachedRow(rowIndex, (cached) => applyAnnotationEntry(cached, entry));
+    const detail = get(expandedCell);
+    if (detail?.rowIndex === rowIndex && detail.projectId === get(projectDetail)?.project.meta.id) {
+      // Keep the open target stable for in-flight reads, even outside the page cache.
+      detail.row = applyAnnotationEntry(detail.row, entry);
+      expandedCell.set(detail);
+    }
     const blocked = get(largePages);
     if (blocked !== previouslyBlocked) {
       for (const page of blocked) {

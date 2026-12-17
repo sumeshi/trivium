@@ -14,6 +14,7 @@ globalThis.__workspace={backend:writable({
  getCell:()=>{reads++;throw Error('complete detail values must not be fetched');},
  locateProjectRow:async()=>({position:0,total_filtered_rows:1,total_rows:1})}),
  projectDetail,expandedCell,columnLabels:writable(new Map([['c1','duplicate'],['c2','duplicate']])),hiddenColumns:writable(new Set()),
+ orderedColumns:writable(['c1','c2']),visibleColumns:writable(['c1','c2']),
  addFilterCondition(){throw Error('IOC creation must not filter or annotate');},
  createReadScope:()=>({run:(_key,api,request)=>request('detail-read'),cancelAll(){},dispose(){}}),
  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),

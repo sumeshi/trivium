@@ -80,7 +80,7 @@ def _timestamp_cell(web, column, row_id):
     """, row_id, column)
 
 
-def _cell_bounds(web, columns):
+def _cell_bounds(web, columns, project_id, evidence):
     _jump(web, ANCHOR_ID)
     start = web.checkpoint()
     web.click(web.node(f'.data-row[data-row-index="{ANCHOR_ID}"] [data-column-id="{columns["Channel"]}"]'))
@@ -102,6 +102,15 @@ def _cell_bounds(web, columns):
     web.tap(web.node(".row-detail-dialog .bounds button"))
     wait_for(lambda: web.script("return document.querySelector('.row-detail-number')?.textContent.trim()"),
              lambda text: text == "- #8", "First Seen opens the original row in the detail dialog")
+    for bookmarked in (True, False):
+        started = web.script("return performance.now()")
+        web.named("Bookmark row", ".row-detail-dialog")
+        web.wait_ipc("update_flag", started, {"projectId": project_id, "row_index": 7, "bookmarked": bookmarked})
+        web.node(f'.row-detail-dialog [aria-label="Bookmark row"][aria-pressed="{str(bookmarked).lower()}"]')
+        rows = web.command("query_project_rows", {"projectId": project_id, "bookmarkedOnly": True, "offset": 0, "limit": 2})["rows"]
+        assert [row["row_index"] for row in rows] == ([7] if bookmarked else [])
+        if bookmarked:
+            web.screenshot(evidence / "first-seen-bookmark.png")
     web.named("Close", ".row-detail-dialog")
     _settle(web)
 
@@ -485,7 +494,7 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
         web.applied(projectId=project_id, sortKey=timestamp, sortDirection="desc")
         query = web.query()
 
-        _cell_bounds(web, columns)
+        _cell_bounds(web, columns, project_id, evidence)
         _groups(web, project_id, columns, evidence)
         _timezone(web, case["meta"], source, timestamp, query, root)
         _nearby(web, project_id, query, columns, evidence)

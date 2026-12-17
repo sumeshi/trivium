@@ -966,6 +966,9 @@ test("a source jump reads a hidden row without changing filters or applying a st
       return read.promise;
     },
   });
+  workspace.projectDetail.set({ ...detail("a"), columns: ["hidden", "c2", "c1"] });
+  workspace.columnOrder.set(["hidden", "c1", "c2"]);
+  workspace.hiddenColumns.set(new Set(["hidden"]));
   workspace.search.set("restricted");
   workspace.sortKey.set("c1");
   const navigation = createWorkspaceNavigation(workspace, queries, {
@@ -979,6 +982,7 @@ test("a source jump reads a hidden row without changing filters or applying a st
   assert.equal(get(workspace.expandedCell), null);
   assert.equal(await navigation.jumpToSourceRow(42), true);
   assert.equal(get(workspace.expandedCell)?.rowIndex, 42);
+  assert.equal(get(workspace.expandedCell)?.columnId, "c1");
   assert.equal(get(workspace.search), "new");
   assert.equal(get(workspace.sortKey), "c1");
   workspace.dispose();

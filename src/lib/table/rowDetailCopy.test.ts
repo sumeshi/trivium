@@ -31,6 +31,7 @@ globalThis.__workspace={backend:writable({
   locateProjectRow:async()=>({position:0,total_filtered_rows:2,total_rows:2}),
 }),
   projectDetail,expandedCell,hiddenColumns:writable(new Set(['hidden'])),
+  orderedColumns:writable(columns),visibleColumns:writable(columns.filter(id=>id!=='hidden')),
   columnLabels:writable(new Map([['focus','Message'],['hidden','Hidden'],['empty','Empty'],['nullable','Nullable'],['absent','Absent']])),
   createReadScope:()=>({run:(_key,_api,request)=>request('detail-copy-owner'),cancelAll(){},dispose(){}}),
   appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
