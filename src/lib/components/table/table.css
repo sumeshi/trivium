@@ -29,10 +29,6 @@
   font-weight: 500;
 }
 
-.meta-dot {
-  color: var(--border-strong);
-}
-
 .table-meta-right {
   font-variant-numeric: tabular-nums;
 }

@@ -1,8 +1,7 @@
 """Focused real-WebView regression for investigation UI feedback.
 
 No app state is mocked. The loading check delays delivery of one real native
-query response; form-helper values use DOM input events, followed by a trusted
-click on Insert UTC. Flags and memos are preserved.
+query response. Flags and memos are preserved.
 """
 from __future__ import annotations
 
@@ -106,9 +105,11 @@ def _header_and_search(web, data, evidence, report) -> None:
     assert recent and data["sha"] in recent, recent
     web.named("Close workspace menu", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.drawer-backdrop');"), bool, "project drawer backdrop removed")
+    example = web.script("return document.querySelector('[role=searchbox]').placeholder")
+    assert example == '"alpha bravo" charlie | delta -echo', example
     web.named("Search syntax help")
     help_text = web.script("return document.querySelector('#search-syntax-help').textContent;")
-    assert all(token in help_text for token in ("error timeout", "error | warning", "-noise", "column:value", "regular expressions")), help_text
+    assert all(token in help_text for token in ('"alpha bravo"', "alpha | bravo", "-charlie", "(AND)", "(OR)", "(NOT)", "column:value", "@tag:review", "@tag:*", "regular expressions")), help_text
     web.named("Close search syntax", "#search-syntax-help")
     before = web.state()["headers"]
     web.named("Choose search columns")
@@ -176,11 +177,7 @@ def _column_and_dates(web, data, report) -> None:
     assert compact_help["checkHeight"] == 0 and not compact_help["extraHint"], compact_help
     assert compact_help["helpWidth"] <= 1 and compact_help["helpHeight"] <= 1 and compact_help["described"], compact_help
     assert "9 fractional digits" in compact_help["title"] and compact_help["title"] == compact_help["description"], compact_help
-    web.named("Choose UTC date and time")
     assert web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').value;") == offset
-    web.script("for(const [label,value] of [['UTC date','2026-11-12'],['UTC time','13:14:15']]){const e=document.querySelector('input[aria-label=\"'+label+'\"]');e.value=value;e.dispatchEvent(new Event('input',{bubbles:true}));}")
-    web.named("Insert UTC")
-    wait_for(lambda: web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').value;"), lambda s: s == "2026-11-12T13:14:15Z", "explicit picker insertion uses UTC")
     # The footer must remain usable while its associated Rules panel is open,
     # including when an earlier invalid-input notification is still visible.
     web.named("Clear all filters")
@@ -189,9 +186,7 @@ def _column_and_dates(web, data, report) -> None:
     assert web.script("return !!document.querySelector('#analysis-drawer');"), "Clearing filters must not require closing Rules"
     report["column_and_dates"] = {"column_search_focus": True, "blank_rule_keeps_results": True,
         "invalid_marked": True, "nanoseconds_preserved": True, "offset_same_instant": True,
-        "compact_rule_help": True, "full_validation_help_accessible": True,
-        "picker_open_preserves_text": True, "explicit_utc_insert": True, "clear_with_rules_open": True,
-        "picker_form_fill": "DOM input events; trusted Insert UTC click"}
+        "compact_rule_help": True, "full_validation_help_accessible": True, "clear_with_rules_open": True}
     _clear(web, data["total"])
 
 

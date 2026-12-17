@@ -1,6 +1,7 @@
 <script lang="ts">
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { isTabKey } from '../../utils/keyboard';
   import type { ExportOptions, ExportSnapshot } from '../../table/state';
 
@@ -94,7 +95,7 @@
   };
 </script>
 
-<div class="dialog-backdrop cell-dialog-backdrop" role="presentation">
+<div class="dialog-backdrop cell-dialog-backdrop" role="presentation" use:dismissOnBackdrop={() => dispatch('close')}>
   <div
     class="dialog-surface cell-dialog export-dialog"
     bind:this={dialogEl}

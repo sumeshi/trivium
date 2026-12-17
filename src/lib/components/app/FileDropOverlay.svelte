@@ -13,7 +13,7 @@
     <p class="file-drop-title">{state.blocked ?? (state.supported ? 'Drop files here' : 'Unsupported file type')}</p>
     <p>{DATA_FILE_TYPES}</p>
     {#if !state.blocked && state.supported}
-      <p class="file-drop-hint">{state.supported} file{state.supported === 1 ? '' : 's'} · Review import settings next</p>
+      <p class="file-drop-hint">{state.supported} file{state.supported === 1 ? '' : 's'} ready to import</p>
       {#if state.ignored}<p class="file-drop-hint">{state.ignored} unsupported item{state.ignored === 1 ? '' : 's'} will be skipped</p>{/if}
     {/if}
   </div>

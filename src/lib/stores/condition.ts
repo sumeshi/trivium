@@ -399,16 +399,6 @@ export function createConditionState(scope: {
     return selected.filter(column => known.has(column));
   });
 
-  /** A pattern selected beside Value replaces that rule at the same position. */
-  function setConditionFormat(id: string, format: FormatDefinition): void {
-    const snapshot = structuredClone(format);
-    edit(root => mapNode(root, node => node.type === "condition" && node.id === id
-      ? { type: "format", id: node.id,
-          columns: node.column ? [node.column] : node.searchScope ? [...get(patternColumns)] : [],
-          format: snapshot, negated: node.negated }
-      : node) as EditorGroup);
-  }
-
   function patchFormatCondition(id: string, patch: Partial<Pick<EditorFormatCondition, "columns" | "format" | "equals" | "negated">>): void {
     const snapshot = structuredClone(patch);
     edit(root => mapNode(root, node => node.type === "format" && node.id === id
@@ -542,7 +532,7 @@ export function createConditionState(scope: {
     snapshotGroupFilter, restoreGroupFilter,
     filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition,
     filterByRange, activePeriod, clearTimelineRange, addCondition, addGroup,
-    filterByFormat, setConditionFormat, patchFormatCondition, addTagFilter, patchTagCondition,
+    filterByFormat, patchFormatCondition, addTagFilter, patchTagCondition,
     patternSnippets, addPatternSnippet, removePatternSnippet,
     removeNode, moveNode, setGroupKind, toggleCollapsed, patchCondition, conditionPayload };
 }

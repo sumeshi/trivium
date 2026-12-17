@@ -222,7 +222,7 @@
         <div class="histogram-boundaries"><span title={histogram.buckets[0].start}>{shortTimelineLabel(histogram.buckets[0].start)}</span><span title={histogram.buckets[histogram.buckets.length - 1].end}>{shortTimelineLabel(histogram.buckets[histogram.buckets.length - 1].end)}</span></div>
       {/if}
       {#if histogram}
-        <p class="condition-count">{histogramTotal.toLocaleString()} values · Missing {histogram.missing.toLocaleString()}{histogram.invalid ? ` · Unparseable ${histogram.invalid.toLocaleString()}` : ""}{histogram.outside ? ` · Outside ${histogram.outside.toLocaleString()}` : ""}</p>
+        <p class="condition-count">{histogramTotal.toLocaleString()} values, Missing {histogram.missing.toLocaleString()}{histogram.invalid ? `, Unparseable ${histogram.invalid.toLocaleString()}` : ""}{histogram.outside ? `, Outside ${histogram.outside.toLocaleString()}` : ""}</p>
         {#if missingNote}<p class="condition-count">{missingNote}</p>{/if}
       {/if}
     </section>

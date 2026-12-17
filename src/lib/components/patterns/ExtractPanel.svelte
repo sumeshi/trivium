@@ -61,7 +61,7 @@
         <option value="all">All rows</option>
       </select>
     </label>
-    <ColumnPicker compact {columns} {selection} labels={$columnLabels} id="extraction-column-list"
+    <ColumnPicker compact showLabel {columns} {selection} labels={$columnLabels} id="extraction-column-list"
       heading="Extraction columns" disabled={Boolean(pending)} bind:open={columnMenuOpen}
       on:change={({ detail }) => selectedColumns = detail.size === columns.length ? null : [...detail]} />
   </div>
@@ -94,7 +94,7 @@
   .extract-panel > :not(.pattern-list) { flex-shrink: 0; }
   .extract-help { margin: 0; color: var(--muted); line-height: 1.5; }
   .extract-error { margin: 0; color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
-  .extract-source { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .extract-source { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
   .scope-setting { display: flex; align-items: center; gap: 7px; flex: 0 1 auto; min-width: 0; }
   .scope-setting select { width: 140px; min-width: 0; height: 29px; }
   button, input, select { min-height: 27px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); padding: 4px 7px; font: inherit; }
@@ -102,7 +102,7 @@
   button:hover:not(:disabled) { background: var(--surface-weak); border-color: var(--accent-border); }
   button:disabled { cursor: default; opacity: .5; }
   input[type=search] { width: 100%; min-width: 0; }
-  .extract-source :global(.column-picker) { flex: 1; min-width: 0; }
+  .extract-source :global(.column-picker) { flex: 1 1 152px; min-width: 0; }
   .pattern-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
   .pattern-row { display: flex; align-items: center; gap: 4px; padding: 5px 4px 5px 7px; border-bottom: 1px solid var(--border); }
   .pattern-row:hover { background: var(--surface-weak); }

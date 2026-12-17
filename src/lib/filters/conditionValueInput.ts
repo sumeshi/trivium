@@ -45,12 +45,6 @@ export function conditionValueHelp(kind: ColumnKind, op: CompareOp, exact = fals
   return { placeholder: "Text to match", hint: "Case-insensitive text match; dates and numbers are searched as text." };
 }
 
-/** Compose only explicit picker selections. Never parse/reformat evidence text. */
-export function utcPickerValue(date: string, time: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}(?::\d{2})?$/.test(time)) return null;
-  return `${date}T${time.length === 5 ? `${time}:00` : time}Z`;
-}
-
 /** Debounce parser-only IPC and discard every superseded/disposed response. */
 export function createConditionValueChecker(options: {
   validate: (input: ConditionValueCheckInput) => Promise<ConditionValueCheckResult>;

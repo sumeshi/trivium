@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { conditionValues } from "../stores/condition.ts";
-import { conditionValueHelp, createConditionValueChecker, utcPickerValue } from "./conditionValueInput.ts";
+import { conditionValueHelp, createConditionValueChecker } from "./conditionValueInput.ts";
 import { copyTextareaText, editedTextareaText, replaceTextareaRange, textForTextarea } from "../utils/textareaText.ts";
 import type { ConditionValueCheckResult, ConditionValueCheckState } from "./conditionValueInput.ts";
 import type { EditorCondition } from "../stores/condition.ts";
@@ -63,11 +63,7 @@ test("validation consumes the exact query values without rounding or splitting e
   assert.deepEqual(conditionValues(row({ op: "in", value: " a, b , ,c" })), ["a", "b", "c"]);
 });
 
-test("date picker composes an explicit UTC value and text equality does not claim timestamp equivalence", () => {
-  assert.equal(utcPickerValue("2026-11-12", "09:30"), "2026-11-12T09:30:00Z");
-  assert.equal(utcPickerValue("2026-11-12", "09:30:45"), "2026-11-12T09:30:45Z");
-  assert.equal(utcPickerValue("", "09:30"), null);
-  assert.equal(utcPickerValue("2026-11-12", ""), null);
+test("value hints distinguish exact text from ordered datetime and numeric comparisons", () => {
   assert.match(conditionValueHelp("datetime", "eq").hint, /Exact text comparison/);
   assert.match(conditionValueHelp("datetime", "ge").hint, /9 fractional digits/);
   assert.match(conditionValueHelp("datetime", "ge").hint, /date-only/);
@@ -180,34 +176,4 @@ try {
  assert.deepEqual(ranges,[['alpha\nbeta',0,10,'end']]);
  assert.deepEqual(get(conditions.conditionPayload),{column:'message',op:'eq',values:['alpha\nbeta'],negated:false});
 } finally { control.$destroy(); }
-`));
-
-test("choosing a pattern beside Value replaces only that rule with its full validated format", () => runSvelteTest(String.raw`
-const {get}=await import('svelte/store');
-const {createConditionState}=await import('./src/lib/stores/condition.ts');
-const {formats}=await import('./src/lib/patterns/patternCatalog.ts');
-const conditions=createConditionState();
-conditions.addFilterCondition('host','eq','WS01');
-conditions.addCondition('root','command');
-const rule=get(conditions.conditionTree).children[1];
-conditions.patchCondition(rule.id,{negated:true,value:'old text'});
-const definition={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'(?P<value>[0-9.]+)',valueGroup:'value',validation:'ipv4-cidr'};
-formats.set([{definition,builtin:true}]);
-globalThis.__workspace={...conditions,backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}},column_kinds:{command:'string'}})};
-const Control=await compileHeadless('filters/ConditionValueInput');
-const control=await mountHeadless(Control,{node:get(conditions.conditionTree).children[1]});
-try{
- const before=structuredClone(get(conditions.conditionPayload));
- control.$capture_state().choosePattern('not-in-catalog');
- assert.deepEqual(get(conditions.conditionPayload),before);
- control.$capture_state().choosePattern('ipv4');
- const tree=get(conditions.conditionTree);
- assert.equal(tree.children[1].id,rule.id,'conversion retains the original rule position and identity');
- assert.deepEqual(get(conditions.conditionPayload),{kind:'and',children:[
-  {column:'host',op:'eq',values:['WS01'],negated:false},
-  {columns:['command'],format:definition,negated:true},
- ]});
- definition.pattern='changed after selection';
- assert.equal(tree.children[1].format.pattern,'(?P<value>[0-9.]+)','the rule keeps a frozen definition with validation');
-}finally{control.$destroy();formats.set([]);}
 `));

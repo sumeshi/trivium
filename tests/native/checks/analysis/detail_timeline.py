@@ -213,8 +213,11 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     try:
         expected_row = "\n".join(f"{label}: {'null' if first_row[label] is None else first_row[label]}"
                                  for label in columns if label in first_row)
-        assert "(hidden)" in web.script("return arguments[0].querySelector('.row-field-label').textContent;",
-                                        _field(web, columns["hidden_value"]))
+        assert web.script("""
+          const label = field => field.querySelector('.row-field-label');
+          return label(arguments[0]).textContent === 'hidden_value'
+            && getComputedStyle(label(arguments[0])).color !== getComputedStyle(label(arguments[1])).color;
+        """, _field(web, columns["hidden_value"]), _field(web, columns["id"]))
         assert not web.script("return !!document.querySelector('.data-header [data-column-id=\"'+arguments[0]+'\"]');",
                               columns["hidden_value"])
         layout = _detail_layout(web)
@@ -387,8 +390,14 @@ def _timeline(web, project_id: str, evidence: Path) -> dict:
     marker = wait_for(lambda: web.script("return document.querySelector('.timeline-flag-marker[data-flag=\"critical\"][data-count=\"1\"]');"), bool, "single flagged event has a visible presence marker")
     geometry = web.script("const e=arguments[0],r=e.getBoundingClientRect(),s=getComputedStyle(e);return {width:r.width,height:r.height,opacity:s.opacity,display:s.display,bucket:e.dataset.bucketIndex};", marker)
     assert geometry["width"] >= 4 and geometry["height"] >= 4 and geometry["opacity"] == "1" and geometry["display"] != "none", geometry
-    ticks = web.script("return [...document.querySelectorAll('.timeline-axis-tick')].map(e=>({text:e.textContent,title:e.querySelector('title')?.textContent??''}));")
-    assert len(ticks) >= 3 and all(tick["text"].strip() and tick["title"] for tick in ticks), ticks
+    ticks = web.script("""
+      return [...document.querySelectorAll('.timeline-axis-tick')].map(e=>{
+        const r=e.getBoundingClientRect();
+        return {text:e.textContent,title:e.querySelector('title')?.textContent,left:r.left,right:r.right};
+      });
+    """)
+    assert len(ticks) == 5 and all(tick["text"].strip() and tick["title"] for tick in ticks), ticks
+    assert all(a["right"] < b["left"] for a, b in zip(ticks, ticks[1:])), ticks
     window = web.script("return document.querySelector('.timeline-window-range').textContent;")
     assert "2026" in window and "123456789" in window, window
     index = geometry["bucket"]

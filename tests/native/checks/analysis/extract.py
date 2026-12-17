@@ -412,6 +412,14 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.results(1)
         assert web.query()["search"] == "cohort:keep"
         assert web.script("return document.querySelector('.data-row:not(.loading)').dataset.rowIndex;") == "0"
+        web.drawer("Conditions")
+        assert web.script("""
+          const row = document.querySelector('.format-fields').closest('.condition-row');
+          const rect = selector => row.querySelector(selector).getBoundingClientRect();
+          return rect('.format-choice').right <= rect('.column-picker').left
+            && rect('.format-not').right <= rect('.condition-actions').left
+            && Math.abs(rect('.condition-actions').right - row.getBoundingClientRect().right) < 1;
+        """), "Pattern, columns and actions share the full rule width"
         web.close_drawer()
         web.named("Back")
         web.results(2)
@@ -426,12 +434,13 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
             list=panel.querySelector('.pattern-list'),rect=e=>e.getBoundingClientRect(),padding=parseFloat(getComputedStyle(body).paddingBottom);
           return {help:document.querySelector('#tool-tab-extract').title,label:source.childNodes[0].textContent.trim(),
             options:[...select.options].map(e=>e.textContent.trim()),sameRow:Math.abs(rect(select).top-rect(trigger).top)<=1,
-            sourceWidth:rect(select).width,gap:rect(list).top-rect(search).bottom,
+            columns:trigger.querySelector('.tool-label')?.innerText,sourceWidth:rect(select).width,gap:rect(list).top-rect(search).bottom,
             bottom:rect(list).bottom,expectedBottom:rect(body).bottom-padding,
             outerScroll:body.scrollHeight>body.clientHeight+1};
         """)
         assert "Filter" in presentation["help"] and "new tab" in presentation["help"], presentation
         assert presentation["label"] == "From" and presentation["options"] == ["Current results", "All rows"], presentation
+        assert presentation["columns"] == "Columns", presentation
         assert presentation["sameRow"] and presentation["sourceWidth"] <= 140 and presentation["gap"] >= 8, presentation
         assert abs(presentation["bottom"]-presentation["expectedBottom"]) <= 1 and not presentation["outerScroll"], presentation
         assert web.script("return document.querySelector('[aria-label=\"Extraction rows\"]').value;") == "filtered"

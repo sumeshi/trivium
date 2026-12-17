@@ -838,15 +838,13 @@
         <span>of {$totalRows.toLocaleString()} rows</span>
       {:else}
         <strong>{$queryError?.cancelled ? 'Search canceled' : $queryError ? 'Result unavailable' : 'Loading rows…'}</strong>
-        <span>· {$totalRows.toLocaleString()} source rows</span>
+        <span>({$totalRows.toLocaleString()} source rows)</span>
       {/if}
       {#if frozenViewport.overflow}
-        <span class="meta-dot">·</span>
-        <span class="frozen-overflow-hint" title="Scroll horizontally or focus a column to reveal it.">Wide frozen columns · scroll horizontally</span>
+        <span class="frozen-overflow-hint" title="Scroll horizontally or focus a column to reveal it.">Frozen columns clipped</span>
       {/if}
       {#if $selectedCount > 0}
-        <span class="meta-dot">·</span>
-        <span><strong>{$selectedCount}</strong> selected</span>
+        <span>(<strong>{$selectedCount}</strong> selected)</span>
       {/if}
     </div>
     {#if $selectedCount >= 2}

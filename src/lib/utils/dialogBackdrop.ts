@@ -1,7 +1,8 @@
-export function dismissOnBackdrop(dialog: HTMLDialogElement, dismiss: () => void) {
+export function dismissOnBackdrop(dialog: HTMLElement, dismiss: () => void) {
   let startedOutside = false;
   function outside(event: MouseEvent) {
     if (event.target !== dialog) return false;
+    if (dialog.localName !== "dialog") return true;
     const box = dialog.getBoundingClientRect();
     return event.clientX < box.left || event.clientX >= box.right
       || event.clientY < box.top || event.clientY >= box.bottom;

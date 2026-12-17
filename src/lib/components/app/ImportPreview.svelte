@@ -63,7 +63,7 @@
           </table>
         </div>
         <div class="preview-caption">
-          <span>{$state.result.encoding}{$state.result.bom ? ' · BOM' : ''}</span>
+          <span>{$state.result.encoding}{$state.result.bom ? ' (BOM)' : ''}</span>
           {#if $state.result.truncated}<span>Limited sample</span>{/if}
         </div>
         {#each $state.result.warnings as warning}<p class="preview-warning">{warning}</p>{/each}

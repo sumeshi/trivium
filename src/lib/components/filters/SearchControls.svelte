@@ -2,7 +2,7 @@
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import { useWorkspace } from '../../workspace/context';
-  import { SEARCH_EXAMPLES, SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
+  import { SEARCH_EXAMPLES, SEARCH_PLACEHOLDER, SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { createCompositionGuard } from '../../utils/keyboard';
   import { columnLabelList } from '../../columns/columnLabelFilter';
   import ColumnList from './ColumnList.svelte';
@@ -115,7 +115,7 @@
     <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
       <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
     </svg>
-    <textarea rows="1" wrap="off" role="searchbox" placeholder='Search: error timeout · error | warning · -noise' aria-label="Search rows"
+    <textarea rows="1" wrap="off" role="searchbox" placeholder={SEARCH_PLACEHOLDER} aria-label="Search rows"
       title={SEARCH_SYNTAX_HELP}
       bind:this={searchInput} value={textForTextarea($search)}
       on:beforeinput={searchText.beforeInput}
@@ -154,7 +154,6 @@
   {#if scopeOpen}
     <div class="popover search-popover scope-panel" id="search-column-menu" role="group" aria-label="Search columns">
       <PanelHeader compact title="Search columns" closeLabel="Close search columns" closeTitle="Close" on:click={dismissPopover} />
-      <p>Search text and patterns in selected columns. <code>column:value</code> targets a named column.</p>
       <button type="button" class="all-search-columns" class:active={$searchColumns.length === 0}
         on:click={() => searchColumns.set([])}>All data columns</button>
       <ColumnList {columns} labels={$columnLabels} selection={new Set($searchColumns)} prefix="search-column"

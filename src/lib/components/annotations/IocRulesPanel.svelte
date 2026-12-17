@@ -120,7 +120,7 @@
     <PanelAction icon="add" label="Add rule" on:click={add} disabled={busy || Boolean(draft)}
       title={draft ? 'Save or discard the new rule before adding another.' : 'Add rule'} />
     {#if $editorState.entries.length}
-      <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} {$editorState.entries.length === 1 ? 'rule' : 'rules'} · All rows</span>
+      <span class="condition-count" title="IOC rules search every row, independently of table filters.">{$editorState.entries.length} {$editorState.entries.length === 1 ? 'rule' : 'rules'} across all rows</span>
     {/if}
     <span class="ioc-spacer"></span>
     <PanelAction icon="load" label="Import IOC rules" title="Replace saved rules from CSV. Apply them when ready."
@@ -193,7 +193,7 @@
             <span class={`ioc-list-flag flag-${entry.flag}`} data-flag={entry.flag} title={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`} aria-label={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`}>{flag?.hint ?? '!'}</span>
             <span class="ioc-summary">
               <span class="ioc-rule-text">{summary(entry)}</span>
-              <span class="ioc-rule-meta">{entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}{entry.tag ? ` · ${entry.tag}` : ''}{problem ? ' · Needs attention' : ''}</span>
+              <span class="ioc-rule-meta">{entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}{entry.tag ? ` (tag: ${entry.tag})` : ''}{problem ? ' (needs attention)' : ''}</span>
             </span>
           </button>
           <div class="ioc-rule-actions">

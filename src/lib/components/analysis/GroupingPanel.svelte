@@ -362,7 +362,7 @@
     <p class="group-summary" role="status">Grouping current results…</p>
   {:else if tree}
     <div class="group-summary">
-      <span><strong class="section-label">Values</strong> · {tree.total.toLocaleString()} rows · {tree.nodes.length.toLocaleString()} groups</span>
+      <span><strong class="section-label">Values</strong> ({tree.total.toLocaleString()} rows in {tree.nodes.length.toLocaleString()} groups)</span>
       <div class="group-sort">
         <select aria-label="Sort groups by" title="Sort each group level" value={sortBy} on:change={changeSort}>
           <option value="name">Name</option><option value="count">Count</option>
@@ -377,7 +377,7 @@
     </div>
     {#if treeScope?.timeColumn && tree.nodes.length}
       {@const timeFormat = $columnFormats[treeScope.timeColumn]}
-      <p class="group-time-scope">First and last observed in current results · UTC{timeFormat && timeFormat !== "iso" ? timeFormat : ""}</p>
+      <p class="group-time-scope">First and last observed in current results (UTC{timeFormat && timeFormat !== "iso" ? timeFormat : ""})</p>
     {/if}
     {#if tree.nodes.length === 0}<p class="group-summary">No groups in the current result.</p>{/if}
     <div class="group-tree" class:with-time={Boolean(treeScope?.timeColumn)} aria-label="Group results">
@@ -395,7 +395,7 @@
               title={expanded.has(row.key) ? "Collapse nested groups" : "Expand nested groups"}>
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class:expanded={expanded.has(row.key)}><path d="m9 5 7 7-7 7" /></svg>
             </button>
-          {:else}<span class="leaf-mark" aria-hidden="true">·</span>{/if}
+          {:else}<span class="leaf-mark" aria-hidden="true"></span>{/if}
           <button type="button" class="group-value" on:click={() => applyPath(row.path)}
             title={`Filter by ${pathLabel($columnLabels, tree.columns, row.path)} (${row.node.count.toLocaleString()} rows)`}>
             <span class="group-value-column">{$columnLabels.get(tree.columns[row.depth]) ?? tree.columns[row.depth]}</span><span class="group-value-divider" aria-hidden="true">›</span><span class="group-value-label">{groupDisplayValue(row.node)}</span>
@@ -408,7 +408,7 @@
                 {#if occurrence}
                   {@const timestamp = formatDateTimeInColumn(occurrence.timestamp, timeFormat)}
                   {@const short = compactTime(timestamp)}
-                  {@const description = `${label} observed ${timestamp} · Go to row #${(occurrence.rowIndex + 1).toLocaleString()}`}
+                  {@const description = `${label} observed ${timestamp}. Go to row #${(occurrence.rowIndex + 1).toLocaleString()}`}
                   <button type="button" data-group-occurrence={kind} class="group-occurrence"
                     disabled={!jumpReady} title={description} aria-label={description} on:click={() => jumpOccurrence(occurrence.rowIndex)}>
                     <time datetime={occurrence.timestamp}><span class="group-date">{short.date}</span> {short.clock}</time>
@@ -425,7 +425,7 @@
     {#if presentation.pages > 1}
       <nav class="group-pages" aria-label="Group result pages">
         <button type="button" class="ghost compact-action" on:click={() => page = presentation.page - 1} disabled={presentation.page === 0} aria-label="Previous group page">Previous</button>
-        <span>{presentation.page + 1} / {presentation.pages} · {GROUP_PAGE_SIZE} per page</span>
+        <span>{presentation.page + 1} / {presentation.pages} ({GROUP_PAGE_SIZE} per page)</span>
         <button type="button" class="ghost compact-action" on:click={() => page = presentation.page + 1} disabled={presentation.page + 1 >= presentation.pages} aria-label="Next group page">Next</button>
       </nav>
     {/if}

@@ -1,18 +1,15 @@
 <script lang="ts">
-  import { get } from 'svelte/store';
-  import { onMount } from 'svelte';
   import type { CompareOp } from "../../types";
   import type { EditorNode } from "../../stores/condition";
   import ConditionValueInput from "./ConditionValueInput.svelte";
   import FormatConditionFields from './FormatConditionFields.svelte';
-  import { formatCatalogError, ensureFormatsLoaded } from '../../patterns/patternCatalog';
 
   import { COMPARE_OPS } from '../../stores/condition';
   import { tagLabel } from '../../filters/tagSearch';
   import { useWorkspace } from "../../workspace/context";
   const {
     columnLabels, addCondition, addGroup, moveNode, patchCondition, patchTagCondition, removeNode,
-    setGroupKind, toggleCollapsed, backend, groupRuleIds,
+    setGroupKind, toggleCollapsed, groupRuleIds,
   } = useWorkspace();
 
   export let node: EditorNode;
@@ -23,10 +20,6 @@
   export let isRoot = false;
   $: managed = node.type === 'condition' && $groupRuleIds.includes(node.id);
   $: managedMissing = managed && node.type === 'condition' && node.op === 'regex' && node.negated && node.value === '\\A';
-  onMount(() => {
-    const service = get(backend);
-    if (isRoot && service) void ensureFormatsLoaded(service).catch(() => {});
-  });
 
   const setOp = (id: string, value: string) => {
     patchCondition(id, { op: value as CompareOp });
@@ -82,7 +75,6 @@
           <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove group" title="Remove group"><span aria-hidden="true">×</span></button>
         {/if}
       </div>
-      {#if isRoot && $formatCatalogError}<p class="format-load-error" role="alert">{$formatCatalogError}</p>{/if}
       {#if !node.collapsed}
         <div class="group-children" role="group" aria-label={node.kind === "and" ? "All conditions must match" : "Any condition may match"}>
         {#each node.children as child, childIndex (child.id)}
@@ -183,7 +175,6 @@
 </div>
 
 <style>
-  .format-load-error { margin: 4px 0; color: var(--danger); font-size: 10px; overflow-wrap: anywhere; }
   .condition-branch { gap: 0; min-width: 0; }
   .condition-group { gap: 5px; min-width: 0; border: 0; padding: 0; }
   .group-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; padding: 2px 0; border-bottom: 1px solid var(--border); background: var(--surface-weak); }
@@ -194,9 +185,9 @@
   .condition-connector { display: flex; align-items: center; gap: 6px; margin: 1px 0; color: var(--muted); font-size: 10px; line-height: 12px; font-weight: 400; }
   .condition-connector span { min-width: 24px; padding: 0 2px; text-align: center; }
   .condition-connector::after { content: ''; flex: 1; height: 1px; background: var(--border); }
-  .condition-row { display: grid; grid-template-columns: minmax(0, 1fr) 72px 77px; align-items: center; gap: 4px; min-width: 0; }
+  .condition-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 77px; align-items: center; gap: 4px; min-width: 0; }
   .condition-row select, .condition-row input { min-width: 0; width: 100%; height: 27px; padding: 0 6px; font-size: 11px; }
-  .condition-row :global(.condition-value-input) { grid-column: 1 / 3; min-width: 0; }
+  .condition-row :global(.condition-value-input), .condition-row :global(.format-fields) { grid-column: 1 / 3; min-width: 0; }
   .condition-not { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 3px; padding-right: 4px; font-size: 10px; color: var(--muted); }
   .condition-not input { width: 12px; height: 12px; }
   .tag-condition { grid-template-columns: minmax(0, 1fr) 45px 77px; min-height: 27px; }

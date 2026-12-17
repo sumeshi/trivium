@@ -6,6 +6,7 @@
   import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import { displayText } from '../../ipcValues';
   import { writeClipboard } from '../../utils/clipboard';
+  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../table/rowDetails';
   import { createRowDetailsNavigation } from '../../table/rowDetailsNavigation';
   import type { DetailNavigationState, DetailResultScope } from '../../table/rowDetailsNavigation';
@@ -137,9 +138,6 @@
       if (alive) dispatch('notify', { message: errorMessage(error, 'Failed to save bookmark.'), tone: 'error' });
     }
   }
-  const handleBackdropClick = (event: MouseEvent) => {
-    if (event.target === event.currentTarget) closeCell();
-  };
   const moveRow = async (direction: -1 | 1, event: MouseEvent) => {
     const trigger = event.currentTarget as HTMLButtonElement;
     const fallback = document.activeElement === trigger ? scrollEl : null;
@@ -223,6 +221,7 @@
   const handleFieldScroll = () => { if (!fieldObserver) visibleFields(); };
 
   $: shownColumns = showHiddenColumns ? $orderedColumns : $visibleColumns;
+  $: visibilityLabel = showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns';
   function toggleHiddenColumns() {
     showHiddenColumns = !showHiddenColumns;
     if (observationColumn && $hiddenColumns.has(observationColumn)) observationColumn = null;
@@ -349,7 +348,7 @@
 <svelte:window on:keydown|capture={blockHistoryShortcut} />
 
 {#if $expandedCell}
-  <div class="dialog-backdrop cell-dialog-backdrop" role="presentation" on:click={handleBackdropClick}>
+  <div class="dialog-backdrop cell-dialog-backdrop" role="presentation" use:dismissOnBackdrop={closeCell}>
     <div class="dialog-surface cell-dialog row-detail-dialog" role="dialog" aria-modal="true"
       aria-labelledby="row-detail-title" tabindex="-1" bind:this={dialogEl} on:keydown={handleDialogKey}>
       <div class="cell-dialog-header">
@@ -363,11 +362,6 @@
             <span class="row-detail-number">#{$expandedCell.rowIndex + 1}</span>
           {/if}
         </h3>
-        {#if $visibleColumns.length < $orderedColumns.length}
-          <button type="button" class="ghost compact-action hidden-toggle" aria-expanded={showHiddenColumns} on:click={toggleHiddenColumns}>
-            {showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns'}
-          </button>
-        {/if}
         <div class="row-detail-navigation">
           <button type="button" class="ghost row-action" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
@@ -393,6 +387,20 @@
             disabled={!$backend || !$orderedColumns.length} on:click={copyAllFields}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
           </button>
+          {#if $visibleColumns.length < $orderedColumns.length}
+            <button type="button" class="ghost row-action" aria-label={visibilityLabel} title={visibilityLabel}
+              aria-expanded={showHiddenColumns} on:click={toggleHiddenColumns}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                {#if showHiddenColumns}
+                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                  <circle cx="12" cy="12" r="3" />
+                {:else}
+                  <path d="M3 3l18 18M9.5 5.3A10 10 0 0 1 12 5c6.5 0 10 7 10 7s-1 2-3.1 3.9M6.2 6.9C3.5 9 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.8-1.9M10 10a3 3 0 0 0 4 4" />
+                {/if}
+              </svg>
+            </button>
+          {/if}
           <PanelAction icon="close" label="Close" title="Close row details" bind:element={closeButton} on:click={closeCell} />
         </div>
       </div>
@@ -405,9 +413,10 @@
             {@const field = fields.get(column)}
             {@const value = field?.state === 'loaded' ? field.value : undefined}
             {@const label = labelFor(column)}
+            {@const hidden = $hiddenColumns.has(column)}
             <div class="row-detail-field" class:is-focus={column === $expandedCell.columnId} data-column-id={column}>
-              <dt>
-                <span class="row-field-label">{label}{$hiddenColumns.has(column) ? ' (hidden)' : ''}</span>
+              <dt title={hidden ? 'Hidden column' : undefined}>
+                <span class="row-field-label" class:muted={hidden}>{label}</span>
               </dt>
               <dd class="row-field-body">
                 {#if field?.state === 'error'}
@@ -470,7 +479,7 @@
 {/if}
 
 <style>
-  .cell-dialog-header { flex-wrap: wrap; gap: 6px 12px; }
+  .cell-dialog-header { flex-wrap: wrap; gap: 6px 12px; padding: 4px 0 0 12px; }
   .cell-dialog-header .row-detail-title { display: flex; align-items: baseline; gap: 6px; flex: 1 1 150px; min-width: 0; font-size: 14px; font-weight: 600; }
   .separator { color: var(--muted); font-weight: 400; }
   .row-detail-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -484,6 +493,7 @@
   .row-detail-field.is-focus, .row-detail-field:has(.observations) { border-left-color: var(--accent); background: var(--surface-weak); }
   dt { padding: 4px 8px; color: var(--fg); line-height: 20px; }
   .row-field-label { font-size: 11.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .row-field-label.muted { color: var(--muted); font-weight: 400; }
   dd { margin: 0; min-width: 0; }
   .observations { grid-column: 1 / -1; padding-bottom: 5px; }
   .row-field-body { padding: 5px 8px; }
@@ -508,7 +518,6 @@
   }
   @media (max-width: 460px) {
     .cell-dialog-header { gap: 4px; }
-    button.hidden-toggle { font-size: 10.5px; padding: 0 5px; }
     .row-detail-navigation { gap: 1px; }
   }
 </style>

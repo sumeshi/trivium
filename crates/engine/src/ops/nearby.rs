@@ -81,7 +81,7 @@ pub fn open_nearby_csv(
     let source_row = payload.row_index + 1;
     let timestamp_label = &column.label;
     let description = format!(
-        "Nearby events from {} around source row {} ({} · ±{} minutes)",
+        "Nearby events from {} around source row {} ({}, ±{} minutes)",
         source.source_file_name.as_deref().unwrap_or(&source.name),
         source_row,
         timestamp_label,

@@ -12,6 +12,7 @@
   export let id = 'visible-column-menu';
   export let heading = 'Visible columns';
   export let compact = false;
+  export let showLabel = !compact;
   export let title: string | undefined = undefined;
   export let closeLabel: string | undefined = undefined;
 
@@ -88,7 +89,7 @@
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <path d="M9 4v16m6-16v16" />
     </svg>
-    {#if !compact}<span class="tool-label">Columns</span>{/if}
+    {#if showLabel}<span class="tool-label">Columns</span>{/if}
     <span class="count-chip">{count}/{columns.length}</span>
   </button>
   {#if open}

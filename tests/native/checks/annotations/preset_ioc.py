@@ -245,8 +245,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         _assert_rule_switch(web, 0, True)
         assert not web.script("return [...document.querySelectorAll('.ioc-panel button')].some(e=>e.textContent.trim()==='Preview');")
         help_text = web.script("return document.querySelector('[aria-label=\"Rule query 1\"]').title;")
-        assert all(term in help_text for term in ["AND", "OR", "-noise", '"failed login"', "column:value", "@tag:review", "@tag:*"]), help_text
-        assert help_text == web.script("return document.querySelector('[aria-label=\"Search rows\"]').title;"), "IOC queries share the main search's full help"
+        assert help_text and help_text == web.script("return document.querySelector('[aria-label=\"Search rows\"]').title;"), "IOC queries share the main search's full help"
         start = web.checkpoint()
         web.named("Save & apply", ".ioc-panel")
         _notice(web, "2 rows annotated.", exact=False)

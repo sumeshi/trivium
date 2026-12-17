@@ -1,15 +1,17 @@
 export const SEARCH_EXAMPLES = [
-  ['error timeout', 'Both terms (AND)'],
-  ['error | warning', 'Either term (OR)'],
-  ['-noise', 'Exclude rows containing noise'],
-  ['"failed login"', 'Keep the phrase together'],
-  ['-"failed login"', 'Exclude the phrase'],
+  ['alpha bravo', 'Both terms (AND)'],
+  ['alpha | bravo', 'Either term (OR)'],
+  ['-charlie', 'Exclude charlie (NOT)'],
+  ['"alpha bravo"', 'Keep the phrase together'],
+  ['-"alpha bravo"', 'Exclude the phrase'],
   ['column:value', 'Search one named column'],
   ['"Event ID":4624', 'Quote a column name containing spaces'],
-  ['column:"failed login"', 'A phrase in one column'],
+  ['column:"alpha bravo"', 'A phrase in one column'],
   ['@tag:review', 'Rows with the tag review'],
   ['@tag:*', 'Rows with any tag'],
 ] as const;
+
+export const SEARCH_PLACEHOLDER = '"alpha bravo" charlie | delta -echo';
 
 export const SEARCH_SYNTAX_HELP = [
   'Case-insensitive text search.',

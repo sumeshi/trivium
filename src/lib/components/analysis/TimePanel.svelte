@@ -121,7 +121,7 @@
     {:else if loading}
       <p class="condition-count" role="status">Analyzing time…</p>
     {:else if analysis}
-      <p class="condition-count">Missing {analysis.missing.toLocaleString()} · Unparseable {analysis.invalid.toLocaleString()}</p>
+      <p class="condition-count">Missing {analysis.missing.toLocaleString()}, Unparseable {analysis.invalid.toLocaleString()}</p>
       <details class="time-section" bind:open={gapsOpen}>
         <summary>Gaps <span>{analysis.gaps.length.toLocaleString()}</span></summary>
         {#if gapsOpen}<TimeSpanList column={analysis.column} spans={analysis.gaps} kind="gap" />{/if}

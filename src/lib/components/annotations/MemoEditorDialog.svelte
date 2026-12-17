@@ -259,7 +259,7 @@
     on:keydown={handleMemoBackdropKey}
   >
     <div class="dialog-surface cell-dialog memo-dialog">
-      <PanelHeader title={`Note · row ${$memoEditor.rowIndex + 1}`} closeLabel="Close note editor"
+      <PanelHeader title={`Note for row ${$memoEditor.rowIndex + 1}`} closeLabel="Close note editor"
         disabled={memoSaving} on:click={closeMemoEditor} />
       <label class="memo-editor-label">
         <span>Note</span>
