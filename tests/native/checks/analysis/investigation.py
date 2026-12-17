@@ -11,13 +11,14 @@ from row_navigation import open_project, wait_for
 def verify_investigation(web, data, root, evidence):
     dialog = ".investigation"
     cases = []
-    for header, records in [
-        ("time,user,agent", [(1, "abc"), (3, "abc"), (4, "adc")]),
-        ("when,account,client", [(2, "xyz"), (5, "other")]),
+    for header, records, extra in [
+        ("time,user,agent", [(1, "abc"), (3, "abc"), (4, "adc")], 0),
+        ("when,account,client", [(2, "xyz"), (5, "other")], 998),
     ]:
         path = root / f"events-{uuid.uuid4().hex[:8]}.csv"
+        header += "".join(f",field_{i}" for i in range(extra))
         path.write_text(header + "\n" + "".join(
-            f"2026-01-01T00:00:00.00000000{n}Z,token-x7,{agent}\n" for n, agent in records
+            f"2026-01-01T00:00:00.00000000{n}Z,token-x7,{agent}" + ",value" * extra + "\n" for n, agent in records
         ), encoding="utf-8")
         cases.append(web.command("create_project", {"path": str(path)})["meta"])
     first, second = cases
@@ -105,6 +106,27 @@ def verify_investigation(web, data, root, evidence):
     count(5)
     web.tap(web.node(".investigation .controls label input"))
     count(4)
+    assert web.script("return [...document.querySelectorAll('.investigation select option')].map(o=>o.textContent).sort()") == ["time", "when"]
+    picker = f'#event-columns-{second["id"]}'
+    trigger = f'[aria-controls="event-columns-{second["id"]}"]'
+    assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "1000/1000"
+    web.tap(web.node(trigger))
+    web.named("Deselect all", picker)
+    assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "0/1000"
+    web.named("Select all", picker)
+    assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "1000/1000"
+    web.named("Deselect all", picker)
+    web.script("const list=document.querySelector(arguments[0]);list.scrollTop=list.scrollHeight", picker + " ul")
+    wait_for(lambda: web.script("return document.querySelector(arguments[0])?.textContent", picker+" li:last-child label"),
+             lambda text: text == "field_997", "last of 1,000 event fields is reachable")
+    assert web.script("return document.querySelectorAll(arguments[0]).length", picker+" li") < 100
+    web.write(picker + ' input[type=search]', 'client')
+    web.tap(web.node(picker + ' li label'))
+    assert web.script("return document.querySelector(arguments[0])?.checked", picker + ' li input')
+    web.screenshot(evidence / "log-fields.png")
+    web.named("Done", picker)
+    assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "1/1000"
+    count(4)
     web.screenshot(evidence / "log-preview.png")
     previous = _tabs(web)
     web.named("Open in new tab", dialog)
@@ -113,7 +135,7 @@ def verify_investigation(web, data, root, evidence):
     rows = web.command("query_project_rows", {"projectId": result, "offset": 0, "limit": 4})["rows"]
     stamps = [row["cells"]["c000001"]["text"] for row in rows]
     assert [stamp[-2:] for stamp in stamps] == ["1Z", "2Z", "3Z", "4Z"], stamps
-    assert "client=xyz" in rows[1]["cells"]["c000004"]["text"]
+    assert rows[1]["cells"]["c000004"]["text"] == "client=xyz"
     web.click(web.node('.data-row[data-row-index="1"] .stickyData'))
     checkpoint = web.script("return performance.now()")
     web.named("Go to source row", ".row-detail-dialog")

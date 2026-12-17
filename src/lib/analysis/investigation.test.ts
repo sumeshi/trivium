@@ -62,7 +62,7 @@ test("origin lookup reads only trace columns and rejects missing or invalid refe
 
 test("timeline isolates unavailable logs and only recounts changed sources", () => runSvelteTest(String.raw`
 const reads = [];
-const detail = id => ({project:{meta:{id}},columns:['t','u'],columns_meta:[],column_kinds:{t:'datetime'}});
+const detail = id => ({project:{meta:{id}},columns:['t','u','host','client','msg','ip','id','os'],columns_meta:[],column_kinds:{t:'datetime',u:'datetime'}});
 const backend = {
   loadProject: async id => {
     if(id==='broken') throw Error('cannot open');
@@ -90,12 +90,19 @@ try {
   assert.deepEqual(state().unavailable,[{name:'broken',error:'cannot open'}]);
   assert.equal(state().failures.get('retry'),'read failed');
   assert.deepEqual(reads,['first','retry','last']);
+  assert.deepEqual(state().sources[0].times,['t','u']);
   state().submit();assert.equal(submitted,undefined);
   panel.$set({sources:state().sources.map(s=>s.id==='retry'?{...s,time:'u'}:s)});
   await tick();await timer();await tick();
   assert.deepEqual(reads,['first','retry','last','retry']);
   state().submit();
   assert.deepEqual(submitted.logs.map(log=>log.projectId),['first','retry','last']);
+  assert.deepEqual(submitted.logs[0].fields,['u','host','client','msg','ip','id','os']);
+  assert.deepEqual(submitted.logs[1].fields,['t','host','client','msg','ip','id','os']);
+  panel.$set({sources:state().sources.map(s=>s.id==='retry'?{...s,hidden:new Set(['os','host'])}:s)});
+  await tick();state().submit();
+  assert.deepEqual(submitted.logs[1].fields,['t','client','msg','ip','id']);
+  assert.equal(reads.length,4);
   panel.$set({within:false});await tick();await timer();await tick();
   assert.equal(reads.length,7);
 } finally {panel.$destroy();}

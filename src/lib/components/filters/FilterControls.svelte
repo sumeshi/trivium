@@ -3,7 +3,7 @@
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
   import { FLAG_FILTER_OPTIONS } from '../../table/state';
   import { appendEmptyColumnRule } from '../../filters/appliedFilterSummary';
-  import { filterColumnLabels } from '../../columns/columnLabelFilter';
+  import ColumnPicker from './ColumnPicker.svelte';
   import { MAX_GROUP_LEVELS } from '../../analysis/grouping';
   import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../analysis/grouping';
   import type { FlagFilterSelection } from '../../types';
@@ -27,7 +27,7 @@
   import { useWorkspace } from "../../workspace/context";
   const workspace = useWorkspace();
   const {
-    visibleColumns, hiddenColumns, flagFilter, bookmarkedOnly,
+    hiddenColumns, flagFilter, bookmarkedOnly,
     isExporting, projectDetail, columnLabels, conditionTree, search, addTagFilter, makeGroupRulesEditable,
   } = workspace;
 
@@ -49,8 +49,6 @@
   let columnsOpen = false;
   let bookmarkMenuOpen = false;
   let bookmarkPickerEl: HTMLDivElement;
-  let columnPickerEl: HTMLDivElement | null = null;
-  let columnSearch = '';
 
   const groups = [
     { id: 'filters', label: 'Filter', first: 'conditions' },
@@ -252,8 +250,6 @@
   $: selectedFlags = parseFlagFilter($flagFilter) ?? [];
   $: selectedFlagNames = FLAG_FILTER_OPTIONS
     .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label);
-  $: pickerColumns = $projectDetail?.columns ?? [];
-  $: matchingColumns = filterColumnLabels(pickerColumns, $columnLabels, columnSearch);
 
   const toggleFlagMenu = () => {
     flagMenuOpen = !flagMenuOpen;
@@ -274,7 +270,6 @@
     if (!(picker instanceof Element) || !(next instanceof Node) || picker.contains(next)) return;
     if (picker === bookmarkPickerEl) closeBookmarks(false);
     else if (picker === flagPickerEl) flagMenuOpen = false;
-    else if (picker === columnPickerEl) columnsOpen = false;
   };
 
   const toggleBookmarks = async () => {
@@ -293,27 +288,6 @@
     flagFilter.update((current) => toggleFlagFilter(current, value));
   };
 
-  const toggleColumn = (column: string) => {
-    hiddenColumns.update(hidden => {
-      const nextHidden = new Set(hidden);
-      if (nextHidden.has(column)) {
-        nextHidden.delete(column);
-      } else {
-        nextHidden.add(column);
-      }
-      return nextHidden;
-    });
-  };
-
-  const setAllColumns = (visible: boolean) => {
-    hiddenColumns.set(new Set(visible ? [] : $projectDetail?.columns ?? []));
-  };
-
-  const finishChoosingColumns = () => {
-    columnsOpen = false;
-    columnPickerEl?.querySelector('button')?.focus({ preventScroll: true });
-  };
-
   const handleEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
     if (bookmarkMenuOpen) {
@@ -323,8 +297,6 @@
     if (flagMenuOpen) {
       flagMenuOpen = false;
       flagPickerEl?.querySelector('button')?.focus({ preventScroll: true });
-    } else if (columnsOpen) {
-      finishChoosingColumns();
     } else if (!searchControls?.dismissPopover()) {
       if (!activeTool || closeTool()) return;
     }
@@ -354,11 +326,6 @@
       flagMenuOpen = false;
     }
     
-    // Outside click for column picker
-    if (columnsOpen && columnPickerEl && !columnPickerEl.contains(target)) {
-      columnsOpen = false;
-    }
-
     if (!activeTool || event.button !== 0 || event.defaultPrevented || event.detail === 0 || drawerEl?.contains(target)) return;
     // Blank clicks dismiss the tool; controls, selection and drag gestures
     // retain their own actions and focus.
@@ -456,56 +423,9 @@
     <div class="filter-secondary">
     <SearchControls bind:this={searchControls} on:open={() => { flagMenuOpen = columnsOpen = bookmarkMenuOpen = false; }} on:submit />
 
-    <div class="column-picker" bind:this={columnPickerEl} on:focusout={handlePickerFocusout}>
-      <button
-        type="button"
-        class="tool-button"
-        on:click={() => {
-          flagMenuOpen = bookmarkMenuOpen = false;
-          searchControls?.close();
-          columnsOpen = !columnsOpen;
-        }}
-        aria-expanded={columnsOpen}
-        aria-controls="visible-column-menu"
-        aria-label="Choose visible columns"
-        title="Choose visible columns"
-      >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-          <rect x="3" y="4" width="18" height="16" rx="2" />
-          <path d="M9 4v16m6-16v16" />
-        </svg>
-        <span class="tool-label">Columns</span>
-        <span class="count-chip">{$visibleColumns.length}/{$projectDetail?.columns.length ?? 0}</span>
-      </button>
-      {#if columnsOpen}
-        <div class="column-panel" id="visible-column-menu">
-          <div class="column-panel-head">
-            <span>Visible columns</span>
-            <button type="button" class="column-close" title="Close visible columns" on:click={finishChoosingColumns}>Done</button>
-          </div>
-          <div class="column-actions">
-            <button type="button" title="Show every data column" on:click={() => setAllColumns(true)}>Select all</button>
-            <button type="button" title="Hide every data column" on:click={() => setAllColumns(false)}>Deselect all</button>
-          </div>
-          <input class="column-search" type="search" aria-label="Find a column" placeholder="Find column"
-            bind:value={columnSearch} />
-          <ul>
-            {#each matchingColumns as column}
-              <li>
-                <input
-                  type="checkbox"
-                  id="column-{column}"
-                  checked={!$hiddenColumns.has(column)}
-                  on:change={() => toggleColumn(column)}
-                />
-                <label for="column-{column}" title={$columnLabels.get(column)}>{$columnLabels.get(column)}</label>
-              </li>
-            {/each}
-          </ul>
-          {#if matchingColumns.length === 0}<p class="column-empty">No matching columns</p>{/if}
-        </div>
-      {/if}
-    </div>
+    <ColumnPicker columns={$projectDetail?.columns ?? []} labels={$columnLabels} hidden={$hiddenColumns}
+      bind:open={columnsOpen} on:open={() => { flagMenuOpen = bookmarkMenuOpen = false; searchControls?.close(); }}
+      on:change={event => hiddenColumns.set(event.detail)} />
 
     <button type="button" class="tool-button export-button" on:click={() => dispatch('export')} disabled={$isExporting}
       aria-label={$isExporting ? 'Exporting rows' : 'Export rows'} title={$isExporting ? 'Exporting rows…' : 'Export rows to CSV'} aria-busy={$isExporting}>
@@ -694,48 +614,6 @@
     border-radius: 0;
     text-align: left;
     background: transparent;
-    color: var(--muted);
-    font-size: 11px;
-  }
-  .column-panel {
-    max-height: min(440px, 65vh);
-  }
-  .column-actions {
-    display: flex;
-    gap: 6px;
-    padding: 0 6px 7px;
-  }
-  .column-actions button {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 4px 5px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--surface-weak);
-    color: var(--fg);
-    font-size: 11px;
-  }
-  .column-actions button:hover { border-color: var(--accent-border); }
-  .column-search {
-    width: 100%;
-    margin-bottom: 5px;
-    min-height: 27px;
-  }
-  .column-panel ul {
-    min-height: 0;
-  }
-  .column-panel li {
-    padding: 3px 6px;
-    min-height: 25px;
-  }
-  .column-panel li label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .column-empty {
-    margin: 6px;
     color: var(--muted);
     font-size: 11px;
   }

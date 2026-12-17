@@ -3,15 +3,15 @@
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
-  import { configureLog, countLog, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
+  import { configureLog, countLog, eventColumns, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
   import { createLatestRequest } from '../../utils/latestRequest';
+  import ColumnPicker from '../filters/ColumnPicker.svelte';
   import { useWorkspace } from '../../workspace/context';
 
   export let backend: Backend;
   export let projectDetail: LoadProjectResponse;
   export let logs: OpenLog[];
   export let literal = '';
-  export let columnId: string | undefined;
   const dispatch = createEventDispatcher<{ submit: OpenLogsPayload }>();
   const reads = useWorkspace().createReadScope();
   const request = createLatestRequest();
@@ -21,7 +21,6 @@
   let preview = new Map<string, LogInput>();
   let failures = new Map<string, string>();
   let timer: ReturnType<typeof setTimeout>;
-  let editing = '';
   $: total = [...preview.values()].reduce((n, item) => n + item.expectedCount, 0);
 
   async function loadSources() {
@@ -32,7 +31,7 @@
     await scanLogs(logs, current, async log => {
       const active = log.id === projectDetail.project.meta.id;
       const data = active ? projectDetail : await reads.run('schema', backend, id => backend.loadProject(log.id, id));
-      return configureLog(log, data, active ? columnId : undefined);
+      return configureLog(log, data);
     }, (_, source) => result.push(source), (log, error) => failed.push({ name: log.name, error }));
     if (!current()) return;
     sources = result;
@@ -75,7 +74,7 @@
   function submit() {
     const inputs = sources.flatMap(log => {
       const input = preview.get(log.id);
-      return input?.expectedCount ? [{ ...input, fields: log.fields.filter(id => id !== log.time) }] : [];
+      return input?.expectedCount ? [{ ...input, fields: eventColumns(log).filter(id => !log.hidden.has(id)) }] : [];
     });
     if (!loading && !failures.size && inputs.length) dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
   }
@@ -88,30 +87,31 @@
   </div>
   <div class="scroll">
     <table>
-      <thead><tr><th>Log</th><th>Time column</th><th>Events</th><th>Fields</th></tr></thead>
+      <thead><tr><th>Log</th><th>Time column</th><th>Events</th><th>Event fields</th></tr></thead>
       <tbody>
-        {#each sources as log}
+        {#each sources as log (log.id)}
           <tr>
             <td><label title={log.name}><input type="checkbox" disabled={!log.time} bind:checked={log.enabled}/><span>{log.name}</span></label></td>
-            <td><select aria-label={`Time column for ${log.name}`} bind:value={log.time} on:change={event => log.enabled = !!event.currentTarget.value}>
-              <option value="">Choose column…</option>
-              {#each log.columns as id}<option value={id}>{log.labels.get(id)}</option>{/each}
-            </select></td>
+            <td>
+              {#if log.times.length}
+                <select aria-label={`Time column for ${log.name}`} bind:value={log.time} title={log.labels.get(log.time)}>
+                  {#each log.times as id}<option value={id}>{log.labels.get(id)}</option>{/each}
+                </select>
+              {:else}
+                <span class="no-time" title="Set a datetime format in the source tab to include this log.">No datetime column</span>
+              {/if}
+            </td>
             <td class="count">{preview.get(log.id)?.expectedCount.toLocaleString() ?? '—'}</td>
-            <td><button class="ghost compact-action" aria-expanded={editing === log.id} aria-label={`Event fields for ${log.name}`}
-              on:click={() => editing = editing === log.id ? '' : log.id}>{log.fields.filter(id => id !== log.time).length} {editing === log.id ? '▴' : '▾'}</button></td>
+            <td>
+              {#if log.time}
+                <ColumnPicker compact id={`event-columns-${log.id}`} heading={log.name}
+                  columns={eventColumns(log)} labels={log.labels} hidden={log.hidden}
+                  on:change={event => log.hidden = event.detail} />
+              {/if}
+            </td>
           </tr>
           {#if failures.has(log.id)}
             <tr><td colspan="4"><span role="alert">{log.name} · {failures.get(log.id)}</span></td></tr>
-          {/if}
-          {#if editing === log.id}
-            <tr><td colspan="4"><div class="fields">
-              {#each log.columns as id}
-                {#if id !== log.time}
-                  <label><input type="checkbox" value={id} bind:group={log.fields}/>{log.labels.get(id)}</label>
-                {/if}
-              {/each}
-            </div></td></tr>
           {/if}
         {/each}
         {#each unavailable as item}
@@ -130,12 +130,13 @@
 
 <style>
   .literal { max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  table { table-layout: fixed; }
+  table { table-layout: fixed; min-width: 440px; }
   th:nth-child(3), .count { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
-  th:last-child { width: 65px; }
+  th:last-child { width: 126px; }
   td { vertical-align: middle; overflow-wrap: anywhere; }
   td label, select { max-width: 100%; }
-  select { width: 100%; }
+  select { width: 100%; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg); padding: 0 5px; }
+  .no-time { color: var(--muted); }
   label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .primary { margin-left: auto; }
 </style>

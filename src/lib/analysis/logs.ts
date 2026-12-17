@@ -4,9 +4,9 @@ import type { Backend } from "../backend";
 import type { LogInput } from "../generated/engine";
 import type { LoadProjectResponse, QueryFilters } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
-import { initialDatetimeColumn } from "./analysisColumns.ts";
+import { datetimeAnalysisColumns } from "./analysisColumns.ts";
 
-export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string; columnId?: string };
+export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string };
 export type RowTarget = { projectId: string; rowIndex: number };
 export type OpenLog = { id: string; name: string; filters?: QueryFilters };
 
@@ -59,16 +59,18 @@ export async function scanLogs<T extends OpenLog, R>(
   }
 }
 
-export function configureLog(log: OpenLog, detail: LoadProjectResponse, clicked?: string) {
+export function configureLog(log: OpenLog, detail: LoadProjectResponse) {
   const { columns, column_kinds, columns_meta } = detail;
-  const time = initialDatetimeColumn(columns, column_kinds);
+  const times = datetimeAnalysisColumns(columns, column_kinds).inferred;
   const labels = columnPickerLabels(columns, new Map(columns_meta.map(c => [c.id, c.label])));
-  const fields = columns.filter(id => id !== time).slice(0, 5);
-  if (clicked && columns.includes(clicked) && !fields.includes(clicked)) fields.push(clicked);
-  return { ...log, columns, labels, time, enabled: !!time, fields };
+  return { ...log, columns, labels, times, time: times[0] ?? "", enabled: times.length > 0, hidden: new Set<string>() };
 }
 
 export type LogSource = ReturnType<typeof configureLog>;
+
+export function eventColumns(log: LogSource) {
+  return log.columns.filter(id => id !== log.time);
+}
 
 export async function countLog(api: Backend, log: OpenLog, literal: string, requestId: string,
   within = false, time?: string): Promise<LogInput> {

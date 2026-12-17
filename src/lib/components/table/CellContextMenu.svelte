@@ -204,7 +204,7 @@
 
   const searchValue = (across = false) => {
     if (!searchable) return;
-    return withFullValue((value, { columnId }) => {
+    return withFullValue(value => {
       if (!normalizeSearchText(value)) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
         return;
@@ -213,7 +213,7 @@
         dispatch('notify', { message: 'This cell exceeds the 64 KiB search query limit.', tone: 'error' });
         return;
       }
-      if (across) dispatch('investigate', { mode: 'search', value, columnId });
+      if (across) dispatch('investigate', { mode: 'search', value });
       else addFilterCondition('', 'contains', value);
     });
   };

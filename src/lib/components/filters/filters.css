@@ -60,7 +60,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .filter-secondary .column-picker .column-panel ul { flex: 0 0 auto; overflow: visible; }
 }
 
 .row-jump-field {
@@ -140,6 +139,7 @@
   font-size: 11px;
 }
 
+.column-panel .column-search,
 .filters input[type='search'],
 .filters input[type='text'],
 .filters select,
@@ -157,6 +157,7 @@
   outline: none;
 }
 
+.column-search:focus,
 .filters input[type='search']:focus,
 .filters input[type='text']:focus,
 .filters select:focus,

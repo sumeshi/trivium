@@ -279,7 +279,7 @@ assert.deepEqual(disk.hiddenColumns,['c2']);
 `));
 
 test('visible evidence cells follow the saved view and visibility controls while view saving is pending', () => runSvelteTest(projectFixture + String.raw`
-const Controls=await compileHeadless('filters/FilterControls');
+const Controls=await compileHeadless('filters/ColumnPicker');
 for(const action of ['toggle','show-all','save-failure']){
  let finishSave,failSave,observeSave;
  let holdSave=false;
@@ -307,7 +307,8 @@ for(const action of ['toggle','show-all','save-failure']){
  assert.equal(get(workspace.rowsCache).get(0).cells.c2,undefined,'the opened page was fetched while c2 was hidden');
  workspace.toggleRowSelection(0);
  globalThis.__workspace=workspace;
- const controls=await mountHeadless(Controls);
+ const controls=await mountHeadless(Controls,{columns:detail.columns,labels:new Map(),hidden:get(workspace.hiddenColumns)});
+ controls.$on('change',event=>workspace.hiddenColumns.set(event.detail));
  if(action!=='show-all') controls.$capture_state().toggleColumn('c2');
  else controls.$capture_state().setAllColumns(true);
  holdSave=true;

@@ -42,7 +42,7 @@
     <LogSearch {backend} {logs} projectId={projectDetail.project.meta.id} literal={investigation.value ?? ''}
       on:submit on:merge={event => matches = event.detail} />
   {:else}
-    <LogOptions {backend} logs={matches ?? logs} {projectDetail} columnId={investigation.columnId} literal={investigation.value ?? ''} on:submit />
+    <LogOptions {backend} logs={matches ?? logs} {projectDetail} literal={investigation.value ?? ''} on:submit />
   {/if}
 </dialog>
 
