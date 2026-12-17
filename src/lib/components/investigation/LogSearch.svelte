@@ -54,7 +54,10 @@
   </table>
 </div>
 <div class="controls dialog-actions">
-  <span role="status">{total.toLocaleString()} matches in {matched.length} logs · {checked}/{logs.length} checked{#if errors.size} · {errors.size} unavailable{/if}</span>
+  <span role="status">
+    {total.toLocaleString()} {total === 1 ? 'match' : 'matches'} in {matched.length} {matched.length === 1 ? 'log' : 'logs'} ·
+    {checked}/{logs.length} checked{#if errors.size} · {errors.size} unavailable{/if}
+  </span>
   <button class="primary" disabled={!total || checked < logs.length} on:click={() => dispatch('merge', matched)}>Unified timeline…</button>
 </div>
 

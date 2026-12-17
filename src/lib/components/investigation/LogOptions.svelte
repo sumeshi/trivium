@@ -122,7 +122,11 @@
     </table>
   </div>
   <div class="controls dialog-actions">
-    <span role="status">{loading ? 'Counting…' : `${total.toLocaleString()} events with timestamps`}</span>
+    <span role="status">
+      {#if loading}Counting…
+      {:else if total === 1}1 event with a timestamp
+      {:else}{total.toLocaleString()} events with timestamps{/if}
+    </span>
     <button class="primary" disabled={loading || !!failures.size || !total} on:click={submit}>Open in new tab</button>
   </div>
 {:else}
