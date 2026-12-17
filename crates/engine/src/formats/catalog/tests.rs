@@ -77,7 +77,7 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
     let directory = Directory::new();
     let before = list_formats(&directory.0).unwrap();
     let definition = custom("review-marker");
-    let saved = save_format(&directory.0, &definition).unwrap();
+    let saved = save_format(&directory.0, &definition, None).unwrap();
     assert!(!saved.builtin);
     let bytes = fs::read(directory.0.join("review-marker.json")).unwrap();
     assert_eq!(
@@ -95,7 +95,7 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
     assert_eq!(saved.definition.pattern, "MARKER-[0-9]+");
     let mut updated = definition.clone();
     updated.name = "Revised marker".into();
-    save_format(&directory.0, &updated).unwrap();
+    save_format(&directory.0, &updated, Some(&definition)).unwrap();
     assert_eq!(
         list_formats(&directory.0)
             .unwrap()
@@ -105,10 +105,32 @@ fn user_definitions_round_trip_update_and_delete_without_touching_builtins() {
             .name,
         "Revised marker"
     );
-    delete_format(&directory.0, "review-marker").unwrap();
+    assert!(matches!(
+        delete_format(&directory.0, &definition),
+        Err(AppError::CatalogRejected(_))
+    ));
+    assert!(matches!(
+        save_format(&directory.0, &definition, None),
+        Err(AppError::CatalogRejected(_))
+    ));
+    assert!(matches!(
+        save_format(&directory.0, &definition, Some(&definition)),
+        Err(AppError::CatalogRejected(_))
+    ));
+    assert_eq!(
+        stored_definition(&directory.0.join("review-marker.json"))
+            .unwrap()
+            .as_ref(),
+        Some(&updated)
+    );
+    delete_format(&directory.0, &updated).unwrap();
+    assert!(matches!(
+        save_format(&directory.0, &definition, Some(&updated)),
+        Err(AppError::CatalogRejected(_))
+    ));
     assert_eq!(list_formats(&directory.0).unwrap().len(), before.len());
     assert!(!directory.0.join("review-marker.json").exists());
-    delete_format(&directory.0, "review-marker").unwrap();
+    delete_format(&directory.0, &updated).unwrap();
 }
 
 #[test]
@@ -158,7 +180,7 @@ fn copies_keep_the_builtin_capture_semantics_after_saving_and_reading_back() {
         let mut copy = original.clone();
         copy.id = format!("review-{id}-copy");
         copy.name.push_str(" copy");
-        assert!(!save_format(&directory.0, &copy).unwrap().builtin);
+        assert!(!save_format(&directory.0, &copy, None).unwrap().builtin);
         let saved = list_formats(&directory.0)
             .unwrap()
             .into_iter()
@@ -197,7 +219,7 @@ fn changing_a_copied_regex_uses_the_edited_definition() {
     edited.name.push_str(" copy");
     edited.pattern = format!("(?:{})", original.pattern);
     let matcher =
-        CompiledFormat::new(&save_format(&directory.0, &edited).unwrap().definition).unwrap();
+        CompiledFormat::new(&save_format(&directory.0, &edited, None).unwrap().definition).unwrap();
     assert_eq!(
         matcher
             .occurrences(r#"Opened "C:\Program Files\Vendor\Logs""#)
@@ -212,21 +234,21 @@ fn changing_a_copied_regex_uses_the_edited_definition() {
 fn invalid_replacement_preserves_a_saved_user_definition() {
     let directory = Directory::new();
     let definition = custom("preserved");
-    save_format(&directory.0, &definition).unwrap();
+    save_format(&directory.0, &definition, None).unwrap();
     let path = directory.0.join("preserved.json");
     let original = fs::read(&path).unwrap();
     let mut invalid = definition.clone();
     invalid.pattern = "(?=unsupported-lookahead)".into();
     assert!(matches!(
-        save_format(&directory.0, &invalid),
-        Err(AppError::InvalidFormatDefinition(_))
+        save_format(&directory.0, &invalid, None),
+        Err(AppError::CatalogRejected(_))
     ));
     assert_eq!(fs::read(&path).unwrap(), original);
     invalid = definition;
     invalid.schema_version = 2;
     assert!(matches!(
-        save_format(&directory.0, &invalid),
-        Err(AppError::InvalidFormatDefinition(_))
+        save_format(&directory.0, &invalid, None),
+        Err(AppError::CatalogRejected(_))
     ));
     assert_eq!(fs::read(&path).unwrap(), original);
 }
@@ -243,7 +265,7 @@ fn obsolete_capture_examples_remain_editable_when_the_catalog_loads() {
         "examples": [{"text": "alpha beta gamma", "values": ["alpha", "beta"]}]
     }))
     .unwrap();
-    save_format(&directory.0, &custom("other")).unwrap();
+    save_format(&directory.0, &custom("other"), None).unwrap();
     let path = directory.0.join("legacy-word-pair.json");
     let bytes = serde_json::to_vec(&legacy).unwrap();
     fs::write(&path, &bytes).unwrap();
@@ -261,8 +283,8 @@ fn obsolete_capture_examples_remain_editable_when_the_catalog_loads() {
     assert!(error.contains("Legacy word pair"));
     assert!(error.contains("Update the pattern and examples"));
     assert!(matches!(
-        save_format(&directory.0, &entry.definition),
-        Err(AppError::InvalidFormatDefinition(_))
+        save_format(&directory.0, &entry.definition, None),
+        Err(AppError::CatalogRejected(_))
     ));
     assert_eq!(fs::read(path).unwrap(), bytes);
 }
@@ -275,8 +297,8 @@ fn builtins_cannot_be_overridden_or_deleted_and_file_identity_is_checked() {
         .iter()
         .find(|entry| entry.definition.id == "ipv4")
         .unwrap();
-    assert!(save_format(&directory.0, &builtin.definition).is_err());
-    assert!(delete_format(&directory.0, "ipv4").is_err());
+    assert!(save_format(&directory.0, &builtin.definition, None).is_err());
+    assert!(delete_format(&directory.0, &builtin.definition).is_err());
     assert!(!directory.0.exists());
     fs::create_dir_all(&directory.0).unwrap();
     fs::write(
@@ -316,8 +338,11 @@ fn invalid_and_nonportable_ids_cannot_escape_the_managed_directory() {
         "trailing.",
     ] {
         assert!(validate_format_id(id).is_err(), "{id:?}");
-        assert!(save_format(&directory.0, &custom(id)).is_err(), "{id:?}");
-        assert!(delete_format(&directory.0, id).is_err(), "{id:?}");
+        assert!(
+            save_format(&directory.0, &custom(id), None).is_err(),
+            "{id:?}"
+        );
+        assert!(delete_format(&directory.0, &custom(id)).is_err(), "{id:?}");
     }
     assert!(!directory.0.exists());
     assert!(validate_format_id("user_ipv4-2").is_ok());
@@ -353,7 +378,7 @@ fn managed_directory_and_definition_symlinks_are_rejected() {
     let root_link = directory.0.join("linked");
     symlink(&outside, &root_link).unwrap();
     assert!(matches!(
-        save_format(&root_link, &custom("marker")),
+        save_format(&root_link, &custom("marker"), None),
         Err(AppError::Message(_))
     ));
     assert!(list_formats(&root_link).is_err());
@@ -364,8 +389,8 @@ fn managed_directory_and_definition_symlinks_are_rejected() {
     fs::write(&original, &bytes).unwrap();
     symlink(&original, root.join("marker.json")).unwrap();
     assert!(list_formats(&root).is_err());
-    assert!(save_format(&root, &custom("marker")).is_err());
-    assert!(delete_format(&root, "marker").is_err());
+    assert!(save_format(&root, &custom("marker"), None).is_err());
+    assert!(delete_format(&root, &custom("marker")).is_err());
     assert_eq!(fs::read(&original).unwrap(), bytes);
 }
 
@@ -378,7 +403,7 @@ fn validation_capture_and_examples_round_trip_as_a_complete_definition_snapshot(
         "examples": [{"text": "日本語 2001:db8::1", "values": ["2001:db8::1"]}]
     }))
     .unwrap();
-    let saved = save_format(&directory.0, &definition).unwrap();
+    let saved = save_format(&directory.0, &definition, None).unwrap();
     assert_eq!(saved.definition, definition);
     let reopened = list_formats(&directory.0).unwrap();
     let stored = reopened

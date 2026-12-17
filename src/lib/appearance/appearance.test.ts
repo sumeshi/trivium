@@ -485,7 +485,7 @@ test("late catalog startup reads cannot replace a newly imported definition with
     const gate = deferred();
     let reading = false;
     f.readHandler(async (path, value) => {
-      if (path === "/managed/themes/catalog-race-theme.json") { reading = true; await gate.promise; }
+      if (!reading && path === "/managed/themes/catalog-race-theme.json") { reading = true; await gate.promise; }
       return value;
     });
     const initial = initTheme();

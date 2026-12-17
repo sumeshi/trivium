@@ -37,11 +37,11 @@ test("catalog mutations serialize without changing frozen definitions already ap
   const service = backend({ saveFormat: async format => {
     order.push(`save:${format.name}`);
     return format.name === "first" ? first.promise : { definition: format, builtin: false };
-  }, deleteFormat: async id => { order.push(`delete:${id}`); } });
+  }, deleteFormat: async expected => { order.push(`delete:${expected.id}`); } });
   await ensureFormatsLoaded(service);
   const frozen = structuredClone(get(formats)[0].definition);
   const saving = saveCustomFormat(service, { ...definition, name: "first" }, definition);
-  const deleting = deleteCustomFormat(service, definition.id);
+  const deleting = deleteCustomFormat(service, definition);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(order, ["save:first"]);
   first.resolve({ ...entry, definition: { ...definition, name: "first" } });

@@ -38,7 +38,7 @@ pub async fn import_iocs(
         // A pre-write rejection still finishes in case order, without being
         // recorded as a failed save by the worker.
         match prepared {
-            Ok(import) => import.save().map(Ok),
+            Ok(import) => ioc_rule_outcome(import.save()),
             Err(error) => Ok(Err(ImportFailure::Source {
                 message: error.into(),
             })),
@@ -70,7 +70,7 @@ pub async fn export_iocs(
     .map_err(ImportFailure::Other)?
 }
 
-fn ioc_rule_outcome(result: Result<(), AppError>) -> Result<Result<(), ImportFailure>, AppError> {
+fn ioc_rule_outcome<T>(result: Result<T, AppError>) -> Result<Result<T, ImportFailure>, AppError> {
     match result {
         Err(AppError::InvalidIocRules(message)) => Ok(Err(ImportFailure::Source { message })),
         result => result.map(Ok),

@@ -554,6 +554,7 @@ fn portable_rules_follow_exact_columns_but_not_calendar_labels_or_missing_marker
                 &store,
                 ops::iocs::ImportIocsPayload {
                     project_id: target,
+                    expected: vec![],
                     path: rules.to_string_lossy().into_owned(),
                 },
             );

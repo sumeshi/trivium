@@ -233,6 +233,31 @@ where
         .ok_or_else(|| "Storage worker stopped before returning a result.".to_string())?
 }
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum CatalogWriteFailure {
+    Rejected {
+        #[serde(rename = "catalogError")]
+        message: String,
+    },
+    Other(String),
+}
+
+pub(super) async fn run_catalog_write<T, F>(work: F) -> Result<T, CatalogWriteFailure>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, AppError> + Send + 'static,
+{
+    run_storage(Uuid::nil(), move || match work() {
+        Err(AppError::CatalogRejected(message)) => {
+            Ok(Err(CatalogWriteFailure::Rejected { message }))
+        }
+        result => result.map(Ok),
+    })
+    .await
+    .map_err(CatalogWriteFailure::Other)?
+}
+
 pub(crate) async fn run_storage_read<T, F>(project: Uuid, work: F) -> Result<T, String>
 where
     T: Send + 'static,

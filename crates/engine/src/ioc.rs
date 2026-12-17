@@ -4,6 +4,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use csv::{ReaderBuilder, WriterBuilder};
 
+use crate::error::AppError;
 use crate::export::limited::write_limited;
 use crate::flags::normalize_flag_value;
 use crate::import::csv::{PhysicalPositions, QuoteCheckedReader};
@@ -25,17 +26,37 @@ pub fn load_ioc_entries(project_dir: &Path) -> Result<Vec<IocEntry>> {
     serde_json::from_slice(&data).context("failed to parse saved IOC definitions")
 }
 
-pub fn save_ioc_entries(project_dir: &Path, entries: &[IocEntry]) -> Result<()> {
+pub fn save_ioc_entries(
+    project_dir: &Path,
+    entries: &[IocEntry],
+    expected: &[IocEntry],
+) -> Result<(), AppError> {
     // Validate the entire replacement before writing any project setting.
     // Clone one definition at a time, never the entire unbounded input slice.
     let entries = prepare_ioc_iter(entries.iter().cloned(), |_, _| Ok(()))?;
-    save_prepared_ioc_entries(project_dir, &entries)
+    save_prepared_ioc_entries(project_dir, &entries, expected)
 }
 
-pub(crate) fn save_prepared_ioc_entries(project_dir: &Path, entries: &[IocEntry]) -> Result<()> {
+pub(crate) fn save_prepared_ioc_entries(
+    project_dir: &Path,
+    entries: &[IocEntry],
+    expected: &[IocEntry],
+) -> Result<(), AppError> {
     check_ioc_rule_count(entries.len())?;
     let data = serde_json::to_vec(entries).context("failed to serialize ioc entries")?;
-    crate::storage::save_setting_bytes(project_dir, "iocs", &data)
+    let saved = crate::storage::save_setting_bytes_checked(project_dir, "iocs", &data, |old| {
+        let current: Vec<IocEntry> = old
+            .map(serde_json::from_slice)
+            .transpose()?
+            .unwrap_or_default();
+        Ok(current == expected || current == entries)
+    })?;
+    if !saved {
+        return Err(AppError::InvalidIocRules(
+            "IOC rules changed. Reload the project to see the latest rules.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Reads portable CSV definitions. Cell columns here are source names/pointers;

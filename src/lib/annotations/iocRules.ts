@@ -115,19 +115,18 @@ export interface ApplyIocRuleArgs extends SaveIocsArgs {
 }
 
 export type IocApplyProgress = (step: { kind: "definitions-saved" } | { kind: "annotations-saved"; updated: number }) => void;
-export type IocApplyResult = { entries: IocEntry[]; updated: number } | { statusError: string; updated: number };
+export type IocApplyResult = { entries: IocEntry[]; updated: number } | { statusError: unknown; updated: number };
 
 /** Runs inside the caller's annotation queue reservation. */
 export async function persistAndApplyIocRule(
   api: Pick<Backend, "saveIocs" | "bulkApply">,
-  { projectId, entries, index, saveDefinitions }: ApplyIocRuleArgs,
+  { projectId, entries, expected, index, saveDefinitions }: ApplyIocRuleArgs,
   progress: IocApplyProgress,
 ): Promise<IocApplyResult> {
   const bulkArgs = iocBulkArgs(projectId, entries[index]);
-  if (saveDefinitions) {
-    await api.saveIocs({ projectId, entries });
-    progress({ kind: "definitions-saved" });
-  }
+  // An unchanged rule must still match the saved definitions before applying it.
+  await api.saveIocs({ projectId, entries, expected });
+  if (saveDefinitions) progress({ kind: "definitions-saved" });
   let result;
   try {
     result = await api.bulkApply(bulkArgs, () => true);
@@ -144,10 +143,10 @@ export async function persistAndApplyIocRule(
     return definition;
   });
   try {
-    await api.saveIocs({ projectId, entries: completed });
+    await api.saveIocs({ projectId, entries: completed, expected: entries });
   } catch (error) {
     // An export can still read the committed annotations if only this setting failed.
-    return { statusError: errorMessage(error), updated };
+    return { statusError: error, updated };
   }
   return { entries: completed, updated };
 }

@@ -58,15 +58,17 @@ export function saveCustomFormat(
 ): Promise<FormatCatalogEntry | null> {
   const snapshot = structuredClone(definition);
   const originalKey = original && formatDefinitionKey(original);
+  const editing = original?.id === snapshot.id;
   return enqueue(async () => {
     await ensureFormatsLoaded(backend);
     const existing = get(formats).find(entry => entry.definition.id === snapshot.id);
     if (existing && !existing.builtin) {
       const existingKey = formatDefinitionKey(existing.definition);
-      if (existingKey === formatDefinitionKey(snapshot)) return existing;
-      if (existingKey !== originalKey && !await confirmReplace(existing.definition.name)) return null;
+      if (existingKey !== formatDefinitionKey(snapshot) && existingKey !== originalKey
+        && !await confirmReplace(existing.definition.name)) return null;
     }
-    const entry = await backend.saveFormat(snapshot);
+    if (!existing && editing) throw new Error("This pattern was deleted. Save a copy with another ID.");
+    const entry = await backend.saveFormat(snapshot, existing?.definition ?? null);
     if (activeBackend === backend) {
       // A reload may have read the directory before this write committed.
       revision += 1;
@@ -80,13 +82,14 @@ export function saveCustomFormat(
   });
 }
 
-export function deleteCustomFormat(backend: FormatCatalogBackend, id: string): Promise<void> {
+export function deleteCustomFormat(backend: FormatCatalogBackend, definition: FormatDefinition): Promise<void> {
+  const expected = structuredClone(definition);
   return enqueue(async () => {
     await ensureFormatsLoaded(backend);
-    await backend.deleteFormat(id);
+    await backend.deleteFormat(expected);
     if (activeBackend === backend) {
       revision += 1;
-      formats.update(current => current.filter(entry => entry.definition.id !== id));
+      formats.update(current => current.filter(entry => entry.definition.id !== expected.id));
     }
   });
 }

@@ -9,6 +9,16 @@ export function errorMessage(error: unknown, fallback = "Operation failed."): st
   return fallback;
 }
 
+export class CatalogRejectedError extends Error {}
+
+export function rethrowCatalogError(error: unknown): never {
+  if (typeof error === "object" && error !== null && "catalogError" in error
+    && typeof error.catalogError === "string") {
+    throw new CatalogRejectedError(error.catalogError);
+  }
+  throw error;
+}
+
 export function isMemoConflict(error: unknown): boolean {
   return errorMessage(error) === "The saved note changed. Review it before saving again.";
 }

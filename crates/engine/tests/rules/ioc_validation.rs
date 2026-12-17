@@ -142,7 +142,7 @@ fn crlf_csv_preserves_literal_cell_newlines_without_normalizing_source_values() 
 fn preparing_a_valid_import_leaves_saved_rules_unchanged_until_commit() {
     let (root, store, id) = setup();
     let project_dir = store.project_dir(&id);
-    save_ioc_entries(&project_dir, &[rule("critical")]).unwrap();
+    save_ioc_entries(&project_dir, &[rule("critical")], &[]).unwrap();
     let source = root.path().join("rules.csv");
     fs::write(
         &source,
@@ -153,6 +153,7 @@ fn preparing_a_valid_import_leaves_saved_rules_unchanged_until_commit() {
         &store,
         ImportIocsPayload {
             project_id: id,
+            expected: load_ioc_entries(&project_dir).unwrap(),
             path: source.to_string_lossy().into(),
         },
     )
@@ -167,10 +168,52 @@ fn preparing_a_valid_import_leaves_saved_rules_unchanged_until_commit() {
 }
 
 #[test]
+fn stale_edits_and_prepared_imports_cannot_overwrite_newer_rules() {
+    let (root, store, id) = setup();
+    let dir = store.project_dir(&id);
+    let source = root.path().join("rules.csv");
+    fs::write(
+        &source,
+        "flag,tag,query,column,value\nsafe,imported,notepad,,\n",
+    )
+    .unwrap();
+    let prepared = prepare_ioc_import(
+        &store,
+        ImportIocsPayload {
+            project_id: id,
+            expected: vec![],
+            path: source.to_string_lossy().into(),
+        },
+    )
+    .unwrap();
+    let save = |entries| {
+        save_iocs(
+            &store,
+            SaveIocsPayload {
+                project_id: id,
+                expected: vec![],
+                entries,
+            },
+        )
+    };
+    let latest = vec![rule("critical")];
+    save(latest.clone()).unwrap();
+    save(latest.clone()).unwrap();
+    for error in [save(vec![]).unwrap_err(), prepared.save().unwrap_err()] {
+        assert!(matches!(
+            error,
+            trivium_engine::error::AppError::InvalidIocRules(_)
+        ));
+        assert!(error.to_string().contains("changed"));
+    }
+    assert_eq!(load_ioc_entries(&dir).unwrap(), latest);
+}
+
+#[test]
 fn failed_import_and_save_preserve_the_complete_existing_rule_set() {
     let (root, store, id) = setup();
     let project_dir = store.project_dir(&id);
-    save_ioc_entries(&project_dir, &[rule("critical")]).unwrap();
+    save_ioc_entries(&project_dir, &[rule("critical")], &[]).unwrap();
     let before = load_setting_bytes(&project_dir, "iocs").unwrap().unwrap();
     let source = root.path().join("invalid.csv");
     fs::write(
@@ -182,6 +225,7 @@ fn failed_import_and_save_preserve_the_complete_existing_rule_set() {
         &store,
         ImportIocsPayload {
             project_id: id,
+            expected: load_ioc_entries(&project_dir).unwrap(),
             path: source.to_string_lossy().into(),
         },
     )
@@ -199,6 +243,7 @@ fn failed_import_and_save_preserve_the_complete_existing_rule_set() {
         &store,
         SaveIocsPayload {
             project_id: id,
+            expected: load_ioc_entries(&project_dir).unwrap(),
             entries: vec![rule("safe"), rule("critcal")],
         },
     )
@@ -212,7 +257,7 @@ fn failed_import_and_save_preserve_the_complete_existing_rule_set() {
         load_setting_bytes(&project_dir, "iocs").unwrap().unwrap(),
         before
     );
-    assert!(save_ioc_entries(&project_dir, &[rule("")]).is_err());
+    assert!(save_ioc_entries(&project_dir, &[rule("")], &[]).is_err());
     assert_eq!(
         load_setting_bytes(&project_dir, "iocs").unwrap().unwrap(),
         before
@@ -244,6 +289,7 @@ fn corrupt_rules_remain_visible_without_blocking_the_case_or_becoming_safe() {
         &store,
         SaveIocsPayload {
             project_id: id,
+            expected: load_ioc_entries(&project_dir).unwrap(),
             entries: loaded.iocs
         }
     )

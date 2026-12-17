@@ -1,7 +1,4 @@
-use std::{
-    fs,
-    path::Path,
-};
+use std::{fs, path::Path};
 use trivium_engine::annotation::AnnotationPatch;
 
 use serde_json::Value;
@@ -104,6 +101,8 @@ impl Fixture {
             &self.store,
             SaveIocsPayload {
                 project_id: self.id,
+                expected: trivium_engine::ioc::load_ioc_entries(&self.store.project_dir(&self.id))
+                    .unwrap(),
                 entries,
             },
         )
@@ -114,6 +113,8 @@ impl Fixture {
             &self.store,
             ImportIocsPayload {
                 project_id: self.id,
+                expected: trivium_engine::ioc::load_ioc_entries(&self.store.project_dir(&self.id))
+                    .unwrap(),
                 path: path.to_string_lossy().into(),
             },
         )

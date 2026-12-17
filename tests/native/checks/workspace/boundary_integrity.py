@@ -36,7 +36,7 @@ def _rejected(web, name: str, payload: dict, expected_errors: list[dict]) -> Non
 
 def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
     saved = [{"flag": "critical", "tag": "review", "query": "message:match"}]
-    web.command("save_iocs", {"projectId": owner, "entries": saved})
+    web.command("save_iocs", {"projectId": owner, "entries": saved, "expected": []})
     # Direct setup writes do not update the active case's owned editor draft.
     # Reload through the UI before checking its saved baseline.
     start = web.checkpoint()
@@ -52,14 +52,14 @@ def _ioc_queries(web, owner: str, root: Path, report: dict) -> None:
     expected_errors = report.setdefault("boundary_expected_errors", [])
     for index, query in enumerate(["|", "||", '""']):
         invalid = [{"flag": "critical", "tag": "broken", "query": query}]
-        _rejected(web, "save_iocs", {"projectId": owner, "entries": invalid}, expected_errors)
+        _rejected(web, "save_iocs", {"projectId": owner, "entries": invalid, "expected": saved}, expected_errors)
         source = root / f"invalid-query-{index}.csv"
         with source.open("w", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle)
             writer.writerow(["flag", "tag", "query", "column", "value"])
             writer.writerow(["critical", "broken", query, "", ""])
         approve_test_input(web, source)
-        _rejected(web, "import_iocs", {"projectId": owner, "path": str(source)}, expected_errors)
+        _rejected(web, "import_iocs", {"projectId": owner, "path": str(source), "expected": saved}, expected_errors)
         args = {**preview_args, "search": query}
         _rejected(web, "bulk_preview", args, expected_errors)
         _rejected(web, "bulk_update", {**args, "previewToken": token}, expected_errors)

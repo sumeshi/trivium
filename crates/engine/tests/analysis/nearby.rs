@@ -150,6 +150,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
             &store,
             ImportIocsPayload {
                 project_id: project.id,
+                expected: vec![],
                 path: rules.clone(),
             },
         )

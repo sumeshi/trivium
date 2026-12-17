@@ -585,4 +585,6 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
                 web.named(f"Close {source.name}")
             delete_fixture_project(web, project_id)
             if custom_id:
-                web.command("delete_format", {"id": custom_id})
+                definition = next(entry["definition"] for entry in web.command("list_formats")
+                                  if entry["definition"]["id"] == custom_id)
+                web.command("delete_format", {"expected": definition})

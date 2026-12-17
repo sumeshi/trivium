@@ -2,10 +2,15 @@
 use std::{fs, path::Path};
 
 use tauri::Manager;
-use trivium_engine::{error::AppError, storage::write_file_atomic};
-use uuid::Uuid;
+use trivium_engine::{
+    error::AppError,
+    storage::{lock_catalog, write_file_atomic},
+};
 
-use super::storage_worker::run_storage;
+use super::{
+    bounded_file::{read_text, ImportTextKind},
+    storage_worker::{run_catalog_write, CatalogWriteFailure},
+};
 
 const MAX_THEME_BYTES: usize = 65_536;
 const MAX_USER_THEMES: usize = 128;
@@ -49,7 +54,12 @@ fn validate_profile(id: &str, text: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn save_profile(directory: &Path, id: &str, text: &str) -> Result<(), AppError> {
+fn save_profile(
+    directory: &Path,
+    id: &str,
+    text: &str,
+    expected: Option<&str>,
+) -> Result<(), AppError> {
     validate_profile(id, text)?;
     match fs::symlink_metadata(directory) {
         Ok(metadata) if metadata.file_type().is_dir() => {}
@@ -59,14 +69,25 @@ fn save_profile(directory: &Path, id: &str, text: &str) -> Result<(), AppError> 
         }
         Err(failure) => return Err(AppError::Other(failure.into())),
     }
+    let _lock = lock_catalog(directory)?;
     let destination = directory.join(format!("{id}.json"));
-    let replacing = match fs::symlink_metadata(&destination) {
-        Ok(metadata) if metadata.file_type().is_file() => true,
+    let current = match fs::symlink_metadata(&destination) {
+        Ok(metadata) if metadata.file_type().is_file() => {
+            Some(read_text(&destination, ImportTextKind::Theme).map_err(error)?)
+        }
         Ok(_) => return Err(error("A theme profile must be an ordinary JSON file.")),
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => false,
+        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => None,
         Err(failure) => return Err(AppError::Other(failure.into())),
     };
-    if !replacing {
+    if current.as_deref() == Some(text) {
+        return Ok(());
+    }
+    if current.as_deref() != expected {
+        return Err(AppError::CatalogRejected(
+            "This theme changed. Reopen Trivium to load the latest colors.".into(),
+        ));
+    }
+    if current.is_none() {
         let mut count = 0;
         for entry in fs::read_dir(directory).map_err(|error| AppError::Other(error.into()))? {
             let entry = entry.map_err(|error| AppError::Other(error.into()))?;
@@ -95,13 +116,16 @@ pub async fn save_theme_profile(
     app: tauri::AppHandle,
     id: String,
     text: String,
-) -> Result<(), String> {
+    expected: Option<String>,
+) -> Result<(), CatalogWriteFailure> {
     let directory = app
         .path()
         .app_local_data_dir()
-        .map_err(|error| format!("Could not locate theme storage: {error}"))?
+        .map_err(|error| {
+            CatalogWriteFailure::Other(format!("Could not locate theme storage: {error}"))
+        })?
         .join("themes");
-    run_storage(Uuid::nil(), move || save_profile(&directory, &id, &text)).await
+    run_catalog_write(move || save_profile(&directory, &id, &text, expected.as_deref())).await
 }
 
 #[cfg(test)]

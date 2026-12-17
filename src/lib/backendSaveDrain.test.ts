@@ -58,8 +58,8 @@ test("only edits that can change membership delay the export counts", async () =
 const directMutations: Array<{ command: string; start: (backend: Backend) => Promise<unknown> }> = [
   { command: "create_project", start: backend => backend.createProject({ path: "/synthetic/input.csv" }) },
   { command: "delete_project", start: backend => backend.deleteProject("drain-case") },
-  { command: "save_iocs", start: backend => backend.saveIocs({ projectId: "drain-case", entries: [] }) },
-  { command: "import_iocs", start: backend => backend.importIocs({ projectId: "drain-case", path: "/synthetic/rules.csv" }) },
+  { command: "save_iocs", start: backend => backend.saveIocs({ expected: [], projectId: "drain-case", entries: [] }) },
+  { command: "import_iocs", start: backend => backend.importIocs({ expected: [], projectId: "drain-case", path: "/synthetic/rules.csv" }) },
   { command: "export_iocs", start: backend => backend.exportIocs({ projectId: "drain-case", destination: "/synthetic/rules.csv" }) },
   { command: "save_preset", start: backend => backend.savePreset({ projectId: "drain-case", hiddenColumns: [], destination: "/synthetic/view.json" }) },
 ];
@@ -79,7 +79,7 @@ test("pattern catalog reads and invalid definitions do not poison close, but act
       }
       assert.equal(command, "save_format");
       await gate.promise;
-      throw mode === "validation" ? { formatError: message } : message;
+      throw mode === "validation" ? { catalogError: message } : message;
     }, async backend => {
       const saving = assert.rejects(saveCustomFormat(backend, definition, null), new RegExp(message.replace(/[.]/g, "\\.")));
       let settled = false;
@@ -132,7 +132,7 @@ test("a caught direct storage failure still prevents a normal close", async () =
     assert.equal(command, "save_iocs");
     throw new Error("synthetic database failure");
   }, async backend => {
-    await assert.rejects(backend.saveIocs({ projectId: "failed-case", entries: [] }), /database failure/);
+    await assert.rejects(backend.saveIocs({ expected: [], projectId: "failed-case", entries: [] }), /database failure/);
     await assert.rejects(flushAllSaves(), /save or export failed/);
     await flushAllSaves();
   });
@@ -147,7 +147,7 @@ test("IOC import validation leaves close available but an actual write failure b
     let closeSettled = false;
     await withBackend(async (command, args) => {
       assert.equal(command, "import_iocs");
-      assert.deepEqual(args, { payload: { projectId, path: "/approved/rules.csv" } });
+      assert.deepEqual(args, { payload: { projectId, path: "/approved/rules.csv", expected: [existing] } });
       await gate.promise;
       throw rejection;
     }, async backend => {
@@ -192,7 +192,7 @@ test("an invalid IOC query can be corrected without poisoning export or close", 
     const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
     editor.initialize(projectId, []);
     const invalid: IocEntry = { flag: "critical", tag: "review", query: "hostname:alpha" };
-    await assert.rejects(backend.saveIocs({ projectId, entries: [invalid] }), /unknown query column/);
+    await assert.rejects(backend.saveIocs({ expected: [], projectId, entries: [invalid] }), /unknown query column/);
     await assert.rejects(backend.exportIocs({ projectId, entries: [invalid], destination: "/synthetic/iocs.csv" }), /unknown query column/);
     const id = editor.add();
     editor.update(id, "query", invalid.query);
@@ -335,32 +335,42 @@ test("Save & apply reserves the case before the first IOC write and drains befor
   });
 });
 
-test("an IOC status write failure keeps committed annotations exportable and signals the save failure at close", async () => {
-  const projectId = "ioc-status-failure";
-  const rule: IocEntry = { flag: "critical", tag: "test", query: "message:beacon", pendingApply: true };
-  const order: string[] = [];
-  await withBackend(command => {
-    order.push(command);
-    if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
-    if (command === "bulk_update") return { updated: 1 };
-    if (command === "save_iocs") throw new Error("disk full");
-    assert.equal(command, "export_project");
-    return { rows: 1 };
-  }, async backend => {
-    const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
-    const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
-    editor.initialize(projectId, [rule]);
-    editor.selectForApply(get(editor.state).entries[0].id!, true);
-    const applying = editor.save();
-    const exporting = backend.exportProject({ projectId, destination: "/synthetic/ioc-result.csv" });
-    const [saved, result] = await Promise.all([applying, exporting]);
-    assert.equal(saved, false);
-    assert.equal(result.rows, 1);
-    assert.deepEqual(order, ["bulk_preview", "bulk_update", "save_iocs", "export_project"]);
-    await assert.rejects(flushAllSaves(), /save or export failed/);
-    editor.dispose();
+for (const conflict of [true, false]) {
+  test(`IOC status ${conflict ? "conflict" : "write failure"} keeps annotations exportable and only disk failures block close`, async () => {
+    const projectId = "ioc-status-failure";
+    const rule: IocEntry = { flag: "critical", tag: "test", query: "message:beacon", pendingApply: true };
+    const order: string[] = [];
+    await withBackend(command => {
+      order.push(command);
+      if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
+      if (command === "bulk_update") return { updated: 1 };
+      if (command === "save_iocs") {
+        if (order.includes("bulk_update")) throw conflict ? { sourceError: "IOC rules changed." } : new Error("disk full");
+        return;
+      }
+      assert.equal(command, "export_project");
+      return { rows: 1 };
+    }, async backend => {
+      const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
+      const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
+      editor.initialize(projectId, [rule]);
+      editor.selectForApply(get(editor.state).entries[0].id!, true);
+      const applying = editor.save();
+      const exporting = backend.exportProject({ projectId, destination: "/synthetic/ioc-result.csv" });
+      const [saved, result] = await Promise.all([applying, exporting]);
+      assert.equal(saved, false);
+      assert.equal(result.rows, 1);
+      assert.deepEqual(order, ["save_iocs", "bulk_preview", "bulk_update", "save_iocs", "export_project"]);
+      if (conflict) {
+        assert.match(get(editor.state).error, /IOC rules changed/);
+        await flushAllSaves();
+      } else {
+        await assert.rejects(flushAllSaves(), /save or export failed/);
+      }
+      editor.dispose();
+    });
   });
-});
+}
 
 test("an accepted view queue dispatches its deferred native save after admission is sealed", async () => {
   const gate = deferred();

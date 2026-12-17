@@ -58,7 +58,7 @@ impl Fixture {
             },
         )
         .unwrap();
-        save_ioc_entries(&store.project_dir(&id), &[rule("notepad")]).unwrap();
+        save_ioc_entries(&store.project_dir(&id), &[rule("notepad")], &[]).unwrap();
         Self { root, store, id }
     }
 
@@ -160,6 +160,7 @@ fn invalid_ioc_queries_cannot_replace_saved_rules_or_mutate_annotations() {
             &f.store,
             SaveIocsPayload {
                 project_id: f.id,
+                expected: load_ioc_entries(&f.store.project_dir(&f.id)).unwrap(),
                 entries: vec![rule("notepad"), rule(query)],
             },
         )
@@ -188,6 +189,7 @@ fn invalid_ioc_queries_cannot_replace_saved_rules_or_mutate_annotations() {
             &f.store,
             ImportIocsPayload {
                 project_id: f.id,
+                expected: load_ioc_entries(&f.store.project_dir(&f.id)).unwrap(),
                 path: source.to_string_lossy().into(),
             },
         )
@@ -247,6 +249,7 @@ fn unknown_and_ambiguous_ioc_scopes_fail_before_saving_or_exporting() {
                 &f.store,
                 SaveIocsPayload {
                     project_id: f.id,
+                    expected: load_ioc_entries(&f.store.project_dir(&f.id)).unwrap(),
                     entries: entries.clone(),
                 },
             )
@@ -283,6 +286,7 @@ fn unknown_and_ambiguous_ioc_scopes_fail_before_saving_or_exporting() {
         &f.store,
         SaveIocsPayload {
             project_id: f.id,
+            expected: load_ioc_entries(&f.store.project_dir(&f.id)).unwrap(),
             entries,
         },
     )
@@ -305,6 +309,7 @@ fn unknown_and_ambiguous_ioc_scopes_fail_before_saving_or_exporting() {
         &f.store,
         ImportIocsPayload {
             project_id: f.id,
+            expected: load_ioc_entries(&f.store.project_dir(&f.id)).unwrap(),
             path: destination.to_string_lossy().into(),
         },
     )
@@ -342,6 +347,7 @@ fn corrupt_queries_remain_editable_without_applying_or_blocking_case_load() {
         &f.store,
         SaveIocsPayload {
             project_id: f.id,
+            expected: load_ioc_entries(&f.store.project_dir(&f.id)).unwrap(),
             entries: loaded.iocs
         }
     )

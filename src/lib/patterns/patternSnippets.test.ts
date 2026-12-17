@@ -92,7 +92,7 @@ for(const valid of [true,false]){
   assert.equal(command,'save_format');
   started();
   await nativeReply;
-  if(!valid)throw {formatError:'Invalid expression.'};
+  if(!valid)throw {catalogError:'Invalid expression.'};
   return {definition:args.payload.definition,builtin:false};
  });
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
@@ -177,7 +177,7 @@ for(const success of [false,true]){
  const running=actions.storePattern({currentTarget:saveButton});
  await entered;
  document.activeElement=body;
- if(success)resolveCall();else rejectCall({formatError:'Invalid expression.'});
+ if(success)resolveCall();else rejectCall({catalogError:'Invalid expression.'});
  await running;
  assert.equal(document.activeElement,success?editButton:saveButton);
  assert.equal(panel.$capture_state().editing,success?null:'json');

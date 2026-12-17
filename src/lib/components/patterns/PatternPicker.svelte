@@ -108,7 +108,7 @@
     const service = get(backend);
     if (!service || busy || entry.builtin) return;
     busy = true; error = '';
-    try { await deleteCustomFormat(service, entry.definition.id); }
+    try { await deleteCustomFormat(service, entry.definition); }
     catch (reason) { if (!destroyed) error = errorMessage(reason, 'Could not delete pattern.'); }
     finally { if (!destroyed) busy = false; }
   }

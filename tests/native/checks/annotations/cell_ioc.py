@@ -332,7 +332,7 @@ def verify_compact_ioc_list(web, owner: str, root: Path, evidence: Path, report:
     assert web.script("return document.querySelector('[aria-label=\"Rule tag 36\"]').value;") == canonical[-1]["tag"]
     assert web.command("load_project", {"projectId": owner}, request=True)["iocs"] == canonical
     assert web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 10})["rows"] == before
-    web.command("save_iocs", {"projectId": owner, "entries": saved})
+    web.command("save_iocs", {"projectId": owner, "entries": saved, "expected": canonical})
     web.close_drawer()
     web.named("Workspace options")
     web.named("Reload saved project", ".workspace-options")
@@ -350,7 +350,7 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
     owner = web.command("create_project", {"path": str(source)})["meta"]
     project_id, column = owner["id"], owner["columns"][0]["id"]
     rule = {"flag": "critical", "tag": "review", "query": "", "cell": {"column": column, "value": original}}
-    web.command("save_iocs", {"projectId": project_id, "entries": [{**rule, "pendingApply": True}]})
+    web.command("save_iocs", {"projectId": project_id, "entries": [{**rule, "pendingApply": True}], "expected": []})
     web.close_drawer()
     open_project(web, owner["name"])
     web.results(3)

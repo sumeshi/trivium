@@ -1,7 +1,7 @@
 import { get, writable } from 'svelte/store';
 import type { Backend } from '../backend';
 import type { IocEntry, LoadProjectResponse } from '../types';
-import { createCellIocEntry, iocEntryError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
+import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
 import { errorMessage, isBulkUndoRejected } from '../errors.ts';
 import { acceptSave } from '../workspace/saveDrain.ts';
 
@@ -29,8 +29,7 @@ export function createIocEditor(options: EditorOptions) {
   let disposed = false;
   let baseline: IocEntry[] = [];
   const definitions = (entries: readonly IocEntry[]) => entries.map(({ id: _, ...entry }) => structuredClone(entry));
-  const withIds = (entries: readonly IocEntry[]) => definitions(entries).map(entry => ({ ...entry,
-    flag: entry.flag, id: crypto.randomUUID() }));
+  const withIds = (entries: readonly IocEntry[]) => definitions(entries).map(entry => ({ ...entry, id: crypto.randomUUID() }));
   const publishEntries = (entries: IocEntry[], draftId = get(state).draftId, applyId = get(state).applyId) =>
     state.update(current => ({ ...current, entries, draftId, applyId, error: '', notice: '' }));
   const editable = () => !disposed && !get(state).busy;
@@ -41,10 +40,15 @@ export function createIocEditor(options: EditorOptions) {
     state.update(current => ({ ...current, entries: next, draftId: null, applyId: null }));
     options.saved(owner, definitions(next));
   };
-  const changedDefinitions = (entries: IocEntry[]) => JSON.stringify(entries) !== JSON.stringify(baseline);
+  const changedDefinitions = (entries: IocEntry[]) => entries.length !== baseline.length || entries.some((entry, index) => {
+    const saved = baseline[index];
+    return entry.flag !== saved.flag || entry.tag !== saved.tag || entry.query !== saved.query
+      || !!entry.pendingApply !== !!saved.pendingApply || entry.cell?.column !== saved.cell?.column
+      || entry.cell?.value !== saved.cell?.value;
+  });
   const hasUnsavedChanges = () => {
     const { entries, applyId } = get(state);
-    return !disposed && (applyId !== null || changedDefinitions(definitions(entries)));
+    return !disposed && (applyId !== null || changedDefinitions(entries));
   };
   const validated = (requireDraft = false): IocEntry[] | null => {
     if (!editable()) return null;
@@ -158,11 +162,11 @@ export function createIocEditor(options: EditorOptions) {
       if (!saveDefinitions && index < 0) return Promise.resolve(false);
       return run(async (api, projectId, current) => {
         if (index < 0) {
-          await api.saveIocs({ projectId, entries });
+          await api.saveIocs({ projectId, entries, expected: baseline });
           if (current()) { replaceSaved(entries); notice('Rules saved.'); }
           return;
         }
-        const result = await api.applyIocRule({ projectId, entries, index, saveDefinitions }, step => {
+        const result = await api.applyIocRule({ projectId, entries, expected: baseline, index, saveDefinitions }, step => {
           if (!current()) return;
           if (step.kind === 'definitions-saved') replaceSaved(entries);
           else {
@@ -172,7 +176,8 @@ export function createIocEditor(options: EditorOptions) {
           }
         });
         if ('statusError' in result) {
-          throw new Error(`${result.updated.toLocaleString()} rows annotated. Could not save the rule's apply status: ${result.statusError}`);
+          const Failure = isIocRuleSourceError(result.statusError) ? IocRuleSourceError : Error;
+          throw new Failure(`${result.updated.toLocaleString()} rows annotated. Could not save the rule's apply status: ${errorMessage(result.statusError)}`);
         }
         if (current()) {
           replaceSaved(result.entries);
@@ -182,7 +187,7 @@ export function createIocEditor(options: EditorOptions) {
     },
     importFile(path: string): Promise<boolean> {
       return run(async (api, projectId, current) => {
-        const entries = await api.importIocs({ projectId, path });
+        const entries = await api.importIocs({ projectId, path, expected: baseline });
         if (current()) { replaceSaved(entries); notice('Rules imported.'); }
       });
     },

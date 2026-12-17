@@ -1,5 +1,6 @@
 use super::*;
 use std::path::PathBuf;
+use uuid::Uuid;
 
 struct Directory(PathBuf);
 impl Directory {
@@ -14,6 +15,13 @@ impl Drop for Directory {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+fn profiles(directory: &Path) -> usize {
+    fs::read_dir(directory)
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().file_name() != ".trivium.lock")
+        .count()
+}
+
 fn profile(id: &str) -> String {
     format!("{{\"type\":\"trivium-theme\",\"version\":1,\"id\":\"{id}\",\"name\":\"紫\",\"base\":\"dark\",\"colors\":{{\"accent\":\"#aBc\"}}}}")
 }
@@ -23,20 +31,26 @@ fn profiles_keep_json_bytes_and_replace_only_the_managed_id() {
     let directory = Directory::new();
     let themes = directory.0.join("themes");
     let source = format!("  {}\n", profile("9-investigation"));
-    save_profile(&themes, "9-investigation", &source).unwrap();
+    save_profile(&themes, "9-investigation", &source, None).unwrap();
     let destination = themes.join("9-investigation.json");
     assert_eq!(fs::read_to_string(&destination).unwrap(), source);
     let replacement = source.replace("#aBc", "#112233");
-    save_profile(&themes, "9-investigation", &replacement).unwrap();
+    save_profile(&themes, "9-investigation", &replacement, Some(&source)).unwrap();
+    for stale in [None, Some(source.as_str())] {
+        assert!(matches!(
+            save_profile(&themes, "9-investigation", &source, stale),
+            Err(AppError::CatalogRejected(_))
+        ));
+    }
     assert_eq!(fs::read_to_string(destination).unwrap(), replacement);
-    assert_eq!(fs::read_dir(themes).unwrap().count(), 1);
+    assert_eq!(profiles(&themes), 1);
 }
 
 #[test]
 fn invalid_ids_documents_and_oversized_json_never_change_existing_profiles() {
     let directory = Directory::new();
     let original = profile("saved");
-    save_profile(&directory.0, "saved", &original).unwrap();
+    save_profile(&directory.0, "saved", &original, None).unwrap();
     for id in [
         "",
         "../saved",
@@ -51,7 +65,7 @@ fn invalid_ids_documents_and_oversized_json_never_change_existing_profiles() {
         "prototype",
     ] {
         assert!(
-            save_profile(&directory.0, id, &profile(id)).is_err(),
+            save_profile(&directory.0, id, &profile(id), None).is_err(),
             "{id}"
         );
     }
@@ -62,13 +76,13 @@ fn invalid_ids_documents_and_oversized_json_never_change_existing_profiles() {
         profile("saved").replace("\"version\":1", "\"version\":2"),
         format!("{}{}", profile("saved"), " ".repeat(MAX_THEME_BYTES)),
     ] {
-        assert!(save_profile(&directory.0, "saved", &text).is_err());
+        assert!(save_profile(&directory.0, "saved", &text, None).is_err());
         assert_eq!(
             fs::read_to_string(directory.0.join("saved.json")).unwrap(),
             original
         );
     }
-    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+    assert_eq!(profiles(&directory.0), 1);
 }
 
 #[test]
@@ -76,19 +90,25 @@ fn catalog_limit_allows_replacement_but_not_another_profile() {
     let directory = Directory::new();
     for index in 0..MAX_USER_THEMES {
         let id = format!("theme-{index}");
-        save_profile(&directory.0, &id, &profile(&id)).unwrap();
+        save_profile(&directory.0, &id, &profile(&id), None).unwrap();
     }
-    assert!(save_profile(&directory.0, "overflow", &profile("overflow")).is_err());
+    assert!(save_profile(&directory.0, "overflow", &profile("overflow"), None).is_err());
     assert!(!directory.0.join("overflow.json").exists());
-    save_profile(&directory.0, "theme-0", &profile("theme-0")).unwrap();
-    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), MAX_USER_THEMES);
+    save_profile(
+        &directory.0,
+        "theme-0",
+        &profile("theme-0").replace("#aBc", "#abc123"),
+        Some(&profile("theme-0")),
+    )
+    .unwrap();
+    assert_eq!(profiles(&directory.0), MAX_USER_THEMES);
 }
 
 #[test]
 fn a_directory_cannot_be_replaced_by_a_theme() {
     let directory = Directory::new();
     fs::create_dir(directory.0.join("saved.json")).unwrap();
-    assert!(save_profile(&directory.0, "saved", &profile("saved")).is_err());
+    assert!(save_profile(&directory.0, "saved", &profile("saved"), None).is_err());
     assert!(directory.0.join("saved.json").is_dir());
 }
 
@@ -102,10 +122,10 @@ fn theme_symlinks_and_redirected_catalogs_cannot_overwrite_external_files() {
     let external = directory.0.join("external.json");
     fs::write(&external, "private original").unwrap();
     symlink(&external, themes.join("saved.json")).unwrap();
-    assert!(save_profile(&themes, "saved", &profile("saved")).is_err());
+    assert!(save_profile(&themes, "saved", &profile("saved"), None).is_err());
     let linked = directory.0.join("linked");
     symlink(&themes, &linked).unwrap();
-    assert!(save_profile(&linked, "other", &profile("other")).is_err());
+    assert!(save_profile(&linked, "other", &profile("other"), None).is_err());
     assert_eq!(fs::read_to_string(external).unwrap(), "private original");
     assert!(!themes.join("other.json").exists());
 }

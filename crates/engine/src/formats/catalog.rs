@@ -9,7 +9,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{error::AppError, storage::write_file_atomic};
+use crate::{
+    error::AppError,
+    storage::{lock_catalog, write_file_atomic},
+};
 
 use super::{CompiledFormat, FormatDefinition};
 
@@ -28,11 +31,12 @@ pub struct FormatCatalogEntry {
 #[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct SaveFormatPayload {
     pub definition: FormatDefinition,
+    pub expected: Option<FormatDefinition>,
 }
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct DeleteFormatPayload {
-    pub id: String,
+    pub expected: FormatDefinition,
 }
 
 fn error(message: impl Into<String>) -> AppError {
@@ -191,48 +195,68 @@ pub fn list_formats(root: &Path) -> Result<Vec<FormatCatalogEntry>, AppError> {
     Ok(entries)
 }
 
+fn stored_definition(path: &Path) -> Result<Option<FormatDefinition>, AppError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {
+            ordinary_file(path)?;
+            custom_definition(path).map(Some)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(AppError::Other(error.into())),
+    }
+}
+
+fn pattern_changed() -> AppError {
+    AppError::CatalogRejected(
+        "This pattern changed. Reload patterns before editing it again.".into(),
+    )
+}
+
 pub fn save_format(
     root: &Path,
     definition: &FormatDefinition,
+    expected: Option<&FormatDefinition>,
 ) -> Result<FormatCatalogEntry, AppError> {
     CompiledFormat::new(definition).map_err(|error| match error {
-        AppError::Message(message) => AppError::InvalidFormatDefinition(message),
+        AppError::Message(message) => AppError::CatalogRejected(message),
         error => error,
     })?;
     if builtins()?
         .iter()
         .any(|builtin| builtin.id == definition.id)
     {
-        return Err(AppError::InvalidFormatDefinition(
+        return Err(AppError::CatalogRejected(
             "Built-in formats cannot be replaced. Save a copy with another ID.".into(),
         ));
     }
     let bytes =
         serde_json::to_vec_pretty(definition).map_err(|error| AppError::Other(error.into()))?;
     if bytes.len() as u64 > MAX_FORMAT_BYTES {
-        return Err(AppError::InvalidFormatDefinition(
+        return Err(AppError::CatalogRejected(
             "Custom format definition exceeds 256 KiB.".into(),
         ));
     }
     directory(root, true)?;
+    let _lock = lock_catalog(root)?;
     let path = root.join(format!("{}.json", definition.id));
-    match fs::symlink_metadata(&path) {
-        Ok(_) => ordinary_file(&path)?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            if custom_paths(root)?.len() >= MAX_CUSTOM_FORMATS {
-                return Err(self::error("Too many custom formats (limit: 128)."));
-            }
+    let current = stored_definition(&path)?;
+    if current.as_ref() != Some(definition) {
+        if current.as_ref() != expected {
+            return Err(pattern_changed());
         }
-        Err(error) => return Err(AppError::Other(error.into())),
+        if current.is_none() && custom_paths(root)?.len() >= MAX_CUSTOM_FORMATS {
+            return Err(self::error("Too many custom formats (limit: 128)."));
+        }
+        write_file_atomic(&path, &bytes)?;
     }
-    write_file_atomic(&path, &bytes).map_err(AppError::from)?;
     Ok(FormatCatalogEntry {
         definition: definition.clone(),
         builtin: false,
     })
 }
 
-pub fn delete_format(root: &Path, id: &str) -> Result<(), AppError> {
+pub fn delete_format(root: &Path, expected: &FormatDefinition) -> Result<(), AppError> {
+    let id = expected.id.as_str();
     validate_format_id(id)?;
     if builtins()?.iter().any(|builtin| builtin.id == id) {
         return Err(error("Built-in formats cannot be deleted."));
@@ -240,15 +264,15 @@ pub fn delete_format(root: &Path, id: &str) -> Result<(), AppError> {
     if !directory(root, false)? {
         return Ok(());
     }
+    let _lock = lock_catalog(root)?;
     let path = root.join(format!("{id}.json"));
-    match fs::symlink_metadata(&path) {
-        Ok(_) => {
-            ordinary_file(&path)?;
-            fs::remove_file(path).map_err(|error| AppError::Other(error.into()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(AppError::Other(error.into())),
+    let Some(current) = stored_definition(&path)? else {
+        return Ok(());
+    };
+    if &current != expected {
+        return Err(pattern_changed());
     }
+    fs::remove_file(path).map_err(|error| AppError::Other(error.into()))
 }
 
 #[cfg(test)]

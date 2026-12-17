@@ -72,7 +72,7 @@ test('Save normalizes existing definitions without reapplying them', async () =>
   f.editor.update(id, 'tag', ' investigated ');
   assert.equal(await f.editor.save(), true);
   const entries = [{ ...stored, query: 'host:evil', tag: 'investigated' }];
-  assert.deepEqual(f.calls, [{ name: 'save', args: { projectId: 'case-a', entries } }]);
+  assert.deepEqual(f.calls, [{ name: 'save', args: { projectId: 'case-a', entries, expected: [stored] } }]);
   assert.deepEqual(f.saved, [{ projectId: 'case-a', entries }]);
   assert.equal(f.editor.hasUnsavedChanges(), false);
   assert.equal(f.changed, 0);
@@ -114,10 +114,10 @@ test('Save & apply persists the new rule before applying just that rule, then cl
   assert.equal(await f.editor.save(), true);
   const newRule = { flag: 'critical', tag: '', query: '', cell: { column: 'c000001', value } };
   assert.deepEqual(f.calls.map(call => call.name), ['save', 'apply', 'save']);
-  assert.deepEqual(f.calls[0].args, { projectId: 'case-a', entries: [stored, { ...newRule, pendingApply: true }] });
+  assert.deepEqual(f.calls[0].args, { projectId: 'case-a', expected: [stored], entries: [stored, { ...newRule, pendingApply: true }] });
   assert.deepEqual((f.calls[1].args as BulkAnnotateArgs).condition,
     { column: 'c000001', op: 'eq', values: [value], negated: false });
-  assert.deepEqual(f.calls[2].args, { projectId: 'case-a', entries: [stored, newRule] });
+  assert.deepEqual(f.calls[2].args, { projectId: 'case-a', entries: [stored, newRule], expected: [stored, { ...newRule, pendingApply: true }] });
   assert.equal(f.editor.hasUnsavedChanges(), false);
   assert.equal(f.changed, 1);
   assert.equal(get(f.editor.state).notice, 'Rules saved. 2 rows annotated.');
@@ -255,8 +255,8 @@ test('Save & apply runs exactly one selected imported rule, and Undo restores it
   assert.equal(f.editor.hasUnsavedChanges(), true);
   assert.equal(await f.editor.save(), true);
   assert.equal(await f.editor.undo(), true);
-  assert.deepEqual(f.calls.map(call => call.name), ['apply', 'save', 'undo']);
-  const args = f.calls[0].args as BulkAnnotateArgs;
+  assert.deepEqual(f.calls.map(call => call.name), ['save', 'apply', 'save', 'undo']);
+  const args = f.calls[1].args as BulkAnnotateArgs;
   assert.equal(args.target, 'filtered');
   assert.equal(args.projectId, 'case-a');
   assert.equal(args.search, stored.query);
@@ -272,15 +272,16 @@ test('Save & apply runs exactly one selected imported rule, and Undo restores it
   f.editor.dispose();
 });
 
-test('a valid saved or pre-upgrade rule can be explicitly armed again', async () => {
-  const f = fixture();
+test('reapplying saved definitions ignores field order and does not report an edit', async () => {
+  const f = fixture({}, [{ query: stored.query, tag: stored.tag, flag: stored.flag }]);
   const existing = get(f.editor.state).entries[0];
   assert.equal(existing.pendingApply, undefined);
   assert.equal(get(f.editor.state).applyId, null);
   f.editor.selectForApply(existing.id!, true);
   assert.equal(get(f.editor.state).applyId, existing.id);
   assert.equal(await f.editor.save(), true);
-  assert.deepEqual(f.calls.map(call => call.name), ['apply']);
+  assert.deepEqual(f.calls.map(call => call.name), ['save', 'apply']);
+  assert.equal(get(f.editor.state).notice, '2 rows annotated.');
   assert.equal(get(f.editor.state).entries[0].pendingApply, undefined);
   assert.equal(get(f.editor.state).applyId, null);
   f.editor.dispose();
@@ -312,8 +313,22 @@ test('if automatic application fails, the saved pending rule remains selectable 
   f.editor.dispose();
 });
 
+test('stale pending rules fail before annotating and keep the draft', async () => {
+  const f = fixture({ saveIocs: async () => { throw new Error('IOC rules changed.'); } }, [{ ...stored, pendingApply: true }]);
+  const id = get(f.editor.state).entries[0].id!;
+  f.editor.selectForApply(id, true);
+  assert.equal(await f.editor.save(), false);
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.changed, 0);
+  assert.equal(get(f.editor.state).applyId, id);
+  assert.match(get(f.editor.state).error, /IOC rules changed/);
+  f.editor.dispose();
+});
+
 test('a failed apply-status write reports committed annotations without leaving the rule armed', async () => {
-  const f = fixture({ saveIocs: async () => { throw new Error('disk full'); } }, [{ ...stored, pendingApply: true }]);
+  const f = fixture({ saveIocs: async ({ entries }) => {
+    if (!entries[0].pendingApply) throw new Error('disk full');
+  } }, [{ ...stored, pendingApply: true }]);
   const id = get(f.editor.state).entries[0].id!;
   f.editor.selectForApply(id, true);
   assert.equal(await f.editor.save(), false);

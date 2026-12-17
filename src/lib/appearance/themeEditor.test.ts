@@ -46,11 +46,14 @@ async function environment(run: (f: {
         return text;
       }
       if (command === "write_preference" || command === "save_theme_profile") {
-        const profile = args as { id: string; key: string; text: string };
+        const profile = args as { id: string; key: string; text: string; expected: string | null };
         const destination = command === "save_theme_profile" ? `/managed/themes/${profile.id}.json`
           : `/managed/${profile.key}`;
         writes.push(destination); await gate;
         if (typeof fail === "function" ? fail(destination) : fail) throw new Error("Theme disk failure");
+        if (command === "save_theme_profile" && profile.expected !== (files.get(destination) ?? null)) {
+          throw { catalogError: "This theme changed." };
+        }
         files.set(destination, profile.text); return;
       }
       throw new Error(`Unexpected theme operation: ${command}`);
@@ -233,6 +236,29 @@ test("failed saves retain the current palette and never register a draft as a sa
   });
 });
 
+test("stale edits and confirmed imports protect a newer theme without blocking close", async () => {
+  await environment(async f => {
+    const original = createThemeDraft("dark", "editor-conflict");
+    const path = "/managed/themes/editor-conflict.json";
+    f.files.set("/source/theme.json", JSON.stringify(original));
+    await importThemeFile("/source/theme.json");
+    const preview = beginThemePreview();
+    const edited = withPreviewColor(original, "accent", "#654321");
+    const newer = JSON.stringify({ ...original, name: "Newer" });
+    f.files.set(path, newer);
+    await assert.rejects(preview.save(edited), /theme changed/);
+    assert.equal(f.files.get(path), newer);
+    assert.ok(preview.apply(edited));
+    preview.cancel();
+    await assert.rejects(importThemeFile("/source/theme.json", () => {
+      f.files.set(path, JSON.stringify(edited));
+      return true;
+    }), /theme changed/);
+    assert.equal(f.files.get(path), JSON.stringify(edited));
+    await flushAllSaves();
+  });
+});
+
 test("a failed replacement retains the saved profile and its selected palette", async () => {
   await environment(async f => {
     await setTheme("dark");
@@ -266,6 +292,21 @@ test("a preference-only failure reports the committed profile and keeps its pale
     preview.cancel();
     assert.equal(f.styles.get("--accent"), "#654321", "Cancel cannot paint a stale definition over the committed profile");
     await assert.rejects(flushAllSaves(), /save or export failed/);
+  });
+});
+
+test("a preference failure still advances the editor baseline for a later save", async () => {
+  await environment(async f => {
+    await setTheme("dark");
+    const draft = createThemeDraft("dark", "editor-retry");
+    const preview = beginThemePreview();
+    f.fail(destination => destination === "/managed/theme.json");
+    await assert.rejects(preview.save(draft), /selection preference/);
+    await assert.rejects(flushAllSaves(), /save or export failed/);
+    f.fail(false);
+    await preview.save({ ...draft, name: "Edited again" });
+    assert.equal(getUserTheme(get(theme))?.name, "Edited again");
+    await flushAllSaves();
   });
 });
 

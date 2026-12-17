@@ -57,13 +57,12 @@ pub fn save_setting_bytes_checked(
 ) -> Result<bool> {
     let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let previous: Option<Vec<u8>> = tx
-        .query_row("SELECT value FROM settings WHERE key=?1", [key], |row| {
-            row.get(0)
-        })
-        .optional()?;
+    let previous = load_setting_bytes_on(&tx, key)?;
     if !can_replace(previous.as_deref())? {
         return Ok(false);
+    }
+    if previous.as_deref() == Some(bytes) {
+        return Ok(true);
     }
     tx.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, bytes])?;
     tx.commit()?;

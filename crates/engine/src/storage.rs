@@ -48,6 +48,23 @@ pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
+/// Hold across the read, comparison and atomic replacement. A stable lock
+/// file keeps concurrent processes on the same inode after a rename.
+pub fn lock_catalog(directory: &Path) -> Result<fs::File> {
+    let path = directory.join(".trivium.lock");
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        anyhow::ensure!(metadata.is_file(), "Invalid catalog lock file.");
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// External files (for example user-selected IOC exports) still use atomic IO.
 /// Project settings use their SQLite transaction instead.
 pub fn write_file_atomic(path: &Path, data: &[u8]) -> Result<()> {

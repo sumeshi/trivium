@@ -61,7 +61,7 @@ pub(super) fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String>
     read_limited(file, limit)
 }
 
-fn read_text(path: &Path, kind: ImportTextKind) -> Result<String, String> {
+pub(super) fn read_text(path: &Path, kind: ImportTextKind) -> Result<String, String> {
     let text = String::from_utf8(read_bounded(path, kind.limit())?)
         .map_err(|_| "Choose a UTF-8 JSON file.".to_owned())?;
     // Accept an optional UTF-8 BOM before parsing the JSON definition.

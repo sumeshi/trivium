@@ -9,7 +9,7 @@ import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVer
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
+import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   CellKind,
@@ -36,16 +36,6 @@ import type {
 function rethrowIocRuleError(error: unknown): never {
   const message = importSourceErrorMessage(error);
   throw message === null ? error : new IocRuleSourceError(message);
-}
-
-class InvalidFormatDefinitionError extends Error {}
-
-function rethrowFormatError(error: unknown): never {
-  if (typeof error === "object" && error !== null && "formatError" in error
-    && typeof error.formatError === "string") {
-    throw new InvalidFormatDefinitionError(error.formatError);
-  }
-  throw error;
 }
 
 export type ValidateConditionValuesArgs = Wire.ValidateConditionValuesPayload;
@@ -147,11 +137,13 @@ export interface ExportResult {
 }
 
 export interface SaveIocsArgs {
+  expected: IocEntry[];
   projectId: string;
   entries: IocEntry[];
 }
 
 export interface ImportIocsArgs {
+  expected: IocEntry[];
   projectId: string;
   path: string;
 }
@@ -240,8 +232,8 @@ export interface BulkUndoArgs extends RequestOwned {
 
 export interface Backend extends ExtractBackend {
   listFormats(): Promise<FormatCatalogEntry[]>;
-  saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry>;
-  deleteFormat(id: string): Promise<void>;
+  saveFormat(definition: FormatDefinition, expected: FormatDefinition | null): Promise<FormatCatalogEntry>;
+  deleteFormat(expected: FormatDefinition): Promise<void>;
   listProjects(): Promise<Wire.ProjectListing>;
   createProject(args: CreateProjectArgs): Promise<ProjectSummary>;
   previewImport(args: PreviewImportArgs): Promise<ImportPreview>;
@@ -388,14 +380,17 @@ class NativeBackend implements Backend {
   private readonly pendingExports = new PendingRequests();
 
   listFormats(): Promise<FormatCatalogEntry[]> { return invoke("list_formats"); }
-  saveFormat(definition: FormatDefinition): Promise<FormatCatalogEntry> {
+  saveFormat(definition: FormatDefinition, expected: FormatDefinition | null): Promise<FormatCatalogEntry> {
     return acceptSave(
-      () => invoke<FormatCatalogEntry>("save_format", { payload: { definition } }).catch(rethrowFormatError),
-      error => error instanceof InvalidFormatDefinitionError,
+      () => invoke<FormatCatalogEntry>("save_format", { payload: { definition, expected } }).catch(rethrowCatalogError),
+      error => error instanceof CatalogRejectedError,
     );
   }
-  deleteFormat(id: string): Promise<void> {
-    return acceptSave(() => invoke("delete_format", { payload: { id } }));
+  deleteFormat(expected: FormatDefinition): Promise<void> {
+    return acceptSave(
+      () => invoke<void>("delete_format", { payload: { expected } }).catch(rethrowCatalogError),
+      error => error instanceof CatalogRejectedError,
+    );
   }
 
   extractValues(args: ExtractPayload & RequestOwned): Promise<ProjectSummary> {
@@ -644,18 +639,11 @@ class NativeBackend implements Backend {
   }
 
   private performSaveIocs(args: SaveIocsArgs): Promise<void> {
-    return invoke<void>("save_iocs", {
-      payload: {
-        projectId: args.projectId,
-        entries: args.entries,
-      },
-    }).catch(rethrowIocRuleError);
+    return invoke<void>("save_iocs", { payload: args }).catch(rethrowIocRuleError);
   }
 
   importIocs(args: ImportIocsArgs): Promise<IocEntry[]> {
-    return acceptSave(() => invoke<IocEntry[]>("import_iocs", {
-      payload: { projectId: args.projectId, path: args.path },
-    }).catch(rethrowIocRuleError), isIocRuleSourceError);
+    return acceptSave(() => invoke<IocEntry[]>("import_iocs", { payload: args }).catch(rethrowIocRuleError), isIocRuleSourceError);
   }
 
   exportIocs(args: ExportIocsArgs): Promise<void> {

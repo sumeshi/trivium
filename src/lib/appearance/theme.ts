@@ -7,6 +7,7 @@ import { createThemePreference, DEFAULT_THEME, EDITABLE_THEME_COLORS, getUserThe
   parseTheme, parseUserTheme, registerUserTheme, THEME_OPTIONS, themeBase } from "./themeModel.ts";
 import type { Theme, UserTheme } from "./themeModel";
 import { acceptSave, acceptSavePreparation, trackAcceptedSave } from "../workspace/saveDrain.ts";
+import { CatalogRejectedError, rethrowCatalogError } from "../errors.ts";
 import { readImportText } from "../utils/boundedText.ts";
 
 const THEME_KEY = "trivium:theme";
@@ -18,7 +19,7 @@ let writeIntent = 0;
 let lastSelectedWrite = 0;
 let catalogRevision = 0;
 let catalogLoad = 0;
-const modifiedThemes = new Map<string, number>();
+const themeSources = new Map<string, { text: string; revision: number }>();
 let pendingWrite = Promise.resolve();
 export const theme = writable<Theme>(DEFAULT_THEME);
 export const themeOptions = writable<Array<{ value: Theme; label: string }>>([...THEME_OPTIONS]);
@@ -39,10 +40,10 @@ function applyDefinition(base: UserTheme["base"], colors: UserTheme["colors"]) {
   root.setAttribute("data-theme", base);
   for (const [key, value] of Object.entries(colors)) root.style.setProperty(`--${key}`, value);
 }
-function addCatalogTheme(definition: UserTheme, readAt?: number) {
+function addCatalogTheme(definition: UserTheme, text: string, readAt?: number) {
   const value = `user:${definition.id}` as Theme;
-  if (readAt !== undefined && (modifiedThemes.get(definition.id) ?? 0) > readAt) return value;
-  if (readAt === undefined) modifiedThemes.set(definition.id, ++catalogRevision);
+  if (readAt !== undefined && (themeSources.get(definition.id)?.revision ?? 0) > readAt) return value;
+  themeSources.set(definition.id, { text, revision: readAt ?? ++catalogRevision });
   registerUserTheme(definition);
   themeOptions.update(options => [...options.filter(option => option.value !== value), { value, label: definition.name }]);
   return value;
@@ -55,9 +56,6 @@ function queueWrite(work: () => Promise<void>, expectedFailure?: (error: unknown
 }
 async function themeDirectory() {
   return join(await appLocalDataDir(), "themes");
-}
-async function readThemeFile(path: string) {
-  return parseUserTheme(await readImportText(path, "theme"));
 }
 function cacheThemePreference(preference: string) {
   try { localStorage.setItem(THEME_KEY, preference); } catch {}
@@ -76,8 +74,9 @@ export async function initTheme() {
     const invalid: string[] = [];
     for (const entry of files) {
       try {
-        const definition = await readThemeFile(await join(directory, entry.name));
-        if (load === catalogLoad) addCatalogTheme(definition, readAt);
+        const text = await readImportText(await join(directory, entry.name), "theme");
+        const definition = parseUserTheme(text);
+        if (load === catalogLoad) addCatalogTheme(definition, text, readAt);
       }
       catch { invalid.push(entry.name); }
     }
@@ -121,14 +120,17 @@ type ConfirmThemeReplacement = (name: string) => boolean | Promise<boolean>;
 export function importThemeFile(path: string, confirmReplace: ConfirmThemeReplacement = () => false): Promise<Theme | null> {
   return acceptSavePreparation(async () => {
     const selectionRevision = explicitSelectionRevision, intent = ++writeIntent;
-    const definition = await readThemeFile(path);
-    const saved = await storeUserTheme(definition, selectionRevision, intent, confirmReplace);
+    const definition = parseUserTheme(await readImportText(path, "theme"));
+    const saved = await storeUserTheme(definition, selectionRevision, intent, { confirmReplace });
     return saved ? `user:${definition.id}` as const : null;
   });
 }
 
 /** Serialize file admission and selection with the existing preference writer. */
-async function storeUserTheme(definition: UserTheme, selectionRevision: number, intent: number, confirmReplace?: ConfirmThemeReplacement): Promise<boolean> {
+async function storeUserTheme(
+  definition: UserTheme, selectionRevision: number, intent: number,
+  target: { id?: string; text?: string } | { confirmReplace: ConfirmThemeReplacement },
+): Promise<boolean> {
   const value = `user:${definition.id}` as Theme;
   const preference = JSON.stringify(createThemePreference(value), null, 2);
   let saved = false;
@@ -141,16 +143,27 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
     const filename = `${definition.id}.json`;
     const files = (await readDir(directory)).filter(entry => entry.isFile && entry.name.endsWith(".json"));
     const exists = files.some(entry => entry.name === filename);
-    const current = getUserTheme(value);
-    if (confirmReplace && (exists || current) && !await confirmReplace(current?.name ?? filename)) return;
+    let expected: string | null;
+    if ("confirmReplace" in target) {
+      const current = getUserTheme(value);
+      expected = exists ? await readImportText(await join(directory, filename), "theme") : null;
+      if ((exists || current) && !await target.confirmReplace(current?.name ?? filename)) return;
+    } else {
+      expected = target.id === definition.id ? target.text ?? null : null;
+    }
     if (!exists && files.length >= MAX_USER_THEMES) {
       throw new Error(`The theme folder already contains ${MAX_USER_THEMES} theme files. Replace an existing theme to import another.`);
     }
     writingProfile = true;
-    await invoke("save_theme_profile", { id: definition.id, text: JSON.stringify(definition, null, 2) });
+    const text = JSON.stringify(definition, null, 2);
+    await invoke("save_theme_profile", { id: definition.id, text, expected }).catch(rethrowCatalogError);
     saved = true;
     // The profile is committed even if storing its selection later fails.
-    addCatalogTheme(definition);
+    addCatalogTheme(definition, text);
+    if (!("confirmReplace" in target)) {
+      target.id = definition.id;
+      target.text = text;
+    }
     // A different theme chosen during the write owns the selection, even if
     // this accepted save/import still completes its catalog entry.
     if (maySelect()) {
@@ -162,7 +175,7 @@ async function storeUserTheme(definition: UserTheme, selectionRevision: number, 
       }
       selected = maySelect();
     }
-  }, () => !writingProfile);
+  }, error => !writingProfile || error instanceof CatalogRejectedError);
   if (selected && maySelect()) {
     lastSelectedWrite = intent;
     selectTheme(value);
@@ -177,6 +190,8 @@ export function beginThemePreview() {
   const selectionRevision = ++explicitSelectionRevision;
   previewOwner = selectionRevision;
   let saving = false;
+  const source = getUserTheme(get(theme));
+  const target = { id: source?.id, text: source ? themeSources.get(source.id)?.text : undefined };
   applyThemeAttr(get(theme));
   const current = () => previewOwner === selectionRevision;
   return {
@@ -197,7 +212,7 @@ export function beginThemePreview() {
       if (saving) return Promise.reject(new Error("The theme is already being saved."));
       const definition = parseUserTheme(input);
       saving = true;
-      return acceptSavePreparation(() => storeUserTheme(definition, selectionRevision, ++writeIntent))
+      return acceptSavePreparation(() => storeUserTheme(definition, selectionRevision, ++writeIntent, target))
         .then(() => `user:${definition.id}` as Theme).finally(() => { saving = false; });
     },
   };

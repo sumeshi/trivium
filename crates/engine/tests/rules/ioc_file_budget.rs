@@ -41,6 +41,7 @@ impl Fixture {
             &store,
             SaveIocsPayload {
                 project_id: id,
+                expected: vec![],
                 entries: vec![IocEntry {
                     flag: "critical".into(),
                     tag: "existing investigation".into(),
@@ -59,9 +60,14 @@ impl Fixture {
             &self.store,
             ImportIocsPayload {
                 project_id: self.id,
+                expected: self.rules(),
                 path: path.to_string_lossy().into(),
             },
         )
+    }
+
+    fn rules(&self) -> Vec<IocEntry> {
+        trivium_engine::ioc::load_ioc_entries(&self.store.project_dir(&self.id)).unwrap()
     }
 
     fn saved(&self) -> Vec<u8> {
@@ -275,6 +281,7 @@ fn public_save_rejects_more_than_ten_thousand_rules_without_replacing_saved_byte
         &f.store,
         SaveIocsPayload {
             project_id: f.id,
+            expected: f.rules(),
             entries: vec![query_rule("needle"); MAX_RULES + 1],
         },
     )
@@ -289,7 +296,7 @@ fn direct_save_and_preparation_enforce_the_same_accepted_rule_limit() {
     let f = Fixture::new();
     let before = f.saved();
     let entries = vec![query_rule("needle"); MAX_RULES + 1];
-    let error = save_ioc_entries(&f.store.project_dir(&f.id), &entries)
+    let error = save_ioc_entries(&f.store.project_dir(&f.id), &entries, &f.rules())
         .unwrap_err()
         .to_string();
     assert_rule_limit(&error);
@@ -307,13 +314,14 @@ fn empty_query_drafts_do_not_consume_accepted_rule_slots() {
     let mut entries = vec![query_rule(" \t "); MAX_RULES + 1];
     entries.push(query_rule("needle"));
     assert_eq!(prepare_ioc_entries(entries.clone()).unwrap(), expected);
-    save_ioc_entries(&f.store.project_dir(&f.id), &entries).unwrap();
+    save_ioc_entries(&f.store.project_dir(&f.id), &entries, &f.rules()).unwrap();
     let saved: Vec<IocEntry> = serde_json::from_slice(&f.saved()).unwrap();
     assert_eq!(saved, expected);
     save_iocs(
         &f.store,
         SaveIocsPayload {
             project_id: f.id,
+            expected: f.rules(),
             entries,
         },
     )

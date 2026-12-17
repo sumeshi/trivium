@@ -22,6 +22,7 @@ pub struct SaveIocsPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub entries: Vec<IocEntry>,
+    pub expected: Vec<IocEntry>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -29,6 +30,7 @@ pub struct ImportIocsPayload {
     #[serde(rename = "projectId")]
     pub project_id: Uuid,
     pub path: String,
+    pub expected: Vec<IocEntry>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -56,9 +58,7 @@ pub fn save_iocs(store: &ProjectsStore, payload: SaveIocsPayload) -> Result<(), 
     };
     let project_dir = store.project_dir(&meta.id);
     let entries = prepare_project_entries(&meta, payload.entries).map_err(invalid_rules)?;
-    save_prepared_ioc_entries(&project_dir, &entries).map_err(AppError::from)?;
-
-    Ok(())
+    save_prepared_ioc_entries(&project_dir, &entries, &payload.expected)
 }
 
 /// Imports IOC rules from a CSV, replacing the current saved definitions.
@@ -72,13 +72,14 @@ pub fn import_iocs(
 /// A validated import can be committed without consulting the source again.
 pub struct PreparedIocImport {
     project_dir: PathBuf,
+    expected: Vec<IocEntry>,
     entries: Vec<IocEntry>,
 }
 
 impl PreparedIocImport {
     pub fn save(self) -> Result<Vec<IocEntry>, AppError> {
-        save_prepared_ioc_entries(&self.project_dir, &self.entries).map_err(AppError::from)?;
-        load_ioc_entries(&self.project_dir).map_err(AppError::from)
+        save_prepared_ioc_entries(&self.project_dir, &self.entries, &self.expected)?;
+        Ok(self.entries)
     }
 }
 
@@ -104,6 +105,7 @@ pub fn prepare_ioc_import(
     }
     Ok(PreparedIocImport {
         project_dir,
+        expected: payload.expected,
         entries,
     })
 }

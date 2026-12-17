@@ -89,7 +89,7 @@ def verify_storage_responsiveness(web, data: dict, root: Path, evidence: Path, r
         # menu click and another case's read below must still complete.
         web.script("""
           const probe=window.__storageProbe;
-          const payload={projectId:arguments[0],entries:[{flag:"suspicious",tag:"storage-probe",query:"synthetic"}]};
+          const payload={projectId:arguments[0],expected:[],entries:[{flag:"suspicious",tag:"storage-probe",query:"synthetic"}]};
           probe.ioc="pending";
           window.__TAURI_INTERNALS__.invoke("save_iocs",{payload}).then(
             ()=>probe.ioc="saved",error=>probe.ioc=String(error));
