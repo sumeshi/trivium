@@ -1,9 +1,15 @@
 import { derived, get, writable } from "svelte/store";
 import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
-import type { Backend } from "../backend";
+import type { Backend, DateTimeFormatEdit } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
 import { defaultImportOptions, importFileName, isCsvSource } from "../imports/importOptions.ts";
+
+type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
+
+function patchSummary(project: ProjectSummary, patch?: MetadataPatch): ProjectSummary {
+  return patch ? { meta: { ...project.meta, ...patch } } : project;
+}
 
 export interface ProjectsState {
   projects: ProjectSummary[];
@@ -63,7 +69,7 @@ export function createProjectController(
   const reads = createOwnedRequests();
   let detailGeneration = 0;
   let navigationRevision = 0;
-  let listGeneration = 0;
+  let pendingListEdits: Map<string, MetadataPatch> | null = null;
   let importRequestId: string | null = null;
   const deletingProjects = new Set<string>();
   const temporaryProjects = new Map<string, ProjectSummary>();
@@ -124,21 +130,29 @@ export function createProjectController(
   async function loadProjects(force = false) {
     if (disposed) return;
     if (get(state).projectsLoaded && !force) return;
-    const generation = ++listGeneration;
+    const edits = new Map<string, MetadataPatch>();
+    pendingListEdits = edits;
     state.update((value) => ({ ...value, isLoadingProjects: true, projectsError: "" }));
     let listing: ProjectListing;
     try {
       listing = await backend.listProjects();
     } catch (error) {
-      if (disposed || generation !== listGeneration) return;
+      if (pendingListEdits !== edits) return;
+      pendingListEdits = null;
       state.update((value) => ({ ...value, isLoadingProjects: false,
         projectsError: errorMessage(error, "Could not load saved projects.") }));
       throw error;
     }
-    if (disposed || generation !== listGeneration) return;
+    if (pendingListEdits !== edits) return;
+    pendingListEdits = null;
     const current = get(state);
     const retained = new Set(listing.warnings.map(warning => warning.project_id));
-    const projects = [...listing.projects.filter(project => !temporaryProjects.has(project.meta.id)), ...temporaryProjects.values()];
+    // Keep edits committed after this read started without discarding other discoveries.
+    const projects = [
+      ...listing.projects.filter(project => !temporaryProjects.has(project.meta.id))
+        .map(project => patchSummary(project, edits.get(project.meta.id))),
+      ...temporaryProjects.values(),
+    ];
     const discovered = new Set(projects.map(project => project.meta.id));
     // A draft may have been started while Recent was reading the directory.
     if (current.selectedProjectId && !discovered.has(current.selectedProjectId) && !canAutoNavigate()) {
@@ -226,7 +240,7 @@ export function createProjectController(
     const snapshot = structuredClone(summary);
     temporaryProjects.set(id, snapshot);
     // A list read started before adoption must not prune the new tab.
-    listGeneration += 1;
+    pendingListEdits = null;
     state.update(value => ({ ...value, projects: [snapshot, ...value.projects.filter(project => project.meta.id !== id)],
       temporaryProjectIds: [...temporaryProjects.keys()], isLoadingProjects: false,
       openProjectIds: value.openProjectIds.includes(id) ? value.openProjectIds : [...value.openProjectIds, id] }));
@@ -325,7 +339,7 @@ export function createProjectController(
           if (open) lastOpened = summary.meta.id;
           // A list read started before this import may omit its new project.
           // Supersede it and refresh the complete list once the batch finishes.
-          listGeneration += 1;
+          pendingListEdits = null;
           // Each completed import needs only its summary. Inactive tabs never
           // load pages or retain an extra detail payload during the batch.
           state.update((value) => ({
@@ -388,7 +402,7 @@ export function createProjectController(
     const index = before.openProjectIds.indexOf(projectId);
     const wasSelected = before.selectedProjectId === projectId;
     deletingProjects.add(projectId);
-    listGeneration += 1;
+    pendingListEdits = null;
     state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects], isLoadingProjects: false }));
     let closedRevision = navigationRevision;
     let adjacentLoadFailed = false;
@@ -404,7 +418,7 @@ export function createProjectController(
       await backend.deleteProject(projectId);
       // Publish only a confirmed deletion. A discovery started before this
       // commit must not put the removed case back into Recent.
-      listGeneration += 1;
+      pendingListEdits = null;
       if (!disposed) state.update(value => ({ ...value,
         projects: value.projects.filter(project => project.meta.id !== projectId), isLoadingProjects: false,
       }));
@@ -457,21 +471,25 @@ export function createProjectController(
     }
   }
 
-  function updateSummary(payload: { projectId?: string; flagged: number } | { projectId: string; description: string | null }) {
+  function patchActiveProject(projectId: string | undefined, patch: MetadataPatch, kinds?: LoadProjectResponse["column_kinds"]) {
     state.update((value) => {
-      if (!value.projectDetail || !value.selectedProjectId ||
-        (payload.projectId && payload.projectId !== value.selectedProjectId)) return value;
-      const meta = {
-        ...value.projectDetail.project.meta,
-        ...("flagged" in payload ? { flagged_records: payload.flagged } : { description: payload.description }),
-      };
-      if (temporaryProjects.has(meta.id)) temporaryProjects.set(meta.id, { meta });
+      const detail = value.projectDetail;
+      const id = value.selectedProjectId;
+      if (!detail || !id || (projectId && projectId !== id)) return value;
+      const project = patchSummary(detail.project, patch);
+      if (temporaryProjects.has(id)) temporaryProjects.set(id, project);
+      else if (pendingListEdits) pendingListEdits.set(id, { ...pendingListEdits.get(id), ...patch });
       return {
         ...value,
-        projectDetail: { ...value.projectDetail, project: { meta } },
-        projects: value.projects.map((item) => item.meta.id === meta.id ? { meta } : item),
+        projectDetail: { ...detail, project, column_kinds: kinds ?? detail.column_kinds },
+        projects: value.projects.map(item => item.meta.id === id ? patchSummary(item, patch) : item),
       };
     });
+  }
+
+  function updateSummary(payload: { projectId?: string; flagged: number } | { projectId: string; description: string | null }) {
+    patchActiveProject(payload.projectId, "flagged" in payload
+      ? { flagged_records: payload.flagged } : { description: payload.description });
   }
 
   function dispose() {
@@ -479,7 +497,7 @@ export function createProjectController(
     disposed = true;
     importRequestId = null;
     navigationRevision += 1;
-    listGeneration += 1;
+    pendingListEdits = null;
     reads.dispose();
     temporaryProjects.clear();
     state.update((value) => ({
@@ -496,21 +514,9 @@ export function createProjectController(
       ? { ...value, projectDetail: { ...value.projectDetail, iocs: structuredClone([...entries]) } } : value);
   }
 
-  async function saveDateTimeFormat(projectId: string, columnId: string, pattern: string | null) {
-    const setting = await backend.saveDateTimeFormat(projectId, columnId, pattern);
-    state.update(value => {
-      const detail = value.projectDetail;
-      if (detail?.project.meta.id !== projectId) return value;
-      const meta = { ...detail.project.meta, datetime_formats: setting.datetimeFormats ?? undefined };
-      if (temporaryProjects.has(projectId)) temporaryProjects.set(projectId, { meta });
-      return {
-        ...value,
-        projects: value.projects.map(item => item.meta.id === projectId ? { meta } : item),
-        projectDetail: {
-          ...detail, project: { meta }, column_kinds: { ...detail.column_kinds, [columnId]: setting.columnKind },
-        },
-      };
-    });
+  async function saveDateTimeFormat(edit: DateTimeFormatEdit) {
+    const { datetimeFormats, columnKinds } = await backend.saveDateTimeFormat(edit);
+    patchActiveProject(edit.projectId, { datetime_formats: datetimeFormats ?? undefined }, columnKinds);
   }
 
   return {

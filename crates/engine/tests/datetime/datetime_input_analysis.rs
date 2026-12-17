@@ -78,6 +78,7 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
                     column_id: column_id.clone(),
                     pattern: Some(pattern.into()),
                 },
+                None,
             )
             .unwrap();
         }

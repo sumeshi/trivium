@@ -67,7 +67,7 @@ pub fn load_project_with_job(
     })
 }
 
-fn effective_kinds(
+pub(super) fn effective_kinds(
     meta: &crate::models::ProjectMeta,
     mut kinds: HashMap<String, String>,
 ) -> HashMap<String, String> {

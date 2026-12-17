@@ -13,7 +13,6 @@ import { BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, is
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   CellKind,
-  ColumnKind,
   IocEntry,
   BulkApplied,
   BulkCount,
@@ -52,7 +51,11 @@ function rethrowFormatError(error: unknown): never {
 export type ValidateConditionValuesArgs = Wire.ValidateConditionValuesPayload;
 export type ConditionValuesValidation = Wire.ConditionValuesValidation;
 export type DateTimeFormatPreview = Wire.DateTimeFormatPreview;
-export type DateTimeFormatSetting = Omit<Wire.DateTimeFormatSetting, "columnKind"> & { columnKind: ColumnKind };
+export type DateTimeFormatEdit = Wire.DateTimeFormatRequest & { expected: string | null };
+export type SaveDateTimeFormat = (edit: DateTimeFormatEdit) => Promise<void>;
+export type DateTimeFormatSetting = Omit<Wire.DateTimeFormatSetting, "columnKinds"> & {
+  columnKinds: LoadProjectResponse["column_kinds"];
+};
 
 /** Transport ownership never participates in query/result identity. */
 export interface RequestOwned {
@@ -248,7 +251,7 @@ export interface Backend extends ExtractBackend {
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse>;
   saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void>;
   previewDateTimeFormat(projectId: string, columnId: string, pattern: string | null): Promise<DateTimeFormatPreview>;
-  saveDateTimeFormat(projectId: string, columnId: string, pattern: string | null): Promise<DateTimeFormatSetting>;
+  saveDateTimeFormat(edit: DateTimeFormatEdit): Promise<DateTimeFormatSetting>;
   validateConditionValues(args: ValidateConditionValuesArgs): Promise<ConditionValuesValidation>;
   columnStats(args: ColumnStatsArgs): Promise<ColumnStats>;
   listProjectTags(args: ListProjectTagsArgs): Promise<Wire.TagInventory>;
@@ -498,8 +501,8 @@ class NativeBackend implements Backend {
     return invoke("preview_datetime_format", { request: { projectId, columnId, pattern } });
   }
 
-  saveDateTimeFormat(projectId: string, columnId: string, pattern: string | null): Promise<DateTimeFormatSetting> {
-    return acceptSave(() => invoke("save_datetime_format", { request: { projectId, columnId, pattern } }));
+  saveDateTimeFormat({ expected, ...request }: DateTimeFormatEdit): Promise<DateTimeFormatSetting> {
+    return acceptSave(() => invoke("save_datetime_format", { request, expected }));
   }
 
   columnStats(args: ColumnStatsArgs): Promise<ColumnStats> {

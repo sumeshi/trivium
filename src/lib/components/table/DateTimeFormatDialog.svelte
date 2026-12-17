@@ -2,7 +2,7 @@
   import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
-  import type { DateTimeFormatPreview } from '../../backend';
+  import type { DateTimeFormatPreview, SaveDateTimeFormat } from '../../backend';
   import { errorMessage } from '../../errors';
   import { useWorkspace } from '../../workspace/context';
 
@@ -11,13 +11,14 @@
   export let label: string;
   export let initialPattern: string | null;
   export let closing = false;
-  export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
+  export let saveDateTimeFormat: SaveDateTimeFormat;
 
   const { backend } = useWorkspace();
   const dispatch = createEventDispatcher<{ close: void }>();
   let dialog: HTMLDialogElement;
-  let mode = initialPattern === null ? 'auto' : 'custom';
-  let pattern = initialPattern ?? '';
+  const original = initialPattern;
+  let mode = original === null ? 'auto' : 'custom';
+  let pattern = original ?? '';
   let active = false;
   let previewing = false;
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +32,7 @@
   $: if (active) queuePreview(selectedPattern);
 
   export function hasUnsavedChanges(): boolean {
-    return !saving && selectedPattern !== initialPattern;
+    return !saving && selectedPattern !== original;
   }
 
   function queuePreview(value: string | null) {
@@ -84,7 +85,7 @@
     saving = true;
     saveError = '';
     try {
-      await saveDateTimeFormat(projectId, columnId, selectedPattern);
+      await saveDateTimeFormat({ projectId, columnId, pattern: selectedPattern, expected: original });
       if (active) dismiss();
     } catch (reason) {
       if (active) saveError = errorMessage(reason, 'Could not save the date/time format.');

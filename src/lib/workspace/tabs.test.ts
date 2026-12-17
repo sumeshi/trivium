@@ -223,6 +223,45 @@ test("a stale summary cannot rewrite the new tab metadata", async () => {
   assert.equal(get(controller.state).projectDetail?.project.meta.flagged_records, 0);
 });
 
+test("saving one field preserves independently refreshed metadata in Recent", async () => {
+  const datetimeFormats = { c1: "yyyyMMdd", c2: "dd/MM/yyyy" };
+  const { controller, projects } = fixture({
+    loadProject: async id => ({ ...detail(id), columns: ["c1", "c2"], column_kinds: { c1: "string", c2: "string" } }),
+    saveDateTimeFormat: async () => ({ datetimeFormats, columnKinds: { c1: "datetime", c2: "datetime" } }),
+  });
+  await controller.selectProject("a");
+  projects[0].meta.description = "From another window";
+  projects[0].meta.flagged_records = 25;
+  await controller.loadProjects(true);
+  await controller.saveDateTimeFormat({ projectId: "a", columnId: "c1", pattern: "yyyyMMdd", expected: null });
+  const recent = () => get(controller.state).projects[0].meta;
+  assert.equal(recent().description, "From another window");
+  assert.deepEqual(get(controller.state).projectDetail?.column_kinds, { c1: "datetime", c2: "datetime" });
+  controller.updateSummary({ projectId: "a", description: "Edited" });
+  assert.equal(recent().flagged_records, 25);
+  assert.deepEqual(recent().datetime_formats, datetimeFormats);
+  controller.dispose();
+});
+
+test("Recent keeps edits made during discovery and accepts later refreshes", async () => {
+  const pending = deferred<ProjectListing>();
+  const { controller, backend } = fixture({ listProjects: () => pending.promise });
+  await controller.selectProject("a");
+  const read = controller.loadProjects(true);
+  controller.updateSummary({ projectId: "a", description: "Edited" });
+  controller.updateSummary({ projectId: "a", flagged: 7 });
+  pending.resolve({ projects: [summary("a"), summary("new")], warnings: [] });
+  await read;
+  const [edited, discovered] = get(controller.state).projects;
+  assert.equal(edited.meta.description, "Edited");
+  assert.equal(edited.meta.flagged_records, 7);
+  assert.equal(discovered.meta.id, "new");
+  backend.listProjects = async () => ({ projects: [summary("a")], warnings: [] });
+  await controller.loadProjects(true);
+  assert.deepEqual(get(controller.state).projects, [summary("a")]);
+  controller.dispose();
+});
+
 function view(search = "keep"): ViewState {
   return { version: 1, search, searchColumns: ["c1"], flagFilter: "safe", bookmarkedOnly: true,
     condition: { type: "group", id: "root", kind: "and", collapsed: false, children: [] },

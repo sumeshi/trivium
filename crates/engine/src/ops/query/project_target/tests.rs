@@ -46,7 +46,7 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
     .unwrap()
     .meta;
     let date = &meta.columns[0].id;
-    let save = |pattern: &str| {
+    let save = |expected, pattern: &str| {
         save_datetime_format(
             &store,
             DateTimeFormatRequest {
@@ -54,6 +54,7 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
                 column_id: date.clone(),
                 pattern: Some(pattern.into()),
             },
+            expected,
         )
         .unwrap();
     };
@@ -81,11 +82,11 @@ fn input_format_changes_sort_locate_and_filter_without_reusing_old_membership() 
     let mut filtered = sorted.clone();
     filtered.filters.condition = Some(bound.clone());
 
-    save("dd/MM/yyyy");
+    save(None, "dd/MM/yyyy");
     assert_eq!(query(&sorted), [1, 2, 0, 3, 4]);
     assert_eq!(query(&filtered), [0]);
 
-    save("MM/dd/yyyy");
+    save(Some("dd/MM/yyyy"), "MM/dd/yyyy");
     let mut refined = sorted.clone();
     refined.filters.condition = Some(Node::Group(Group {
         kind: GroupKind::And,

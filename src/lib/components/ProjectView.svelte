@@ -15,7 +15,7 @@
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
   import { effectiveSearchScopeKey, normalizeSearchText } from '../filters/searchScope';
   import type { FlagFilterValue, LoadProjectResponse, QueryFilters, ViewState } from '../types';
-  import type { Backend, ExportProjectArgs, OpenGroupCsvArgs } from '../backend';
+  import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
   import { errorMessage } from '../errors';
   import { buildExportArgs, exportFileName } from '../exports/exportFlow';
@@ -76,7 +76,7 @@
   export let openingGroupResults = false;
   export let exportPending = false;
   export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<void>;
-  export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
+  export let saveDateTimeFormat: SaveDateTimeFormat;
 
   const workspace = createWorkspaceController(
     (projectId, entries) => dispatch('iocsSaved', { projectId, entries }),

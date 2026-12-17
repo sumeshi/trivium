@@ -412,13 +412,14 @@ fn groups_and_nearby_validate_only_the_time_settings_used_by_the_view() {
     let columns = load(&store, id).columns;
     let time = &columns[0];
     let job = JobContext::none();
-    let change = |column: &str, pattern: &str| {
+    let change = |column: &str, expected, pattern: &str| {
         save_datetime_format(
             &store,
             serde_json::from_value(json!({
                 "projectId":id,"columnId":column,"pattern":pattern
             }))
             .unwrap(),
+            expected,
         )
         .unwrap();
     };
@@ -444,17 +445,17 @@ fn groups_and_nearby_validate_only_the_time_settings_used_by_the_view() {
             &job,
         )
     };
-    change(&columns[1], "yyyy-dd-MM");
+    change(&columns[1], None, "yyyy-dd-MM");
     assert_eq!(open().unwrap().meta.total_records, 1);
     assert_eq!(nearby().unwrap().meta.total_records, 2);
-    change(time, "yyyy-dd-MM HH:mm:ss");
+    change(time, None, "yyyy-dd-MM HH:mm:ss");
     for result in [open(), nearby()] {
         assert!(result
             .unwrap_err()
             .to_string()
             .contains("Date/time settings changed"));
     }
-    change(time, "dd/MM/yyyy");
+    change(time, Some("yyyy-dd-MM HH:mm:ss"), "dd/MM/yyyy");
     assert!(open()
         .unwrap_err()
         .to_string()

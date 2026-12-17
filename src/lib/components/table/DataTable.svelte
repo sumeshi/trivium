@@ -21,6 +21,7 @@
   } from '../../table/state';
   import type { CachedRow, VirtualRow } from '../../table/state';
   import type { CellKind, ColumnKind } from '../../types';
+  import type { SaveDateTimeFormat } from '../../backend';
   import { headerSelectionState } from '../../table/selection';
   import CellContextMenu from './CellContextMenu.svelte';
   import NearbyEventsDialog from '../analysis/NearbyEventsDialog.svelte';
@@ -54,7 +55,7 @@
   export let noteColumnWidth = MEMO_COL_WIDTH;
   export let rowLocation: import('../../workspace/navigation').RowLocation | null = null;
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
-  export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
+  export let saveDateTimeFormat: SaveDateTimeFormat;
   const dispatch = createEventDispatcher<{
     investigate: import('../../analysis/logs').Investigation;
     notify: { message: string; tone: 'success' | 'error' };

@@ -135,10 +135,11 @@ pub async fn preview_datetime_format(
 pub async fn save_datetime_format(
     state: State<'_, AppState>,
     request: DateTimeFormatRequest,
+    expected: Option<String>,
 ) -> Result<DateTimeFormatSetting, String> {
     let store = state.projects.clone();
     run_storage(request.project_id, move || {
-        datetime_format::save_datetime_format(&store, request)
+        datetime_format::save_datetime_format(&store, request, expected.as_deref())
     })
     .await
 }

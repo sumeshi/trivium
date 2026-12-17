@@ -88,6 +88,29 @@ pub fn insert_project_meta(project_dir: &Path, meta: &ProjectMeta) -> Result<()>
     Ok(())
 }
 
+fn metadata_for_edit(db: &Connection, project_id: uuid::Uuid) -> Result<ProjectMeta> {
+    let meta = read_metadata(db)?.context("Project not found.")?;
+    if meta.id != project_id {
+        bail!("Saved case metadata ID does not match project {project_id}.");
+    }
+    Ok(meta)
+}
+
+fn needs_update(
+    field: &str,
+    current: Option<&str>,
+    expected: Option<&str>,
+    proposed: Option<&str>,
+) -> Result<bool> {
+    if current == proposed {
+        return Ok(false);
+    }
+    if current != expected {
+        bail!("The {field} changed. Reload the saved project before editing it again.");
+    }
+    Ok(true)
+}
+
 pub(crate) fn update_description(
     project_dir: &Path,
     project_id: uuid::Uuid,
@@ -96,15 +119,14 @@ pub(crate) fn update_description(
 ) -> Result<()> {
     let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let meta = read_metadata(&tx)?.context("Project not found.")?;
-    if meta.id != project_id {
-        bail!("Saved case metadata ID does not match project {project_id}.");
-    }
-    if meta.description.as_deref() == description {
+    let meta = metadata_for_edit(&tx, project_id)?;
+    if !needs_update(
+        "description",
+        meta.description.as_deref(),
+        expected,
+        description,
+    )? {
         return Ok(());
-    }
-    if meta.description.as_deref() != expected {
-        bail!("The description changed. Reload the saved project before editing it again.");
     }
     tx.execute(
         "UPDATE project_state SET metadata=json_set(metadata,'$.description',?1) WHERE singleton=1",
@@ -116,14 +138,26 @@ pub(crate) fn update_description(
 
 pub(crate) fn update_datetime_format(
     project_dir: &Path,
+    project_id: uuid::Uuid,
     column: String,
+    expected: Option<&str>,
     pattern: Option<String>,
-) -> Result<Option<ProjectMeta>> {
+) -> Result<ProjectMeta> {
     let mut db = connect_existing(project_dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let Some(mut meta) = read_metadata(&tx)? else {
-        return Ok(None);
-    };
+    let mut meta = metadata_for_edit(&tx, project_id)?;
+    let current = meta
+        .datetime_formats
+        .as_ref()
+        .and_then(|formats| formats.get(&column));
+    if !needs_update(
+        "date/time format",
+        current.map(String::as_str),
+        expected,
+        pattern.as_deref(),
+    )? {
+        return Ok(meta);
+    }
     let mut formats = meta.datetime_formats.take().unwrap_or_default();
     if let Some(pattern) = pattern {
         formats.insert(column, pattern);
@@ -144,7 +178,7 @@ pub(crate) fn update_datetime_format(
         [value],
     )?;
     tx.commit()?;
-    Ok(Some(meta))
+    Ok(meta)
 }
 
 pub fn update_project_meta(

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -17,7 +17,7 @@ use crate::{
     value_utils::anyvalue_text,
 };
 
-use super::profile::load_profile;
+use super::{load::effective_kinds, profile::load_profile};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,7 +42,7 @@ pub struct DateTimeFormatPreview {
 #[serde(rename_all = "camelCase")]
 pub struct DateTimeFormatSetting {
     pub datetime_formats: Option<BTreeMap<String, String>>,
-    pub column_kind: String,
+    pub column_kinds: HashMap<String, String>,
 }
 
 const SAMPLE_LIMIT: usize = 8;
@@ -102,31 +102,25 @@ pub fn preview_datetime_format(
 pub fn save_datetime_format(
     store: &ProjectsStore,
     mut request: DateTimeFormatRequest,
+    expected: Option<&str>,
 ) -> Result<DateTimeFormatSetting, AppError> {
     let (meta, schema) = project_column(store, &mut request)?;
     let dir = store.project_dir(&meta.id);
-    let column_kind = if let Some(pattern) = &request.pattern {
+    if let Some(pattern) = &request.pattern {
         DateTimeFormat::compile(pattern)?;
-        "datetime".into()
-    } else {
-        let columns = ProjectColumns::from_meta(&meta);
-        load_profile(
-            &dir,
-            meta.total_records,
-            &schema,
-            &columns,
-            &JobContext::none(),
-        )?
-        .kinds
-        .remove(&request.column_id)
-        .unwrap_or_else(|| "null".into())
-    };
-
-    let updated = update_datetime_format(&dir, request.column_id, request.pattern)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
+    }
+    let profile = load_profile(
+        &dir,
+        meta.total_records,
+        &schema,
+        &ProjectColumns::from_meta(&meta),
+        &JobContext::none(),
+    )?;
+    let updated =
+        update_datetime_format(&dir, meta.id, request.column_id, expected, request.pattern)?;
     Ok(DateTimeFormatSetting {
+        column_kinds: effective_kinds(&updated, profile.kinds),
         datetime_formats: updated.datetime_formats,
-        column_kind,
     })
 }
 

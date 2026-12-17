@@ -195,7 +195,7 @@ json_parents?: Array<[string, Array<string>]>, column_max_chars: { [key in strin
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };
-export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null, columnKind: string, };
+export type DateTimeFormatSetting = { datetimeFormats: { [key in string]?: string } | null, columnKinds: { [key in string]?: string }, };
 export type FlagEntry = { flag: string, memo: string | null,
 /**
  * User-defined tags.

@@ -186,23 +186,64 @@ fn unreadable_metadata_still_identifies_the_creator() {
 #[test]
 fn updating_datetime_formats_preserves_unrelated_metadata() {
     let fixture = Fixture::registered();
+    let id = read_project_meta(fixture.path()).unwrap().unwrap().id;
     let db = sqlite::connect_existing(fixture.path()).unwrap();
     db.execute(
         "UPDATE project_state SET metadata=json_set(metadata,'$.extra',42)",
         [],
     )
     .unwrap();
-    for pattern in [Some("yyyy-MM-dd".to_string()), None] {
-        update_datetime_format(fixture.path(), "c000001".into(), pattern.clone())
-            .unwrap()
-            .unwrap();
+    for (expected, pattern) in [(None, Some("yyyy-MM-dd")), (Some("yyyy-MM-dd"), None)] {
+        update_datetime_format(
+            fixture.path(),
+            id,
+            "c000001".into(),
+            expected,
+            pattern.map(str::to_owned),
+        )
+        .unwrap();
         let (extra, stored): (i64, Option<String>) = db.query_row(
             "SELECT json_extract(metadata,'$.extra'), json_extract(metadata,'$.datetime_formats.c000001') FROM project_state",
             [], |row| Ok((row.get(0)?, row.get(1)?)),
         ).unwrap();
         assert_eq!(extra, 42);
-        assert_eq!(stored, pattern);
+        assert_eq!(stored.as_deref(), pattern);
     }
+}
+
+#[test]
+fn datetime_edits_check_only_the_edited_column_and_refresh_all_kinds() {
+    use crate::ops::projects::datetime_format::{save_datetime_format, DateTimeFormatRequest};
+
+    let fixture = Fixture::new();
+    let (store, id) = fixture.import_csv("start,end\n03/12/2026,04/12/2026\nunknown,unknown\n");
+    let columns = store.try_find(&id).unwrap().unwrap().columns;
+    let edit = |index: usize, expected: Option<&str>, pattern: Option<&str>| {
+        save_datetime_format(
+            &store,
+            DateTimeFormatRequest {
+                project_id: id,
+                column_id: columns[index].id.clone(),
+                pattern: pattern.map(str::to_owned),
+            },
+            expected,
+        )
+    };
+    let pattern = Some("dd/MM/yyyy");
+    edit(0, None, pattern).unwrap();
+    assert!(edit(0, None, None).is_err());
+    assert!(edit(0, None, Some("MM/dd/yyyy")).is_err());
+    edit(0, None, pattern).unwrap();
+    let both = edit(1, None, pattern).unwrap();
+    for column in &columns {
+        assert_eq!(both.column_kinds[&column.id], "datetime");
+    }
+    edit(0, pattern, None).unwrap();
+    assert!(edit(0, pattern, Some("MM/dd/yyyy")).is_err());
+    let latest = edit(1, pattern, pattern).unwrap();
+    assert_eq!(latest.column_kinds[&columns[0].id], "string");
+    assert_eq!(latest.column_kinds[&columns[1].id], "datetime");
+    assert_eq!(latest.datetime_formats.unwrap().len(), 1);
 }
 
 #[test]

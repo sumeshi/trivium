@@ -142,6 +142,7 @@ fn a_single_search_column_uses_its_saved_datetime_format() {
             column_id: stamp.clone(),
             pattern: Some("yyyy-dd-MM".into()),
         },
+        None,
     )
     .unwrap();
     for scope in [

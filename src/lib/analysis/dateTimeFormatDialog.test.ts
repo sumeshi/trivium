@@ -35,7 +35,7 @@ previews[0].resolve({samples:[{text:'old Auto result',iso:null}]});await tick();
 assert.deepEqual(dialog.$capture_state().samples,samples);
 
 let applying=dialog.$capture_state().submit();
-assert.deepEqual(saves[0].args,[projectId,columnId,pattern]);
+assert.deepEqual(saves[0].args,[{projectId,columnId,pattern,expected:null}]);
 dialog.$capture_state().cancel();
 assert.equal(closed,0,'the accepted save retains dialog ownership');
 saves[0].reject(new Error('Could not write settings.'));await applying;
@@ -52,7 +52,7 @@ assert.equal(saved.$capture_state().pattern,pattern);
 saved.$inject_state({active:true,mode:'auto'});await tick();runPreview();
 assert.deepEqual(previews[2].args,[projectId,columnId,null]);
 applying=saved.$capture_state().submit();
-assert.deepEqual(saves[1].args,[projectId,columnId,null]);
+assert.deepEqual(saves[1].args,[{projectId,columnId,pattern:null,expected:pattern}]);
 saves[1].resolve();await applying;
 assert.equal(closed,1);
 previews[2].reject(new Error('Late preview'));await tick();
