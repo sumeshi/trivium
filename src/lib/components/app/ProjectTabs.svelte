@@ -9,7 +9,7 @@
   export let temporaryProjectIds: string[] = [];
   export let busy = false;
   const dispatch = createEventDispatcher<{
-    select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
+    timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
   const label = (project: ProjectSummary) => project.meta.source_file_name || project.meta.name;
   let tabList: HTMLDivElement;
@@ -40,12 +40,13 @@
     openMenu(event, projectId);
     return true;
   };
-  const runMenuAction = (action: 'close' | 'others' | 'right' | 'all') => {
+  const runMenuAction = (action: 'timeline' | 'close' | 'others' | 'right' | 'all') => {
     const target = menuState?.projectId;
     closeMenu();
     const index = projects.findIndex(project => project.meta.id === target);
     if (busy || !target || index < 0) return;
-    if (action === 'close') dispatch('close', target);
+    if (action === 'timeline') dispatch('timeline', target);
+    else if (action === 'close') dispatch('close', target);
     else if (action === 'others' && projects.length > 1) dispatch('closeOthers', target);
     else if (action === 'right' && index < projects.length - 1) dispatch('closeRight', target);
     else if (action === 'all') dispatch('closeAll');

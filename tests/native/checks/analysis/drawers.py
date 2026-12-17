@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from workspace_ui import WorkspaceView
 
 
-HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "open_nearby_csv", "extract_values"}
+HEAVY = {"column_stats", "histogram", "time_analysis", "group_tree", "open_group_csv", "open_nearby_csv", "open_logs_csv", "extract_values"}
 
 
 def verify_analysis(web: WorkspaceView, data: dict[str, Any], evidence: Path, report: dict[str, Any]) -> None:

@@ -40,7 +40,7 @@ def _menu(web, owner: str, keyboard: bool = False) -> str:
         assert point.pop("hit"), point
         mode = context_click(web, point)
     wait_for(lambda: web.script("return [...document.querySelectorAll('.project-tab-context-menu [role=menuitem]')].map(e=>e.textContent.trim());"),
-             lambda items: items == ["Close", "Close others", "Close tabs to the right", "Close all"], "tab context actions open")
+             lambda items: items == ["Close", "Close others", "Close tabs to the right", "Close all", "Unified timeline…"], "tab context actions open")
     _settle(web)
     return mode
 

@@ -20,9 +20,12 @@
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
     viewGeneration, totalFilteredRows,
   } = useWorkspace();
+  export let logOrigins: Map<string, string> | undefined = undefined;
+  let observationColumn: string | null = null;
   const reads = createReadScope();
   const navigationReads = createReadScope();
   const dispatch = createEventDispatcher<{
+    jump: import('../../analysis/logs').RowTarget;
     notify: { message: string; tone: 'success' | 'error' };
     iocRule: { projectId: string; columnId: string; value: string };
   }>();
@@ -101,6 +104,29 @@
     focusRow = undefined;
     focusColumn = undefined;
   };
+  async function jumpToRow() {
+    const target = $expandedCell;
+    if (!target || !$backend) return;
+    let { projectId, rowIndex } = target;
+    if (logOrigins) {
+      try {
+        const cells = await reads.run('origin', $backend, requestId => $backend!.getRowCells({ projectId, rowIndex, requestId }));
+        if (!isCurrentTarget(target)) return;
+        const columns = $projectDetail!.columns_meta;
+        const field = (label: string) => cells[columns.find(c => c.label === label)!.id].text;
+        const origin = logOrigins.get('') ?? logOrigins.get(field('Source') ?? '');
+        if (!origin) throw new Error('Source log unavailable.');
+        projectId = origin;
+        rowIndex = Number(logOrigins.has('') ? cells[columns[0].id].text : field('Row')) - 1;
+      } catch (error) {
+        if (isCurrentTarget(target)) dispatch('notify', { message: errorMessage(error), tone: 'error' });
+        return;
+      }
+    }
+    closeCell();
+    dispatch('jump', { projectId, rowIndex });
+  }
+
   const closeCell = () => { expandedCell.set(null); restoreFocus(); };
   const handleBackdropClick = (event: MouseEvent) => {
     if (event.target === event.currentTarget) closeCell();
@@ -205,6 +231,7 @@
       focusRow = previousFocus?.closest<HTMLElement>('.data-row')?.dataset.rowIndex;
       focusColumn = previousFocus?.closest<HTMLElement>('[data-column-id]')?.dataset.columnId;
     }
+    observationColumn = null;
     loadedKey = sourceKey;
     details.load($expandedCell, detailColumns, $expandedCell.row.cells);
     void revealFocus(sourceKey, $expandedCell.columnId, focusClose);
@@ -309,7 +336,7 @@
       aria-labelledby="row-detail-title" tabindex="-1" bind:this={dialogEl} on:keydown={handleDialogKey}>
       <div class="cell-dialog-header">
         <h3 id="row-detail-title" class="row-detail-title">
-          <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<span class="row-detail-number">- #{$expandedCell.rowIndex + 1}</span>
+          <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<button class="row-detail-number ghost" title="Go to source row" aria-label="Go to source row" on:click={jumpToRow}>- #{$expandedCell.rowIndex + 1}</button>
         </h3>
         <div class="row-detail-navigation">
           <button type="button" class="ghost dialog-close" aria-label="Previous row" title="Previous row in current results"
@@ -381,13 +408,20 @@
                   disabled={detailFilterValue(value) === null} on:click={() => createIocField(column)}>
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c4-4 9 4 14 0v10c-5 4-10-4-14 0" /></svg>
                 </button>
+                <button type="button" class="ghost" title="First / Last Seen"
+                  aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
+                  aria-expanded={observationColumn === column} disabled={detailFilterValue(value) === null}
+                  on:click={() => observationColumn = observationColumn === column ? null : column}>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+                </button>
               </dd>
-              {#if column === $expandedCell.columnId && navigationScope}
+              {#if column === observationColumn && navigationScope}
                 {@const text = detailFilterValue(value)}
                 {#if text !== null}
                   <dd class="observations">
                     {#key sourceKey + navigationScope.key}
-                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} />
+                      <CellObservations projectId={$expandedCell.projectId} {column} value={text}
+                        on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail }); }} />
                     {/key}
                   </dd>
                 {/if}
@@ -405,10 +439,11 @@
   .row-detail-title { display: flex; align-items: baseline; gap: .25em; flex: 1 1 120px; min-width: 0; }
   .row-detail-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row-detail-number { flex: none; white-space: nowrap; }
+  .row-detail-number { padding: 0; font: inherit; color: var(--accent); }
   .row-detail-navigation { display: flex; align-items: center; gap: 3px; flex: none; margin-inline-start: auto; }
   .row-detail-position { min-width: 3ch; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
   .row-fields { display: block; margin: 0; border: 1px solid var(--border); border-radius: 4px; }
-  .row-detail-field { display: grid; grid-template-columns: minmax(110px, 20%) minmax(0, 1fr) 75px; min-height: 29px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; min-width: 0; }
+  .row-detail-field { display: grid; grid-template-columns: minmax(110px, 20%) minmax(0, 1fr) 99px; min-height: 29px; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; min-width: 0; }
   .row-detail-field:last-child { border-bottom: 0; }
   .row-detail-field.is-focus { border-left-color: var(--accent); background: var(--surface-weak); }
   dt { padding: 4px 8px; color: var(--fg); line-height: 20px; }
@@ -428,5 +463,5 @@
   @media (hover: none), (pointer: coarse), (prefers-contrast: more), (forced-colors: active) {
     .row-field-actions button:not(:disabled) { color: var(--fg); opacity: 1; }
   }
-  @media (max-width: 480px) { .row-detail-field { grid-template-columns: minmax(76px, 28%) minmax(0, 1fr) 75px; } }
+  @media (max-width: 480px) { .row-detail-field { grid-template-columns: minmax(76px, 28%) minmax(0, 1fr) 99px; } }
 </style>

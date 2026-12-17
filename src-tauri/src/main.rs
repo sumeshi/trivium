@@ -96,6 +96,7 @@ fn main() {
             histogram,
             group_tree,
             open_group_csv,
+            open_logs_csv,
             open_nearby_csv,
             time_analysis,
             bulk_preview,

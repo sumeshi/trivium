@@ -81,9 +81,9 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         if (isCurrent(ticket)) { state.busy = false; publish(); }
       }
     },
-    async move(direction: -1 | 1) {
+    async move(direction: -1 | 1 | { rowIndex: number }) {
       if (!scope || !target || state.busy || state.position === null || !isCurrent(generation)) return;
-      if (state.position + direction < 0 || state.position + direction >= state.total) return;
+      if (typeof direction === "number" && (state.position + direction < 0 || state.position + direction >= state.total)) return;
       const anchorRow = target.rowIndex;
       const ticket = generation;
       const activeScope = scope;
@@ -92,11 +92,14 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       publish();
       try {
         for (let attempt = 0; attempt < 2; attempt += 1) {
-          const position = state.position + direction;
+          const destination = typeof direction === "number" ? null : await options.locate(activeScope, direction.rowIndex);
+          if (!isCurrent(ticket)) return;
+          const position = typeof direction === "number" ? state.position + direction : destination?.position;
+          if (position == null) { state.error = "This row is not in the current results."; return; }
           if (position < 0 || position >= state.total) return;
           const response = await options.read(activeScope, position, 1);
           if (!isCurrent(ticket)) return;
-          if (response.result_token !== resultToken) {
+          if (response.result_token !== (destination ? destination.result_token : resultToken)) {
             if (attempt > 0) break;
             const located = await options.locate(activeScope, anchorRow);
             if (!isCurrent(ticket)) return;
@@ -106,6 +109,8 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
           }
           if (response.offset !== position || response.rows.length !== 1) break;
           const row = response.rows[0];
+          if (typeof direction !== "number" && row.row_index !== direction.rowIndex) break;
+          resultToken = response.result_token;
           state.total = response.total_filtered_rows;
           target = { ...target, rowIndex: row.row_index };
           state.position = position;
@@ -117,7 +122,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         state.error = "The result changed. Reopen the row to continue.";
       } catch (error) {
         if (!isCurrent(ticket)) return;
-        state.error = errorMessage(error, "Failed to load the adjacent row.");
+        state.error = errorMessage(error, "Failed to load the requested row.");
       } finally {
         if (isCurrent(ticket)) { state.busy = false; publish(); }
       }

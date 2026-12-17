@@ -26,11 +26,11 @@ use super::{cell::get_cell_with_meta, derived_csv, query::cancellable_order};
 
 const CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
     bytes: 64 * 1024 * 1024,
-    message: "Nearby CSV exceeds 64 MiB. Choose a shorter time window.",
+    message: "Result CSV exceeds 64 MiB. Narrow the selection.",
 };
 const JSONL_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
     bytes: CSV_LIMIT.bytes,
-    message: "Nearby JSONL exceeds 64 MiB. Choose a shorter time window.",
+    message: "Result JSONL exceeds 64 MiB. Narrow the selection.",
 };
 const OUTPUT_BATCH_ROWS: usize = 64;
 
@@ -78,7 +78,35 @@ pub fn open_nearby_csv(
         upper,
         job,
     )?;
-    let mut flags = super::analysis_data::selected_annotations(store, &source, &rows, job)?;
+    let source_row = payload.row_index + 1;
+    let timestamp_label = &column.label;
+    let description = format!(
+        "Nearby events from {} around source row {} ({} · ±{} minutes)",
+        source.source_file_name.as_deref().unwrap_or(&source.name),
+        source_row,
+        timestamp_label,
+        payload.minutes,
+    );
+    open_source_rows(
+        store,
+        &source,
+        &rows,
+        &format!("nearby-{}m-{}", payload.minutes, source_row),
+        description,
+        job,
+    )
+}
+
+pub(super) fn open_source_rows(
+    store: &ProjectsStore,
+    source: &ProjectMeta,
+    rows: &[usize],
+    prefix: &str,
+    description: String,
+    job: &JobContext,
+) -> Result<ProjectSummary, AppError> {
+    let path = store.project_dir(&source.id).join("data.parquet");
+    let mut flags = super::analysis_data::selected_annotations(store, source, rows, job)?;
     let mut remapped = HashMap::new();
     for (position, original) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {
@@ -89,29 +117,18 @@ pub fn open_nearby_csv(
         }
     }
     drop(flags);
-    let source_row = payload.row_index + 1;
     let json = matches!(
         source.source_format.as_deref(),
         Some("json" | "jsonl" | "ndjson")
     );
     let extension = if json { "jsonl" } else { "csv" };
     let filename = format!(
-        "nearby-{}m-{}-{}.{extension}",
-        payload.minutes,
-        source_row,
+        "{prefix}-{}.{extension}",
         derived_csv::safe_name(&source.name)
     );
-    let timestamp_label = &column.label;
-    let description = format!(
-        "Nearby events from {} around source row {} ({} · ±{} minutes)",
-        source.source_file_name.as_deref().unwrap_or(&source.name),
-        source_row,
-        timestamp_label,
-        payload.minutes,
-    );
-    let trace = source_row_label(&source, json);
+    let trace = source_row_label(source, json);
     let result = if json {
-        let columns = json_columns(&source, &trace);
+        let columns = json_columns(source, &trace);
         let key =
             serde_json::to_string(&trace).context("failed to encode nearby source row label")?;
         derived_csv::open_jsonl(
@@ -125,9 +142,9 @@ pub fn open_nearby_csv(
                 for_nearby_rows(
                     &path,
                     &[INTERNAL_ORIGINAL.to_owned()],
-                    &rows,
+                    rows,
                     job,
-                    "Preparing nearby JSONL",
+                    "Preparing result JSONL",
                     |frame, index, original| {
                         write_json_record(output, &key, frame, index, original)
                     },
@@ -146,13 +163,13 @@ pub fn open_nearby_csv(
                 allow_short_rows: true,
                 ..Default::default()
             },
-            |csv| write_csv_rows(csv, &source, &trace, &path, &rows, job),
+            |csv| write_csv_rows(csv, source, &trace, &path, rows, job),
         )?
     };
     // The first output field is the source row number.
     let source_columns =
         std::iter::once(None).chain(source.columns.iter().map(|col| Some(&col.id)));
-    derived_csv::finish_result(store, &source, result, source_columns, Some(&remapped), job)
+    derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)
 }
 
 fn nearby_rows(

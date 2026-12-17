@@ -13,14 +13,14 @@ const panel=await mountHeadless(Panel,{projectId:'p',column:'ip',value:' 10.1.2.
 const flush=async()=>{for(let i=0;i<5;i++)await tick();};
 try{
  assert.equal(pending.length,0);
- panel.$set({open:true,timeColumn:'ts'});await flush();
+ panel.$set({timeColumn:'ts'});await flush();
  assert.deepEqual(pending[0].args,{...filters,projectId:'p',requestId:'read',groupColumns:['ip'],timeColumn:'ts',
    condition:{kind:'and',children:[condition,{column:'ip',op:'eq',values:[' 10.1.2.3 '],negated:false}]}});
  panel.$set({timeColumn:'received'});await flush();
  pending[1].resolve({nodes:[{count:2}]});await flush();
  pending[0].resolve({nodes:[{count:9}]});await flush();
  assert.equal(panel.$capture_state().result.count,2);
- panel.$set({open:false});await flush();
+ panel.$set({timeColumn:null});await flush();
  assert.equal(panel.$capture_state().result,undefined);
 }finally{panel.$destroy();}
 `));

@@ -99,6 +99,9 @@ def _cell_bounds(web, columns):
     web.choose('[aria-label="Observation time column"]', columns["ReceivedAt"])
     wait_for(bounds, lambda values: values == [[ANCHOR, "8"], ["2026-11-15T03:00:00Z", "3"]],
              "cell occurrences follow the chosen time column")
+    web.tap(web.node(".row-detail-dialog .bounds button"))
+    wait_for(lambda: web.script("return document.querySelector('.row-detail-number')?.textContent.trim()"),
+             lambda text: text == "- #8", "First Seen opens the original row in the detail dialog")
     web.named("Close", ".row-detail-dialog")
     _settle(web)
 

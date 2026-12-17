@@ -146,12 +146,21 @@
   };
   $: if (closing) fileDrop.clear();
   $: if (closing) deleteCandidate = null;
+  const logOrigins = new Map<string, Map<string, string>>();
+
+  function openLogResults(args: import('./lib/generated/engine').OpenLogsPayload) {
+    void startLogResults(args, id => logOrigins.set(id, new Map(args.logs.map(log => [log.time ? log.name : "", log.projectId]))));
+  }
+
   const sessions = new Map<string, WorkspaceSession>();
   const pendingDeletions = new Set<string>();
   $: openProjects = $projectState.openProjectIds.flatMap((id) => {
     const project = $projectState.projects.find((item) => item.meta.id === id);
     return project ? [project] : [];
   });
+  $: for (const id of logOrigins.keys()) {
+    if (!$projectState.openProjectIds.includes(id)) logOrigins.delete(id);
+  }
   $: for (const id of sessions.keys()) {
     if (!$projectState.openProjectIds.includes(id) && !pendingDeletions.has(id)) sessions.delete(id);
   }
@@ -184,7 +193,7 @@
   function canAutoNavigate() {
     return !tabCloseBusy && header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
   }
-  const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults } =
+  const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, startLogResults } =
     createResultTabs(backend, projectController, {
       editsBlocked,
       closing: () => appDestroyed || !closeReady || close.isBlocked(),
@@ -575,6 +584,7 @@
     <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest} />
     <ProjectTabs bind:this={projectTabs} projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
       temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
+      on:timeline={() => activeView?.openTimeline()}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
       on:keyboardClose={(event) => handleCloseTab(event.detail, true)}
       on:closeOthers={(event) => void handleCloseTabs(event.detail)}
@@ -605,8 +615,10 @@
             <ProjectView
               bind:this={activeView}
               {jumpToSource}
+              logOrigins={logOrigins.get($projectState.selectedProjectId)}
+              on:openLogResults={event => openLogResults(event.detail)}
               getOpenLogs={() => openProjects.filter(p => !$projectState.temporaryProjectIds.includes(p.meta.id))
-                .map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name, filters: sessions.get(meta.id)?.appliedFilters }))}
+                .map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name, firstColumn: meta.columns[0]?.id, filters: sessions.get(meta.id)?.appliedFilters }))}
               {backend}
               closing={closing || !closeReady}
               temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}
@@ -654,10 +666,10 @@
   {/if}
   <div class="background-notices">
     <ExtractionProgress pending={$extractState.pending} on:cancel={() => extractions.cancel()} />
-    {#if $pendingAnalysisTab?.kind === 'nearby'}
+    {#if $pendingAnalysisTab?.kind === 'nearby' || $pendingAnalysisTab?.kind === 'logs'}
       <div class="background-progress">
-        <span role="status">Opening nearby events…</span>
-        <button type="button" aria-label="Cancel opening nearby events" on:click={cancelAnalysisTab}>Cancel</button>
+        <span role="status">Opening {$pendingAnalysisTab.kind === 'logs' ? 'log results' : 'nearby events'}…</span>
+        <button type="button" aria-label={$pendingAnalysisTab.kind === 'logs' ? 'Cancel opening log results' : 'Cancel opening nearby events'} on:click={cancelAnalysisTab}>Cancel</button>
       </div>
     {/if}
     {#each $pendingExports as task (task.requestId)}

@@ -2,11 +2,13 @@
 import uuid
 
 from checks.analysis.detail_timeline import _open_cell_menu
-from fixture_cleanup import delete_fixture_project
+from checks.workspace.tab_menu import _active, _menu, _tabs
+from checks.workspace.feedback import _settle
+from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
 
-def verify_investigation(web, data, root):
+def verify_investigation(web, data, root, evidence):
     dialog = ".investigation"
     cases = []
     for header, records in [
@@ -19,6 +21,12 @@ def verify_investigation(web, data, root):
         ), encoding="utf-8")
         cases.append(web.command("create_project", {"path": str(path)})["meta"])
     first, second = cases
+    undated = root / f"vpn-{uuid.uuid4().hex[:8]}.csv"
+    undated.write_text("account,ip\ntoken-x7,192.0.2.1\nother,192.0.2.2\n", encoding="utf-8")
+    vpn = web.command("create_project", {"path": str(undated)})["meta"]
+    cases.append(vpn)
+    open_project(web, vpn["name"])
+    web.results(2)
     open_project(web, second["name"])
     web.results(2)
     web.write('[aria-label="Search rows"]', "xyz")
@@ -32,27 +40,64 @@ def verify_investigation(web, data, root):
     wait_for(lambda: web.script("return document.querySelector('.investigation mark')?.textContent"),
              lambda text: text == "d", "Only changed agent text is marked")
     assert "2 patterns" in web.script("return document.querySelector('.investigation').textContent")
+    web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "native-mouse",
+        "parameters": {"pointerType": "mouse"}, "actions": [
+            {"type": "pointerMove", "x": 3, "y": 3, "origin": "viewport"},
+            {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
+    wait_for(lambda: web.script("return !document.querySelector('.investigation')"), bool, "backdrop dismisses comparison")
+    _menu(web, first["id"])
+    web.named("Unified timeline…", ".project-tab-context-menu")
+    web.node(".investigation select")
+    assert web.script("return document.querySelector('.investigation .controls input').checked")
     web.named("Close", dialog)
-    _open_cell_menu(web, first["columns"][1]["id"])
-    web.named("Search across logs…", ".cell-context-menu")
-    web.named("Search", dialog)
-    wait_for(lambda: web.script("return document.querySelectorAll('.investigation .event').length"),
-             lambda count: count == 5, "Literal matches both logs")
-    web.named(f"{second['source_file_name']} · 2", ".investigation .counts")
-    wait_for(lambda: web.script("return document.querySelectorAll('.investigation .event').length"),
-             lambda count: count == 2, "Inspect one source without changing filters")
-    web.named("Edit query", dialog)
-    web.tap(web.node(".investigation .controls label:first-of-type input"))
-    web.tap(web.node(".investigation .controls label:last-child input"))
-    web.named("Show timeline", dialog)
-    stamps = wait_for(lambda: web.script("return [...document.querySelectorAll('.investigation .stamp')].map(e=>e.textContent)"),
-                      lambda values: len(values) == 4, "Merged log timestamps")
-    assert [stamp[-2:] for stamp in stamps] == ["1Z", "2Z", "3Z", "4Z"]
-    web.tap(web.node(".investigation .event", 1))
+    wait_for(lambda: web.script("return !document.querySelector('.investigation')"), bool, "timeline closes")
+
+    total_logs = len(_tabs(web))
+
+    def search():
+        _open_cell_menu(web, first["columns"][1]["id"])
+        _settle(web)
+        web.named("Search across logs…", ".cell-context-menu")
+        wait_for(lambda: web.script("return document.querySelector('.investigation [role=status]')?.textContent"),
+                 lambda text: text and text.startswith("6 matches in 3 logs") and f"{total_logs}/{total_logs}" in text, "cross-log counts", 10)
+        assert web.script("return document.querySelector('.investigation strong').textContent") == "token-x7"
+
+    search()
+    web.screenshot(evidence / "log-search.png")
+    previous = _tabs(web)
+    web.named("1 ↗", dialog)
+    matches = wait_for(lambda: _active(web), lambda tab: tab and tab not in previous, "undated matches tab", 10)
+    web.results(1)
+    web.named(f"Close matches-{vpn['name']}.csv")
+    wait_for_tab_closed(web, matches)
+    web.tab(first["id"])
+    web.results(3)
+    search()
+    web.named("Unified timeline…", dialog)
+
+    def count(n):
+        wait_for(lambda: web.script("return document.querySelector('.investigation [role=status]')?.textContent"),
+                 lambda text: text == f"{n} events with timestamps", "preview only mergeable events", 10)
+
+    count(5)
+    web.tap(web.node(".investigation .controls label input"))
+    count(4)
+    web.screenshot(evidence / "log-preview.png")
+    previous = _tabs(web)
+    web.named("Open in new tab", dialog)
+    result = wait_for(lambda: _active(web), lambda tab: tab and tab not in previous, "new timeline tab", 10)
+    web.results(4)
+    rows = web.command("query_project_rows", {"projectId": result, "offset": 0, "limit": 4})["rows"]
+    stamps = [row["cells"]["c000001"]["text"] for row in rows]
+    assert [stamp[-2:] for stamp in stamps] == ["1Z", "2Z", "3Z", "4Z"], stamps
+    assert "client=xyz" in rows[1]["cells"]["c000004"]["text"]
+    web.click(web.node('.data-row[data-row-index="1"] .stickyData'))
     checkpoint = web.script("return performance.now()")
-    web.named("Go to source row", dialog)
+    web.named("Go to source row", ".row-detail-dialog")
     web.wait_ipc("locate_project_row", checkpoint, {"projectId": second["id"], "rowIndex": 0})
     assert web.results(1)["search"] == "xyz"
+    web.named("Close Unified timeline.csv")
+    wait_for_tab_closed(web, result)
     open_project(web, data["name"])
     web.results(data["total"])
     for case in cases:

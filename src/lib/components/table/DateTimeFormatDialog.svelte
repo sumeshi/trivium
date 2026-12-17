@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import type { DateTimeFormatPreview } from '../../backend';
@@ -95,6 +96,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog class="datetime-format-dialog" bind:this={dialog} aria-labelledby="datetime-format-title"
+  use:dismissOnBackdrop={cancel}
   on:cancel|preventDefault={cancel} on:keydown|stopPropagation>
   <form aria-busy={saving} on:submit|preventDefault={submit}>
     <header>

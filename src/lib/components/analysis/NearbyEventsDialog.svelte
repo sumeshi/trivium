@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { get } from 'svelte/store';
   import { NEARBY_DURATIONS } from '../../analysis/nearbyEvents';
@@ -80,6 +81,7 @@
 <!-- The native dialog keeps keyboard focus and pointer input inside the modal. -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog class="nearby-events-dialog" bind:this={dialog} aria-labelledby="nearby-events-title"
+  use:dismissOnBackdrop={cancel}
   on:cancel|preventDefault={cancel} on:keydown|stopPropagation>
   <form aria-busy={checking} on:submit|preventDefault={submit}>
     <h2 id="nearby-events-title">Show nearby events</h2>

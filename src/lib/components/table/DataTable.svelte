@@ -849,13 +849,10 @@
         <span><strong>{$selectedCount}</strong> selected</span>
       {/if}
     </div>
-    <div class="log-tools">
-      {#if $selectedCount >= 2}
-        <button disabled={$selectionNeedsValidation || !$queryCountKnown} on:click={() => dispatch('investigate', { mode: 'compare' })}>Compare rows…</button>
-      {/if}
-      <button on:click={() => dispatch('investigate', { mode: 'search' })}>Search across logs…</button>
-      <button on:click={() => dispatch('investigate', { mode: 'timeline' })}>Unified timeline…</button>
-    </div>
+    {#if $selectedCount >= 2}
+      <button class="ghost compact-action" disabled={$selectionNeedsValidation || !$queryCountKnown}
+        on:click={() => dispatch('investigate', { mode: 'compare' })}>Compare rows…</button>
+    {/if}
     <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>
   </div>
   {#if $queryError && $queryCountKnown}

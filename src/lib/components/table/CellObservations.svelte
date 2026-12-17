@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { formatDateTimeInColumn } from '../../analysis/dateDisplay';
   import { createPanelRequest } from '../../panelRequest';
@@ -13,7 +13,7 @@
 
   const { backend, appliedFilters, columnFormats, createReadScope } = useWorkspace();
   const reads = createReadScope();
-  let open = false;
+  const dispatch = createEventDispatcher<{ select: number }>();
   let timeColumn: string | null = null;
   let result: GroupTreeNode | undefined;
   let loading = false;
@@ -43,19 +43,14 @@
     );
   }
 
-  $: lookup(open ? timeColumn : null);
+  $: lookup(timeColumn);
 </script>
 
 <div class="observations">
-  <button type="button" class="ghost" aria-label="First / Last Seen" aria-expanded={open} on:click={() => open = !open}>
-    First / Last Seen <span aria-hidden="true">{open ? '▴' : '▾'}</span>
-  </button>
-  {#if open}
-    <TimeColumnSelect bind:column={timeColumn} label="Observation time column" />
-    <span>Exact value in current results</span>
-  {/if}
+  <TimeColumnSelect bind:column={timeColumn} label="Observation time column" />
+  <span>Exact value in current results</span>
 </div>
-{#if open && timeColumn}
+{#if timeColumn}
   <div class="bounds" role="status">
     {#if loading}
       Looking up timestamps…
@@ -63,10 +58,10 @@
       {error}
     {:else if result?.first && result.last}
       {#each [result.first, result.last] as event, index}
-        <span>{index ? 'Last seen' : 'First seen'}
+        <button class="ghost" title="Open row details" on:click={() => dispatch('select', event.rowIndex)}>{index ? 'Last seen' : 'First seen'}
           <time datetime={event.timestamp}>{formatDateTimeInColumn(event.timestamp, $columnFormats[timeColumn])}</time>
           · #{event.rowIndex + 1}
-        </span>
+        </button>
       {/each}
     {:else}
       No matching rows with a valid timestamp.
@@ -76,7 +71,7 @@
 
 <style>
   .observations, .bounds { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: var(--muted); font-size: 11px; }
-  button { padding: 3px 6px; font-size: inherit; }
+  button { padding: 3px 6px; font-size: inherit; color: var(--accent); }
   .bounds { padding: 5px 6px; overflow-wrap: anywhere; }
   time { color: var(--fg); font-family: var(--font-mono); }
 </style>

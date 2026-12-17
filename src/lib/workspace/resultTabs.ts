@@ -11,6 +11,7 @@ import { acceptSave } from './saveDrain.ts';
 
 const labels = {
   group: { failed: 'Could not open group results.', ready: 'Group results opened in a new tab.' },
+  logs: { failed: 'Could not open log results.', ready: 'Log results opened in a new tab.' },
   nearby: { failed: 'Could not open nearby events.', ready: 'Nearby events opened in a new tab.' },
 };
 
@@ -93,6 +94,12 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     extractions, pendingAnalysisTab: { subscribe: pending.subscribe }, cancelAnalysisTab, startExtraction,
     startGroupResults: (args: OpenGroupCsvArgs) =>
       open(args.projectId, 'group', requestId => backend.openGroupCsv({ ...args, requestId })),
+    startLogResults: (args: import('../generated/engine').OpenLogsPayload, remember: (id: string) => void) =>
+      open(args.projectId, 'logs', async requestId => {
+        const result = await backend.openLogsCsv({ ...args, requestId });
+        remember(result.meta.id);
+        return result;
+      }),
     startNearbyResults: (args: NearbyIntent) =>
       open(args.projectId, 'nearby', requestId => backend.openNearbyCsv({ ...args, requestId })),
   };

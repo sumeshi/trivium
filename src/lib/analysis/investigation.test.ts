@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { logPage, type LogSource } from "./logs.ts";
+import { labelLogs, logFilters, type LogSource } from "./logs.ts";
 import { difference, groupRows } from "./compare.ts";
-import type { QueryProjectRowsArgs, QueryProjectRowsResponse } from "../backend";
 import type { Cell, QueryFilters } from "../types";
 
 function cell(text: string): Cell {
@@ -14,49 +13,28 @@ function source(id: string, filters?: QueryFilters): LogSource {
     columns: [id, "message"], labels: new Map(), filters };
 }
 
-const data: Record<string, (string | undefined)[]> = {
-  a: [undefined, undefined, "1750000000000000001", "1750000000000000003", undefined],
-  b: ["1750000000000000000", "1750000000000000001", "1750000000000000002"],
-};
-
-async function read({ projectId, offset = 0, limit = 2 }: QueryProjectRowsArgs) {
-  const values = data[projectId];
-  return {
-    result_token: projectId, total_filtered_rows: values.length, offset,
-    rows: values.slice(offset, offset + limit).map((datetime_nanos, index) => ({
-      row_index: offset + index, cells: { [projectId]: { ...cell("time"), datetime_nanos } },
-    })),
-  } as QueryProjectRowsResponse;
-}
-
-test("timeline merges nanosecond ties in source order and skips undated pages without losing heads", async () => {
-  const logs = [source("a"), source("b")];
-  const first = await logPage(read, logs, "", false, true, [], 2);
-  const next = await logPage(read, logs, "", false, true, first.cursors, 2);
-  const last = await logPage(read, logs, "", false, true, next.cursors, 2);
-  assert.deepEqual(first.cursors.map(c => c.offset), [3, 1]);
-  assert.deepEqual([...first.events, ...next.events, ...last.events].map(e => e.log.id + e.row.row_index),
-    ["b0", "a2", "b1", "b2", "a3"]);
-  assert.equal(last.more, false);
-  await assert.rejects(logPage(read, logs, "", false, true, [{ offset: 1, token: "old", total: 5 }]), /changed/);
+test("identical filenames keep distinct sources even when only some logs match", () => {
+  const logs = labelLogs(["a", "b", "c"].map(id => ({ id, name: "access.log" })));
+  assert.equal(new Set(logs.map(log => log.name)).size, 3);
+  assert.deepEqual(labelLogs(logs.slice(1)), logs.slice(1));
 });
 
-test("literal log searches compose with each applied scope without mutating it", async () => {
+test("timeline counts retain the literal and applied scope and exclude invalid dates", () => {
   const filters: QueryFilters = { search: "one", searchColumns: ["message"], bookmarkedOnly: true,
     flagFilter: "all", condition: { tag: "test", negated: false } };
   const original = structuredClone(filters);
   const literal = ' "x" | y ';
-  const page = await logPage(async args => {
-    assert.deepEqual(args.condition, { kind: "and", children: [original.condition,
-      { column: "", op: "contains", values: [literal], negated: false }] });
-    assert.deepEqual(args.searchColumns, ["message"]);
-    assert.equal(args.bookmarkedOnly, true);
-    assert.equal(args.sortKey, null);
-    return read(args);
-  }, [source("a", filters)], literal, true, false);
-  assert.equal(page.events.length, 5);
+  const log = source("a", filters);
+  const input = logFilters(log, literal, true, log.time);
+  assert.deepEqual(input.condition, { kind: "and", children: [original.condition,
+    { column: "", op: "contains", values: [literal], negated: false },
+    { column: "a", op: "ge", values: ["1677-09-21T00:12:43.145224192Z"], negated: false }] });
+  assert.equal(input.bookmarkedOnly, true);
   assert.deepEqual(filters, original);
-  await assert.rejects(logPage(read, [source("a")], literal, true, false), /filters/);
+  assert.deepEqual(logFilters(log, literal, false).condition,
+    { column: "", op: "contains", values: [literal], negated: false });
+  assert.equal(logFilters(log, "", false).search, "");
+  assert.throws(() => logFilters(source("a"), literal, true), /filters/);
 });
 
 test("comparison groups full typed values after exclusions and highlights Unicode differences", () => {

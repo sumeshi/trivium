@@ -291,6 +291,8 @@ export type TagCount = { tag: string, count: number, };
 export type TagInventory = { tags: Array<TagCount>, total: number, offset: number, pageSize: number, };
 export type ExtractScope = "all" | "filtered";
 export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, expectedResultToken?: string, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
+export type LogInput = { projectId: string, name: string, filters: QueryFilters, time: string | null, expectedCount: number, expectedResultToken: string | null, fields: Array<string>, };
+export type OpenLogsPayload = { projectId: string, logs: Array<LogInput>, };
 export type OpenNearbyCsvPayload = { projectId: string,
 /**
  * Zero-based original row in the source case, never a result position.

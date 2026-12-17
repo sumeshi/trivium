@@ -10,14 +10,14 @@
 
   const dispatch = createEventDispatcher<{
     close: { restoreFocus: boolean };
-    action: 'close' | 'others' | 'right' | 'all';
+    action: 'timeline' | 'close' | 'others' | 'right' | 'all';
   }>();
   let menu: HTMLDivElement;
   let left = x;
   let top = y;
   let alive = true;
   const close = (restoreFocus = false) => dispatch('close', { restoreFocus });
-  const choose = (action: 'close' | 'others' | 'right' | 'all') => {
+  const choose = (action: 'timeline' | 'close' | 'others' | 'right' | 'all') => {
     if (disabled || action === 'others' && !canCloseOthers || action === 'right' && !canCloseRight) return;
     dispatch('action', action);
   };
@@ -66,6 +66,7 @@
   <button type="button" role="menuitem" disabled={disabled || !canCloseOthers} title="Close other tabs; saved projects remain in Recent, temporary CSVs are removed" on:click={() => choose('others')}>Close others</button>
   <button type="button" role="menuitem" disabled={disabled || !canCloseRight} title="Close tabs to the right; saved projects remain in Recent, temporary CSVs are removed" on:click={() => choose('right')}>Close tabs to the right</button>
   <button type="button" role="menuitem" disabled={disabled} title="Close all tabs; saved projects remain in Recent, temporary CSVs are removed" on:click={() => choose('all')}>Close all</button>
+  <button type="button" role="menuitem" aria-haspopup="dialog" disabled={disabled} on:click={() => choose('timeline')}>Unified timeline…</button>
 </div>
 
 <style>

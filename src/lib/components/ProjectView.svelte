@@ -45,6 +45,12 @@
   import type { NearbyIntent } from '../analysis/nearbyEvents';
 
   export let getOpenLogs: () => OpenLog[] = () => [];
+  export let logOrigins: Map<string, string> | undefined = undefined;
+
+  export function openTimeline() {
+    if (!closing && !openingGroupResults && canAutoNavigate()) investigation = { mode: 'timeline' };
+  }
+
   export let jumpToSource: (target: RowTarget) => void = () => {};
   let investigation: Investigation | null = null;
   let pendingJump: number | null = null;
@@ -101,6 +107,7 @@
     extract: ExtractIntent;
     openGroupResults: OpenGroupCsvArgs;
     openNearbyResults: NearbyIntent;
+    openLogResults: import('../generated/engine').OpenLogsPayload;
     iocsSaved: { projectId: string; entries: LoadProjectResponse['iocs'] };
   }>();
 
@@ -903,7 +910,7 @@
   </div>
   </FilterControls>
 
-  <ExpandedCellDialog bind:this={expandedCellDialog} on:notify={(e) => dispatch('notify', e.detail)}
+  <ExpandedCellDialog bind:this={expandedCellDialog} {logOrigins} on:jump={event => jumpToSource(event.detail)} on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)} />
 
   <MemoEditorDialog bind:this={memoDialog} on:notify={(e) => dispatch('notify', e.detail)} />
@@ -921,6 +928,7 @@
       logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id ? { ...log, filters: $appliedFilters } : log)}
       selected={[...$selectedRowIds]}
       on:close={() => investigation = null}
+      on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
       on:jump={event => { investigation = null; jumpToSource(event.detail); }} />
   {/if}
   <DataTable bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} bookmarkRowIndex={$bookmarkRowIndex}

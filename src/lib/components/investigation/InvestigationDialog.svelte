@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createEventDispatcher, onMount, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
-  import type { Investigation, OpenLog, RowTarget } from '../../analysis/logs';
+  import { labelLogs, type Investigation, type OpenLog, type RowTarget } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
-  import LogResults from './LogResults.svelte';
+  import LogSearch from './LogSearch.svelte';
+  import LogOptions from './LogOptions.svelte';
   import RowComparison from './RowComparison.svelte';
 
   export let investigation: Investigation;
@@ -12,11 +14,13 @@
   export let backend: Backend;
   export let logs: OpenLog[];
   export let selected: number[];
-  const dispatch = createEventDispatcher<{ close: void; jump: RowTarget }>();
+  const dispatch = createEventDispatcher<{ close: void; jump: RowTarget; submit: import('../../generated/engine').OpenLogsPayload }>();
   const reads = useWorkspace().createReadScope();
   const readRow = (target: RowTarget) => reads.run('row', backend, requestId => backend.getRowCells({ ...target, requestId }));
   let dialog: HTMLDialogElement;
-  let timeline = investigation.mode === 'timeline';
+  const sources = labelLogs(logs);
+  let matches: OpenLog[] | null = null;
+  $: timeline = investigation.mode === 'timeline' || !!matches;
   const comparing = investigation.mode === 'compare';
   onMount(() => dialog.showModal());
   onDestroy(() => {
@@ -26,16 +30,20 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<dialog class="investigation" aria-labelledby="investigation-title" bind:this={dialog}
+<dialog class="investigation" class:comparing aria-labelledby="investigation-title" bind:this={dialog}
+  use:dismissOnBackdrop={() => dispatch('close')}
   on:cancel|preventDefault={() => dispatch('close')} on:keydown|stopPropagation>
   <header>
     <h2 id="investigation-title">{comparing ? 'Compare rows' : timeline ? 'Unified timeline' : 'Search across logs'}</h2>
-    <button on:click={() => dispatch('close')}>Close</button>
+    <button class="ghost compact-action" on:click={() => dispatch('close')}>Close</button>
   </header>
   {#if comparing}
     <RowComparison {projectDetail} {selected} {readRow} on:jump />
+  {:else if !timeline}
+    <LogSearch {backend} logs={sources} projectId={projectDetail.project.meta.id} literal={investigation.value ?? ''}
+      on:submit on:merge={event => matches = event.detail} />
   {:else}
-    <LogResults {backend} {logs} {projectDetail} {readRow} bind:timeline literal={investigation.value ?? ''} on:jump />
+    <LogOptions {backend} logs={matches ?? sources} {projectDetail} columnId={investigation.columnId} literal={investigation.value ?? ''} on:submit />
   {/if}
 </dialog>
 
@@ -44,7 +52,7 @@
     position: fixed;
     inset: 0;
     margin: auto;
-    width: min(1120px, 92vw);
+    width: min(660px, 92vw);
     max-height: 90vh;
     padding: 16px;
     border: 1px solid var(--border-strong);
@@ -54,6 +62,7 @@
     box-shadow: var(--shadow-strong);
     font-size: 12px;
   }
+  dialog.comparing { width: min(1120px, 92vw); }
   dialog[open] { display: flex; flex-direction: column; gap: 12px; }
   dialog::backdrop { background: color-mix(in srgb, var(--bg) 65%, transparent); }
   header, dialog :global(.controls) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
