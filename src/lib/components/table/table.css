@@ -5,7 +5,20 @@
   min-height: 0;
 }
 
+.log-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.log-tools button {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
 .table-meta {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;

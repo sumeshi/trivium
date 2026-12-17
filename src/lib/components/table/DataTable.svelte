@@ -56,6 +56,7 @@
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
   export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
   const dispatch = createEventDispatcher<{
+    investigate: import('../../analysis/logs').Investigation;
     notify: { message: string; tone: 'success' | 'error' };
     columnRule: { columnId: string };
     columnGroup: { columnId: string; keyboard: boolean };
@@ -848,6 +849,13 @@
         <span><strong>{$selectedCount}</strong> selected</span>
       {/if}
     </div>
+    <div class="log-tools">
+      {#if $selectedCount >= 2}
+        <button disabled={$selectionNeedsValidation || !$queryCountKnown} on:click={() => dispatch('investigate', { mode: 'compare' })}>Compare rows…</button>
+      {/if}
+      <button on:click={() => dispatch('investigate', { mode: 'search' })}>Search across logs…</button>
+      <button on:click={() => dispatch('investigate', { mode: 'timeline' })}>Unified timeline…</button>
+    </div>
     <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>
   </div>
   {#if $queryError && $queryCountKnown}
@@ -1032,7 +1040,7 @@
 {#if cellMenu}
   {#key cellMenu}
     {@const { trigger, validTimeColumns, unloadedTimeColumns, ...menuProps } = cellMenu}
-    <CellContextMenu
+    <CellContextMenu on:investigate
       {...menuProps}
       on:close={(event) => closeCellMenu(event.detail.restoreFocus)}
       on:notify={(event) => dispatch('notify', event.detail)}

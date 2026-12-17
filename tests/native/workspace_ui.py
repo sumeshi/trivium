@@ -24,6 +24,7 @@ from checks.analysis.datetime_flex import verify_datetime_flex
 from checks.analysis.datetime_group import verify_datetime_groups
 from checks.analysis.decimal_filter import verify_decimal_filters
 from checks.analysis.detail_timeline import verify_detail_timeline
+from checks.analysis.investigation import verify_investigation
 from checks.analysis.drawers import HEAVY, verify_analysis
 from checks.analysis.extract import verify_extract
 from checks.analysis.history_scroll import verify_history_scroll
@@ -541,6 +542,7 @@ def main() -> None:
         ("column ordering, widths and ISO display", lambda: verify_column_presentation(web, data, root, evidence, report)),
         ("compact scrollable row detail", lambda: verify_compact_detail(web, data, root, evidence, report)),
         ("full row detail and sparse flagged timeline", lambda: verify_detail_timeline(web, data, root, evidence, report)),
+        ("cross-log investigation", lambda: verify_investigation(web, data, root)),
         ("flag filters and bulk/export", lambda: verify_flag_filters(web, data, root, report)),
         ("deep rule history scroll restoration", lambda: verify_history_scroll(web, data, root, report)),
         ("decimal rule comparisons and format checks", lambda: verify_decimal_filters(web, data, root, report)),

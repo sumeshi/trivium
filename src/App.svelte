@@ -348,6 +348,11 @@
     }
   };
 
+  async function jumpToSource({ projectId, rowIndex }: import('./lib/analysis/logs').RowTarget) {
+    if (projectId !== $projectState.selectedProjectId) await handleSelectProject(projectId);
+    if (projectId === $projectState.selectedProjectId) activeView?.jumpFromLog(projectId, rowIndex);
+  }
+
   const handleSelectProject = async (projectId: string) => {
     if (editsBlocked() || (projectId !== $projectState.selectedProjectId && !canLeaveProject())) return;
     const owner = sidebarOpen ? claimSidebar(projectId) : null;
@@ -595,6 +600,9 @@
           <div class="project-panel" id={`project-panel-${$projectState.selectedProjectId}`} role="tabpanel" aria-labelledby={`project-tab-${$projectState.selectedProjectId}`}>
             <ProjectView
               bind:this={activeView}
+              {jumpToSource}
+              getOpenLogs={() => openProjects.filter(p => !$projectState.temporaryProjectIds.includes(p.meta.id))
+                .map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name, filters: sessions.get(meta.id)?.appliedFilters }))}
               {backend}
               closing={closing || !closeReady}
               temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}

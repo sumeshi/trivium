@@ -1,5 +1,5 @@
 import type { Backend } from "../backend";
-import type { ViewState } from "../types";
+import type { QueryFilters, ViewState } from "../types";
 import type { History } from "./viewState";
 import { acceptSave } from "./saveDrain.ts";
 import type { ExtractPanelState } from "../patterns/extractTypes";
@@ -27,6 +27,7 @@ export function reportViewConflict(writer: ViewWriter | undefined, notify: (mess
 export interface WorkspaceSession {
   projectId: string;
   view: ViewState;
+  appliedFilters?: QueryFilters;
   selectedRowIds: number[];
   selectionSignature: string;
   cancelledSearchPage?: number;
@@ -45,6 +46,7 @@ export function copyWorkspaceSession(session: WorkspaceSession): WorkspaceSessio
   return {
     projectId: session.projectId,
     view: structuredClone(session.view),
+    ...(session.appliedFilters ? { appliedFilters: structuredClone(session.appliedFilters) } : {}),
     selectedRowIds: [...session.selectedRowIds],
     selectionSignature: session.selectionSignature,
     ...(session.cancelledSearchPage !== undefined ? { cancelledSearchPage: session.cancelledSearchPage } : {}),

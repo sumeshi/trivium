@@ -2,6 +2,8 @@
   import { chooseSaveDestination } from '../saveDestination';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
+  import InvestigationDialog from './investigation/InvestigationDialog.svelte';
+  import type { Investigation, OpenLog, RowTarget } from '../analysis/logs';
   import DataTable from './table/DataTable.svelte';
   import MemoEditorDialog from './annotations/MemoEditorDialog.svelte';
   import ExpandedCellDialog from './table/ExpandedCellDialog.svelte';
@@ -41,6 +43,21 @@
   import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
   import { acceptSavePreparation } from '../workspace/saveDrain';
   import type { NearbyIntent } from '../analysis/nearbyEvents';
+
+  export let getOpenLogs: () => OpenLog[] = () => [];
+  export let jumpToSource: (target: RowTarget) => void = () => {};
+  let investigation: Investigation | null = null;
+  let pendingJump: number | null = null;
+
+  export function jumpFromLog(id: string, index: number) {
+    if (projectDetail.project.meta.id === id) pendingJump = index;
+  }
+
+  $: if (initialized && $queryCountKnown && !$appliedResultLoading && pendingJump !== null) {
+    const index = pendingJump;
+    pendingJump = null;
+    void jumpToGroupOccurrence(index);
+  }
 
   export let projectDetail: LoadProjectResponse;
   export let backend: Backend;
@@ -264,6 +281,7 @@
   export function snapshotSession(): WorkspaceSession | null {
     const snapshot = view.snapshotSession();
     if (snapshot) {
+      snapshot.appliedFilters = structuredClone(get(appliedFilters));
       snapshot.extractPanel = filterControls?.snapshotExtraction() ?? session?.extractPanel;
       snapshot.analysisInputs = filterControls?.snapshotAnalysisInputs()
         ?? (session?.projectId === snapshot.projectId ? session.analysisInputs : undefined);
@@ -281,7 +299,7 @@
   }
 
   export function canAutoNavigate(): boolean {
-    return !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
+    return !investigation && !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
       && !filterControls?.blocksToolNavigation()
       && !expandedCellDialog?.isCopyingAllFields()
@@ -764,6 +782,7 @@
   };
 
   const handleKeydown = (event: KeyboardEvent) => {
+    if (investigation) return;
     if (closing || event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     const typing = !!target && (
@@ -897,7 +916,14 @@
     />
   {/if}
 
-  <DataTable bind:this={dataTable} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} bookmarkRowIndex={$bookmarkRowIndex}
+  {#if investigation}
+    <InvestigationDialog {investigation} {projectDetail} {backend}
+      logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id ? { ...log, filters: $appliedFilters } : log)}
+      selected={[...$selectedRowIds]}
+      on:close={() => investigation = null}
+      on:jump={event => { investigation = null; jumpToSource(event.detail); }} />
+  {/if}
+  <DataTable bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} bookmarkRowIndex={$bookmarkRowIndex}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}
