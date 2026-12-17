@@ -48,6 +48,9 @@ pub struct ProjectMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub import_report: Option<crate::import::options::ImportReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub created_with_version: Option<String>,
     /// Version 3 also binds the Parquet footer to the case ID.
     pub storage_version: u32,
     pub columns: Vec<ColumnMeta>,

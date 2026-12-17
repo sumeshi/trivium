@@ -15,7 +15,7 @@ def _recent(web, name: str):
     return web.script("return [...document.querySelectorAll('.project-row')].find(row=>row.querySelector('.project-name')?.textContent.trim()===arguments[0])??null;", name)
 
 
-def _failed_reload_retry(web, owner: str, root: Path, evidence: Path, report: dict) -> None:
+def _failed_reload_retry(web, owner: str, version: str, root: Path, evidence: Path, report: dict) -> None:
     web.named("Close workspace menu", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer');"), bool, "Recent closes before reloading")
     source = _case_database(root, owner).with_name("data.parquet")
@@ -27,7 +27,7 @@ def _failed_reload_retry(web, owner: str, root: Path, evidence: Path, report: di
         web.named("Workspace options")
         web.named("Reload saved project", ".workspace-options")
         wait_for(lambda: web.script("return document.querySelector('.project-load-error[role=alert]')?.textContent??'';"),
-                 lambda text: "Project data file missing." in text and "Retry" in text,
+                 lambda text: "Project data file missing." in text and "Retry" in text and f"Created with Trivium {version}." in text,
                  "an actual case I/O failure keeps a reason and retry control in the workspace")
         assert web.state()["active"] == f"project-tab-{owner}"
         assert not web.script("return !!document.querySelector('.project-view');"), "A failed reload must not show stale evidence"
@@ -71,9 +71,11 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         web.results(2)
         web.named("Critical", '.data-row[data-row-index="0"]')
         web.named("Open project menu")
-        wait_for(lambda: web.script("return arguments[0]?.querySelector('.project-stats span:last-child')?.textContent;",
+        wait_for(lambda: web.script("return arguments[0]?.querySelector('.project-flagged')?.textContent;",
                                     _recent(web, name)),
                  lambda text: text == "1 flagged", "Recent shows the saved flag count without a manual refresh")
+        version = web.script("return arguments[0].querySelector('.project-version').textContent;", _recent(web, name))
+        assert version == f"v{case['meta']['created_with_version']}"
         before = web.state()["active"]
         start = web.checkpoint()
         web.named(f"Delete {name}", ".workspace-drawer")
@@ -95,7 +97,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         _key(web, "\ue00c")
         wait_for(lambda: web.script("return !document.querySelector('.delete-project-dialog');"), bool, "Escape cancels deletion")
         assert _recent(web, name) and web.state()["active"] == before
-        _failed_reload_retry(web, owner, root, evidence, report)
+        _failed_reload_retry(web, owner, case["meta"]["created_with_version"], root, evidence, report)
 
         web.script("window.__workspaceHold={name:'list_projects',ready:false};")
         web.named("Refresh projects", ".workspace-drawer")

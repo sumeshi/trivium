@@ -44,8 +44,13 @@ const PROJECT_ID_KEY: &str = "trivium.project_id";
 /// Reject unsupported project formats before reading or changing case data.
 pub fn validate_project_storage(meta: &ProjectMeta) -> Result<()> {
     if !matches!(meta.storage_version, 2 | PROJECT_STORAGE_VERSION) {
+        let creator = meta
+            .created_with_version
+            .as_deref()
+            .map(|version| format!(" Created with Trivium {version}."))
+            .unwrap_or_default();
         bail!(
-            "Unsupported project storage version {}. This application supports versions 2 and {}.",
+            "Unsupported project storage version {}.{creator} This application supports versions 2 and {}.",
             meta.storage_version,
             PROJECT_STORAGE_VERSION
         );

@@ -291,6 +291,7 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
             source_format: None,
             source_size: None,
             source_path: None,
+            created_with_version: None,
             storage_version: 2,
             datetime_formats: None,
             columns: vec![ColumnMeta {

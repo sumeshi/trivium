@@ -115,7 +115,7 @@ source_path: string | null,
 /**
  * Decoding choices and recovery diagnostics for imported data.
  */
-import_report?: ImportReport,
+import_report?: ImportReport, created_with_version?: string,
 /**
  * Version 3 also binds the Parquet footer to the case ID.
  */

@@ -63,7 +63,9 @@ fn sqlite_cases_persist_annotations_settings_and_metadata() {
     .unwrap();
     let reopened = ProjectsStore::new(fixture.path().into()).unwrap();
     assert_eq!(reopened.try_all().unwrap().len(), 1);
-    assert_eq!(reopened.try_find(&id).unwrap().unwrap().flagged_records, 1);
+    let saved = reopened.try_find(&id).unwrap().unwrap();
+    assert_eq!(saved.flagged_records, 1);
+    assert!(saved.created_with_version.is_none());
     assert_eq!(
         load_flag(&reopened.database_path(&id), 5)
             .unwrap()
@@ -149,6 +151,7 @@ fn unsupported_project_versions_are_rejected_before_writes_or_metadata_use() {
     assert!(insert_project_meta(fixture.path(), &metadata).is_err());
     assert!(!project_database_path(fixture.path()).exists());
     metadata.storage_version = 2;
+    metadata.created_with_version = Some("0.6.2".into());
     insert_project_meta(fixture.path(), &metadata).unwrap();
     let db = sqlite::connect_existing(fixture.path()).unwrap();
     db.execute(
@@ -158,12 +161,26 @@ fn unsupported_project_versions_are_rejected_before_writes_or_metadata_use() {
     .unwrap();
     drop(db);
     let bytes = fs::read(project_database_path(fixture.path())).unwrap();
-    assert!(read_project_meta(fixture.path()).is_err());
+    let error = read_project_meta(fixture.path()).unwrap_err();
+    assert!(error.to_string().contains("Created with Trivium 0.6.2"));
     assert!(update_project_meta(fixture.path(), |meta| meta.name = "changed".into()).is_err());
     assert_eq!(
         fs::read(project_database_path(fixture.path())).unwrap(),
         bytes
     );
+}
+
+#[test]
+fn unreadable_metadata_still_identifies_the_creator() {
+    let fixture = Fixture::registered();
+    let db = sqlite::connect_existing(fixture.path()).unwrap();
+    db.execute(
+        "UPDATE project_state SET metadata=?1",
+        [r#"{"created_with_version":"0.8.1","new_format":true}"#],
+    )
+    .unwrap();
+    let error = read_project_meta(fixture.path()).unwrap_err();
+    assert!(error.to_string().contains("Created with Trivium 0.8.1"));
 }
 
 #[test]

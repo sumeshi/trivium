@@ -276,7 +276,10 @@
                   <div class="project-stats">
                     <span>{project.meta.total_records.toLocaleString()} rows</span>
                     <span class="stat-dot">·</span>
-                    <span>{project.meta.flagged_records} flagged</span>
+                    <span class="project-flagged">{project.meta.flagged_records} flagged</span>
+                    {#if project.meta.created_with_version}
+                      <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
+                    {/if}
                   </div>
                 </button>
                 <button
@@ -638,6 +641,11 @@
     gap: 5px;
     color: var(--muted);
     font-size: 10.5px;
+  }
+
+  .project-version {
+    margin-left: auto;
+    font-family: var(--font-mono);
   }
 
   .stat-dot {

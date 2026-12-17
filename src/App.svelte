@@ -587,9 +587,13 @@
             Loading project…
           </div>
         {:else if $projectState.detailError}
+          {@const version = openProjects.find(p => p.meta.id === $projectState.selectedProjectId)?.meta.created_with_version}
           <div class="project-load-error" role="alert">
             <h2>Could not open project</h2>
             <p>{$projectState.detailError}</p>
+            {#if version && !$projectState.detailError.includes(`Created with Trivium ${version}`)}
+              <p>Created with Trivium {version}.</p>
+            {/if}
             <button type="button" aria-label="Retry loading project" on:click={() => {
               const projectId = $projectState.selectedProjectId;
               if (projectId) void handleSelectProject(projectId);
