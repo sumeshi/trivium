@@ -194,3 +194,60 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
         assert_eq!(grouped.total as u64, expected);
     }
 }
+
+#[test]
+fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() {
+    use trivium_engine::jobs::JobContext;
+    use trivium_engine::ops::logs::{
+        count_log, open_logs_csv, LogInput, LogQuery, OpenLogsPayload,
+    };
+
+    let (root, store) = common::workspace();
+    let path = root.path().join("vpn.csv");
+    fs::write(
+        &path,
+        "time,user,status,other\n\
+         2024-01-01T00:00:00Z,artex|x,deny,allow\n\
+         invalid,artex|x,allow,\n\
+         2024-01-01T00:00:02Z,artex,allow,\n\
+         2024-01-01T00:00:03Z,artex|x,allow,\n",
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let query = || LogQuery {
+        project_id,
+        time: Some(ids["time"].clone()),
+        literal: "artex|x".into(),
+        filters: QueryFilters {
+            search: Some("allow".into()),
+            search_columns: Some(vec![ids["status"].clone()]),
+            ..Default::default()
+        },
+    };
+    let job = JobContext::none();
+    let count = count_log(&store, query(), &job).unwrap();
+    assert_eq!(count.expected_count, 1);
+    let result = open_logs_csv(
+        &store,
+        OpenLogsPayload {
+            project_id,
+            logs: vec![LogInput {
+                query: query(),
+                count,
+                name: "vpn.csv".into(),
+                fields: vec![ids["user"].clone()],
+            }],
+        },
+        &job,
+    )
+    .unwrap();
+    let columns = common::column_ids(&store, result.meta.id);
+    let rows = common::rows(&store, result.meta.id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(common::cell_text(&rows[0], &columns["Row"]), Some("4"));
+    assert_eq!(
+        common::cell_text(&rows[0], &columns["Event"]),
+        Some("user=artex|x")
+    );
+}

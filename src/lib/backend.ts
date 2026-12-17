@@ -261,6 +261,7 @@ export interface Backend extends ExtractBackend {
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult>;
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
   openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary>;
+  countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount>;
   openLogsCsv(args: Wire.OpenLogsPayload & RequestOwned): Promise<ProjectSummary>;
   openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary>;
   bulkPreview(args: BulkAnnotateArgs): Promise<BulkCount>;
@@ -547,6 +548,14 @@ class NativeBackend implements Backend {
 
   openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary> {
     return this.openAnalysisCsv("open_group_csv", args, "Grouping");
+  }
+
+  countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount> {
+    return this.pendingAnalysisReads.run(args.requestId, async cancelled => {
+      await waitForAnnotationWrites(args.projectId);
+      if (cancelled()) throw new Error("Cancelled.");
+      return invokePayload<Wire.LogCount>("count_log", args);
+    });
   }
 
   openLogsCsv(args: Wire.OpenLogsPayload & RequestOwned): Promise<ProjectSummary> {

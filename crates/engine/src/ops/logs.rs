@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use anyhow::Context;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     analysis::{datetime::format_datetime_with_precision, temporal::datetime_value_nanos},
+    condition::{Condition, Group, GroupKind, Node, Op},
     error::AppError,
     jobs::JobContext,
     models::ProjectSummary,
@@ -20,13 +21,27 @@ use crate::{
 
 #[derive(Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
-pub struct LogInput {
+pub struct LogQuery {
     pub project_id: Uuid,
-    pub name: String,
     pub filters: QueryFilters,
+    pub literal: String,
     pub time: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LogCount {
     pub expected_count: usize,
     pub expected_result_token: Option<String>,
+}
+
+#[derive(Deserialize, ts_rs::TS)]
+pub struct LogInput {
+    #[serde(flatten)]
+    pub query: LogQuery,
+    #[serde(flatten)]
+    pub count: LogCount,
+    pub name: String,
     pub fields: Vec<String>,
 }
 
@@ -42,6 +57,78 @@ const LIMIT: CsvLimit = CsvLimit {
     message: "Log results exceed 64 MiB. Narrow the search or select fewer fields.",
 };
 
+impl LogQuery {
+    fn resolve(&self, store: &ProjectsStore, job: &JobContext) -> Result<AnalysisSource, AppError> {
+        let mut filters = self.filters.clone();
+        let mut rules: Vec<_> = filters.condition.take().into_iter().collect();
+        let mut separate = None;
+        if !self.literal.is_empty() {
+            let needle = Node::Condition(Condition {
+                column: String::new(),
+                op: Op::Contains,
+                values: vec![self.literal.clone()],
+                negated: false,
+            });
+            // Search in applies to the tab's own predicates. The indicator always spans all columns.
+            if filters
+                .search_columns
+                .as_ref()
+                .is_some_and(|cols| !cols.is_empty())
+            {
+                separate = Some(needle);
+            } else {
+                rules.push(needle);
+            }
+        }
+        if let Some(time) = &self.time {
+            // The ordered predicate skips missing or invalid timestamps and respects custom formats.
+            rules.push(Node::Condition(Condition {
+                column: time.clone(),
+                op: Op::Ge,
+                values: vec![format_datetime_with_precision(i64::MIN, 9)],
+                negated: false,
+            }));
+        }
+        filters.condition = match rules.len() {
+            0 | 1 => rules.pop(),
+            _ => Some(Node::Group(Group {
+                kind: GroupKind::And,
+                children: rules,
+            })),
+        };
+        let spec = QuerySpec {
+            filters,
+            ..Default::default()
+        };
+        let mut source = AnalysisSource::open(store, self.project_id, &spec, job)?;
+        if let Some(needle) = separate.filter(|_| !source.ids.is_empty()) {
+            let mut search = QuerySpec::default();
+            search.filters.condition = Some(needle);
+            let hits = AnalysisSource::open(store, self.project_id, &search, job)?;
+            let selected = SelectedRows::new(source.meta.total_records, &hits.ids);
+            let mut ids = Vec::with_capacity(source.ids.len().min(hits.ids.len()));
+            for batch in source.ids.chunks(4096) {
+                job.check_cancelled()?;
+                ids.extend(batch.iter().copied().filter(|&id| selected.contains(id)));
+            }
+            source.ids = ids.into();
+        }
+        Ok(source)
+    }
+}
+
+pub fn count_log(
+    store: &ProjectsStore,
+    query: LogQuery,
+    job: &JobContext,
+) -> Result<LogCount, AppError> {
+    let source = query.resolve(store, job)?;
+    Ok(LogCount {
+        expected_count: source.ids.len(),
+        expected_result_token: source.result_token,
+    })
+}
+
 pub fn open_logs_csv(
     store: &ProjectsStore,
     payload: OpenLogsPayload,
@@ -52,18 +139,14 @@ pub fn open_logs_csv(
     let mut events = Vec::new();
     let mut remaining = LIMIT.bytes;
     for (index, log) in logs.iter().enumerate() {
-        let spec = QuerySpec {
-            filters: log.filters.clone(),
-            ..Default::default()
-        };
-        let source = AnalysisSource::open(store, log.project_id, &spec, job)?;
-        source.check_result(log.expected_result_token.as_deref())?;
-        if source.ids.len() != log.expected_count {
+        let source = log.query.resolve(store, job)?;
+        source.check_result(log.count.expected_result_token.as_deref())?;
+        if source.ids.len() != log.count.expected_count {
             return Err(AppError::Message(
                 "The matches changed. Run the search again.".into(),
             ));
         }
-        let Some(time_id) = &log.time else {
+        let Some(time_id) = &log.query.time else {
             if logs.len() != 1 {
                 return Err(AppError::Message("Choose a timestamp for each log.".into()));
             }
@@ -129,7 +212,7 @@ pub fn open_logs_csv(
                 events.push((nanos, index, original + 1, event));
             }
         }
-        if events.len() - start != log.expected_count {
+        if events.len() - start != log.count.expected_count {
             return Err(AppError::Message(format!(
                 "Results for {} changed. Check the counts and try again.",
                 log.name

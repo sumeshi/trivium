@@ -80,6 +80,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ops::tags::TagInventory,
         ops::extract::ExtractScope,
         ops::extract::ExtractPayload,
+        ops::logs::LogQuery,
+        ops::logs::LogCount,
         ops::logs::LogInput,
         ops::logs::OpenLogsPayload,
         ops::nearby::OpenNearbyCsvPayload,

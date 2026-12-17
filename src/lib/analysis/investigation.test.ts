@@ -2,17 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { countLog, readOrigin, logLabels, logFilters, type LogSource } from "./logs.ts";
+import { countLog, readOrigin, logLabels } from "./logs.ts";
 import { difference, groupRows } from "./compare.ts";
-import type { Cell, QueryFilters } from "../types";
+import type { Cell } from "../types";
 
 function cell(text: string): Cell {
   return { text, kind: "string", truncated: false, length: text.length };
-}
-
-function source(id: string, filters?: QueryFilters): LogSource {
-  return { id, name: id, time: id, fields: ["message"], enabled: true,
-    columns: [id, "message"], labels: new Map(), filters };
 }
 
 test("same-name logs use UUIDs independent of tab order, including matching prefixes", () => {
@@ -29,32 +24,11 @@ test("unvisited batch tabs merge only when no saved filters exist", async () => 
   let status = "missing";
   const api = {
     loadViewState: async () => ({ status }),
-    queryProjectRows: async () => ({ total_filtered_rows: 2 }),
+    countLog: async () => ({ expectedCount: 2 }),
   } as unknown as Backend;
-  assert.equal((await countLog(api, source("a"), "", "id", true, "time")).expectedCount, 2);
+  assert.equal((await countLog(api, { id: "a", name: "a" }, "", "id", true, "time")).expectedCount, 2);
   status = "unreadable";
-  await assert.rejects(countLog(api, source("a"), "", "id", true, "time"), /filters/);
-});
-
-test("timeline counts retain the literal and applied scope and exclude invalid dates", () => {
-  const filters: QueryFilters = { search: "one", searchColumns: ["message"], bookmarkedOnly: true,
-    flagFilter: "all", condition: { tag: "test", negated: false } };
-  const original = structuredClone(filters);
-  const literal = ' "x" | y ';
-  const log = source("a", filters);
-  const input = logFilters(log, literal, true, log.time);
-  assert.deepEqual(input.condition, { kind: "and", children: [original.condition,
-    { column: "", op: "contains", values: [literal], negated: false },
-    { column: "a", op: "ge", values: ["1677-09-21T00:12:43.145224192Z"], negated: false }] });
-  assert.equal(input.bookmarkedOnly, true);
-  assert.deepEqual(input.searchColumns, ["message"]);
-  const idle = source("b", { ...filters, search: "" });
-  assert.deepEqual(logFilters(idle, literal, true).searchColumns, [], "inactive search columns cannot hide a match");
-  assert.deepEqual(filters, original);
-  assert.deepEqual(logFilters(log, literal, false).condition,
-    { column: "", op: "contains", values: [literal], negated: false });
-  assert.equal(logFilters(log, "", false).search, "");
-  assert.throws(() => logFilters(source("a"), literal, true), /filters/);
+  await assert.rejects(countLog(api, { id: "a", name: "a" }, "", "id", true, "time"), /filters/);
 });
 
 test("comparison groups full typed values after exclusions and highlights Unicode differences", () => {
@@ -94,11 +68,10 @@ const backend = {
     if(id==='broken') throw Error('cannot open');
     return detail(id);
   },
-  queryProjectRows: async ({projectId, pageColumns, condition}) => {
-    assert.deepEqual(pageColumns, []);
+  countLog: async ({projectId, time}) => {
     reads.push(projectId);
-    if(projectId==='retry' && condition.column==='t') throw Error('read failed');
-    return {total_filtered_rows:2};
+    if(projectId==='retry' && time==='t') throw Error('read failed');
+    return {expectedCount:2};
   },
 };
 const logs=['first','broken','retry','last'].map(id=>({id,name:id,filters:{

@@ -1,9 +1,8 @@
-import { formatTimelineNanos } from "./timelineRange.ts";
 import { errorMessage } from "../errors.ts";
-import { effectiveSearchColumns, emptyFilters } from "../filters/searchScope.ts";
+import { emptyFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
 import type { LogInput } from "../generated/engine";
-import type { ConditionNode, LoadProjectResponse, QueryFilters } from "../types";
+import type { LoadProjectResponse, QueryFilters } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { initialDatetimeColumn } from "./analysisColumns.ts";
 
@@ -71,30 +70,15 @@ export function configureLog(log: OpenLog, detail: LoadProjectResponse, clicked?
 
 export type LogSource = ReturnType<typeof configureLog>;
 
-// The engine skips unparseable cells when comparing against a timestamp.
-const earliestInstant = formatTimelineNanos(-(1n << 63n)) + "Z";
-
-export function logFilters(log: OpenLog, literal: string, within: boolean, time?: string): QueryFilters {
-  const filters = within ? log.filters : emptyFilters();
-  if (!filters) throw new Error(`Open ${log.name} first to load its filters.`);
-  const searchColumns = effectiveSearchColumns(filters.search, filters.searchColumns, filters.condition);
-  const rules: ConditionNode[] = filters.condition ? [filters.condition] : [];
-  if (literal) rules.push({ column: "", op: "contains", values: [literal], negated: false });
-  if (time) rules.push({ column: time, op: "ge", values: [earliestInstant], negated: false });
-  return { ...filters, searchColumns, condition: rules.length <= 1 ? rules[0] ?? null : { kind: "and", children: rules } };
-}
-
 export async function countLog(api: Backend, log: OpenLog, literal: string, requestId: string,
   within = false, time?: string): Promise<LogInput> {
   if (within && !log.filters) {
     const saved = await api.loadViewState({ projectId: log.id });
     if (saved.status === "missing") within = false;
   }
-  const filters = logFilters(log, literal, within, time);
-  const page = await api.queryProjectRows({
-    ...filters, projectId: log.id, pageColumns: [],
-    sortKey: null, sortDirection: "asc", offset: 0, limit: 1, requestId,
-  });
-  return { projectId: log.id, name: log.name, time: time ?? null, filters, fields: [],
-    expectedCount: page.total_filtered_rows, expectedResultToken: page.result_token ?? null };
+  const filters = within ? log.filters : emptyFilters();
+  if (!filters) throw new Error(`Open ${log.name} first to load its filters.`);
+  const query = { projectId: log.id, filters, literal, time: time ?? null };
+  const count = await api.countLog({ ...query, requestId });
+  return { ...query, ...count, name: log.name, fields: [] };
 }
