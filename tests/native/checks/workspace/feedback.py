@@ -142,8 +142,8 @@ def _column_and_dates(web, data, report) -> None:
     web.results(data["total"])
     assert web.script("return !!document.activeElement?.hasAttribute('data-condition-id');"), "The new rule's value is focused"
     web.choose('select[aria-label="Column"]', data["columns"]["timestamp"])
-    web.choose('select[aria-label="Operator"]', "ge")
     web.write('.condition-value[aria-label="Value"]', "not-a-timestamp")
+    web.choose('select[aria-label="Operator"]', "ge")
     wait_for(lambda: web.script("return document.querySelector('.condition-value[aria-label=\"Value\"]').getAttribute('aria-invalid');"), lambda x: x == "true", "invalid datetime is visibly marked")
     invalid_feedback = web.script("""
       const input=document.querySelector('.condition-value[aria-label="Value"]'),error=document.querySelector('.value-check.invalid');
@@ -159,7 +159,12 @@ def _column_and_dates(web, data, report) -> None:
     invalid = web.command("validate_condition_values", {"kind": "datetime", "op": "ge", "values": ["2026-13-42"]})
     assert not invalid["valid"] and invalid["values"][0]["error"], invalid
     checkpoint = web.checkpoint()
-    web.write('.condition-value[aria-label="Value"]', offset)
+    # Submit the complete offset in one edit so slow keystrokes cannot query a partial timestamp.
+    web.script("""
+      const input=document.querySelector('.condition-value[aria-label="Value"]');
+      input.value=arguments[0];
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+    """, offset)
     _valid_value_check(web, "datetime", "ge", offset, checkpoint)
     compact_help = web.script("""
       const input=document.querySelector('.condition-value[aria-label="Value"]'),check=document.querySelector('.value-check'),help=document.querySelector('.value-help'),rules=document.querySelector('.rules-help');
