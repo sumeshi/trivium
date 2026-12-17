@@ -1,4 +1,4 @@
-"""GUI CSV export/import roundtrip; only native picker path replies are supplied."""
+"""GUI CSV export/import roundtrip; supply native picker paths and accept the duplicate-log prompt."""
 from __future__ import annotations
 
 import csv
@@ -113,12 +113,19 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
     created: list[tuple[str, str]] = [(owner, source.name)]
     web.script("""
       const previous=window.fetch;
-      window.__annotationRestorePicker={path:null,restore:()=>{window.fetch=previous;}};
+      window.__annotationRestorePicker={path:null,matches:[],restore:()=>{window.fetch=previous;}};
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
         if((name==='plugin:dialog|open'||name==='choose_save_destination')&&window.__annotationRestorePicker.path!==null){
           const path=window.__annotationRestorePicker.path;window.__annotationRestorePicker.path=null;
           return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
+        }
+        if(name==='plugin:dialog|message'){
+          const args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));
+          if(args.title==='Matching log'){
+            window.__annotationRestorePicker.matches.push(args.message);
+            return Promise.resolve(new Response(JSON.stringify('Open anyway'),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
+          }
         }
         const next=window.__annotationRestoreHoldNextQuery;
         if(next&&name==='query_project_rows'){
@@ -212,6 +219,12 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             imported.append({"restore": restore, "flagged": loaded["project"]["meta"]["flagged_records"],
                              "annotations_exact": True, "colliding_source_columns_preserved": True})
 
+        prompts = web.script("return window.__annotationRestorePicker.matches;")
+        assert len(prompts) == 1 and exported.name in prompts[0] and "SHA-256" in prompts[0], prompts
+        plain, restored = (item[0] for item in created[-2:])
+        for project_id in (plain, restored):
+            assert web.script("return document.getElementById('project-tab-'+arguments[0]).textContent.trim();", project_id) == f"{exported.name} [{project_id[:8]}]"
+
         # Change the restored investigation through the real table/editor, then
         # export/import it again. Old annotation columns remain source data;
         # the new leading annotation block must win even when names are suffixed.
@@ -227,6 +240,13 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         web.named("Save", ".memo-dialog")
         wait_for(lambda: web.script("return !document.querySelector('.memo-dialog');"), bool, "edited restored note is saved")
         _displayed_annotations(web, latest)
+        web.tab(plain)
+        web.results(len(records))
+        _displayed_annotations(web, [{"flag": "", "memo": "", "tags": [], "bookmarked": False} for _ in records])
+        web.tab(restored)
+        web.results(len(records))
+        _displayed_annotations(web, latest)
+        assert len(web.script("return window.__annotationRestorePicker.matches;")) == 1
         second = root / f"annotation-export-second-{uuid.uuid4().hex[:8]}.csv"
         _export_gui(web, second)
         (evidence / "csv-export-second.csv").write_bytes(second.read_bytes())
@@ -347,7 +367,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             "actual_table_and_full_record_values_checked": True,
             "reopened_case_retains_annotations_columns_and_filtered_view": True,
             "gui_filtered_and_selected_export_restore": restored_scopes,
-            "unverified": "Native picker interaction; only selected paths are substituted"}
+            "unverified": "Native picker and duplicate confirmation buttons; dialog replies are supplied"}
     finally:
         web.script("window.__workspaceHold?.release?.();delete window.__workspaceHold;delete window.__annotationRestoreHoldNextQuery;")
         web.script("window.__annotationRestorePicker?.restore();delete window.__annotationRestorePicker;")
@@ -357,7 +377,8 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
     open_project(web, data["name"])
     web.applied(**outer_query)
     web.results(outer_total)
-    for project_id, filename in created:
-        if web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{project_id}"):
-            web.named(f"Close {filename}")
+    for project_id, _ in created:
+        tab = web.script("return document.getElementById('project-tab-'+arguments[0]);", project_id)
+        if tab:
+            web.click(web.script("return arguments[0].parentElement.querySelector('.tab-close');", tab))
         delete_fixture_project(web, project_id)

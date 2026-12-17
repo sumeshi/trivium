@@ -632,7 +632,7 @@ def main() -> None:
                     continue
                 if args.integrity_only and stage not in {"native content security policy", "scoped native filesystem access",
                         "failed annotation reconciliation", "annotation edits preserve unchanged table rows",
-                        "analysis preserves investigation rules"}:
+                        "analysis preserves investigation rules", "cross-log investigation"}:
                     continue
                 if args.table_presentation_only and stage not in {"compact responsive toolbar", "bookmark menu and surrounding rows",
                         "column ordering, widths and ISO display", "observation ranges, nearby events and UTC offsets",
