@@ -9,10 +9,20 @@ export type Investigation = { mode: "search" | "timeline" | "compare"; value?: s
 export type RowTarget = { projectId: string; rowIndex: number };
 export type OpenLog = { id: string; name: string; firstColumn?: string; filters?: QueryFilters };
 
-export function labelLogs(logs: OpenLog[]): OpenLog[] {
+export function logLabels(logs: OpenLog[]): Map<string, string> {
+  const labels = new Map<string, string>();
   const names = new Set(logs.map(log => log.name));
-  if (names.size === logs.length) return logs;
-  return logs.map((log, index) => ({ ...log, name: `[${index + 1}] ${log.name}` }));
+  if (names.size === logs.length) return labels;
+  for (const { id, name } of logs) {
+    if (!logs.some(other => other.id !== id && other.name === name)) continue;
+    const short = id.slice(0, 8);
+    const shared = logs.some(other => other.id !== id && other.name === name && other.id.startsWith(short));
+    let label = `${name} [${shared ? id : short}]`;
+    while (names.has(label)) label += ` [${id}]`;
+    labels.set(id, label);
+    names.add(label);
+  }
+  return labels;
 }
 
 export function configureLog(log: OpenLog, detail: LoadProjectResponse, clicked?: string) {
@@ -42,6 +52,10 @@ export function logFilters(log: OpenLog, literal: string, within: boolean, time?
 
 export async function countLog(api: Backend, log: OpenLog, literal: string, requestId: string,
   within = false, time?: string): Promise<LogInput> {
+  if (within && !log.filters) {
+    const saved = await api.loadViewState({ projectId: log.id });
+    if (saved.status === "missing") within = false;
+  }
   const filters = logFilters(log, literal, within, time);
   const column = time || log.firstColumn;
   const page = await api.queryProjectRows({

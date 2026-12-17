@@ -29,6 +29,7 @@
   import { clearToasts, queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
+  import { logLabels } from './lib/analysis/logs';
   import { createProjectController } from './lib/stores/projects';
   import { errorMessage } from './lib/errors';
   import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
@@ -162,6 +163,7 @@ The project stays in Recent either way.`,
     const project = $projectState.projects.find((item) => item.meta.id === id);
     return project ? [project] : [];
   });
+  $: tabLabels = logLabels(openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })));
   $: for (const id of logOrigins.keys()) {
     if (!$projectState.openProjectIds.includes(id)) logOrigins.delete(id);
   }
@@ -586,7 +588,7 @@ The project stays in Recent either way.`,
 
   <div class="workspace-surface" inert={sidebarOpen}>
     <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest} />
-    <ProjectTabs bind:this={projectTabs} projects={openProjects} selectedProjectId={$projectState.selectedProjectId}
+    <ProjectTabs bind:this={projectTabs} projects={openProjects} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
       temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
       on:timeline={() => activeView?.openTimeline()}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
@@ -622,7 +624,7 @@ The project stays in Recent either way.`,
               logOrigins={logOrigins.get($projectState.selectedProjectId)}
               on:openLogResults={event => openLogResults(event.detail)}
               getOpenLogs={() => openProjects.filter(p => !$projectState.temporaryProjectIds.includes(p.meta.id))
-                .map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name, firstColumn: meta.columns[0]?.id, filters: sessions.get(meta.id)?.appliedFilters }))}
+                .map(({ meta }) => ({ id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name, firstColumn: meta.columns[0]?.id, filters: sessions.get(meta.id)?.appliedFilters }))}
               {backend}
               closing={closing || !closeReady}
               temporary={$projectState.temporaryProjectIds.includes($projectState.selectedProjectId)}

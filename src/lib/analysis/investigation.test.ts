@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { labelLogs, logFilters, type LogSource } from "./logs.ts";
+import type { Backend } from "../backend";
+import { countLog, logLabels, logFilters, type LogSource } from "./logs.ts";
 import { difference, groupRows } from "./compare.ts";
 import type { Cell, QueryFilters } from "../types";
 
@@ -13,10 +14,25 @@ function source(id: string, filters?: QueryFilters): LogSource {
     columns: [id, "message"], labels: new Map(), filters };
 }
 
-test("identical filenames keep distinct sources even when only some logs match", () => {
-  const logs = labelLogs(["a", "b", "c"].map(id => ({ id, name: "access.log" })));
-  assert.equal(new Set(logs.map(log => log.name)).size, 3);
-  assert.deepEqual(labelLogs(logs.slice(1)), logs.slice(1));
+test("same-name logs use UUIDs independent of tab order, including matching prefixes", () => {
+  const logs = ["12345678-a", "12345678-b", "abcdef01-c"].map(id => ({ id, name: "access.log" }));
+  logs.push({ id: "unique", name: "vpn.log" });
+  const labels = logLabels(logs);
+  assert.equal(labels.size, 3);
+  assert.equal(labels.get("12345678-b"), "access.log [12345678-b]");
+  assert.equal(labels.get("abcdef01-c"), "access.log [abcdef01]");
+  assert.deepEqual(logLabels(logs.reverse()), labels);
+});
+
+test("unvisited batch tabs merge only when no saved filters exist", async () => {
+  let status = "missing";
+  const api = {
+    loadViewState: async () => ({ status }),
+    queryProjectRows: async () => ({ total_filtered_rows: 2 }),
+  } as unknown as Backend;
+  assert.equal((await countLog(api, source("a"), "", "id", true, "time")).expectedCount, 2);
+  status = "unreadable";
+  await assert.rejects(countLog(api, source("a"), "", "id", true, "time"), /filters/);
 });
 
 test("timeline counts retain the literal and applied scope and exclude invalid dates", () => {

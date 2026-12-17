@@ -3,7 +3,7 @@
   import { createEventDispatcher, onMount, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
-  import { labelLogs, type Investigation, type OpenLog, type RowTarget } from '../../analysis/logs';
+  import type { Investigation, OpenLog, RowTarget } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
   import LogSearch from './LogSearch.svelte';
   import LogOptions from './LogOptions.svelte';
@@ -18,7 +18,6 @@
   const reads = useWorkspace().createReadScope();
   const readRow = (target: RowTarget) => reads.run('row', backend, requestId => backend.getRowCells({ ...target, requestId }));
   let dialog: HTMLDialogElement;
-  const sources = labelLogs(logs);
   let matches: OpenLog[] | null = null;
   $: timeline = investigation.mode === 'timeline' || !!matches;
   const comparing = investigation.mode === 'compare';
@@ -40,10 +39,10 @@
   {#if comparing}
     <RowComparison {projectDetail} {selected} {readRow} on:jump />
   {:else if !timeline}
-    <LogSearch {backend} logs={sources} projectId={projectDetail.project.meta.id} literal={investigation.value ?? ''}
+    <LogSearch {backend} {logs} projectId={projectDetail.project.meta.id} literal={investigation.value ?? ''}
       on:submit on:merge={event => matches = event.detail} />
   {:else}
-    <LogOptions {backend} logs={matches ?? sources} {projectDetail} columnId={investigation.columnId} literal={investigation.value ?? ''} on:submit />
+    <LogOptions {backend} logs={matches ?? logs} {projectDetail} columnId={investigation.columnId} literal={investigation.value ?? ''} on:submit />
   {/if}
 </dialog>
 

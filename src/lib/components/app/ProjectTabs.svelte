@@ -11,7 +11,8 @@
   const dispatch = createEventDispatcher<{
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
-  const label = (project: ProjectSummary) => project.meta.source_file_name || project.meta.name;
+  export let tabLabels = new Map<string, string>();
+  $: label = (project: ProjectSummary) => tabLabels.get(project.meta.id) || project.meta.source_file_name || project.meta.name;
   let tabList: HTMLDivElement;
   let stripEl: HTMLDivElement;
   let hasOverflow = false;
