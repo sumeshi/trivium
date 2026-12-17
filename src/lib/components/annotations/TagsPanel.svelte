@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { annotationVersions } from '../../annotations/annotationVersions';
@@ -98,7 +99,7 @@
               {#if query}
                 <button type="button" class="tag-search" aria-label={`Search tag ${label}`}
                   title={`Search rows tagged ${label}`} on:click={() => dispatch('search', { query })}>
-                  <svg class="tag-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 11 22 2 13V2h11l9 9Z" /><circle cx="7.5" cy="7.5" r="1" /></svg>
+                  <Icon name="search" size={12} className="tag-icon" />
                   <span class="tag-name">{label}</span>
                 </button>
               {:else}
@@ -110,7 +111,7 @@
                 <span>{entry.count.toLocaleString()}</span>
                 <button type="button" class="tag-filter" aria-label={`Add tag filter ${label}`}
                   title={`Add ${label} to Filter rules`} on:click={() => dispatch('filter', { tag: entry.tag })}>
-                  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v4l-6 6v5l-4 2v-7L4 8Z" /></svg>
+                  <Icon name="filter" size={13} />
                 </button>
               </div>
             </td>
@@ -143,7 +144,7 @@
   th:last-child { padding-inline-end: 35px; }
   .tag-label { overflow: hidden; }
   .tag-search { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 3px 7px; border: 1px solid transparent; border-radius: 4px; background: var(--surface-weak); color: var(--fg); font: inherit; text-align: left; }
-  .tag-icon { flex: 0 0 12px; color: var(--muted); }
+  .tag-search :global(.tag-icon) { flex: 0 0 12px; color: var(--muted); }
   .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
   .filter-only { display: block; color: var(--muted); }
   .tag-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }

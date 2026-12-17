@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import { useWorkspace } from '../../workspace/context';
@@ -112,9 +113,7 @@
 <div class="search-controls" class:popover-above={popoverAbove} bind:this={searchToolsEl}
   style={popoverBounds} style:--popover-gap={`${popoverGap}px`} on:focusout={handleFocusout}>
   <div class="search-field" role="search" aria-label="Search table rows">
-    <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" />
-    </svg>
+    <Icon name="search" className="search-icon" />
     <textarea rows="1" wrap="off" role="searchbox" placeholder={SEARCH_PLACEHOLDER} aria-label="Search rows"
       title={SEARCH_SYNTAX_HELP}
       bind:this={searchInput} value={textForTextarea($search)}
@@ -125,7 +124,7 @@
       on:compositionstart={searchComposition.start} on:compositionend={searchComposition.end}
       on:keydown={handleSearchKeydown}></textarea>
     {#if $search}
-      <button type="button" class="search-clear" aria-label="Clear search" title="Clear search" on:click={clearSearch}>×</button>
+      <button type="button" class="search-clear" aria-label="Clear search" title="Clear search" on:click={clearSearch}><Icon name="close" size={14} /></button>
     {/if}
     {#if $patternSnippets.length}
       <div class="pattern-chips" aria-label="Active search patterns">
@@ -133,7 +132,7 @@
           <span class="pattern-chip" title={`${snippet.format.name}\n${snippet.format.pattern}\nSearch in: ${selectedNames}`}>
             <span>{snippet.format.name}</span>
             <button type="button" aria-label={`Remove pattern ${snippet.format.name}`} title={`Remove ${snippet.format.name}`}
-              on:click={() => removePatternSnippet(snippet.id)}>×</button>
+              on:click={() => removePatternSnippet(snippet.id)}><Icon name="close" size={14} /></button>
           </span>
         {/each}
       </div>

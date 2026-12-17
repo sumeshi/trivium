@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "./Icon.svelte";
   import { chooseSaveDestination } from '../saveDestination';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
@@ -894,7 +895,7 @@
       title="First row in the current result"
       disabled={!initialized || $resultStatus !== 'ready' || $totalFilteredRows === 0}
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5v14m13-14-7 7 7 7" /></svg>
+      <Icon name="first" size={14} />
     </button>
     <button
       type="button"
@@ -904,7 +905,7 @@
       title="Last row in the current result"
       disabled={!initialized || $resultStatus !== 'ready' || $totalFilteredRows === 0}
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 5v14M6 5l7 7-7 7" /></svg>
+      <Icon name="last" size={14} />
     </button>
     </div>
   </div>

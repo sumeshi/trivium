@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
@@ -366,7 +367,7 @@
           <button type="button" class="ghost row-action" aria-label="Previous row" title="Previous row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position <= 0}
             on:click={(event) => moveRow(-1, event)}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
+            <Icon name="previous" />
           </button>
           <span class="row-detail-position" role="status" aria-label="Position in current results" title="Position in current results">
             {navigationState.position === null ? '—' : `${navigationState.position + 1}/${navigationState.total}`}
@@ -374,7 +375,7 @@
           <button type="button" class="ghost row-action" aria-label="Next row" title="Next row in current results"
             disabled={navigationState.busy || navigationState.position === null || navigationState.position >= navigationState.total - 1}
             on:click={(event) => moveRow(1, event)}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m10 6 6 6-6 6" /></svg>
+            <Icon name="next" />
           </button>
           <button type="button" class="ghost row-action" aria-label="Bookmark row"
             aria-pressed={$expandedCell.row.bookmarked} title={$expandedCell.row.bookmarked ? 'Remove bookmark' : 'Bookmark row'}
@@ -385,20 +386,12 @@
             title={shownColumns.length < $orderedColumns.length ? 'Copy all fields, including hidden columns' : 'Copy all fields'}
             aria-busy={copyingTarget === $expandedCell} aria-disabled={copyingTarget === $expandedCell}
             disabled={!$backend || !$orderedColumns.length} on:click={copyAllFields}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
+            <Icon name="copy" />
           </button>
           {#if $visibleColumns.length < $orderedColumns.length}
             <button type="button" class="ghost row-action" aria-label={visibilityLabel} title={visibilityLabel}
               aria-expanded={showHiddenColumns} on:click={toggleHiddenColumns}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                {#if showHiddenColumns}
-                  <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-                  <circle cx="12" cy="12" r="3" />
-                {:else}
-                  <path d="M3 3l18 18M9.5 5.3A10 10 0 0 1 12 5c6.5 0 10 7 10 7s-1 2-3.1 3.9M6.2 6.9C3.5 9 2 12 2 12s3.5 7 10 7a10 10 0 0 0 5.8-1.9M10 10a3 3 0 0 0 4 4" />
-                {/if}
-              </svg>
+              <Icon name={showHiddenColumns ? 'visible' : 'hidden'} />
             </button>
           {/if}
           <PanelAction icon="close" label="Close" title="Close row details" bind:element={closeButton} on:click={closeCell} />
@@ -439,22 +432,22 @@
               <dd class="row-field-actions">
                 <button type="button" class="ghost" aria-label={`Copy ${label}`} title={copyTip(value)}
                   disabled={copyingTarget === $expandedCell || detailCopyValue(value) === null} on:click={() => copyField(column)}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" /></svg>
+                  <Icon name="copy" size={13} />
                 </button>
                 <button type="button" class="ghost" aria-label={`Filter in ${label}`} title={filterTip(value)}
                   disabled={detailFilterValue(value) === null} on:click={() => filterField(column)}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6 7v6l-4 2v-8Z" /><path d="M18 15v6m-3-3h6" /></svg>
+                  <Icon name="filter" size={13} />
                 </button>
                 <button type="button" class="ghost" aria-label={`Create IOC rule for ${label}`}
                   title="Create a Critical IOC rule from this exact value."
                   disabled={detailFilterValue(value) === null} on:click={() => createIocField(column)}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c4-4 9 4 14 0v10c-5 4-10-4-14 0" /></svg>
+                  <Icon name="flag" size={13} />
                 </button>
                 <button type="button" class="ghost" title="First / Last Seen"
                   aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
                   aria-expanded={observationColumn === column} disabled={detailFilterValue(value) === null}
                   on:click={() => observationColumn = observationColumn === column ? null : column}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></svg>
+                  <Icon name="clock" size={13} />
                 </button>
               </dd>
               {#if column === observationColumn && navigationScope}

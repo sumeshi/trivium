@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import type { ProjectSummary } from '../../types';
@@ -155,7 +156,7 @@
     {#if hasOverflow}
       <button class="tab-scroll" type="button" aria-label="Scroll tabs left" title="Scroll tabs left"
         disabled={busy || atStart} on:click={() => scrollTabs(-1)}>
-        <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 5-7 7 7 7" /></svg>
+        <Icon name="previous" size={13} />
       </button>
     {/if}
   <div class="project-tabs" bind:this={tabList} role="tablist" aria-label="Open projects"
@@ -195,7 +196,7 @@
           on:contextmenu={(event) => openMenu(event, project.meta.id)}
           on:keydown={(event) => contextKey(event, project.meta.id)}
         >
-          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m6 6 12 12M6 18 18 6" /></svg>
+          <Icon name="close" size={12} />
         </button>
       </div>
     {/each}
@@ -203,7 +204,7 @@
     {#if hasOverflow}
       <button class="tab-scroll" type="button" aria-label="Scroll tabs right" title="Scroll tabs right"
         disabled={busy || atEnd} on:click={() => scrollTabs(1)}>
-        <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 5 7 7-7 7" /></svg>
+        <Icon name="next" size={13} />
       </button>
     {/if}
   </div>

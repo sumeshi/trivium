@@ -1,3 +1,4 @@
+import { formatCount } from '../utils/formatCount.ts';
 import { isTauri } from '@tauri-apps/api/core';
 import { sep } from '@tauri-apps/api/path';
 import type { ImportOptions, ImportReport } from '../types';
@@ -26,8 +27,8 @@ export function importReportSummary(report: ImportReport): string {
   const parts: string[] = [];
   if (report.skippedRecords) parts.push(`${report.skippedRecords.toLocaleString()} skipped`);
   if (report.repairedRecords) parts.push(`${report.repairedRecords.toLocaleString()} repaired`);
-  if (report.generatedColumns) parts.push(`${report.generatedColumns.toLocaleString()} ${report.generatedColumns === 1 ? 'column' : 'columns'} named`);
+  if (report.generatedColumns) parts.push(`${formatCount(report.generatedColumns, 'column')} named`);
   if (report.unreadableTail) parts.push('unreadable remainder');
   if (report.warnings?.length) parts.push(...report.warnings);
-  return parts.join(', ') || `${report.importedRecords.toLocaleString()} ${report.importedRecords === 1 ? 'row' : 'rows'} imported`;
+  return parts.join(', ') || `${formatCount(report.importedRecords, 'row')} imported`;
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatCount } from '../../utils/formatCount';
   import PanelAction from '../PanelAction.svelte';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
   import { createEventDispatcher } from 'svelte';
@@ -56,7 +57,7 @@
   <div class="extract-source">
     <label class="scope-setting" title="Rows to extract into a new tab">From
       <select aria-label="Extraction rows" bind:value={scope} disabled={Boolean(pending)}
-        title={scope === 'filtered' ? `Current results${$resultStatus === 'ready' ? `: ${$totalFilteredRows.toLocaleString()} rows` : ''}` : `All rows: ${($projectDetail?.project.meta.total_records ?? 0).toLocaleString()}`}>
+        title={scope === 'filtered' ? `Current results${$resultStatus === 'ready' ? `: ${formatCount($totalFilteredRows, 'row')}` : ''}` : `All rows: ${($projectDetail?.project.meta.total_records ?? 0).toLocaleString()}`}>
         <option value="filtered">Current results</option>
         <option value="all">All rows</option>
       </select>

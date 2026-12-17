@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';
@@ -389,9 +390,7 @@
         aria-controls="flag-filter-menu"
         aria-expanded={flagMenuOpen}
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 21V4m0 0c4-3 10 3 14 0v11c-4 3-10-3-14 0" />
-        </svg>
+        <Icon name="flag" size={16} />
         {#if filteringFlags}<span class="flag-filter-indicator" aria-hidden="true"></span>{/if}
       </button>
       {#if flagMenuOpen}
@@ -430,10 +429,7 @@
 
     <button type="button" class="tool-button export-button" on:click={() => dispatch('export')} disabled={$isExporting}
       aria-label={$isExporting ? 'Exporting rows' : 'Export rows'} title={$isExporting ? 'Exporting rows…' : 'Export rows to CSV'} aria-busy={$isExporting}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 4v11m0 0 4-4m-4 4-4-4M4 20h16" />
-      </svg>
-
+      <Icon name="save" />
     </button>
     </div>
   </div>
@@ -489,8 +485,7 @@
         <div class="analysis-drawer-footer">
           <button type="button" class="ghost compact-action" on:click={() => void openRelatedTool(activeTool === 'conditions' ? 'groups' : 'conditions')}>
             {activeTool === 'conditions' ? 'Go to Groups' : 'Go to Rules'}
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
+            <Icon name="right" size={13} />
           </button>
         </div>
       {/if}

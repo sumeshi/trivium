@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { formatCount } from '../../utils/formatCount';
+  import Icon from '../Icon.svelte';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { tableColumnLayout, visibleTableColumns } from '../../columns/columnWindow';
@@ -836,10 +838,10 @@
     <div class="table-meta-left">
       {#if $queryCountKnown}
         <strong>{$totalFilteredRows.toLocaleString()}</strong>
-        <span>of {$totalRows.toLocaleString()} rows</span>
+        <span>of {formatCount($totalRows, 'row')}</span>
       {:else}
         <strong>{$queryError?.cancelled ? 'Search canceled' : $queryError ? 'Result unavailable' : 'Loading rows…'}</strong>
-        <span>({$totalRows.toLocaleString()} source rows)</span>
+        <span>({formatCount($totalRows, 'source row')})</span>
       {/if}
       {#if frozenViewport.overflow}
         <span class="frozen-overflow-hint" title="Scroll horizontally or focus a column to reveal it.">Frozen columns clipped</span>
@@ -863,10 +865,7 @@
   {#if $queryCountKnown && !$queryError && effectiveTotalRows === 0 && $pendingPages.size === 0}
     <WallpaperLayer>
     <div class="empty-rows">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-        <circle cx="11" cy="11" r="7" />
-        <path d="m20 20-3.5-3.5" />
-      </svg>
+      <Icon name="search" size={22} />
       <p>No rows match your filters.</p>
       <span>Adjust the search or clear a filter to see more rows.</span>
     </div>
@@ -950,7 +949,7 @@
                 aria-haspopup="menu" aria-expanded={columnMenu?.columnId === column.id}
                 on:click={(event) => openColumnMenu(event, column.id)}
                 on:focus={() => focusColumn(column.index)}>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+                <Icon name="more" size={12} />
               </button>
               <ColumnResizeHandle label={$columnLabels.get(column.id) ?? column.id} width={column.width}
                 on:keydown={(event) => resizeKeydown(event, column.id, column.index)}

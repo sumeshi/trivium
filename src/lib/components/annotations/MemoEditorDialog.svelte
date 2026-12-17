@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
@@ -300,7 +301,7 @@
                 on:click={(event) => removeTag(tag, event)}
                 disabled={memoSaving}
               >
-                ×
+                <Icon name="close" size={13} />
               </button>
             </span>
           {/each}

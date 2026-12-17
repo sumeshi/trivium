@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatCount } from "../../utils/formatCount";
   import { createEventDispatcher, onDestroy } from "svelte";
   import { get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
@@ -161,7 +162,7 @@
     <button type="button" class="primary compact-action" on:click={() => void run("apply")}
       aria-disabled={busy || cannotApply}>Apply</button>
   </div>
-  {#if count !== null}<span class="condition-count" role="status">{count.toLocaleString()} {count === 1 ? 'row' : 'rows'} {resultKind}</span>{/if}
+  {#if count !== null}<span class="condition-count" role="status">{formatCount(count, 'row')} {resultKind}</span>{/if}
   {#if selectedTargetEmpty}<span class="condition-count">No rows selected</span>{/if}
   {#if error}<p class="condition-count" role="alert">{error}</p>{/if}
 </div>

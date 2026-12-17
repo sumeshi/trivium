@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import { createEventDispatcher, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
   import { annotationVersions } from '../../annotations/annotationVersions';
@@ -111,9 +112,9 @@
   {#if total > pageSize}
     <div class="bookmark-pages" role="group" aria-label="Bookmark pages">
       <button type="button" aria-disabled={pending || pageStart === 0} aria-label="Previous bookmark page" title="Previous bookmark page"
-        on:click={() => movePage(-1)}>‹</button>
+        on:click={() => movePage(-1)}><Icon name="previous" size={14} /></button>
       <button type="button" aria-disabled={pending || pageStart + pageSize >= total} aria-label="Next bookmark page" title="Next bookmark page"
-        on:click={() => movePage(1)}>›</button>
+        on:click={() => movePage(1)}><Icon name="next" size={14} /></button>
     </div>
   {/if}
 </div>
@@ -207,7 +208,8 @@
     width: 24px;
     height: 24px;
     padding: 0;
-    font-size: 16px;
+    display: grid;
+    place-items: center;
   }
 
   .bookmark-pages button[aria-disabled='true'] {

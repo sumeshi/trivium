@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../Icon.svelte";
   import type { CompareOp } from "../../types";
   import type { EditorNode } from "../../stores/condition";
   import ConditionValueInput from "./ConditionValueInput.svelte";
@@ -39,7 +40,7 @@
     <div class="condition-group" data-kind={node.kind}>
       <div class="group-toolbar">
         <button type="button" class="branch-icon" on:click={() => toggleCollapsed(node.id)} aria-expanded={!node.collapsed} aria-label={`${node.collapsed ? "Expand" : "Collapse"} ${node.kind.toUpperCase()} group`} title={`${node.collapsed ? "Expand" : "Collapse"} group`}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d={node.collapsed ? "m9 5 7 7-7 7" : "m5 9 7 7 7-7"} /></svg>
+          <Icon name={node.collapsed ? 'next' : 'down'} size={12} />
         </button>
         <select
           class="group-kind"
@@ -53,14 +54,14 @@
         </select>
         <span class="group-size" title={`Conditions and groups: ${node.children.length}`}>{node.children.length}</span>
         <button type="button" class="group-add" on:click={() => addCondition(node.id, columns[0] ?? "")} aria-label="Add condition" title="Add condition">
-          <span aria-hidden="true">＋</span><span>Condition</span>
+          <Icon name="add" size={14} /><span>Condition</span>
         </button>
         <button type="button" class="group-add" on:click={() => addGroup(node.id)} aria-label="Add group" title="Add nested AND/OR group">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 4H4v16h4m8-16h4v16h-4M8 12h8m-4-4v8" /></svg><span>Group</span>
+          <Icon name="addGroup" size={14} /><span>Group</span>
         </button>
         {#if !isRoot}
           <button type="button" class="branch-icon" disabled={index === 0} on:click={() => moveNode(node.id, -1)} aria-label="Move group up" title="Move group up">
-            <span aria-hidden="true">↑</span>
+            <Icon name="moveUp" size={14} />
           </button>
           <button
             type="button"
@@ -70,9 +71,9 @@
             aria-label="Move group down"
             title="Move group down"
           >
-            <span aria-hidden="true">↓</span>
+            <Icon name="moveDown" size={14} />
           </button>
-          <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove group" title="Remove group"><span aria-hidden="true">×</span></button>
+          <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove group" title="Remove group"><Icon name="close" size={14} /></button>
         {/if}
       </div>
       {#if !node.collapsed}
@@ -97,9 +98,9 @@
     <div class="condition-row">
       <FormatConditionFields {node} {columns} />
       <div class="condition-actions">
-        <button type="button" class="branch-icon" disabled={index === 0} on:click={() => moveNode(node.id, -1)} aria-label="Move condition up" title="Move condition up"><span aria-hidden="true">↑</span></button>
-        <button type="button" class="branch-icon" disabled={index >= siblingCount - 1} on:click={() => moveNode(node.id, 1)} aria-label="Move condition down" title="Move condition down"><span aria-hidden="true">↓</span></button>
-        <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><span aria-hidden="true">×</span></button>
+        <button type="button" class="branch-icon" disabled={index === 0} on:click={() => moveNode(node.id, -1)} aria-label="Move condition up" title="Move condition up"><Icon name="moveUp" size={14} /></button>
+        <button type="button" class="branch-icon" disabled={index >= siblingCount - 1} on:click={() => moveNode(node.id, 1)} aria-label="Move condition down" title="Move condition down"><Icon name="moveDown" size={14} /></button>
+        <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><Icon name="close" size={14} /></button>
       </div>
     </div>
   {:else if node.type === 'tag'}
@@ -110,9 +111,9 @@
         Not
       </label>
       <div class="condition-actions">
-        <button type="button" class="branch-icon" disabled={index === 0} on:click={() => moveNode(node.id, -1)} aria-label="Move condition up" title="Move condition up"><span aria-hidden="true">↑</span></button>
-        <button type="button" class="branch-icon" disabled={index >= siblingCount - 1} on:click={() => moveNode(node.id, 1)} aria-label="Move condition down" title="Move condition down"><span aria-hidden="true">↓</span></button>
-        <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><span aria-hidden="true">×</span></button>
+        <button type="button" class="branch-icon" disabled={index === 0} on:click={() => moveNode(node.id, -1)} aria-label="Move condition up" title="Move condition up"><Icon name="moveUp" size={14} /></button>
+        <button type="button" class="branch-icon" disabled={index >= siblingCount - 1} on:click={() => moveNode(node.id, 1)} aria-label="Move condition down" title="Move condition down"><Icon name="moveDown" size={14} /></button>
+        <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><Icon name="close" size={14} /></button>
       </div>
     </div>
   {:else if managed}
@@ -156,7 +157,7 @@
       <ConditionValueInput {node} />
       <div class="condition-actions">
       <button type="button" class="branch-icon" disabled={index === 0} on:click={() => moveNode(node.id, -1)} aria-label="Move condition up" title="Move condition up">
-        <span aria-hidden="true">↑</span>
+        <Icon name="moveUp" size={14} />
       </button>
       <button
         type="button"
@@ -166,9 +167,9 @@
         aria-label="Move condition down"
         title="Move condition down"
       >
-        <span aria-hidden="true">↓</span>
+        <Icon name="moveDown" size={14} />
       </button>
-      <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><span aria-hidden="true">×</span></button>
+      <button type="button" class="branch-icon" on:click={() => removeNode(node.id)} aria-label="Remove condition" title="Remove condition"><Icon name="close" size={14} /></button>
       </div>
     </div>
   {/if}

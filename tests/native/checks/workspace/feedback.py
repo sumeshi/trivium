@@ -99,6 +99,8 @@ def _header_and_search(web, data, evidence, report) -> None:
     assert web.script("return document.querySelector('.history-buttons').textContent.trim();") == "", "Rule history keeps its accessible name without a visible heading"
     export = web.script("const e=document.querySelector('[aria-label=\"Export rows\"]');return e&&{text:e.textContent.trim(),title:e.title};")
     assert export and export["text"] == "" and export["title"], export
+    export_icon = web.script("return document.querySelector('.export-button svg')?.dataset.icon;")
+    assert export_icon == "save"
     web.named("Workspace options")
     version = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     assert version in web.script("return document.querySelector('[aria-label=\"Application version\"]').textContent;")
@@ -119,6 +121,8 @@ def _header_and_search(web, data, evidence, report) -> None:
     assert "VPN sign-ins" in web.script("return document.querySelector('.project-list').textContent;")
     recent = web.script("return [...document.querySelectorAll('.project-card')].find(e=>e.querySelector('.project-name')?.textContent.trim()===arguments[0])?.querySelector('.project-hash')?.title;", data["name"])
     assert recent and data["sha"] in recent, recent
+    refresh_icon = web.script("""return document.querySelector('[aria-label="Refresh projects"] svg')?.dataset.icon;""")
+    assert refresh_icon == "reload"
     web.named("Close workspace menu", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.drawer-backdrop');"), bool, "project drawer backdrop removed")
     web.named("Workspace options")
@@ -134,6 +138,15 @@ def _header_and_search(web, data, evidence, report) -> None:
     help_text = web.script("return document.querySelector('#search-syntax-help').textContent;")
     assert all(token in help_text for token in ('"Lorem ipsum"', "Lorem | ipsum", "-amet", "(AND)", "(OR)", "(NOT)", "column:value", "@tag:review", "@tag:*", "colons", "Filter → Rules", "regex")), help_text
     web.named("Close search syntax", "#search-syntax-help")
+    web.named("Choose search patterns")
+    icons = wait_for(lambda: web.script("""
+      const menu=document.querySelector('#search-pattern-menu');
+      const icon=selector=>menu?.querySelector(selector+' svg')?.dataset.icon;
+      return icon('[title="Copy definition"]') && [icon('[title="Copy definition"]'),
+        icon('[title="Export definition"]'),icon('[aria-label="Reload pattern definitions"]')];
+    """), bool, "built-in pattern actions are ready")
+    assert icons == ["copy", export_icon, refresh_icon], icons
+    web.named("Close search patterns")
     before = web.state()["headers"]
     web.named("Choose search columns")
     checkbox = web.script("return [...document.querySelectorAll('#search-column-menu label')].find(e=>e.textContent.trim()==='cohort')?.querySelector('input');")

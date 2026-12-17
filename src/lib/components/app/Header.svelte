@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import type { LoadProjectResponse } from '../../types';
   import type { Backend } from '../../backend';
@@ -128,9 +129,7 @@
       aria-label="Open project menu"
       title="Projects"
     >
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-        <path d="M4 7h16M4 12h16M4 17h16" />
-      </svg>
+      <Icon name="menu" size={18} />
     </button>
 
     <span class="brand-name">Trivium</span>
@@ -153,7 +152,7 @@
         class:incomplete={meta.import_report.skippedRecords > 0 || meta.import_report.unreadableTail}
         aria-label="View import report" title={importReportSummary(meta.import_report)}
         on:click={(event) => openImportReport(event.currentTarget)}>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 3h.01" /></svg>
+        <Icon name="warning" size={13} />
         <span>{importReportSummary(meta.import_report)}</span>
       </button>
     {/if}
@@ -161,9 +160,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <details class="workspace-menu" bind:this={menuEl} bind:open={menuOpen} on:keydown={closeOnEscape}>
       <summary bind:this={workspaceOptionsSummary} class="header-button" aria-label="Workspace options" title="Workspace options" aria-expanded={menuOpen}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" />
-        </svg>
+        <Icon name="more" size={18} />
       </summary>
       <div class="popover workspace-options">
         <label class="theme-setting">
@@ -205,17 +202,13 @@
           title="Reload the saved project and annotations"
           on:click={() => { menuOpen = false; dispatch('refreshClick'); }}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7" />
-          </svg>
+          <Icon name="reload" size={14} />
           Reload saved project
         </button>
         {#if sourcePath}
           <button type="button" class="menu-action" title={sourcePath}
             on:click={() => { dismissOptions(); void copyWithFeedback(sourcePath, 'Source path'); }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" />
-            </svg>
+            <Icon name="copy" size={14} />
             Copy source path
           </button>
         {/if}
@@ -265,7 +258,7 @@
   }
   .import-report-indicator { display: inline-flex; align-items: center; gap: 4px; max-width: 260px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); background: var(--surface); font-size: 10px; }
   .import-report-indicator span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .import-report-indicator svg { flex: 0 0 auto; }
+  .import-report-indicator :global(svg) { flex: 0 0 auto; }
   .import-report-indicator.incomplete { color: var(--warning); }
   @media (max-width: 700px) { .import-report-indicator { padding: 5px; } .import-report-indicator span { display: none; } }
   .brand-name { font-size: 14px; font-weight: 650; }

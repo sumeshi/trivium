@@ -363,7 +363,7 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
         web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "x"})
         _toggle_rule(web, 0)
         web.named("Save & apply", ".ioc-panel")
-        _notice(web, "1 rows annotated.", exact=False)
+        _notice(web, "1 row annotated.", exact=False)
         saved = web.command("load_project", {"projectId": project_id}, request=True)["iocs"]
         assert saved == [{**rule, "cell": {"column": column, "value": expected}}], saved
         rows = web.command("query_project_rows", {"projectId": project_id, "limit": 10})["rows"]

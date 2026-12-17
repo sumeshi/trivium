@@ -181,7 +181,7 @@
             on:click={() => dispatch('choose', structuredClone(entry.definition))}>
             <PatternLabel {entry} descriptionId={`search-pattern-${entry.definition.id}`} /><span class="pattern-expression">{entry.definition.pattern}</span>
           </button>
-          <PanelAction icon="edit" data-edit-pattern={entry.definition.id} label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={(event) => edit(entry, event)} disabled={busy} />
+          <PanelAction icon={entry.builtin ? 'copy' : 'edit'} data-edit-pattern={entry.definition.id} label={`${entry.builtin ? 'Copy' : 'Edit'} ${entry.definition.name}`} title={entry.builtin ? 'Copy definition' : 'Edit definition'} on:click={(event) => edit(entry, event)} disabled={busy} />
           <PanelAction icon="save" label={`Export ${entry.definition.name}`} title="Export definition" on:click={() => exportPattern(entry.definition)} disabled={busy} />
           {#if !entry.builtin}
             <PanelAction icon="delete" label={`Delete ${entry.definition.name}`} title="Delete definition" on:click={() => remove(entry)} disabled={busy} />

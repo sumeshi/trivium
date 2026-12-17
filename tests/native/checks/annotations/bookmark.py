@@ -67,10 +67,10 @@ def verify_bookmarks(web, data: dict, root: Path, report: dict) -> None:
           const pages=document.querySelector('.bookmark-pages');
           return pages&&{labels:[...pages.querySelectorAll('button')].map(e=>e.getAttribute('aria-label')),
             disabled:[...pages.querySelectorAll('button')].map(e=>e.getAttribute('aria-disabled')==='true'),
-            text:pages.textContent.replace(/\\s/g,'')};
+            icons:[...pages.querySelectorAll('button svg')].map(e=>e.dataset.icon)};
         """)
         assert observed == {"labels": ["Previous bookmark page", "Next bookmark page"],
-            "disabled": [not previous, not following], "text": "‹›"}, observed
+            "disabled": [not previous, not following], "icons": ["previous", "next"]}, observed
 
     try:
         open_project(web, case["name"])

@@ -1,6 +1,7 @@
 <svelte:options immutable={true} />
 
 <script lang="ts">
+  import { iconPaths } from '../icons';
   import { beforeUpdate } from 'svelte';
   import type { CachedRow } from '../../table/state';
   import type { ColumnKind } from '../../types';
@@ -198,12 +199,13 @@
         if (isTabKey(event) && !event.shiftKey && !row?.tags.length) columnTab(event, -1, position);
       }}
     >
-      {#if row && row.memo.length > 0}
-        <svg class="memo-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>
-        <span class="memo-text">{row.memo}</span>
-      {:else if row}
-        <svg class="memo-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m14 5 5 5"/></svg>
-        <span class="memo-placeholder">Add note</span>
+      {#if row}
+        <svg class="memo-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={iconPaths.edit} /></svg>
+        {#if row.memo.length > 0}
+          <span class="memo-text">{row.memo}</span>
+        {:else}
+          <span class="memo-placeholder">Add note</span>
+        {/if}
       {:else}
         <span class="memo-placeholder">Loading…</span>
       {/if}
@@ -216,7 +218,7 @@
         title="Show tags"
         on:click={toggleTags}
         on:keydown={(event) => { if (isTabKey(event) && !event.shiftKey) columnTab(event, -1, position); }}>
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M20 13 11 22 2 13V2h11l9 9Z" /><circle cx="7.5" cy="7.5" r="1" /></svg>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d={iconPaths.tag} /></svg>
         <span>{row.tags.length}</span>
       </button>
     {/if}

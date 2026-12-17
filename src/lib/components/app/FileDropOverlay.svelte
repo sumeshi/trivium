@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import { DATA_FILE_TYPES } from '../../imports/fileDrop';
   import type { FileDropState } from '../../imports/fileDrop';
   export let state: FileDropState;
@@ -6,10 +7,7 @@
 
 <div class="file-drop-overlay" role="status" aria-live="polite" aria-atomic="true">
   <div class="file-drop-target" class:unavailable={Boolean(state.blocked) || !state.supported}>
-    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
-      <path d="M14 2v6h6m-8 3v7m-3-3 3 3 3-3" />
-    </svg>
+    <Icon name="dropFile" size={36} />
     <p class="file-drop-title">{state.blocked ?? (state.supported ? 'Drop files here' : 'Unsupported file type')}</p>
     <p>{DATA_FILE_TYPES}</p>
     {#if !state.blocked && state.supported}

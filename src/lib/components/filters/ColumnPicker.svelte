@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher } from 'svelte';
   import ColumnList from './ColumnList.svelte';
@@ -85,10 +86,7 @@
       open = !open;
       if (open) dispatch('open');
     }}>
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M9 4v16m6-16v16" />
-    </svg>
+    <Icon name="columns" size={14} />
     {#if showLabel}<span class="tool-label">Columns</span>{/if}
     <span class="count-chip">{count}/{columns.length}</span>
   </button>

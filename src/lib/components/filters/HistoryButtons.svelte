@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../Icon.svelte";
   import { useWorkspace } from "../../workspace/context";
   const { canGoBack, canGoForward, goBack, goForward } = useWorkspace();
 
@@ -6,10 +7,10 @@
 
 <div class="history-buttons" role="group" aria-label="Rule history">
   <button type="button" disabled={!$canGoBack} on:click={goBack} aria-label="Back" title="Previous rules (Alt+Left)">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7" /></svg>
+    <Icon name="previous" size={14} />
   </button>
   <button type="button" disabled={!$canGoForward} on:click={goForward} aria-label="Forward" title="Next rules (Alt+Right)">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 5 7 7-7 7" /></svg>
+    <Icon name="next" size={14} />
   </button>
 </div>
 

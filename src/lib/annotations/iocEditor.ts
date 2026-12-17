@@ -1,3 +1,4 @@
+import { formatCount } from '../utils/formatCount.ts';
 import { get, writable } from 'svelte/store';
 import type { Backend } from '../backend';
 import type { IocEntry, LoadProjectResponse } from '../types';
@@ -177,11 +178,11 @@ export function createIocEditor(options: EditorOptions) {
         });
         if ('statusError' in result) {
           const Failure = isIocRuleSourceError(result.statusError) ? IocRuleSourceError : Error;
-          throw new Failure(`${result.updated.toLocaleString()} rows annotated. Could not save the rule's apply status: ${errorMessage(result.statusError)}`);
+          throw new Failure(`${formatCount(result.updated, 'row')} annotated. Could not save the rule's apply status: ${errorMessage(result.statusError)}`);
         }
         if (current()) {
           replaceSaved(result.entries);
-          notice(`${saveDefinitions ? 'Rules saved. ' : ''}${result.updated.toLocaleString()} rows annotated.`);
+          notice(`${saveDefinitions ? 'Rules saved. ' : ''}${formatCount(result.updated, 'row')} annotated.`);
         }
       });
     },
@@ -204,7 +205,7 @@ export function createIocEditor(options: EditorOptions) {
       return run(async (api, projectId, current) => {
         const result = await api.bulkUndo({ projectId });
         if (current()) {
-          notice(`${result.updated.toLocaleString()} rows restored.`);
+          notice(`${formatCount(result.updated, 'row')} restored.`);
           if (result.updated > 0) options.annotationsChanged();
         }
       }, isBulkUndoRejected);

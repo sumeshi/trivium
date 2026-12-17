@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { isTabKey } from '../../utils/keyboard';
@@ -74,10 +75,7 @@
       {@const action = query ? `Search tag ${label}` : `Add tag filter ${label}`}
       <button type="button" role="menuitem" class="row-tag-item" aria-label={action}
         title={action} on:click={() => dispatch('choose', { tag, query })}>
-        <svg class="tag-search-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-          {#if query}<circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" />
-          {:else}<path d="M4 4h16v4l-6 6v5l-4 2v-7L4 8Z" />{/if}
-        </svg>
+        <Icon name={query ? 'search' : 'filter'} size={12} className="tag-search-icon" />
         <span>{label}</span>
       </button>
     {/each}
@@ -96,7 +94,7 @@
   .row-tags-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .row-tag-item { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 5px 6px; border: 0; border-radius: 3px; background: transparent; color: inherit; font: inherit; text-align: left; }
   .row-tag-item span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .tag-search-icon { flex: 0 0 auto; margin-top: 1px; color: var(--muted); }
+  .row-tag-item :global(.tag-search-icon) { flex: 0 0 auto; margin-top: 1px; color: var(--muted); }
   .row-tag-item:hover { background: var(--accent-soft); }
   button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 </style>

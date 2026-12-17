@@ -1,3 +1,4 @@
+import { formatCount } from "../utils/formatCount.ts";
 import { get, writable } from "svelte/store";
 import type { Backend, ExportProjectArgs } from "../backend";
 import { errorMessage, isJobCancelled } from "../errors.ts";
@@ -72,7 +73,7 @@ export function createProjectExports(
     try {
       const result = await backend.exportProject({ ...args, requestId });
       const warnings = result.warnings.length ? ` ${result.warnings.join(" ")}` : "";
-      const count = `${result.rows.toLocaleString()} ${result.rows === 1 ? "row" : "rows"}`;
+      const count = formatCount(result.rows, "row");
       notify(`Exported ${count} to CSV for ${sourceName}.${warnings}`, "success");
     } catch (error) {
       if (!isJobCancelled(error)) {

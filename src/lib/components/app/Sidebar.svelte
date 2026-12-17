@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { formatCount } from '../../utils/formatCount';
+  import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
@@ -122,9 +124,7 @@
       <section class="import-panel">
         <button class="button choose-file full" disabled={creating}
           on:click={() => dispatch('pickCsv')}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 7h7l2-3h9v16H3V7Z" />
-          </svg>
+          <Icon name="folder" />
           Choose files
         </button>
         {#if pendingFileName}
@@ -263,7 +263,7 @@
                     <p class="project-desc">{truncateText(project.meta.description, 70)}</p>
                   {/if}
                   <div class="project-stats">
-                    <span>{project.meta.total_records.toLocaleString()} rows</span>
+                    <span>{formatCount(project.meta.total_records, 'row')}</span>
                     <span class="project-flagged">{project.meta.flagged_records} flagged</span>
                     {#if project.meta.created_with_version}
                       <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
@@ -281,9 +281,7 @@
                   aria-label={`Delete ${label}`}
                   title={`Delete ${label}`}
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-                    <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" />
-                  </svg>
+                  <Icon name="delete" size={16} />
                 </button>
               </li>
             {/each}

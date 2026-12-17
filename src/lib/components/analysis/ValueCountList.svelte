@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatCount } from "../../utils/formatCount";
   import { createEventDispatcher } from "svelte";
   import type { ValueCount } from "../../types";
   import { exactValueLabel } from "../../ipcValues";
@@ -27,7 +28,7 @@
         <button
           type="button"
           class="value-count-row"
-          title={`Filter by ${label} (${item.count.toLocaleString()} rows)`}
+          title={`Filter by ${label} (${formatCount(item.count, 'row')})`}
           on:click={() => selectValue(item.value)}
         >
           <span class="count-bar" style={`width: ${(item.count / maximum) * 100}%`} aria-hidden="true"></span>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "../Icon.svelte";
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { onDestroy, onMount, tick } from "svelte";
   import type { Backend } from "../../backend";
@@ -372,23 +373,17 @@
     <div class="timeline-toolbar">
       <TimeColumnSelect bind:column source="timeline" label="Timeline column" on:submit />
       <div class="timeline-actions">
-        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in">+</button>
-        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out">−</button>
-        <button type="button" class="ghost compact-action timeline-icon" bind:this={panLeftButton} disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left">←</button>
-        <button type="button" class="ghost compact-action timeline-icon" bind:this={panRightButton} disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right">→</button>
+        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(0.8)} title="Zoom in" aria-label="Zoom in"><Icon name="add" size={14} /></button>
+        <button type="button" class="ghost compact-action timeline-icon" disabled={!canZoom} on:click={() => zoom(1.2)} title="Zoom out" aria-label="Zoom out"><Icon name="minus" size={14} /></button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={panLeftButton} disabled={!canPanLeft} on:click={() => pan(-1)} title="Pan left" aria-label="Pan left"><Icon name="left" size={14} /></button>
+        <button type="button" class="ghost compact-action timeline-icon" bind:this={panRightButton} disabled={!canPanRight} on:click={() => pan(1)} title="Pan right" aria-label="Pan right"><Icon name="right" size={14} /></button>
         <button type="button" class="ghost compact-action timeline-show-all" disabled={!$backend || !projectId || !column} on:click={showAll}
           title="Clear the timeline time filter and show the full period" aria-label="Show all events">Show all</button>
         <button type="button" class="ghost compact-action timeline-icon timeline-view-toggle"
           title={view === "flags" ? "Show tags" : "Show flags"}
           aria-label={view === "flags" ? "Show tags" : "Show flags"}
           on:click={() => view = view === "flags" ? "tags" : "flags"}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            {#if view === "flags"}
-              <path d="M20 13 11 22 2 13V2h11l9 9Z" /><circle cx="7.5" cy="7.5" r="1" />
-            {:else}
-              <path d="M4 22V3m0 0c5-4 9 4 14 0v11c-5 4-9-4-14 0" />
-            {/if}
-          </svg>
+          <Icon name={view === 'flags' ? 'tag' : 'flag'} size={14} />
         </button>
       </div>
     </div>
