@@ -14,7 +14,7 @@ const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv',created_at:'2026
 const detail=id=>({project:summary(id),columns:['c1'],columns_meta:[],column_max_chars:{},
   column_kinds:{},iocs:[],});
 const failReads=new Set(),heldReads=new Map();
-const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],deleteJobs=[],cancelledRequests=[];
+const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],logJobs=[],deleteJobs=[],cancelledRequests=[];
 let failDelete=false,holdDeletes=false,finished=0;
 mockIPC((command,args)=>{
   if(command==='list_projects') return {projects:[summary('a'),summary('b')],warnings:[]};
@@ -37,6 +37,7 @@ mockIPC((command,args)=>{
   if(command==='extract_values') return new Promise(resolve=>extractionJobs.push({request:args.payload,resolve}));
   if(command==='open_group_csv') return new Promise(resolve=>groupJobs.push({request:args.payload,requestId:args.requestId,resolve}));
   if(command==='open_nearby_csv') return new Promise(resolve=>nearbyJobs.push({request:args.payload,requestId:args.requestId,resolve}));
+  if(command==='open_logs_csv') return new Promise(resolve=>logJobs.push(resolve));
   throw new Error('Unexpected IPC '+command);
 });
 globalThis.__annotations=(await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
@@ -505,15 +506,34 @@ assert.deepEqual(writes,['held edits','held edits']);
 app.$destroy();clearMocks();
 `));
 
-test('a failed temporary-project delete still prevents ordinary close', () => runSvelteTest(appFixture + String.raw`
-await state.projectController.adoptTemporaryProject(summary('temporary'));
+test('only published log results retain source links, including after a failed close', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+const request={projectId:'a',logs:[{projectId:'a',name:'a.csv',time:'timestamp'}]};
+const open=()=>state.openLogResults(request);
+const cancelled=open();
+await new Promise(resolve=>setImmediate(resolve));
+state.cancelAnalysisTab();
+logJobs.shift()(summary('discarded'));
+await cancelled;
+assert.deepEqual(deleted,['discarded']);
+assert.equal(state.logOrigins.size,0);
+const published=open();
+await new Promise(resolve=>setImmediate(resolve));
+logJobs.shift()(summary('temporary'));
+await published;
+assert.equal(get(state.projectState).selectedProjectId,'temporary');
 failDelete=true;
 await state.handleCloseTab('temporary');
 assert.ok(get(state.projectState).temporaryProjectIds.includes('temporary'));
+assert.equal(state.logOrigins.get('temporary').timeline.get('a.csv'),'a');
 await state.close.request();
 assert.equal(finished,0);
 assert.equal(get(state.closeState).phase,'failed');
 assert.match(get(state.closeState).message,/save or export failed/);
+failDelete=false;
+await state.close.retry();
+assert.equal(state.logOrigins.size,0);
+assert.equal(finished,1);
 app.$destroy();
 clearMocks();
 `));

@@ -38,7 +38,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     void backend.cancelRequest(job.requestId).catch(() => {});
   }
 
-  async function publish(result: ProjectSummary, source: Pending | null) {
+  async function publish(result: ProjectSummary, source: Pending | null, onAdopt?: (id: string) => void) {
     const id = result.meta.id;
     if (nav.closing() || (source && (get(pending) !== source || !isOpen(source.projectId)))) {
       await projects.discardTemporaryProject(id);
@@ -48,6 +48,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     if (source) pending.set(null);
     await projects.adoptTemporaryProject(result, false);
     if (nav.closing() || !isOpen(id)) return;
+    onAdopt?.(id);
     const selected = get(projects.state).selectedProjectId;
     const activate = source ? selected === source.projectId : !selected;
     if (activate && nav.canActivate()) {
@@ -70,7 +71,8 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     } catch (error) { report(errorMessage(error, 'Could not start extraction.')); }
   }
 
-  async function open(projectId: string, kind: Pending['kind'], generate: (id: string) => Promise<ProjectSummary>) {
+  async function open(projectId: string, kind: Pending['kind'], generate: (id: string) => Promise<ProjectSummary>,
+    onAdopt?: (id: string) => void) {
     if (nav.editsBlocked() || !isOpen(projectId)) return;
     if (get(pending)) return report('Wait for the current results tab to finish opening.');
     const job = { projectId, kind, requestId: crypto.randomUUID() };
@@ -81,7 +83,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
           if (get(pending) === job) report(errorMessage(error, labels[kind].failed));
           return null;
         });
-        if (result) await publish(result, job);
+        if (result) await publish(result, job, onAdopt);
       });
     } catch (error) {
       report(errorMessage(error, labels[kind].failed));
@@ -94,12 +96,8 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     extractions, pendingAnalysisTab: { subscribe: pending.subscribe }, cancelAnalysisTab, startExtraction,
     startGroupResults: (args: OpenGroupCsvArgs) =>
       open(args.projectId, 'group', requestId => backend.openGroupCsv({ ...args, requestId })),
-    startLogResults: (args: import('../generated/engine').OpenLogsPayload, remember: (id: string) => void) =>
-      open(args.projectId, 'logs', async requestId => {
-        const result = await backend.openLogsCsv({ ...args, requestId });
-        remember(result.meta.id);
-        return result;
-      }),
+    startLogResults: (args: import('../generated/engine').OpenLogsPayload, onAdopt: (id: string) => void) =>
+      open(args.projectId, 'logs', requestId => backend.openLogsCsv({ ...args, requestId }), onAdopt),
     startNearbyResults: (args: NearbyIntent) =>
       open(args.projectId, 'nearby', requestId => backend.openNearbyCsv({ ...args, requestId })),
   };

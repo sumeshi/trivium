@@ -59,6 +59,7 @@ The project stays in Recent either way.`,
     close.dispose();
     projectController.dispose();
     sessions.clear();
+    logOrigins.clear();
     clearToasts();
   });
 
@@ -159,13 +160,12 @@ The project stays in Recent either way.`,
   const logOrigins = new Map<string, LogOrigins>();
 
   function openLogResults(args: import('./lib/generated/engine').OpenLogsPayload) {
-    void startLogResults(args, id => logOrigins.set(id, args.logs[0].time
+    return startLogResults(args, id => logOrigins.set(id, args.logs[0].time
       ? { timeline: new Map(args.logs.map(log => [log.name, log.projectId])) }
       : { source: args.logs[0].projectId }));
   }
 
   const sessions = new Map<string, WorkspaceSession>();
-  const pendingDeletions = new Set<string>();
   $: activeTemporary = $projectState.selectedProjectId !== null && $projectState.temporaryProjectIds.includes($projectState.selectedProjectId);
   $: projectsById = new Map($projectState.projects.map(project => [project.meta.id, project]));
   $: recentProjects = sidebarOpen
@@ -176,15 +176,14 @@ The project stays in Recent either way.`,
     return project ? [project] : [];
   });
   $: tabLabels = logLabels(openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })));
-  $: for (const id of logOrigins.keys()) {
-    if (!$projectState.openProjectIds.includes(id)) logOrigins.delete(id);
-  }
-  $: for (const id of sessions.keys()) {
-    if (!$projectState.openProjectIds.includes(id) && !pendingDeletions.has(id)) sessions.delete(id);
+  // A failed deletion restores the tab, including its links to source rows.
+  $: retainedTabs = new Set([...$projectState.openProjectIds, ...$projectState.deletingProjectIds]);
+  $: for (const cache of [sessions, logOrigins]) {
+    for (const id of cache.keys()) if (!retainedTabs.has(id)) cache.delete(id);
   }
 
   const retainSession = (session: WorkspaceSession) => {
-    if ($projectState.openProjectIds.includes(session.projectId) || pendingDeletions.has(session.projectId)) {
+    if (retainedTabs.has(session.projectId)) {
       const snapshot = copyWorkspaceSession(session);
       sessions.set(session.projectId, snapshot);
       return snapshot;
@@ -310,22 +309,16 @@ The project stays in Recent either way.`,
     try {
       await acceptSave(async () => {
         captureActive();
-        pendingDeletions.add(projectId);
-        try {
-          const result = await projectController.deleteProject(projectId, tick, {
-            beforeRestoreSelection: () => {
-              if (close.isBlocked() || deleteCandidate || activeView?.unsavedDraftMessage() || !canAutoNavigate()) return false;
-              captureActive();
-              return true;
-            },
-          });
-          sessions.delete(projectId);
-          showToast(result?.adjacentLoadFailed ? 'Project deleted. Could not open the next tab.' : 'Project deleted.',
-            result?.adjacentLoadFailed ? 'error' : 'success');
-          await tick();
-        } finally {
-          pendingDeletions.delete(projectId);
-        }
+        const result = await projectController.deleteProject(projectId, tick, {
+          beforeRestoreSelection: () => {
+            if (close.isBlocked() || deleteCandidate || activeView?.unsavedDraftMessage() || !canAutoNavigate()) return false;
+            captureActive();
+            return true;
+          },
+        });
+        showToast(result?.adjacentLoadFailed ? 'Project deleted. Could not open the next tab.' : 'Project deleted.',
+          result?.adjacentLoadFailed ? 'error' : 'success');
+        await tick();
       });
     } catch (error) {
       console.error(error);
@@ -441,9 +434,7 @@ The project stays in Recent either way.`,
   const closeTab = async (projectId: string, selectAdjacent = true) => {
     if ($pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
     if ($projectState.temporaryProjectIds.includes(projectId)) {
-      pendingDeletions.add(projectId);
-      try { await projectController.deleteProject(projectId, tick, { selectAdjacent }); }
-      finally { pendingDeletions.delete(projectId); }
+      await projectController.deleteProject(projectId, tick, { selectAdjacent });
     } else {
       const outgoing = $projectState.selectedProjectId === projectId ? activeView : null;
       await readProject(() => {
@@ -452,7 +443,6 @@ The project stays in Recent either way.`,
         return closing;
       }, 'Failed to load the next project.');
     }
-    sessions.delete(projectId);
     await tick();
   };
 
