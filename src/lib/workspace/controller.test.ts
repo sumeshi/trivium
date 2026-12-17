@@ -322,7 +322,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   });
   assert.equal(restoredTop, 267 - Math.floor(get(workspace.viewportHeight) / get(workspace.rowHeight) / 2));
   assert.equal(navigation.rowOffset(), restoredTop);
-  assert.equal(get(navigation.bookmarkRowIndex), 100, "highlight follows the original row ID, not the result position");
+  assert.deepEqual(get(navigation.location), { rowIndex: 100, bookmark: true }, "highlight follows the original row ID, not the result position");
   assert.equal(get(workspace.search), " needle ");
   assert.equal(get(workspace.bookmarkedOnly), false);
   assert.deepEqual(notices, []);
@@ -400,7 +400,7 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
   assert.equal(get(workspace.bookmarkedOnly), true);
   assert.equal(get(workspace.resultToken), "bookmarks");
   assert.equal(get(workspace.scrollTop), 0);
-  assert.equal(get(navigation.bookmarkRowIndex), null);
+  assert.equal(get(navigation.location), null);
   assert.match(notices[0], /not in the current filtered result/);
   workspace.dispose();
 });
@@ -951,5 +951,35 @@ test("an unsampled dense page resizes a concurrent row lookup without publishing
   assert.equal(get(workspace.rowsCache).has(1000), false);
   assert.equal(get(workspace.positionToRowIndex).get(position), 999 - position);
   assert.ok(estimatePageBytes([...get(workspace.rowsCache).values()]) <= 16 * 1024 * 1024);
+  workspace.dispose();
+});
+
+test("a source jump reads a hidden row without changing filters or applying a stale response", async () => {
+  const read = deferred<QueryProjectRowsResponse>();
+  const { workspace, queries, backend } = setup({
+    locateProjectRow: async () => ({ position: null, total_rows: 5199, total_filtered_rows: 0 }),
+    queryProjectRows: async args => {
+      assert.equal(args.offset, 42);
+      assert.equal(args.limit, 1);
+      assert.equal(args.search, "");
+      assert.equal(args.sortKey, null);
+      return read.promise;
+    },
+  });
+  workspace.search.set("restricted");
+  workspace.sortKey.set("c1");
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll: assert.fail, notify: assert.fail,
+  });
+  const stale = navigation.jumpToSourceRow(42);
+  await settle();
+  workspace.search.set("new");
+  read.resolve(response(42));
+  await stale;
+  assert.equal(get(workspace.expandedCell), null);
+  assert.equal(await navigation.jumpToSourceRow(42), true);
+  assert.equal(get(workspace.expandedCell)?.rowIndex, 42);
+  assert.equal(get(workspace.search), "new");
+  assert.equal(get(workspace.sortKey), "c1");
   workspace.dispose();
 });

@@ -21,7 +21,7 @@
   export let projectId: string;
   export let selected = false;
   export let selectionDisabled = false;
-  export let bookmarkTarget = false;
+  export let jumpTarget = false;
   export let hasDatetimeColumn = false;
   export let hiddenColumns: ReadonlySet<string> | undefined = undefined;
   export let largePage = false;
@@ -139,7 +139,7 @@
     </div>
     {#if row && hasNearbyTime}
       <button type="button" class="cell index sticky-index" class:sticky={pinControls}
-        aria-current={bookmarkTarget ? 'location' : undefined}
+        aria-current={jumpTarget ? 'location' : undefined}
         aria-label={`Nearby events for row ${row.row_index + 1}`} aria-haspopup="menu"
         title="Show nearby events"
         on:mousedown={(event) => { if (event.button === 2) event.preventDefault(); }}
@@ -149,8 +149,8 @@
           if (row && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) openCellMenu(event, row);
         }}>{row.row_index + 1}</button>
     {:else}
-      <div class="cell index sticky-index" class:sticky={pinControls} aria-current={bookmarkTarget ? 'location' : undefined}
-        title={bookmarkTarget ? 'Current bookmark' : row?.bookmarked ? 'Bookmarked row' : undefined}>{row ? row.row_index + 1 : '…'}</div>
+      <div class="cell index sticky-index" class:sticky={pinControls} aria-current={jumpTarget ? 'location' : undefined}
+        title={jumpTarget ? 'Current row' : row?.bookmarked ? 'Bookmarked row' : undefined}>{row ? row.row_index + 1 : '…'}</div>
     {/if}
     <div class="cell flag sticky-flag" class:sticky={pinControls}>
       {#if row}

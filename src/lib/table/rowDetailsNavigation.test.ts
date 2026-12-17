@@ -261,3 +261,24 @@ for (const scenario of [
     navigation.dispose();
   });
 }
+
+test('a first or last sighting can open a fresh match from outside the filtered result', async () => {
+  let current = { scope: scope.key, projectId: scope.projectId, rowIndex: 41 };
+  const reads: number[] = [];
+  const navigation = createRowDetailsNavigation({
+    current: () => current,
+    locate: async (_, id) => id === 41
+      ? { position: null, total_rows: 100, total_filtered_rows: 0 }
+      : { position: 2, total_rows: 100, total_filtered_rows: 3 },
+    async read(_, offset) { reads.push(offset); return result(offset, [83]); },
+    cancel() {}, changed() {},
+    open(next) { current = { ...current, rowIndex: next.row_index }; },
+  });
+  await navigation.load({ projectId: 'case-a', rowIndex: 41, columnId: 'message' }, scope);
+  await navigation.move(1);
+  assert.deepEqual(reads, []);
+  await navigation.move({ rowIndex: 83 });
+  assert.deepEqual(reads, [2]);
+  assert.equal(current.rowIndex, 83);
+  navigation.dispose();
+});

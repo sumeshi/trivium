@@ -52,7 +52,7 @@
   export let closing = false;
   export let columnWidths: Map<string, number> = new Map();
   export let noteColumnWidth = MEMO_COL_WIDTH;
-  export let bookmarkRowIndex: number | null = null;
+  export let rowLocation: import('../../workspace/navigation').RowLocation | null = null;
   export let ensureRangeLoaded: (start: number, end: number) => void = () => {};
   export let saveDateTimeFormat: (projectId: string, columnId: string, pattern: string | null) => Promise<void>;
   const dispatch = createEventDispatcher<{
@@ -995,7 +995,7 @@
                 || (!$queryError && !$pendingPages.size && $overflowPages.has(page)))}
               <TableRow
                 row={item.row} position={item.position} {projectId}
-                bookmarkTarget={item.row?.row_index === bookmarkRowIndex && item.row.bookmarked === true}
+                jumpTarget={rowLocation !== null && item.row?.row_index === rowLocation.rowIndex && (!rowLocation.bookmark || item.row.bookmarked === true)}
                 {hasDatetimeColumn} hiddenColumns={$hiddenColumns}
                 selected={item.row ? $selectedRowIds.has(item.row.row_index) : false}
                 selectionDisabled={$selectionNeedsValidation}

@@ -11,6 +11,7 @@
   import type { DetailField, DetailTarget } from '../../table/rowDetails';
   import type { GetCellResult } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
+  import { readOrigin, type LogOrigins } from '../../analysis/logs';
   import CellObservations from './CellObservations.svelte';
   import { normalizeRow } from '../../table/state';
   import { annotationVersions } from '../../annotations/annotationVersions';
@@ -20,7 +21,7 @@
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
     viewGeneration, totalFilteredRows,
   } = useWorkspace();
-  export let logOrigins: Map<string, string> | undefined = undefined;
+  export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
   const reads = createReadScope();
   const navigationReads = createReadScope();
@@ -107,24 +108,20 @@
   async function jumpToRow() {
     const target = $expandedCell;
     if (!target || !$backend) return;
-    let { projectId, rowIndex } = target;
-    if (logOrigins) {
+    const api = $backend, origins = logOrigins;
+    let destination = { projectId: target.projectId, rowIndex: target.rowIndex };
+    if (origins && $projectDetail) {
+      const columns = $projectDetail.columns;
       try {
-        const cells = await reads.run('origin', $backend, requestId => $backend!.getRowCells({ projectId, rowIndex, requestId }));
+        destination = await reads.run('origin', api, id => readOrigin(api, origins, columns, target, id));
         if (!isCurrentTarget(target)) return;
-        const columns = $projectDetail!.columns_meta;
-        const field = (label: string) => cells[columns.find(c => c.label === label)!.id].text;
-        const origin = logOrigins.get('') ?? logOrigins.get(field('Source') ?? '');
-        if (!origin) throw new Error('Source log unavailable.');
-        projectId = origin;
-        rowIndex = Number(logOrigins.has('') ? cells[columns[0].id].text : field('Row')) - 1;
       } catch (error) {
         if (isCurrentTarget(target)) dispatch('notify', { message: errorMessage(error), tone: 'error' });
         return;
       }
     }
     closeCell();
-    dispatch('jump', { projectId, rowIndex });
+    dispatch('jump', destination);
   }
 
   const closeCell = () => { expandedCell.set(null); restoreFocus(); };
@@ -336,7 +333,7 @@
       aria-labelledby="row-detail-title" tabindex="-1" bind:this={dialogEl} on:keydown={handleDialogKey}>
       <div class="cell-dialog-header">
         <h3 id="row-detail-title" class="row-detail-title">
-          <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<button class="row-detail-number ghost" title="Go to source row" aria-label="Go to source row" on:click={jumpToRow}>- #{$expandedCell.rowIndex + 1}</button>
+          <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>{' '}<button class="row-detail-number ghost" title="Go to source row" aria-label="Go to source row" disabled={!logOrigins && !navigationState.busy && navigationState.position === null} on:click={jumpToRow}>- #{$expandedCell.rowIndex + 1}</button>
         </h3>
         <div class="row-detail-navigation">
           <button type="button" class="ghost dialog-close" aria-label="Previous row" title="Previous row in current results"

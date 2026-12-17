@@ -27,6 +27,8 @@ def verify_investigation(web, data, root, evidence):
     cases.append(vpn)
     open_project(web, vpn["name"])
     web.results(2)
+    web.write('[aria-label="Search rows"]', "other")
+    web.results(1)
     open_project(web, second["name"])
     web.results(2)
     web.write('[aria-label="Search rows"]', "xyz")
@@ -68,6 +70,14 @@ def verify_investigation(web, data, root, evidence):
     web.named("1 ↗", dialog)
     matches = wait_for(lambda: _active(web), lambda tab: tab and tab not in previous, "undated matches tab", 10)
     web.results(1)
+    web.click(web.node('.data-row[data-row-index="0"] .stickyData'))
+    web.named("Go to source row", ".row-detail-dialog")
+    wait_for(lambda: _active(web), lambda tab: tab == vpn["id"], "open the matching source log")
+    wait_for(lambda: web.script("return document.querySelector('.row-detail-dialog')?.textContent"),
+             lambda text: text and "token-x7" in text and "not in the current results" in text,
+             "a filtered-out source row remains readable")
+    web.named("Close", ".row-detail-dialog")
+    assert web.results(1)["search"] == "other"
     web.named(f"Close matches-{vpn['name']}.csv")
     wait_for_tab_closed(web, matches)
     web.tab(first["id"])
@@ -96,6 +106,7 @@ def verify_investigation(web, data, root, evidence):
     web.named("Go to source row", ".row-detail-dialog")
     web.wait_ipc("locate_project_row", checkpoint, {"projectId": second["id"], "rowIndex": 0})
     assert web.results(1)["search"] == "xyz"
+    web.node('.data-row[data-row-index="0"] .index[aria-current="location"]')
     web.named("Close Unified timeline.csv")
     wait_for_tab_closed(web, result)
     open_project(web, data["name"])

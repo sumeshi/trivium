@@ -14,7 +14,7 @@ import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { showToast } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
 import { invalidateAnnotationAnalyses } from "../annotations/annotationVersions.ts";
-import { effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "../filters/searchScope.ts";
+import { emptyFilters, effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "../filters/searchScope.ts";
 import { normalizeFlag, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
@@ -91,13 +91,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
    * and export read this snapshot instead of the live inputs, which may still be
    * waiting for the debounce.
    */
-  const appliedFilters = writable<QueryFilters>({
-    search: "",
-    flagFilter: "all",
-    bookmarkedOnly: false,
-    searchColumns: [],
-    condition: null,
-  });
+  const appliedFilters = writable<QueryFilters>(emptyFilters());
 
   const sortKey = writable<string | null>(null);
   const sortDirection = writable<"asc" | "desc">("asc");

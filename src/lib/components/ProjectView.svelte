@@ -3,7 +3,7 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { derived, get } from 'svelte/store';
   import InvestigationDialog from './investigation/InvestigationDialog.svelte';
-  import type { Investigation, OpenLog, RowTarget } from '../analysis/logs';
+  import type { Investigation, LogOrigins, OpenLog, RowTarget } from '../analysis/logs';
   import DataTable from './table/DataTable.svelte';
   import MemoEditorDialog from './annotations/MemoEditorDialog.svelte';
   import ExpandedCellDialog from './table/ExpandedCellDialog.svelte';
@@ -45,7 +45,7 @@
   import type { NearbyIntent } from '../analysis/nearbyEvents';
 
   export let getOpenLogs: () => OpenLog[] = () => [];
-  export let logOrigins: Map<string, string> | undefined = undefined;
+  export let logOrigins: LogOrigins | undefined = undefined;
 
   export function openTimeline() {
     if (!closing && !openingGroupResults && canAutoNavigate()) investigation = { mode: 'timeline' };
@@ -62,7 +62,7 @@
   $: if (initialized && $queryCountKnown && !$appliedResultLoading && pendingJump !== null) {
     const index = pendingJump;
     pendingJump = null;
-    void jumpToGroupOccurrence(index);
+    void navigation.jumpToSourceRow(index);
   }
 
   export let projectDetail: LoadProjectResponse;
@@ -365,7 +365,7 @@
     beforeScroll: () => { pendingScrollRow = null; },
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
-  const { locatingRow, bookmarkRowIndex, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
+  const { locatingRow, location: rowLocation, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
   const jumpToEnteredRow = () => navigation.jumpToEnteredRow(gotoRowInput);
   const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
   const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, top => {
@@ -931,7 +931,7 @@
       on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
       on:jump={event => { investigation = null; jumpToSource(event.detail); }} />
   {/if}
-  <DataTable bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} bookmarkRowIndex={$bookmarkRowIndex}
+  <DataTable bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}

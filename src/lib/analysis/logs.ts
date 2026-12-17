@@ -1,4 +1,5 @@
 import { formatTimelineNanos } from "./timelineRange.ts";
+import { emptyFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
 import type { LogInput } from "../generated/engine";
 import type { ConditionNode, LoadProjectResponse, QueryFilters } from "../types";
@@ -8,6 +9,19 @@ import { initialDatetimeColumn } from "./analysisColumns.ts";
 export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string; columnId?: string };
 export type RowTarget = { projectId: string; rowIndex: number };
 export type OpenLog = { id: string; name: string; firstColumn?: string; filters?: QueryFilters };
+
+export type LogOrigins = { source: string } | { timeline: ReadonlyMap<string, string> };
+
+export async function readOrigin(api: Backend, origins: LogOrigins, columns: readonly string[],
+  { projectId, rowIndex }: RowTarget, requestId: string): Promise<RowTarget> {
+  // Matches prepend the source row. Timelines start with Timestamp, Source, Row.
+  const columnIds = "source" in origins ? columns.slice(0, 1) : columns.slice(1, 3);
+  const cells = await api.getRowCells({ projectId, rowIndex, columnIds, requestId });
+  const id = "source" in origins ? origins.source : origins.timeline.get(cells[columnIds[0]]?.text ?? "");
+  const number = Number(cells[columnIds[columnIds.length - 1]]?.text);
+  if (!id || !Number.isSafeInteger(number) || number < 1) throw new Error("Source row unavailable.");
+  return { projectId: id, rowIndex: number - 1 };
+}
 
 export function logLabels(logs: OpenLog[]): Map<string, string> {
   const labels = new Map<string, string>();
@@ -40,9 +54,7 @@ export type LogSource = ReturnType<typeof configureLog>;
 const earliestInstant = formatTimelineNanos(-(1n << 63n)) + "Z";
 
 export function logFilters(log: OpenLog, literal: string, within: boolean, time?: string): QueryFilters {
-  const filters: QueryFilters | undefined = within ? log.filters : {
-    search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null,
-  };
+  const filters = within ? log.filters : emptyFilters();
   if (!filters) throw new Error(`Open ${log.name} first to load its filters.`);
   const rules: ConditionNode[] = filters.condition ? [filters.condition] : [];
   if (literal) rules.push({ column: "", op: "contains", values: [literal], negated: false });

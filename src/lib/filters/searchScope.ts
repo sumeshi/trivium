@@ -1,4 +1,8 @@
-import type { ConditionNode } from "../types.ts";
+import type { ConditionNode, QueryFilters } from "../types.ts";
+
+export function emptyFilters(): QueryFilters {
+  return { search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null };
+}
 
 export const MAX_SEARCH_BYTES = 64 * 1024;
 

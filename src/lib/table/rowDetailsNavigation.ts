@@ -82,8 +82,8 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       }
     },
     async move(direction: -1 | 1 | { rowIndex: number }) {
-      if (!scope || !target || state.busy || state.position === null || !isCurrent(generation)) return;
-      if (typeof direction === "number" && (state.position + direction < 0 || state.position + direction >= state.total)) return;
+      if (!scope || !target || state.busy || !isCurrent(generation)) return;
+      if (typeof direction === "number" && state.position === null) return;
       const anchorRow = target.rowIndex;
       const ticket = generation;
       const activeScope = scope;
@@ -94,13 +94,15 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const destination = typeof direction === "number" ? null : await options.locate(activeScope, direction.rowIndex);
           if (!isCurrent(ticket)) return;
-          const position = typeof direction === "number" ? state.position + direction : destination?.position;
+          const position = typeof direction === "number" && state.position !== null
+            ? state.position + direction : destination?.position;
           if (position == null) { state.error = "This row is not in the current results."; return; }
-          if (position < 0 || position >= state.total) return;
+          if (position < 0 || position >= (destination?.total_filtered_rows ?? state.total)) return;
           const response = await options.read(activeScope, position, 1);
           if (!isCurrent(ticket)) return;
           if (response.result_token !== (destination ? destination.result_token : resultToken)) {
             if (attempt > 0) break;
+            if (destination) continue;
             const located = await options.locate(activeScope, anchorRow);
             if (!isCurrent(ticket)) return;
             setLocation(located);

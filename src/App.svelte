@@ -29,7 +29,7 @@
   import { clearToasts, queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
-  import { logLabels } from './lib/analysis/logs';
+  import { logLabels, type LogOrigins } from './lib/analysis/logs';
   import { createProjectController } from './lib/stores/projects';
   import { errorMessage } from './lib/errors';
   import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
@@ -151,10 +151,12 @@ The project stays in Recent either way.`,
   };
   $: if (closing) fileDrop.clear();
   $: if (closing) deleteCandidate = null;
-  const logOrigins = new Map<string, Map<string, string>>();
+  const logOrigins = new Map<string, LogOrigins>();
 
   function openLogResults(args: import('./lib/generated/engine').OpenLogsPayload) {
-    void startLogResults(args, id => logOrigins.set(id, new Map(args.logs.map(log => [log.time ? log.name : "", log.projectId]))));
+    void startLogResults(args, id => logOrigins.set(id, args.logs[0].time
+      ? { timeline: new Map(args.logs.map(log => [log.name, log.projectId])) }
+      : { source: args.logs[0].projectId }));
   }
 
   const sessions = new Map<string, WorkspaceSession>();
@@ -364,6 +366,10 @@ The project stays in Recent either way.`,
   };
 
   async function jumpToSource({ projectId, rowIndex }: import('./lib/analysis/logs').RowTarget) {
+    if (!$projectState.projects.some(project => project.meta.id === projectId)) {
+      showToast('The source project is no longer available.', 'error');
+      return;
+    }
     if (projectId !== $projectState.selectedProjectId) await handleSelectProject(projectId);
     if (projectId === $projectState.selectedProjectId) activeView?.jumpFromLog(projectId, rowIndex);
   }
