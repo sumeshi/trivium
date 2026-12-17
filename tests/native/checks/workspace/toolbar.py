@@ -161,10 +161,18 @@ def _verify_column_chooser_close(web) -> None:
         web.script("arguments[0].focus({preventScroll:true});", trigger)
         web.press("\ue007")
         close = web.node(f'{popup} .dialog-close')
-        web.script("arguments[0].focus({preventScroll:true});", close)
+        web.script("""
+          window.__closingColumnList=document.querySelector(arguments[0]+' .column-list');
+          arguments[1].focus({preventScroll:true});
+        """, popup, close)
         web.press("\ue007")
         wait_for(lambda: web.script("return !document.querySelector(arguments[0])&&document.activeElement===arguments[1];", popup, trigger),
             bool, f"Closing {popup} restores focus to the chooser button")
+        # WebKit can deliver a queued scroll after the chooser is detached.
+        web.script("""
+          window.__closingColumnList.dispatchEvent(new Event('scroll'));
+          delete window.__closingColumnList;
+        """)
         web.press("\ue004")
         wait_for(lambda: web.script("return document.activeElement===document.querySelector(arguments[0]);", following),
             bool, "Tab continues from the chooser button")

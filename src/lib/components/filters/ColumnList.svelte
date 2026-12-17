@@ -20,7 +20,7 @@
 
 <input class="column-search" type="search" aria-label={searchLabel} placeholder="Find column"
   bind:value={search} on:input={() => { list.scrollTop = scrollTop = 0; }} />
-<ul class="column-list" style:--row-height={rowHeight + 'px'} bind:this={list} on:scroll={() => scrollTop = list.scrollTop}
+<ul class="column-list" style:--row-height={rowHeight + 'px'} bind:this={list} on:scroll={(event) => scrollTop = event.currentTarget.scrollTop}
   style:--before={rows.start * rowHeight + 'px'} style:--after={(matching.length - rows.end) * rowHeight + 'px'}>
   {#each matching.slice(rows.start, rows.end) as column, index (column)}
     {@const key = prefix + '-' + column}
