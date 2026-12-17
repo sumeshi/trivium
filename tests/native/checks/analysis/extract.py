@@ -161,7 +161,7 @@ def _custom_pattern(web, name):
              bool, "New pattern opens its editor without dismissing the picker")
     web.write('[aria-label="Pattern name"]', name)
     web.write('[aria-label="Pattern expression"]', "TOKEN-[0-9]{2}")
-    web.tap(web.element('.project-title'))
+    web.tap(web.element('.brand-name'))
     wait_for(lambda: web.script("return !document.querySelector('#search-pattern-menu')?.getClientRects().length;"),
              bool, "clicking outside closes the pattern popover")
     web.tap(web.element('.project-tab.active .tab-close'))
@@ -182,7 +182,7 @@ def _custom_pattern(web, name):
           const controls=[...document.querySelectorAll('.pattern-form input, .pattern-form textarea')];
           return controls.length===3&&controls.every(control=>control.disabled);
         """), "Pattern fields stay locked until the accepted save settles"
-        web.tap(web.element('.project-title'))
+        web.tap(web.element('.brand-name'))
         still_open = web.script("return !!document.querySelector('#search-pattern-menu')?.getClientRects().length;")
         assert still_open, "An outside click cannot dismiss the active pattern save"
     finally:

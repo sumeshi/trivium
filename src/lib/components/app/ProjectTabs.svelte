@@ -212,6 +212,7 @@
 {#if menuState && contextProject}
   {#key menuState}
     <ProjectTabContextMenu label={label(contextProject)}
+      sourcePath={temporaryIds.has(contextProject.meta.id) ? null : contextProject.meta.source_path}
       x={menuState.x} y={menuState.y} canCloseOthers={projects.length > 1}
       canCloseRight={contextIndex < projects.length - 1} disabled={busy}
       on:close={event => closeMenu(event.detail.restoreFocus)} on:action={event => runMenuAction(event.detail)} />

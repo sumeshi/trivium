@@ -1,7 +1,10 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
+  import PanelAction from '../PanelAction.svelte';
+  import { copyWithFeedback } from '../../utils/clipboard';
 
   export let label: string;
+  export let sourcePath: string | null = null;
   export let x: number;
   export let y: number;
   export let canCloseOthers = true;
@@ -17,6 +20,11 @@
   let top = y;
   let alive = true;
   const close = (restoreFocus = false) => dispatch('close', { restoreFocus });
+  const copyPath = () => {
+    if (disabled || !sourcePath) return;
+    void copyWithFeedback(sourcePath, 'Source path');
+    close(true);
+  };
   const choose = (action: 'timeline' | 'close' | 'others' | 'right' | 'all') => {
     if (disabled || action === 'others' && !canCloseOthers || action === 'right' && !canCloseRight) return;
     dispatch('action', action);
@@ -61,15 +69,22 @@
 
 <div class="popover project-tab-context-menu" bind:this={menu} role="menu" aria-label={`Tab actions: ${label}`}
   style={`left: ${left}px; top: ${top}px;`} tabindex="-1" on:keydown={keydown}>
-  <span class="tab-menu-label" title={label}>{label}</span>
-  <button type="button" role="menuitem" disabled={disabled} title="Close this tab; export temporary CSVs to keep them" on:click={() => choose('close')}>Close</button>
-  <button type="button" role="menuitem" disabled={disabled || !canCloseOthers} title="Close other tabs; saved projects remain in Recent, temporary CSVs are removed" on:click={() => choose('others')}>Close others</button>
-  <button type="button" role="menuitem" disabled={disabled || !canCloseRight} title="Close tabs to the right; saved projects remain in Recent, temporary CSVs are removed" on:click={() => choose('right')}>Close tabs to the right</button>
-  <button type="button" role="menuitem" disabled={disabled} title="Close all tabs; saved projects remain in Recent, temporary CSVs are removed" on:click={() => choose('all')}>Close all</button>
+  <div class="tab-menu-header" role="presentation">
+    <span class="tab-menu-label" title={sourcePath || label}>{label}</span>
+    {#if sourcePath}
+      <PanelAction icon="copy" role="menuitem" label="Copy source path" title={`Copy source path\n${sourcePath}`}
+        {disabled} on:click={copyPath} />
+    {/if}
+  </div>
+  <button type="button" role="menuitem" disabled={disabled} title="Close this tab" on:click={() => choose('close')}>Close</button>
+  <button type="button" role="menuitem" disabled={disabled || !canCloseOthers} title="Close other tabs. Saved projects remain in Recent. Temporary views are discarded." on:click={() => choose('others')}>Close others</button>
+  <button type="button" role="menuitem" disabled={disabled || !canCloseRight} title="Close tabs to the right. Saved projects remain in Recent. Temporary views are discarded." on:click={() => choose('right')}>Close tabs to the right</button>
+  <button type="button" role="menuitem" disabled={disabled} title="Close all tabs. Saved projects remain in Recent. Temporary views are discarded." on:click={() => choose('all')}>Close all</button>
   <button type="button" role="menuitem" aria-haspopup="dialog" disabled={disabled} on:click={() => choose('timeline')}>Unified timeline…</button>
 </div>
 
 <style>
   .project-tab-context-menu { position: fixed; z-index: 220; display: flex; flex-direction: column; min-width: min(176px, calc(100vw - 16px)); max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 16px); padding: 4px; overflow-y: auto; overscroll-behavior: contain; }
-  .tab-menu-label { padding: 4px 7px 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 10.5px; }
+  .tab-menu-header { display: flex; align-items: center; gap: 6px; padding: 0 0 3px 7px; border-bottom: 1px solid var(--border); }
+  .tab-menu-label { flex: 1; padding: 4px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 11px; }
 </style>

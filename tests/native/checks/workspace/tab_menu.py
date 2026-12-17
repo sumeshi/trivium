@@ -39,7 +39,7 @@ def _menu(web, owner: str, keyboard: bool = False) -> str:
         point = web.script("const e=arguments[0],r=e.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);return {x,y,hit:e.contains(document.elementFromPoint(x,y))};", tab)
         assert point.pop("hit"), point
         mode = context_click(web, point)
-    wait_for(lambda: web.script("return [...document.querySelectorAll('.project-tab-context-menu [role=menuitem]')].map(e=>e.textContent.trim());"),
+    wait_for(lambda: web.script("return [...document.querySelectorAll('.project-tab-context-menu > [role=menuitem]')].map(e=>e.textContent.trim());"),
              lambda items: items == ["Close", "Close others", "Close tabs to the right", "Close all", "Unified timeline…"], "tab context actions open")
     _settle(web)
     return mode
@@ -80,6 +80,12 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         b, c = cases
         expected = [base, b["id"], c["id"]]
         assert _tabs(web) == expected and _active(web) == c["id"]
+        _menu(web, b["id"])
+        copy_path = web.node('.project-tab-context-menu [aria-label="Copy source path"]')
+        assert str(b["source"]) in web.script("return arguments[0].title", copy_path)
+        web.click(copy_path)
+        wait_for(lambda: web.view().get("toast", ""), lambda text: "Source path copied." in text, "copy inactive source path")
+        assert _active(web) == c["id"] and not web.script("return !!document.querySelector('.project-tab-context-menu')")
         web.drawer("IOC rules")
         web.named("Add rule", ".ioc-panel")
         web.write('[aria-label="Rule query 1"]', "host:c")
@@ -134,7 +140,7 @@ def verify_tab_close_menu(web, data: dict, root: Path, evidence: Path, report: d
         assert all(case["source"].read_bytes() == case["bytes"] for case in cases)
 
         keyboard_mode = _menu(web, base, keyboard=True)
-        disabled = web.script("return Object.fromEntries([...document.querySelectorAll('.project-tab-context-menu [role=menuitem]')].map(e=>[e.textContent.trim(),e.disabled]));")
+        disabled = web.script("return Object.fromEntries([...document.querySelectorAll('.project-tab-context-menu > [role=menuitem]')].map(e=>[e.textContent.trim(),e.disabled]));")
         assert disabled["Close others"] and disabled["Close tabs to the right"] and not disabled["Close all"]
         web.named("Close all", ".project-tab-context-menu")
         wait_for(lambda: _tabs(web), lambda tabs: tabs == [], "Close all leaves no open tabs")

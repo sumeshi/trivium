@@ -18,6 +18,10 @@ export const importNeedsAttention = (report: ImportReport | null | undefined): b
   report.skippedRecords || report.repairedRecords || report.generatedColumns || report.unreadableTail || report.warnings?.length
 ));
 
+export function shortSha(sha: string): string {
+  return sha.slice(0, 8);
+}
+
 export function importReportSummary(report: ImportReport): string {
   const parts: string[] = [];
   if (report.skippedRecords) parts.push(`${report.skippedRecords.toLocaleString()} skipped`);
@@ -25,5 +29,5 @@ export function importReportSummary(report: ImportReport): string {
   if (report.generatedColumns) parts.push(`${report.generatedColumns.toLocaleString()} ${report.generatedColumns === 1 ? 'column' : 'columns'} named`);
   if (report.unreadableTail) parts.push('unreadable remainder');
   if (report.warnings?.length) parts.push(...report.warnings);
-  return parts.join(' · ') || `${report.importedRecords.toLocaleString()} ${report.importedRecords === 1 ? 'row' : 'rows'} imported`;
+  return parts.join(', ') || `${report.importedRecords.toLocaleString()} ${report.importedRecords === 1 ? 'row' : 'rows'} imported`;
 }

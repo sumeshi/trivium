@@ -1,3 +1,14 @@
+import { showToast } from './toast.ts';
+
+export async function copyWithFeedback(value: string, label: string) {
+  try {
+    await writeClipboard(value);
+    showToast(`${label} copied.`);
+  } catch {
+    showToast(`Could not copy ${label}.`, 'error');
+  }
+}
+
 /** Copy exact field text, falling back for WebViews that deny Clipboard API access. */
 export async function writeClipboard(text: string): Promise<void> {
   try {

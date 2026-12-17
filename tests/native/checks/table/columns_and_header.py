@@ -34,7 +34,7 @@ def verify_columns_and_header(web: WorkspaceView, data: dict[str, Any], root: Pa
     sha = web.element('[aria-label="Copy full SHA-256"]')
     assert data["sha"] in web.script("return arguments[0].title;", sha)
     assert not web.script("return !!document.querySelector('.brand-icon');")
-    header_geometry = "return [...document.querySelectorAll('.project-title,.sha-button,.workspace-menu')].map(e=>e.getBoundingClientRect().toJSON());"
+    header_geometry = "return [...document.querySelectorAll('.brand-name,.sha-button,.workspace-menu')].map(e=>e.getBoundingClientRect().toJSON());"
     before_copy = web.script(header_geometry)
     web.click(sha)
     copy = wait_for(lambda: web.script("return document.querySelector('.toast.success')?.textContent.trim();"),

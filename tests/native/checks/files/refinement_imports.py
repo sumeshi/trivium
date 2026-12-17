@@ -73,14 +73,15 @@ def _cancel_import_and_retry(web, source: Path, report: dict) -> dict:
 
 def verify_import_identity(web, data, root: Path, report: dict) -> None:
     detail = web.command("load_project", {"projectId": data["id"]}, request=True)
-    title = web.script("return document.querySelector('.project-title').title;")
-    assert title == detail["project"]["meta"]["source_path"] and data["filename"] in title, title
+    title = web.script("return document.querySelector('.sha-button').title;")
+    path = detail["project"]["meta"]["source_path"]
+    assert path in title and data["filename"] in path, title
     web.named("Open project menu")
     recent = web.script("return [...document.querySelectorAll('.project-card')].find(e=>e.querySelector('.project-name')?.textContent.trim()===arguments[0])?.querySelector('.project-hash');", data["name"])
     label = web.script("return {text:arguments[0].textContent.trim(),title:arguments[0].title};", recent)
     assert data["sha"] in label["title"] and not label["text"].lower().startswith("sha"), label
-    assert data["sha"].startswith(label["text"].rstrip("…")), label
-    assert web.script("return arguments[0].parentElement.querySelector('.project-name').title;", recent) == title
+    assert label["text"] == data["sha"][:8], label
+    assert web.script("return arguments[0].parentElement.querySelector('.project-name').title;", recent) == path
     assert web.script("return document.querySelector('.choose-file').textContent.trim();") == "Choose files"
     assert not web.script("return !!document.querySelector('.import-heading,#import-formats');"), "Import uses one file chooser"
     assert not web.script("return [...document.querySelectorAll('.import-help')].some(e=>e.textContent.includes('read-only'));")
@@ -153,7 +154,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
             loaded = web.command("load_project", {"projectId": meta["id"]}, request=True)
             assert [column["label"] for column in loaded["columns_meta"]] == ["host", "message"], loaded["columns_meta"]
             assert meta["source_sha256"] == hashlib.sha256(before).hexdigest() and source.read_bytes() == before
-            assert web.script("return document.querySelector('.project-title').title;") == meta["source_path"]
+            assert meta["source_path"] in web.script("return document.querySelector('.sha-button').title;")
             checks.append({"format": extension, "csv_controls_visible": controls, "real_import_rows": 2, "source_unchanged": True})
             web.tab(data["id"])
             web.results(data["total"])

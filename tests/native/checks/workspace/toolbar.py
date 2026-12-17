@@ -341,7 +341,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
                 assert popup["left"] >= 0 and popup["right"] <= popup["width"], popup
                 assert popup["top"] >= 0 and popup["bottom"] <= popup["height"], popup
                 web.named("Close visible columns", "#visible-column-menu")
-            _tap_blank(web, '.project-title')
+            _tap_blank(web, '.brand-name')
         web.request("POST", web.route("window/rect"), {"width": 1280, "height": 827})
         _settle(web)
         assert abs(web.view()["viewportHeight"] - baseline) <= 1
@@ -374,7 +374,7 @@ def verify_drawer_interaction(web, data, evidence: Path, report: dict) -> None:
         web.named("Close", ".row-detail-dialog")
         assert web.script("return !!document.querySelector('#analysis-drawer');"), "Closing the row modal is not a blank outside click"
 
-        selection = web.script("const e=document.querySelector('.project-title'),r=e.getBoundingClientRect();return {x:Math.round(r.left+3),end:Math.round(r.right-3),y:Math.round((r.top+r.bottom)/2)};")
+        selection = web.script("const e=document.querySelector('.brand-name'),r=e.getBoundingClientRect();return {x:Math.round(r.left+3),end:Math.round(r.right-3),y:Math.round((r.top+r.bottom)/2)};")
         web.request("POST", web.route("actions"), {"actions": [{"type": "pointer", "id": "drawer-title-selection", "parameters": {"pointerType": "mouse"}, "actions": [
             {"type": "pointerMove", "x": selection["x"], "y": selection["y"], "origin": "viewport"},
             {"type": "pointerDown", "button": 0},

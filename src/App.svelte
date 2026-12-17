@@ -598,7 +598,7 @@ The project stays in Recent either way.`,
   {/if}
 
   <div class="workspace-surface" inert={sidebarOpen}>
-    <Header bind:this={header} {backend} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest} />
+    <Header bind:this={header} {backend} temporary={activeTemporary} projectDetail={$projectState.projectDetail} on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest} />
     <ProjectTabs bind:this={projectTabs} projects={openProjects} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
       temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
       on:timeline={() => activeView?.openTimeline()}

@@ -83,13 +83,15 @@ def _clear(web, total: int) -> None:
 
 def _header_and_search(web, data, evidence, report) -> None:
     header = web.script("""
-      const name=document.querySelector('.project-title'),sha=document.querySelector('.sha-button');
-      const a=name.getBoundingClientRect(),b=sha.getBoundingClientRect();
-      return {filename:name.textContent.trim(),hash:sha.title,headerHeight:document.querySelector('.app-header').getBoundingClientRect().height,
-        sameLine:Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<3,hashAfterName:b.left>=a.right-1};
+      const bar=document.querySelector('.app-header'), sha=bar.querySelector('.sha-button');
+      const tab=document.querySelector('.project-tabs [role=tab][aria-selected=true]');
+      return {tab:tab.textContent.trim(),header:bar.innerText,hash:sha.title,prefix:sha.textContent.trim(),
+        rightGap:bar.querySelector('.workspace-menu').getBoundingClientRect().left-sha.getBoundingClientRect().right,
+        headerHeight:bar.getBoundingClientRect().height};
     """)
-    assert header["filename"] == data["filename"] and data["sha"] in header["hash"], header
-    assert header["sameLine"] and header["hashAfterName"] and header["headerHeight"] <= 40, header
+    assert data["filename"] in header["tab"] and data["filename"] not in header["header"], header
+    assert header["prefix"] == data["sha"][:8] and data["sha"] in header["hash"], header
+    assert 0 < header["rightGap"] <= 16 and header["headerHeight"] <= 40, header
     assert web.script("return [...document.querySelectorAll('.tool-groups > button')].map(e=>e.textContent.trim());") == ["Filter", "Analyze", "Mark"]
     assert web.script("return document.querySelector('button[aria-controls=\"flag-filter-menu\"]').textContent.trim();") == "", "Flags uses an accessible icon without the redundant All/count label"
     assert web.script("return [...document.querySelectorAll('.history-buttons button,.row-jump button')].every(e=>!e.textContent.trim()&&e.getAttribute('aria-label')&&e.title);")

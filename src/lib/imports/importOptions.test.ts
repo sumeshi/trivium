@@ -112,7 +112,7 @@ test('import status distinguishes repairs and known skips from an unreadable, un
     issueCount: 3, issues: [] };
   assert.equal(importNeedsAttention(undefined), false);
   assert.equal(importNeedsAttention(report), true);
-  assert.equal(importReportSummary(report), '3 skipped · unreadable remainder');
+  assert.equal(importReportSummary(report), '3 skipped, unreadable remainder');
   assert.equal(importNeedsAttention({ ...report, skippedRecords: 0, unreadableTail: false }), false);
   assert.equal(importReportSummary({ ...report, skippedRecords: 0, unreadableTail: false }), '5 rows imported');
   const warning = { ...report, skippedRecords: 0, unreadableTail: false, issueCount: 0,

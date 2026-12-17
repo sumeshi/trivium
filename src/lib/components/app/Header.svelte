@@ -5,13 +5,13 @@
   import { theme, setTheme, themeOptions } from '../../appearance/theme';
   import AppearanceDialog from './AppearanceDialog.svelte';
   import ImportReportDialog from './ImportReportDialog.svelte';
-  import { importNeedsAttention, importReportSummary } from '../../imports/importOptions';
+  import { importNeedsAttention, importReportSummary, shortSha } from '../../imports/importOptions';
   import { parseTheme } from '../../appearance/themeModel';
   import { BUILD_LABEL } from '../../buildInfo';
-  import { writeClipboard } from '../../utils/clipboard';
-  import { showToast } from '../../utils/toast';
+  import { copyWithFeedback } from '../../utils/clipboard';
   import { tableTextSize, TABLE_TEXT_SIZES, DEFAULT_TABLE_TEXT_SIZE, adjustTableTextSize, setTableTextSize } from '../../appearance/tableTextSize';
 
+  export let temporary = false;
   export let projectDetail: LoadProjectResponse | null;
   export let backend: Backend | undefined = undefined;
 
@@ -50,19 +50,10 @@
     importReportTrigger = null;
   }
   $: fileName = meta?.source_file_name || meta?.name || '';
-  $: sourcePath = meta?.source_path || '';
-  const shortSha = (sha: string) => `${sha.slice(0, 12)}${sha.length > 12 ? '…' : ''}`;
+  $: sourcePath = temporary ? '' : meta?.source_path || '';
 
-  const copyText = async (value: string, label: string) => {
-    try {
-      await writeClipboard(value);
-      showToast(`${label} copied.`);
-    } catch {
-      showToast(`Could not copy ${label}.`, 'error');
-    }
-  };
   const copySha = async () => {
-    if (meta?.source_sha256) await copyText(meta.source_sha256, 'SHA-256');
+    if (meta?.source_sha256) await copyWithFeedback(meta.source_sha256, 'SHA-256');
   };
 
   const closeOutside = (event: Event) => {
@@ -125,7 +116,7 @@
     <button
       bind:this={projectMenuButton}
       type="button"
-      class="icon-button"
+      class="header-button"
       on:click={(event) => { event.stopPropagation(); dispatch('menuClick'); }}
       aria-label="Open project menu"
       title="Projects"
@@ -135,32 +126,21 @@
       </svg>
     </button>
 
-    <div class="brand-block">
-      <div class="brand-line">
-        <span class="brand-name">Trivium</span>
-        {#if meta}
-          <span class="brand-slash" aria-hidden="true">/</span>
-          <span class="project-title" title={sourcePath || fileName}>{fileName}</span>
-        {/if}
-        {#if meta?.source_sha256}
-          <button
-            type="button"
-            class="sha-button"
-            on:click={() => void copySha()}
-            aria-label="Copy full SHA-256"
-            title={`SHA-256: ${meta.source_sha256}\nCopy full hash`}
-          >
-            <span class="sha-text">{shortSha(meta.source_sha256)}</span>
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" />
-            </svg>
-          </button>
-        {/if}
-      </div>
-    </div>
+    <span class="brand-name">Trivium</span>
   </div>
 
   <div class="header-actions">
+    {#if meta?.source_sha256}
+      <button
+        type="button"
+        class="header-button sha-button"
+        on:click={() => void copySha()}
+        aria-label="Copy full SHA-256"
+        title={`${sourcePath || fileName}\nSHA-256: ${meta.source_sha256}\nCopy full hash`}
+      >
+        {shortSha(meta.source_sha256)}
+      </button>
+    {/if}
     {#if importNeedsAttention(meta?.import_report) && meta?.import_report}
       <button type="button" class="import-report-indicator"
         class:incomplete={meta.import_report.skippedRecords > 0 || meta.import_report.unreadableTail}
@@ -173,7 +153,7 @@
     <!-- Details handles Escape only for its focused summary or descendants. -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <details class="workspace-menu" bind:this={menuEl} bind:open={menuOpen} on:keydown={closeOnEscape}>
-      <summary bind:this={workspaceOptionsSummary} class="icon-button" aria-label="Workspace options" title="Workspace options" aria-expanded={menuOpen}>
+      <summary bind:this={workspaceOptionsSummary} class="header-button" aria-label="Workspace options" title="Workspace options" aria-expanded={menuOpen}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <circle cx="12" cy="5" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="12" cy="19" r="1.6" />
         </svg>
@@ -222,7 +202,7 @@
         </button>
         {#if sourcePath}
           <button type="button" class="menu-action" title={sourcePath}
-            on:click={() => { dismissOptions(); void copyText(sourcePath, 'Source path'); }}>
+            on:click={() => { dismissOptions(); void copyWithFeedback(sourcePath, 'Source path'); }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V3H3v13h5" />
             </svg>
@@ -263,51 +243,20 @@
     position: relative;
     z-index: 40;
   }
-  .header-left, .header-actions, .brand-line {
+  .header-left, .header-actions {
     display: flex;
     align-items: center;
     min-width: 0;
-    gap: 8px;
+    gap: 12px;
   }
-  .header-left { flex: 1; }
-  .header-actions { flex-shrink: 0; }
   .import-report-indicator { display: inline-flex; align-items: center; gap: 4px; max-width: 260px; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); background: var(--surface); font-size: 10px; }
   .import-report-indicator span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .import-report-indicator svg { flex: 0 0 auto; }
   .import-report-indicator.incomplete { color: var(--warning); }
   @media (max-width: 700px) { .import-report-indicator { padding: 5px; } .import-report-indicator span { display: none; } }
-  .brand-block { min-width: 0; flex: 1; }
-  .brand-line { flex-wrap: nowrap; white-space: nowrap; }
-  .brand-name { flex: 0 0 auto; font-size: 14px; font-weight: 650; }
-  .brand-slash { flex: 0 0 auto; color: var(--muted); font-size: 14px; }
-  .project-title {
-    min-width: 0;
-    flex: 0 1 auto;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
-    font-size: 13px;
-  }
-  .sha-button {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 64px;
-    max-width: 126px;
-    align-items: center;
-    gap: 5px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font: 10.5px var(--font-mono);
-    line-height: 14px;
-    white-space: nowrap;
-  }
-  .sha-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .sha-button svg { flex: 0 0 auto; }
-  .sha-button:hover { color: var(--fg); }
-  .icon-button {
+  .brand-name { font-size: 14px; font-weight: 650; }
+  .sha-button { font: 11px var(--font-mono); }
+  .header-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -321,8 +270,8 @@
     cursor: pointer;
     list-style: none;
   }
-  .icon-button::-webkit-details-marker { display: none; }
-  .icon-button:hover, .workspace-menu[open] > summary { background: var(--surface-weak); color: var(--fg); }
+  .header-button::-webkit-details-marker { display: none; }
+  .header-button:hover, .workspace-menu[open] > summary { background: var(--surface-weak); color: var(--fg); }
   button:focus-visible, summary:focus-visible, select:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .workspace-menu { position: relative; }
   .workspace-options {

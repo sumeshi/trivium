@@ -6,7 +6,7 @@
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
-  import { defaultImportOptions, importFileName, isCsvSource } from '../../imports/importOptions';
+  import { defaultImportOptions, importFileName, isCsvSource, shortSha } from '../../imports/importOptions';
   import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
@@ -40,7 +40,6 @@
   $: reviewPath = pendingFilePaths.includes(selectedFile) ? selectedFile : pendingFilePaths[0] ?? '';
   $: reviewDelimiter = pendingDelimiters.get(reviewPath) ?? '';
   $: csvSettingsRelevant = pendingFilePaths.some(isCsvSource);
-  const shortSha = (sha: string) => `${sha.slice(0, 12)}${sha.length > 12 ? '…' : ''}`;
   const formatCreatedAt = (timestamp: string) => {
     const date = new Date(timestamp);
     if (!timestamp || !Number.isFinite(date.getTime())) return '—';
@@ -274,7 +273,6 @@
                   {/if}
                   <div class="project-stats">
                     <span>{project.meta.total_records.toLocaleString()} rows</span>
-                    <span class="stat-dot">·</span>
                     <span class="project-flagged">{project.meta.flagged_records} flagged</span>
                     {#if project.meta.created_with_version}
                       <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
@@ -637,7 +635,7 @@
   .project-stats {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 12px;
     color: var(--muted);
     font-size: 10.5px;
   }
@@ -645,10 +643,6 @@
   .project-version {
     margin-left: auto;
     font-family: var(--font-mono);
-  }
-
-  .stat-dot {
-    color: var(--border-strong);
   }
 
   .delete-button {
