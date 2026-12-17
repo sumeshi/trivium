@@ -170,8 +170,9 @@ pub fn list_projects(store: &ProjectsStore) -> Result<ProjectListing, AppError> 
             Err(error) => warnings.push(ProjectWarning {
                 project_id: Some(meta.id),
                 message: format!(
-                    "Cannot verify saved case {}. Its files were preserved. {error:#}",
-                    directory.display()
+                    "Cannot verify saved case {}.{} Its files were preserved. {error:#}",
+                    directory.display(),
+                    meta.creator_hint()
                 ),
             }),
         }

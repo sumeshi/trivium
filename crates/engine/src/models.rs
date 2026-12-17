@@ -62,6 +62,13 @@ pub struct ProjectMeta {
 pub type JsonParents = Vec<(String, Vec<String>)>;
 
 impl ProjectMeta {
+    pub(crate) fn creator_hint(&self) -> String {
+        self.created_with_version
+            .as_deref()
+            .map(|version| format!(" Created with Trivium {version}."))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn column(&self, id: &str) -> Option<&ColumnMeta> {
         self.columns
             .iter()
