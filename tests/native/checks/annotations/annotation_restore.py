@@ -260,6 +260,10 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             assert second_row[6:12] == first_row[:6], "The earlier annotation block remains ordinary source data"
         assert second_csv[1][:6] != first_csv[1][:6], "This roundtrip must distinguish edited annotations from the stale source block"
         web.named("Open project menu")
+        label = f"{exported.stem} [{plain[:8]}]"
+        web.named(f"Delete {label}", ".workspace-drawer")
+        assert web.script("return document.querySelector('.delete-project-name')?.textContent;") == label
+        web.named("Cancel", ".delete-project-dialog")
         _pick(web, second)
         web.tap(web.node('.restore-annotations'))
         wait_for(lambda: web.script("return document.querySelector('[aria-label=\"Restore Trivium annotations\"]').checked;"), bool, "second GUI restore is explicitly enabled")

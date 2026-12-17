@@ -24,18 +24,22 @@ export async function readOrigin(api: Backend, origins: LogOrigins, columns: rea
   return { projectId: id, rowIndex: number - 1 };
 }
 
-export function logLabels(logs: OpenLog[]): Map<string, string> {
+export function logLabels(logs: Pick<OpenLog, "id" | "name">[]): Map<string, string> {
+  const names = new Map<string, number>();
+  const prefixes = new Map<string, number>();
+  const short = ({ name, id }: OpenLog) => `${name} [${id.slice(0, 8)}]`;
+  for (const log of logs) {
+    names.set(log.name, (names.get(log.name) ?? 0) + 1);
+    const prefix = short(log);
+    prefixes.set(prefix, (prefixes.get(prefix) ?? 0) + 1);
+  }
   const labels = new Map<string, string>();
-  const names = new Set(logs.map(log => log.name));
-  if (names.size === logs.length) return labels;
-  for (const { id, name } of logs) {
-    if (!logs.some(other => other.id !== id && other.name === name)) continue;
-    const short = id.slice(0, 8);
-    const shared = logs.some(other => other.id !== id && other.name === name && other.id.startsWith(short));
-    let label = `${name} [${shared ? id : short}]`;
-    while (names.has(label)) label += ` [${id}]`;
-    labels.set(id, label);
-    names.add(label);
+  for (const log of logs) {
+    if (names.get(log.name) === 1) continue;
+    const prefix = short(log);
+    let label = prefixes.get(prefix) === 1 ? prefix : `${log.name} [${log.id}]`;
+    while (names.has(label)) label += ` [${log.id}]`;
+    labels.set(log.id, label);
   }
   return labels;
 }

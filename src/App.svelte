@@ -161,8 +161,12 @@ The project stays in Recent either way.`,
 
   const sessions = new Map<string, WorkspaceSession>();
   const pendingDeletions = new Set<string>();
+  $: projectsById = new Map($projectState.projects.map(project => [project.meta.id, project]));
+  $: recentProjects = sidebarOpen
+    ? $projectState.projects.filter(project => !$projectState.temporaryProjectIds.includes(project.meta.id)) : [];
+  $: recentLabels = logLabels(recentProjects.map(project => project.meta));
   $: openProjects = $projectState.openProjectIds.flatMap((id) => {
-    const project = $projectState.projects.find((item) => item.meta.id === id);
+    const project = projectsById.get(id);
     return project ? [project] : [];
   });
   $: tabLabels = logLabels(openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })));
@@ -283,8 +287,8 @@ The project stays in Recent either way.`,
   const requestDeleteProject = (projectId: string) => {
     if (editsBlocked() || deleteCandidate || $projectState.deletingProjectIds.includes(projectId)) return;
     if (projectId === $projectState.selectedProjectId && !canLeaveProject()) return;
-    const project = $projectState.projects.find(project => project.meta.id === projectId);
-    if (project) deleteCandidate = { id: projectId, name: project.meta.source_file_name || project.meta.name };
+    const project = projectsById.get(projectId);
+    if (project) deleteCandidate = { id: projectId, name: recentLabels.get(projectId) || project.meta.source_file_name || project.meta.name };
   };
 
   const confirmDeleteProject = () => {
@@ -366,7 +370,7 @@ The project stays in Recent either way.`,
   };
 
   async function jumpToSource({ projectId, rowIndex }: import('./lib/analysis/logs').RowTarget) {
-    if (!$projectState.projects.some(project => project.meta.id === projectId)) {
+    if (!projectsById.has(projectId)) {
       showToast('The source project is no longer available.', 'error');
       return;
     }
@@ -562,7 +566,7 @@ The project stays in Recent either way.`,
       bind:this={sidebar}
       {backend}
       active={!workspaceBlocked}
-      projects={$projectState.projects.filter(project => !$projectState.temporaryProjectIds.includes(project.meta.id))}
+      projects={recentProjects} {recentLabels}
       selectedProjectId={$projectState.selectedProjectId}
       isLoadingProjects={$projectState.isLoadingProjects}
       deletingProjectIds={$projectState.deletingProjectIds}
@@ -609,7 +613,7 @@ The project stays in Recent either way.`,
             Loading project…
           </div>
         {:else if $projectState.detailError}
-          {@const version = openProjects.find(p => p.meta.id === $projectState.selectedProjectId)?.meta.created_with_version}
+          {@const version = projectsById.get($projectState.selectedProjectId)?.meta.created_with_version}
           <div class="project-load-error" role="alert">
             <h2>Could not open project</h2>
             <p>{$projectState.detailError}</p>

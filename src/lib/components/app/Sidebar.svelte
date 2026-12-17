@@ -12,6 +12,7 @@
   const dispatch = createEventDispatcher();
 
   export let projects: ProjectSummary[];
+  export let recentLabels = new Map<string, string>();
   export let backend: Backend;
   export let active = true;
   export let selectedProjectId: string | null;
@@ -250,6 +251,7 @@
         {:else if projects.length > 0}
           <ul class="project-list">
             {#each projects as project (project.meta.id)}
+              {@const label = recentLabels.get(project.meta.id) ?? project.meta.name}
               {@const deleting = deletingProjectIds.includes(project.meta.id)}
               <li class="project-row" aria-busy={deleting}>
                 <button
@@ -265,9 +267,14 @@
                       {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
                     </span>
                   </div>
-                  {#if project.meta.source_sha256}
-                    <div class="project-hash" title={`SHA-256: ${project.meta.source_sha256}`}>
-                      <code>{shortSha(project.meta.source_sha256)}</code>
+                  {#if project.meta.source_sha256 || label !== project.meta.name}
+                    <div class="project-hash" title={project.meta.source_sha256 ? `SHA-256: ${project.meta.source_sha256}` : undefined}>
+                      {#if project.meta.source_sha256}
+                        <code>{shortSha(project.meta.source_sha256)}</code>
+                      {/if}
+                      {#if label !== project.meta.name}
+                        <code title={project.meta.id}>{label.slice(project.meta.name.length)}</code>
+                      {/if}
                     </div>
                   {/if}
                   {#if project.meta.description}
@@ -290,8 +297,8 @@
                     event.stopPropagation();
                     dispatch('deleteProject', project.meta.id);
                   }}
-                  aria-label={`Delete ${project.meta.name}`}
-                  title={`Delete ${project.meta.name}`}
+                  aria-label={`Delete ${label}`}
+                  title={`Delete ${label}`}
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
                     <path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6" />
@@ -632,7 +639,7 @@
     font-size: 11px;
   }
 
-  .project-hash { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; }
+  .project-hash { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; }
   .project-hash code { font: 10.5px var(--font-mono); white-space: nowrap; }
 
   .project-stats {

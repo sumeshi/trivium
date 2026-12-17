@@ -12,7 +12,8 @@
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
   export let tabLabels = new Map<string, string>();
-  $: label = (project: ProjectSummary) => tabLabels.get(project.meta.id) || project.meta.source_file_name || project.meta.name;
+  const filename = (project: ProjectSummary) => project.meta.source_file_name || project.meta.name;
+  $: label = (project: ProjectSummary) => tabLabels.get(project.meta.id) || filename(project);
   let tabList: HTMLDivElement;
   let stripEl: HTMLDivElement;
   let hasOverflow = false;
@@ -172,7 +173,7 @@
           on:click={() => selectProject(project.meta.id)}
           on:contextmenu={(event) => openMenu(event, project.meta.id)}
           on:keydown={(event) => navigate(event, index)}
-        >{label(project)}</button>
+        ><span>{filename(project)}</span>{label(project).slice(filename(project).length)}</button>
         <button
           class="tab-close"
           type="button"
@@ -213,7 +214,8 @@
   .project-tab { display: flex; flex: 0 0 auto; align-items: center; min-width: 70px; max-width: 240px; border-bottom: 2px solid transparent; color: var(--muted); }
   .project-tab.active { border-bottom-color: var(--accent); background: var(--surface); color: var(--fg); }
   button { height: 27px; border: 0; border-radius: 0; background: transparent; color: inherit; box-shadow: none; }
-  .tab-label { display: block; min-width: 0; padding: 2px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; text-align: left; }
+  .tab-label { display: flex; align-items: center; min-width: 0; padding: 2px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; text-align: left; }
+  .tab-label span { overflow: hidden; text-overflow: ellipsis; margin-right: 3px; }
   .tab-close { display: flex; align-items: center; justify-content: center; flex: 0 0 24px; width: 24px; padding: 0; }
   .tab-scroll { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; padding: 0; color: var(--muted); }
   .tab-scroll:disabled { opacity: .3; cursor: default; }
