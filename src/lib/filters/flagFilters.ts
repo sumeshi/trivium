@@ -26,16 +26,19 @@ export function isFlagFilterValue(value: unknown): value is FlagFilterValue {
   return parseFlagFilter(value) !== null;
 }
 
-/** Keep one existing string field throughout paging, analysis, export and bulk. */
+/** An unrestricted filter starts with no explicit choices. */
+export function checkedFlags(value: FlagFilterValue): FlagFilterSelection[] {
+  return value === "all" ? [] : parseFlagFilter(value) ?? [];
+}
+
 export function encodeFlagFilter(values: Iterable<FlagFilterSelection>): FlagFilterValue {
   const selected = new Set(values);
   const ordered = FLAG_FILTER_VALUES.filter((value) => selected.has(value));
-  if (ordered.length === FLAG_FILTER_VALUES.length) return "all";
-  return ordered.length ? ordered.join("|") as FlagFilterValue : "empty";
+  return ordered.length ? ordered.join("|") as FlagFilterValue : "all";
 }
 
 export function toggleFlagFilter(value: FlagFilterValue, flag: FlagFilterSelection): FlagFilterValue {
-  const selected = new Set(parseFlagFilter(value) ?? []);
+  const selected = new Set(checkedFlags(value));
   if (selected.has(flag)) selected.delete(flag);
   else selected.add(flag);
   return encodeFlagFilter(selected);

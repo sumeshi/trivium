@@ -396,9 +396,9 @@ class WorkspaceView(WebView):
         if not self.script("return !!document.querySelector('#flag-filter-menu');"):
             self.click(self.element('button[aria-controls="flag-filter-menu"]'))
         if tokens is None:
-            self.named("Show all", "#flag-filter-menu")
-            assert self.script("return [...document.querySelectorAll('#flag-filter-menu input')].every(e=>e.checked)")
-            tokens = [token for _, token in FLAGS]
+            self.named("Clear selection", "#flag-filter-menu")
+            assert self.script("return !document.querySelector('#flag-filter-menu input:checked')")
+            tokens = []
         for label, token in FLAGS:
             checkbox = self.script("return [...document.querySelectorAll('#flag-filter-menu label')].find(e=>e.textContent.trim()===arguments[0])?.querySelector('input');", label)
             assert checkbox, label
@@ -408,7 +408,7 @@ class WorkspaceView(WebView):
         actual = self.script("return [...document.querySelectorAll('#flag-filter-menu label')].filter(e=>e.querySelector('input').checked).map(e=>e.textContent.trim());")
         assert actual == [label for label, token in [FLAGS[2], FLAGS[1], FLAGS[0], FLAGS[3]] if token in tokens]
         self.click(self.element('button[aria-controls="flag-filter-menu"]'))
-        wire = "all" if len(tokens) == len(FLAGS) else "|".join(token for _, token in FLAGS if token in tokens) or "empty"
+        wire = "|".join(token for _, token in FLAGS if token in tokens) or "all"
         self.applied(flagFilter=wire)
         return wire
 

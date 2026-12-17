@@ -88,6 +88,14 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert web.script("return [...document.querySelectorAll('[aria-label=\"Bulk flag\"] button')].map(e=>e.getAttribute('aria-label'));") == [
             "Set bulk flag Critical", "Set bulk flag Suspicious", "Set bulk flag Safe", "Clear bulk flags"]
         assert web.script("""
+          return [...document.querySelectorAll('.bulk-flag span')].every(label => {
+            const symbol = document.createRange();
+            symbol.selectNodeContents(label.parentElement);
+            symbol.setEndBefore(label);
+            return label.getBoundingClientRect().left > symbol.getBoundingClientRect().right;
+          });
+        """), "Bulk flag symbols and labels have a visible gap"
+        assert web.script("""
           const rect = selector => document.querySelector(selector).getBoundingClientRect();
           const controls = ['[aria-label="Bulk target"]', '.bulk-flag-buttons', '.bulk-tag', '.bulk-clear'].map(rect);
           return controls.every((r,i) => Math.abs(r.left - controls[0].left) < 1 && (!i || r.top > controls[i-1].bottom))

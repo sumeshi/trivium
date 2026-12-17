@@ -17,10 +17,10 @@ FLAGS = [("Safe", "safe"), ("Suspicious", "suspicious"), ("Critical", "critical"
 def verify_flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, report: dict[str, Any]) -> None:
     total, checked = data["total"], []
     for step in range(16):
-        mask = 15 ^ step ^ (step >> 1)
+        mask = step ^ (step >> 1)
         tokens = [token for index, (_, token) in enumerate(FLAGS) if mask & (1 << index)]
         wire = web.flags(tokens)
-        expected = total * len(tokens) // 4
+        expected = total * len(tokens) // 4 if tokens else total
         web.results(expected)
         query = web.query()
         assert query["flagFilter"] == wire and not query.get("search") and query.get("condition") is None, query
@@ -41,11 +41,6 @@ def verify_flag_filters(web: WorkspaceView, data: dict[str, Any], root: Path, re
             assert not tokens or active in tokens, (tokens, row)
         web.drawer("Bulk annotation")
         web.write('input[aria-label="Bulk tag"]', f"filter-check-{mask}")
-        if not tokens:
-            assert web.script("return document.querySelector('.bulk-actions .primary').getAttribute('aria-disabled') === 'true'")
-            web.close_drawer()
-            checked.append({"selection": tokens, "rows": 0, "export_rows": 0, "bulk_disabled": True})
-            continue
         before = web.checkpoint()
         web.named("Apply", ".bulk-form")
         applied = wait_for(lambda: next((entry for entry in reversed(web.trace(after=before)) if entry["name"] == "bulk_update" and "result" in entry), None), bool, "actual direct bulk annotation")

@@ -128,12 +128,12 @@
         <button type="button" class={`bulk-flag bulk-flag-${option.value}`} class:selected={flag === option.value}
           aria-label={`Set bulk flag ${option.label}`} aria-pressed={flag === option.value}
           title={`Set ${option.label}; click again to leave flags unchanged`} disabled={busy}
-          on:click={() => chooseFlag(option.value)}>{option.hint}<span> {option.label}</span></button>
+          on:click={() => chooseFlag(option.value)}>{option.hint}<span>{option.label}</span></button>
       {/each}
       <button type="button" class="bulk-flag bulk-unflag" class:selected={flag === ''}
         aria-label="Clear bulk flags" aria-pressed={flag === ''}
         title="Remove flags from target rows; click again to leave flags unchanged" disabled={busy}
-        on:click={() => chooseFlag('')}>–<span> Unflagged</span></button>
+        on:click={() => chooseFlag('')}>–<span>Unflagged</span></button>
     </div>
   </div>
   <div class="bulk-field">
@@ -175,7 +175,7 @@
   @container (width < 400px) {
     .bulk-flag span { display: none; }
   }
-  .bulk-flag { padding: 4px 5px; border: 1px solid var(--border); border-radius: 4px; background: transparent; font: inherit; white-space: nowrap; }
+  .bulk-flag { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 5px; border: 1px solid var(--border); border-radius: 4px; background: transparent; font: inherit; white-space: nowrap; }
   .bulk-flag-safe { color: var(--positive); }
   .bulk-flag-suspicious { color: var(--warning); }
   .bulk-flag-critical { color: var(--danger); }

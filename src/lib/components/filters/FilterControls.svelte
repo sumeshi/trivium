@@ -8,7 +8,7 @@
   import { MAX_GROUP_LEVELS } from '../../analysis/grouping';
   import type { GroupGranularity, GroupPanelSettings, GroupPanelState, GroupSortDirection, GroupSortKey } from '../../analysis/grouping';
   import type { FlagFilterSelection } from '../../types';
-  import { isUnrestrictedFlagFilter, parseFlagFilter, toggleFlagFilter } from '../../filters/flagFilters';
+  import { checkedFlags, isUnrestrictedFlagFilter, toggleFlagFilter } from '../../filters/flagFilters';
   import { showToast } from '../../utils/toast';
   import ConditionEditor from './ConditionEditor.svelte';
   import BookmarksMenu from '../annotations/BookmarksMenu.svelte';
@@ -249,7 +249,7 @@
 
   const dispatch = createEventDispatcher();
 
-  $: selectedFlags = parseFlagFilter($flagFilter) ?? [];
+  $: selectedFlags = checkedFlags($flagFilter);
   $: filteringFlags = !isUnrestrictedFlagFilter($flagFilter);
   $: flagLabel = !filteringFlags ? 'All rows' : FLAG_FILTER_OPTIONS
     .filter((option) => selectedFlags.includes(option.value)).map((option) => option.label).join(', ') || 'No rows';
@@ -404,8 +404,8 @@
               <span>{option.label}</span>
             </label>
           {/each}
-          <button type="button" class="clear-flag-filter" title="Select all flags and unflagged rows"
-            on:click={() => flagFilter.set('all')}>Show all</button>
+          <button type="button" class="clear-flag-filter" title="Clear the flag filter"
+            on:click={() => flagFilter.set('all')}>Clear selection</button>
         </div>
       {/if}
     </div>

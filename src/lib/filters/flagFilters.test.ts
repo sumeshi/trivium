@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  FLAG_FILTER_VALUES, encodeFlagFilter, isFlagFilterValue, parseFlagFilter, toggleFlagFilter,
+  FLAG_FILTER_VALUES, checkedFlags, encodeFlagFilter, isFlagFilterValue, parseFlagFilter, toggleFlagFilter,
 } from "./flagFilters.ts";
 import { buildBulkAnnotateArgs } from "../annotations/bulkAnnotation.ts";
 import { buildExportArgs } from "../exports/exportFlow.ts";
@@ -10,24 +10,23 @@ test("all sixteen flag selections round-trip without special combination options
   for (let mask = 0; mask < 16; mask += 1) {
     const selected = FLAG_FILTER_VALUES.filter((_, index) => (mask & (1 << index)) !== 0);
     const encoded = encodeFlagFilter([...selected].reverse());
-    assert.deepEqual(parseFlagFilter(encoded), selected);
+    assert.deepEqual(checkedFlags(encoded), selected);
+    assert.deepEqual(parseFlagFilter(encoded), selected.length ? selected : FLAG_FILTER_VALUES);
     assert.ok(isFlagFilterValue(encoded));
-    assert.equal(encoded, mask === 15 ? "all" : selected.length ? selected.join("|") : "empty");
+    assert.equal(encoded, selected.join("|") || "all");
   }
 });
 
-test("all checks every box and clearing the last box matches no rows", () => {
-  assert.deepEqual(parseFlagFilter("all"), FLAG_FILTER_VALUES);
-  assert.equal(toggleFlagFilter("all", "critical"), "safe|suspicious|none");
-  assert.equal(toggleFlagFilter("safe|suspicious|none", "critical"), "all");
-  let current = toggleFlagFilter("empty", "critical");
+test("the first check narrows the results and clearing the last check restores all rows", () => {
+  let current = toggleFlagFilter("all", "critical");
+  assert.equal(current, "critical");
   current = toggleFlagFilter(current, "safe");
   current = toggleFlagFilter(current, "none");
   assert.equal(current, "safe|critical|none");
   current = toggleFlagFilter(current, "critical");
   current = toggleFlagFilter(current, "none");
   assert.equal(current, "safe");
-  assert.equal(toggleFlagFilter(current, "safe"), "empty");
+  assert.equal(toggleFlagFilter(current, "safe"), "all");
 });
 
 test("only canonical flag selections are accepted", () => {
