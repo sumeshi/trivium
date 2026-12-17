@@ -19,6 +19,22 @@ def verify_themes(app: NativeApp, root: Path, evidence: Path, report: dict[str, 
     web = app.web
     selector = 'select[aria-label="Theme"]'
     web.named("Workspace options")
+    if web.script("return CSS.supports('appearance: base-select') && CSS.supports('selector(::picker(select))');"):
+        web.script("document.querySelector(arguments[0]).focus();", selector)
+        web.press(" ")
+        wait_for(lambda: web.script("return document.querySelector(arguments[0]).matches(':open');", selector),
+                 bool, "Space opens the theme list")
+        assert web.script("""
+          const select = document.querySelector(arguments[0]);
+          const list = getComputedStyle(select, '::picker(select)');
+          const menu = getComputedStyle(select.closest('.workspace-options'));
+          return list.borderColor === menu.borderColor && list.backgroundColor === menu.backgroundColor;
+        """, selector), "The theme list uses the workspace menu colors"
+        web.press("\ue00c")
+        wait_for(lambda: web.script("""
+          const select = document.querySelector(arguments[0]);
+          return !select.matches(':open') && select.closest('details').open && document.activeElement === select;
+        """, selector), bool, "Escape dismisses only the theme list")
     available = web.script("return Array.from(document.querySelector(arguments[0]).options, option => option.value);", selector)
     assert len(available) == len(catalog) and set(available) == catalog.keys(), available
     orders = [catalog[theme]["order"] for theme in available]

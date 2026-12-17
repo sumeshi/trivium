@@ -210,7 +210,7 @@
 <style>
   .appearance-backdrop { z-index: 200; }
   .appearance-dialog { width: min(460px, 94vw); max-height: min(720px, 92vh); display: flex; flex-direction: column; }
-  .appearance-content { overflow-y: auto; min-height: 0; padding: 0 14px 12px; }
+  .appearance-content { overflow-y: auto; min-height: 0; padding: 0 14px 12px; scroll-padding-block: 8px; }
   .settings-section { display: grid; gap: 8px; padding: 13px 0; }
   .settings-section + .settings-section { border-top: 1px solid var(--border); }
   h3 { margin: 0; font-size: 12px; font-weight: 600; }

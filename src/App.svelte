@@ -141,6 +141,11 @@ The project stays in Recent either way.`,
   });
   const fileDropState = fileDrop.state;
   const handleWindowKeydown = (event: KeyboardEvent) => {
+    // A base-select picker dispatches keys from its focused option.
+    if (event.target instanceof HTMLOptionElement) {
+      event.stopImmediatePropagation();
+      return;
+    }
     if (event.key === 'Escape') fileDrop.clear();
     if (sidebarOpen && !workspaceBlocked && sidebar?.handleKeyboard(event)) return;
     if ((tabCloseBusy || sidebarOpen) && isHistoryShortcut(event)) {
