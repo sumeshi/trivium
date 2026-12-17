@@ -262,7 +262,7 @@
   .import-report-indicator.incomplete { color: var(--warning); }
   @media (max-width: 700px) { .import-report-indicator { padding: 5px; } .import-report-indicator span { display: none; } }
   .brand-name { font-size: 14px; font-weight: 650; }
-  .sha-button { font: 11px var(--font-mono); }
+  .sha-button { font-size: var(--font-size-caption); }
   .header-button {
     display: inline-flex;
     align-items: center;

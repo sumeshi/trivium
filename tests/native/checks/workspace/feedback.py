@@ -93,6 +93,12 @@ def _header_and_search(web, data, evidence, report) -> None:
     assert data["filename"] in header["tab"] and data["filename"] not in header["header"], header
     assert header["prefix"] == data["sha"][:8] and data["sha"] in header["hash"], header
     assert 0 < header["rightGap"] <= 16 and header["headerHeight"] <= 40, header
+    assert web.script("""
+      const style = selector => getComputedStyle(document.querySelector(selector));
+      const hash = style('.sha-button'), columns = style('.filter-secondary .tool-label');
+      return hash.fontSize === style('.scope-current').fontSize && hash.fontWeight === style('.tab-label').fontWeight
+        && columns.fontSize === style('.patterns-trigger').fontSize && columns.fontWeight === style('.patterns-trigger').fontWeight;
+    """), "The hash and Columns match their respective captions and toolbar labels"
     assert web.script("return [...document.querySelectorAll('.tool-groups > button')].map(e=>e.textContent.trim());") == ["Filter", "Analyze", "Mark"]
     assert web.script("return document.querySelector('button[aria-controls=\"flag-filter-menu\"]').textContent.trim();") == "", "Flags uses an accessible icon without the redundant All/count label"
     assert web.script("return [...document.querySelectorAll('.history-buttons button,.row-jump button')].every(e=>!e.textContent.trim()&&e.getAttribute('aria-label')&&e.title);")
