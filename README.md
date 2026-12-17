@@ -81,9 +81,18 @@ Explore event counts over time by flag or tag. Select a time range to narrow the
 
 Compare value counts and spot rare values in a column. Group rows by one or more fields to see how often each combination occurs and jump to its first or last event.
 
+In row details, **First / Last Seen** links to the earliest and latest events with the same cell value in the current results. **Compare rows** highlights differences between selected rows and lets you ignore fields such as timestamps.
+
+### Investigate across logs
+
+Right-click a cell and choose **Search across logs** to trace a username or IP address across open logs, including rows hidden by filters. See match counts for each log, open one log’s matches in a new tab, or combine timestamped matches in a timeline.
+
+Right-click a tab and choose **Unified timeline** to see events from different logs in chronological order. Each log can use its own time column, event fields, and current filters. Jump from any event to its source row.
+
 ### Save & export
 
-Trivium automatically saves each investigation as a local project, including its filters and annotations. Reopen a project to continue where you left off.  
+Trivium automatically saves imported logs, filters, and annotations in local projects. Closing a temporary tab discards its results and annotations.
+
 Export all rows, filtered results, or a selection to CSV, with or without annotations. CSV export preserves source values and does not redact sensitive data.
 
 ## Appearance
