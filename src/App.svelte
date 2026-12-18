@@ -31,6 +31,7 @@
   import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { logLabels, type LogOrigins } from './lib/analysis/logs';
   import { createProjectController } from './lib/stores/projects';
+  import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
   import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
   import type { WorkspaceSession } from './lib/workspace/session';
@@ -39,7 +40,7 @@
   sealSaveAdmission();
   const backend: Backend = createBackend();
   const projectController = createProjectController(backend, canAutoNavigate, (name, existing) =>
-    confirm(`“${name}” has the same SHA-256 as the open log “${existing}”. Open it in a separate tab?
+    confirm(`“${name}” has the same SHA-256 as “${existing}”. Open it in a separate tab?
 
 The project stays in Recent either way.`,
       { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }));
@@ -68,7 +69,7 @@ The project stays in Recent either way.`,
   // Repeated selections of one case share the same pending detail read.
   const claimSidebar = (owner: string | symbol = Symbol()) => (sidebarOwner = owner);
   let sidebar: Sidebar | null = null;
-  let deleteCandidate: { id: string; name: string } | null = null;
+  let deleteCandidates: { id: string; name: string }[] | null = null;
   let header: Header | null = null;
   let projectTabs: ProjectTabs | null = null;
   let activeView: ProjectView | null = null;
@@ -106,7 +107,7 @@ The project stays in Recent either way.`,
   });
   const closeState = close.state;
   $: closing = $closeState.phase !== 'idle';
-  $: workspaceBlocked = !closeReady || closing || tabCloseBusy || Boolean(deleteCandidate);
+  $: workspaceBlocked = !closeReady || closing || tabCloseBusy || Boolean(deleteCandidates);
   const editsBlocked = () => !closeReady || close.isBlocked() || tabCloseBusy;
   const closeSidebar = (owner = sidebarOwner) => {
     if (!sidebarOpen || owner !== sidebarOwner) return;
@@ -156,7 +157,7 @@ The project stays in Recent either way.`,
     }
   };
   $: if (closing) fileDrop.clear();
-  $: if (closing) deleteCandidate = null;
+  $: if (closing) deleteCandidates = null;
   const logOrigins = new Map<string, LogOrigins>();
 
   function openLogResults(args: import('./lib/generated/engine').OpenLogsPayload) {
@@ -207,8 +208,11 @@ The project stays in Recent either way.`,
     showToast(event.detail.message, event.detail.tone);
   };
 
+  function canLeaveView() {
+    return header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
+  }
   function canAutoNavigate() {
-    return !tabCloseBusy && header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
+    return !tabCloseBusy && canLeaveView();
   }
   const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, startLogResults } =
     createResultTabs(backend, projectController, {
@@ -289,41 +293,61 @@ The project stays in Recent either way.`,
     }
   };
 
-  const requestDeleteProject = (projectId: string) => {
-    if (editsBlocked() || deleteCandidate || $projectState.deletingProjectIds.includes(projectId)) return;
-    if (projectId === $projectState.selectedProjectId && !canLeaveProject()) return;
-    const project = projectsById.get(projectId);
-    if (project) deleteCandidate = { id: projectId, name: recentLabels.get(projectId) || project.meta.source_file_name || project.meta.name };
+  const requestDeleteProjects = (ids: string[]) => {
+    if (editsBlocked() || deleteCandidates) return;
+    const selected = new Set(ids);
+    const targets = $projectState.projects
+      .filter(({ meta }) => selected.has(meta.id) && !$projectState.deletingProjectIds.includes(meta.id)
+        && !$projectState.temporaryProjectIds.includes(meta.id))
+      .map(({ meta }) => ({ id: meta.id, name: recentLabels.get(meta.id) || meta.source_file_name || meta.name }));
+    if (!targets.length || (targets.some(item => item.id === $projectState.selectedProjectId) && !canLeaveProject())) return;
+    deleteCandidates = targets;
   };
 
-  const confirmDeleteProject = () => {
-    const candidate = deleteCandidate;
-    deleteCandidate = null;
-    if (candidate) void deleteProject(candidate.id);
-  };
-
-  const deleteProject = async (projectId: string) => {
-    if (editsBlocked() || (projectId === $projectState.selectedProjectId && !canLeaveProject())) return;
-    if ($extractState.pending?.request.projectId === projectId) extractions.cancel();
-    if ($pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
+  const confirmDeleteProjects = async () => {
+    const targets = deleteCandidates;
+    deleteCandidates = null;
+    if (!targets || editsBlocked()) return;
+    const active = $projectState.selectedProjectId;
+    if (targets.some(item => item.id === active) && !canLeaveProject()) return;
+    // Keep the active view until its remaining neighbors are known.
+    targets.sort((a, b) => Number(a.id === active) - Number(b.id === active));
+    if (targets.length > 1) tabCloseBusy = true;
     try {
       await acceptSave(async () => {
         captureActive();
-        const result = await projectController.deleteProject(projectId, tick, {
-          beforeRestoreSelection: () => {
-            if (close.isBlocked() || deleteCandidate || activeView?.unsavedDraftMessage() || !canAutoNavigate()) return false;
-            captureActive();
-            return true;
-          },
-        });
-        showToast(result?.adjacentLoadFailed ? 'Project deleted. Could not open the next tab.' : 'Project deleted.',
-          result?.adjacentLoadFailed ? 'error' : 'success');
+        let adjacentLoadFailed = false;
+        const failures: string[] = [];
+        for (const { id, name } of targets) {
+          if ($extractState.pending?.request.projectId === id) extractions.cancel();
+          if ($pendingAnalysisTab?.projectId === id) cancelAnalysisTab();
+          try {
+            const result = await projectController.deleteProject(id, tick, {
+              beforeRestoreSelection: () => {
+                if (close.isBlocked() || deleteCandidates || activeView?.unsavedDraftMessage() || !canLeaveView()) return false;
+                captureActive();
+                return true;
+              },
+            });
+            adjacentLoadFailed ||= !!result?.adjacentLoadFailed;
+          } catch (error) {
+            failures.push(name + ' — ' + errorMessage(error, 'Could not delete project.'));
+          }
+        }
         await tick();
+        const count = targets.length - failures.length;
+        const summary = targets.length === 1 ? 'Project deleted.' : formatCount(count, 'project') + ' deleted.';
+        if (failures.length) {
+          const detail = targets.length === 1 ? 'Failed to delete project.' : summary + ' ' + failures.length + ' failed.';
+          throw new Error(detail + ' ' + failures[0]);
+        }
+        showToast(summary + (adjacentLoadFailed ? ' Could not open the next tab.' : ''), adjacentLoadFailed ? 'error' : 'success');
       });
     } catch (error) {
       console.error(error);
-      const detail = errorMessage(error, '');
-      showToast(detail ? `Failed to delete project. ${detail}` : 'Failed to delete project.', 'error');
+      showToast(errorMessage(error, 'Failed to delete projects.'), 'error');
+    } finally {
+      if (targets.length > 1) tabCloseBusy = false;
     }
   };
 
@@ -377,14 +401,15 @@ The project stays in Recent either way.`,
     if (projectId === $projectState.selectedProjectId) activeView?.jumpFromLog(projectId, rowIndex);
   }
 
-  const handleSelectProject = async (projectId: string) => {
+  const handleSelectProject = async (selection: string | string[]) => {
+    const projectId = typeof selection === 'string' ? selection : selection[0];
     if (editsBlocked() || (projectId !== $projectState.selectedProjectId && !canLeaveProject())) return;
     const owner = sidebarOpen ? claimSidebar(projectId) : null;
     try {
       await acceptSave(async () => {
         captureActive();
         await readProject(async () => {
-          const ready = await projectController.selectProject(projectId);
+          const ready = await projectController.selectProject(selection);
           if (ready && owner !== null) closeSidebar(owner);
         }, 'Failed to load project data.');
         await tick();
@@ -581,11 +606,11 @@ The project stays in Recent either way.`,
       canCreateProject={$canCreateProject}
       on:descriptionChange={(e) => projectController.setPendingDescription(e.detail)}
       on:delimiterChange={(e) => projectController.setPendingDelimiter(e.detail.path, e.detail.delimiter)}
-      on:columnsChange={(e) => projectController.setPendingColumns(e.detail.path, e.detail.selection)}
+      on:columnsChange={(e) => projectController.setPendingColumns(e.detail.paths, e.detail.selection)}
       on:restoreAnnotationsChange={(e) => projectController.setPendingRestoreAnnotations(e.detail)}
       on:importOptionsChange={(e) => projectController.setPendingImportOptions(e.detail)}
-      on:selectProject={(e) => handleSelectProject(e.detail)}
-      on:deleteProject={(e) => requestDeleteProject(e.detail)}
+      on:openProjects={(e) => handleSelectProject(e.detail)}
+      on:deleteProjects={(e) => requestDeleteProjects(e.detail)}
       on:pickCsv={pickCsv}
       on:createProject={createProject}
       on:cancelImport={cancelImport}
@@ -674,8 +699,8 @@ The project stays in Recent either way.`,
   </div>
 </div>
 
-{#if deleteCandidate}
-  <DeleteProjectDialog name={deleteCandidate.name} on:cancel={() => deleteCandidate = null} on:confirm={confirmDeleteProject} />
+{#if deleteCandidates}
+  <DeleteProjectDialog names={deleteCandidates.map(item => item.name)} on:cancel={() => deleteCandidates = null} on:confirm={confirmDeleteProjects} />
 {/if}
 
 {#if $fileDropState}<FileDropOverlay state={$fileDropState} />{/if}

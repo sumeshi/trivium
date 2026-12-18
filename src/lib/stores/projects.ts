@@ -101,12 +101,16 @@ export function createProjectController(
     });
   }
 
-  function setPendingColumns(path: string, selection: ImportColumns) {
+  function setPendingColumns(paths: readonly string[], selection: ImportColumns) {
     state.update(value => {
-      if (value.creating || !value.pendingFilePaths.includes(path)) return value;
+      if (value.creating) return value;
+      const targets = new Set(paths);
       const pendingColumns = new Map(value.pendingColumns);
-      if (selection.excluded.length) pendingColumns.set(path, selection);
-      else pendingColumns.delete(path);
+      for (const path of value.pendingFilePaths) {
+        if (!targets.has(path)) continue;
+        if (selection.excluded.length) pendingColumns.set(path, selection);
+        else pendingColumns.delete(path);
+      }
       return { ...value, pendingColumns };
     });
   }
@@ -226,30 +230,70 @@ export function createProjectController(
     }
   }
 
-  function duplicatePrompt(current: ProjectsState, project?: ProjectSummary) {
-    const meta = project?.meta;
-    if (!confirmDuplicate || !meta?.source_sha256 || current.openProjectIds.includes(meta.id)) return;
-    const match = current.projects.find(({ meta: other }) => other.source_sha256 === meta.source_sha256
-      && current.openProjectIds.includes(other.id) && !temporaryProjects.has(other.id));
-    if (match) return confirmDuplicate(meta.source_file_name || meta.name, match.meta.source_file_name || match.meta.name);
+  function openHashes(current: ProjectsState, open = new Set(current.openProjectIds)) {
+    const hashes = new Map<string, string>();
+    for (const { meta } of current.projects) {
+      if (meta.source_sha256 && open.has(meta.id) && !temporaryProjects.has(meta.id)) {
+        hashes.set(meta.source_sha256, meta.source_file_name || meta.name);
+      }
+    }
+    return hashes;
   }
 
-  /** Reports whether this selection has published a ready case. */
-  async function selectProject(projectId: string): Promise<boolean> {
-    if (deletingProjects.has(projectId)) throw new Error("This project is being deleted. Wait for it to finish.");
+  function duplicatePrompt(hashes: Map<string, string>, { meta }: ProjectSummary) {
+    const match = meta.source_sha256 && hashes.get(meta.source_sha256);
+    if (match) return confirmDuplicate?.(meta.source_file_name || meta.name, match);
+  }
+
+  function activateProject(projectId: string) {
     const current = get(state);
     if (current.selectedProjectId === projectId && (current.projectDetail || current.isLoadingDetail)) {
       // Reselecting a tab claims navigation without invalidating its pending read.
       navigationRevision += 1;
       return current.projectDetail !== null;
     }
-    if (!current.openProjectIds.includes(projectId)) {
-      const revision = navigationRevision;
-      const prompt = duplicatePrompt(current, current.projects.find(item => item.meta.id === projectId));
-      if (prompt && (!await prompt || revision !== navigationRevision || deletingProjects.has(projectId)
-        || !get(state).projects.some(item => item.meta.id === projectId))) return false;
-    }
     return loadProjectDetail(projectId);
+  }
+
+  /** Only the first accepted tab needs a detail read. */
+  async function selectProject(selection: string | readonly string[]): Promise<boolean> {
+    const revision = navigationRevision;
+    const current = get(state);
+    if (typeof selection === "string") {
+      if (deletingProjects.has(selection)) throw new Error("This project is being deleted. Wait for it to finish.");
+      if (current.openProjectIds.includes(selection) || !current.projects.some(item => item.meta.id === selection)) {
+        return activateProject(selection);
+      }
+    }
+    const ids = typeof selection === "string" ? [selection] : selection;
+    const projects = new Map(current.projects.map(project => [project.meta.id, project]));
+    const open = new Set(current.openProjectIds);
+    const hashes = openHashes(current, open);
+    const accepted: string[] = [];
+    for (const id of new Set(ids)) {
+      const project = projects.get(id);
+      if (!project || temporaryProjects.has(id) || deletingProjects.has(id)) continue;
+      if (!open.has(id)) {
+        const prompt = duplicatePrompt(hashes, project);
+        if (prompt) {
+          const proceed = await prompt;
+          if (disposed || navigationRevision !== revision || !canAutoNavigate()) return false;
+          if (!proceed) continue;
+        }
+        const { meta } = project;
+        if (meta.source_sha256) hashes.set(meta.source_sha256, meta.source_file_name || meta.name);
+      }
+      accepted.push(id);
+    }
+    const latest = get(state);
+    const existing = latest.projects === current.projects ? projects : new Set(latest.projects.map(project => project.meta.id));
+    const targets = accepted.filter(id => existing.has(id) && !deletingProjects.has(id));
+    if (!targets.length) return false;
+    if (targets.length > 1) {
+      const openProjectIds = [...new Set([...latest.openProjectIds, ...targets])];
+      state.update(value => ({ ...value, openProjectIds }));
+    }
+    return activateProject(targets[0]);
   }
 
   /** A generated CSV is already imported; opening it needs no second import. */
@@ -350,7 +394,7 @@ export function createProjectController(
           importRequestId = null;
           let open = true;
           try {
-            const prompt = duplicatePrompt(get(state), summary);
+            const prompt = duplicatePrompt(openHashes(get(state)), summary);
             if (prompt) open = await prompt;
           } catch (error) {
             open = false;

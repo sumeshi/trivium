@@ -110,7 +110,7 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         web.named("Delete", ".delete-project-dialog")
         wait_for(lambda: web.script("return !!window.__workspaceHold?.ready;"), bool, "real deletion reply is held after storage finishes")
         deleted = True
-        pending = web.script("const row=arguments[0];return {busy:row?.getAttribute('aria-busy'),disabled:row?.querySelector('.project-card').disabled,trashDisabled:row?.querySelector('.delete-button').disabled,text:row?.textContent};", _recent(web, name))
+        pending = web.script("const row=arguments[0];return {busy:row?.getAttribute('aria-busy'),disabled:row?.querySelector('.project-card').disabled,trashDisabled:row?.querySelector('button[aria-label^=Delete]').disabled,text:row?.textContent};", _recent(web, name))
         assert pending["busy"] == "true" and pending["disabled"] and pending["trashDisabled"] and "Deleting" in pending["text"], pending
         assert not web.script("return !!document.querySelector(arguments[0]);", f"#project-tab-{owner}"), "Only a confirmed delete closes its tab"
         assert not any(project["meta"]["id"] == owner for project in web.saved_projects()), "The held reply follows the real storage deletion"

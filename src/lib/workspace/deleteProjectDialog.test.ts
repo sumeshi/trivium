@@ -4,7 +4,7 @@ import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 test('delete confirmation never treats a stray Enter as approval and Escape only cancels', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 const Dialog=await compileHeadless('app/DeleteProjectDialog');
-const dialog=await mountHeadless(Dialog,{name:'evidence.csv'});
+const dialog=await mountHeadless(Dialog,{names:['evidence.csv','other.csv']});
 const events=[];
 dialog.$on('cancel',()=>events.push('cancel'));
 dialog.$on('confirm',()=>events.push('confirm'));
@@ -22,7 +22,7 @@ dialog.$destroy();
 test('delete confirmation traps keyboard focus including WebKit Shift+Tab', () => runSvelteTest(String.raw`
 globalThis.HTMLElement=class {};
 const Dialog=await compileHeadless('app/DeleteProjectDialog');
-const dialog=await mountHeadless(Dialog,{name:'evidence.csv'});
+const dialog=await mountHeadless(Dialog,{names:['evidence.csv']});
 const focus=[];
 const first={focus(){focus.push('cancel');}},last={focus(){focus.push('delete');}};
 dialog.$inject_state({dialog:{querySelectorAll:()=>[first,last]}});

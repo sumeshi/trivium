@@ -1,0 +1,98 @@
+"""A mixed import followed by reopening and deleting a subset from Recent."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from checks.files.import_recovery import _install_picker
+from checks.workspace.feedback import _settle
+from fixture_cleanup import wait_for_tab_closed
+from native_file_picker import approve_test_input
+from row_navigation import wait_for
+
+
+def verify_recent_batch(web, root: Path, evidence: Path) -> None:
+    previous, total = web.query(), web.state()["total"]
+    sources = {
+        root / "Security-01.csv": b"Time,EventID,User,Raw\n09:41,4624,alice,first\n",
+        root / "Security-02.csv": b"Time,EventID,User,Raw\n09:42,4625,bob,second\n",
+        root / "Proxy.csv": b"Time,Host,User,Raw\n09:43,proxy,alice,third\n",
+    }
+    web.close_drawer()
+    web.named("Open project menu")
+    _install_picker(web)
+    try:
+        for path, contents in sources.items():
+            path.write_bytes(contents)
+        web.script("window.__recoveryPicker.path=arguments[0];", [approve_test_input(web, path) for path in sources])
+        web.named("Choose files", ".workspace-drawer")
+    finally:
+        web.script("window.__recoveryPicker.restore();delete window.__recoveryPicker;")
+    web.named("Preview import", ".workspace-drawer")
+    web.named("Choose columns to import", ".workspace-drawer")
+    web.tap(web.node('#import-columns label[title="Raw"]'))
+    web.press("\ue00c")
+    web.named("Apply to matching files", ".import-preview")
+    wait_for(lambda: web.script("return [...document.querySelectorAll('.pending-files button')].map(e=>e.querySelector('.column-count')?.textContent??null)"),
+             lambda counts: counts == ["3/4 columns", "3/4 columns", None],
+             "only complete matching headers share the selection")
+    _settle(web)
+    web.screenshot(evidence / "import-matching-columns.png")
+    web.named("Import and open", ".workspace-drawer")
+    wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer')"), bool, "multiple logs imported")
+    web.results(1)
+    saved = {item["meta"]["source_file_name"]: item["meta"] for item in web.saved_projects()}
+    projects = [saved[path.name] for path in sources]
+    assert [[c["label"] for c in meta["columns"]] for meta in projects] == [
+        ["Time", "EventID", "User"], ["Time", "EventID", "User"], ["Time", "Host", "User", "Raw"]]
+    for meta in projects[:2]:
+        web.named("Close " + meta["source_file_name"])
+        wait_for_tab_closed(web, meta["id"])
+
+    def open_recent():
+        web.named("Open project menu")
+        wait_for(lambda: web.script("const d=document.querySelector('.workspace-drawer');return d&&!d.getAnimations().some(a=>a.pending||a.playState==='running')"),
+                 bool, "Recent is stationary")
+
+    def select(metas):
+        for meta in metas:
+            web.click(web.node(f'input[aria-label="Select {meta["name"]}"]'))
+
+    open_recent()
+    select(projects[:1])
+    all_projects = web.node('input[aria-label="Select all recent projects"]')
+    assert web.script("return arguments[0].indeterminate", all_projects)
+    web.click(all_projects)
+    assert web.script("return !document.querySelector('.project-row input:not(:checked)')")
+    web.click(all_projects)
+    assert web.script("return !document.querySelector('.project-row input:checked')")
+    select(projects[:2])
+    web.screenshot(evidence / "recent-selection.png")
+    start = web.checkpoint()
+    web.named("Open selected projects")
+    wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer')"), bool, "selected projects opened")
+    web.results(1)
+    assert len([entry for entry in web.trace(after=start) if entry["name"] == "load_project"]) == 1
+    for meta in projects:
+        web.node("#project-tab-" + meta["id"])
+
+    open_recent()
+    select(projects)
+    start = web.checkpoint()
+    web.named("Delete selected projects")
+    web.node(".delete-project-dialog")
+    names = web.script("return [...document.querySelectorAll('.delete-project-name')].map(e=>e.textContent)")
+    assert sorted(names) == sorted(meta["source_file_name"] for meta in projects), names
+    web.screenshot(evidence / "recent-confirmation.png")
+    web.named("Cancel", ".delete-project-dialog")
+    assert not any(entry["name"] == "delete_project" for entry in web.trace(after=start))
+    web.named("Delete selected projects")
+    web.named("Delete", ".delete-project-dialog")
+    wait_for_tab_closed(web, projects[0]["id"])
+    web.applied(**previous)
+    web.results(total)
+    deleted = [entry["request"]["projectId"] for entry in web.trace(after=start) if entry["name"] == "delete_project"]
+    assert sorted(deleted) == sorted(meta["id"] for meta in projects)
+    assert not any(item["meta"]["id"] in deleted for item in web.saved_projects())
+    assert all(path.read_bytes() == contents for path, contents in sources.items())
+    web.named("Close workspace menu", ".workspace-drawer")
+    wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer')"), bool, "Recent closes")

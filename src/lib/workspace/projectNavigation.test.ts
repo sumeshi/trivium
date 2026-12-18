@@ -1009,27 +1009,64 @@ app.$inject_state({activeView:{
  unsavedDraftMessage:()=>dirty ? 'Save or discard your IOC rules.' : null,
  canAutoNavigate:()=>!dirty, focusUnsavedDraft(){focused++;}, snapshotSession:()=>null,
 }});
-state.requestDeleteProject('b');
-assert.equal(app.$capture_state().deleteCandidate,null);
+state.requestDeleteProjects(['b']);
+assert.equal(app.$capture_state().deleteCandidates,null);
 assert.deepEqual(deleted,[]);
 assert.equal(focused,1);
 assert.equal(get(state.projectState).selectedProjectId,'b');
 
 dirty=false;
-state.requestDeleteProject('b');
-assert.equal(app.$capture_state().deleteCandidate.id,'b');
+state.requestDeleteProjects(['b']);
+assert.equal(app.$capture_state().deleteCandidates[0].id,'b');
 dirty=true;
-await state.confirmDeleteProject();
+await state.confirmDeleteProjects();
 assert.deepEqual(deleted,[],'confirmation cannot bypass the current draft guard');
 assert.equal(focused,2);
 assert.equal(get(state.projectState).selectedProjectId,'b');
 
-state.requestDeleteProject('a');
-assert.equal(app.$capture_state().deleteCandidate.id,'a','the dirty active tab does not own an inactive project');
-state.confirmDeleteProject();
+state.requestDeleteProjects(['a']);
+assert.equal(app.$capture_state().deleteCandidates[0].id,'a','the dirty active tab does not own an inactive project');
+state.confirmDeleteProjects();
 await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(deleted,['a']);
 assert.equal(get(state.projectState).selectedProjectId,'b');
+app.$destroy();clearMocks();
+`));
+
+test('Recent checks the whole selection for drafts and retains only failed projects on partial deletion', () => runSvelteTest(appFixture + String.raw`
+const {toast}=await import('./src/lib/utils/toast.ts');
+await state.handleSelectProject(['b','a']);
+let dirty=true;
+app.$inject_state({activeView:{
+ unsavedDraftMessage:()=>dirty ? 'Unsaved note' : null,canAutoNavigate:()=>!dirty,
+ focusUnsavedDraft(){},snapshotSession:()=>null,
+}});
+state.requestDeleteProjects(['a','b']);
+assert.equal(app.$capture_state().deleteCandidates,null);
+dirty=false;
+state.requestDeleteProjects(['a','b']);
+dirty=true;
+await state.confirmDeleteProjects();
+assert.deepEqual(deleted,[]);
+dirty=false;
+state.requestDeleteProjects(['b','a','a']);
+mockIPC((command,args)=>{
+ const id=args.request?.projectId;
+ if(command==='load_project')return detail(id);
+ if(command==='delete_project'){
+   deleted.push(id);
+   if(id==='a')throw {deleteError:'Locked'};
+   return;
+ }
+ throw Error('Unexpected command '+command);
+});
+await state.confirmDeleteProjects();
+assert.deepEqual(deleted,['a','b']);
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.equal(get(state.projectState).selectedProjectId,'a');
+assert.deepEqual(get(state.projectState).projects.map(item=>item.meta.id),['a']);
+assert.equal(app.$capture_state().tabCloseBusy,false);
+assert.match(get(toast).message,/1 project deleted.*1 failed.*Locked/);
 app.$destroy();clearMocks();
 `));
 
@@ -1049,7 +1086,8 @@ mockIPC((command,args)=>{
  if(command==='cancel_request_jobs')return 0;
  throw Error('Unexpected command '+command);
 });
-const deleting=state.deleteProject('a');
+state.requestDeleteProjects(['a']);
+const deleting=state.confirmDeleteProjects();
 await started;
 assert.equal(get(state.projectState).selectedProjectId,'b');
 let snapshots=0;
@@ -1086,7 +1124,8 @@ mockIPC((command,args)=>{
  if(command==='finish_app_close'){finished++;return;}
  throw Error('Unexpected command '+command);
 });
-const deleting=state.deleteProject('a');
+state.requestDeleteProjects(['a']);
+const deleting=state.confirmDeleteProjects();
 await checking;
 assert.equal(get(state.projectState).selectedProjectId,'b');
 assert.deepEqual(get(state.projectState).openProjectIds,['b']);

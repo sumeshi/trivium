@@ -94,6 +94,41 @@ test("saved IOC definitions update only the active case metadata without reopeni
   controller.dispose();
 });
 
+test("Recent appends unique tabs, checks duplicates within the batch and loads only its first selection", async () => {
+  const loaded: string[] = [], prompts: string[][] = [];
+  const { backend, projects } = fixture({ loadProject: async id => { loaded.push(id); return detail(id); } });
+  projects[0].meta.source_sha256 = projects[1].meta.source_sha256 = "a".repeat(64);
+  const controller = createProjectController(backend, undefined, async (...names) => {
+    prompts.push(names);
+    return prompts.length > 1;
+  });
+  await controller.loadProjects();
+  await controller.selectProject("c");
+  await controller.adoptTemporaryProject(summary("temporary"), false);
+  await controller.selectProject(["missing", "temporary", "a", "b", "a", "c"]);
+  assert.deepEqual(get(controller.state).openProjectIds, ["c", "temporary", "a"]);
+  assert.equal(get(controller.state).selectedProjectId, "a");
+  await controller.selectProject(["a", "b", "c"]);
+  assert.deepEqual(get(controller.state).openProjectIds, ["c", "temporary", "a", "b"]);
+  assert.deepEqual(loaded, ["c", "a"]);
+  assert.deepEqual(prompts, [["b.csv", "a.csv"], ["b.csv", "a.csv"]]);
+  controller.dispose();
+});
+
+test("late duplicate confirmation cannot take over a newer selection or add partial tabs", async () => {
+  const { backend, projects } = fixture();
+  projects[0].meta.source_sha256 = projects[1].meta.source_sha256 = "a".repeat(64);
+  const held = deferred<boolean>();
+  const controller = createProjectController(backend, undefined, () => held.promise);
+  await controller.loadProjects();
+  const opening = controller.selectProject(["a", "b"]);
+  await controller.selectProject("c");
+  held.resolve(true);
+  assert.equal(await opening, false);
+  assert.deepEqual(get(controller.state).openProjectIds, ["c"]);
+  controller.dispose();
+});
+
 test("opening and closing compact tabs never deletes saved projects or caches inactive rows", async () => {
   const { controller, deleted } = fixture();
   await controller.loadProjects();

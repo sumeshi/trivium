@@ -28,7 +28,7 @@ The macOS builds are ad-hoc signed and haven’t been notarized by Apple. If mac
 ### Log viewer
 
 Open multiple logs in separate tabs. Pin, hide, resize, or reorder columns to keep important fields in view. Inspect a full record, including nested JSON, without scrolling across a wide table.  
-Preview files and choose which columns to keep. Fields that first appear after the sample are kept. You can also set the encoding, CSV delimiter, and headers, or recover readable rows from malformed files.
+Preview files and choose which columns to keep. Reuse the selection across files with the same column names and order. Fields that first appear after the sample are kept. You can also set the encoding, CSV delimiter, and headers, or recover readable rows from malformed files.
 
 ### Search & filter
 
@@ -91,7 +91,7 @@ Right-click a tab and choose **Unified timeline** to combine logs in chronologic
 
 ### Save & export
 
-Trivium automatically saves imported logs, filters, and annotations in local projects. Closing a temporary tab discards its results and annotations.
+Trivium automatically saves imported logs, filters, and annotations in local projects. Select multiple projects in **Recent** to open or delete them together. Closing a temporary tab discards its results and annotations.
 
 Export all rows, filtered results, or a selection to CSV, with or without annotations. CSV export preserves source values and does not redact sensitive data.
 

@@ -1,0 +1,256 @@
+<script lang="ts">
+  import { createEventDispatcher } from 'svelte';
+  import { formatCount } from '../../utils/formatCount';
+  import { shortSha } from '../../imports/importOptions';
+  import type { ProjectSummary } from '../../types';
+  import PanelAction from '../PanelAction.svelte';
+
+  export let projects: ProjectSummary[];
+  export let recentLabels: ReadonlyMap<string, string>;
+  export let selectedProjectId: string | null;
+  export let deletingProjectIds: string[];
+  export let isLoadingProjects: boolean;
+  export let projectsError: string;
+
+  const dispatch = createEventDispatcher<{ openProjects: string[]; deleteProjects: string[]; loadProjects: void }>();
+  let selected = new Set<string>();
+  let selectAll: HTMLInputElement;
+  $: available = projects.map(project => project.meta.id).filter(id => !deletingProjectIds.includes(id));
+  $: checked = available.filter(id => selected.has(id));
+  $: if (selectAll) selectAll.indeterminate = checked.length > 0 && checked.length < available.length;
+
+  function toggle(id: string, value: boolean) {
+    const next = new Set(checked);
+    if (value) next.add(id);
+    else next.delete(id);
+    selected = next;
+  }
+
+  const formatCreatedAt = (timestamp: string) => {
+    const date = new Date(timestamp);
+    if (!timestamp || !Number.isFinite(date.getTime())) return '—';
+    const two = (value: number) => String(value).padStart(2, '0');
+    const year = String(date.getFullYear()).padStart(4, '0');
+    return `${year}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+  };
+
+  const truncateText = (text: string, length: number) => {
+    return text.length > length ? `${text.slice(0, length)}…` : text;
+  };
+</script>
+
+<section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}>
+  <div class="section-head">
+    {#if projects.length}
+      <input type="checkbox" bind:this={selectAll} aria-label="Select all recent projects" title="Select all recent projects"
+        disabled={!available.length} checked={available.length > 0 && checked.length === available.length}
+        on:change={event => selected = new Set(event.currentTarget.checked ? available : [])} />
+    {/if}
+    <h3>Recent</h3>
+    {#if checked.length}
+      <span class="project-count" role="status">{checked.length} selected</span>
+      <PanelAction icon="open" label="Open selected projects" on:click={() => dispatch('openProjects', checked)} />
+      <PanelAction icon="delete" label="Delete selected projects" on:click={() => dispatch('deleteProjects', checked)} />
+    {:else if isLoadingProjects && projects.length > 0}
+      <span class="project-count" role="status">Refreshing…</span>
+    {/if}
+    <PanelAction icon="reload" label="Refresh projects" disabled={isLoadingProjects}
+      on:click={() => dispatch('loadProjects')} />
+  </div>
+
+  {#if projectsError}
+    <p class="project-load-error" role="alert">{projectsError}</p>
+  {/if}
+  {#if isLoadingProjects && projects.length === 0}
+    <p class="empty-list">Loading projects…</p>
+  {:else if projects.length === 0 && !projectsError}
+    <div class="empty-list">
+      <p>No projects yet.</p>
+    </div>
+  {:else if projects.length > 0}
+    <ul class="project-list">
+      {#each projects as project (project.meta.id)}
+        {@const label = recentLabels.get(project.meta.id) ?? project.meta.name}
+        {@const deleting = deletingProjectIds.includes(project.meta.id)}
+        <li class="project-row" aria-busy={deleting}>
+          <input type="checkbox" aria-label={'Select ' + label} disabled={deleting}
+            checked={!deleting && selected.has(project.meta.id)} on:change={event => toggle(project.meta.id, event.currentTarget.checked)} />
+          <button
+            type="button"
+            class="project-card"
+            class:selected={project.meta.id === selectedProjectId}
+            disabled={deleting}
+            on:click={() => dispatch('openProjects', [project.meta.id])}
+          >
+            <div class="project-top">
+              <span class="project-name" title={project.meta.source_path || project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
+              <span class="project-date">
+                {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
+              </span>
+            </div>
+            {#if project.meta.source_sha256 || label !== project.meta.name}
+              <div class="project-hash" title={project.meta.source_sha256 ? `SHA-256: ${project.meta.source_sha256}` : undefined}>
+                {#if project.meta.source_sha256}
+                  <code>{shortSha(project.meta.source_sha256)}</code>
+                {/if}
+                {#if label !== project.meta.name}
+                  <code title={project.meta.id}>{label.slice(project.meta.name.length)}</code>
+                {/if}
+              </div>
+            {/if}
+            {#if project.meta.description}
+              <p class="project-desc">{truncateText(project.meta.description, 70)}</p>
+            {/if}
+            <div class="project-stats">
+              <span>{formatCount(project.meta.total_records, 'row')}</span>
+              <span class="project-flagged">{project.meta.flagged_records} flagged</span>
+              {#if project.meta.created_with_version}
+                <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
+              {/if}
+            </div>
+          </button>
+          <PanelAction icon="delete" label={'Delete ' + label} disabled={deleting}
+            on:click={() => dispatch('deleteProjects', [project.meta.id])} />
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
+
+<style>
+  .project-load-error { max-height: 9rem; flex-shrink: 0; overflow-y: auto; white-space: pre-line; margin: 0; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
+  .project-count { color: var(--muted); font-size: 11px; }
+  .project-card:disabled { opacity: .6; cursor: progress; }
+
+  .project-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .section-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .section-head input { margin-right: 4px; }
+
+  .section-head h3 {
+    margin: 0 auto 0 0;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .empty-list {
+    margin: 0;
+    padding: 18px 2px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .empty-list p {
+    margin: 0 0 4px;
+  }
+
+  .project-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .project-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    scroll-margin-top: 32px;
+  }
+
+  .project-row input { margin-right: 4px; }
+
+  .project-row :global(.icon-button) { color: var(--muted); }
+
+  .project-card {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 11px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+    text-align: left;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+
+  .project-card:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-weak);
+  }
+
+  .project-card.selected {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+  }
+
+  .project-top {
+    display: flex;
+    width: 100%;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .project-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .project-date {
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+  }
+
+  .project-desc {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .project-hash { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; }
+  .project-hash code { font: 10.5px var(--font-mono); white-space: nowrap; }
+
+  .project-stats {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+
+  .project-version {
+    margin-left: auto;
+    font-family: var(--font-mono);
+  }
+</style>

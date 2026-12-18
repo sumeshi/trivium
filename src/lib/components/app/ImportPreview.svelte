@@ -4,6 +4,7 @@
   import type { ImportOptions } from '../../types';
   import { importFileName, isCsvSource, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import { createImportPreview } from '../../imports/importPreview';
+  import { formatCount } from '../../utils/formatCount';
   import { columnDisplayNames } from '../../columns/columnLabelFilter';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
@@ -13,9 +14,13 @@
   export let delimiter = '';
   export let options: ImportOptions;
   export let selection: ImportColumns | undefined = undefined;
+  export let paths: readonly string[] = [];
+  export let delimiters: ReadonlyMap<string, string> = new Map();
+  export let hasColumnChoices = false;
+  export let matching = false;
   export let restoreAnnotations = false;
   export let disabled = false;
-  const dispatch = createEventDispatcher<{ delimiter: string; columnsChange: { path: string; selection: ImportColumns } }>();
+  const dispatch = createEventDispatcher<{ delimiter: string; columnsChange: { paths: string[]; selection: ImportColumns } }>();
   const preview = createImportPreview(backend);
   const { state } = preview;
   let expanded = false;
@@ -35,10 +40,29 @@
   $: excluded = new Set(selection?.excluded.map(([index]) => String(index)));
   function chooseColumns(ids: Set<string>) {
     if (!path) return;
-    dispatch('columnsChange', { path, selection: {
+    dispatch('columnsChange', { paths: [path], selection: {
       total: sources.length,
       excluded: Array.from(ids, id => [Number(id), sources[Number(id)]]),
     } });
+  }
+  let matchMessage = '';
+  $: if (!$state.result || choosing) matchMessage = '';
+  async function applyColumns() {
+    if (matching || !sources.length || excluded.size === sources.length) return;
+    matching = true;
+    matchMessage = '';
+    try {
+      const result = await preview.matchingFiles(paths, delimiters);
+      if (!result) return;
+      const { matches, failed } = result;
+      if (matches.length) {
+        dispatch('columnsChange', { paths: matches, selection: selection ?? { total: sources.length, excluded: [] } });
+      }
+      matchMessage = matches.length ? 'Applied to ' + formatCount(matches.length, 'other file') + '.' : 'No other matches.';
+      if (failed) matchMessage += ' Could not check ' + formatCount(failed, 'file') + '.';
+    } finally {
+      matching = false;
+    }
   }
   $: headings = columnDisplayNames($state.result?.columns ?? []);
   $: fileName = importFileName(path ?? '');
@@ -53,14 +77,14 @@
 
 <details class="import-preview" bind:open={expanded}>
   <summary aria-label="Preview import" aria-disabled={disabled || !path}
-    on:click={(event) => { if (disabled || !path) event.preventDefault(); }}>Preview{#if !expanded && selection} ({selection.total - selection.excluded.length}/{selection.total} columns){/if}</summary>
+    on:click={(event) => { if (disabled || !path) event.preventDefault(); }}>Preview{#if !expanded && selection}{` (${selection.total - selection.excluded.length}/${selection.total} columns)`}{/if}</summary>
   {#if expanded && path}
-    <section aria-label="Import preview" aria-busy={$state.loading}>
+    <section aria-label="Import preview" aria-busy={$state.loading || matching}>
       <div class="preview-heading">
         <span title={path}>{fileName}</span>
         {#if sources.length}
           <ColumnPicker compact inverted id="import-columns" label="Columns" heading="Columns to import"
-            {columns} {labels} selection={excluded} bind:open={choosing} {disabled}
+            {columns} {labels} selection={excluded} bind:open={choosing} disabled={disabled || matching}
             on:open={() => pickerOwner = sourceKey}
             on:change={event => chooseColumns(event.detail)} />
         {/if}
@@ -72,7 +96,7 @@
       {/if}
       {#if $state.result}
         {#if suggestion !== null && suggestion !== undefined && suggestion !== (delimiter || ',')}
-          <button type="button" class="delimiter-suggestion" disabled={disabled}
+          <button type="button" class="delimiter-suggestion" disabled={disabled || matching}
             on:click={applySuggestion}>
             Use {delimiterName(suggestion)} delimiter
           </button>
@@ -100,6 +124,12 @@
           <span>{$state.result.encoding}{$state.result.bom ? ' (BOM)' : ''}</span>
           {#if $state.result.truncated}<span>Limited sample</span>{/if}
         </div>
+        {#if paths.length > 1 && hasColumnChoices && excluded.size < sources.length && !choosing}
+          <button type="button" class="apply-columns" disabled={disabled || matching} on:click={applyColumns}>
+            {matching ? 'Checking files…' : 'Apply to matching files'}
+          </button>
+        {/if}
+        {#if matchMessage}<p class="preview-warning" role="status">{matchMessage}</p>{/if}
         {#each $state.result.warnings as warning}<p class="preview-warning">{warning}</p>{/each}
       {/if}
     </section>
@@ -122,5 +152,8 @@
   .preview-error, .preview-warning { margin: 5px 0; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
   .preview-error { color: var(--critical); }
   .preview-warning { color: var(--muted); }
-  .delimiter-suggestion { margin-bottom: 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); padding: 4px 7px; font-size: 10px; }
+  .delimiter-suggestion, .apply-columns { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--fg); padding: 4px 7px; font-size: 10px; }
+  .delimiter-suggestion { margin-bottom: 5px; }
+  .apply-columns { width: 100%; margin-top: 6px; font-size: 11px; }
+  button:hover:not(:disabled) { border-color: var(--accent-border); }
 </style>

@@ -85,6 +85,57 @@ test('turning preview off or closing its component cancels work and ignores late
   assert.equal(cancelled, 2);
 });
 
+test('matching compares full ordered sources with each file’s delimiter before excluding any columns', async () => {
+  const columns = ['', 'key', 'key', ...Array.from({ length: 18 }, (_, n) => String(n)), 'a'.repeat(90)];
+  const calls: string[] = [];
+  const preview = createImportPreview({
+    previewImport: async args => {
+      calls.push(args.path);
+      if (args.path === 'bad.csv') throw new Error('Unreadable');
+      if (args.path === 'other.csv') {
+        assert.equal(args.delimiter, ';');
+        assert.deepEqual(args.importOptions, defaultImportOptions());
+      }
+      const columnSources = [...columns];
+      if (args.path === 'long.csv') columnSources[21] += 'b';
+      if (args.path === 'reordered.csv') columnSources.reverse();
+      if (args.path === 'extra.csv') columnSources.push('last');
+      return { ...result('value'), columnSources };
+    },
+    cancelRequest: async () => 0,
+  });
+  const paths = ['source.csv', 'skip.json', 'reordered.csv', 'bad.csv', 'other.csv', 'long.csv', 'extra.csv'];
+  preview.configure({ path: paths[0], importOptions: { ...defaultImportOptions(), excludedColumns: [[2, 'key']] } });
+  await tick();
+  assert.deepEqual(calls, ['source.csv']);
+  assert.deepEqual(await preview.matchingFiles(paths, new Map([['other.csv', ';']])), { matches: ['other.csv'], failed: 1 });
+  assert.deepEqual(calls, paths.filter(path => path !== 'skip.json'));
+  preview.dispose();
+});
+
+test('changing the import selection cancels the batch without applying any earlier matches', async () => {
+  const held = deferred<ImportPreview>();
+  const cancelled: string[] = [], calls: string[] = [];
+  const sample = { ...result('sample'), columnSources: ['/a/b', '/a~1b'] };
+  const preview = createImportPreview({
+    previewImport: async ({ path }) => {
+      calls.push(path);
+      return path === 'held.json' ? held.promise : sample;
+    },
+    cancelRequest: async id => cancelled.push(id),
+  });
+  preview.configure({ path: 'source.jsonl' });
+  await tick();
+  const pending = preview.matchingFiles(['match.ndjson', 'held.json', 'last.jsonl'], new Map());
+  await tick();
+  preview.configure({ path: 'source.jsonl' }, 1);
+  held.resolve(sample);
+  assert.equal(await pending, undefined);
+  assert.equal(cancelled.length, 1);
+  assert.deepEqual(calls, ['source.jsonl', 'match.ndjson', 'held.json', 'source.jsonl']);
+  preview.dispose();
+});
+
 test('the preview starts collapsed and suggestions require explicit selection', () => runSvelteTest(String.raw`
 const Preview=await compileHeadless('app/ImportPreview');
 const calls=[];

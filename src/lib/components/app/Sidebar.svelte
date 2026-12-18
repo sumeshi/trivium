@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatCount } from '../../utils/formatCount';
+  import RecentProjects from './RecentProjects.svelte';
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, tick } from 'svelte';
@@ -8,7 +8,7 @@
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
-  import { defaultImportOptions, importFileName, isCsvSource, shortSha, type ImportColumns } from '../../imports/importOptions';
+  import { defaultImportOptions, importFileName, isCsvSource, type ImportColumns } from '../../imports/importOptions';
   import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
@@ -39,22 +39,11 @@
   let closeButton: HTMLButtonElement;
   const composition = createCompositionGuard();
   let selectedFile = '';
+  let matching = false;
   $: pendingFileName = importFileName(pendingFilePaths[0] ?? '');
   $: reviewPath = pendingFilePaths.includes(selectedFile) ? selectedFile : pendingFilePaths[0] ?? '';
   $: reviewDelimiter = pendingDelimiters.get(reviewPath) ?? '';
   $: csvSettingsRelevant = pendingFilePaths.some(isCsvSource);
-  const formatCreatedAt = (timestamp: string) => {
-    const date = new Date(timestamp);
-    if (!timestamp || !Number.isFinite(date.getTime())) return '—';
-    const two = (value: number) => String(value).padStart(2, '0');
-    const year = String(date.getFullYear()).padStart(4, '0');
-    return `${year}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
-  };
-
-  const truncateText = (text: string, length: number) => {
-    return text.length > length ? `${text.slice(0, length)}…` : text;
-  };
-
   const handleDescriptionInput = (event: Event) => {
     const nextValue = (event.target as HTMLInputElement | null)?.value ?? '';
     dispatch('descriptionChange', nextValue);
@@ -139,8 +128,11 @@
               {#each pendingFilePaths as path (path)}
                 {@const selection = pendingColumns.get(path)}
                 <li title={path}>
-                  <button type="button" aria-pressed={reviewPath === path} disabled={creating}
-                    on:click={() => { selectedFile = path; }}>{importFileName(path)}{#if selection} ({selection.total - selection.excluded.length}/{selection.total} columns){/if}</button>
+                  <button type="button" aria-pressed={reviewPath === path} disabled={creating || matching}
+                    on:click={() => { selectedFile = path; }}>
+                    <span>{importFileName(path)}</span>
+                    {#if selection}<span class="column-count">{selection.total - selection.excluded.length}/{selection.total} columns</span>{/if}
+                  </button>
                 </li>
               {/each}
             </ul>
@@ -165,7 +157,7 @@
                 aria-label="CSV delimiter"
                 value={reviewDelimiter === ',' ? '' : reviewDelimiter}
                 on:change={(event) => changeDelimiter(event.currentTarget.value)}
-                disabled={creating}
+                disabled={creating || matching}
               >
                 <option value="">Comma , (default)</option>
                 <option value={'\t'}>Tab</option>
@@ -179,7 +171,7 @@
         {#if csvSettingsRelevant}
           <label class="restore-annotations" title="Restore flags, notes, tags and bookmarks from the first six columns in Trivium's CSV export order. Leave off for ordinary source data.">
             <input type="checkbox" aria-label="Restore Trivium annotations"
-              checked={pendingRestoreAnnotations} disabled={creating || !pendingImportOptions.hasHeaders}
+              checked={pendingRestoreAnnotations} disabled={creating || matching || !pendingImportOptions.hasHeaders}
               on:change={(event) => dispatch('restoreAnnotationsChange', event.currentTarget.checked)} />
             <span>Restore Trivium annotations</span>
           </label>
@@ -187,17 +179,18 @@
 
         <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter} selectionRevision={importSelectionRevision}
           options={pendingImportOptions} disabled={creating}
+          paths={pendingFilePaths} delimiters={pendingDelimiters} hasColumnChoices={pendingColumns.size > 0} bind:matching
           selection={pendingColumns.get(reviewPath)}
           on:columnsChange
           restoreAnnotations={pendingRestoreAnnotations && pendingImportOptions.hasHeaders && isCsvSource(reviewPath)}
           on:delimiter={(event) => changeDelimiter(event.detail)} />
 
-        <ImportOptions options={pendingImportOptions} csv={csvSettingsRelevant} disabled={creating}
+        <ImportOptions options={pendingImportOptions} csv={csvSettingsRelevant} disabled={creating || matching}
           on:change={(event) => dispatch('importOptionsChange', event.detail)} />
 
         <button
           class="button primary full"
-          disabled={!canCreateProject || creating}
+          disabled={!canCreateProject || creating || matching}
           on:click={() => dispatch('createProject')}
         >
           {creating ? (cancellingImport ? 'Cancelling…' : importProgress ? `Importing ${importProgress.index} / ${importProgress.total}…` : 'Importing…') : 'Import and open'}
@@ -218,81 +211,8 @@
         {/if}
       </section>
 
-      <section class="project-section" aria-label="Recent projects" aria-busy={isLoadingProjects}>
-        <div class="section-head">
-          <h3>Recent</h3>
-          {#if isLoadingProjects && projects.length > 0}<span class="project-refresh-state" role="status">Refreshing…</span>{/if}
-          <PanelAction icon="reload" label="Refresh projects" disabled={isLoadingProjects}
-            on:click={() => dispatch('loadProjects')} />
-        </div>
-
-        {#if projectsError}
-          <p class="project-load-error" role="alert">{projectsError}</p>
-        {/if}
-        {#if isLoadingProjects && projects.length === 0}
-          <p class="empty-list">Loading projects…</p>
-        {:else if projects.length === 0 && !projectsError}
-          <div class="empty-list">
-            <p>No projects yet.</p>
-          </div>
-        {:else if projects.length > 0}
-          <ul class="project-list">
-            {#each projects as project (project.meta.id)}
-              {@const label = recentLabels.get(project.meta.id) ?? project.meta.name}
-              {@const deleting = deletingProjectIds.includes(project.meta.id)}
-              <li class="project-row" aria-busy={deleting}>
-                <button
-                  type="button"
-                  class="project-card"
-                  class:selected={project.meta.id === selectedProjectId}
-                  disabled={deleting}
-                  on:click={() => dispatch('selectProject', project.meta.id)}
-                >
-                  <div class="project-top">
-                    <span class="project-name" title={project.meta.source_path || project.meta.source_file_name || project.meta.name}>{project.meta.name}</span>
-                    <span class="project-date">
-                      {deleting ? 'Deleting…' : formatCreatedAt(project.meta.created_at)}
-                    </span>
-                  </div>
-                  {#if project.meta.source_sha256 || label !== project.meta.name}
-                    <div class="project-hash" title={project.meta.source_sha256 ? `SHA-256: ${project.meta.source_sha256}` : undefined}>
-                      {#if project.meta.source_sha256}
-                        <code>{shortSha(project.meta.source_sha256)}</code>
-                      {/if}
-                      {#if label !== project.meta.name}
-                        <code title={project.meta.id}>{label.slice(project.meta.name.length)}</code>
-                      {/if}
-                    </div>
-                  {/if}
-                  {#if project.meta.description}
-                    <p class="project-desc">{truncateText(project.meta.description, 70)}</p>
-                  {/if}
-                  <div class="project-stats">
-                    <span>{formatCount(project.meta.total_records, 'row')}</span>
-                    <span class="project-flagged">{project.meta.flagged_records} flagged</span>
-                    {#if project.meta.created_with_version}
-                      <span class="project-version" title={`Created with Trivium ${project.meta.created_with_version}`}>v{project.meta.created_with_version}</span>
-                    {/if}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  class="delete-button"
-                  disabled={deleting}
-                  on:click={(event) => {
-                    event.stopPropagation();
-                    dispatch('deleteProject', project.meta.id);
-                  }}
-                  aria-label={`Delete ${label}`}
-                  title={`Delete ${label}`}
-                >
-                  <Icon name="delete" size={16} />
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </section>
+      <RecentProjects {projects} {recentLabels} {selectedProjectId} {deletingProjectIds} {isLoadingProjects} {projectsError}
+        on:openProjects on:deleteProjects on:loadProjects />
     </div>
   </div>
 </div>
@@ -434,6 +354,9 @@
   .pending-files, .import-failures { margin: 0; padding-left: 16px; font-size: 11px; line-height: 1.5; max-height: 112px; overflow: auto; }
   .pending-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 0; list-style: none; color: var(--muted); }
   .pending-files button {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
     width: 100%;
     padding: 2px 6px;
     border: 1px solid transparent;
@@ -441,20 +364,19 @@
     color: inherit;
     background: transparent;
     text-align: left;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .pending-files span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .column-count { color: var(--muted); font-size: 10px; }
   .pending-files button[aria-pressed="true"], .pending-files button:hover:not(:disabled) {
     border-color: var(--accent-border);
     color: var(--fg);
     background: var(--accent-soft);
   }
   .import-failures { color: var(--danger); overflow-wrap: anywhere; }
-  .project-load-error { max-height: 9rem; flex-shrink: 0; overflow-y: auto; white-space: pre-line; margin: 0; color: var(--danger); font-size: 11px; overflow-wrap: anywhere; }
-  .project-refresh-state { margin-left: auto; color: var(--muted); font-size: 10px; }
-  .project-card:disabled, .delete-button:disabled { opacity: .6; cursor: progress; }
-
   .pending-dot {
     width: 6px;
     height: 6px;
@@ -502,147 +424,4 @@
     box-shadow: 0 0 0 3px var(--accent-soft);
   }
   .field select:disabled, .field input:disabled { opacity: .6; cursor: not-allowed; }
-
-  .project-section {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .section-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .section-head h3 {
-    margin: 0;
-    color: var(--muted);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-
-  .empty-list {
-    margin: 0;
-    padding: 18px 2px;
-    color: var(--muted);
-    font-size: 12px;
-  }
-
-  .empty-list p {
-    margin: 0 0 4px;
-  }
-
-  .project-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .project-row {
-    display: flex;
-    align-items: stretch;
-    gap: 4px;
-  }
-
-  .project-card {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 10px 11px;
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    background: var(--surface);
-    text-align: left;
-    transition: background 120ms ease, border-color 120ms ease;
-  }
-
-  .project-card:hover {
-    border-color: var(--border-strong);
-    background: var(--surface-weak);
-  }
-
-  .project-card.selected {
-    border-color: var(--accent-border);
-    background: var(--accent-soft);
-  }
-
-  .project-top {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .project-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--fg);
-    font-size: 12.5px;
-    font-weight: 600;
-  }
-
-  .project-date {
-    flex: 0 0 auto;
-    color: var(--muted);
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-  }
-
-  .project-desc {
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
-    font-size: 11px;
-  }
-
-  .project-hash { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; }
-  .project-hash code { font: 10.5px var(--font-mono); white-space: nowrap; }
-
-  .project-stats {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    color: var(--muted);
-    font-size: 10.5px;
-  }
-
-  .project-version {
-    margin-left: auto;
-    font-family: var(--font-mono);
-  }
-
-  .delete-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    align-self: center;
-    flex: 0 0 28px;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    line-height: 1;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: transparent;
-    color: var(--muted);
-  }
-
-  .delete-button:hover {
-    border-color: color-mix(in srgb, var(--danger) 35%, transparent);
-    background: var(--danger-soft);
-    color: var(--danger);
-  }
 </style>

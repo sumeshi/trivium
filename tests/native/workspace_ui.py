@@ -58,6 +58,7 @@ from checks.workspace.csp import verify_content_policy
 from checks.workspace.feedback import verify_feedback
 from checks.workspace.graceful_close import verify_graceful_close
 from checks.workspace.observed_events import verify_observed_events
+from checks.workspace.recent_batch import verify_recent_batch
 from checks.workspace.recent_delete import verify_recent_delete
 from checks.workspace.refinement import verify_refinements
 from checks.workspace.review_fixes import verify_review_fixes
@@ -529,6 +530,7 @@ def main() -> None:
         ("flexible datetime display and exact comparisons", lambda: verify_datetime_flex(web, data, root, evidence, report)),
         ("review source positions and report ownership", lambda: verify_review_integrity(web, data, root, evidence, report)),
         ("Recent deletion confirmation and committed rows", lambda: verify_recent_delete(web, data, root, evidence, report)),
+        ("matching import columns and Recent selection", lambda: verify_recent_batch(web, root, evidence)),
         ("responsive storage writes under SQLite lock", lambda: verify_storage_responsiveness(web, data, root, evidence, report)),
         ("native content security policy", lambda: verify_content_policy(web, report)),
         ("scoped native filesystem access", lambda: verify_fs_scope(web, root, report)),
@@ -631,7 +633,7 @@ def main() -> None:
                     continue
                 if args.memo_ime_only and stage != "note text and composition confirmation":
                     continue
-                if args.boundary_only and stage not in {"IOC validation and ordered annotation export", "explicit GUI annotation restore", "Recent deletion confirmation and committed rows", "responsive storage writes under SQLite lock"}:
+                if args.boundary_only and stage not in {"IOC validation and ordered annotation export", "explicit GUI annotation restore", "Recent deletion confirmation and committed rows", "matching import columns and Recent selection", "responsive storage writes under SQLite lock"}:
                     continue
                 if args.ioc_only and stage != "portable presets and explicit IOC application":
                     continue
