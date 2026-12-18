@@ -121,7 +121,7 @@ pub(super) fn preview(
                 && check_annotation_headers(&record, annotation_width, |warning| {
                     result.warning(warning)
                 })?;
-            headers = record.iter().take(MAX_COLUMNS).map(str::to_owned).collect();
+            headers = record.iter().map(str::to_owned).collect();
         }
     }
     let mut width = expected;
@@ -219,13 +219,7 @@ pub(super) fn preview(
         }
         unequal |= unequal_for_strict;
         width = width.max(record_width);
-        rows.push(
-            record
-                .iter()
-                .take(MAX_COLUMNS)
-                .map(|text| Some(text.to_owned()))
-                .collect::<Vec<_>>(),
-        );
+        rows.push(record);
     }
     if complete && width == 0 && !result.truncated && result.warnings.is_empty() {
         result.warning(crate::import::csv::NO_READABLE_COLUMNS);
@@ -233,20 +227,28 @@ pub(super) fn preview(
     if unequal {
         result.warning("Sampled CSV records have different field counts. Strict import will reject unequal records.");
     }
-    result.truncated |= width > MAX_COLUMNS;
-    result.columns = (0..width.min(MAX_COLUMNS))
-        .map(|index| {
-            let label = headers
-                .get(index)
-                .filter(|label| !label.is_empty())
-                .cloned()
-                .unwrap_or_else(|| format!("column {}", index + 1));
-            result.clip(&label, 80)
+    headers.extend((headers.len()..width).map(|index| format!("column {}", index + 1)));
+    let mut selected = options.selected_indices(&headers, String::as_str)?;
+    result.truncated |= selected.len() > MAX_COLUMNS;
+    selected.truncate(MAX_COLUMNS);
+    result.columns = selected
+        .iter()
+        .map(|&index| {
+            let label = &headers[index];
+            if label.is_empty() {
+                format!("column {}", index + 1)
+            } else {
+                result.clip(label, 80)
+            }
         })
         .collect();
-    for mut row in rows {
-        row.resize(result.columns.len(), None);
-        if !result.add_row(row) {
+    result.column_sources = headers;
+    for row in rows {
+        if !result.add_row(
+            selected
+                .iter()
+                .map(|&index| row.get(index).map(str::to_owned)),
+        ) {
             break;
         }
     }

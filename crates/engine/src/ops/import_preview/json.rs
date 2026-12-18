@@ -7,8 +7,10 @@ use super::{ImportPreview, MAX_COLUMNS, MAX_PREVIEW_BYTES, MAX_ROWS, MAX_SAMPLE_
 use crate::{
     error::AppError,
     import::{
-        array_object, jsonl::JsonColumnPaths, options::TextEncoding, parse_json_value,
-        scan_json_lines, value_to_cell, visit_fields, JsonLineSample,
+        array_object,
+        jsonl::{retain_fields, JsonColumnPaths},
+        options::{ImportOptions, TextEncoding},
+        parse_json_value, scan_json_lines, value_to_cell, visit_fields, JsonLineSample,
     },
     jobs::JobContext,
 };
@@ -24,7 +26,7 @@ pub(super) fn lines(
     bytes: &[u8],
     encoding: TextEncoding,
     complete: bool,
-    recover: bool,
+    options: &ImportOptions,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
@@ -38,7 +40,7 @@ pub(super) fn lines(
     match scan_json_lines(
         bytes,
         encoding,
-        recover,
+        options.recover,
         job,
         None,
         Some(sample),
@@ -61,7 +63,7 @@ pub(super) fn lines(
             preview.warning(error.to_string());
         }
     }
-    display(values, preview, job)
+    display(values, options, preview, job)
 }
 
 struct Array<'a> {
@@ -164,12 +166,12 @@ fn array(
 
 pub(super) fn preview(
     text: &str,
-    recover: bool,
+    options: &ImportOptions,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
     let values = if text.trim_start().starts_with('[') {
-        array(text, recover, preview, job)?
+        array(text, options.recover, preview, job)?
     } else {
         match parse_json_value(text.as_bytes()) {
             Ok(value) if value.is_object() => vec![(1, value)],
@@ -183,11 +185,12 @@ pub(super) fn preview(
             }
         }
     };
-    display(values, preview, job)
+    display(values, options, preview, job)
 }
 
 fn display(
     values: Vec<(usize, Value)>,
+    options: &ImportOptions,
     preview: &mut ImportPreview,
     job: &JobContext,
 ) -> Result<(), AppError> {
@@ -195,29 +198,33 @@ fn display(
     let mut paths = JsonColumnPaths::default();
     for (record, value) in &values {
         job.check_cancelled()?;
-        paths.collect(value, *record, |pointer, order| {
-            if order < MAX_COLUMNS {
-                pointers.push(pointer.to_owned());
-            } else {
-                preview.truncated = true;
-            }
+        paths.collect(value, *record, |pointer, _| {
+            pointers.push(pointer.to_owned());
         })?;
     }
-    preview.columns = pointers
+    let selected = options.selected_indices(&pointers, String::as_str)?;
+    preview.truncated |= selected.len() > MAX_COLUMNS;
+    preview.columns = selected
         .iter()
+        .take(MAX_COLUMNS)
+        .map(|&index| &pointers[index])
         .map(|pointer| preview.clip(pointer.strip_prefix('/').unwrap_or(pointer), 80))
         .collect();
-    let columns: HashMap<_, _> = pointers
-        .iter()
+    let columns: HashMap<_, _> = selected
+        .into_iter()
         .enumerate()
-        .map(|(index, pointer)| (pointer.as_str(), index))
+        .map(|(index, position)| (pointers[position].clone(), index))
         .collect();
-    for (_, value) in values {
-        let mut row = vec![None; columns.len()];
-        let mut present = vec![false; columns.len()];
+    preview.column_sources = pointers;
+    for (_, mut value) in values {
+        if !options.excluded_columns.is_empty() {
+            retain_fields(&mut value, &mut String::new(), &columns);
+        }
+        let mut row = vec![None; preview.columns.len()];
+        let mut present = vec![false; row.len()];
         // Use the importer's object-field traversal. Arrays occupy a single cell.
         visit_fields(&value, |pointer, field| {
-            if let Some(&index) = columns.get(pointer) {
+            if let Some(&index) = columns.get(pointer).filter(|&&index| index < row.len()) {
                 row[index] = value_to_cell(field);
                 present[index] = true;
             }

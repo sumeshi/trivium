@@ -303,7 +303,8 @@ fn create_project_impl(
     let diagnostics = crate::import::diagnostics::IssueSink::create(
         &staging.path().join(crate::import::diagnostics::ISSUES_FILE),
         project_id,
-    )?;
+    )?
+    .with_previews(options.excluded_columns.is_empty());
     let imported = parse::import_batches(
         &prepared.path,
         &parquet_path,
@@ -336,6 +337,8 @@ fn create_project_impl(
     };
     imported.report.recover = Some(options.recover);
     imported.report.restore_annotations = Some(source_format == "csv" && restore_annotations);
+    imported.report.excluded_column_count =
+        (!options.excluded_columns.is_empty()).then_some(options.excluded_columns.len());
     imported.report.encoding = prepared.encoding;
     imported.report.bom = prepared.bom;
     if prepared.decoded {

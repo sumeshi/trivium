@@ -150,6 +150,28 @@ test("batch imports run in selection order, isolate a middle failure, and retain
   f.controller.dispose();
 });
 
+test("column selections belong to each file and survive retries but not a new schema", async () => {
+  const f = fixture(async ({ path }) => { if (path === "a.csv") throw new Error("retry"); });
+  const controller = f.controller;
+  controller.setPendingFiles(["a.csv", "b.jsonl", "c.csv"]);
+  controller.setPendingColumns("a.csv", { total: 2, excluded: [[1, "raw"]] });
+  controller.setPendingColumns("b.jsonl", { total: 1, excluded: [[0, "/data"]] });
+  assert.equal(get(controller.canCreateProject), false);
+  await assert.rejects(controller.createProjects(), /at least one column/);
+  assert.equal(f.calls.length, 0);
+  controller.setPendingColumns("b.jsonl", { total: 2, excluded: [[0, "/data"]] });
+  assert.equal(get(controller.canCreateProject), true);
+  await controller.createProjects();
+  assert.deepEqual(f.calls.map(call => call.importOptions?.excludedColumns), [[[1, "raw"]], [[0, "/data"]], undefined]);
+  assert.deepEqual([...get(controller.state).pendingColumns.keys()], ["a.csv"]);
+  controller.setPendingDelimiter("a.csv", ";");
+  assert.equal(get(controller.state).pendingColumns.size, 0);
+  controller.setPendingColumns("a.csv", { total: 2, excluded: [[1, "raw"]] });
+  controller.setPendingFiles(["a.csv"]);
+  assert.equal(get(controller.state).pendingColumns.size, 0);
+  controller.dispose();
+});
+
 test("one import snapshot keeps per-file delimiters and limits CSV options to CSV files", async () => {
   const held = deferred();
   const f = fixture(async ({ path }) => { if (path?.endsWith("json")) await held.promise; });

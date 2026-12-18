@@ -28,7 +28,7 @@ The macOS builds are ad-hoc signed and haven’t been notarized by Apple. If mac
 ### Log viewer
 
 Open multiple logs in separate tabs. Pin, hide, resize, or reorder columns to keep important fields in view. Inspect a full record, including nested JSON, without scrolling across a wide table.  
-Preview files before importing them. Choose the encoding, CSV delimiter, and header settings. If a file contains malformed records, Trivium can recover readable rows and show which records it skipped.
+Preview files and choose which columns to keep. Fields that first appear after the sample are kept. You can also set the encoding, CSV delimiter, and headers, or recover readable rows from malformed files.
 
 ### Search & filter
 

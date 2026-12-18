@@ -1,14 +1,17 @@
 //! Exercise decoding/recovery through the same staged import and saved-case API as the GUI.
 use std::{fs, path::Path};
 
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use trivium_engine::{
     import::options::{ImportOptions, TextEncoding},
     models::ProjectSummary,
     ops::{
+        import_preview::{preview_import, PreviewImportPayload},
         projects::{create_project, list_projects, CreateProjectPayload},
         rows::{query_project_rows, QueryRowsPayload, QuerySpec},
     },
+    project_io::read_original_records,
     store::ProjectsStore,
 };
 
@@ -42,6 +45,141 @@ fn text(
     rows[row].cells[&project.meta.columns[column].id]
         .text
         .clone()
+}
+
+#[test]
+fn preview_and_import_project_csv_by_source_position_before_storage() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("wide.csv");
+    let duplicate = "x".repeat(120);
+    let headers = [duplicate.clone(), String::new(), duplicate.clone()]
+        .into_iter()
+        .chain((3..24).map(|i| format!("col{i}")))
+        .collect::<Vec<_>>();
+    let row = (0..24).map(|i| format!("value{i}")).collect::<Vec<_>>();
+    fs::write(&path, format!("{}\n{}\n", headers.join(","), row.join(","))).unwrap();
+    let preview = |options| {
+        preview_import(PreviewImportPayload {
+            path: path.to_string_lossy().into_owned(),
+            delimiter: None,
+            import_options: options,
+            restore_annotations: None,
+        })
+        .unwrap()
+    };
+    let sample = preview(None);
+    assert_eq!(sample.columns.len(), 20);
+    assert_eq!(sample.column_sources, headers);
+    let last_only = ImportOptions {
+        excluded_columns: headers[..23].iter().cloned().enumerate().collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        preview(Some(last_only)).rows,
+        [vec![Some("value23".into())]]
+    );
+    let options = ImportOptions {
+        excluded_columns: sample
+            .column_sources
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| ![2, 23].contains(i))
+            .collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        preview(Some(options.clone())).rows,
+        [vec![Some("value2".into()), Some("value23".into())]]
+    );
+    let meta = create_project(&store, payload(&path, Some(options.clone())))
+        .unwrap()
+        .meta;
+    assert_eq!(meta.columns.len(), 2);
+    assert_eq!(meta.columns[0].source, duplicate);
+    assert_eq!(meta.columns[1].id, "c000002");
+    assert_eq!(meta.columns[1].order, 1);
+    assert_eq!(meta.import_report.unwrap().excluded_column_count, Some(22));
+    assert_eq!(
+        read_original_records(&store.project_dir(&meta.id)).unwrap(),
+        [json!(["value2", "value23"])]
+    );
+
+    fs::write(&path, "changed,b\n1,2\n").unwrap();
+    assert!(create_project(&store, payload(&path, Some(options))).is_err());
+    for excluded in [vec![0, 1], vec![0, 0], vec![99]] {
+        let options = ImportOptions {
+            excluded_columns: excluded
+                .into_iter()
+                .map(|i| (i, if i == 0 { "changed" } else { "b" }.into()))
+                .collect(),
+            ..Default::default()
+        };
+        assert!(create_project(&store, payload(&path, Some(options))).is_err());
+    }
+    assert_eq!(list_projects(&store).unwrap().projects.len(), 1);
+}
+
+#[test]
+fn excluding_csv_fields_preserves_original_width_checks_and_recovery() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("no-header.csv");
+    fs::write(&path, "a,ignored,1\nb,unused\nc,hidden,3,late\n").unwrap();
+    let mut options = ImportOptions {
+        has_headers: false,
+        excluded_columns: vec![(1, "column 2".into())],
+        ..Default::default()
+    };
+    assert!(create_project(&store, payload(&path, Some(options.clone()))).is_err());
+    options.recover = true;
+    let project = create_project(&store, payload(&path, Some(options))).unwrap();
+    assert_eq!(project.meta.columns[1].label, "column 3");
+    assert_eq!(text(&store, &project, 1, 1), None);
+    assert_eq!(text(&store, &project, 2, 2).as_deref(), Some("late"));
+    assert_eq!(project.meta.import_report.unwrap().repaired_records, 2);
+}
+
+#[test]
+fn projected_json_keeps_unseen_fields_and_prunes_nested_values_from_parent_cells() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("events.jsonl");
+    let mut rows = vec![
+        r#"{"event":{"a/b":"omitted","keep":null},"id":1}"#,
+        r#"{"event":"scalar","id":2}"#,
+    ];
+    rows.extend(std::iter::repeat_n(r#"{"id":3}"#, 18));
+    rows.push(r#"{"id":4,"late":true}"#);
+    rows.push("bad skipped content");
+    fs::write(&path, rows.join("\n")).unwrap();
+    let options = ImportOptions {
+        recover: true,
+        excluded_columns: vec![(0, "/event/a~1b".into())],
+        ..Default::default()
+    };
+    let preview = preview_import(PreviewImportPayload {
+        path: path.to_string_lossy().into_owned(),
+        delimiter: None,
+        import_options: Some(options.clone()),
+        restore_annotations: None,
+    })
+    .unwrap();
+    assert_eq!(preview.columns, ["event/keep", "id", "event"]);
+    assert_eq!(preview.rows[0][2].as_deref(), Some(r#"{"keep":null}"#));
+    assert_eq!(preview.missing_columns[&1], [0]);
+    let project = create_project(&store, payload(&path, Some(options))).unwrap();
+    let dir = store.project_dir(&project.meta.id);
+    assert_eq!(text(&store, &project, 2, 0), preview.rows[0][2]);
+    assert_eq!(text(&store, &project, 3, 20).as_deref(), Some("true"));
+    assert_eq!(
+        read_original_records(&dir).unwrap()[0],
+        json!({"event":{"keep":null},"id":1})
+    );
+    let issues =
+        fs::read_to_string(dir.join(trivium_engine::import::diagnostics::ISSUES_FILE)).unwrap();
+    assert!(!issues.contains("bad skipped content"));
+    assert_eq!(project.meta.import_report.unwrap().skipped_records, 1);
 }
 
 #[test]
@@ -131,7 +269,9 @@ fn unicode_bom_decodes_for_all_formats_without_changing_source_identity() {
             .join("decoded-source")
             .exists());
         assert_eq!(
-            list_projects(&store).unwrap().projects[0].meta.import_report,
+            list_projects(&store).unwrap().projects[0]
+                .meta
+                .import_report,
             project.meta.import_report
         );
     }

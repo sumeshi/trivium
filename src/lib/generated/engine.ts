@@ -40,7 +40,11 @@ remove_tags: Array<string>,
  */
 bookmarked?: boolean | null, };
 export type TextEncoding = "auto" | "utf-8" | "utf-16le" | "utf-16be" | "utf-32le" | "utf-32be" | "windows-1252" | "shift-jis";
-export type ImportOptions = { encoding: TextEncoding, hasHeaders: boolean, recover: boolean, };
+export type ImportOptions = { encoding: TextEncoding, hasHeaders: boolean, recover: boolean,
+/**
+ * Zero-based source positions paired with the exact preview header or JSON pointer.
+ */
+excludedColumns?: Array<[number, string]>, };
 export type ImportIssueAction = "skipped" | "repaired" | "unreadableTail";
 export type ImportIssue = {
 /**
@@ -51,7 +55,7 @@ export type ImportReport = { encoding: string, bom: boolean, hasHeaders: boolean
 /**
  * Actual separator used for CSV; absent on older reports and other formats.
  */
-delimiter?: string, recover?: boolean, restoreAnnotations?: boolean,
+delimiter?: string, recover?: boolean, restoreAnnotations?: boolean, excludedColumnCount?: number,
 /**
  * Original annotation IDs mapped into a generated CSV's columns.
  */
@@ -64,7 +68,11 @@ derivedJsonParents?: Array<[string, Array<string>]>,
  * True only after the complete, streamed diagnostic journal was finalized.
  */
 fullDiagnostics?: boolean, diagnosticsProjectId?: string, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
-export type ImportPreview = { columns: Array<string>, rows: Array<Array<string | null>>,
+export type ImportPreview = {
+/**
+ * Unclipped sources in sample order, including fields outside the displayed slice.
+ */
+columnSources?: Array<string>, columns: Array<string>, rows: Array<Array<string | null>>,
 /**
  * Zero-based missing JSON column indices by displayed row. Explicit nulls are present.
  */

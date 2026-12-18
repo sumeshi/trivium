@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use polars::prelude::*;
 
 use crate::error::AppError;
+use crate::import::column_id;
 use crate::import::diagnostics::IssueSink;
 use crate::import::json_source::{for_each_record, value_to_cell, visit_fields, visit_leaves};
 use crate::import::options::{ImportOptions, ImportReport, TextEncoding};
-use crate::import::column_id;
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, FlagEntry};
 use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
@@ -127,6 +127,7 @@ pub struct JsonImporter {
     format: RecordFormat,
     columns: Vec<ColumnMeta>,
     column_index: HashMap<String, usize>,
+    project_fields: bool,
     limits: BatchLimits,
     expected_size: u64,
     expected_rows: usize,
@@ -222,6 +223,14 @@ impl JsonImporter {
         )?;
         job.check_cancelled()?;
 
+        let project_fields = !options.excluded_columns.is_empty();
+        if project_fields {
+            options.select_columns(&mut columns)?;
+            paths.index = columns
+                .iter()
+                .map(|c| (c.source.clone(), c.order))
+                .collect();
+        }
         let column_max_chars = columns
             .iter()
             .map(|column| (column.id.clone(), column.id.chars().count()))
@@ -232,6 +241,7 @@ impl JsonImporter {
             format,
             columns,
             column_index: paths.index,
+            project_fields,
             limits: limits.normalized(),
             expected_size: metadata.len(),
             expected_rows: rows,
@@ -251,8 +261,8 @@ impl JsonImporter {
     ///
     /// Values follow the existing JSONL rules: numbers keep their source text,
     /// booleans become `true`/`false`, null and an absent key stay null, arrays
-    /// and objects stay JSON text in one cell, and `__original` keeps the whole
-    /// record. Cancellation is checked per record, so a request made from the
+    /// and objects stay JSON text in one cell, and `__original` keeps the
+    /// retained fields. Cancellation is checked per record, so a request made from the
     /// previous batch's progress callback stops at the next boundary.
     pub fn write_batches<F>(
         self,
@@ -267,6 +277,7 @@ impl JsonImporter {
             format,
             columns,
             column_index,
+            project_fields,
             limits,
             expected_size,
             expected_rows,
@@ -297,8 +308,11 @@ impl JsonImporter {
             encoding,
             job,
             None,
-            |record_no, value| {
+            |record_no, mut value| {
                 job.check_cancelled()?;
+                if project_fields {
+                    retain_fields(&mut value, &mut String::new(), &column_index);
+                }
                 let mut cells = Vec::new();
                 let mut parents = ParentCells::new(DEFAULT_BATCH_BYTES);
                 visit_fields(&value, |pointer, field| {
@@ -371,6 +385,23 @@ impl JsonImporter {
             column_max_chars,
             report,
         })
+    }
+}
+
+pub(crate) fn retain_fields(
+    value: &mut serde_json::Value,
+    path: &mut String,
+    columns: &HashMap<String, usize>,
+) -> bool {
+    if let Some(object) = value.as_object_mut().filter(|object| !object.is_empty()) {
+        object.retain(|key, field| {
+            super::json_source::with_pointer_token(path, key, |path| {
+                retain_fields(field, path, columns)
+            })
+        });
+        !object.is_empty() || columns.contains_key(path.as_str())
+    } else {
+        columns.contains_key(path.as_str())
     }
 }
 

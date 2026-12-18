@@ -175,6 +175,7 @@
           {#if report.recover !== undefined && report.recover !== null}<dt>Mode</dt><dd>{report.recover ? 'Recovery' : 'Strict'}</dd>{/if}
           {#if report.restoreAnnotations !== undefined && report.restoreAnnotations !== null}<dt>Restore annotations</dt><dd>{report.restoreAnnotations ? 'On' : 'Off'}</dd>{/if}
           <dt>Imported rows</dt><dd>{report.importedRecords.toLocaleString()}</dd>
+          {#if report.excludedColumnCount}<dt>Excluded columns</dt><dd>{report.excludedColumnCount.toLocaleString()}</dd>{/if}
           <dt>Skipped records</dt><dd>{report.skippedRecords.toLocaleString()}</dd>
           <dt>Repaired records</dt><dd>{report.repairedRecords.toLocaleString()}</dd>
           {#if report.generatedColumns}<dt>Generated column names</dt><dd>{report.generatedColumns.toLocaleString()}</dd>{/if}

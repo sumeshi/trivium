@@ -60,7 +60,7 @@ impl CsvImporter {
         columns: ColumnOptions,
     ) -> Result<Self, AppError> {
         let limits = limits.normalized();
-        let prepared = reader::prepare(
+        let mut prepared = reader::prepare(
             path,
             delimiter,
             limits,
@@ -69,6 +69,8 @@ impl CsvImporter {
             diagnostics.as_ref(),
             columns,
         )?;
+        let source_width = prepared.columns.len();
+        let source_indices = options.select_columns(&mut prepared.columns)?;
         let column_max_chars = prepared
             .columns
             .iter()
@@ -79,6 +81,8 @@ impl CsvImporter {
             positions: prepared.positions,
             pending: None,
             columns: prepared.columns,
+            source_indices,
+            source_width,
             restore_annotations: prepared.restore_annotations,
             recover: options.recover,
             strict_min_fields: prepared.strict_min_fields,

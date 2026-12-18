@@ -1,4 +1,7 @@
-use crate::models::JsonParents;
+use crate::{
+    error::AppError,
+    models::{ColumnMeta, JsonParents},
+};
 use serde::{Deserialize, Serialize};
 
 /// No encoding detection beyond an explicit Unicode byte-order mark.
@@ -29,6 +32,10 @@ pub struct ImportOptions {
     pub encoding: TextEncoding,
     pub has_headers: bool,
     pub recover: bool,
+    /// Zero-based source positions paired with the exact preview header or JSON pointer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<(usize, String)>>", optional)]
+    pub excluded_columns: Vec<(usize, String)>,
 }
 
 impl Default for ImportOptions {
@@ -37,7 +44,57 @@ impl Default for ImportOptions {
             encoding: TextEncoding::Auto,
             has_headers: true,
             recover: false,
+            excluded_columns: Vec::new(),
         }
+    }
+}
+
+impl ImportOptions {
+    pub(crate) fn selected_indices<T>(
+        &self,
+        columns: &[T],
+        name: impl Fn(&T) -> &str,
+    ) -> Result<Vec<usize>, AppError> {
+        if self.excluded_columns.is_empty() {
+            return Ok((0..columns.len()).collect());
+        }
+        let mut keep = vec![true; columns.len()];
+        for (position, source) in &self.excluded_columns {
+            if columns.get(*position).map(&name) != Some(source.as_str()) || !keep[*position] {
+                return Err(AppError::InvalidImportSource(
+                    "The column selection does not match this file. Check the import preview."
+                        .into(),
+                ));
+            }
+            keep[*position] = false;
+        }
+        Ok((0..columns.len()).filter(|&index| keep[index]).collect())
+    }
+
+    pub(super) fn select_columns(
+        &self,
+        columns: &mut Vec<ColumnMeta>,
+    ) -> Result<Vec<usize>, AppError> {
+        let positions = self.selected_indices(columns, |c| &c.source)?;
+        if positions.len() == columns.len() {
+            return Ok(positions);
+        }
+        if positions.is_empty() {
+            return Err(AppError::InvalidImportSource(
+                "Select at least one column to import.".into(),
+            ));
+        }
+        let mut order = 0;
+        columns.retain_mut(|column| {
+            if positions.get(order) != Some(&column.order) {
+                return false;
+            }
+            column.order = order;
+            column.id = super::column_id(order);
+            order += 1;
+            true
+        });
+        Ok(positions)
     }
 }
 
@@ -76,6 +133,9 @@ pub struct ImportReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub restore_annotations: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub excluded_column_count: Option<usize>,
     /// Original annotation IDs mapped into a generated CSV's columns.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

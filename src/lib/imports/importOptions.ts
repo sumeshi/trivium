@@ -15,6 +15,12 @@ export function importFileName(path: string): string {
 /** A new selection must never inherit a previous file's recovery choices. */
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });
 
+export type ImportColumns = { total: number; excluded: NonNullable<ImportOptions['excludedColumns']> };
+
+export function withImportColumns(options: ImportOptions, columns?: ImportColumns): ImportOptions {
+  return columns?.excluded.length ? { ...options, excludedColumns: columns.excluded } : options;
+}
+
 export const importNeedsAttention = (report: ImportReport | null | undefined): boolean => Boolean(report && (
   report.skippedRecords || report.repairedRecords || report.generatedColumns || report.unreadableTail || report.warnings?.length
 ));

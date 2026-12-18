@@ -110,6 +110,8 @@ pub struct CsvImporter {
     positions: reader::PhysicalPositions,
     pending: Option<csv::StringRecord>,
     columns: Vec<ColumnMeta>,
+    source_indices: Vec<usize>,
+    source_width: usize,
     restore_annotations: bool,
     recover: bool,
     strict_min_fields: usize,
@@ -146,6 +148,8 @@ impl CsvImporter {
             positions,
             pending,
             columns: column_meta,
+            source_indices,
+            source_width,
             restore_annotations,
             recover,
             strict_min_fields,
@@ -226,10 +230,10 @@ impl CsvImporter {
                     );
                     continue;
                 }
-                if !*recover && !(*strict_min_fields..=column_meta.len()).contains(&record.len()) {
+                if !*recover && !(*strict_min_fields..=*source_width).contains(&record.len()) {
                     return Err(AppError::InvalidImportSource(format!(
                         "Failed to parse the CSV data: CSV record at line {source_line} has {} fields; expected {}.",
-                        record.len(), column_meta.len()
+                        record.len(), source_width
                     )));
                 }
                 let row_index = *rows_read;
@@ -258,19 +262,23 @@ impl CsvImporter {
                 } else {
                     None
                 };
-                if record.len() > column_meta.len() {
+                if record.len() > *source_width {
                     return Err(AppError::InvalidImportSource(
                         "Failed to parse the CSV data: unequal record length.".into(),
                     ));
                 }
-                let values = record.iter().map(str::to_owned).collect::<Vec<_>>();
-                let original_cells: Vec<&str> = record.iter().collect();
+                let original_cells: Vec<&str> = source_indices
+                    .iter()
+                    .map_while(|&index| record.get(index))
+                    .collect();
                 let original = serde_json::to_string(&original_cells).map_err(|_| {
                     AppError::Message("Failed to store the original CSV record.".into())
                 })?;
-                let incoming_bytes = values.iter().fold(original.capacity(), |bytes, value| {
-                    bytes.saturating_add(value.capacity())
-                });
+                let incoming_bytes = original_cells
+                    .iter()
+                    .fold(original.capacity(), |bytes, value| {
+                        bytes.saturating_add(value.len())
+                    });
                 if batch_rows > 0
                     && batch_budget::retained_bytes(
                         &cells,
@@ -288,7 +296,7 @@ impl CsvImporter {
                 // The initial table layout only needs a leading sample. The
                 // full input is never scanned just to size the columns.
                 if row_index < *sample_rows {
-                    for (order, cell) in record.iter().enumerate() {
+                    for (order, cell) in original_cells.iter().enumerate() {
                         let length = cell.chars().count();
                         if let Some(current) = column_max_chars.get_mut(&column_meta[order].id) {
                             if length > *current {
@@ -298,7 +306,7 @@ impl CsvImporter {
                     }
                 }
 
-                let mut values = values.into_iter();
+                let mut values = original_cells.into_iter().map(str::to_owned);
                 for column in &mut cells {
                     batch_budget::reserve_next(column)?;
                     column.push(values.next());
@@ -319,10 +327,10 @@ impl CsvImporter {
 
                 report.source_records += 1;
                 report.imported_records += 1;
-                if *recover && record.len() < column_meta.len() {
+                if *recover && record.len() < *source_width {
                     report.repaired_records += 1;
                     diagnostics::issue(report, diagnostics.as_ref(), Some(source_line), ImportIssueAction::Repaired,
-                        format!("Record has {} fields; {} missing trailing fields were retained as null.", record.len(), column_meta.len() - record.len()));
+                        format!("Record has {} fields; {} missing trailing fields were retained as null.", record.len(), *source_width - record.len()));
                 }
                 *rows_read += 1;
                 batch_rows += 1;

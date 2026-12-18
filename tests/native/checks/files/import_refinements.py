@@ -129,7 +129,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
     broken = root / f"full-diagnostics-{token}.jsonl"
     unicode_lines = root / f"encoded-recovery-{token}.jsonl"
     exported = root / f"import-report-{token}.jsonl"
-    tabbed.write_bytes(b"name\tvalue\nalpha\t00123\nbeta\t00045\n")
+    tabbed.write_bytes(b"name\traw\tvalue\nalpha\tunused\t00123\nbeta\tunused\t00045\n")
     annotated.write_bytes(
         b"trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id\n"
         b"0,0,0,,[],0,keep\n0,0,2,,[],0,excluded\n0,0,0,,[],0,last\n"
@@ -163,7 +163,7 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
         wait_for(lambda: web.script("return document.querySelector('[aria-label=\"CSV delimiter\"]').value;"),
                  lambda value: value == "\t", "explicit suggestion click selects the delimiter")
         wait_for(lambda: web.script("return [...document.querySelectorAll('.preview-table thead th')].map(node=>node.textContent);"),
-                 lambda labels: labels == ["name", "value"], "preview reflects the selected tab delimiter")
+                 lambda labels: labels == ["name", "raw", "value"], "preview reflects the selected tab delimiter")
         web.named("Preview import", ".workspace-drawer")
         wait_for(lambda: web.script("return !document.querySelector('.import-preview').open && !document.querySelector('[aria-label=\"Import preview\"]');"),
                  bool, "collapsing preview removes sampled rows")
@@ -173,13 +173,25 @@ def verify_import_refinements(web, data: dict, root: Path, evidence: Path, repor
                          if entry["name"] == "preview_import" and "result" in entry],
                  bool, "reopening preview reads the current import settings")
         wait_for(lambda: web.script("return [...document.querySelectorAll('.preview-table thead th')].map(node=>node.textContent);"),
-                 lambda labels: labels == ["name", "value"], "reopened preview displays the current delimiter")
+                 lambda labels: labels == ["name", "raw", "value"], "reopened preview displays the current delimiter")
         web.screenshot(evidence / "import-preview-opt-in.png")
+        web.named("Choose columns to import", ".workspace-drawer")
+        before_selection = web.checkpoint()
+        web.named("Deselect all", "#import-columns")
+        assert web.script("return document.querySelector('.import-panel .primary').disabled")
+        web.tap(web.node('#import-columns label[title="name"]'))
+        web.tap(web.node('#import-columns label[title="value"]'))
+        assert not any(entry["name"] == "preview_import" for entry in web.trace(after=before_selection))
+        web.press("\ue00c")
+        wait_for(lambda: web.script("return [...document.querySelectorAll('.preview-table th')].map(th=>th.textContent)"),
+                 lambda labels: labels == ["name", "value"], "Escape closes the picker and refreshes only selected columns")
         previewed = _import(web, tabbed, 2, created)
         assert _values(web, previewed) == [["alpha", "00123"], ["beta", "00045"]]
         settings = previewed["import_report"]
+        assert settings["excludedColumnCount"] == 1
         assert settings["delimiter"] == "\t" and settings["recover"] is False and settings["restoreAnnotations"] is False, settings
         fields = _open_report(web)
+        assert fields["Excluded columns"] == "1"
         assert fields["CSV delimiter"] == "Tab" and fields["Mode"] == "Strict" and fields["Restore annotations"] == "Off", fields
         assert not web.script("return [...document.querySelectorAll('.import-report-dialog button')].some(button=>button.textContent.trim()==='Preview skipped');"), "A clean import has no skipped record preview"
         _dismiss_report_from_outside(web)

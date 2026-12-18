@@ -59,6 +59,7 @@ pub(crate) struct JournalEntry {
 pub struct IssueSink {
     journal: Arc<Mutex<Journal>>,
     project_id: Uuid,
+    previews: bool,
 }
 
 struct Journal {
@@ -92,7 +93,14 @@ impl IssueSink {
         Ok(Self {
             journal: Arc::new(Mutex::new(journal)),
             project_id,
+            previews: true,
         })
+    }
+
+    // A malformed record cannot be split reliably to remove excluded fields.
+    pub(crate) fn with_previews(mut self, enabled: bool) -> Self {
+        self.previews = enabled;
+        self
     }
 
     fn record(&self, entry: &JournalEntry) {
@@ -207,7 +215,7 @@ fn record_issue(
         sink.record(&JournalEntry {
             project_id: Some(sink.project_id),
             issue: entry,
-            preview,
+            preview: preview.filter(|_| sink.previews),
         });
     }
 }

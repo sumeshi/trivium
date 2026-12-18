@@ -8,7 +8,7 @@
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
-  import { defaultImportOptions, importFileName, isCsvSource, shortSha } from '../../imports/importOptions';
+  import { defaultImportOptions, importFileName, isCsvSource, shortSha, type ImportColumns } from '../../imports/importOptions';
   import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
@@ -28,6 +28,7 @@
   export let pendingFilePaths: string[] = [];
   export let importSelectionRevision = 0;
   export let pendingDelimiters: ReadonlyMap<string, string> = new Map();
+  export let pendingColumns: ReadonlyMap<string, ImportColumns> = new Map();
   export let pendingRestoreAnnotations = false;
   export let pendingImportOptions: ImportOptionsData = defaultImportOptions();
   export let importProgress: { index: number; total: number; fileName: string } | null = null;
@@ -71,6 +72,7 @@
 
   export function handleKeyboard(event: KeyboardEvent): boolean {
     if (!panel || (!isTabKey(event) && event.key !== 'Escape')) return false;
+    if (event.key === 'Escape' && panel.querySelector('.column-panel')) return false;
     event.stopImmediatePropagation();
     if (composition.blocksShortcut(event)) return true;
     event.preventDefault();
@@ -135,9 +137,10 @@
           {#if pendingFilePaths.length > 1}
             <ul class="pending-files" aria-label="Selected data files">
               {#each pendingFilePaths as path (path)}
+                {@const selection = pendingColumns.get(path)}
                 <li title={path}>
                   <button type="button" aria-pressed={reviewPath === path} disabled={creating}
-                    on:click={() => { selectedFile = path; }}>{importFileName(path)}</button>
+                    on:click={() => { selectedFile = path; }}>{importFileName(path)}{#if selection} ({selection.total - selection.excluded.length}/{selection.total} columns){/if}</button>
                 </li>
               {/each}
             </ul>
@@ -184,6 +187,8 @@
 
         <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter} selectionRevision={importSelectionRevision}
           options={pendingImportOptions} disabled={creating}
+          selection={pendingColumns.get(reviewPath)}
+          on:columnsChange
           restoreAnnotations={pendingRestoreAnnotations && pendingImportOptions.hasHeaders && isCsvSource(reviewPath)}
           on:delimiter={(event) => changeDelimiter(event.detail)} />
 

@@ -3,7 +3,7 @@ import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend, DateTimeFormatEdit } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
-import { defaultImportOptions, importFileName, isCsvSource } from "../imports/importOptions.ts";
+import { defaultImportOptions, importFileName, isCsvSource, withImportColumns, type ImportColumns } from "../imports/importOptions.ts";
 
 type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
 
@@ -31,6 +31,7 @@ export interface ProjectsState {
   pendingDescription: string;
   pendingFilePaths: string[];
   pendingDelimiters: ReadonlyMap<string, string>;
+  pendingColumns: ReadonlyMap<string, ImportColumns>;
   pendingRestoreAnnotations: boolean;
   pendingImportOptions: ImportOptions;
   importProgress: { index: number; total: number; fileName: string } | null;
@@ -50,11 +51,11 @@ export interface ProjectImportResult {
   openError?: string;
 }
 
-function retainDelimiters(delimiters: ReadonlyMap<string, string>, paths: readonly string[]) {
-  const retained = new Map<string, string>();
+function retainFiles<T>(settings: ReadonlyMap<string, T>, paths: readonly string[]) {
+  const retained = new Map<string, T>();
   for (const path of paths) {
-    const delimiter = delimiters.get(path);
-    if (delimiter !== undefined) retained.set(path, delimiter);
+    const value = settings.get(path);
+    if (value !== undefined) retained.set(path, value);
   }
   return retained;
 }
@@ -78,11 +79,12 @@ export function createProjectController(
     projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
     isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false, cancellingImport: false,
     projectsLoaded: false, detailError: "", retrySavedView: false, pendingDescription: "", pendingFilePaths: [],
-    pendingDelimiters: new Map(), pendingRestoreAnnotations: false,
+    pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
     pendingImportOptions: defaultImportOptions(),
     importProgress: null, importFailures: [],
   });
-  const canCreateProject = derived(state, ($state) => $state.pendingFilePaths.length > 0);
+  const canCreateProject = derived(state, ($state) => $state.pendingFilePaths.length > 0 &&
+    Array.from($state.pendingColumns.values()).every(({ total, excluded }) => excluded.length < total));
 
   function setPendingDescription(pendingDescription: string) {
     state.update((value) => ({ ...value, pendingDescription }));
@@ -93,7 +95,19 @@ export function createProjectController(
       if (!isCsvSource(path) || !value.pendingFilePaths.includes(path)) return value;
       const pendingDelimiters = new Map(value.pendingDelimiters);
       pendingDelimiters.set(path, delimiter);
-      return { ...value, pendingDelimiters };
+      const pendingColumns = new Map(value.pendingColumns);
+      if (delimiter !== (value.pendingDelimiters.get(path) ?? "")) pendingColumns.delete(path);
+      return { ...value, pendingDelimiters, pendingColumns };
+    });
+  }
+
+  function setPendingColumns(path: string, selection: ImportColumns) {
+    state.update(value => {
+      if (value.creating || !value.pendingFilePaths.includes(path)) return value;
+      const pendingColumns = new Map(value.pendingColumns);
+      if (selection.excluded.length) pendingColumns.set(path, selection);
+      else pendingColumns.delete(path);
+      return { ...value, pendingColumns };
     });
   }
 
@@ -105,6 +119,10 @@ export function createProjectController(
 
   function setPendingImportOptions(options: ImportOptions) {
     state.update((value) => ({ ...value, pendingImportOptions: { ...options },
+      pendingColumns: options.encoding !== value.pendingImportOptions.encoding ? new Map()
+        : options.hasHeaders !== value.pendingImportOptions.hasHeaders
+          ? retainFiles(value.pendingColumns, value.pendingFilePaths.filter(path => !isCsvSource(path)))
+          : value.pendingColumns,
       pendingRestoreAnnotations: options.hasHeaders && value.pendingRestoreAnnotations,
     }));
   }
@@ -113,7 +131,8 @@ export function createProjectController(
     const pendingFilePaths = [...new Set(paths.filter((path) => path.length > 0))];
     state.update((value) => ({
       ...value, pendingFilePaths,
-      pendingDelimiters: retainDelimiters(value.pendingDelimiters, pendingFilePaths),
+      pendingDelimiters: retainFiles(value.pendingDelimiters, pendingFilePaths),
+      pendingColumns: new Map(),
       pendingImportOptions: defaultImportOptions(),
       pendingRestoreAnnotations: false, importFailures: [],
     }));
@@ -122,7 +141,7 @@ export function createProjectController(
   function resetPending() {
     state.update((value) => ({
       ...value, pendingDescription: "", pendingFilePaths: [],
-      pendingDelimiters: new Map(), pendingRestoreAnnotations: false, importFailures: [],
+      pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false, importFailures: [],
       pendingImportOptions: defaultImportOptions(),
     }));
   }
@@ -302,6 +321,7 @@ export function createProjectController(
   async function createProjects(): Promise<ProjectImportResult> {
     const current = get(state);
     if (!current.pendingFilePaths.length) throw new Error("Select a CSV, JSON, JSONL, or NDJSON file first.");
+    if (!get(canCreateProject)) throw new Error("Select at least one column in each file.");
     if (current.creating) throw new Error("Files are already being imported.");
     const navigationAtStart = navigationRevision;
     let lastOpened: string | undefined;
@@ -322,7 +342,8 @@ export function createProjectController(
             path, requestId, description: current.pendingDescription || null,
             delimiter: current.pendingDelimiters.get(path) ?? "",
             restoreAnnotations: current.pendingRestoreAnnotations && csv && importOptions.hasHeaders,
-            importOptions: { ...importOptions, hasHeaders: !csv || importOptions.hasHeaders },
+            importOptions: withImportColumns({ ...importOptions, hasHeaders: !csv || importOptions.hasHeaders },
+              current.pendingColumns.get(path)),
           });
           result.imported.push(summary);
           if (disposed) continue;
@@ -367,7 +388,8 @@ export function createProjectController(
       if (pendingFilePaths.length) {
         state.update((value) => ({
           ...value, pendingFilePaths,
-          pendingDelimiters: retainDelimiters(current.pendingDelimiters, pendingFilePaths),
+          pendingDelimiters: retainFiles(current.pendingDelimiters, pendingFilePaths),
+          pendingColumns: retainFiles(current.pendingColumns, pendingFilePaths),
           pendingImportOptions: { ...importOptions },
           pendingRestoreAnnotations: current.pendingRestoreAnnotations && pendingFilePaths.some(isCsvSource),
         }));
@@ -503,7 +525,7 @@ export function createProjectController(
     state.update((value) => ({
       ...value, projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null,
       projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "", retrySavedView: false,
-      pendingFilePaths: [], pendingDelimiters: new Map(), pendingRestoreAnnotations: false,
+      pendingFilePaths: [], pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
       pendingImportOptions: defaultImportOptions(),
       creating: false, cancellingImport: false, importProgress: null, importFailures: [],
     }));
@@ -524,7 +546,7 @@ export function createProjectController(
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,
-    setPendingDescription, setPendingDelimiter, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
+    setPendingDescription, setPendingDelimiter, setPendingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,
   };
 }

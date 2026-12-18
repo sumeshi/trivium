@@ -34,6 +34,10 @@ pub struct PreviewImportPayload {
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreview {
+    /// Unclipped sources in sample order, including fields outside the displayed slice.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub column_sources: Vec<String>,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Option<String>>>,
     /// Zero-based missing JSON column indices by displayed row. Explicit nulls are present.
@@ -138,6 +142,7 @@ pub fn preview_import_from_path_with_job(
     let complete = bytes.len() <= MAX_PREVIEW_BYTES;
     bytes.truncate(MAX_PREVIEW_BYTES);
     let mut result = ImportPreview {
+        column_sources: Vec::new(),
         columns: Vec::new(),
         rows: Vec::new(),
         missing_columns: BTreeMap::new(),
@@ -154,17 +159,10 @@ pub fn preview_import_from_path_with_job(
         Ok::<_, AppError>(text)
     };
     match format {
-        "jsonl" | "ndjson" => json::lines(
-            &bytes,
-            encoding,
-            complete,
-            options.recover,
-            &mut result,
-            job,
-        )?,
+        "jsonl" | "ndjson" => json::lines(&bytes, encoding, complete, &options, &mut result, job)?,
         "json" => {
             let text = decode_text(&mut result)?;
-            json::preview(&text, options.recover, &mut result, job)?;
+            json::preview(&text, &options, &mut result, job)?;
         }
         _ => {
             // Keep UTF-8 bytes intact so the CSV parser can recover at real

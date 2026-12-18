@@ -573,6 +573,7 @@ The project stays in Recent either way.`,
       pendingFilePaths={$projectState.pendingFilePaths}
       {importSelectionRevision}
       pendingDelimiters={$projectState.pendingDelimiters}
+      pendingColumns={$projectState.pendingColumns}
       pendingRestoreAnnotations={$projectState.pendingRestoreAnnotations}
       pendingImportOptions={$projectState.pendingImportOptions}
       importProgress={$projectState.importProgress}
@@ -580,6 +581,7 @@ The project stays in Recent either way.`,
       canCreateProject={$canCreateProject}
       on:descriptionChange={(e) => projectController.setPendingDescription(e.detail)}
       on:delimiterChange={(e) => projectController.setPendingDelimiter(e.detail.path, e.detail.delimiter)}
+      on:columnsChange={(e) => projectController.setPendingColumns(e.detail.path, e.detail.selection)}
       on:restoreAnnotationsChange={(e) => projectController.setPendingRestoreAnnotations(e.detail)}
       on:importOptionsChange={(e) => projectController.setPendingImportOptions(e.detail)}
       on:selectProject={(e) => handleSelectProject(e.detail)}
