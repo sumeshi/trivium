@@ -103,6 +103,16 @@ test("comparison highlights disjoint edits without marking unchanged log fields"
   assert.deepEqual(difference(cell("x"), undefined), [{ text: "(missing)", changed: true }]);
 });
 
+test("display escaping does not turn unchanged paths into edits", () => {
+  const path = "C:\\logs\\".repeat(45) + "user";
+  for (const suffix of [" ", "\t"]) {
+    const parts = difference(cell(path), cell(path + suffix));
+    assert.equal(parts.map(p => p.text).join(""), JSON.stringify(path + suffix));
+    assert.deepEqual(parts.filter(p => p.changed).map(p => p.text), [JSON.stringify(suffix).slice(1, -1)]);
+    assert.deepEqual(difference(cell(path + suffix), cell(path)).filter(p => p.changed), [{ text: "", changed: true }]);
+  }
+});
+
 test("comparison retains the full text when an edit exceeds the detailed diff budget", () => {
   const log = (c: string) => cell(c.repeat(100) + " host=WS-17 " + c.repeat(100));
   const parts = difference(log("x"), log("y"));

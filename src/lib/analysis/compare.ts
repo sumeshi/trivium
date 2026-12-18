@@ -87,7 +87,14 @@ export function difference(base?: Cell, cell?: Cell, mixed = false): Segment[] {
   if (base?.kind !== cell?.kind || !base?.text || !cell?.text) {
     return [{ text, changed: true }];
   }
-  const left = cellText(base, mixed), right = text;
+  const parts = textDifference(base.text, cell.text);
+  if (text === cell.text) return parts;
+  // Quoting and escaping belong to the display, not the edit sequence.
+  const quote = { text: '"', changed: false };
+  return [quote, ...parts.map(part => ({ ...part, text: JSON.stringify(part.text).slice(1, -1) })), quote];
+}
+
+function textDifference(left: string, right: string): Segment[] {
   let i = 0, j = 0;
   while (i < Math.min(left.length, right.length) && left[i] === right[i]) i++;
   if (/[\uD800-\uDBFF]/.test(right[i - 1])) i--;
