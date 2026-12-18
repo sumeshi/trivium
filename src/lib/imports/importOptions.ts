@@ -15,7 +15,10 @@ export function importFileName(path: string): string {
 /** A new selection must never inherit a previous file's recovery choices. */
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });
 
-export type ImportColumns = { total: number; excluded: NonNullable<ImportOptions['excludedColumns']> };
+export type ImportColumns = { total: number | null; excluded: NonNullable<ImportOptions['excludedColumns']> };
+
+export const importColumnCount = ({ total, excluded }: ImportColumns) =>
+  total === null ? 'Check columns' : `${total - excluded.length}/${total} columns`;
 
 export function withImportColumns(options: ImportOptions, columns?: ImportColumns): ImportOptions {
   return columns?.excluded.length ? { ...options, excludedColumns: columns.excluded } : options;

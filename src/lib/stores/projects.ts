@@ -68,6 +68,7 @@ export function createProjectController(
   // Only the active detail is retained; inactive tabs have IDs and UI snapshots.
   let disposed = false;
   const reads = createOwnedRequests();
+  const columnReads = createOwnedRequests();
   let detailGeneration = 0;
   let navigationRevision = 0;
   let pendingListEdits: Map<string, MetadataPatch> | null = null;
@@ -84,7 +85,7 @@ export function createProjectController(
     importProgress: null, importFailures: [],
   });
   const canCreateProject = derived(state, ($state) => $state.pendingFilePaths.length > 0 &&
-    Array.from($state.pendingColumns.values()).every(({ total, excluded }) => excluded.length < total));
+    Array.from($state.pendingColumns.values()).every(({ total, excluded }) => total !== null && excluded.length < total));
 
   function setPendingDescription(pendingDescription: string) {
     state.update((value) => ({ ...value, pendingDescription }));
@@ -116,22 +117,56 @@ export function createProjectController(
   }
 
   function setPendingRestoreAnnotations(restore: boolean) {
-    state.update((value) => ({ ...value,
-      pendingRestoreAnnotations: restore && value.pendingImportOptions.hasHeaders && value.pendingFilePaths.some(isCsvSource),
-    }));
+    setPendingImportOptions(get(state).pendingImportOptions, restore);
   }
 
-  function setPendingImportOptions(options: ImportOptions) {
-    state.update((value) => ({ ...value, pendingImportOptions: { ...options },
-      pendingColumns: options.encoding !== value.pendingImportOptions.encoding ? new Map()
-        : options.hasHeaders !== value.pendingImportOptions.hasHeaders
-          ? retainFiles(value.pendingColumns, value.pendingFilePaths.filter(path => !isCsvSource(path)))
-          : value.pendingColumns,
-      pendingRestoreAnnotations: options.hasHeaders && value.pendingRestoreAnnotations,
-    }));
+  function setPendingImportOptions(options: ImportOptions, restore = get(state).pendingRestoreAnnotations) {
+    const current = get(state);
+    const previous = current.pendingImportOptions;
+    const pendingRestoreAnnotations = restore && options.hasHeaders && current.pendingFilePaths.some(isCsvSource);
+    const pendingColumns = new Map(current.pendingColumns);
+    columnReads.cancelAll();
+    for (const [path, selection] of pendingColumns) {
+      const csv = isCsvSource(path);
+      if (options.encoding !== previous.encoding || (csv && options.hasHeaders !== previous.hasHeaders)) {
+        pendingColumns.delete(path);
+      } else if (options.recover !== previous.recover || (csv && pendingRestoreAnnotations !== current.pendingRestoreAnnotations)) {
+        pendingColumns.set(path, { ...selection, total: null });
+      }
+    }
+    state.set({ ...current, pendingImportOptions: { ...options }, pendingColumns, pendingRestoreAnnotations });
+    void refreshColumnCounts(get(state));
+  }
+
+  async function refreshColumnCounts(snapshot: ProjectsState) {
+    const { pendingImportOptions: importOptions, pendingRestoreAnnotations, pendingDelimiters } = snapshot;
+    const refreshed = new Map<string, ImportColumns>();
+    for (const [path, selection] of snapshot.pendingColumns) {
+      if (get(state).pendingImportOptions !== importOptions) return;
+      if (selection.total !== null || get(state).pendingColumns.get(path) !== selection) continue;
+      try {
+        const sample = await columnReads.run("columns", backend, requestId => backend.previewImport({
+          path, requestId, importOptions, columnsOnly: true, delimiter: pendingDelimiters.get(path) ?? "",
+          restoreAnnotations: pendingRestoreAnnotations && isCsvSource(path),
+        }));
+        const names = sample.columnSources;
+        if (names && selection.excluded.every(([index, name]) => names[index] === name)) {
+          refreshed.set(path, { ...selection, total: names.length });
+        }
+      } catch { /* The preview offers a reset for invalid selections. */ }
+    }
+    if (!refreshed.size || disposed) return;
+    state.update(value => {
+      const pendingColumns = new Map(value.pendingColumns);
+      for (const [path, selection] of refreshed) {
+        if (pendingColumns.get(path) === snapshot.pendingColumns.get(path)) pendingColumns.set(path, selection);
+      }
+      return { ...value, pendingColumns };
+    });
   }
 
   function setPendingFiles(paths: string[]) {
+    columnReads.cancelAll();
     const pendingFilePaths = [...new Set(paths.filter((path) => path.length > 0))];
     state.update((value) => ({
       ...value, pendingFilePaths,
@@ -143,6 +178,7 @@ export function createProjectController(
   }
 
   function resetPending() {
+    columnReads.cancelAll();
     state.update((value) => ({
       ...value, pendingDescription: "", pendingFilePaths: [],
       pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false, importFailures: [],
@@ -565,6 +601,7 @@ export function createProjectController(
     navigationRevision += 1;
     pendingListEdits = null;
     reads.dispose();
+    columnReads.dispose();
     temporaryProjects.clear();
     state.update((value) => ({
       ...value, projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null,

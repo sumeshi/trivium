@@ -202,6 +202,10 @@ fn display(
             pointers.push(pointer.to_owned());
         })?;
     }
+    if preview.columns_only {
+        preview.column_sources = pointers;
+        return Ok(());
+    }
     let selected = options.selected_indices(&pointers, String::as_str)?;
     preview.truncated |= selected.len() > MAX_COLUMNS;
     preview.columns = selected

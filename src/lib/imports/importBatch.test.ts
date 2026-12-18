@@ -504,3 +504,28 @@ test("identical source bytes can open as independent projects without prompting 
   assert.deepEqual(get(controller.state).openProjectIds, ["access.csv", "copy.csv"]);
   assert.deepEqual(prompts, [["copy.csv", "access.csv"], ["copy.csv", "access.csv"]]);
 });
+
+test("recovery refreshes selected source widths without losing exclusions or overriding a newer choice", async () => {
+  const { controller, backend } = fixture();
+  const held = deferred<void>();
+  const files = ["a.csv", "b.csv"];
+  backend.previewImport = async args => {
+    assert.equal(args.columnsOnly, true);
+    assert.equal(args.importOptions?.recover, true);
+    await held.promise;
+    return { columnSources: ["role", "host", "column 3"], columns: [], rows: [],
+      truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null };
+  };
+  controller.setPendingFiles(files);
+  controller.setPendingColumns(files, { total: 2, excluded: [[0, "role"], [1, "host"]] });
+  controller.setPendingImportOptions({ encoding: "auto", recover: true, hasHeaders: true });
+  assert.equal(get(controller.canCreateProject), false);
+  controller.setPendingColumns(["b.csv"], { total: 3, excluded: [[0, "role"]] });
+  held.resolve();
+  await turn();
+  assert.equal(get(controller.canCreateProject), true);
+  assert.deepEqual([...get(controller.state).pendingColumns.values()], [
+    { total: 3, excluded: [[0, "role"], [1, "host"]] }, { total: 3, excluded: [[0, "role"]] },
+  ]);
+  controller.dispose();
+});

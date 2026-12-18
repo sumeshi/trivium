@@ -10,11 +10,17 @@ use trivium_engine::{
 pub async fn preview_import(
     app: tauri::AppHandle,
     payload: import_preview::PreviewImportPayload,
+    columns_only: Option<bool>,
     request_id: Option<String>,
 ) -> Result<import_preview::ImportPreview, String> {
     run_job_with_request(app.clone(), JobKind::Load, None, request_id, move |job| {
         let source = super::source_access::data_path(&app, &payload.path)?;
-        import_preview::preview_import_from_path_with_job(&payload, &source, &job)
+        import_preview::preview_import_from_path_with_job(
+            &payload,
+            &source,
+            columns_only.unwrap_or(false),
+            &job,
+        )
     })
     .await
 }

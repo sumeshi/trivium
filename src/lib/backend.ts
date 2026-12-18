@@ -71,6 +71,7 @@ export interface CreateProjectArgs extends ImportArgs {
 
 export interface PreviewImportArgs extends ImportArgs {
   path: string;
+  columnsOnly?: boolean;
 }
 
 export interface PreviewSkippedRecordsArgs extends RequestOwned {
@@ -433,7 +434,7 @@ class NativeBackend implements Backend {
   }
 
   previewImport(args: PreviewImportArgs): Promise<ImportPreview> {
-    return invokeOwned<ImportPreview>("preview_import", { payload: {
+    return invokeOwned<ImportPreview>("preview_import", { ...(args.columnsOnly ? { columnsOnly: true } : {}), payload: {
       path: args.path, delimiter: args.delimiter ?? null,
       ...(args.importOptions ? { importOptions: { ...args.importOptions } } : {}),
       ...(args.restoreAnnotations ? { restore_annotations: true } : {}),

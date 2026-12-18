@@ -882,6 +882,7 @@ fn preview_and_import_keep_the_selected_filename_and_read_the_approved_source() 
     let preview = preview_import_from_path_with_job(
         &payload(&selected, ImportOptions::default()),
         &source,
+        false,
         &job,
     )
     .unwrap();
@@ -980,3 +981,32 @@ fn preview_and_import_recover_matching_records_after_invalid_encoding() {
 }
 
 use crate::common;
+
+#[test]
+fn column_matching_uses_the_same_sample_without_display_rows() {
+    use trivium_engine::ops::import_preview::preview_import_from_path_with_job;
+    for (name, data, recover) in [
+        ("plain.csv", "foo,,foo\n1,2,3\n", false),
+        ("wide.csv", "a,b\n1,2\n3,4,5\n", true),
+        ("events.jsonl", "{\"a\":1}\n{\"b\":2}\n", false),
+        ("events.json", "[{\"a\":1},{\"b\":2}]", false),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(name);
+        fs::write(&path, data).unwrap();
+        let request = payload(
+            &path,
+            ImportOptions {
+                recover,
+                ..Default::default()
+            },
+        );
+        let columns =
+            preview_import_from_path_with_job(&request, &path, true, &JobContext::none()).unwrap();
+        assert!(columns.rows.is_empty() && columns.columns.is_empty());
+        assert_eq!(
+            columns.column_sources,
+            preview_import(request).unwrap().column_sources
+        );
+    }
+}

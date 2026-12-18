@@ -53,7 +53,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
       if (path === source.path || isCsvSource(path) !== csv) continue;
       try {
         const sample = await reads.run('match-columns', backend, requestId => backend.previewImport({
-          path, requestId, delimiter: delimiters.get(path) ?? '', importOptions, restoreAnnotations: source.restoreAnnotations,
+          path, requestId, columnsOnly: true, delimiter: delimiters.get(path) ?? '', importOptions, restoreAnnotations: source.restoreAnnotations,
         }));
         const other = sample.columnSources;
         if (other?.length === columns.length && columns.every((name, index) => name === other[index])) matches.push(path);

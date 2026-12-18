@@ -91,6 +91,7 @@ test('matching compares full ordered sources with each file’s delimiter before
   const preview = createImportPreview({
     previewImport: async args => {
       calls.push(args.path);
+      assert.equal(!!args.columnsOnly, args.path !== 'source.csv');
       if (args.path === 'bad.csv') throw new Error('Unreadable');
       if (args.path === 'other.csv') {
         assert.equal(args.delimiter, ';');

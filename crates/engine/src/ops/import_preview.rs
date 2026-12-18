@@ -34,6 +34,9 @@ pub struct PreviewImportPayload {
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreview {
+    #[serde(skip)]
+    #[ts(skip)]
+    columns_only: bool,
     /// Unclipped sources in sample order, including fields outside the displayed slice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
@@ -105,13 +108,14 @@ pub fn preview_import_with_job(
     payload: PreviewImportPayload,
     job: &JobContext,
 ) -> Result<ImportPreview, AppError> {
-    preview_import_from_path_with_job(&payload, Path::new(&payload.path), job)
+    preview_import_from_path_with_job(&payload, Path::new(&payload.path), false, job)
 }
 
 /// Read the approved source using the format of the selected filename.
 pub fn preview_import_from_path_with_job(
     payload: &PreviewImportPayload,
     source: &Path,
+    columns_only: bool,
     job: &JobContext,
 ) -> Result<ImportPreview, AppError> {
     job.check_cancelled()?;
@@ -142,6 +146,7 @@ pub fn preview_import_from_path_with_job(
     let complete = bytes.len() <= MAX_PREVIEW_BYTES;
     bytes.truncate(MAX_PREVIEW_BYTES);
     let mut result = ImportPreview {
+        columns_only,
         column_sources: Vec::new(),
         columns: Vec::new(),
         rows: Vec::new(),

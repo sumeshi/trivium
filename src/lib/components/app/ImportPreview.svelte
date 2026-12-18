@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { Backend } from '../../backend';
   import type { ImportOptions } from '../../types';
-  import { importFileName, isCsvSource, withImportColumns, type ImportColumns } from '../../imports/importOptions';
+  import { importColumnCount, importFileName, isCsvSource, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import { createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import { columnDisplayNames } from '../../columns/columnLabelFilter';
@@ -34,6 +34,9 @@
       : null, selectionRevision);
   }
   $: sources = $state.result?.columnSources ?? [];
+  $: if (path && !choosing && selection && sources.length && selection.total !== sources.length) {
+    dispatch('columnsChange', { paths: [path], selection: { ...selection, total: sources.length } });
+  }
   $: columns = sources.map((_, index) => String(index));
   $: names = columnDisplayNames(sources.map(source => isCsvSource(path ?? '') ? source : source.slice(1)));
   $: labels = new Map(columns.map((id, index) => [id, names[index]]));
@@ -56,7 +59,7 @@
       if (!result) return;
       const { matches, failed } = result;
       if (matches.length) {
-        dispatch('columnsChange', { paths: matches, selection: selection ?? { total: sources.length, excluded: [] } });
+        dispatch('columnsChange', { paths: matches, selection: { total: sources.length, excluded: selection?.excluded ?? [] } });
       }
       matchMessage = matches.length ? 'Applied to ' + formatCount(matches.length, 'other file') + '.' : 'No other matches.';
       if (failed) matchMessage += ' Could not check ' + formatCount(failed, 'file') + '.';
@@ -77,7 +80,7 @@
 
 <details class="import-preview" bind:open={expanded}>
   <summary aria-label="Preview import" aria-disabled={disabled || !path}
-    on:click={(event) => { if (disabled || !path) event.preventDefault(); }}>Preview{#if !expanded && selection}{` (${selection.total - selection.excluded.length}/${selection.total} columns)`}{/if}</summary>
+    on:click={(event) => { if (disabled || !path) event.preventDefault(); }}>Preview{#if !expanded && selection}{` (${importColumnCount(selection)})`}{/if}</summary>
   {#if expanded && path}
     <section aria-label="Import preview" aria-busy={$state.loading || matching}>
       <div class="preview-heading">

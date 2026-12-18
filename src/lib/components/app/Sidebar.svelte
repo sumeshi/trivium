@@ -8,7 +8,7 @@
   import type { Backend } from '../../backend';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
-  import { defaultImportOptions, importFileName, isCsvSource, type ImportColumns } from '../../imports/importOptions';
+  import { defaultImportOptions, importColumnCount, importFileName, isCsvSource, type ImportColumns } from '../../imports/importOptions';
   import { createCompositionGuard, isTabKey } from '../../utils/keyboard';
   import type { ProjectImportFailure } from '../../stores/projects';
 
@@ -131,7 +131,7 @@
                   <button type="button" aria-pressed={reviewPath === path} disabled={creating || matching}
                     on:click={() => { selectedFile = path; }}>
                     <span>{importFileName(path)}</span>
-                    {#if selection}<span class="column-count">{selection.total - selection.excluded.length}/{selection.total} columns</span>{/if}
+                    {#if selection}<span class="column-count">{importColumnCount(selection)}</span>{/if}
                   </button>
                 </li>
               {/each}

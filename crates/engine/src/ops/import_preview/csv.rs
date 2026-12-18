@@ -73,8 +73,7 @@ pub(super) fn preview(
         ));
     }
     let separator = crate::import::csv::build_delimiter(delimiter)?.unwrap_or(b',');
-    let current = candidate(source, complete, separator);
-    if current.is_none() {
+    if !result.columns_only && candidate(source, complete, separator).is_none() {
         let candidates = b",\t;|"
             .iter()
             .copied()
@@ -122,6 +121,10 @@ pub(super) fn preview(
                     result.warning(warning)
                 })?;
             headers = record.iter().map(str::to_owned).collect();
+            if result.columns_only && !options.recover {
+                result.column_sources = headers;
+                return Ok(());
+            }
         }
     }
     let mut width = expected;
@@ -228,6 +231,10 @@ pub(super) fn preview(
         result.warning("Sampled CSV records have different field counts. Strict import will reject unequal records.");
     }
     headers.extend((headers.len()..width).map(|index| format!("column {}", index + 1)));
+    if result.columns_only {
+        result.column_sources = headers;
+        return Ok(());
+    }
     let mut selected = options.selected_indices(&headers, String::as_str)?;
     result.truncated |= selected.len() > MAX_COLUMNS;
     selected.truncate(MAX_COLUMNS);
