@@ -242,6 +242,7 @@ export interface Backend extends ExtractBackend {
   exportImportReport(args: ExportImportReportArgs): Promise<ExportImportReportResult>;
   deleteProject(projectId: string): Promise<void>;
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse>;
+  loadColumnKinds(projectId: string, requestId?: string): Promise<LoadProjectResponse["column_kinds"]>;
   saveProjectDescription(projectId: string, expected: string | null, description: string | null): Promise<void>;
   previewDateTimeFormat(projectId: string, columnId: string, pattern: string | null): Promise<DateTimeFormatPreview>;
   saveDateTimeFormat(edit: DateTimeFormatEdit): Promise<DateTimeFormatSetting>;
@@ -475,6 +476,10 @@ class NativeBackend implements Backend {
       forgetAnnotationWrites(projectId);
       forgetAnnotationVersion(projectId);
     });
+  }
+
+  loadColumnKinds(projectId: string, requestId?: string): Promise<LoadProjectResponse["column_kinds"]> {
+    return invoke("load_column_kinds", { request: { projectId }, requestId });
   }
 
   async loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse> {

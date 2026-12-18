@@ -18,6 +18,7 @@ export type RowTarget = { projectId: string; rowIndex: number };
 export interface OpenLog {
   id: string;
   name: string;
+  columnsMeta: LoadProjectResponse["columns_meta"];
   view?: ViewState;
   matchCount?: number;
   temporary?: boolean;
@@ -39,7 +40,7 @@ export async function readOrigin(api: Backend, origins: LogOrigins, columns: rea
 export function logLabels(logs: Pick<OpenLog, "id" | "name">[]): Map<string, string> {
   const names = new Map<string, number>();
   const prefixes = new Map<string, number>();
-  const short = ({ name, id }: OpenLog) => `${name} [${id.slice(0, 8)}]`;
+  const short = ({ name, id }: Pick<OpenLog, "id" | "name">) => `${name} [${id.slice(0, 8)}]`;
   for (const log of logs) {
     names.set(log.name, (names.get(log.name) ?? 0) + 1);
     const prefix = short(log);
@@ -73,7 +74,8 @@ export async function scanLogs<T extends OpenLog, R>(
 }
 
 export async function configureLog(api: Pick<Backend, "loadViewState">, log: OpenLog,
-  detail: Pick<LoadProjectResponse, "columns" | "columns_meta" | "column_kinds">) {
+  kinds: LoadProjectResponse["column_kinds"]) {
+  const ids = log.columnsMeta.map(c => c.id);
   let state = log.view;
   const unavailable = "Open this tab first to review its saved settings.";
   if (!state) {
@@ -82,19 +84,19 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
     if (saved.status === "ok" && saved.state) state = saved.state;
     else if (saved.status !== "missing") throw new Error(unavailable);
   }
-  const view = state && savedViewFromUnknown(state, detail.columns);
-  if (state && (!view || (!log.view && viewStateWarnings(state, detail.columns).length))) {
+  const view = state && savedViewFromUnknown(state, ids);
+  if (state && (!view || (!log.view && viewStateWarnings(state, ids).length))) {
     throw new Error(unavailable);
   }
   const searchColumns = [...new Set(view?.searchColumns)];
   const filters = view ? queryFilters({
     ...view, searchColumns,
-    condition: buildCondition(view.condition, searchColumns.length ? searchColumns : detail.columns),
+    condition: buildCondition(view.condition, searchColumns.length ? searchColumns : ids),
   }) : emptyFilters();
-  const labels = columnPickerLabels(detail.columns, new Map(detail.columns_meta.map(c => [c.id, c.label])));
-  const columns = displayColumnOrder(detail.columns, view?.columnOrder ?? []);
+  const labels = columnPickerLabels(ids, new Map(log.columnsMeta.map(c => [c.id, c.label])));
+  const columns = displayColumnOrder(ids, view?.columnOrder ?? []);
   const hidden = new Set(view?.hiddenColumns);
-  const times = datetimeAnalysisColumns(columns, detail.column_kinds).inferred;
+  const times = datetimeAnalysisColumns(columns, kinds).inferred;
   const visibleTime = times.find(id => !hidden.has(id));
   return {
     ...log, filters, columns, labels, hidden, times, time: visibleTime ?? times[0] ?? "",

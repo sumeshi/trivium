@@ -78,7 +78,7 @@ IPC_COMMANDS = frozenset({
     "preview_datetime_format", "save_datetime_format", "cancel_operation_request",
     "list_formats", "save_format", "delete_format", "extract_values",
     "import_wallpaper", "load_wallpaper", "clear_wallpaper", "save_theme_profile",
-    "list_projects", "create_project", "delete_project", "project_exists", "load_project", "query_project_rows",
+    "list_projects", "create_project", "delete_project", "project_exists", "load_project", "load_column_kinds", "query_project_rows",
     "locate_project_row", "get_cell", "get_row_cells", "cancel_request_jobs",
     "save_iocs", "import_iocs", "export_iocs", "update_flag", "export_project",
     "column_stats", "histogram", "group_tree", "open_group_csv", "open_nearby_csv", "count_log", "open_logs_csv",
@@ -659,7 +659,7 @@ def main() -> None:
             emit_workspace_js_errors(js_errors, report["stages"])
             assert not js_errors
             errors = [entry for session in sessions for entry in session["ipc"] if "error" in entry]
-            cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"count_log", "query_project_rows", "load_project", "locate_project_row", "get_cell", "get_row_cells", "group_tree", "bulk_preview"}]
+            cancelled = [entry for entry in errors if entry["error"] == "Cancelled." and entry["name"] in HEAVY | {"count_log", "query_project_rows", "load_project", "load_column_kinds", "locate_project_row", "get_cell", "get_row_cells", "group_tree", "bulk_preview"}]
             # The feedback scenario deliberately types one invalid timestamp;
             # its query must reject that exact literal rather than coerce it.
             expected_invalid = [entry for entry in errors if entry["name"] == "query_project_rows"

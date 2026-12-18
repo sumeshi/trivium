@@ -91,9 +91,11 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
 
     active = _active(web)
     unvisited = next(meta["id"] for meta in projects[:2] if meta["id"] != active)
+    start = web.checkpoint()
     _menu(web, active)
     web.named("Unified timeline…", ".project-tab-context-menu")
     picker = web.node(f'[aria-controls="event-columns-{unvisited}"]')
+    assert not any(e["name"] == "load_project" for e in web.trace(after=start))
     assert web.script("""
         const button=arguments[0];
         return button.textContent.trim()==='1/2' && button.closest('tr').querySelector('[role=img]')?.title.includes('462');

@@ -206,11 +206,11 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
     let path = root.path().join("vpn.csv");
     fs::write(
         &path,
-        "time,user,status,other\n\
-         2024-01-01T00:00:00Z,artex|x,deny,allow\n\
-         invalid,artex|x,allow,\n\
-         2024-01-01T00:00:02Z,artex,allow,\n\
-         2024-01-01T00:00:03Z,artex|x,allow,\n",
+        "time,user,status,other,other\n\
+         2024-01-01T00:00:00Z,artex|x,deny,allow,\n\
+         invalid,artex|x,allow,,\n\
+         2024-01-01T00:00:02Z,artex,allow,,\n\
+         2024-01-01T00:00:03Z,artex|x,allow,first,alice  host=pc2\n",
     )
     .unwrap();
     let project_id = common::import(&store, &path);
@@ -236,7 +236,7 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
                 query: query(),
                 count,
                 name: "vpn.csv".into(),
-                fields: vec![ids["user"].clone()],
+                fields: vec![ids["user"].clone(), ids["other"].clone()],
             }],
         },
         &job,
@@ -248,7 +248,7 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
     assert_eq!(common::cell_text(&rows[0], &columns["Row"]), Some("4"));
     assert_eq!(
         common::cell_text(&rows[0], &columns["Event"]),
-        Some("user=artex|x")
+        Some(r#"user=artex|x  other (column 5)="alice  host=pc2""#)
     );
 }
 
@@ -264,6 +264,9 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
     fs::write(&path, r#"{"time":"2024-01-01T00:00:00Z","event":{"actor":{"id":"hidden","user":"alice"}},"status":null}
 {"time":"2024-01-01T00:00:01Z","event":{"actor":"bob"},"status":"null"}
 {"time":"2024-01-01T00:00:02Z","event":"ping"}
+{"time":"2024-01-01T00:00:03Z","status":"123","event":true}
+{"time":"2024-01-01T00:00:04Z","status":123,"event":"true"}
+{"time":"2024-01-01T00:00:05Z","status":[1],"event":"[1]"}
 "#).unwrap();
     let project_id = common::import(&store, &path);
     let ids = common::column_ids(&store, project_id);
@@ -296,12 +299,9 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
     let rows = common::rows(&store, result.meta.id);
     let event = |i: usize| common::cell_text(&rows[i], &columns["Event"]).unwrap();
     assert_eq!(event(0), "event/actor/user=alice  status=null");
-    assert_eq!(
-        event(1),
-        r#"event/actor=bob  event/actor/user=missing  status="null""#
-    );
-    assert_eq!(
-        event(2),
-        "event=ping  event/actor=missing  event/actor/user=missing  status=missing"
-    );
+    assert_eq!(event(1), r#"event/actor=bob  status="null""#);
+    assert_eq!(event(2), "event=ping");
+    assert_eq!(event(3), r#"event=true  status="123""#);
+    assert_eq!(event(4), r#"event="true"  status=123"#);
+    assert_eq!(event(5), r#"event="[1]"  status=[1]"#);
 }

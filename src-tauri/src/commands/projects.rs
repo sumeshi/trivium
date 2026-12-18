@@ -87,6 +87,24 @@ pub async fn project_exists(
     .await
 }
 
+#[tauri::command]
+pub async fn load_column_kinds(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    request: ProjectRequest,
+    request_id: Option<String>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let store = state.projects.clone();
+    run_job_with_request(
+        app,
+        JobKind::Load,
+        Some(request.project_id),
+        request_id,
+        move |job| ops::projects::load_column_kinds_with_job(&store, request.project_id, &job),
+    )
+    .await
+}
+
 /// Loads project metadata, IOC entries, and column metrics.
 #[tauri::command]
 pub async fn load_project(

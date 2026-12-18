@@ -20,6 +20,8 @@ test("same-name logs use UUIDs independent of tab order, including matching pref
   assert.deepEqual(logLabels(logs.reverse()), labels);
 });
 
+const columns = (...ids: string[]) => ids.map((id, order) => ({ id, order, label: id, source: id }));
+
 const savedView: ViewState = {
   version: 1, search: "  alice ", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true,
   condition: null, hiddenColumns: ["ip"], columnOrder: ["user", "ip", "time"],
@@ -27,34 +29,31 @@ const savedView: ViewState = {
 };
 
 test("unvisited tabs use saved filters and visibility without silently widening an unreadable view", async () => {
-  const detail = { columns: ["time", "ip", "user"], columns_meta: [], column_kinds: { time: "datetime" as const } };
-  const tab = { id: "a", name: "a" };
+  const kinds = { time: "datetime" } as const;
+  const tab = { id: "a", name: "a", columnsMeta: columns("time", "ip", "user") };
   let status: LoadViewStateResult["status"] = "ok";
   const api = { loadViewState: async () => ({ status, revision: "1", state: status === "ok" ? savedView : null }) };
-  const log = await configureLog(api, tab, detail);
+  const log = await configureLog(api, tab, kinds);
   assert.deepEqual(log.columns, savedView.columnOrder);
   assert.deepEqual([...log.hidden], ["ip"]);
   assert.deepEqual(log.filters, { search: "alice", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true, condition: null });
   status = "missing";
-  assert.equal((await configureLog(api, tab, detail)).filterSummary.active, false);
-  for (status of ["unreadable", "newer"] as const) await assert.rejects(configureLog(api, tab, detail), /saved settings/);
+  assert.equal((await configureLog(api, tab, kinds)).filterSummary.active, false);
+  for (status of ["unreadable", "newer"] as const) await assert.rejects(configureLog(api, tab, kinds), /saved settings/);
 });
 
 test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", async () => {
-  const detail = {
-    columns: ["sent", "received", "message"], columns_meta: [],
-    column_kinds: { sent: "datetime", received: "datetime" } as const,
-  };
-  const tab = { id: "a", name: "vpn", view: { ...savedView, hiddenColumns: ["sent"] } };
+  const kinds = { sent: "datetime", received: "datetime" } as const;
+  const tab = { id: "a", name: "vpn", columnsMeta: columns("sent", "received", "message"), view: { ...savedView, hiddenColumns: ["sent"] } };
   const api = { loadViewState: async () => assert.fail("use the open tab") };
-  const log = await configureLog(api, tab, detail);
+  const log = await configureLog(api, tab, kinds);
   assert.equal(log.time, "received");
   assert.equal(log.enabled, true);
   assert.deepEqual(log.times, ["sent", "received"]);
   log.hidden.clear();
   assert.deepEqual(tab.view.hiddenColumns, ["sent"]);
   tab.view.hiddenColumns.push("received");
-  const hidden = await configureLog(api, tab, detail);
+  const hidden = await configureLog(api, tab, kinds);
   assert.equal(hidden.enabled, false);
   assert.equal(hidden.time, "sent");
 });
@@ -169,9 +168,9 @@ test("timeline isolates unavailable logs and only recounts changed sources", () 
 const reads = [];
 const detail = id => ({project:{meta:{id}},columns:['t','u','host','client','msg','ip','id','os'],columns_meta:[],column_kinds:{t:'datetime',u:'datetime'}});
 const backend = {
-  loadProject: async id => {
+  loadColumnKinds: async id => {
     if(id==='broken') throw Error('cannot open');
-    return detail(id);
+    return detail(id).column_kinds;
   },
   countLog: async ({projectId, time}) => {
     reads.push(projectId);
@@ -179,7 +178,7 @@ const backend = {
     return {expectedCount:2};
   },
 };
-const logs=['first','broken','retry','last'].map(id=>({id,name:id,view:{
+const logs=['first','broken','retry','last'].map(id=>({id,name:id,columnsMeta:detail(id).columns.map(id=>({id,label:id})),view:{
   version:1,hiddenColumns:[],columnWidths:{},logicalRow:0,sortKey:null,sortDirection:"asc",
   search:'',flagFilter:'all',bookmarkedOnly:false,searchColumns:[],condition:null,
 }}));

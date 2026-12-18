@@ -68,14 +68,14 @@ pub(crate) fn visit_leaves(
 }
 
 /// Visits object fields, including nonempty parent objects, without expanding arrays.
-pub(crate) fn visit_fields(
-    value: &Value,
-    mut visit: impl FnMut(&str, &Value) -> Result<(), AppError>,
+pub(crate) fn visit_fields<'a>(
+    value: &'a Value,
+    mut visit: impl FnMut(&str, &'a Value) -> Result<(), AppError>,
 ) -> Result<(), AppError> {
-    fn walk(
-        value: &Value,
+    fn walk<'a>(
+        value: &'a Value,
         path: &mut String,
-        visit: &mut impl FnMut(&str, &Value) -> Result<(), AppError>,
+        visit: &mut impl FnMut(&str, &'a Value) -> Result<(), AppError>,
     ) -> Result<(), AppError> {
         if let Value::Object(map) = value {
             for (key, child) in map {

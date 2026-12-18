@@ -54,8 +54,8 @@ pub use nearby::open_nearby_csv;
 pub use preferences::{read_preference, write_preference};
 pub use preset::{load_preset, save_preset};
 pub use projects::{
-    create_project, delete_project, list_projects, load_project, preview_datetime_format,
-    project_exists, save_datetime_format, save_project_description,
+    create_project, delete_project, list_projects, load_column_kinds, load_project,
+    preview_datetime_format, project_exists, save_datetime_format, save_project_description,
 };
 pub use rows::{locate_project_row, query_project_rows};
 pub(crate) use save_destination::SaveDestinations;

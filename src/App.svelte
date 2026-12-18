@@ -654,7 +654,7 @@ The project stays in Recent either way.`,
                 const tab = sessions.get(meta.id);
                 return {
                   id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name,
-                  view: tab?.view,
+                  columnsMeta: meta.columns, view: tab?.view,
                   temporary: $projectState.temporaryProjectIds.includes(meta.id),
                 };
               })}

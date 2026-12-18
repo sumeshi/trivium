@@ -1,7 +1,12 @@
-use std::fmt::Write;
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    fmt::{Display, Write},
+};
 
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
@@ -13,13 +18,12 @@ use crate::{
     analysis::{datetime::format_datetime_with_precision, temporal::datetime_value_nanos},
     condition::{Condition, Group, GroupKind, Node, Op},
     error::AppError,
+    import::visit_fields,
     jobs::JobContext,
-    models::ProjectSummary,
+    models::{ColumnMeta, ProjectSummary},
     project_io::INTERNAL_ORIGINAL,
     store::ProjectsStore,
-    value_utils::{
-        anyvalue_text, decode_json_path, null_cell_kind, original_json_field, original_record_at,
-    },
+    value_utils::{anyvalue_text, original_record_at},
 };
 
 #[derive(Deserialize, ts_rs::TS)]
@@ -100,6 +104,53 @@ pub fn count_log(
     })
 }
 
+fn event_labels(columns: &[ColumnMeta], fields: &[&ColumnMeta]) -> Vec<String> {
+    let mut counts = HashMap::new();
+    for column in columns {
+        *counts.entry(&column.label).or_insert(0) += 1;
+    }
+    fields
+        .iter()
+        .map(|column| {
+            let mut name = column.label.clone();
+            if counts[&name] > 1 {
+                let suffix = format!(" (column {})", column.order + 1);
+                while counts.contains_key(&name) {
+                    name.push_str(&suffix);
+                }
+            }
+            if name.contains('=') || needs_quotes(&name) {
+                serde_json::to_string(&name).unwrap()
+            } else {
+                name
+            }
+        })
+        .collect()
+}
+
+fn needs_quotes(text: &str) -> bool {
+    text.is_empty()
+        || text.starts_with('"')
+        || text.trim() != text
+        || text.contains("  ")
+        || text.chars().any(char::is_control)
+}
+
+fn event_text(text: &str, json: bool) -> Cow<'_, str> {
+    if needs_quotes(text)
+        || matches!(text, "null" | "missing")
+        || (json
+            && (matches!(text, "true" | "false")
+                || text.starts_with(['[', '{'])
+                || (matches!(text.as_bytes().first(), Some(b'-' | b'0'..=b'9'))
+                    && text.parse::<serde_json::Number>().is_ok())))
+    {
+        Cow::Owned(serde_json::to_string(text).unwrap())
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 pub fn open_logs_csv(
     store: &ProjectsStore,
     payload: OpenLogsPayload,
@@ -132,18 +183,35 @@ pub fn open_logs_csv(
         };
         let time = source.meta.require_column(time_id)?;
         let format = source.meta.datetime_format(&time.id)?;
+        let by_id: HashMap<_, _> = source
+            .meta
+            .columns
+            .iter()
+            .map(|column| (column.id.as_str(), column))
+            .collect();
         let fields = log
             .fields
             .iter()
-            .map(|id| source.meta.require_column(id))
+            .map(|id| {
+                by_id
+                    .get(id.as_str())
+                    .copied()
+                    .ok_or_else(|| AppError::Message("Column not found.".into()))
+            })
             .collect::<Result<Vec<_>, _>>()?;
-        let mut projection: Vec<_> = fields.iter().map(|column| column.id.clone()).collect();
-        let incomplete = source.meta.incomplete_json_parents(&projection);
+        let labels = event_labels(&source.meta.columns, &fields);
+        let incomplete = source.meta.incomplete_json_parents(&log.fields);
         let json = source.meta.is_json() && !fields.is_empty();
+        let mut paths = HashMap::new();
+        let mut projection = vec![time.id.clone()];
         if json {
+            for (index, column) in fields.iter().enumerate() {
+                paths.insert(column.source.as_str(), index);
+            }
             projection.push(INTERNAL_ORIGINAL.to_owned());
+        } else {
+            projection.extend_from_slice(&log.fields);
         }
-        projection.push(time.id.clone());
         let mut reader = source.selected_reader(&projection)?;
         let mut pending = source.ids.as_slice();
         let start = events.len();
@@ -154,22 +222,12 @@ pub fn open_logs_csv(
                 .then(|| series(INTERNAL_ORIGINAL))
                 .transpose()?
                 .map(|column| column.as_materialized_series());
-            let bindings = fields
-                .iter()
-                .map(|column| {
-                    let path = if json {
-                        decode_json_path(&column.source)
-                    } else {
-                        None
-                    };
-                    Ok((
-                        &column.label,
-                        series(&column.id)?,
-                        path,
-                        incomplete.contains(&column.id),
-                    ))
-                })
-                .collect::<Result<Vec<_>, AppError>>()?;
+            let mut bindings = Vec::new();
+            if !json {
+                for column in &fields {
+                    bindings.push((series(&column.id)?, incomplete.contains(&column.id)));
+                }
+            }
             for (position, &original) in selected.iter().enumerate() {
                 if position.is_multiple_of(1024) {
                     job.check_cancelled()?;
@@ -180,43 +238,50 @@ pub fn open_logs_csv(
                     continue;
                 };
                 let mut event = String::new();
-                let mut record = None;
-                for (label, field, path, incomplete) in &bindings {
-                    let value = field.get(row).context("Cannot read event field")?;
-                    let text = anyvalue_text(&value);
-                    let parent = *incomplete
-                        && text
-                            .as_deref()
-                            .is_some_and(|s| s.trim_start().starts_with('{'));
-                    // Only nulls and mixed object/scalar parents need the original JSON type.
-                    if json && (text.is_none() || parent) && record.is_none() {
-                        record = Some(
-                            original_record_at(originals, row)
-                                .context("Cannot read original JSON event")?,
-                        );
-                    }
-                    if parent
-                        && (!json
-                            || original_json_field(record.as_ref(), path.as_deref())
-                                .is_some_and(|value| value.is_object()))
-                    {
-                        continue;
-                    }
+                let mut append = |index: usize, value: &dyn Display| -> Result<(), AppError> {
                     if !event.is_empty() {
                         event.push_str("  ");
                     }
-                    write!(event, "{label}=").unwrap();
-                    match text.as_deref() {
-                        None => event.push_str(null_cell_kind(record.as_ref(), path.as_deref())),
-                        Some(text)
-                            if matches!(text, "null" | "missing" | "") || text.starts_with('"') =>
-                        {
-                            write!(event, "{}", serde_json::Value::from(text)).unwrap();
-                        }
-                        Some(text) => event.push_str(text),
-                    }
+                    write!(event, "{}={value}", labels[index]).unwrap();
                     if event.len() > remaining {
                         return Err(AppError::Message(LIMIT.message.into()));
+                    }
+                    Ok(())
+                };
+                if json {
+                    let record = original_record_at(originals, row)
+                        .context("Cannot read original JSON event")?;
+                    let mut present = Vec::new();
+                    visit_fields(&record, |path, value| {
+                        if let Some(&index) = paths.get(path) {
+                            if !value.is_object() || !incomplete.contains(&fields[index].id) {
+                                present.push((index, value));
+                            }
+                        }
+                        Ok(())
+                    })?;
+                    present.sort_unstable_by_key(|&(index, _)| index);
+                    for (index, value) in present {
+                        match value {
+                            Value::String(text) => append(index, &event_text(text, true))?,
+                            other => append(index, other)?,
+                        }
+                    }
+                } else {
+                    for (index, (field, parent)) in bindings.iter().enumerate() {
+                        let value = field.get(row).context("Cannot read event field")?;
+                        let text = anyvalue_text(&value);
+                        if *parent
+                            && text
+                                .as_deref()
+                                .is_some_and(|s| s.trim_start().starts_with('{'))
+                        {
+                            continue;
+                        }
+                        match text {
+                            Some(text) => append(index, &event_text(&text, false))?,
+                            None => append(index, &"null")?,
+                        }
                     }
                 }
                 remaining = remaining
