@@ -33,7 +33,12 @@
   }
 
   function setAllColumns(visible: boolean) {
-    dispatch('change', new Set(visible === inverted ? [] : columns));
+    const next = new Set(selection);
+    for (const column of columns) {
+      if (visible === inverted) next.delete(column);
+      else next.add(column);
+    }
+    dispatch('change', next);
   }
 
   function dismiss() {

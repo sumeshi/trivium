@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { countLog, readOrigin, logLabels } from "./logs.ts";
+import { configureLog, countLog, readOrigin, logLabels } from "./logs.ts";
 import { difference, groupRows, loadComparison, MAX_COMPARE_ROWS } from "./compare.ts";
 import type { Cell } from "../types";
 
@@ -30,6 +30,39 @@ test("unvisited batch tabs merge only when no saved filters exist", async () => 
   status = "unreadable";
   await assert.rejects(countLog(api, { id: "a", name: "a" }, "", "id", true, "time"), /filters/);
 });
+
+test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", () => {
+  const detail = {
+    columns: ["sent", "received", "message"], columns_meta: [],
+    column_kinds: { sent: "datetime", received: "datetime" } as const,
+  };
+  const tab = { id: "a", name: "vpn", hiddenColumns: new Set(["sent"]) };
+  const log = configureLog(tab, detail);
+  assert.equal(log.time, "received");
+  assert.equal(log.enabled, true);
+  assert.deepEqual(log.times, ["sent", "received"]);
+  log.hidden.clear();
+  assert.deepEqual([...tab.hiddenColumns], ["sent"]);
+  tab.hiddenColumns.add("received");
+  const hidden = configureLog(tab, detail);
+  assert.equal(hidden.enabled, false);
+  assert.equal(hidden.time, "sent");
+});
+
+test("bulk event field changes preserve the excluded time column's visibility", () => runSvelteTest(String.raw`
+const Picker = await compileHeadless('filters/ColumnPicker');
+const picker = await mountHeadless(Picker, {
+  columns: ['user', 'message'], labels: new Map(), selection: new Set(['time', 'message']), inverted: true,
+});
+let hidden;
+picker.$on('change', event => hidden = event.detail);
+try {
+  picker.$capture_state().setAllColumns(true);
+  assert.deepEqual(hidden, new Set(['time']));
+  picker.$capture_state().setAllColumns(false);
+  assert.deepEqual(hidden, new Set(['time', 'user', 'message']));
+} finally { picker.$destroy(); }
+`));
 
 test("comparison groups full typed values after exclusions and highlights Unicode differences", () => {
   const rows = [cell("1"), cell("1"), { ...cell("1"), kind: "int" as const }].map((ua, index) =>
@@ -116,6 +149,11 @@ const backend = {
 const logs=['first','broken','retry','last'].map(id=>({id,name:id,filters:{
   search:'',flagFilter:'all',bookmarkedOnly:false,searchColumns:[],condition:null,
 }}));
+logs[0].hiddenColumns=['u','ip'];
+logs[0].columnOrder=['msg','t','host'];
+logs[0].filters.search='vpn';
+logs[0].filters.searchColumns=['ip'];
+logs[3].filters.searchColumns=['host'];
 globalThis.__workspace={createReadScope:()=>({run:(_key,_api,work)=>work('id'),cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('investigation/LogOptions');
 const panel=await mountHeadless(Panel,{projectDetail:detail('first'),backend,logs});
@@ -136,13 +174,21 @@ try {
   assert.deepEqual(reads,['first','retry','last','retry']);
   state().submit();
   assert.deepEqual(submitted.logs.map(log=>log.projectId),['first','retry','last']);
-  assert.deepEqual(submitted.logs[0].fields,['u','host','client','msg','ip','id','os']);
+  assert.deepEqual(submitted.logs[0].filters,logs[0].filters);
+  assert.deepEqual(submitted.logs[2].filters.searchColumns,[]);
+  assert.deepEqual(submitted.logs[0].fields,['msg','host','client','id','os']);
   assert.deepEqual(submitted.logs[1].fields,['t','host','client','msg','ip','id','os']);
   panel.$set({sources:state().sources.map(s=>s.id==='retry'?{...s,hidden:new Set(['os','host'])}:s)});
   await tick();state().submit();
   assert.deepEqual(submitted.logs[1].fields,['t','client','msg','ip','id']);
   assert.equal(reads.length,4);
-  panel.$set({within:false});await tick();await timer();await tick();
-  assert.equal(reads.length,7);
+  panel.$set({within:false});await tick();
+  submitted=undefined;
+  state().submit();assert.equal(submitted,undefined);
+  await timer();await tick();state().submit();
+  assert.deepEqual(reads,['first','retry','last','retry','first']);
+  assert.equal(submitted.logs[0].filters.search,'');
+  assert.deepEqual(submitted.logs[0].fields,['msg','host','client','id','os']);
+  assert.deepEqual(submitted.logs[1].fields,['t','client','msg','ip','id']);
 } finally {panel.$destroy();}
 `));

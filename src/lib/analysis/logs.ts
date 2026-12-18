@@ -1,16 +1,25 @@
 import { errorMessage } from "../errors.ts";
+import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
 import type { LogInput } from "../generated/engine";
 import type { LoadProjectResponse, QueryFilters } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
+import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 import { datetimeAnalysisColumns } from "./analysisColumns.ts";
 
 export const temporaryHint = 'Closing this tab discards the temporary data and its annotations.';
 
 export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string };
 export type RowTarget = { projectId: string; rowIndex: number };
-export type OpenLog = { id: string; name: string; filters?: QueryFilters; temporary?: boolean };
+export interface OpenLog {
+  id: string;
+  name: string;
+  filters?: QueryFilters;
+  hiddenColumns?: Iterable<string>;
+  columnOrder?: readonly string[];
+  temporary?: boolean;
+}
 
 export type LogOrigins = { source: string } | { timeline: ReadonlyMap<string, string> };
 
@@ -61,11 +70,17 @@ export async function scanLogs<T extends OpenLog, R>(
   }
 }
 
-export function configureLog(log: OpenLog, detail: LoadProjectResponse) {
-  const { columns, column_kinds, columns_meta } = detail;
-  const times = datetimeAnalysisColumns(columns, column_kinds).inferred;
-  const labels = columnPickerLabels(columns, new Map(columns_meta.map(c => [c.id, c.label])));
-  return { ...log, columns, labels, times, time: times[0] ?? "", enabled: times.length > 0 && !log.temporary, hidden: new Set<string>() };
+export function configureLog(log: OpenLog, detail: Pick<LoadProjectResponse, "columns" | "columns_meta" | "column_kinds">) {
+  const labels = columnPickerLabels(detail.columns, new Map(detail.columns_meta.map(c => [c.id, c.label])));
+  const columns = displayColumnOrder(detail.columns, log.columnOrder ?? []);
+  const hidden = new Set(log.hiddenColumns);
+  const times = datetimeAnalysisColumns(columns, detail.column_kinds).inferred;
+  const visibleTime = times.find(id => !hidden.has(id));
+  return {
+    ...log, columns, labels, hidden, times, time: visibleTime ?? times[0] ?? "",
+    enabled: !!visibleTime && !log.temporary,
+    filterSummary: log.filters && describeAppliedFilters(log.filters, labels),
+  };
 }
 
 export type LogSource = ReturnType<typeof configureLog>;

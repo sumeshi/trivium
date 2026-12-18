@@ -924,9 +924,10 @@
     />
   {/if}
 
-  {#if investigation}
+  {#if investigation && initialized}
     <InvestigationDialog {investigation} {projectDetail} {backend}
-      logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id ? { ...log, filters: $filterInputs } : log)}
+      logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id
+        ? { ...log, filters: $filterInputs, hiddenColumns: $hiddenColumns, columnOrder: $columnOrder } : log)}
       on:close={() => investigation = null}
       on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
       on:jump={event => { investigation = null; jumpToSource(event.detail); }} />

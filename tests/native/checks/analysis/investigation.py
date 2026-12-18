@@ -45,6 +45,8 @@ def verify_investigation(web, data, root, evidence):
     web.write('[aria-label="Search rows"]', "xyz")
     web.applied(search="xyz", searchColumns=[second["columns"][2]["id"]])
     web.results(1)
+    web.named("Actions for column client")
+    web.named("Hide this column", ".column-context-menu")
     open_project(web, first["name"])
     web.results(3)
     web.named("Export rows")
@@ -79,12 +81,36 @@ def verify_investigation(web, data, root, evidence):
     web.named("Close fields to ignore", "#ignored-fields")
     assert web.script("return document.querySelector('.investigation .indices button').textContent") == "#2"
     _dismiss_on_backdrop(web, dialog)
+    web.named("Actions for column agent")
+    web.named("Hide this column", ".column-context-menu")
+    web.write('[aria-label="Search rows"]', "abc")
+    web.results(2)
     _menu(web, first["id"])
     web.named("Unified timeline…", ".project-tab-context-menu")
     web.node(".investigation select")
     assert web.script("return document.querySelector('.investigation .controls input').checked")
+
+    def preview(log, count, fields, search):
+        row = wait_for(lambda: web.script("""
+          const button=document.querySelector('[aria-controls="event-columns-'+arguments[0]+'"]');
+          const row=button.closest('tr');
+          return {count:row.querySelector('.count').textContent.trim(), fields:button.textContent.trim(),
+            filters:row.querySelector('[role=img]')?.title || ''};
+        """, log["id"]), lambda row: row["count"] == str(count), "timeline preview for " + log["name"])
+        assert row["fields"] == fields, row
+        assert (search in row["filters"] if search else not row["filters"]), row
+
+    preview(first, 2, "1/2", "abc")
+    preview(second, 1, "999/1000", "xyz")
+    web.screenshot(evidence / "timeline-tab-filters.png")
+    web.tap(web.node(".investigation .controls label input"))
+    preview(first, 3, "1/2", "")
+    preview(second, 2, "999/1000", "")
     web.named("Close", dialog)
     wait_for(lambda: web.script("return !document.querySelector('.investigation')"), bool, "timeline closes")
+    assert web.results(2)["search"] == "abc"
+    web.write('[aria-label="Search rows"]', "")
+    web.results(3)
 
     total_logs = len(_tabs(web))
 
@@ -145,7 +171,7 @@ def verify_investigation(web, data, root, evidence):
     assert web.script("return [...document.querySelectorAll('.investigation select option')].map(o=>o.textContent).sort()") == ["time", "when"]
     picker = f'#event-columns-{second["id"]}'
     trigger = f'[aria-controls="event-columns-{second["id"]}"]'
-    assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "1000/1000"
+    assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "999/1000"
     web.tap(web.node(trigger))
     web.named("Deselect all", picker)
     assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "0/1000"
@@ -171,6 +197,7 @@ def verify_investigation(web, data, root, evidence):
     rows = web.command("query_project_rows", {"projectId": result, "offset": 0, "limit": 4})["rows"]
     stamps = [row["cells"]["c000001"]["text"] for row in rows]
     assert [stamp[-2:] for stamp in stamps] == ["1Z", "2Z", "3Z", "4Z"], stamps
+    assert rows[0]["cells"]["c000004"]["text"] == "user=token-x7"
     assert rows[1]["cells"]["c000004"]["text"] == "client=xyz"
     web.click(web.node('.data-row[data-row-index="1"] .stickyData'))
     checkpoint = web.script("return performance.now()")

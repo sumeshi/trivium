@@ -5,6 +5,7 @@
   import type { LogInput, OpenLogsPayload } from '../../generated/engine';
   import { configureLog, countLog, eventColumns, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
   import { createLatestRequest } from '../../utils/latestRequest';
+  import Icon from '../Icon.svelte';
   import TemporaryIcon from '../TemporaryIcon.svelte';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
   import { useWorkspace } from '../../workspace/context';
@@ -42,8 +43,12 @@
   onMount(() => { void loadSources(); });
   onDestroy(() => { clearTimeout(timer); request.dispose(); reads.dispose(); });
 
+  function useTabFilters(log: LogSource, checked: boolean) {
+    return checked && log.filterSummary?.active !== false;
+  }
+
   let lastWithin = within;
-  $: scope = sources.length ? JSON.stringify([within, sources.map(s => [s.enabled, s.time])]) : '';
+  $: scope = sources.length ? JSON.stringify(sources.map(s => s.enabled ? [s.time, useTabFilters(s, within)] : null)) : '';
   $: if (scope) schedule();
 
   function schedule() {
@@ -57,7 +62,9 @@
     failures = new Map();
     for (const log of selected) {
       const input = previous.get(log.id);
-      if (lastWithin === within && input?.time === log.time) preview.set(log.id, input);
+      if (input?.time === log.time && useTabFilters(log, lastWithin) === useTabFilters(log, within)) {
+        preview.set(log.id, input);
+      }
     }
     lastWithin = within;
     const pending = selected.filter(log => !preview.has(log.id));
@@ -65,7 +72,7 @@
     if (!loading) return;
     timer = setTimeout(async () => {
       await scanLogs(pending, current,
-        log => reads.run('count', backend, id => countLog(backend, log, literal, id, within, log.time)),
+        log => reads.run('count', backend, id => countLog(backend, log, literal, id, useTabFilters(log, within), log.time)),
         (log, input) => preview = preview.set(log.id, input),
         (log, error) => failures = failures.set(log.id, error));
       if (current()) loading = false;
@@ -84,7 +91,7 @@
 {#if sources.length || unavailable.length}
   <div class="controls">
     {#if literal}<strong class="literal" title={literal}>{literal}</strong>{/if}
-    <label><input type="checkbox" bind:checked={within}/>Use current tab filters</label>
+    <label><input type="checkbox" bind:checked={within}/>Apply each tab's filters</label>
   </div>
   <div class="scroll">
     <table>
@@ -97,6 +104,11 @@
                 <input type="checkbox" disabled={!log.time} bind:checked={log.enabled} />
                 {#if log.temporary}<TemporaryIcon />{/if}
                 <span>{log.name}</span>
+                {#if within && log.enabled && log.filterSummary?.active}
+                  <span class="applied" role="img" title={log.filterSummary.text} aria-label={log.filterSummary.text}>
+                    <Icon name="filter" size={13} />
+                  </span>
+                {/if}
               </label>
             </td>
             <td>
@@ -150,5 +162,6 @@
   select { width: 100%; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg); padding: 0 5px; }
   .no-time { color: var(--muted); }
   label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .applied { display: inline-flex; flex: none; color: var(--accent); }
   .primary { margin-left: auto; }
 </style>
