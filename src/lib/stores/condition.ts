@@ -127,6 +127,45 @@ export function rootGroup(): EditorGroup {
   return { type: "group", id: ROOT_ID, kind: "and", collapsed: false, children: [] };
 }
 
+function toNode(node: EditorNode): ConditionNode | null {
+  if (node.type === "condition") {
+    const usesSearchScope = node.column === "" && node.searchScope === true;
+    if ((!usesSearchScope && node.column.trim().length === 0) || isIncompleteTextCondition(node)) {
+      return null;
+    }
+    return {
+      column: node.column,
+      op: node.op,
+      values: conditionValues(node),
+      negated: node.negated,
+    };
+  }
+  if (node.type === "format") {
+    return { columns: [...node.columns], format: structuredClone(node.format),
+      negated: node.negated, ...(node.equals === undefined ? {} : { equals: node.equals }) };
+  }
+  if (node.type === "tag") return { tag: node.tag, negated: node.negated };
+  const children = node.children
+    .map((child) => toNode(child))
+    .filter((child): child is ConditionNode => child != null);
+  if (children.length === 0) {
+    return node.literalEmpty ? { kind: node.kind, children } : null;
+  }
+  if (children.length === 1) {
+    return children[0];
+  }
+  return { kind: node.kind, children };
+}
+
+export function buildCondition(root: EditorGroup, targets: readonly string[]): ConditionNode | null {
+  const manual = toNode(root);
+  const children: ConditionNode[] = manual ? [manual] : [];
+  for (const snippet of root.snippets ?? []) children.push({
+    columns: [...targets], format: structuredClone(snippet.format), negated: false,
+  });
+  return children.length === 0 ? null : children.length === 1 ? children[0] : { kind: "and" as const, children };
+}
+
 /** One editor tree per active investigation. */
 export function createConditionState(scope: {
   columns?: Readable<readonly string[]>;
@@ -484,47 +523,8 @@ export function createConditionState(scope: {
     }) as EditorGroup);
   }
 
-
-  function toNode(node: EditorNode): ConditionNode | null {
-    if (node.type === "condition") {
-      const usesSearchScope = node.column === "" && node.searchScope === true;
-      if ((!usesSearchScope && node.column.trim().length === 0) || isIncompleteTextCondition(node)) {
-        return null;
-      }
-      return {
-        column: node.column,
-        op: node.op,
-        values: conditionValues(node),
-        negated: node.negated,
-      };
-    }
-    if (node.type === "format") {
-      return { columns: [...node.columns], format: structuredClone(node.format),
-        negated: node.negated, ...(node.equals === undefined ? {} : { equals: node.equals }) };
-    }
-    if (node.type === "tag") return { tag: node.tag, negated: node.negated };
-    const children = node.children
-      .map((child) => toNode(child))
-      .filter((child): child is ConditionNode => child != null);
-    if (children.length === 0) {
-      return node.literalEmpty ? { kind: node.kind, children } : null;
-    }
-    if (children.length === 1) {
-      return children[0];
-    }
-    return { kind: node.kind, children };
-  }
-
-
   const patternSnippets = derived(conditionTree, root => root.snippets ?? []);
-  const conditionPayload = derived([conditionTree, patternColumns], ([root, targets]) => {
-    const manual = toNode(root);
-    const children: ConditionNode[] = manual ? [manual] : [];
-    for (const snippet of root.snippets ?? []) children.push({
-      columns: [...targets], format: structuredClone(snippet.format), negated: false,
-    });
-    return children.length === 0 ? null : children.length === 1 ? children[0] : { kind: "and" as const, children };
-  });
+  const conditionPayload = derived([conditionTree, patternColumns], ([root, targets]) => buildCondition(root, targets));
 
   return { conditionTree, restoreViewConditions: (root: EditorGroup) => setTree(root, true),
     groupSelection: { subscribe: groupSelectionState.subscribe },

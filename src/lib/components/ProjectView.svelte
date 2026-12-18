@@ -14,7 +14,7 @@
   import FilterStatus from './filters/FilterStatus.svelte';
   import { isHistoryShortcut } from '../utils/keyboard';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
-  import { effectiveSearchScopeKey, normalizeSearchText } from '../filters/searchScope';
+  import { effectiveSearchScopeKey, queryFilters } from '../filters/searchScope';
   import type { FlagFilterValue, LoadProjectResponse, QueryFilters, ViewState } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
@@ -97,9 +97,8 @@
   } = workspace;
 
   const filterInputs = derived([search, flagFilter, bookmarkedOnly, searchColumns, conditionPayload],
-    ([search, flagFilter, bookmarkedOnly, searchColumns, condition]): QueryFilters => ({
-      search: normalizeSearchText(search), flagFilter, bookmarkedOnly, searchColumns: [...searchColumns], condition,
-    }));
+    ([search, flagFilter, bookmarkedOnly, searchColumns, condition]) =>
+      queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }));
 
   const dispatch = createEventDispatcher<{
     refresh: void;
@@ -289,7 +288,6 @@
   export function snapshotSession(): WorkspaceSession | null {
     const snapshot = view.snapshotSession();
     if (snapshot) {
-      snapshot.logFilters = structuredClone(get(filterInputs));
       snapshot.extractPanel = filterControls?.snapshotExtraction() ?? session?.extractPanel;
       snapshot.analysisInputs = filterControls?.snapshotAnalysisInputs()
         ?? (session?.projectId === snapshot.projectId ? session.analysisInputs : undefined);
@@ -927,7 +925,7 @@
   {#if investigation && initialized}
     <InvestigationDialog {investigation} {projectDetail} {backend}
       logs={getOpenLogs().map(log => log.id === projectDetail.project.meta.id
-        ? { ...log, filters: $filterInputs, hiddenColumns: $hiddenColumns, columnOrder: $columnOrder } : log)}
+        ? { ...log, view: view.buildViewState(0) } : log)}
       on:close={() => investigation = null}
       on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
       on:jump={event => { investigation = null; jumpToSource(event.detail); }} />

@@ -1,9 +1,12 @@
 import { errorMessage } from "../errors.ts";
 import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
-import { emptyFilters } from "../filters/searchScope.ts";
+import { buildCondition } from "../stores/condition.ts";
+import { savedViewFromUnknown, viewStateWarnings } from "../workspace/viewStateMapping.ts";
+import { waitForWorkspaceSave } from "../workspace/session.ts";
+import { emptyFilters, queryFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
 import type { LogInput } from "../generated/engine";
-import type { LoadProjectResponse, QueryFilters } from "../types";
+import type { LoadProjectResponse, ViewState } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
 import { datetimeAnalysisColumns } from "./analysisColumns.ts";
@@ -15,9 +18,7 @@ export type RowTarget = { projectId: string; rowIndex: number };
 export interface OpenLog {
   id: string;
   name: string;
-  filters?: QueryFilters;
-  hiddenColumns?: Iterable<string>;
-  columnOrder?: readonly string[];
+  view?: ViewState;
   matchCount?: number;
   temporary?: boolean;
 }
@@ -71,33 +72,45 @@ export async function scanLogs<T extends OpenLog, R>(
   }
 }
 
-export function configureLog(log: OpenLog, detail: Pick<LoadProjectResponse, "columns" | "columns_meta" | "column_kinds">) {
+export async function configureLog(api: Pick<Backend, "loadViewState">, log: OpenLog,
+  detail: Pick<LoadProjectResponse, "columns" | "columns_meta" | "column_kinds">) {
+  let state = log.view;
+  const unavailable = "Open this tab first to review its saved settings.";
+  if (!state) {
+    await waitForWorkspaceSave(log.id);
+    const saved = await api.loadViewState({ projectId: log.id });
+    if (saved.status === "ok" && saved.state) state = saved.state;
+    else if (saved.status !== "missing") throw new Error(unavailable);
+  }
+  const view = state && savedViewFromUnknown(state, detail.columns);
+  if (state && (!view || (!log.view && viewStateWarnings(state, detail.columns).length))) {
+    throw new Error(unavailable);
+  }
+  const searchColumns = [...new Set(view?.searchColumns)];
+  const filters = view ? queryFilters({
+    ...view, searchColumns,
+    condition: buildCondition(view.condition, searchColumns.length ? searchColumns : detail.columns),
+  }) : emptyFilters();
   const labels = columnPickerLabels(detail.columns, new Map(detail.columns_meta.map(c => [c.id, c.label])));
-  const columns = displayColumnOrder(detail.columns, log.columnOrder ?? []);
-  const hidden = new Set(log.hiddenColumns);
+  const columns = displayColumnOrder(detail.columns, view?.columnOrder ?? []);
+  const hidden = new Set(view?.hiddenColumns);
   const times = datetimeAnalysisColumns(columns, detail.column_kinds).inferred;
   const visibleTime = times.find(id => !hidden.has(id));
   return {
-    ...log, columns, labels, hidden, times, time: visibleTime ?? times[0] ?? "",
+    ...log, filters, columns, labels, hidden, times, time: visibleTime ?? times[0] ?? "",
     enabled: !!visibleTime && !log.temporary,
-    filterSummary: log.filters && describeAppliedFilters(log.filters, labels),
+    filterSummary: describeAppliedFilters(filters, labels),
   };
 }
 
-export type LogSource = ReturnType<typeof configureLog>;
+export type LogSource = Awaited<ReturnType<typeof configureLog>>;
 
 export function eventColumns(log: LogSource) {
   return log.columns.filter(id => id !== log.time);
 }
 
 export async function countLog(api: Backend, log: OpenLog, literal: string, requestId: string,
-  within = false, time?: string): Promise<LogInput> {
-  if (within && !log.filters) {
-    const saved = await api.loadViewState({ projectId: log.id });
-    if (saved.status === "missing") within = false;
-  }
-  const filters = within ? log.filters : emptyFilters();
-  if (!filters) throw new Error(`Open ${log.name} first to load its filters.`);
+  filters = emptyFilters(), time?: string): Promise<LogInput> {
   const query = { projectId: log.id, filters, literal, time: time ?? null };
   const count = await api.countLog({ ...query, requestId });
   return { ...query, ...count, name: log.name, fields: [] };

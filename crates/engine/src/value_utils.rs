@@ -290,7 +290,7 @@ fn original_json_kind(original: Option<&Value>, path: Option<&[String]>) -> Opti
 /// Resolves a flattened object path without descending into arrays, which
 /// remain whole leaf cells. A numeric object key and an array index must not
 /// become the same field when records have different shapes.
-fn original_json_field<'a>(
+pub(crate) fn original_json_field<'a>(
     original: Option<&'a Value>,
     path: Option<&[String]>,
 ) -> Option<&'a Value> {
@@ -336,7 +336,7 @@ fn anyvalue_kind(value: &AnyValue) -> &'static str {
 /// A JSON object whose pointer is absent means "missing"; a present key with a
 /// JSON null means "null". CSV originals are arrays; CSV and standalone typed
 /// nulls have no absent-key distinction.
-fn null_cell_kind(original: Option<&Value>, path: Option<&[String]>) -> &'static str {
+pub(crate) fn null_cell_kind(original: Option<&Value>, path: Option<&[String]>) -> &'static str {
     match original {
         Some(Value::Object(_)) if original_json_field(original, path).is_none() => "missing",
         _ => "null",

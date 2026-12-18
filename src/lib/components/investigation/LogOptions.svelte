@@ -33,7 +33,7 @@
     await scanLogs(logs, current, async log => {
       const active = log.id === projectDetail.project.meta.id;
       const data = active ? projectDetail : await reads.run('schema', backend, id => backend.loadProject(log.id, id));
-      return configureLog(log, data);
+      return configureLog(backend, log, data);
     }, (_, source) => result.push(source), (log, error) => failed.push({ name: log.name, error }));
     if (!current()) return;
     sources = result;
@@ -44,7 +44,7 @@
   onDestroy(() => { clearTimeout(timer); request.dispose(); reads.dispose(); });
 
   function useTabFilters(log: LogSource, checked: boolean) {
-    return checked && log.filterSummary?.active !== false;
+    return checked && log.filterSummary.active;
   }
 
   let lastWithin = within;
@@ -72,7 +72,7 @@
     if (!loading) return;
     timer = setTimeout(async () => {
       await scanLogs(pending, current,
-        log => reads.run('count', backend, id => countLog(backend, log, literal, id, useTabFilters(log, within), log.time)),
+        log => reads.run('count', backend, id => countLog(backend, log, literal, id, useTabFilters(log, within) ? log.filters : undefined, log.time)),
         (log, input) => preview = preview.set(log.id, input),
         (log, error) => failures = failures.set(log.id, error));
       if (current()) loading = false;
@@ -109,7 +109,7 @@
                 <input type="checkbox" disabled={!log.time} bind:checked={log.enabled} />
                 {#if log.temporary}<TemporaryIcon />{/if}
                 <span>{log.name}</span>
-                {#if within && log.enabled && log.filterSummary?.active}
+                {#if within && log.enabled && log.filterSummary.active}
                   <span class="applied" role="img" title={log.filterSummary.text} aria-label={log.filterSummary.text}>
                     <Icon name="filter" size={13} />
                   </span>

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -80,11 +80,35 @@ impl ProjectMeta {
             .ok_or_else(|| AppError::Message("Column not found.".into()))
     }
 
-    pub(crate) fn json_parents(&self) -> JsonParents {
-        if !matches!(
+    pub(crate) fn is_json(&self) -> bool {
+        matches!(
             self.source_format.as_deref(),
             Some("json" | "jsonl" | "ndjson")
-        ) {
+        )
+    }
+
+    pub(crate) fn incomplete_json_parents(&self, fields: &[String]) -> HashSet<String> {
+        let parents = self.json_parents();
+        let mut incomplete = HashSet::new();
+        if !parents.is_empty() {
+            let selected: HashSet<_> = fields.iter().collect();
+            // Children precede ancestors, so a hidden descendant propagates up the tree.
+            for (id, children) in parents {
+                if selected.contains(&id)
+                    && (children.is_empty()
+                        || children
+                            .iter()
+                            .any(|child| !selected.contains(child) || incomplete.contains(child)))
+                {
+                    incomplete.insert(id);
+                }
+            }
+        }
+        incomplete
+    }
+
+    pub(crate) fn json_parents(&self) -> JsonParents {
+        if !self.is_json() {
             return self
                 .import_report
                 .as_ref()

@@ -176,23 +176,11 @@ pub fn export_project_with_job(
             warnings.push("Some included columns may contain older Trivium annotations. Review these columns before sharing.".into());
         }
     }
-    if !columns.is_empty()
-        && matches!(
-            source.meta.source_format.as_deref(),
-            Some("json" | "jsonl" | "ndjson")
-        )
-    {
+    if !columns.is_empty() && source.meta.is_json() {
         warnings.push("CSV does not preserve JSON types. Nulls, missing fields and empty strings all export as empty fields.".into());
     }
-    let parents = source.meta.json_parents();
-    if !parents.is_empty() {
-        let selected: HashSet<_> = columns.iter().collect();
-        if parents.iter().any(|(id, children)| {
-            selected.contains(id)
-                && (children.is_empty() || children.iter().any(|child| !selected.contains(child)))
-        }) {
-            warnings.push("Excluded fields may still appear inside exported JSON parent columns. Review those columns before sharing.".into());
-        }
+    if !source.meta.incomplete_json_parents(&columns).is_empty() {
+        warnings.push("Excluded fields may still appear inside exported JSON parent columns. Review those columns before sharing.".into());
     }
     let plan = if include_annotations {
         annotations::plan_annotation_columns(&source.meta, &columns, &mut warnings)

@@ -35,10 +35,11 @@ await settle();
 assert.equal(pendingSearch().length,1);
 assert.equal(get(workspace.appliedFilters).search,'');
 const snapshot=copyWorkspaceSession(project.snapshotSession());
-assert.equal(snapshot.logFilters.search,snapshot.view.search);
-assert.equal(snapshot.logFilters.search,'allowed');
-assert.deepEqual(snapshot.logFilters.searchColumns,['c2']);
-assert.deepEqual(snapshot.logFilters.condition,get(workspace.conditionPayload));
+const {configureLog}=await import('./src/lib/analysis/logs.ts');
+const log=await configureLog(backend,{id:snapshot.projectId,view:snapshot.view},detail);
+assert.equal(log.filters.search,'allowed');
+assert.deepEqual(log.filters.searchColumns,['c2']);
+assert.deepEqual(log.filters.condition,get(workspace.conditionPayload));
 project.$destroy();
 `));
 

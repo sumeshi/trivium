@@ -4,6 +4,10 @@ export function emptyFilters(): QueryFilters {
   return { search: "", flagFilter: "all", bookmarkedOnly: false, searchColumns: [], condition: null };
 }
 
+export function queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }: QueryFilters): QueryFilters {
+  return { search: normalizeSearchText(search), flagFilter, bookmarkedOnly, searchColumns: [...searchColumns], condition };
+}
+
 export const MAX_SEARCH_BYTES = 64 * 1024;
 
 export function fitsSearchLimit(text: string): boolean {

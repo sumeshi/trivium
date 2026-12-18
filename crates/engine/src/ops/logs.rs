@@ -15,8 +15,11 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::ProjectSummary,
+    project_io::INTERNAL_ORIGINAL,
     store::ProjectsStore,
-    value_utils::anyvalue_text,
+    value_utils::{
+        anyvalue_text, decode_json_path, null_cell_kind, original_json_field, original_record_at,
+    },
 };
 
 #[derive(Deserialize, ts_rs::TS)]
@@ -129,7 +132,17 @@ pub fn open_logs_csv(
         };
         let time = source.meta.require_column(time_id)?;
         let format = source.meta.datetime_format(&time.id)?;
-        let mut projection = source.columns(&log.fields, "event")?;
+        let fields = log
+            .fields
+            .iter()
+            .map(|id| source.meta.require_column(id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut projection: Vec<_> = fields.iter().map(|column| column.id.clone()).collect();
+        let incomplete = source.meta.incomplete_json_parents(&projection);
+        let json = source.meta.is_json() && !fields.is_empty();
+        if json {
+            projection.push(INTERNAL_ORIGINAL.to_owned());
+        }
         projection.push(time.id.clone());
         let mut reader = source.selected_reader(&projection)?;
         let mut pending = source.ids.as_slice();
@@ -137,12 +150,24 @@ pub fn open_logs_csv(
         while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
             let series = |id: &str| batch.frame.column(id).context("Cannot read event column");
             let times = series(&time.id)?;
-            let fields = log
-                .fields
+            let originals = json
+                .then(|| series(INTERNAL_ORIGINAL))
+                .transpose()?
+                .map(|column| column.as_materialized_series());
+            let bindings = fields
                 .iter()
-                .map(|id| {
-                    let column = source.meta.require_column(id)?;
-                    Ok((&column.label, series(&column.id)?))
+                .map(|column| {
+                    let path = if json {
+                        decode_json_path(&column.source)
+                    } else {
+                        None
+                    };
+                    Ok((
+                        &column.label,
+                        series(&column.id)?,
+                        path,
+                        incomplete.contains(&column.id),
+                    ))
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
             for (position, &original) in selected.iter().enumerate() {
@@ -155,17 +180,41 @@ pub fn open_logs_csv(
                     continue;
                 };
                 let mut event = String::new();
-                for (label, field) in &fields {
+                let mut record = None;
+                for (label, field, path, incomplete) in &bindings {
                     let value = field.get(row).context("Cannot read event field")?;
+                    let text = anyvalue_text(&value);
+                    let parent = *incomplete
+                        && text
+                            .as_deref()
+                            .is_some_and(|s| s.trim_start().starts_with('{'));
+                    // Only nulls and mixed object/scalar parents need the original JSON type.
+                    if json && (text.is_none() || parent) && record.is_none() {
+                        record = Some(
+                            original_record_at(originals, row)
+                                .context("Cannot read original JSON event")?,
+                        );
+                    }
+                    if parent
+                        && (!json
+                            || original_json_field(record.as_ref(), path.as_deref())
+                                .is_some_and(|value| value.is_object()))
+                    {
+                        continue;
+                    }
                     if !event.is_empty() {
                         event.push_str("  ");
                     }
-                    write!(
-                        event,
-                        "{label}={}",
-                        anyvalue_text(&value).as_deref().unwrap_or("null")
-                    )
-                    .unwrap();
+                    write!(event, "{label}=").unwrap();
+                    match text.as_deref() {
+                        None => event.push_str(null_cell_kind(record.as_ref(), path.as_deref())),
+                        Some(text)
+                            if matches!(text, "null" | "missing" | "") || text.starts_with('"') =>
+                        {
+                            write!(event, "{}", serde_json::Value::from(text)).unwrap();
+                        }
+                        Some(text) => event.push_str(text),
+                    }
                     if event.len() > remaining {
                         return Err(AppError::Message(LIMIT.message.into()));
                     }

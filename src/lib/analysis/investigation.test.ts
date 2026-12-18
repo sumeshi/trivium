@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { configureLog, countLog, readOrigin, logLabels } from "./logs.ts";
+import { configureLog, readOrigin, logLabels } from "./logs.ts";
 import { difference, groupRows, loadComparison, MAX_COMPARE_ROWS } from "./compare.ts";
-import type { Cell } from "../types";
+import type { Cell, ViewState, LoadViewStateResult } from "../types";
 
 function cell(text: string): Cell {
   return { text, kind: "string", truncated: false, length: text.length };
@@ -20,31 +20,41 @@ test("same-name logs use UUIDs independent of tab order, including matching pref
   assert.deepEqual(logLabels(logs.reverse()), labels);
 });
 
-test("unvisited batch tabs merge only when no saved filters exist", async () => {
-  let status = "missing";
-  const api = {
-    loadViewState: async () => ({ status }),
-    countLog: async () => ({ expectedCount: 2 }),
-  } as unknown as Backend;
-  assert.equal((await countLog(api, { id: "a", name: "a" }, "", "id", true, "time")).expectedCount, 2);
-  status = "unreadable";
-  await assert.rejects(countLog(api, { id: "a", name: "a" }, "", "id", true, "time"), /filters/);
+const savedView: ViewState = {
+  version: 1, search: "  alice ", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true,
+  condition: null, hiddenColumns: ["ip"], columnOrder: ["user", "ip", "time"],
+  sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0,
+};
+
+test("unvisited tabs use saved filters and visibility without silently widening an unreadable view", async () => {
+  const detail = { columns: ["time", "ip", "user"], columns_meta: [], column_kinds: { time: "datetime" as const } };
+  const tab = { id: "a", name: "a" };
+  let status: LoadViewStateResult["status"] = "ok";
+  const api = { loadViewState: async () => ({ status, revision: "1", state: status === "ok" ? savedView : null }) };
+  const log = await configureLog(api, tab, detail);
+  assert.deepEqual(log.columns, savedView.columnOrder);
+  assert.deepEqual([...log.hidden], ["ip"]);
+  assert.deepEqual(log.filters, { search: "alice", searchColumns: ["user"], flagFilter: "critical", bookmarkedOnly: true, condition: null });
+  status = "missing";
+  assert.equal((await configureLog(api, tab, detail)).filterSummary.active, false);
+  for (status of ["unreadable", "newer"] as const) await assert.rejects(configureLog(api, tab, detail), /saved settings/);
 });
 
-test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", () => {
+test("timeline prefers a visible timestamp and leaves logs with only hidden timestamps unchecked", async () => {
   const detail = {
     columns: ["sent", "received", "message"], columns_meta: [],
     column_kinds: { sent: "datetime", received: "datetime" } as const,
   };
-  const tab = { id: "a", name: "vpn", hiddenColumns: new Set(["sent"]) };
-  const log = configureLog(tab, detail);
+  const tab = { id: "a", name: "vpn", view: { ...savedView, hiddenColumns: ["sent"] } };
+  const api = { loadViewState: async () => assert.fail("use the open tab") };
+  const log = await configureLog(api, tab, detail);
   assert.equal(log.time, "received");
   assert.equal(log.enabled, true);
   assert.deepEqual(log.times, ["sent", "received"]);
   log.hidden.clear();
-  assert.deepEqual([...tab.hiddenColumns], ["sent"]);
-  tab.hiddenColumns.add("received");
-  const hidden = configureLog(tab, detail);
+  assert.deepEqual(tab.view.hiddenColumns, ["sent"]);
+  tab.view.hiddenColumns.push("received");
+  const hidden = await configureLog(api, tab, detail);
   assert.equal(hidden.enabled, false);
   assert.equal(hidden.time, "sent");
 });
@@ -169,14 +179,15 @@ const backend = {
     return {expectedCount:2};
   },
 };
-const logs=['first','broken','retry','last'].map(id=>({id,name:id,filters:{
+const logs=['first','broken','retry','last'].map(id=>({id,name:id,view:{
+  version:1,hiddenColumns:[],columnWidths:{},logicalRow:0,sortKey:null,sortDirection:"asc",
   search:'',flagFilter:'all',bookmarkedOnly:false,searchColumns:[],condition:null,
 }}));
-logs[0].hiddenColumns=['u','ip'];
-logs[0].columnOrder=['msg','t','host'];
-logs[0].filters.search='vpn';
-logs[0].filters.searchColumns=['ip'];
-logs[3].filters.searchColumns=['host'];
+logs[0].view.hiddenColumns=['u','ip'];
+logs[0].view.columnOrder=['msg','t','host'];
+logs[0].view.search='vpn';
+logs[0].view.searchColumns=['ip'];
+logs[3].view.searchColumns=['host'];
 globalThis.__workspace={createReadScope:()=>({run:(_key,_api,work)=>work('id'),cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('investigation/LogOptions');
 const panel=await mountHeadless(Panel,{projectDetail:detail('first'),backend,logs});
@@ -197,7 +208,8 @@ try {
   assert.deepEqual(reads,['first','retry','last','retry']);
   state().submit();
   assert.deepEqual(submitted.logs.map(log=>log.projectId),['first','retry','last']);
-  assert.deepEqual(submitted.logs[0].filters,logs[0].filters);
+  assert.equal(submitted.logs[0].filters.search,'vpn');
+  assert.deepEqual(submitted.logs[0].filters.searchColumns,['ip']);
   assert.deepEqual(submitted.logs[2].filters.searchColumns,[]);
   assert.deepEqual(submitted.logs[0].fields,['msg','host','client','id','os']);
   assert.deepEqual(submitted.logs[1].fields,['t','host','client','msg','ip','id','os']);

@@ -251,3 +251,57 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
         Some("user=artex|x")
     );
 }
+
+#[test]
+fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_ancestors() {
+    use trivium_engine::jobs::JobContext;
+    use trivium_engine::ops::logs::{
+        count_log, open_logs_csv, LogInput, LogQuery, OpenLogsPayload,
+    };
+
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.jsonl");
+    fs::write(&path, r#"{"time":"2024-01-01T00:00:00Z","event":{"actor":{"id":"hidden","user":"alice"}},"status":null}
+{"time":"2024-01-01T00:00:01Z","event":{"actor":"bob"},"status":"null"}
+{"time":"2024-01-01T00:00:02Z","event":"ping"}
+"#).unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let query = || LogQuery {
+        project_id,
+        time: Some(ids["/time"].clone()),
+        literal: String::new(),
+        filters: QueryFilters::default(),
+    };
+    let job = JobContext::none();
+    let count = count_log(&store, query(), &job).unwrap();
+    let fields = ["/event", "/event/actor", "/event/actor/user", "/status"]
+        .map(|key| ids[key].clone())
+        .to_vec();
+    let result = open_logs_csv(
+        &store,
+        OpenLogsPayload {
+            project_id,
+            logs: vec![LogInput {
+                query: query(),
+                count,
+                name: "events".into(),
+                fields,
+            }],
+        },
+        &job,
+    )
+    .unwrap();
+    let columns = common::column_ids(&store, result.meta.id);
+    let rows = common::rows(&store, result.meta.id);
+    let event = |i: usize| common::cell_text(&rows[i], &columns["Event"]).unwrap();
+    assert_eq!(event(0), "event/actor/user=alice  status=null");
+    assert_eq!(
+        event(1),
+        r#"event/actor=bob  event/actor/user=missing  status="null""#
+    );
+    assert_eq!(
+        event(2),
+        "event=ping  event/actor=missing  event/actor/user=missing  status=missing"
+    );
+}

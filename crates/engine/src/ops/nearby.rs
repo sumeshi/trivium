@@ -117,10 +117,7 @@ pub(super) fn open_source_rows(
         }
     }
     drop(flags);
-    let json = matches!(
-        source.source_format.as_deref(),
-        Some("json" | "jsonl" | "ndjson")
-    );
+    let json = source.is_json();
     let extension = if json { "jsonl" } else { "csv" };
     let filename = format!(
         "{prefix}-{}.{extension}",

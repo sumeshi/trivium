@@ -5,6 +5,7 @@ from pathlib import Path
 
 from checks.files.import_recovery import _install_picker
 from checks.workspace.feedback import _settle
+from checks.workspace.tab_menu import _active, _menu
 from fixture_cleanup import wait_for_tab_closed
 from native_file_picker import approve_test_input
 from row_navigation import wait_for
@@ -13,8 +14,8 @@ from row_navigation import wait_for
 def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     previous, total = web.query(), web.state()["total"]
     sources = {
-        root / "Security-01.csv": b"Time,EventID,User,Raw\n09:41,4624,alice,first\n",
-        root / "Security-02.csv": b"Time,EventID,User,Raw\n09:42,4625,bob,second\n",
+        root / "Security-01.csv": b"Time,EventID,User,Raw\n2026-01-01T09:41:00Z,4624,alice,first\n",
+        root / "Security-02.csv": b"Time,EventID,User,Raw\n2026-01-01T09:42:00Z,4625,bob,second\n",
         root / "Proxy.csv": b"Time,Host,User,Raw\n09:43,proxy,alice,third\n",
     }
     web.close_drawer()
@@ -45,6 +46,12 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     assert [[c["label"] for c in meta["columns"]] for meta in projects] == [
         ["Time", "EventID", "User"], ["Time", "EventID", "User"], ["Time", "Host", "User", "Raw"]]
     for meta in projects[:2]:
+        web.tap(web.node("#project-tab-" + meta["id"]))
+        web.results(1)
+        web.named("Actions for column User")
+        web.named("Hide this column", ".column-context-menu")
+        web.write('[aria-label="Search rows"]', "462")
+        web.applied(search="462")
         web.named("Close " + meta["source_file_name"])
         wait_for_tab_closed(web, meta["id"])
 
@@ -74,6 +81,20 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     assert len([entry for entry in web.trace(after=start) if entry["name"] == "load_project"]) == 1
     for meta in projects:
         web.node("#project-tab-" + meta["id"])
+
+    active = _active(web)
+    unvisited = next(meta["id"] for meta in projects[:2] if meta["id"] != active)
+    _menu(web, active)
+    web.named("Unified timeline…", ".project-tab-context-menu")
+    picker = web.node(f'[aria-controls="event-columns-{unvisited}"]')
+    assert web.script("""
+        const button=arguments[0];
+        return button.textContent.trim()==='1/2' && button.closest('tr').querySelector('[role=img]')?.title.includes('462');
+    """, picker), "An unvisited tab must use its saved columns and filters"
+    web.tap(web.node(".investigation .controls input"))
+    assert web.script("return arguments[0].textContent.trim()==='1/2'", picker)
+    web.named("Close", ".investigation")
+    wait_for(lambda: web.script("return !document.querySelector('.investigation')"), bool, "Timeline closes")
 
     open_recent()
     select(projects)
