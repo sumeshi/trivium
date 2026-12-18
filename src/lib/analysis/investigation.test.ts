@@ -94,7 +94,12 @@ test("comparison highlights disjoint edits without marking unchanged log fields"
   assert.equal(edits.map(p => p.text).join(""), "ab1中de");
   assert.deepEqual(difference(cell("abc"), cell("ac"))[1], { text: "", changed: true });
   assert.deepEqual(difference(cell(""), cell("")), [{ text: "(empty)", changed: false }]);
-  assert.deepEqual(difference(cell("1"), { ...cell("1"), kind: "int" }), [{ text: "1", changed: true }]);
+  const number = { ...cell("1"), kind: "int" as const };
+  assert.deepEqual(difference(cell("1"), number, true), [{ text: "1", changed: true }]);
+  assert.deepEqual(difference(number, cell("1"), true), [{ text: '"1"', changed: true }]);
+  for (const text of ["(empty)", "(null)", "(missing)"]) {
+    assert.deepEqual(difference(cell(""), cell(text)), [{ text: JSON.stringify(text), changed: true }]);
+  }
   assert.deepEqual(difference(cell("x"), undefined), [{ text: "(missing)", changed: true }]);
 });
 
@@ -114,10 +119,10 @@ test("whole-result comparison follows sorted pages, skips excluded IDs and expan
     flag: "", memo: null, tags: [], bookmarked: false,
   });
   const source = {
-    current: () => true, progress: () => {},
-    readRow: async (id: number) => {
-      assert.equal(id, 8);
-      return { value: cell("8, full text") };
+    current: () => true,
+    readRows: async (ids: number[]) => {
+      assert.deepEqual(ids, [8]);
+      return { 8: { value: cell("8, full text") } };
     },
     readPage: async (offset: number) => ({
       offset, rows: offset ? [row(8, true)] : [row(19), row(11, true)],
@@ -135,15 +140,19 @@ test("comparison checks the selected count before reading rows or pages", async 
   const ids = new Set(Array.from({ length: MAX_COMPARE_ROWS }, (_, i) => i));
   let reads = 0;
   const source = {
-    current: () => true, progress: () => {},
-    readRow: async () => { reads++; return { value: cell("a") }; },
+    current: () => true,
+    readRows: async (indices: number[]) => {
+      reads++;
+      assert.deepEqual(indices, [...ids]);
+      return Object.fromEntries(indices.map(i => [i, { value: cell("a") }]));
+    },
     readPage: async () => assert.fail("no pages should be requested"),
   };
   assert.equal((await loadComparison({ ids }, 1, source)).length, MAX_COMPARE_ROWS);
   ids.add(MAX_COMPARE_ROWS);
   await assert.rejects(loadComparison({ ids }, 1, source), /limited to/);
   await assert.rejects(loadComparison({ all: { total: MAX_COMPARE_ROWS + 2 }, ids: new Set([1]) }, 1, source), /limited to/);
-  assert.equal(reads, MAX_COMPARE_ROWS);
+  assert.equal(reads, 1);
 });
 
 test("origin lookup reads only trace columns and rejects missing or invalid references", async () => {

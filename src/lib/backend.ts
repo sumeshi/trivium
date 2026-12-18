@@ -207,6 +207,7 @@ export interface GetCellArgs extends ProjectRowId, RequestOwned {
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Omit<Wire.Cell, "kind"> & { kind: CellKind };
 export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
+type ComparisonRows = RequestOwned & { projectId: string; rowIndices: number[] };
 export type GetRowCellsResult = Record<string, GetCellResult>;
 
 export type GroupTreeArgs = FilteredRequest<Wire.GroupTreePayload>;
@@ -257,6 +258,7 @@ export interface Backend extends ExtractBackend {
   locateProjectRow(args: LocateProjectRowArgs): Promise<LocateProjectRowResponse>;
   getCell(args: GetCellArgs): Promise<GetCellResult>;
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult>;
+  getComparisonRows(args: ComparisonRows): Promise<Record<number, GetRowCellsResult>>;
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
   openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary>;
   countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount>;
@@ -545,6 +547,10 @@ class NativeBackend implements Backend {
 
   getCell(args: GetCellArgs): Promise<GetCellResult> {
     return invokePayload("get_cell", args);
+  }
+
+  getComparisonRows(args: ComparisonRows): Promise<Record<number, GetRowCellsResult>> {
+    return invokePayload("get_comparison_rows", args);
   }
 
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult> {

@@ -157,6 +157,10 @@ impl<'a> CellColumns<'a> {
 
     /// Parses the original once, then builds cells at the bound frame position.
     pub fn build_row(&self, row_idx: usize) -> HashMap<String, Cell> {
+        self.row_cells(row_idx, Some(CELL_PREVIEW_CHARS))
+    }
+
+    pub(crate) fn row_cells(&self, row_idx: usize, limit: Option<usize>) -> HashMap<String, Cell> {
         let original = original_record_at(self.original, row_idx);
         let mut result = HashMap::with_capacity(self.columns.len());
         for column in &self.columns {
@@ -168,7 +172,7 @@ impl<'a> CellColumns<'a> {
                 &value,
                 original.as_ref(),
                 column.path.as_deref(),
-                Some(CELL_PREVIEW_CHARS),
+                limit,
                 column.datetime_format.as_ref(),
             );
             result.insert(column.id.to_owned(), cell);

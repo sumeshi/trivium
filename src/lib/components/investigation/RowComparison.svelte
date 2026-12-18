@@ -29,16 +29,16 @@
   let pendingIgnored = ignored;
   let choosingFields = false;
   let onlyChanges = true, loading = false, error = '';
-  let loaded = 0, baselineRow = 0, offset = 0;
+  let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
   onMount(() => {
     const query = { projectId, ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
       sortDirection: get(workspace.sortDirection) };
     const limit = projectedPageSize(columns, projectDetail.column_max_chars ?? {});
     void request.run(current => loadComparison(selection, columns.length, {
-      readRow: rowIndex => reads.run('row', backend, requestId => backend.getRowCells({ projectId, rowIndex, requestId })),
+      readRows: rowIndices => reads.run('rows', backend, requestId => backend.getComparisonRows({ projectId, rowIndices, requestId })),
       readPage: offset => reads.run('page', backend, requestId => backend.queryProjectRows({ ...query, offset, limit, requestId })),
-      current, progress: count => loaded = count,
+      current,
     }), result => {
       rows = result;
       baselineRow = rows[0]?.index ?? 0;
@@ -84,11 +84,12 @@
   $: if (patterns.length) offset = 0;
   $: base = patterns.find(pattern => pattern.indices.includes(baselineRow));
   $: others = patterns.filter(pattern => pattern !== base);
-  $: shown = onlyChanges && base ? fields.filter(id => others.some(p => differs(base.cells[id], p.cells[id]))) : fields;
+  $: page = others.slice(offset, offset + pageSize);
+  $: shown = onlyChanges && base ? fields.filter(id => page.some(p => differs(base.cells[id], p.cells[id]))) : fields;
 </script>
 
 {#if loading}
-  <span role="status">Reading rows… {loaded} / {total}</span>
+  <span role="status">Reading {formatCount(total, 'row')}…</span>
 {:else if error}
   <span role="alert">{error}</span>
 {:else if base}
@@ -110,7 +111,7 @@
       <button disabled={offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>
     {/if}
   </div>
-  {@const visible = [base, ...others.slice(offset, offset + pageSize)]}
+  {@const visible = [base, ...page]}
   <div class="scroll">
     <table>
       <thead><tr><th>Field</th>
@@ -130,9 +131,10 @@
           <tr data-column-id={id} use:observeField>
             <td>{labels.get(id)}</td>
             {#if inView.has(id) || typeof IntersectionObserver === 'undefined'}
+              {@const mixed = visible.some(p => p.cells[id]?.text != null && p.cells[id].kind !== 'string')}
               {#each visible as pattern}
                 {@const cell = pattern.cells[id]}
-                <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell) as part}{#if part.changed}<mark
+                <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell, mixed) as part}{#if part.changed}<mark
                   class:removed={!part.text} title={part.text ? undefined : 'Text removed'}>{part.text}</mark>{:else}{part.text}{/if}{/each}</td>
               {/each}
             {:else}

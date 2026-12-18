@@ -1,5 +1,6 @@
 import { diffChars, diffWordsWithSpace } from "diff";
 import type { GetRowCellsResult, QueryProjectRowsResponse } from "../backend";
+import { exactValueLabel } from "../ipcValues.ts";
 import { isRowSelected, selectionCount, type RowSelection } from "../table/selection.ts";
 import type { Cell } from "../types";
 
@@ -9,49 +10,51 @@ export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
 
 export async function loadComparison(selection: RowSelection, columnCount: number, source: {
-  readRow: (index: number) => Promise<GetRowCellsResult>;
+  readRows: (indices: number[]) => Promise<Record<number, GetRowCellsResult>>;
   readPage: (offset: number) => Promise<QueryProjectRowsResponse>;
   current: () => boolean;
-  progress: (loaded: number) => void;
 }): Promise<ComparedRow[]> {
-  const rows: ComparedRow[] = [];
   const count = selectionCount(selection);
   if (count > MAX_COMPARE_ROWS) throw new Error(`Compare rows is limited to ${MAX_COMPARE_ROWS} rows.`);
   const tooLarge = "Selection too large to compare. Select fewer rows.";
   let remaining = 16 * 1024 * 1024 - count * Math.max(columnCount, 1) * 64;
   if (remaining < 0) throw new Error(tooLarge);
-  const append = (index: number, cells: GetRowCellsResult) => {
+  const changed = "The current results changed. Refresh the table and try again.";
+  const indices: number[] = [];
+  const complete = new Map<number, GetRowCellsResult>();
+  function retain(index: number, cells: GetRowCellsResult) {
+    if (!cells) throw new Error(changed);
     for (const cell of Object.values(cells)) remaining -= cell.text?.length ?? 0;
     if (remaining < 0) throw new Error(tooLarge);
-    rows.push({ index, cells });
-    source.progress(rows.length);
-  };
-
-  if (!selection.all) {
-    for (const index of selection.ids) {
-      if (!source.current()) break;
-      append(index, await source.readRow(index));
-    }
-    return rows;
+    complete.set(index, cells);
   }
-
-  const { total, token } = selection.all;
-  const changed = "The current results changed. Refresh the table and try again.";
-  for (let offset = 0; offset < total;) {
-    if (!source.current()) return [];
-    const page = await source.readPage(offset);
-    if (page.result_token !== token || page.total_filtered_rows !== total || page.offset !== offset || !page.rows.length) {
-      throw new Error(changed);
-    }
-    for (const { row_index: index, cells } of page.rows) {
+  if (selection.all) {
+    const { total, token } = selection.all;
+    for (let offset = 0; offset < total;) {
       if (!source.current()) return [];
-      if (!isRowSelected(selection, index)) continue;
-      append(index, Object.values(cells).some(cell => cell.truncated) ? await source.readRow(index) : cells);
+      const page = await source.readPage(offset);
+      if (page.result_token !== token || page.total_filtered_rows !== total || page.offset !== offset || !page.rows.length) {
+        throw new Error(changed);
+      }
+      for (const { row_index: index, cells } of page.rows) {
+        if (!isRowSelected(selection, index)) continue;
+        indices.push(index);
+        if (!Object.values(cells).some(cell => cell.truncated)) retain(index, cells);
+      }
+      offset += page.rows.length;
     }
-    offset += page.rows.length;
+    if (indices.length !== count) throw new Error(changed);
+  } else {
+    indices.push(...selection.ids);
   }
-  if (rows.length !== count) throw new Error(changed);
-  return rows;
+  if (!source.current()) return [];
+  const missing = indices.filter(index => !complete.has(index));
+  if (missing.length) {
+    const full = await source.readRows(missing);
+    if (!source.current()) return [];
+    for (const index of missing) retain(index, full[index]);
+  }
+  return indices.map(index => ({ index, cells: complete.get(index)! }));
 }
 
 export function groupRows(rows: ComparedRow[], fields: string[]): Pattern[] {
@@ -69,19 +72,22 @@ export function differs(a?: Cell, b?: Cell) {
   return a?.kind !== b?.kind || a?.text !== b?.text;
 }
 
-export function cellText(cell?: Cell) {
-  return cell?.text === "" ? "(empty)" : cell?.text ?? `(${cell?.kind ?? "missing"})`;
+function cellText(cell: Cell | undefined, mixed: boolean) {
+  if (cell?.text == null) return cell?.kind === "null" ? "(null)" : "(missing)";
+  if (cell.kind !== "string") return cell.text;
+  if (cell.text && (mixed || cell.text === "(missing)")) return JSON.stringify(cell.text);
+  return exactValueLabel(cell.text, "(empty)", "(null)");
 }
 
 type Segment = { text: string; changed: boolean };
 
-export function difference(base?: Cell, cell?: Cell): Segment[] {
-  const text = cellText(cell);
+export function difference(base?: Cell, cell?: Cell, mixed = false): Segment[] {
+  const text = cellText(cell, mixed);
   if (!differs(base, cell)) return [{ text, changed: false }];
   if (base?.kind !== cell?.kind || !base?.text || !cell?.text) {
     return [{ text, changed: true }];
   }
-  const left = base.text, right = cell.text;
+  const left = cellText(base, mixed), right = text;
   let i = 0, j = 0;
   while (i < Math.min(left.length, right.length) && left[i] === right[i]) i++;
   if (/[\uD800-\uDBFF]/.test(right[i - 1])) i--;

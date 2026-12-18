@@ -14,9 +14,11 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{Cell, ColumnMeta, ProjectMeta};
-use crate::project_io::{is_internal_column, read_page_rows_dataframe_with_job, INTERNAL_ORIGINAL};
+use crate::project_io::{
+    is_internal_column, read_page_rows_dataframe_with_job, ProjectBatchReader, INTERNAL_ORIGINAL,
+};
 use crate::store::ProjectsStore;
-use crate::value_utils::{build_full_cell_with_datetime_format, original_record_at};
+use crate::value_utils::{build_full_cell_with_datetime_format, original_record_at, CellColumns};
 
 #[derive(Debug, Deserialize)]
 pub struct GetCellPayload {
@@ -132,6 +134,58 @@ pub fn get_row_cells_with_job(
     }
     job.check_cancelled()?;
     Ok(cells)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparisonRows {
+    pub project_id: Uuid,
+    pub row_indices: Vec<usize>,
+}
+
+pub fn get_comparison_rows(
+    store: &ProjectsStore,
+    payload: ComparisonRows,
+    job: &JobContext,
+) -> Result<HashMap<usize, GetRowCellsResponse>, AppError> {
+    job.check_cancelled()?;
+    let mut ids = payload.row_indices;
+    if ids.is_empty() || ids.len() > 100 {
+        return Err(AppError::Message("Choose 1 to 100 rows to compare.".into()));
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let meta = project_meta(store, payload.project_id)?;
+    if ids.last().is_some_and(|&id| id >= meta.total_records) {
+        return Err(AppError::Message("Row not found.".into()));
+    }
+    let too_large =
+        || AppError::Message("Selection too large to compare. Select fewer rows.".into());
+    let mut remaining = (16usize * 1024 * 1024)
+        .checked_sub(ids.len() * meta.columns.len() * 64)
+        .ok_or_else(too_large)?;
+    let mut projection: Vec<_> = meta.columns.iter().map(|c| c.id.clone()).collect();
+    if meta.is_json() {
+        projection.push(INTERNAL_ORIGINAL.to_owned());
+    }
+    let path = store.project_dir(&meta.id).join("data.parquet");
+    let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
+    let mut result = HashMap::with_capacity(ids.len());
+    let mut pending = ids.as_slice();
+    while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
+        let columns = CellColumns::for_project(&batch.frame, &meta.columns, &meta)?;
+        for &id in selected {
+            job.check_cancelled()?;
+            let cells = columns.row_cells(id - batch.offset, None);
+            for text in cells.values().filter_map(|c| c.text.as_ref()) {
+                remaining = remaining
+                    .checked_sub(text.encode_utf16().count())
+                    .ok_or_else(too_large)?;
+            }
+            result.insert(id, cells);
+        }
+    }
+    Ok(result)
 }
 
 fn project_meta(store: &ProjectsStore, project_id: Uuid) -> Result<ProjectMeta, AppError> {
