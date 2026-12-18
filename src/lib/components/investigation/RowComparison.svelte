@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCount } from '../../utils/formatCount';
-  import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import type { Backend } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
@@ -44,7 +44,38 @@
       baselineRow = rows[0]?.index ?? 0;
     });
   });
-  onDestroy(() => { request.dispose(); reads.dispose(); });
+  let observer: IntersectionObserver | undefined;
+  let inView = new Set<string>();
+  function observeField(row: HTMLTableRowElement) {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const scroll = row.closest<HTMLElement>('.scroll')!;
+    observer ??= new IntersectionObserver(async entries => {
+      const viewport = scroll.getBoundingClientRect();
+      const anchor = document.elementFromPoint(viewport.left + 8, viewport.top + (scroll.querySelector('thead')?.offsetHeight ?? 0) + 1)
+        ?.closest('tbody tr');
+      const top = anchor?.getBoundingClientRect().top;
+      for (const entry of entries) {
+        if (!scroll.contains(entry.target)) continue;
+        const element = entry.target as HTMLTableRowElement;
+        const id = element.dataset.columnId!;
+        if (entry.isIntersecting) {
+          element.style.height = '';
+          inView.add(id);
+        } else if (inView.delete(id)) {
+          // Keep the measured height when unmounting long values above the viewport.
+          element.style.height = entry.boundingClientRect.height + 'px';
+        }
+      }
+      inView = inView;
+      if (anchor && top !== undefined) {
+        await tick();
+        if (scroll.contains(anchor)) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
+      }
+    }, { root: scroll, rootMargin: '120px 0px' });
+    observer.observe(row);
+    return { destroy() { observer?.unobserve(row); inView.delete(row.dataset.columnId!); } };
+  }
+  onDestroy(() => { observer?.disconnect(); request.dispose(); reads.dispose(); });
 
   // Regroup on close so the dialog stays under the picker while choosing fields.
   $: if (!choosingFields && pendingIgnored !== ignored) ignored = pendingIgnored;
@@ -95,13 +126,18 @@
         {/each}
       </tr></thead>
       <tbody>
-        {#each shown as id}
-          <tr><td>{labels.get(id)}</td>
-            {#each visible as pattern}
-              {@const cell = pattern.cells[id]}
-              <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell) as part}{#if part.changed}<mark
-                class:removed={!part.text} title={part.text ? undefined : 'Text removed'}>{part.text}</mark>{:else}{part.text}{/if}{/each}</td>
-            {/each}
+        {#each shown as id (id)}
+          <tr data-column-id={id} use:observeField>
+            <td>{labels.get(id)}</td>
+            {#if inView.has(id) || typeof IntersectionObserver === 'undefined'}
+              {#each visible as pattern}
+                {@const cell = pattern.cells[id]}
+                <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell) as part}{#if part.changed}<mark
+                  class:removed={!part.text} title={part.text ? undefined : 'Text removed'}>{part.text}</mark>{:else}{part.text}{/if}{/each}</td>
+              {/each}
+            {:else}
+              <td colspan={visible.length} class:long={visible.some(p => (p.cells[id]?.text?.length ?? 0) > 4096)}></td>
+            {/if}
           </tr>
         {:else}
           <tr><td colspan={visible.length + 1}>No differences in the included fields.</td></tr>
@@ -113,6 +149,7 @@
 
 <style>
   .indices { display: flex; flex-wrap: wrap; gap: 3px; max-height: 75px; overflow: auto; margin-top: 4px; }
+  .long { height: 70vh; }
   .value { min-width: 180px; max-width: 420px; }
   mark { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
   mark.removed { border-left: 2px solid currentColor; margin: 0 1px; }
