@@ -1,6 +1,7 @@
 /** Real Svelte actions, reactivity, and destruction without mounting browser DOM. */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { threadId, Worker } from 'node:worker_threads';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,21 +12,22 @@ const root = fileURLToPath(new URL('../../', import.meta.url));
 // Compiler/runtime internals have no public TS contract; keep that boundary local.
 const runtimeModule = (name: string) => import(name);
 
-let cacheDir: string | undefined;
-
-function suiteCache() {
-  if (!cacheDir) {
-    const path = mkdtempSync(resolve(tmpdir(), 'trivium-svelte-'));
-    process.once('exit', () => rmSync(path, { recursive: true, force: true }));
-    cacheDir = path;
-  }
-  return cacheDir;
+// The test runner owns one disposable cache. Standalone test files work the same way.
+export function globalSetup() {
+  if (process.env.TRIVIUM_SVELTE_CACHE) return;
+  const path = mkdtempSync(resolve(tmpdir(), 'trivium-svelte-'));
+  process.env.TRIVIUM_SVELTE_CACHE = path;
+  process.env.NODE_COMPILE_CACHE = path;
+  process.once('exit', () => rmSync(path, { recursive: true, force: true }));
 }
 
 export async function compileHeadless(name: string) {
-  const directory = process.env.TRIVIUM_SVELTE_CACHE ?? suiteCache();
-  const file = resolve(directory, encodeURIComponent(name) + '.mjs');
-  if (!existsSync(file)) await fs.writeFile(file, await compileComponent(name));
+  const file = resolve(process.env.TRIVIUM_SVELTE_CACHE!, encodeURIComponent(name) + '.mjs');
+  if (!existsSync(file)) {
+    const temp = [file, process.pid, threadId].join('.');
+    await fs.writeFile(temp, await compileComponent(name));
+    await fs.rename(temp, file);
+  }
   return (await import(pathToFileURL(file).href)).default;
 }
 
@@ -132,7 +134,7 @@ export async function mountHeadless(Component: any, props: Record<string, unknow
   });
 }
 
-export function runSvelteTest(scenario: string) {
+export async function runSvelteTest(scenario: string) {
   const script = `
     import assert from 'node:assert/strict';
     import { writable } from 'svelte/store';
@@ -140,12 +142,24 @@ export function runSvelteTest(scenario: string) {
     import { compileHeadless, mountHeadless } from ${JSON.stringify(import.meta.url)};
     globalThis.document={dispatchEvent:()=>true};
     ${scenario}
-    console.log('SVELTE_TEST_COMPLETE');
+    (await import('./src/lib/utils/toast.ts')).clearToasts();
+    (await import('node:worker_threads')).parentPort.postMessage('done');
   `;
-  const result = spawnSync(process.execPath, ['--conditions=browser', '--experimental-strip-types', '--input-type=module'], {
-    env: { ...process.env, TRIVIUM_SVELTE_CACHE: suiteCache(), NODE_COMPILE_CACHE: suiteCache() },
-    cwd: root, input: script, encoding: 'utf8', timeout: 60_000, maxBuffer: 1_000_000,
+  globalSetup();
+  const worker = new Worker(script, {
+    eval: true, execArgv: ['--conditions=browser', '--experimental-strip-types', '--input-type=module'],
+    stderr: true,
   });
-  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  assert.equal(result.stdout.trim(), 'SVELTE_TEST_COMPLETE', 'Every lifecycle assertion must finish');
+  let diagnostic = '';
+  worker.stderr.setEncoding('utf8').on('data', chunk => { diagnostic += chunk; });
+  let finished = false;
+  worker.on('message', message => { finished = message === 'done'; });
+  const timeout = setTimeout(() => void worker.terminate(), 60_000);
+  try {
+    const [code] = await once(worker, 'exit');
+    assert.equal(code, 0, diagnostic || undefined);
+    assert.ok(finished, 'Every lifecycle assertion must finish');
+  } finally {
+    clearTimeout(timeout);
+  }
 }
