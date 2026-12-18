@@ -602,3 +602,24 @@ test("partial discovery shows readable cases and preserves an open unreadable ca
   assert.equal(removed.projectsError, "");
   controller.dispose();
 });
+
+test("bulk deletion publishes the remaining tabs together and keeps every failed target", async () => {
+  const { controller } = fixture({ deleteProject: async id => {
+    if (id !== "b") throw new Error("Locked " + id);
+  } });
+  await controller.loadProjects();
+  await controller.selectProject(["a", "b", "c"]);
+  const lists: string[][] = [];
+  const unsubscribe = controller.state.subscribe(({ projects }) => {
+    const ids = projects.map(p => p.meta.id);
+    if (ids.join() !== lists.at(-1)?.join()) lists.push(ids);
+  });
+  const result = await controller.deleteProjects(["a", "b", "c"], async () => {}, () => true);
+  assert.deepEqual([...result.failures], [["c", "Locked c"], ["a", "Locked a"]]);
+  assert.deepEqual(lists, [["a", "b", "c"], ["a", "c"]]);
+  assert.deepEqual(get(controller.state).openProjectIds, ["a", "c"]);
+  assert.equal(get(controller.state).selectedProjectId, "a");
+  assert.deepEqual(get(controller.state).deletingProjectIds, []);
+  unsubscribe();
+  controller.dispose();
+});

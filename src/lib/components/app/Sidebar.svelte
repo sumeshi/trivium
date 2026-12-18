@@ -20,6 +20,7 @@
   export let active = true;
   export let selectedProjectId: string | null;
   export let isLoadingProjects: boolean;
+  export let deleteErrors: ReadonlyMap<string, string> = new Map();
   export let deletingProjectIds: string[] = [];
   export let projectsError = '';
   export let creating: boolean;
@@ -211,7 +212,7 @@
         {/if}
       </section>
 
-      <RecentProjects {projects} {recentLabels} {selectedProjectId} {deletingProjectIds} {isLoadingProjects} {projectsError}
+      <RecentProjects {projects} {recentLabels} {selectedProjectId} {deletingProjectIds} {deleteErrors} {isLoadingProjects} {projectsError}
         on:openProjects on:deleteProjects on:loadProjects />
     </div>
   </div>

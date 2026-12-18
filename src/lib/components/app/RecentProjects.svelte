@@ -8,6 +8,7 @@
   export let projects: ProjectSummary[];
   export let recentLabels: ReadonlyMap<string, string>;
   export let selectedProjectId: string | null;
+  export let deleteErrors: ReadonlyMap<string, string>;
   export let deletingProjectIds: string[];
   export let isLoadingProjects: boolean;
   export let projectsError: string;
@@ -15,7 +16,8 @@
   const dispatch = createEventDispatcher<{ openProjects: string[]; deleteProjects: string[]; loadProjects: void }>();
   let selected = new Set<string>();
   let selectAll: HTMLInputElement;
-  $: available = projects.map(project => project.meta.id).filter(id => !deletingProjectIds.includes(id));
+  $: pending = new Set(deletingProjectIds);
+  $: available = projects.map(project => project.meta.id).filter(id => !pending.has(id));
   $: checked = available.filter(id => selected.has(id));
   $: if (selectAll) selectAll.indeterminate = checked.length > 0 && checked.length < available.length;
 
@@ -71,7 +73,7 @@
     <ul class="project-list">
       {#each projects as project (project.meta.id)}
         {@const label = recentLabels.get(project.meta.id) ?? project.meta.name}
-        {@const deleting = deletingProjectIds.includes(project.meta.id)}
+        {@const deleting = pending.has(project.meta.id)}
         <li class="project-row" aria-busy={deleting}>
           <input type="checkbox" aria-label={'Select ' + label} disabled={deleting}
             checked={!deleting && selected.has(project.meta.id)} on:change={event => toggle(project.meta.id, event.currentTarget.checked)} />
@@ -97,6 +99,9 @@
                   <code title={project.meta.id}>{label.slice(project.meta.name.length)}</code>
                 {/if}
               </div>
+            {/if}
+            {#if !deleting && deleteErrors.has(project.meta.id)}
+              <span class="project-load-error">{deleteErrors.get(project.meta.id)}</span>
             {/if}
             {#if project.meta.description}
               <p class="project-desc">{truncateText(project.meta.description, 70)}</p>

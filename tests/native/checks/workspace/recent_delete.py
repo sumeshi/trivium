@@ -85,8 +85,12 @@ def verify_recent_delete(web, data: dict, root: Path, evidence: Path, report: di
         assert _recent(web, name) and web.state()["active"] == before
         assert not any(entry["name"] == "delete_project" for entry in web.trace(after=start)), "Opening confirmation does not begin deletion"
         web.screenshot(evidence / "recent-delete-confirmation.png")
-        web.named("Cancel", ".delete-project-dialog")
-        wait_for(lambda: web.script("return !document.querySelector('.delete-project-dialog');"), bool, "Cancel dismisses the confirmation")
+        web.press("\ue004", modifier="shift")
+        wait_for(lambda: web.script("return document.activeElement?.textContent.trim()"), lambda name: name == "Delete", "Reverse Tab wraps to Delete")
+        web.press("\ue004")
+        wait_for(lambda: web.script("return document.activeElement?.textContent.trim()"), lambda name: name == "Cancel", "Tab wraps to Cancel")
+        web.press("\ue007")
+        wait_for(lambda: web.script("return !document.querySelector('.delete-project-dialog');"), bool, "Enter on Cancel dismisses the confirmation")
         assert _recent(web, name) and web.state()["active"] == before
         assert not any(entry["name"] == "delete_project" for entry in web.trace(after=start))
         saved = web.command("query_project_rows", {"projectId": owner, "offset": 0, "limit": 1})["rows"][0]

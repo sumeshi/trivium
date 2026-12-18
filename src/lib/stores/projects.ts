@@ -490,6 +490,51 @@ export function createProjectController(
     }
   }
 
+  function beginDeletion(ids: readonly string[]) {
+    if (ids.some(id => deletingProjects.has(id))) throw new Error("This project is already being deleted.");
+    for (const id of ids) deletingProjects.add(id);
+    pendingListEdits = null;
+    state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects], isLoadingProjects: false }));
+  }
+
+  function finishDeletion(ids: readonly string[], removed: Set<string>) {
+    for (const id of ids) deletingProjects.delete(id);
+    if (disposed) return;
+    // A delayed discovery must not restore an acknowledged deletion.
+    pendingListEdits = null;
+    state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects], isLoadingProjects: false,
+      projects: value.projects.filter(project => !removed.has(project.meta.id)),
+      openProjectIds: value.openProjectIds.filter(id => !removed.has(id)),
+    }));
+  }
+
+  async function deleteProjects(ids: string[], afterClose: () => Promise<void>, beforeRestoreSelection: () => boolean) {
+    const failures = new Map<string, string>();
+    const failed = (id: string, error: unknown) => failures.set(id, errorMessage(error, "Could not delete project."));
+    const active = get(state).selectedProjectId;
+    const last = ids.length === 1 ? ids[0] : active && ids.includes(active) ? active : null;
+    const inactive = [...new Set(ids)].filter(id => id !== last);
+    // Inactive tabs have no mounted view. Commit them together before choosing the active tab's neighbor.
+    if (inactive.length) {
+      beginDeletion(inactive);
+      const removed = new Set<string>();
+      try {
+        for (const id of inactive) {
+          try { await backend.deleteProject(id); removed.add(id); }
+          catch (error) { failed(id, error); }
+        }
+      } finally {
+        finishDeletion(inactive, removed);
+      }
+    }
+    let adjacentLoadFailed = false;
+    if (last) {
+      try { adjacentLoadFailed = !!(await deleteProject(last, afterClose, { beforeRestoreSelection }))?.adjacentLoadFailed; }
+      catch (error) { failed(last, error); }
+    }
+    return { failures, adjacentLoadFailed };
+  }
+
   async function deleteProject(
     projectId: string,
     afterClose: () => Promise<void> = async () => {},
@@ -499,13 +544,11 @@ export function createProjectController(
     } = {},
   ) {
     if (disposed) return;
-    if (deletingProjects.has(projectId)) throw new Error("This project is already being deleted.");
     const before = get(state);
     const index = before.openProjectIds.indexOf(projectId);
     const wasSelected = before.selectedProjectId === projectId;
-    deletingProjects.add(projectId);
-    pendingListEdits = null;
-    state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects], isLoadingProjects: false }));
+    const removed = new Set<string>();
+    beginDeletion([projectId]);
     let closedRevision = navigationRevision;
     let adjacentLoadFailed = false;
     try {
@@ -518,12 +561,7 @@ export function createProjectController(
       // The app passes tick so the old ProjectView enqueues its final save.
       await afterClose();
       await backend.deleteProject(projectId);
-      // Publish only a confirmed deletion. A discovery started before this
-      // commit must not put the removed case back into Recent.
-      pendingListEdits = null;
-      if (!disposed) state.update(value => ({ ...value,
-        projects: value.projects.filter(project => project.meta.id !== projectId), isLoadingProjects: false,
-      }));
+      removed.add(projectId);
       forgetTemporaryProject(projectId);
     } catch (error) {
       if (!disposed && index >= 0) {
@@ -542,8 +580,7 @@ export function createProjectController(
       }
       throw error;
     } finally {
-      deletingProjects.delete(projectId);
-      if (!disposed) state.update(value => ({ ...value, deletingProjectIds: [...deletingProjects] }));
+      finishDeletion([projectId], removed);
     }
     return { adjacentLoadFailed };
   }
@@ -626,7 +663,7 @@ export function createProjectController(
     dispose,
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
-    deleteProject, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,
+    deleteProject, deleteProjects, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,
     setPendingDescription, setPendingDelimiter, setPendingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,
   };

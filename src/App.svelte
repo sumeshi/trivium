@@ -69,6 +69,7 @@ The project stays in Recent either way.`,
   // Repeated selections of one case share the same pending detail read.
   const claimSidebar = (owner: string | symbol = Symbol()) => (sidebarOwner = owner);
   let sidebar: Sidebar | null = null;
+  let deleteErrors = new Map<string, string>();
   let deleteCandidates: { id: string; name: string }[] | null = null;
   let header: Header | null = null;
   let projectTabs: ProjectTabs | null = null;
@@ -310,36 +311,27 @@ The project stays in Recent either way.`,
     if (!targets || editsBlocked()) return;
     const active = $projectState.selectedProjectId;
     if (targets.some(item => item.id === active) && !canLeaveProject()) return;
-    // Keep the active view until its remaining neighbors are known.
-    targets.sort((a, b) => Number(a.id === active) - Number(b.id === active));
     if (targets.length > 1) tabCloseBusy = true;
     try {
       await acceptSave(async () => {
         captureActive();
-        let adjacentLoadFailed = false;
-        const failures: string[] = [];
-        for (const { id, name } of targets) {
-          if ($extractState.pending?.request.projectId === id) extractions.cancel();
-          if ($pendingAnalysisTab?.projectId === id) cancelAnalysisTab();
-          try {
-            const result = await projectController.deleteProject(id, tick, {
-              beforeRestoreSelection: () => {
-                if (close.isBlocked() || deleteCandidates || activeView?.unsavedDraftMessage() || !canLeaveView()) return false;
-                captureActive();
-                return true;
-              },
-            });
-            adjacentLoadFailed ||= !!result?.adjacentLoadFailed;
-          } catch (error) {
-            failures.push(name + ' — ' + errorMessage(error, 'Could not delete project.'));
-          }
-        }
-        await tick();
-        const count = targets.length - failures.length;
+        const ids = targets.map(item => item.id);
+        if ($extractState.pending && ids.includes($extractState.pending.request.projectId)) extractions.cancel();
+        if ($pendingAnalysisTab && ids.includes($pendingAnalysisTab.projectId)) cancelAnalysisTab();
+        const { failures, adjacentLoadFailed } = await projectController.deleteProjects(ids, tick, () => {
+          if (close.isBlocked() || deleteCandidates || activeView?.unsavedDraftMessage() || !canLeaveView()) return false;
+          captureActive();
+          return true;
+        });
+        for (const id of ids) deleteErrors.delete(id);
+        deleteErrors = new Map([...deleteErrors, ...failures]);
+        const count = targets.length - failures.size;
         const summary = targets.length === 1 ? 'Project deleted.' : formatCount(count, 'project') + ' deleted.';
-        if (failures.length) {
-          const detail = targets.length === 1 ? 'Failed to delete project.' : summary + ' ' + failures.length + ' failed.';
-          throw new Error(detail + ' ' + failures[0]);
+        if (failures.size) {
+          const detail = targets.length === 1 ? 'Failed to delete project.' : summary + ' ' + failures.size + ' failed.';
+          const failed = targets.find(item => failures.has(item.id))!;
+          showToast(failures.size === 1 ? detail + ' ' + failed.name + ' — ' + failures.get(failed.id) : detail, 'error');
+          return;
         }
         showToast(summary + (adjacentLoadFailed ? ' Could not open the next tab.' : ''), adjacentLoadFailed ? 'error' : 'success');
       });
@@ -590,7 +582,7 @@ The project stays in Recent either way.`,
       projects={recentProjects} {recentLabels}
       selectedProjectId={$projectState.selectedProjectId}
       isLoadingProjects={$projectState.isLoadingProjects}
-      deletingProjectIds={$projectState.deletingProjectIds}
+      deletingProjectIds={$projectState.deletingProjectIds} {deleteErrors}
       projectsError={$projectState.projectsError}
       creating={$projectState.creating}
       cancellingImport={$projectState.cancellingImport}
