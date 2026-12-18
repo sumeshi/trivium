@@ -9,9 +9,13 @@ use trivium_engine::ops::rows::QueryFilters;
 
 use uuid::Uuid;
 
+use trivium_engine::jobs::JobContext;
 use trivium_engine::ops;
 use trivium_engine::ops::flags::{update_annotation, UpdateAnnotationPayload};
 use trivium_engine::ops::histogram::HistogramPayload;
+use trivium_engine::ops::logs::{
+    count_log, open_logs_csv, LogCount, LogInput, LogQuery, OpenLogsPayload,
+};
 use trivium_engine::ops::rows::QuerySpec;
 use trivium_engine::ops::stats::ColumnStatsPayload;
 use trivium_engine::ops::time::TimeAnalysisPayload;
@@ -195,13 +199,20 @@ fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
     }
 }
 
+fn timeline_input(query: LogQuery, count: LogCount, fields: Vec<String>) -> OpenLogsPayload {
+    OpenLogsPayload {
+        project_id: query.project_id,
+        logs: vec![LogInput {
+            query,
+            count,
+            name: "events".into(),
+            fields,
+        }],
+    }
+}
+
 #[test]
 fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() {
-    use trivium_engine::jobs::JobContext;
-    use trivium_engine::ops::logs::{
-        count_log, open_logs_csv, LogInput, LogQuery, OpenLogsPayload,
-    };
-
     let (root, store) = common::workspace();
     let path = root.path().join("vpn.csv");
     fs::write(
@@ -228,20 +239,8 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
     let job = JobContext::none();
     let count = count_log(&store, query(), &job).unwrap();
     assert_eq!(count.expected_count, 1);
-    let result = open_logs_csv(
-        &store,
-        OpenLogsPayload {
-            project_id,
-            logs: vec![LogInput {
-                query: query(),
-                count,
-                name: "vpn.csv".into(),
-                fields: vec![ids["user"].clone(), ids["other"].clone()],
-            }],
-        },
-        &job,
-    )
-    .unwrap();
+    let fields = vec![ids["user"].clone(), ids["other"].clone()];
+    let result = open_logs_csv(&store, timeline_input(query(), count, fields), &job).unwrap();
     let columns = common::column_ids(&store, result.meta.id);
     let rows = common::rows(&store, result.meta.id);
     assert_eq!(rows.len(), 1);
@@ -253,12 +252,71 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
 }
 
 #[test]
-fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_ancestors() {
-    use trivium_engine::jobs::JobContext;
-    use trivium_engine::ops::logs::{
-        count_log, open_logs_csv, LogInput, LogQuery, OpenLogsPayload,
+fn timeline_accepts_the_full_rule_budget_and_rejects_reinterpreted_dates() {
+    use trivium_engine::{
+        condition::{Condition, Group, GroupKind, Node, Op},
+        ops::projects::datetime_format::{save_datetime_format, DateTimeFormatRequest},
     };
 
+    let (root, store) = common::workspace();
+    let path = root.path().join("dates.csv");
+    fs::write(
+        &path,
+        "time,user\n02/03/2026 14:00:00,alice\n03/02/2026 15:00:00,alice\ninvalid,alice\n",
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let job = JobContext::none();
+    let change = |pattern: &str, old| {
+        save_datetime_format(
+            &store,
+            DateTimeFormatRequest {
+                project_id,
+                column_id: ids["time"].clone(),
+                pattern: Some(pattern.into()),
+            },
+            old,
+        )
+        .unwrap()
+    };
+    let day = "dd/MM/yyyy HH:mm:ss";
+    change(day, None);
+    let rule = Node::Condition(Condition {
+        column: ids["user"].clone(),
+        op: Op::Eq,
+        values: vec!["alice".into()],
+        negated: false,
+    });
+    let filters = QueryFilters {
+        condition: Some(Node::Group(Group {
+            kind: GroupKind::And,
+            children: vec![rule; 1023],
+        })),
+        ..Default::default()
+    };
+    let query = || LogQuery {
+        project_id,
+        filters: filters.clone(),
+        literal: String::new(),
+        time: Some(ids["time"].clone()),
+    };
+    let count = count_log(&store, query(), &job).unwrap();
+    assert_eq!(count.expected_count, 2);
+    change("MM/dd/yyyy HH:mm:ss", Some(day));
+    assert_eq!(
+        count_log(&store, query(), &job)
+            .unwrap()
+            .expected_result_token,
+        count.expected_result_token
+    );
+    let payload = timeline_input(query(), count, vec![]);
+    let error = open_logs_csv(&store, payload, &job).unwrap_err();
+    assert!(error.to_string().contains("Date/time settings changed"));
+}
+
+#[test]
+fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_ancestors() {
     let (root, store) = common::workspace();
     let path = root.path().join("events.jsonl");
     fs::write(&path, r#"{"time":"2024-01-01T00:00:00Z","event":{"actor":{"id":"hidden","user":"alice"}},"status":null}
@@ -281,20 +339,7 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
     let fields = ["/event", "/event/actor", "/event/actor/user", "/status"]
         .map(|key| ids[key].clone())
         .to_vec();
-    let result = open_logs_csv(
-        &store,
-        OpenLogsPayload {
-            project_id,
-            logs: vec![LogInput {
-                query: query(),
-                count,
-                name: "events".into(),
-                fields,
-            }],
-        },
-        &job,
-    )
-    .unwrap();
+    let result = open_logs_csv(&store, timeline_input(query(), count, fields), &job).unwrap();
     let columns = common::column_ids(&store, result.meta.id);
     let rows = common::rows(&store, result.meta.id);
     let event = |i: usize| common::cell_text(&rows[i], &columns["Event"]).unwrap();
@@ -304,4 +349,84 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
     assert_eq!(event(3), r#"event=true  status="123""#);
     assert_eq!(event(4), r#"event="true"  status=123"#);
     assert_eq!(event(5), r#"event="[1]"  status=[1]"#);
+}
+
+#[test]
+fn grouped_and_nearby_timelines_only_suppress_nonempty_objects_with_hidden_children() {
+    use trivium_engine::ops::{group::open_group_csv, nearby::open_nearby_csv};
+    use trivium_engine::project_io::{read_project_dataframe, INTERNAL_JSON_TYPES};
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.jsonl");
+    fs::write(
+        &path,
+        r#"{"t":"2026-03-01T00:00:00Z","obj":{"peer":"secret"}}
+{"t":"2026-03-01T00:00:01Z","obj":"{not an object}"}
+{"t":"2026-03-01T00:00:02Z","obj":{}}
+{"t":"2026-03-01T00:00:03Z","obj":"{\"peer\":\"literal\"}"}
+"#,
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let job = JobContext::none();
+    let check = |project_id, time: &String, field: &String| {
+        let query = || LogQuery {
+            project_id,
+            time: Some(time.clone()),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
+        let count = count_log(&store, query(), &job).unwrap();
+        let input = timeline_input(query(), count, vec![field.clone()]);
+        let timeline = open_logs_csv(&store, input, &job).unwrap();
+        let rows = common::rows(&store, timeline.meta.id);
+        let events: Vec<_> = rows
+            .iter()
+            .map(|row| common::cell_text(row, &timeline.meta.columns[3].id).unwrap())
+            .collect();
+        assert_eq!(
+            events,
+            [
+                "",
+                r#"obj="{not an object}""#,
+                "obj={}",
+                r#"obj="{\"peer\":\"literal\"}""#
+            ]
+        );
+    };
+    check(project_id, &ids["/t"], &ids["/obj"]);
+    let grouped = open_group_csv(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectId": project_id, "groupColumns":[ids["/obj"]], "timeColumn":ids["/t"],
+            "groupSortBy":"name","groupSortDirection":"desc"
+        }))
+        .unwrap(),
+        &job,
+    )
+    .unwrap()
+    .meta;
+    check(grouped.id, &grouped.columns[2].id, &grouped.columns[0].id);
+    let nearby = open_nearby_csv(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectId":grouped.id,"rowIndex":0,"columnId":grouped.columns[2].id,"minutes":1
+        }))
+        .unwrap(),
+        &job,
+    )
+    .unwrap()
+    .meta;
+    check(nearby.id, &nearby.columns[3].id, &nearby.columns[1].id);
+
+    // An existing case can have only the original records and flattened data.
+    let path = store.project_dir(&project_id).join("data.parquet");
+    let mut frame = read_project_dataframe(&path).unwrap();
+    frame.drop_in_place(INTERNAL_JSON_TYPES).unwrap();
+    common::rewrite_case_data(&store, project_id, &frame);
+    trivium_engine::storage::update_project_meta(&store.project_dir(&project_id), |meta| {
+        meta.storage_version = 3;
+    })
+    .unwrap();
+    check(project_id, &ids["/t"], &ids["/obj"]);
 }

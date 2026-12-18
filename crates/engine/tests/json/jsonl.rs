@@ -161,7 +161,7 @@ fn ops_create_project_accepts_jsonl_extension() {
 
     let summary = import(&store, &path);
     assert_eq!(summary.meta.total_records, 2);
-    assert_eq!(summary.meta.storage_version, 3);
+    assert_eq!(summary.meta.storage_version, 4);
     assert_eq!(summary.meta.columns.len(), 3);
 
     let loaded = ops::projects::load_project(

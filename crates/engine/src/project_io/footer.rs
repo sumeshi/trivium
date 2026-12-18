@@ -120,7 +120,7 @@ mod tests {
                 source: name.into(),
                 order: 0,
             };
-            BatchDataWriter::create(&path, &[column], id)?.finish()
+            BatchDataWriter::create(&path, &[column], id, false)?.finish()
         };
         let original = Uuid::new_v4();
         write(original, "a")?;

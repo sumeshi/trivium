@@ -12,6 +12,7 @@ use crate::import::options::{ImportOptions, ImportReport, TextEncoding};
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, FlagEntry};
 use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
+use crate::value_utils::json_kind;
 
 pub use crate::import::json_source::RecordFormat;
 mod batch;
@@ -314,6 +315,7 @@ impl JsonImporter {
                     retain_fields(&mut value, &mut String::new(), &column_index);
                 }
                 let mut cells = Vec::new();
+                let mut types = vec![json_kind::MISSING; columns.len()];
                 let mut parents = ParentCells::new(DEFAULT_BATCH_BYTES);
                 visit_fields(&value, |pointer, field| {
                     if let Some(index) = column_index.get(pointer) {
@@ -323,12 +325,14 @@ impl JsonImporter {
                         } else {
                             value_to_cell(field)
                         };
+                        types[*index] = json_kind::of(field);
                         cells.push((*index, cell));
                     }
                     Ok(())
                 })?;
                 let record = Record {
                     cells,
+                    types,
                     original: value.to_string(),
                     row_id: rows_read as i64,
                     // Physical JSONL line or 1-based JSON array element.

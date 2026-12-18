@@ -334,7 +334,11 @@ fn unsupported_storage_versions_are_rejected() {
     let (store, id) = create_project_fixture(root);
     let mut meta = store.try_find(&id).unwrap().unwrap();
     validate_project_storage(&meta).unwrap();
-    for version in [0, 1, 4] {
+    for version in [
+        0,
+        1,
+        trivium_engine::project_io::PROJECT_STORAGE_VERSION + 1,
+    ] {
         meta.storage_version = version;
         let error = validate_project_storage(&meta).unwrap_err();
         assert!(error

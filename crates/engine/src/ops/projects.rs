@@ -222,6 +222,7 @@ pub fn create_project_from_path_with_job(
         ImportColumns::Discover {
             max_columns: crate::import::csv::MAX_CSV_COLUMNS,
             allow_short_rows: false,
+            json_types: None,
         },
     )
 }
@@ -248,6 +249,7 @@ pub(super) enum ImportColumns<'a> {
     Discover {
         max_columns: usize,
         allow_short_rows: bool,
+        json_types: Option<Vec<Vec<u8>>>,
     },
     Json(&'a [ColumnMeta]),
 }
@@ -378,7 +380,7 @@ fn create_project_impl(
         ),
         import_report: Some(imported.report),
         created_with_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-        storage_version: crate::project_io::PROJECT_STORAGE_VERSION,
+        storage_version: imported.storage_version,
         columns: imported.columns,
         datetime_formats: None,
     };

@@ -865,6 +865,51 @@ fn timeline_reuses_sparse_matches_and_isolates_equal_size_searches() {
 }
 
 #[test]
+fn a_projected_json_timeline_does_not_read_the_unselected_payload() {
+    use trivium_engine::{
+        jobs::JobContext,
+        ops::logs::{count_log, open_logs_csv, LogInput, LogQuery, OpenLogsPayload},
+    };
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let payload = (0..4096).map(|i| format!("id{i:04}")).collect::<String>();
+    let f = Fixture::new(
+        "jsonl",
+        &serde_json::json!({
+            "time":"2026-01-01T00:00:00Z","user":"alex","payload":payload
+        })
+        .to_string(),
+    );
+    let query = || LogQuery {
+        project_id: f.id,
+        time: Some(f.col("time")),
+        literal: String::new(),
+        filters: QueryFilters::default(),
+    };
+    let job = JobContext::none();
+    let run = |fields: Vec<String>| {
+        let count = count_log(&f.store, query(), &job).unwrap();
+        reset_project_read_counters();
+        let log = LogInput {
+            query: query(),
+            count,
+            name: "log".into(),
+            fields,
+        };
+        open_logs_csv(
+            &f.store,
+            OpenLogsPayload {
+                project_id: f.id,
+                logs: vec![log],
+            },
+            &job,
+        )
+        .unwrap();
+        project_read_stats().column_bytes
+    };
+    assert!(run(vec![f.col("user")]) < run(vec![f.col("user"), f.col("payload")]));
+}
+
+#[test]
 fn sparse_refinement_preserves_original_ids_across_decoded_batch_boundaries() {
     use std::fmt::Write;
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());

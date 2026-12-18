@@ -32,21 +32,25 @@ pub use reader::{ProjectBatch, ProjectBatchReader, PROJECT_BATCH_ROWS};
 pub const INTERNAL_ROW_ID: &str = "__rowid";
 /// Original record JSON column.
 pub const INTERNAL_ORIGINAL: &str = "__original";
+/// One byte per source field, aligned with the flattened columns.
+pub const INTERNAL_JSON_TYPES: &str = "__trivium_json_types";
 /// Source record location for each imported row: the physical CSV/JSONL line
 /// number or the 1-based JSON array element. Kept so an import error or a
 /// later review can point back to the original record even when blank lines or
 /// embedded newlines make the row id differ from the source location.
 pub const INTERNAL_SOURCE_RECORD: &str = "__trivium_source_record";
 
-pub const PROJECT_STORAGE_VERSION: u32 = 3;
+const SOURCE_RECORD_VERSION: u32 = 3;
+pub(crate) const JSON_TYPES_VERSION: u32 = 4;
+pub const PROJECT_STORAGE_VERSION: u32 = JSON_TYPES_VERSION;
 const PROJECT_ID_KEY: &str = "trivium.project_id";
 
 /// Reject unsupported project formats before reading or changing case data.
 pub fn validate_project_storage(meta: &ProjectMeta) -> Result<()> {
-    if !matches!(meta.storage_version, 2 | PROJECT_STORAGE_VERSION) {
+    if !(2..=PROJECT_STORAGE_VERSION).contains(&meta.storage_version) {
         let creator = meta.creator_hint();
         bail!(
-            "Unsupported project storage version {}.{creator} This application supports versions 2 and {}.",
+            "Unsupported project storage version {}.{creator} This application supports versions 2 through {}.",
             meta.storage_version,
             PROJECT_STORAGE_VERSION
         );
@@ -57,7 +61,10 @@ pub fn validate_project_storage(meta: &ProjectMeta) -> Result<()> {
 /// Internal columns are never part of the data column list, search scope,
 /// output columns, or analysis inputs.
 pub fn is_internal_column(name: &str) -> bool {
-    name == INTERNAL_ROW_ID || name == INTERNAL_ORIGINAL || name == INTERNAL_SOURCE_RECORD
+    matches!(
+        name,
+        INTERNAL_ROW_ID | INTERNAL_ORIGINAL | INTERNAL_SOURCE_RECORD | INTERNAL_JSON_TYPES
+    )
 }
 
 /// All column names in the file, including internal storage columns.
@@ -109,10 +116,22 @@ pub(crate) fn project_data_schema(
     }
     let schema = &footer.schema;
     let columns = schema.iter().filter(|name| !is_internal_column(name));
+    let typed = meta.storage_version >= JSON_TYPES_VERSION;
     if !columns.eq(meta.columns.iter().map(|col| &col.id))
+        || meta
+            .columns
+            .iter()
+            .enumerate()
+            .any(|(i, col)| col.order != i)
         || !schema.iter().any(|field| field == INTERNAL_ORIGINAL)
         || !schema.iter().any(|field| field == INTERNAL_ROW_ID)
-        || (meta.storage_version >= 3
+        || typed != schema.iter().any(|field| field == INTERNAL_JSON_TYPES)
+        || (!typed
+            && meta
+                .import_report
+                .as_ref()
+                .is_some_and(|r| !r.derived_json_parents.is_empty()))
+        || (meta.storage_version >= SOURCE_RECORD_VERSION
             && !schema.iter().any(|field| field == INTERNAL_SOURCE_RECORD))
     {
         bail!("Project data columns do not match project.sqlite.");
@@ -149,13 +168,19 @@ pub fn read_project_columns_with_job(
 /// [`write_batch`](Self::write_batch) call as its own row group and only
 /// writes the footer on [`finish`](Self::finish). The schema is fixed from the
 /// CSV header so every batch has the same columns: the imported data columns,
-/// then `__original`, `__rowid`, and `__trivium_source_record`.
+/// followed by internal record and optional JSON type columns.
 pub struct BatchDataWriter {
     inner: BatchedWriter<BufWriter<File>>,
+    storage_version: u32,
 }
 
 impl BatchDataWriter {
-    pub fn create(path: &Path, columns: &[ColumnMeta], project_id: uuid::Uuid) -> Result<Self> {
+    pub fn create(
+        path: &Path,
+        columns: &[ColumnMeta],
+        project_id: uuid::Uuid,
+        json_types: bool,
+    ) -> Result<Self> {
         let fields: Vec<Field> = columns
             .iter()
             .map(|column| Field::new(column.id.clone().into(), DataType::String))
@@ -164,6 +189,7 @@ impl BatchDataWriter {
                 Field::new(INTERNAL_ROW_ID.into(), DataType::Int64),
                 Field::new(INTERNAL_SOURCE_RECORD.into(), DataType::Int64),
             ])
+            .chain(json_types.then(|| Field::new(INTERNAL_JSON_TYPES.into(), DataType::Binary)))
             .collect();
         let schema: Schema = fields.into_iter().collect();
         let file = File::create(path)
@@ -172,7 +198,15 @@ impl BatchDataWriter {
             .with_key_value_metadata(Some(project_identity(project_id)))
             .batched(&schema)
             .context("failed to create parquet writer")?;
-        Ok(Self { inner })
+        let storage_version = if json_types {
+            JSON_TYPES_VERSION
+        } else {
+            SOURCE_RECORD_VERSION
+        };
+        Ok(Self {
+            inner,
+            storage_version,
+        })
     }
 
     pub fn write_batch(&mut self, df: &DataFrame) -> Result<()> {
@@ -181,11 +215,12 @@ impl BatchDataWriter {
             .context("failed to write parquet batch")
     }
 
-    pub fn finish(self) -> Result<()> {
+    /// Return the storage version of the schema actually written.
+    pub fn finish(self) -> Result<u32> {
         self.inner
             .finish()
             .context("failed to finish parquet file")?;
-        Ok(())
+        Ok(self.storage_version)
     }
 }
 

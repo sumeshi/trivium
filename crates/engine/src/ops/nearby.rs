@@ -16,10 +16,11 @@ use crate::{
     jobs::JobContext,
     models::{ColumnMeta, ProjectMeta, ProjectSummary},
     project_io::{
-        read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
+        read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_JSON_TYPES,
+        INTERNAL_ORIGINAL,
     },
     store::ProjectsStore,
-    value_utils::anyvalue_text,
+    value_utils::{anyvalue_text, json_kind},
 };
 
 use super::{cell::get_cell_with_meta, derived_csv, query::cancellable_order};
@@ -285,16 +286,20 @@ fn write_csv_rows(
     path: &Path,
     rows: &[usize],
     job: &JobContext,
-) -> Result<(), AppError> {
+) -> Result<derived_csv::RowTypes, AppError> {
     let headers =
         std::iter::once(trace).chain(source.columns.iter().map(|column| column.source.as_str()));
     csv.write_record(headers)
         .context("failed to write nearby CSV headers")?;
-    let columns = source
+    let mut columns = source
         .columns
         .iter()
         .map(|column| column.id.clone())
         .collect::<Vec<_>>();
+    let mut types = (!source.json_parents().is_empty()).then(Vec::new);
+    if types.is_some() {
+        columns.push(INTERNAL_JSON_TYPES.to_owned());
+    }
     let mut record = crate::export::CsvRecord::default();
     for_nearby_rows(
         path,
@@ -303,9 +308,22 @@ fn write_csv_rows(
         job,
         "Preparing nearby CSV",
         |frame, index, original| {
-            write_csv_record(csv, frame, &columns, index, original, &mut record)
+            if let Some(rows) = &mut types {
+                let mut tags = vec![json_kind::CSV];
+                tags.extend_from_slice(json_kind::stored(frame, index, source.columns.len())?);
+                rows.push(tags);
+            }
+            write_csv_record(
+                csv,
+                frame,
+                &columns[..source.columns.len()],
+                index,
+                original,
+                &mut record,
+            )
         },
-    )
+    )?;
+    Ok(types)
 }
 
 fn for_nearby_rows(

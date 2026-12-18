@@ -52,14 +52,22 @@ impl QueryFilters {
 
 impl QuerySpec {
     pub(in crate::ops) fn literal(value: &str) -> Self {
-        let mut spec = Self::default();
-        spec.filters.condition = Some(Node::Condition(Condition {
+        Self::condition(Node::Condition(Condition {
             column: String::new(),
             op: Op::Contains,
             values: vec![value.to_owned()],
             negated: false,
-        }));
-        spec
+        }))
+    }
+
+    pub(in crate::ops) fn condition(node: Node) -> Self {
+        Self {
+            filters: QueryFilters {
+                condition: Some(node),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
     }
 
     /// Validate options before a metadata/cache fast path can omit resolution.

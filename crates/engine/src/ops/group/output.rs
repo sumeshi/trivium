@@ -1,6 +1,5 @@
 use std::{cmp::Ordering, collections::HashSet, io::Write};
 
-use chrono::SecondsFormat;
 use serde::Deserialize;
 
 use crate::{
@@ -10,6 +9,7 @@ use crate::{
     jobs::JobContext,
     models::{ProjectMeta, ProjectSummary},
     store::ProjectsStore,
+    value_utils::json_kind,
 };
 
 use super::{build_tree, BTreeMap, GroupTreeNode, GroupTreePayload, ResultRequest};
@@ -76,7 +76,7 @@ pub fn open_group_csv(
         payload.groups,
         payload.expected_datetime_formats,
         job,
-        SecondsFormat::Nanos,
+        super::Output::Csv,
     )?;
     sort_tree(&mut result.nodes, payload.sort_by, payload.sort_direction);
     let missing_labels = missing_labels(&result.nodes, result.columns.len());
@@ -112,14 +112,21 @@ pub fn open_group_csv(
         |csv| {
             csv.write_record(&headers)
                 .map_err(|error| AppError::Other(error.into()))?;
+            let mut types = source
+                .json_parents()
+                .iter()
+                .any(|(parent, _)| result.columns.contains(parent))
+                .then(Vec::new);
             write_leaves(
                 csv,
                 &result.nodes,
+                &mut types,
                 &missing_labels,
                 &mut Vec::with_capacity(result.columns.len()),
                 include_times,
                 job,
-            )
+            )?;
+            Ok(types)
         },
     )?;
     let source_columns = result.columns.iter().enumerate().map(|(index, id)| {
@@ -219,6 +226,7 @@ fn missing_labels(nodes: &[GroupTreeNode], levels: usize) -> Vec<Option<String>>
 fn write_leaves<'a>(
     csv: &mut csv::Writer<impl Write>,
     nodes: &'a [GroupTreeNode],
+    types: &mut derived_csv::RowTypes,
     missing_labels: &'a [Option<String>],
     path: &mut Vec<&'a str>,
     include_times: bool,
@@ -245,12 +253,18 @@ fn write_leaves<'a>(
             } else {
                 &metrics[..1]
             };
+            if let Some(rows) = types {
+                let mut kinds = node.json_types[..path.len()].to_vec();
+                kinds.resize(path.len() + metrics.len(), json_kind::CSV);
+                rows.push(kinds);
+            }
             csv.write_record(path.iter().copied().chain(metrics.iter().copied()))
                 .map_err(|error| AppError::Other(error.into()))?;
         } else {
             write_leaves(
                 csv,
                 &node.children,
+                types,
                 missing_labels,
                 path,
                 include_times,

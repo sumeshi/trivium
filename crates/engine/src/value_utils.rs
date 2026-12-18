@@ -15,6 +15,7 @@ use crate::models::{Cell, ColumnMeta, ProjectMeta};
 use crate::project_io::INTERNAL_ORIGINAL;
 
 pub(crate) mod bounded_text;
+pub(crate) mod json_kind;
 
 #[cfg(feature = "test-support")]
 pub use instrumentation::*;

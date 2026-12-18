@@ -98,13 +98,15 @@ impl Write for GeneratedOutput {
     }
 }
 
+pub(super) type RowTypes = Option<Vec<Vec<u8>>>;
+
 pub(super) fn open_csv(
     store: &ProjectsStore,
     filename: &str,
     description: String,
     job: &JobContext,
     options: CsvOptions,
-    write: impl FnOnce(&mut csv::Writer<&mut GeneratedOutput>) -> Result<(), AppError>,
+    write: impl FnOnce(&mut csv::Writer<&mut GeneratedOutput>) -> Result<RowTypes, AppError>,
 ) -> Result<ProjectSummary, AppError> {
     open_generated(
         store,
@@ -112,19 +114,19 @@ pub(super) fn open_csv(
         description,
         job,
         options.byte_limit,
-        ImportColumns::Discover {
-            max_columns: options.max_columns,
-            allow_short_rows: options.allow_short_rows,
-        },
         Some(","),
         |output| {
             let mut csv = csv::WriterBuilder::new()
                 .quote_style(options.quote_style)
                 .flexible(options.allow_short_rows)
                 .from_writer(output);
-            write(&mut csv)?;
+            let json_types = write(&mut csv)?;
             csv.flush().context("failed to flush result CSV")?;
-            Ok(())
+            Ok(ImportColumns::Discover {
+                max_columns: options.max_columns,
+                allow_short_rows: options.allow_short_rows,
+                json_types,
+            })
         },
     )
 }
@@ -144,22 +146,22 @@ pub(super) fn open_jsonl(
         description,
         job,
         Some(limit),
-        ImportColumns::Json(columns),
         None,
-        write,
+        |output| {
+            write(output)?;
+            Ok(ImportColumns::Json(columns))
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn open_generated(
+fn open_generated<'a>(
     store: &ProjectsStore,
     filename: &str,
     description: String,
     job: &JobContext,
     limit: Option<CsvLimit>,
-    columns: ImportColumns<'_>,
     delimiter: Option<&str>,
-    write: impl FnOnce(&mut GeneratedOutput) -> Result<(), AppError>,
+    write: impl FnOnce(&mut GeneratedOutput) -> Result<ImportColumns<'a>, AppError>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
     fs::create_dir_all(store.staging_root()).context("failed to create result workspace")?;
@@ -175,14 +177,12 @@ fn open_generated(
         remaining: limit.map(|limit| limit.bytes),
         limit_exceeded: false,
     };
-    let written = write(&mut output).and_then(|()| {
-        output.flush().context("failed to flush result source")?;
-        Ok(())
-    });
+    let written = write(&mut output);
     if let Some(limit) = limit.filter(|_| output.limit_exceeded) {
         return Err(AppError::Message(limit.message.into()));
     }
-    written?;
+    let columns = written?;
+    output.flush().context("failed to flush result source")?;
     drop(output);
     job.check_cancelled()?;
     create_temporary_project_with_job(
@@ -368,7 +368,7 @@ mod tests {
                     csv.write_record(["Value", "Count"])
                         .context("write header")?;
                     csv.write_record(["a\"b", "1"]).context("write group")?;
-                    Ok(())
+                    Ok(None)
                 },
             )
         };

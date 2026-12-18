@@ -1,5 +1,7 @@
 use std::{collections::HashMap, path::Path};
 
+use polars::prelude::{NamedFrom, Series};
+
 use super::profile::KindAccumulator;
 use crate::{
     error::AppError,
@@ -11,10 +13,11 @@ use crate::{
     },
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry},
-    project_io::BatchDataWriter,
+    project_io::{BatchDataWriter, INTERNAL_JSON_TYPES},
 };
 
 pub(super) struct ImportedSource {
+    pub storage_version: u32,
     pub columns: Vec<ColumnMeta>,
     pub total_records: usize,
     pub flags: HashMap<usize, FlagEntry>,
@@ -61,7 +64,7 @@ pub(super) fn import_batches(
         json_columns,
     )?;
     let columns = importer.columns().to_vec();
-    let mut writer = BatchDataWriter::create(parquet_path, &columns, config.project_id)
+    let mut writer = BatchDataWriter::create(parquet_path, &columns, config.project_id, true)
         .map_err(AppError::from)?;
     let ids = columns
         .iter()
@@ -72,8 +75,9 @@ pub(super) fn import_batches(
         kinds.observe(batch, &ids, job)?;
         writer.write_batch(batch).map_err(AppError::from)
     })?;
-    writer.finish().map_err(AppError::from)?;
+    let storage_version = writer.finish().map_err(AppError::from)?;
     Ok(ImportedSource {
+        storage_version,
         columns: summary.columns,
         total_records: summary.rows,
         flags: summary.flags,
@@ -92,6 +96,7 @@ fn import_csv(
     let super::ImportColumns::Discover {
         max_columns,
         allow_short_rows,
+        json_types,
     } = config.columns
     else {
         return Err(AppError::Message(
@@ -112,20 +117,41 @@ fn import_csv(
         },
     )?;
     let columns = importer.columns().to_vec();
-    let mut writer = BatchDataWriter::create(parquet_path, &columns, config.project_id)
-        .map_err(AppError::from)?;
+    let mut writer = BatchDataWriter::create(
+        parquet_path,
+        &columns,
+        config.project_id,
+        json_types.is_some(),
+    )
+    .map_err(AppError::from)?;
     let ids = columns
         .iter()
         .map(|column| column.id.clone())
         .collect::<Vec<_>>();
     let mut kinds = KindAccumulator::default();
-    while let Some(batch) = importer.next_batch(job)? {
+    let mut offset = 0;
+    while let Some(mut batch) = importer.next_batch(job)? {
+        if let Some(types) = &json_types {
+            let end = offset + batch.height();
+            let rows = types
+                .get(offset..end)
+                .filter(|rows| rows.iter().all(|types| types.len() == columns.len()))
+                .ok_or_else(|| AppError::Message("Missing generated row types.".into()))?;
+            batch
+                .with_column(Series::new(INTERNAL_JSON_TYPES.into(), rows).into())
+                .map_err(anyhow::Error::from)?;
+            offset = end;
+        }
         kinds.observe(&batch, &ids, job)?;
         writer.write_batch(&batch).map_err(AppError::from)?;
     }
-    writer.finish().map_err(AppError::from)?;
+    if json_types.is_some_and(|types| types.len() != offset) {
+        return Err(AppError::Message("Unexpected generated row count.".into()));
+    }
+    let storage_version = writer.finish().map_err(AppError::from)?;
     let summary = importer.into_summary();
     Ok(ImportedSource {
+        storage_version,
         columns: summary.columns,
         total_records: summary.rows,
         flags: summary.flags,

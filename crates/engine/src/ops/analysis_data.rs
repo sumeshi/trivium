@@ -1,6 +1,11 @@
 //! Shared immutable-data/query snapshot for analysis and export entry points.
 
-use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use polars::prelude::{DataType, Series};
 use uuid::Uuid;
@@ -51,20 +56,27 @@ impl AnalysisSource {
         spec: &QuerySpec,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        Self::open_matching(store, project_id, spec, "", job)
+        Self::open_matching(store, project_id, spec.clone(), "", None, job)
     }
 
     pub(super) fn open_matching(
         store: &ProjectsStore,
         project_id: Uuid,
-        spec: &QuerySpec,
+        mut spec: QuerySpec,
         literal: &str,
+        extra: Option<crate::condition::Node>,
         job: &JobContext,
     ) -> Result<Self, AppError> {
         job.check_cancelled()?;
         let (meta, _, mut db) = store.open_project_data(&project_id)?;
-        let mut spec = spec.clone();
         spec.resolve_search_labels(&meta.columns)?;
+        // Keep internal predicates outside the user's condition budget.
+        let extra = if spec.filters.condition.is_none() {
+            spec.filters.condition = extra;
+            None
+        } else {
+            extra
+        };
         let path = store.project_dir(&project_id).join("data.parquet");
         let tx = db.transaction().map_err(anyhow::Error::from)?;
         let version = storage::annotation_state(&tx)?.version;
@@ -78,31 +90,25 @@ impl AnalysisSource {
             .iter()
             .map(|c| c.id.clone())
             .collect::<Vec<_>>();
-        let matches = if literal.is_empty() {
-            None
-        } else {
-            let search = QuerySpec::literal(literal);
-            let (_, hits) = query::resolve_population(
+        let annotations = flags.as_ref().map(|entries| (entries, version));
+        let mut population = None;
+        let search = (!literal.is_empty()).then(|| QuerySpec::literal(literal));
+        let extra = extra.map(QuerySpec::condition);
+        for stage in search.iter().chain([&spec]).chain(extra.iter()) {
+            let (_, result) = query::resolve_population(
                 store,
                 &meta,
-                &search,
+                stage,
                 &columns,
-                QueryScope::default(),
+                QueryScope {
+                    annotations,
+                    within: population.as_ref(),
+                },
                 job,
             )?;
-            Some(hits)
-        };
-        let (_, result) = query::resolve_population(
-            store,
-            &meta,
-            &spec,
-            &columns,
-            QueryScope {
-                annotations: flags.as_ref().map(|entries| (entries, version)),
-                within: matches.as_ref(),
-            },
-            job,
-        )?;
+            population = Some(result);
+        }
+        let result = population.expect("the requested query always runs");
         Ok(Self {
             path,
             meta,
@@ -225,12 +231,12 @@ impl AnalysisSource {
     }
 
     pub fn selected_reader(&self, columns: &[String]) -> Result<ProjectBatchReader, AppError> {
-        let mut projection = Vec::new();
-        for column in columns {
-            if !projection.contains(column) {
-                projection.push(column.clone());
-            }
-        }
+        let mut seen = HashSet::new();
+        let projection: Vec<_> = columns
+            .iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .cloned()
+            .collect();
         let columns = &projection;
         let reader = if self.ids.len() == self.meta.total_records {
             ProjectBatchReader::open(&self.path, columns)

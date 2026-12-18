@@ -304,8 +304,8 @@ export type TagInventory = { tags: Array<TagCount>, total: number, offset: numbe
 export type ExtractScope = "all" | "filtered";
 export type ExtractPayload = { projectId: string, columns: Array<string>, format: FormatDefinition, scope: ExtractScope, expectedResultToken?: string, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type LogQuery = { projectId: string, filters: QueryFilters, literal: string, time: string | null, };
-export type LogCount = { expectedCount: number, expectedResultToken: string | null, };
-export type LogInput = { name: string, fields: Array<string>, projectId: string, filters: QueryFilters, literal: string, time: string | null, expectedCount: number, expectedResultToken: string | null, };
+export type LogCount = { expectedCount: number, expectedResultToken: string | null, expectedDatetimeFormats: { [key in string]?: string | null }, };
+export type LogInput = { name: string, fields: Array<string>, projectId: string, filters: QueryFilters, literal: string, time: string | null, expectedCount: number, expectedResultToken: string | null, expectedDatetimeFormats: { [key in string]?: string | null }, };
 export type OpenLogsPayload = { projectId: string, logs: Array<LogInput>, };
 export type OpenNearbyCsvPayload = { projectId: string,
 /**

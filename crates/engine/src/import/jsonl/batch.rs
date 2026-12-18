@@ -6,29 +6,30 @@ use polars::prelude::*;
 use crate::{
     error::AppError,
     models::ColumnMeta,
-    project_io::{INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
+    project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL, INTERNAL_ROW_ID, INTERNAL_SOURCE_RECORD},
 };
 
 pub(super) struct Record {
     pub cells: Vec<(usize, Option<String>)>,
     pub original: String,
+    pub types: Vec<u8>,
     pub row_id: i64,
     pub source_record: i64,
 }
 
 impl Record {
     fn text_bytes(&self) -> usize {
-        self.cells
-            .iter()
-            .fold(self.original.capacity(), |bytes, (_, cell)| {
-                bytes.saturating_add(cell.as_ref().map_or(0, String::capacity))
-            })
+        self.cells.iter().fold(
+            self.original.capacity() + self.types.capacity(),
+            |bytes, (_, cell)| bytes.saturating_add(cell.as_ref().map_or(0, String::capacity)),
+        )
     }
 }
 
 pub(super) struct Batch {
     cells: Vec<Vec<Option<String>>>,
     originals: Vec<String>,
+    types: Vec<Vec<u8>>,
     row_ids: Vec<i64>,
     source_records: Vec<i64>,
     text_bytes: usize,
@@ -56,6 +57,7 @@ impl Batch {
         Self {
             cells: vec![Vec::new(); columns],
             originals: Vec::new(),
+            types: Vec::new(),
             row_ids: Vec::new(),
             source_records: Vec::new(),
             text_bytes: 0,
@@ -85,6 +87,11 @@ impl Batch {
             );
         }
         for (len, reserved, item_size) in [
+            (
+                self.types.len(),
+                self.types.capacity(),
+                size_of::<Vec<u8>>(),
+            ),
             (
                 self.originals.len(),
                 self.originals.capacity(),
@@ -126,9 +133,11 @@ impl Batch {
         for (column, value) in record.cells {
             self.cells[column][position] = value;
         }
+        reserve_next(&mut self.types)?;
         reserve_next(&mut self.originals)?;
         reserve_next(&mut self.row_ids)?;
         reserve_next(&mut self.source_records)?;
+        self.types.push(record.types);
         self.originals.push(record.original);
         self.row_ids.push(record.row_id);
         self.source_records.push(record.source_record);
@@ -136,7 +145,7 @@ impl Batch {
     }
 
     pub fn take_frame(&mut self, columns: &[ColumnMeta]) -> Result<DataFrame, AppError> {
-        let mut series = Vec::with_capacity(columns.len() + 3);
+        let mut series = Vec::with_capacity(columns.len() + 4);
         for (column, cells) in columns.iter().zip(&mut self.cells) {
             series.push(Series::new(column.id.as_str().into(), take(cells)));
         }
@@ -148,6 +157,10 @@ impl Batch {
         series.push(Series::new(
             INTERNAL_SOURCE_RECORD.into(),
             take(&mut self.source_records),
+        ));
+        series.push(Series::new(
+            INTERNAL_JSON_TYPES.into(),
+            take(&mut self.types),
         ));
         self.text_bytes = 0;
         DataFrame::new_infer_height(series.into_iter().map(Into::into).collect())
@@ -165,6 +178,7 @@ mod tests {
         Record {
             cells: vec![(0, Some(text))],
             original: "{}".into(),
+            types: vec![0; 800],
             row_id: row,
             source_record: row + 1,
         }
@@ -193,6 +207,8 @@ mod tests {
                         + cells.iter().flatten().map(String::capacity).sum::<usize>()
                 })
                 .sum::<usize>()
+            + batch.types.capacity() * size_of::<Vec<u8>>()
+            + batch.types.iter().map(Vec::capacity).sum::<usize>()
             + batch.originals.capacity() * size_of::<String>()
             + batch.originals.iter().map(String::capacity).sum::<usize>()
             + (batch.row_ids.capacity() + batch.source_records.capacity()) * size_of::<i64>();

@@ -36,6 +36,6 @@ pub(super) fn open_csv(
             ])
             .map_err(|error| AppError::Other(error.into()))?;
         }
-        Ok(())
+        Ok(None)
     })
 }

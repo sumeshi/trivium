@@ -143,6 +143,21 @@ impl ProjectMeta {
             .collect()
     }
 
+    pub(crate) fn datetime_patterns<'a>(
+        &self,
+        columns: impl Iterator<Item = &'a String>,
+    ) -> BTreeMap<String, Option<String>> {
+        columns
+            .map(|id| {
+                let pattern = self
+                    .datetime_formats
+                    .as_ref()
+                    .and_then(|formats| formats.get(id));
+                (id.clone(), pattern.cloned())
+            })
+            .collect()
+    }
+
     pub(crate) fn datetime_format(&self, column: &str) -> Result<Option<DateTimeFormat>, AppError> {
         self.datetime_formats
             .as_ref()

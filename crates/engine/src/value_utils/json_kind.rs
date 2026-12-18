@@ -1,0 +1,73 @@
+//! Type tags for projected JSON cells and their derived CSV columns.
+use anyhow::{Context, Result};
+use polars::prelude::DataFrame;
+use serde_json::Value;
+
+use super::{decode_json_path, original_json_field, original_record_at};
+use crate::{
+    models::{ColumnMeta, ProjectMeta},
+    project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL, JSON_TYPES_VERSION},
+};
+
+pub const MISSING: u8 = 0;
+pub const CSV: u8 = 1;
+pub const LITERAL: u8 = 2;
+pub const STRING: u8 = 3;
+pub const PARENT: u8 = 4;
+
+pub fn of(value: &Value) -> u8 {
+    match value {
+        Value::String(_) => STRING,
+        Value::Object(map) if !map.is_empty() => PARENT,
+        _ => LITERAL,
+    }
+}
+
+pub fn column(meta: &ProjectMeta) -> Option<&'static str> {
+    if meta.storage_version >= JSON_TYPES_VERSION {
+        Some(INTERNAL_JSON_TYPES)
+    } else {
+        meta.is_json().then_some(INTERNAL_ORIGINAL)
+    }
+}
+
+pub fn stored(frame: &DataFrame, row: usize, width: usize) -> Result<&[u8]> {
+    frame
+        .column(INTERNAL_JSON_TYPES)?
+        .binary()?
+        .get(row)
+        .filter(|types| types.len() == width)
+        .context("Invalid JSON type information")
+}
+
+pub enum Row<'a> {
+    Csv,
+    Tags(&'a [u8]),
+    Original(Value),
+}
+
+impl<'a> Row<'a> {
+    pub fn read(meta: &ProjectMeta, frame: &'a DataFrame, row: usize) -> Result<Self> {
+        match column(meta) {
+            Some(INTERNAL_JSON_TYPES) => Ok(Self::Tags(stored(frame, row, meta.columns.len())?)),
+            Some(_) => {
+                let originals = frame.column(INTERNAL_ORIGINAL)?.as_materialized_series();
+                let record = original_record_at(Some(originals), row)
+                    .context("Cannot read original JSON record")?;
+                Ok(Self::Original(record))
+            }
+            None => Ok(Self::Csv),
+        }
+    }
+
+    pub fn get(&self, field: &ColumnMeta) -> u8 {
+        match self {
+            Self::Csv => CSV,
+            Self::Tags(tags) => tags[field.order],
+            Self::Original(record) => {
+                let path = decode_json_path(&field.source);
+                original_json_field(Some(record), path.as_deref()).map_or(MISSING, of)
+            }
+        }
+    }
+}

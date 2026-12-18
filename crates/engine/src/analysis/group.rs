@@ -11,6 +11,7 @@ const MAX_LABEL_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Debug, Default)]
 struct PartialNode {
     count: usize,
+    json_types: [u8; MAX_GROUP_LEVELS],
     value: Value,
     range: Option<GroupTimeRange>,
     observed: Option<ObservedBounds>,
@@ -52,6 +53,7 @@ pub struct GroupNode {
     pub children: Vec<GroupNode>,
     pub range: Option<GroupTimeRange>,
     pub observed: Option<ObservedBounds>,
+    pub(crate) json_types: [u8; MAX_GROUP_LEVELS],
 }
 
 /// Bounded aggregation. Exceeding a limit rejects the entire result rather
@@ -74,18 +76,24 @@ impl GroupTreeBuilder {
         values: &[Value],
         ranges: &[Option<GroupTimeRange>],
         observation: Option<Observation>,
+        json_types: &[u8],
     ) -> Result<(), &'static str> {
         if ranges.len() != labels.len() {
             return Err("Each group level must have a matching time range.");
         }
-        self.add_with_range_limits(
+        let leaf = self.add_with_range_limits(
             labels,
             values,
             ranges,
             observation,
             MAX_GROUP_NODES,
             MAX_LABEL_BYTES,
-        )
+        )?;
+        // A text group containing a parent object must always retain its child protection.
+        for (stored, &kind) in leaf.json_types.iter_mut().zip(json_types) {
+            *stored = (*stored).max(kind);
+        }
+        Ok(())
     }
 
     fn add_with_limits(
@@ -96,6 +104,7 @@ impl GroupTreeBuilder {
         max_bytes: usize,
     ) -> Result<(), &'static str> {
         self.add_with_range_limits(labels, values, &[], None, max_nodes, max_bytes)
+            .map(|_| ())
     }
 
     fn add_with_range_limits(
@@ -106,7 +115,7 @@ impl GroupTreeBuilder {
         observation: Option<Observation>,
         max_nodes: usize,
         max_bytes: usize,
-    ) -> Result<(), &'static str> {
+    ) -> Result<&mut PartialNode, &'static str> {
         if labels.len() != values.len() || labels.len() > MAX_GROUP_LEVELS {
             return Err("Grouping supports at most 8 matching column levels.");
         }
@@ -142,7 +151,7 @@ impl GroupTreeBuilder {
             }
             node = child;
         }
-        Ok(())
+        Ok(node)
     }
 
     pub fn finish(self) -> Vec<GroupNode> {
@@ -162,6 +171,7 @@ fn finalize(children: HashMap<(String, bool), PartialNode>) -> Vec<GroupNode> {
             children: finalize(child.children),
             range: child.range,
             observed: child.observed,
+            json_types: child.json_types,
         })
         .collect()
 }

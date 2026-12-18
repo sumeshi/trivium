@@ -13,7 +13,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::ProjectMeta;
 use crate::store::ProjectsStore;
-use crate::value_utils::analysis_key;
+use crate::value_utils::{analysis_key, json_kind};
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
 use super::query::{QueryFilters, QuerySpec, ResultRequest};
@@ -46,6 +46,8 @@ pub struct GroupOccurrence {
 
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct GroupTreeNode {
+    #[serde(skip)]
+    json_types: [u8; MAX_GROUP_LEVELS],
     pub value: serde_json::Value,
     pub label: String,
     pub count: usize,
@@ -87,14 +89,12 @@ pub fn group_tree_with_job(
     payload: GroupTreePayload,
     job: &JobContext,
 ) -> Result<GroupTreeResponse, AppError> {
-    build_tree(
-        store,
-        payload.into(),
-        BTreeMap::new(),
-        job,
-        SecondsFormat::AutoSi,
-    )
-    .map(|(_, tree)| tree)
+    build_tree(store, payload.into(), BTreeMap::new(), job, Output::Preview).map(|(_, tree)| tree)
+}
+
+enum Output {
+    Preview,
+    Csv,
 }
 
 fn build_tree(
@@ -102,7 +102,7 @@ fn build_tree(
     request: ResultRequest<GroupTreePayload>,
     expected_datetime_formats: BTreeMap<String, Option<String>>,
     job: &JobContext,
-    observation_format: SecondsFormat,
+    output: Output,
 ) -> Result<(ProjectMeta, GroupTreeResponse), AppError> {
     let payload = request.action;
     let requested: Vec<String> = payload
@@ -171,22 +171,31 @@ fn build_tree(
             Ok((granularity, format))
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    let datetime_formats = resolved
-        .iter()
-        .zip(&levels)
-        .filter_map(|(name, (level, _))| (*level != GroupGranularity::Exact).then_some(name))
-        .chain(time_column.iter())
-        .map(|name| {
-            let pattern = source
-                .meta
-                .datetime_formats
-                .as_ref()
-                .and_then(|f| f.get(name));
-            (name.clone(), pattern.cloned())
-        })
-        .collect();
+    let datetime_formats = source.meta.datetime_patterns(
+        resolved
+            .iter()
+            .zip(&levels)
+            .filter_map(|(name, (level, _))| (*level != GroupGranularity::Exact).then_some(name))
+            .chain(time_column.iter()),
+    );
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
+    let mut parents = Vec::new();
+    if matches!(output, Output::Csv) {
+        for (id, _) in source.meta.json_parents() {
+            if let Some(level) = resolved.iter().position(|name| name == &id) {
+                parents.push((level, source.meta.require_column(&id)?));
+            }
+        }
+        if !parents.is_empty() {
+            projected.extend(json_kind::column(&source.meta).map(str::to_owned));
+        }
+    }
+    let mut json_types = if parents.is_empty() {
+        Vec::new()
+    } else {
+        vec![json_kind::CSV; resolved.len()]
+    };
     let total = source.ids.len();
     let selected = SelectedRows::new(source.meta.total_records, &source.ids);
     let mut reader = source.selected_reader(&projected)?;
@@ -255,7 +264,13 @@ fn build_tree(
                 .and_then(|series| series.get(row_idx).ok())
                 .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()))
                 .map(|nanos| Observation { nanos, row_index });
-            tree.add_row_with_times(&labels, &values, &ranges, observation)
+            if !parents.is_empty() {
+                let types = json_kind::Row::read(&source.meta, &batch.frame, row_idx)?;
+                for &(level, field) in &parents {
+                    json_types[level] = types.get(field).max(json_kind::CSV);
+                }
+            }
+            tree.add_row_with_times(&labels, &values, &ranges, observation, &json_types)
                 .map_err(|message| AppError::Message(message.into()))?;
             scanned += 1;
             labels.clear();
@@ -274,6 +289,10 @@ fn build_tree(
             "Group source rows changed while scanning.".into(),
         ));
     }
+    let observation_format = match output {
+        Output::Preview => SecondsFormat::AutoSi,
+        Output::Csv => SecondsFormat::Nanos,
+    };
     let nodes = tree
         .finish()
         .into_iter()
@@ -293,6 +312,7 @@ fn build_tree(
 
 fn to_response(node: GroupNode, observation_format: SecondsFormat) -> GroupTreeNode {
     GroupTreeNode {
+        json_types: node.json_types,
         value: node.value,
         label: node.label,
         count: node.count,
