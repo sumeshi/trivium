@@ -16,7 +16,7 @@ pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };
 pub(crate) use page::{materialize_row, page_projection};
-pub(super) use project_target::{hash_row_ids, resolve_population};
+pub(super) use project_target::{hash_row_ids, resolve_population, QueryScope};
 #[cfg(feature = "test-support")]
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::cache_remove_project;
@@ -187,7 +187,7 @@ pub fn query_project_rows_with_selection(
                     &payload.spec,
                     &columns,
                     key.clone(),
-                    None,
+                    QueryScope::default(),
                     job,
                 )?;
                 db =

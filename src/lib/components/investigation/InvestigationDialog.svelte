@@ -56,6 +56,7 @@
   dialog :global(label) { display: inline-flex; gap: 5px; align-items: center; }
   dialog :global(table) { border-collapse: separate; border-spacing: 0; width: 100%; text-align: left; }
   dialog :global(th), dialog :global(td) { padding: 7px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  dialog:not(.comparing) :global(td) { vertical-align: middle; overflow-wrap: anywhere; }
   dialog :global(th) { background: var(--surface); position: sticky; top: 0; }
   dialog :global(.value) { font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   dialog :global([role=alert]) { color: var(--danger); }

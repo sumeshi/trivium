@@ -89,7 +89,7 @@ pub fn locate_project_row_with_job(
                 &payload.spec,
                 &columns,
                 cache_key,
-                None,
+                super::QueryScope::default(),
                 job,
             )?;
             (result.ids, result.result_token)

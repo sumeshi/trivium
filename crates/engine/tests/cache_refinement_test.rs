@@ -786,7 +786,7 @@ fn bounded_cache_evicts_old_queries_and_retains_recent_exact_results() {
         f.locate(7, spec);
     }
     let stats = result_cache_stats();
-    assert_eq!(stats.max_entries, 8);
+    assert_eq!(stats.entries, 8);
     assert_eq!(stats.max_bytes, 64 * 1024 * 1024);
     assert!(stats.entries <= stats.max_entries && stats.total_bytes <= stats.max_bytes);
     assert!(stats.evictions >= 2);
@@ -804,6 +804,64 @@ fn bounded_cache_evicts_old_queries_and_retains_recent_exact_results() {
         "evicted query retained an unbounded result"
     );
     compare_fresh(&f, &specs[0], &[1, 3, 5, 6, 7]);
+}
+
+#[test]
+fn timeline_reuses_sparse_matches_and_isolates_equal_size_searches() {
+    use trivium_engine::{
+        jobs::JobContext,
+        ops::logs::{count_log, LogQuery},
+    };
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    clear_result_cache();
+    let mut source = String::from("time,user,status,raw\n");
+    source.push_str(&"2026-01-01T00:00:00Z,service,allow,other\n".repeat(20_000));
+    source.push_str("2026-01-01T00:00:00Z,artex,allow,other\ninvalid,artex,allow,other\n");
+    source.push_str("2026-01-01T00:00:02Z,second,allow,other\n");
+    let f = Fixture::new("csv", &source);
+    let count = |literal: &str, time: Option<String>, filters: QueryFilters| {
+        count_log(
+            &f.store,
+            LogQuery {
+                project_id: f.id,
+                literal: literal.into(),
+                filters,
+                time,
+            },
+            &JobContext::none(),
+        )
+        .unwrap()
+    };
+    let timed = |literal: &str| {
+        count(
+            literal,
+            Some(f.col("time")),
+            QueryFilters {
+                search: Some("allow".into()),
+                search_columns: Some(vec![f.col("status")]),
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(
+        count("artex", None, QueryFilters::default()).expected_count,
+        2
+    );
+    reset_project_read_counters();
+    let first = timed("artex");
+    assert_eq!(first.expected_count, 1);
+    assert_projection(&[f.col("time"), f.col("status")]);
+    assert!(project_read_stats().decoded_rows <= 8192);
+    let second = timed("second");
+    assert_eq!(second.expected_count, 1);
+    assert_ne!(first.expected_result_token, second.expected_result_token);
+    assert_eq!(timed("").expected_count, 20_002);
+    reset_project_read_counters();
+    assert_eq!(
+        timed("artex").expected_result_token,
+        first.expected_result_token
+    );
+    assert_eq!(project_read_stats().decoded_rows, 0);
 }
 
 #[test]

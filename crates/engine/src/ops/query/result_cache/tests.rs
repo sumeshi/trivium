@@ -5,6 +5,7 @@ fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
     QueryCacheKey {
         project_id,
         spec: spec.to_string(),
+        within: None,
         data_revision: DataRevision {
             path: Path::new("data.parquet").into(),
             len: 10,
@@ -44,6 +45,26 @@ fn lru_promotes_hits_before_evicting() {
 }
 
 #[test]
+fn many_logs_share_one_budget_without_displacing_each_others_searches() {
+    let mut cache = ResultCache::new(MAX_RESULTS, MAX_RESULT_BYTES);
+    let logs: Vec<_> = (0..16).map(|_| Uuid::new_v4()).collect();
+    for spec in ["literal", "timeline"] {
+        for &id in &logs {
+            cache.insert(key(id, spec), result(2));
+        }
+    }
+    for &id in &logs {
+        assert!(cache.get(&key(id, "literal")).is_some());
+        assert!(cache.get(&key(id, "timeline")).is_some());
+    }
+    for _ in 0..MAX_RESULTS {
+        cache.insert(key(Uuid::new_v4(), "more"), result(2));
+    }
+    assert_eq!(cache.stats().entries, MAX_RESULTS);
+    assert_eq!(cache.stats().evictions, 2 * logs.len() as u64);
+}
+
+#[test]
 fn oversized_result_is_not_retained_or_reported_as_hit() {
     let mut cache = ResultCache::new(2, 1024);
     let project = Uuid::new_v4();
@@ -64,12 +85,13 @@ fn oversized_result_is_not_retained_or_reported_as_hit() {
 fn key_buffer_capacity_is_included_even_when_the_key_text_is_short() {
     let mut cache = ResultCache::new(MAX_RESULTS, 1024);
     let project = Uuid::new_v4();
-    for field in ["spec", "datetime_formats"] {
+    for field in ["spec", "within", "datetime_formats"] {
         let mut oversized = key(project, "a");
         let mut text = String::with_capacity(2048);
         text.push('a');
         match field {
             "spec" => oversized.spec = text,
+            "within" => oversized.within = Some(text),
             _ => oversized.datetime_formats = Some(text),
         }
         let lookup = oversized.clone();

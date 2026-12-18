@@ -324,30 +324,17 @@ fn for_nearby_rows(
         // projected reader rather than decoding their row groups per page.
         let mut reader =
             ProjectBatchReader::for_rows(path, columns, rows).map_err(AppError::from)?;
-        let mut next = 0;
-        while let Some(batch) = reader.next_with_job(job) {
-            let batch = batch.map_err(AppError::from)?;
-            let end = batch.offset + batch.frame.height();
-            while let Some(&original) = rows.get(next).filter(|&&original| original < end) {
+        let mut pending = rows;
+        while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
+            for &original in selected {
                 job.check_cancelled()?;
-                let index = original.checked_sub(batch.offset).ok_or_else(|| {
-                    AppError::Message("Nearby source rows changed while reading.".into())
-                })?;
-                write(&batch.frame, index, original)?;
-                next += 1;
+                write(&batch.frame, original - batch.offset, original)?;
             }
-            job.report_progress(next as u64, Some(rows.len() as u64), Some(progress.into()));
-            if next == rows.len() {
-                break;
-            }
-            if rows[next] >= reader.current_row_group_end() {
-                reader.skip_current_row_group();
-            }
-        }
-        if next != rows.len() {
-            return Err(AppError::Message(
-                "Nearby source rows changed while reading.".into(),
-            ));
+            job.report_progress(
+                (rows.len() - pending.len()) as u64,
+                Some(rows.len() as u64),
+                Some(progress.into()),
+            );
         }
         return Ok(());
     }

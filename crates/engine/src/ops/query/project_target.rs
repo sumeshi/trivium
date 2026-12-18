@@ -96,8 +96,17 @@ pub(super) fn resolve_project_target_with_metadata(
     let (flags, version) = snapshot;
     let flags = Arc::new(flags);
     let annotated_total = count_flagged_rows(&flags, total_rows);
-    let (key, result) =
-        resolve_population(store, meta, spec, columns, Some((&flags, version)), job)?;
+    let (key, result) = resolve_population(
+        store,
+        meta,
+        spec,
+        columns,
+        QueryScope {
+            annotations: Some((&flags, version)),
+            within: None,
+        },
+        job,
+    )?;
     let annotated_filtered =
         result.filtered_flag_count(key.as_ref(), version, total_rows, annotated_total, || {
             Ok(result
@@ -116,28 +125,39 @@ pub(super) fn resolve_project_target_with_metadata(
     })
 }
 
+#[derive(Default)]
+pub(in crate::ops) struct QueryScope<'a> {
+    pub annotations: Option<(&'a HashMap<usize, FlagEntry>, AnnotationVersion)>,
+    pub within: Option<&'a CachedResult>,
+}
+
 pub(in crate::ops) fn resolve_population(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     spec: &QuerySpec,
     columns: &[String],
-    snapshot: Option<(&HashMap<usize, FlagEntry>, AnnotationVersion)>,
+    scope: QueryScope<'_>,
     job: &JobContext,
 ) -> Result<(Option<result_cache::QueryCacheKey>, CachedResult), AppError> {
     job.check_cancelled()?;
     if is_unconditional_page(spec) {
+        if let Some(base) = scope.within {
+            return Ok((None, base.clone()));
+        }
         return Ok((
             None,
             CachedResult::new((0..meta.total_records).collect(), 0, None),
         ));
     }
     let path = store.project_dir(&meta.id).join("data.parquet");
-    let token = snapshot
+    let token = scope
+        .annotations
         .filter(|_| result_cache::spec_depends_on_annotations(spec))
         .map(|(_, version)| version);
     let key =
-        result_cache::query_cache_key(meta.id, spec, &path, meta.datetime_formats.as_ref(), token);
-    let result = resolve_ordered(store, meta, spec, columns, key.clone(), snapshot, job)?;
+        result_cache::query_cache_key(meta.id, spec, &path, meta.datetime_formats.as_ref(), token)
+            .and_then(|key| key.for_scope(scope.within));
+    let result = resolve_ordered(store, meta, spec, columns, key.clone(), scope, job)?;
     Ok((key, result))
 }
 
@@ -147,16 +167,16 @@ pub(super) fn resolve_ordered(
     spec: &QuerySpec,
     columns: &[String],
     key: Option<result_cache::QueryCacheKey>,
-    snapshot: Option<(&HashMap<usize, FlagEntry>, AnnotationVersion)>,
+    scope: QueryScope<'_>,
     job: &JobContext,
 ) -> Result<CachedResult, AppError> {
     let project_id = meta.id;
     let total_rows = meta.total_records;
     let path = store.project_dir(&project_id).join("data.parquet");
     let empty = HashMap::new();
-    let flags = snapshot.map_or(&empty, |(flags, _)| flags);
-    let version = snapshot.map(|(_, version)| version);
-    debug_assert!(snapshot.is_some() || !result_cache::spec_depends_on_annotations(spec));
+    let flags = scope.annotations.map_or(&empty, |(flags, _)| flags);
+    let version = scope.annotations.map(|(_, version)| version);
+    debug_assert!(scope.annotations.is_some() || !result_cache::spec_depends_on_annotations(spec));
     singleflight::resolve_once(key.clone(), job, || {
         let mut prepared = PreparedQuery::prepare(
             columns,
@@ -212,7 +232,10 @@ pub(super) fn resolve_ordered(
             spec,
             &prepared,
             flags,
-            candidates.as_deref().map(Vec::as_slice),
+            candidates
+                .as_ref()
+                .or_else(|| scope.within.map(|base| &base.ids))
+                .map(|ids| ids.as_slice()),
             sort,
             job,
         )?;
@@ -227,7 +250,8 @@ pub(super) fn resolve_ordered(
         let mut result = CachedResult::new(filtered, annotated_filtered, version);
         // Saved datetime formats can change condition matches and sort order.
         // Hash IDs once per resolved result so unrelated edits remain harmless.
-        if result_cache::spec_depends_on_annotations(spec)
+        if scope.within.is_some()
+            || result_cache::spec_depends_on_annotations(spec)
             || spec.filters.condition.is_some()
             || spec.sort_key.as_deref().is_some_and(|key| !key.is_empty())
         {

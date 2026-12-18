@@ -17,7 +17,7 @@
   const dispatch = createEventDispatcher<{ submit: OpenLogsPayload }>();
   const reads = useWorkspace().createReadScope();
   const request = createLatestRequest();
-  let loading = true, within = !literal;
+  let loading = true, within = true;
   let sources: LogSource[] = [];
   let unavailable: { name: string; error: string }[] = [];
   let preview = new Map<string, LogInput>();
@@ -76,7 +76,7 @@
         (log, input) => preview = preview.set(log.id, input),
         (log, error) => failures = failures.set(log.id, error));
       if (current()) loading = false;
-    }, 200);
+    }, previous.size ? 200 : 0);
   }
 
   function submit() {
@@ -94,8 +94,13 @@
     <label><input type="checkbox" bind:checked={within}/>Apply each tab's filters</label>
   </div>
   <div class="scroll">
-    <table>
-      <thead><tr><th>Log</th><th>Time column</th><th>Events</th><th>Event fields</th></tr></thead>
+    <table class:search={!!literal}>
+      <thead><tr>
+        <th>Log</th><th>Time column</th>
+        {#if literal}<th class="count" title="Search matches in the entire log">Matches</th>{/if}
+        <th class="count" title="Timestamped events to include in the timeline">Events</th>
+        <th>Event fields</th>
+      </tr></thead>
       <tbody>
         {#each sources as log (log.id)}
           <tr>
@@ -120,7 +125,8 @@
                 <span class="no-time" title="Set a datetime format in the source tab to include this log.">No datetime column</span>
               {/if}
             </td>
-            <td class="count">{preview.get(log.id)?.expectedCount.toLocaleString() ?? '—'}</td>
+            {#if literal}<td class="count">{log.matchCount?.toLocaleString() ?? '—'}</td>{/if}
+            <td class="count events">{preview.get(log.id)?.expectedCount.toLocaleString() ?? '—'}</td>
             <td>
               {#if log.time}
                 <ColumnPicker compact id={`event-columns-${log.id}`} heading={log.name}
@@ -131,11 +137,11 @@
             </td>
           </tr>
           {#if failures.has(log.id)}
-            <tr><td colspan="4"><span role="alert">{log.name}: {failures.get(log.id)}</span></td></tr>
+            <tr><td colspan={literal ? 5 : 4}><span role="alert">{log.name}: {failures.get(log.id)}</span></td></tr>
           {/if}
         {/each}
         {#each unavailable as item}
-          <tr><td>{item.name}</td><td colspan="3"><span role="alert" title={item.error}>Unavailable</span></td></tr>
+          <tr><td>{item.name}</td><td colspan={literal ? 4 : 3}><span role="alert" title={item.error}>Unavailable</span></td></tr>
         {/each}
       </tbody>
     </table>
@@ -153,11 +159,11 @@
 {/if}
 
 <style>
-  .literal { max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .literal { margin-right: auto; max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   table { table-layout: fixed; min-width: 440px; }
-  th:nth-child(3), .count { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
+  table.search { min-width: 520px; }
+  .count { width: 78px; text-align: right; font-variant-numeric: tabular-nums; }
   th:last-child { width: 126px; }
-  td { vertical-align: middle; overflow-wrap: anywhere; }
   td label, select { max-width: 100%; }
   select { width: 100%; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg); padding: 0 5px; }
   .no-time { color: var(--muted); }

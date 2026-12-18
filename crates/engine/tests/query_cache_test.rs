@@ -315,7 +315,7 @@ fn memo_and_flag_updates_keep_a_data_only_result_cached() {
 }
 
 #[test]
-fn eight_recent_searches_are_reused_and_the_ninth_evicts_the_lru() {
+fn each_project_keeps_eight_recent_searches_and_the_ninth_evicts_the_lru() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
     let spec = |row| QuerySpec {
@@ -330,7 +330,7 @@ fn eight_recent_searches_are_reused_and_the_ninth_evicts_the_lru() {
     }
     let stats = result_cache_stats();
     assert_eq!(stats.entries, 8);
-    assert_eq!(stats.max_entries, 8);
+    assert_eq!(stats.max_entries, 128);
     assert_eq!(stats.evictions, 0);
     assert_eq!(stats.misses, 8);
     assert!(stats.total_bytes <= stats.max_bytes);

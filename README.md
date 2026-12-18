@@ -85,9 +85,9 @@ In row details, **First / Last Seen** links to the earliest and latest events wi
 
 ### Investigate across logs
 
-Right-click a cell and choose **Search across logs** to trace a username or IP address across open logs, including rows hidden by filters. See match counts for each log, open one log’s matches in a new tab, or combine timestamped matches in a timeline.
+Right-click a cell and choose **Search across logs** to trace a username or IP address across open logs, including rows hidden by filters. Open one log’s matches in a new tab or combine them in a timeline. Only search matches are included, even with tab filters turned off.
 
-Right-click a tab and choose **Unified timeline** to see events from different logs in chronological order. By default, Trivium uses each tab’s filters and visible columns. You can turn off filtering, choose a time column and event fields for each log, and jump from any event to its source row.
+Right-click a tab and choose **Unified timeline** to combine logs in chronological order. Trivium starts with each tab’s filters and visible columns. Choose a time column and event fields for each log, then jump from any event to its source row.
 
 ### Save & export
 

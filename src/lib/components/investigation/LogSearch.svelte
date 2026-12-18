@@ -21,6 +21,10 @@
   $: ordered = [...matched, ...logs.filter(log => errors.has(log.id)),
     ...logs.filter(log => !errors.has(log.id) && !results.get(log.id)?.expectedCount)];
 
+  function merge() {
+    dispatch('merge', matched.map(log => ({ ...log, matchCount: results.get(log.id)?.expectedCount })));
+  }
+
   onMount(() => {
     void scanLogs(logs, () => alive,
       log => reads.run('search', backend, id => countLog(backend, log, literal, id)),
@@ -62,12 +66,11 @@
     {total.toLocaleString()} {total === 1 ? 'match' : 'matches'} in {matched.length} {matched.length === 1 ? 'log' : 'logs'}
     ({checked}/{logs.length} checked{#if errors.size}, {errors.size} unavailable{/if})
   </span>
-  <button class="primary" disabled={!total || checked < logs.length} on:click={() => dispatch('merge', matched)}>Unified timeline…</button>
+  <button class="primary" disabled={!total || checked < logs.length} on:click={merge}>Unified timeline…</button>
 </div>
 
 <style>
   strong { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12vh; overflow: auto; user-select: text; font-family: var(--font-mono); }
-  tbody td { vertical-align: middle; overflow-wrap: anywhere; }
   .matches { width: 1%; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
   .open { width: 1%; padding: 2px 0; }
   .primary { margin-left: auto; }

@@ -18,6 +18,7 @@ export interface OpenLog {
   filters?: QueryFilters;
   hiddenColumns?: Iterable<string>;
   columnOrder?: readonly string[];
+  matchCount?: number;
   temporary?: boolean;
 }
 

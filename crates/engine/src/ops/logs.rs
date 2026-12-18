@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    analysis_data::{AnalysisSource, SelectedRows},
+    analysis_data::AnalysisSource,
     derived_csv::{open_csv, CsvLimit, CsvOptions},
     query::{cancellable_order, QueryFilters, QuerySpec},
 };
@@ -61,25 +61,6 @@ impl LogQuery {
     fn resolve(&self, store: &ProjectsStore, job: &JobContext) -> Result<AnalysisSource, AppError> {
         let mut filters = self.filters.clone();
         let mut rules: Vec<_> = filters.condition.take().into_iter().collect();
-        let mut separate = None;
-        if !self.literal.is_empty() {
-            let needle = Node::Condition(Condition {
-                column: String::new(),
-                op: Op::Contains,
-                values: vec![self.literal.clone()],
-                negated: false,
-            });
-            // Search in applies to the tab's own predicates. The indicator always spans all columns.
-            if filters
-                .search_columns
-                .as_ref()
-                .is_some_and(|cols| !cols.is_empty())
-            {
-                separate = Some(needle);
-            } else {
-                rules.push(needle);
-            }
-        }
         if let Some(time) = &self.time {
             // The ordered predicate skips missing or invalid timestamps and respects custom formats.
             rules.push(Node::Condition(Condition {
@@ -100,20 +81,7 @@ impl LogQuery {
             filters,
             ..Default::default()
         };
-        let mut source = AnalysisSource::open(store, self.project_id, &spec, job)?;
-        if let Some(needle) = separate.filter(|_| !source.ids.is_empty()) {
-            let mut search = QuerySpec::default();
-            search.filters.condition = Some(needle);
-            let hits = AnalysisSource::open(store, self.project_id, &search, job)?;
-            let selected = SelectedRows::new(source.meta.total_records, &hits.ids);
-            let mut ids = Vec::with_capacity(source.ids.len().min(hits.ids.len()));
-            for batch in source.ids.chunks(4096) {
-                job.check_cancelled()?;
-                ids.extend(batch.iter().copied().filter(|&id| selected.contains(id)));
-            }
-            source.ids = ids.into();
-        }
-        Ok(source)
+        AnalysisSource::open_matching(store, self.project_id, &spec, &self.literal, job)
     }
 }
 
@@ -164,10 +132,9 @@ pub fn open_logs_csv(
         let mut projection = source.columns(&log.fields, "event")?;
         projection.push(time.id.clone());
         let mut reader = source.selected_reader(&projection)?;
-        let selected = SelectedRows::new(source.meta.total_records, &source.ids);
+        let mut pending = source.ids.as_slice();
         let start = events.len();
-        while let Some(batch) = reader.next_with_job(job) {
-            let batch = batch?;
+        while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
             let series = |id: &str| batch.frame.column(id).context("Cannot read event column");
             let times = series(&time.id)?;
             let fields = log
@@ -178,14 +145,11 @@ pub fn open_logs_csv(
                     Ok((&column.label, series(&column.id)?))
                 })
                 .collect::<Result<Vec<_>, AppError>>()?;
-            for row in 0..batch.frame.height() {
-                if row.is_multiple_of(1024) {
+            for (position, &original) in selected.iter().enumerate() {
+                if position.is_multiple_of(1024) {
                     job.check_cancelled()?;
                 }
-                let original = batch.offset + row;
-                if !selected.contains(original) {
-                    continue;
-                }
+                let row = original - batch.offset;
                 let value = times.get(row).context("Cannot read timestamp")?;
                 let Some(nanos) = datetime_value_nanos(&value, format.as_ref()) else {
                     continue;

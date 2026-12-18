@@ -19,7 +19,7 @@ use crate::{
 
 use super::{
     projects::{cached_column_kind, KindAccumulator},
-    query::{self, QuerySpec},
+    query::{self, QueryScope, QuerySpec},
 };
 
 pub(crate) struct AnalysisSource {
@@ -51,6 +51,16 @@ impl AnalysisSource {
         spec: &QuerySpec,
         job: &JobContext,
     ) -> Result<Self, AppError> {
+        Self::open_matching(store, project_id, spec, "", job)
+    }
+
+    pub(super) fn open_matching(
+        store: &ProjectsStore,
+        project_id: Uuid,
+        spec: &QuerySpec,
+        literal: &str,
+        job: &JobContext,
+    ) -> Result<Self, AppError> {
         job.check_cancelled()?;
         let (meta, _, mut db) = store.open_project_data(&project_id)?;
         let mut spec = spec.clone();
@@ -68,12 +78,29 @@ impl AnalysisSource {
             .iter()
             .map(|c| c.id.clone())
             .collect::<Vec<_>>();
+        let matches = if literal.is_empty() {
+            None
+        } else {
+            let search = QuerySpec::literal(literal);
+            let (_, hits) = query::resolve_population(
+                store,
+                &meta,
+                &search,
+                &columns,
+                QueryScope::default(),
+                job,
+            )?;
+            Some(hits)
+        };
         let (_, result) = query::resolve_population(
             store,
             &meta,
             &spec,
             &columns,
-            flags.as_ref().map(|entries| (entries, version)),
+            QueryScope {
+                annotations: flags.as_ref().map(|entries| (entries, version)),
+                within: matches.as_ref(),
+            },
             job,
         )?;
         Ok(Self {

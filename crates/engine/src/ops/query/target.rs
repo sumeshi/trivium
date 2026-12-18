@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use polars::prelude::DataFrame;
 use serde::{Deserialize, Serialize};
 
+use crate::condition::{Condition, Node, Op};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
@@ -22,7 +23,7 @@ pub struct QueryFilters {
     #[serde(default, rename = "searchColumns")]
     pub search_columns: Option<Vec<String>>,
     #[serde(default)]
-    pub condition: Option<crate::condition::Node>,
+    pub condition: Option<Node>,
     #[serde(default, rename = "flagFilter")]
     pub flag_filter: Option<String>,
     #[serde(default, rename = "bookmarkedOnly")]
@@ -50,6 +51,17 @@ impl QueryFilters {
 }
 
 impl QuerySpec {
+    pub(in crate::ops) fn literal(value: &str) -> Self {
+        let mut spec = Self::default();
+        spec.filters.condition = Some(Node::Condition(Condition {
+            column: String::new(),
+            op: Op::Contains,
+            values: vec![value.to_owned()],
+            negated: false,
+        }));
+        spec
+    }
+
     /// Validate options before a metadata/cache fast path can omit resolution.
     pub fn validate_filter(&self) -> Result<(), AppError> {
         if let Some(direction) = self.sort_direction.as_deref() {

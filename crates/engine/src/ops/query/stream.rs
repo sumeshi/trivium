@@ -80,12 +80,19 @@ pub(super) fn resolve_batches(
             None => ProjectBatchReader::open(path, columns),
         }
         .map_err(AppError::from)?;
-        while let Some(batch) = reader.next_with_job(job) {
-            let batch = batch.map_err(AppError::from)?;
-            let selected = batch_candidates(candidates, batch.offset, batch.frame.height());
-            if selected.is_some_and(<[usize]>::is_empty) {
-                continue;
-            }
+        let mut pending = candidates;
+        loop {
+            let (batch, selected) = if let Some(rows) = pending.as_mut() {
+                let Some((batch, ids)) = reader.next_selected(rows, job)? else {
+                    break;
+                };
+                (batch, Some(ids))
+            } else {
+                let Some(batch) = reader.next_with_job(job) else {
+                    break;
+                };
+                (batch?, None)
+            };
             let eligible =
                 selected.map(|rows| candidate_mask(rows, batch.offset, batch.frame.height()));
             let start = filtered.len();

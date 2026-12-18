@@ -9,6 +9,7 @@ fn key(spec: &QuerySpec) -> QueryCacheKey {
     QueryCacheKey {
         project_id: Uuid::from_u128(42),
         spec: normalized_spec_json(spec),
+        within: None,
         data_revision: DataRevision {
             path: std::path::Path::new("data.parquet").into(),
             len: 100,
@@ -46,6 +47,18 @@ fn cache(spec: &QuerySpec, ids: Vec<usize>) -> ResultCache {
     let mut cache = ResultCache::new(8, MAX_RESULT_BYTES);
     cache.insert(key(spec), CachedResult::new(ids, 0, Default::default()));
     cache
+}
+
+#[test]
+fn refinement_never_crosses_search_matches() {
+    let mut cache = cache(&search("alpha"), vec![3]);
+    let mut requested = key(&search("alpha beta"));
+    requested.within = Some("matches-A".into());
+    assert!(cache.refinement(&requested, 100).is_none());
+    cache.entries[0].0.within = Some("matches-B".into());
+    assert!(cache.refinement(&requested, 100).is_none());
+    cache.entries[0].0.within = requested.within.clone();
+    assert!(cache.refinement(&requested, 100).is_some());
 }
 
 #[test]

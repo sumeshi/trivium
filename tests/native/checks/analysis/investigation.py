@@ -20,13 +20,13 @@ def verify_investigation(web, data, root, evidence):
     dialog = ".investigation"
     cases = []
     for header, records, extra in [
-        ("time,user,agent", [(1, "abc"), (3, "abc"), (4, "adc")], 0),
-        ("when,account,client", [(2, "xyz"), (5, "other")], 998),
+        ("time,user,agent", [(1, "token-x7", "abc"), (3, "token-x7", "abc"), (4, "token-x7", "adc")], 0),
+        ("when,account,client", [(2, "token-x7", "xyz"), (5, "token-x7", "other"), (6, "another-user", "xyz")], 998),
     ]:
         path = root / f"events-{uuid.uuid4().hex[:8]}.csv"
         header += "".join(f",field_{i}" for i in range(extra))
         path.write_text(header + "\n" + "".join(
-            f"2026-01-01T00:00:00.00000000{n}Z,token-x7,{agent}" + ",value" * extra + "\n" for n, agent in records
+            f"2026-01-01T00:00:00.00000000{n}Z,{user},{agent}" + ",value" * extra + "\n" for n, user, agent in records
         ), encoding="utf-8")
         cases.append(web.command("create_project", {"path": str(path)})["meta"])
     first, second = cases
@@ -39,12 +39,12 @@ def verify_investigation(web, data, root, evidence):
     web.write('[aria-label="Search rows"]', "other")
     web.results(1)
     open_project(web, second["name"])
-    web.results(2)
+    web.results(3)
     web.named("Actions for column client")
     web.named("Search this column", ".column-context-menu")
     web.write('[aria-label="Search rows"]', "xyz")
     web.applied(search="xyz", searchColumns=[second["columns"][2]["id"]])
-    web.results(1)
+    web.results(2)
     web.named("Actions for column client")
     web.named("Hide this column", ".column-context-menu")
     open_project(web, first["name"])
@@ -90,22 +90,23 @@ def verify_investigation(web, data, root, evidence):
     web.node(".investigation select")
     assert web.script("return document.querySelector('.investigation .controls input').checked")
 
-    def preview(log, count, fields, search):
+    def preview(log, count, fields, search, matches=None):
         row = wait_for(lambda: web.script("""
           const button=document.querySelector('[aria-controls="event-columns-'+arguments[0]+'"]');
           const row=button.closest('tr');
-          return {count:row.querySelector('.count').textContent.trim(), fields:button.textContent.trim(),
+          return {count:row.querySelector('.events').textContent.trim(), fields:button.textContent.trim(),
+            matches:row.querySelector('.count:not(.events)')?.textContent.trim() ?? null,
             filters:row.querySelector('[role=img]')?.title || ''};
         """, log["id"]), lambda row: row["count"] == str(count), "timeline preview for " + log["name"])
-        assert row["fields"] == fields, row
+        assert row["fields"] == fields and row["matches"] == matches, row
         assert (search in row["filters"] if search else not row["filters"]), row
 
     preview(first, 2, "1/2", "abc")
-    preview(second, 1, "999/1000", "xyz")
+    preview(second, 2, "999/1000", "xyz")
     web.screenshot(evidence / "timeline-tab-filters.png")
     web.tap(web.node(".investigation .controls label input"))
     preview(first, 3, "1/2", "")
-    preview(second, 2, "999/1000", "")
+    preview(second, 3, "999/1000", "")
     web.named("Close", dialog)
     wait_for(lambda: web.script("return !document.querySelector('.investigation')"), bool, "timeline closes")
     assert web.results(2)["search"] == "abc"
@@ -165,7 +166,12 @@ def verify_investigation(web, data, root, evidence):
         wait_for(lambda: web.script("return document.querySelector('.investigation [role=status]')?.textContent"),
                  lambda text: text == f"{n} events with timestamps", "preview only mergeable events", 10)
 
+    count(4)
+    assert web.script("return document.querySelector('.investigation .controls input').checked")
+    preview(second, 1, "999/1000", "xyz", "2")
+    web.tap(web.node(".investigation .controls label input"))
     count(5)
+    preview(second, 2, "999/1000", "", "2")
     web.tap(web.node(".investigation .controls label input"))
     count(4)
     assert web.script("return [...document.querySelectorAll('.investigation select option')].map(o=>o.textContent).sort()") == ["time", "when"]
@@ -203,7 +209,7 @@ def verify_investigation(web, data, root, evidence):
     checkpoint = web.script("return performance.now()")
     web.tap(web.node('.row-detail-dialog a.row-detail-number[title="Go to source row"]'))
     web.wait_ipc("locate_project_row", checkpoint, {"projectId": second["id"], "rowIndex": 0})
-    assert web.results(1)["search"] == "xyz"
+    assert web.results(2)["search"] == "xyz"
     web.node('.data-row[data-row-index="0"] .index[aria-current="location"]')
     check_temporary_tab(result)
     _menu(web, result)

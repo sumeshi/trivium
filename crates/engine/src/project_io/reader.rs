@@ -189,6 +189,23 @@ impl ProjectBatchReader {
         Ok(DataFrame::new(0, columns)?)
     }
 
+    /// Consume sorted source IDs one batch at a time, skipping batches without hits.
+    pub(crate) fn next_selected<'a>(
+        &mut self,
+        pending: &mut &'a [usize],
+        job: &JobContext,
+    ) -> Result<Option<(ProjectBatch, &'a [usize])>> {
+        let Some(&first) = pending.first() else {
+            return Ok(None);
+        };
+        let batch = self.batch_at_row(first, job)?;
+        let end = batch.offset + batch.frame.height();
+        let count = pending.partition_point(|&id| id < end);
+        let (selected, rest) = pending.split_at(count);
+        *pending = rest;
+        Ok(Some((batch, selected)))
+    }
+
     /// Decode the aligned batch covering a selected row. Keep the projected
     /// compressed group when the caller moves between batches within it.
     pub(crate) fn batch_at_row(&mut self, row: usize, job: &JobContext) -> Result<ProjectBatch> {

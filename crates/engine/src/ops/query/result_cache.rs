@@ -15,7 +15,8 @@ use super::{page::is_unrestricted_flag_filter, target::QuerySpec};
 mod refinement;
 pub(crate) use refinement::CachedRefinement;
 
-pub(crate) const MAX_RESULTS: usize = 8;
+const MAX_PER_PROJECT: usize = 8;
+pub(crate) const MAX_RESULTS: usize = 128;
 pub(crate) const MAX_RESULT_BYTES: usize = 64 * 1024 * 1024;
 // Entry metadata plus the Arc counters and Vec header. Owned buffers are
 // counted by capacity; allocator bookkeeping is outside this estimate.
@@ -88,6 +89,7 @@ fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
         .estimated_bytes
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.capacity())
+        .saturating_add(key.within.as_ref().map_or(0, String::capacity))
         .saturating_add(result.result_token.as_ref().map_or(0, String::capacity))
         .saturating_add(key.datetime_formats.as_ref().map_or(0, String::capacity))
 }
@@ -119,9 +121,20 @@ struct DataRevision {
 pub(crate) struct QueryCacheKey {
     project_id: Uuid,
     spec: String,
+    within: Option<String>,
     data_revision: DataRevision,
     datetime_formats: Option<String>,
     annotation_token: Option<AnnotationVersion>,
+}
+
+impl QueryCacheKey {
+    pub(super) fn for_scope(mut self, base: Option<&CachedResult>) -> Option<Self> {
+        // A result without a stable row identity cannot key a subset.
+        if let Some(base) = base {
+            self.within = Some(base.result_token.clone()?);
+        }
+        Some(self)
+    }
 }
 
 pub(crate) struct ResultCache {
@@ -176,13 +189,22 @@ impl ResultCache {
             return;
         }
 
+        // Keep short histories for many open logs within one shared byte budget.
+        if let Some((oldest, _)) = self
+            .entries
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, (known, _))| known.project_id == key.project_id)
+            .nth(MAX_PER_PROJECT - 1)
+        {
+            self.evict(oldest);
+        }
         while !self.entries.is_empty()
             && (self.entries.len() >= self.max_entries
                 || self.total_bytes.saturating_add(bytes) > self.max_bytes)
         {
-            let (key, evicted) = self.entries.remove(0);
-            self.total_bytes = self.total_bytes.saturating_sub(entry_bytes(&key, &evicted));
-            self.evictions += 1;
+            self.evict(0);
         }
 
         if self.entries.len() >= self.max_entries
@@ -193,6 +215,12 @@ impl ResultCache {
 
         self.total_bytes += bytes;
         self.entries.push((key, result));
+    }
+
+    fn evict(&mut self, index: usize) {
+        let (key, evicted) = self.entries.remove(index);
+        self.total_bytes = self.total_bytes.saturating_sub(entry_bytes(&key, &evicted));
+        self.evictions += 1;
     }
 
     pub(crate) fn remove_project(&mut self, project_id: &Uuid) {
@@ -330,6 +358,7 @@ pub(crate) fn query_cache_key(
     Some(QueryCacheKey {
         project_id,
         spec: normalized_spec_json(spec),
+        within: None,
         data_revision: data_revision(parquet_path)?,
         datetime_formats: datetime_formats
             .filter(|formats| !formats.is_empty())
