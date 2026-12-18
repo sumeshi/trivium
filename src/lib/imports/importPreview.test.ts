@@ -85,6 +85,22 @@ test('turning preview off or closing its component cancels work and ignores late
   assert.equal(cancelled, 2);
 });
 
+test('a schema check shares the visible sample and can fall back when it closes', async () => {
+  const reads: ReturnType<typeof deferred<ImportPreview>>[] = [];
+  const preview = createImportPreview({
+    previewImport: () => { const job = deferred<ImportPreview>(); reads.push(job); return job.promise; },
+    cancelRequest: async () => 1,
+  });
+  const request = { path: 'source.csv', delimiter: ';' };
+  preview.configure(request, 1);
+  const check = preview.visibleSample(request);
+  assert.equal(reads.length, 1);
+  preview.configure(null);
+  reads[0].reject(new Error('Cancelled.'));
+  assert.equal(await check, undefined);
+  preview.dispose();
+});
+
 test('matching compares full ordered sources with each file’s delimiter before excluding any columns', async () => {
   const columns = ['', 'key', 'key', ...Array.from({ length: 18 }, (_, n) => String(n)), 'a'.repeat(90)];
   const calls: string[] = [];
@@ -139,10 +155,11 @@ test('changing the import selection cancels the batch without applying any earli
 
 test('the preview starts collapsed and suggestions require explicit selection', () => runSvelteTest(String.raw`
 const Preview=await compileHeadless('app/ImportPreview');
+const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
 const calls=[];
 const backend={previewImport:async args=>{calls.push(args);return {columns:['a','b'],rows:[['1','2']],encoding:'utf-8',bom:false,truncated:true,suggestedDelimiter:'\t',warnings:[]};},cancelRequest:async()=>0};
 const options={encoding:'auto',hasHeaders:true,recover:false};
-const component=await mountHeadless(Preview,{backend,path:'/logs/a.csv',delimiter:'',options});
+const component=await mountHeadless(Preview,{preview:createImportPreview(backend),path:'/logs/a.csv',delimiter:'',options});
 const {cellText}=component.$capture_state();
 assert.equal(cellText(null,[1],1),'missing');
 assert.equal(cellText(null,[1],0),'null');
@@ -162,10 +179,11 @@ component.$inject_state({expanded:false});await tick();component.$destroy();
 
 test('an explicit reselection refreshes a changed file at the same path and labels blank headings', () => runSvelteTest(String.raw`
 const Preview=await compileHeadless('app/ImportPreview');
+const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
 let scans=0, value='before';
 const backend={previewImport:async()=>{scans++;return {columns:['','  ','host'],rows:[['a','b',value]],warnings:[]};},cancelRequest:async()=>0};
 const props={path:'/logs/events.csv',options:{encoding:'auto',hasHeaders:true,recover:false}};
-const component=await mountHeadless(Preview,{backend,...props,selectionRevision:1});
+const component=await mountHeadless(Preview,{preview:createImportPreview(backend),...props,selectionRevision:1});
 const settle=async()=>{await tick();await new Promise(r=>setImmediate(r));await tick();};
 component.$inject_state({expanded:true});await settle();
 const current=()=>component.$capture_state();

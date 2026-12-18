@@ -3,7 +3,7 @@ import type { Backend, PreviewImportArgs } from '../backend';
 import type { ImportPreview } from '../types';
 import { errorMessage } from '../errors.ts';
 import { createOwnedRequests } from '../workspace/requests.ts';
-import { isCsvSource } from './importOptions.ts';
+import { isCsvSource, sameSources } from './importOptions.ts';
 
 export interface ImportPreviewState {
   loading: boolean;
@@ -11,10 +11,11 @@ export interface ImportPreviewState {
   error: string;
 }
 
-/** Only an enabled preview supplies a request; no file reads happen otherwise. */
 export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'cancelRequest'>) {
   const state = writable<ImportPreviewState>({ loading: false, result: null, error: '' });
   const reads = createOwnedRequests();
+  let revision = 0;
+  let sample: Promise<ImportPreview> | undefined;
   let signature = '';
   let disposed = false;
   let current: PreviewImportArgs | null = null;
@@ -25,19 +26,33 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
     const next = JSON.stringify([selectionRevision, snapshot]);
     if (signature === next) return;
     signature = next;
+    revision = selectionRevision;
+    sample = undefined;
     current = snapshot;
     reads.cancelAll();
     state.set({ loading: snapshot !== null, result: null, error: '' });
     if (!snapshot) return;
-    void reads.run('import-preview', backend,
-      requestId => backend.previewImport({ ...snapshot, requestId }))
-      .then(result => {
-        if (!disposed && current === snapshot) state.set({ loading: false, result, error: '' });
-      }, error => {
-        if (!disposed && current === snapshot) state.set({
-          loading: false, result: null, error: errorMessage(error, 'Preview unavailable.'),
-        });
+    sample = reads.run('import-preview', backend,
+      requestId => backend.previewImport({ ...snapshot, requestId }));
+    void sample.then(result => {
+      if (!disposed && current === snapshot) state.set({ loading: false, result, error: '' });
+    }, error => {
+      if (!disposed && current === snapshot) state.set({
+        loading: false, result: null, error: errorMessage(error, 'Preview unavailable.'),
       });
+    });
+  }
+
+  async function visibleSample(request: PreviewImportArgs) {
+    if (current?.path !== request.path) return;
+    configure(request, revision);
+    const visible = sample;
+    try {
+      return await visible;
+    } catch (error) {
+      // Closing the preview still allows a background schema check.
+      if (visible === sample) throw error;
+    }
   }
 
   async function matchingFiles(paths: readonly string[], delimiters: ReadonlyMap<string, string>) {
@@ -56,7 +71,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
           path, requestId, columnsOnly: true, delimiter: delimiters.get(path) ?? '', importOptions, restoreAnnotations: source.restoreAnnotations,
         }));
         const other = sample.columnSources;
-        if (other?.length === columns.length && columns.every((name, index) => name === other[index])) matches.push(path);
+        if (other && sameSources(columns, other)) matches.push(path);
       } catch {
         failed++;
       }
@@ -67,7 +82,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
 
   return {
     state: { subscribe: state.subscribe },
-    configure, matchingFiles,
+    configure, matchingFiles, visibleSample,
     dispose() {
       if (disposed) return;
       disposed = true;

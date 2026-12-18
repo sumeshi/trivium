@@ -5,7 +5,7 @@
   import { createEventDispatcher, tick } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import type { ImportOptions as ImportOptionsData, ProjectSummary } from '../../types';
-  import type { Backend } from '../../backend';
+  import type { createImportPreview } from '../../imports/importPreview';
   import ImportOptions from './ImportOptions.svelte';
   import ImportPreview from './ImportPreview.svelte';
   import { defaultImportOptions, importColumnCount, importFileName, isCsvSource, type ImportColumns } from '../../imports/importOptions';
@@ -16,7 +16,7 @@
 
   export let projects: ProjectSummary[];
   export let recentLabels = new Map<string, string>();
-  export let backend: Backend;
+  export let preview: ReturnType<typeof createImportPreview>;
   export let active = true;
   export let selectedProjectId: string | null;
   export let isLoadingProjects: boolean;
@@ -178,7 +178,7 @@
           </label>
         {/if}
 
-        <ImportPreview {backend} path={reviewPath || null} delimiter={reviewDelimiter} selectionRevision={importSelectionRevision}
+        <ImportPreview {preview} path={reviewPath || null} delimiter={reviewDelimiter} selectionRevision={importSelectionRevision}
           options={pendingImportOptions} disabled={creating}
           paths={pendingFilePaths} delimiters={pendingDelimiters} hasColumnChoices={pendingColumns.size > 0} bind:matching
           selection={pendingColumns.get(reviewPath)}

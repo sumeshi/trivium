@@ -38,6 +38,13 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
              "only complete matching headers share the selection")
     _settle(web)
     web.screenshot(evidence / "import-matching-columns.png")
+    web.click(web.node(".import-options summary"))
+    start = web.checkpoint()
+    web.choose('select[aria-label="Import encoding"]', "utf-8")
+    wait_for(lambda: web.script("return !document.querySelector('.import-panel .primary').disabled"),
+             bool, "encoding changes revalidate both column selections")
+    reads = [Path(e["request"]["path"]).name for e in web.trace(after=start) if e["name"] == "preview_import"]
+    assert sorted(reads) == ["Security-01.csv", "Security-02.csv"], reads
     web.named("Import and open", ".workspace-drawer")
     wait_for(lambda: web.script("return !document.querySelector('.workspace-drawer')"), bool, "multiple logs imported")
     web.results(1)

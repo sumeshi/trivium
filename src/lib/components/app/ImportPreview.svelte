@@ -1,14 +1,13 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import type { Backend } from '../../backend';
   import type { ImportOptions } from '../../types';
-  import { importColumnCount, importFileName, isCsvSource, withImportColumns, type ImportColumns } from '../../imports/importOptions';
-  import { createImportPreview } from '../../imports/importPreview';
+  import { importColumnCount, importFileName, isCsvSource, matchesSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
+  import type { createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import { columnDisplayNames } from '../../columns/columnLabelFilter';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
-  export let backend: Backend;
+  export let preview: ReturnType<typeof createImportPreview>;
   export let path: string | null = null;
   export let selectionRevision = 0;
   export let delimiter = '';
@@ -21,7 +20,6 @@
   export let restoreAnnotations = false;
   export let disabled = false;
   const dispatch = createEventDispatcher<{ delimiter: string; columnsChange: { paths: string[]; selection: ImportColumns } }>();
-  const preview = createImportPreview(backend);
   const { state } = preview;
   let expanded = false;
   let choosing = false;
@@ -34,8 +32,13 @@
       : null, selectionRevision);
   }
   $: sources = $state.result?.columnSources ?? [];
-  $: if (path && !choosing && selection && sources.length && selection.total !== sources.length) {
-    dispatch('columnsChange', { paths: [path], selection: { ...selection, total: sources.length } });
+  $: mismatch = selection && $state.result && !matchesSelection(selection, sources);
+  $: if (path && !choosing && selection && $state.result) {
+    if (mismatch && !selection.check) {
+      dispatch('columnsChange', { paths: [path], selection: { ...selection, check: 'schema' } });
+    } else if (!mismatch && selection.check) {
+      dispatch('columnsChange', { paths: [path], selection: { sources, excluded: selection.excluded } });
+    }
   }
   $: columns = sources.map((_, index) => String(index));
   $: names = columnDisplayNames(sources.map(source => isCsvSource(path ?? '') ? source : source.slice(1)));
@@ -44,7 +47,7 @@
   function chooseColumns(ids: Set<string>) {
     if (!path) return;
     dispatch('columnsChange', { paths: [path], selection: {
-      total: sources.length,
+      sources,
       excluded: Array.from(ids, id => [Number(id), sources[Number(id)]]),
     } });
   }
@@ -59,7 +62,7 @@
       if (!result) return;
       const { matches, failed } = result;
       if (matches.length) {
-        dispatch('columnsChange', { paths: matches, selection: { total: sources.length, excluded: selection?.excluded ?? [] } });
+        dispatch('columnsChange', { paths: matches, selection: { sources, excluded: selection?.excluded ?? [] } });
       }
       matchMessage = matches.length ? 'Applied to ' + formatCount(matches.length, 'other file') + '.' : 'No other matches.';
       if (failed) matchMessage += ' Could not check ' + formatCount(failed, 'file') + '.';
@@ -75,7 +78,7 @@
   const cellText = (value: string | null, missing: number[] | undefined, column: number) =>
     value ?? (missing?.includes(column) ? 'missing' : 'null');
   const applySuggestion = () => { if (suggestion !== null && suggestion !== undefined) dispatch('delimiter', suggestion); };
-  onDestroy(() => preview.dispose());
+  onDestroy(() => preview.configure(null));
 </script>
 
 <details class="import-preview" bind:open={expanded}>
@@ -85,7 +88,7 @@
     <section aria-label="Import preview" aria-busy={$state.loading || matching}>
       <div class="preview-heading">
         <span title={path}>{fileName}</span>
-        {#if sources.length}
+        {#if sources.length && !mismatch}
           <ColumnPicker compact inverted id="import-columns" label="Columns" heading="Columns to import"
             {columns} {labels} selection={excluded} bind:open={choosing} disabled={disabled || matching}
             on:open={() => pickerOwner = sourceKey}
@@ -93,11 +96,11 @@
         {/if}
         {#if $state.loading}<span role="status">Loading…</span>{/if}
       </div>
-      {#if $state.error}
-        <p class="preview-error" role="status">{$state.error}</p>
+      {#if $state.error || mismatch}
+        <p class="preview-error" role="status">{$state.error || 'Columns changed. Review the import settings or reset the column selection.'}</p>
         {#if selection}<button type="button" class="delimiter-suggestion" on:click={() => chooseColumns(new Set())}>Reset columns</button>{/if}
       {/if}
-      {#if $state.result}
+      {#if $state.result && !mismatch}
         {#if suggestion !== null && suggestion !== undefined && suggestion !== (delimiter || ',')}
           <button type="button" class="delimiter-suggestion" disabled={disabled || matching}
             on:click={applySuggestion}>

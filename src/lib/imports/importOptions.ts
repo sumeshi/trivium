@@ -15,10 +15,24 @@ export function importFileName(path: string): string {
 /** A new selection must never inherit a previous file's recovery choices. */
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });
 
-export type ImportColumns = { total: number | null; excluded: NonNullable<ImportOptions['excludedColumns']> };
+export type ImportColumns = {
+  sources: string[];
+  excluded: NonNullable<ImportOptions['excludedColumns']>;
+  check?: 'schema' | 'width';
+};
 
-export const importColumnCount = ({ total, excluded }: ImportColumns) =>
-  total === null ? 'Check columns' : `${total - excluded.length}/${total} columns`;
+export const importColumnCount = ({ sources, excluded, check }: ImportColumns) =>
+  check ? 'Check columns' : `${sources.length - excluded.length}/${sources.length} columns`;
+
+export function sameSources(a: readonly string[], b: readonly string[], allowResize = false) {
+  return (allowResize || a.length === b.length)
+    && a.every((name, index) => index >= b.length || name === b[index]);
+}
+
+export function matchesSelection(selection: ImportColumns, sources: string[]) {
+  return sameSources(selection.sources, sources, selection.check === 'width')
+    && selection.excluded.every(([index, name]) => sources[index] === name);
+}
 
 export function withImportColumns(options: ImportOptions, columns?: ImportColumns): ImportOptions {
   return columns?.excluded.length ? { ...options, excludedColumns: columns.excluded } : options;

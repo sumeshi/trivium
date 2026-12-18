@@ -3,7 +3,8 @@ import { createOwnedRequests } from "../workspace/requests.ts";
 import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend, DateTimeFormatEdit } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
-import { defaultImportOptions, importFileName, isCsvSource, withImportColumns, type ImportColumns } from "../imports/importOptions.ts";
+import { createImportPreview } from "../imports/importPreview.ts";
+import { defaultImportOptions, importFileName, isCsvSource, matchesSelection, withImportColumns, type ImportColumns } from "../imports/importOptions.ts";
 
 type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
 
@@ -68,6 +69,7 @@ export function createProjectController(
   // Only the active detail is retained; inactive tabs have IDs and UI snapshots.
   let disposed = false;
   const reads = createOwnedRequests();
+  const preview = createImportPreview(backend);
   const columnReads = createOwnedRequests();
   let detailGeneration = 0;
   let navigationRevision = 0;
@@ -85,21 +87,18 @@ export function createProjectController(
     importProgress: null, importFailures: [],
   });
   const canCreateProject = derived(state, ($state) => $state.pendingFilePaths.length > 0 &&
-    Array.from($state.pendingColumns.values()).every(({ total, excluded }) => total !== null && excluded.length < total));
+    Array.from($state.pendingColumns.values()).every(({ sources, excluded, check }) => !check && excluded.length < sources.length));
 
   function setPendingDescription(pendingDescription: string) {
     state.update((value) => ({ ...value, pendingDescription }));
   }
 
   function setPendingDelimiter(path: string, delimiter: string) {
-    state.update((value) => {
-      if (!isCsvSource(path) || !value.pendingFilePaths.includes(path)) return value;
-      const pendingDelimiters = new Map(value.pendingDelimiters);
-      pendingDelimiters.set(path, delimiter);
-      const pendingColumns = new Map(value.pendingColumns);
-      if (delimiter !== (value.pendingDelimiters.get(path) ?? "")) pendingColumns.delete(path);
-      return { ...value, pendingDelimiters, pendingColumns };
-    });
+    const current = get(state);
+    if (!isCsvSource(path) || !current.pendingFilePaths.includes(path)) return;
+    if (delimiter === (current.pendingDelimiters.get(path) ?? "")) return;
+    const delimiters = new Map(current.pendingDelimiters).set(path, delimiter);
+    setPendingImportOptions(current.pendingImportOptions, current.pendingRestoreAnnotations, delimiters);
   }
 
   function setPendingColumns(paths: readonly string[], selection: ImportColumns) {
@@ -120,7 +119,8 @@ export function createProjectController(
     setPendingImportOptions(get(state).pendingImportOptions, restore);
   }
 
-  function setPendingImportOptions(options: ImportOptions, restore = get(state).pendingRestoreAnnotations) {
+  function setPendingImportOptions(options: ImportOptions, restore = get(state).pendingRestoreAnnotations,
+    pendingDelimiters = get(state).pendingDelimiters) {
     const current = get(state);
     const previous = current.pendingImportOptions;
     const pendingRestoreAnnotations = restore && options.hasHeaders && current.pendingFilePaths.some(isCsvSource);
@@ -128,30 +128,36 @@ export function createProjectController(
     columnReads.cancelAll();
     for (const [path, selection] of pendingColumns) {
       const csv = isCsvSource(path);
-      if (options.encoding !== previous.encoding || (csv && options.hasHeaders !== previous.hasHeaders)) {
-        pendingColumns.delete(path);
+      if (options.encoding !== previous.encoding || (csv && options.hasHeaders !== previous.hasHeaders)
+          || pendingDelimiters.get(path) !== current.pendingDelimiters.get(path)) {
+        pendingColumns.set(path, { ...selection, check: "schema" });
       } else if (options.recover !== previous.recover || (csv && pendingRestoreAnnotations !== current.pendingRestoreAnnotations)) {
-        pendingColumns.set(path, { ...selection, total: null });
+        pendingColumns.set(path, { ...selection, check: selection.check ?? "width" });
       }
     }
-    state.set({ ...current, pendingImportOptions: { ...options }, pendingColumns, pendingRestoreAnnotations });
-    void refreshColumnCounts(get(state));
+    state.set({ ...current, pendingImportOptions: { ...options }, pendingDelimiters, pendingColumns, pendingRestoreAnnotations });
+    void recheckColumns(get(state));
   }
 
-  async function refreshColumnCounts(snapshot: ProjectsState) {
-    const { pendingImportOptions: importOptions, pendingRestoreAnnotations, pendingDelimiters } = snapshot;
+  async function recheckColumns(snapshot: ProjectsState) {
+    const { pendingImportOptions: options, pendingRestoreAnnotations, pendingDelimiters } = snapshot;
     const refreshed = new Map<string, ImportColumns>();
     for (const [path, selection] of snapshot.pendingColumns) {
-      if (get(state).pendingImportOptions !== importOptions) return;
-      if (selection.total !== null || get(state).pendingColumns.get(path) !== selection) continue;
+      if (get(state).pendingImportOptions !== options) return;
+      if (!selection.check || get(state).pendingColumns.get(path) !== selection) continue;
+      const request = {
+        path, delimiter: pendingDelimiters.get(path) ?? "", importOptions: withImportColumns(options, selection),
+        restoreAnnotations: pendingRestoreAnnotations && isCsvSource(path),
+      };
       try {
-        const sample = await columnReads.run("columns", backend, requestId => backend.previewImport({
-          path, requestId, importOptions, columnsOnly: true, delimiter: pendingDelimiters.get(path) ?? "",
-          restoreAnnotations: pendingRestoreAnnotations && isCsvSource(path),
-        }));
-        const names = sample.columnSources;
-        if (names && selection.excluded.every(([index, name]) => names[index] === name)) {
-          refreshed.set(path, { ...selection, total: names.length });
+        const visible = await preview.visibleSample(request);
+        if (get(state).pendingImportOptions !== options) return;
+        if (get(state).pendingColumns.get(path) !== selection) continue;
+        const sample = visible ?? await columnReads.run("columns", backend, requestId =>
+          backend.previewImport({ ...request, requestId, columnsOnly: true, importOptions: options }));
+        const sources = sample.columnSources;
+        if (sources && matchesSelection(selection, sources)) {
+          refreshed.set(path, { sources, excluded: selection.excluded });
         }
       } catch { /* The preview offers a reset for invalid selections. */ }
     }
@@ -266,18 +272,23 @@ export function createProjectController(
     }
   }
 
+  function rememberHash(hashes: Map<string, string>, { meta }: ProjectSummary) {
+    const hash = meta.source_sha256;
+    if (hash) hashes.set(hash, meta.source_file_name || meta.name);
+  }
+
   function openHashes(current: ProjectsState, open = new Set(current.openProjectIds)) {
     const hashes = new Map<string, string>();
-    for (const { meta } of current.projects) {
-      if (meta.source_sha256 && open.has(meta.id) && !temporaryProjects.has(meta.id)) {
-        hashes.set(meta.source_sha256, meta.source_file_name || meta.name);
-      }
+    for (const project of current.projects) {
+      const { id } = project.meta;
+      if (open.has(id) && !temporaryProjects.has(id)) rememberHash(hashes, project);
     }
     return hashes;
   }
 
   function duplicatePrompt(hashes: Map<string, string>, { meta }: ProjectSummary) {
-    const match = meta.source_sha256 && hashes.get(meta.source_sha256);
+    const hash = meta.source_sha256;
+    const match = hash && hashes.get(hash);
     if (match) return confirmDuplicate?.(meta.source_file_name || meta.name, match);
   }
 
@@ -316,8 +327,7 @@ export function createProjectController(
           if (disposed || navigationRevision !== revision || !canAutoNavigate()) return false;
           if (!proceed) continue;
         }
-        const { meta } = project;
-        if (meta.source_sha256) hashes.set(meta.source_sha256, meta.source_file_name || meta.name);
+        rememberHash(hashes, project);
       }
       accepted.push(id);
     }
@@ -404,6 +414,8 @@ export function createProjectController(
     if (!get(canCreateProject)) throw new Error("Select at least one column in each file.");
     if (current.creating) throw new Error("Files are already being imported.");
     const navigationAtStart = navigationRevision;
+    let indexedTabs = current.openProjectIds;
+    let hashes = openHashes(current);
     let lastOpened: string | undefined;
     const paths = [...current.pendingFilePaths];
     const importOptions = { ...current.pendingImportOptions };
@@ -430,7 +442,12 @@ export function createProjectController(
           importRequestId = null;
           let open = true;
           try {
-            const prompt = duplicatePrompt(openHashes(get(state)), summary);
+            const latest = get(state);
+            if (latest.openProjectIds !== indexedTabs) {
+              indexedTabs = latest.openProjectIds;
+              hashes = openHashes(latest);
+            }
+            const prompt = duplicatePrompt(hashes, summary);
             if (prompt) open = await prompt;
           } catch (error) {
             open = false;
@@ -443,12 +460,17 @@ export function createProjectController(
           pendingListEdits = null;
           // Each completed import needs only its summary. Inactive tabs never
           // load pages or retain an extra detail payload during the batch.
-          state.update((value) => ({
-            ...value, projects: [summary, ...value.projects.filter((item) => item.meta.id !== summary.meta.id)],
-            isLoadingProjects: false,
-            openProjectIds: !open || value.openProjectIds.includes(summary.meta.id)
-              ? value.openProjectIds : [...value.openProjectIds, summary.meta.id],
-          }));
+          state.update(value => {
+            const id = summary.meta.id;
+            const openProjectIds = open && !value.openProjectIds.includes(id)
+              ? [...value.openProjectIds, id] : value.openProjectIds;
+            if (open && value.openProjectIds === indexedTabs) {
+              rememberHash(hashes, summary);
+              indexedTabs = openProjectIds;
+            }
+            return { ...value, openProjectIds, isLoadingProjects: false,
+              projects: [summary, ...value.projects.filter(item => item.meta.id !== id)] };
+          });
         } catch (error) {
           if (get(state).cancellingImport && isJobCancelled(error)) break;
           const failure = { path, fileName, message: errorMessage(error, "Failed to import file.") };
@@ -638,6 +660,7 @@ export function createProjectController(
     navigationRevision += 1;
     pendingListEdits = null;
     reads.dispose();
+    preview.dispose();
     columnReads.dispose();
     temporaryProjects.clear();
     state.update((value) => ({
@@ -660,7 +683,7 @@ export function createProjectController(
   }
 
   return {
-    dispose,
+    dispose, preview,
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,

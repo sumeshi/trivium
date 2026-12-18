@@ -577,7 +577,7 @@ The project stays in Recent either way.`,
   {#if sidebarOpen}
     <Sidebar
       bind:this={sidebar}
-      {backend}
+      preview={projectController.preview}
       active={!workspaceBlocked}
       projects={recentProjects} {recentLabels}
       selectedProjectId={$projectState.selectedProjectId}
