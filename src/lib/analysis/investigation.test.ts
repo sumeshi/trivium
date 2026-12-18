@@ -71,8 +71,31 @@ test("comparison groups full typed values after exclusions and highlights Unicod
   assert.deepEqual(groupRows(rows, ["ua"]).map(p => p.indices), [[0, 1], [2]]);
   const prefix = "x".repeat(5000);
   assert.deepEqual(difference(cell(prefix + "😀abc"), cell(prefix + "😁abc")),
-    { prefix, change: "😁", suffix: "abc" });
-  assert.equal(difference(cell("abc"), cell("ac")).change, "∅");
+    [{ text: prefix, changed: false }, { text: "😁", changed: true }, { text: "abc", changed: false }]);
+});
+
+test("comparison highlights disjoint edits without marking unchanged log fields", () => {
+  const before = '{"EventID":4624,"Host":"STABLE","User":"bob"}';
+  const after = '{"EventID":4625,"Host":"STABLE","User":"alice"}';
+  const parts = difference(cell(before), cell(after));
+  assert.equal(parts.map(p => p.text).join(""), after);
+  assert.deepEqual(parts.filter(p => p.changed).map(p => p.text), ["5", "alice"]);
+  const edits = difference(cell("aXb中d"), cell("ab1中de"));
+  assert.deepEqual(edits.filter(p => p.changed).map(p => p.text), ["", "1", "e"]);
+  assert.equal(edits.map(p => p.text).join(""), "ab1中de");
+  assert.deepEqual(difference(cell("abc"), cell("ac"))[1], { text: "", changed: true });
+  assert.deepEqual(difference(cell(""), cell("")), [{ text: "(empty)", changed: false }]);
+  assert.deepEqual(difference(cell("1"), { ...cell("1"), kind: "int" }), [{ text: "1", changed: true }]);
+  assert.deepEqual(difference(cell("x"), undefined), [{ text: "(missing)", changed: true }]);
+});
+
+test("comparison retains the full text when an edit exceeds the detailed diff budget", () => {
+  const log = (c: string) => cell(c.repeat(100) + " host=WS-17 " + c.repeat(100));
+  const parts = difference(log("x"), log("y"));
+  assert.deepEqual(parts.filter(p => !p.changed).map(p => p.text), [" host=WS-17 "]);
+  const payload = "a".repeat(300_000);
+  assert.deepEqual(difference(cell("A0B"), cell("A" + payload + "B")),
+    [{ text: "A", changed: false }, { text: payload, changed: true }, { text: "B", changed: false }]);
 });
 
 test("whole-result comparison follows sorted pages, skips excluded IDs and expands truncated cells", async () => {

@@ -1,3 +1,4 @@
+import { diffChars, diffWordsWithSpace } from "diff";
 import type { GetRowCellsResult, QueryProjectRowsResponse } from "../backend";
 import { isRowSelected, selectionCount, type RowSelection } from "../table/selection.ts";
 import type { Cell } from "../types";
@@ -72,11 +73,13 @@ export function cellText(cell?: Cell) {
   return cell?.text === "" ? "(empty)" : cell?.text ?? `(${cell?.kind ?? "missing"})`;
 }
 
-export function difference(base: Cell, cell: Cell) {
+type Segment = { text: string; changed: boolean };
+
+export function difference(base?: Cell, cell?: Cell): Segment[] {
   const text = cellText(cell);
-  if (!differs(base, cell)) return { prefix: text, change: "", suffix: "" };
+  if (!differs(base, cell)) return [{ text, changed: false }];
   if (base?.kind !== cell?.kind || !base?.text || !cell?.text) {
-    return { prefix: "", change: text, suffix: "" };
+    return [{ text, changed: true }];
   }
   const left = base.text, right = cell.text;
   let i = 0, j = 0;
@@ -84,5 +87,23 @@ export function difference(base: Cell, cell: Cell) {
   if (/[\uD800-\uDBFF]/.test(right[i - 1])) i--;
   while (j < Math.min(left.length, right.length) - i && left.at(-1 - j) === right.at(-1 - j)) j++;
   if (j && /[\uDC00-\uDFFF]/.test(right.at(-j)!)) j--;
-  return { prefix: right.slice(0, i), change: right.slice(i, right.length - j) || "∅", suffix: right.slice(right.length - j) };
+  const before = left.slice(i, left.length - j);
+  const after = right.slice(i, right.length - j);
+  const segments: Segment[] = [];
+  if (i) segments.push({ text: right.slice(0, i), changed: false });
+
+  // Bound both tokenization and edit distance when comparing large payloads in the WebView.
+  const changes = before && after && before.length + after.length <= 256 * 1024
+    ? diffChars(before, after, { maxEditLength: 32 }) ?? diffWordsWithSpace(before, after, { maxEditLength: 64 })
+    : undefined;
+  if (changes) {
+    for (const [index, part] of changes.entries()) {
+      if (part.removed && (changes[index - 1]?.added || changes[index + 1]?.added)) continue;
+      segments.push({ text: part.removed ? "" : part.value, changed: part.added || part.removed });
+    }
+  } else {
+    segments.push({ text: after, changed: true });
+  }
+  if (j) segments.push({ text: right.slice(-j), changed: false });
+  return segments;
 }

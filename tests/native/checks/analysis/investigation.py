@@ -20,7 +20,8 @@ def verify_investigation(web, data, root, evidence):
     dialog = ".investigation"
     cases = []
     for header, records, extra in [
-        ("time,user,agent", [(1, "token-x7", "abc"), (3, "token-x7", "abc"), (4, "token-x7", "adc")], 0),
+        ("time,user,agent", [(1, "token-x7", "abc host=stable id=4624"), (3, "token-x7", "abc host=stable id=4624"),
+                             (4, "token-x7", "adc host=stable id=4625")], 0),
         ("when,account,client", [(2, "token-x7", "xyz"), (5, "token-x7", "other"), (6, "another-user", "xyz")], 998),
     ]:
         path = root / f"events-{uuid.uuid4().hex[:8]}.csv"
@@ -72,8 +73,8 @@ def verify_investigation(web, data, root, evidence):
     assert web.script(picker_top) == top, "Choosing fields must not move the picker trigger"
     web.named("Close fields to ignore", "#ignored-fields")
     assert web.script("return document.querySelector('.investigation .count-chip').textContent") == "1/3"
-    wait_for(lambda: web.script("return document.querySelector('.investigation mark')?.textContent"),
-             lambda text: text == "d", "Only changed agent text is marked")
+    wait_for(lambda: web.script("return Array.from(document.querySelectorAll('.investigation mark'), el => el.textContent)"),
+             lambda marks: marks == ["d", "5"], "Only the two separate edits are marked")
     assert "2 patterns" in web.script("return document.querySelector('.investigation').textContent")
     assert web.script("return document.querySelector('.investigation select').selectedOptions[0].textContent") == "Row 2 (2)"
     web.named("Choose fields to ignore", dialog)

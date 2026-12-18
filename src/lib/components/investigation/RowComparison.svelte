@@ -99,8 +99,8 @@
           <tr><td>{labels.get(id)}</td>
             {#each visible as pattern}
               {@const cell = pattern.cells[id]}
-              {@const diff = difference(base.cells[id], cell)}
-              <td class="value" title={cell?.kind}>{diff.prefix}{#if diff.change}<mark>{diff.change}</mark>{/if}{diff.suffix}</td>
+              <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell) as part}{#if part.changed}<mark
+                class:removed={!part.text} title={part.text ? undefined : 'Text removed'}>{part.text}</mark>{:else}{part.text}{/if}{/each}</td>
             {/each}
           </tr>
         {:else}
@@ -115,4 +115,5 @@
   .indices { display: flex; flex-wrap: wrap; gap: 3px; max-height: 75px; overflow: auto; margin-top: 4px; }
   .value { min-width: 180px; max-width: 420px; }
   mark { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+  mark.removed { border-left: 2px solid currentColor; margin: 0 1px; }
 </style>
