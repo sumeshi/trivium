@@ -60,7 +60,7 @@ test("import progress and failures identify files using the desktop's path separ
       const f = fixture(async () => { await pending.promise; throw "Malformed data"; });
       f.controller.setPendingFiles([path]);
       const importing = f.controller.createProjects();
-      const progress = get(f.controller.state).importProgress;
+      const progress = get(f.controller.importProgress);
       pending.resolve();
       const result = await importing;
       assert.equal(progress?.fileName, fileName);
@@ -129,7 +129,7 @@ test("batch imports run in selection order, isolate a middle failure, and retain
   first.resolve(); await turn();
   assert.deepEqual(f.calls.map((a) => a.path), ["a.csv", "bad.json", "c.ndjson"]);
   assert.deepEqual(get(f.controller.state).openProjectIds, ["a.csv"]);
-  assert.deepEqual(get(f.controller.state).importProgress, { index: 3, total: 3, fileName: "c.ndjson" });
+  assert.deepEqual(get(f.controller.importProgress), { index: 3, total: 3, fileName: "c.ndjson" });
   assert.equal(get(f.controller.state).importFailures[0].message, "Duplicate JSON key: user");
   assert.deepEqual(f.loaded, [], "intermediate imports retain summaries, not full project details");
   last.resolve();
@@ -163,6 +163,7 @@ test("column selections survive retries and block imports until a changed schema
   assert.equal(get(controller.canCreateProject), true);
   await controller.createProjects();
   assert.deepEqual(f.calls.map(call => call.importOptions?.excludedColumns), [[[1, "raw"]], [[0, "/data"]], undefined]);
+  assert.deepEqual(f.calls.map(call => call.importOptions?.expectedColumns), [["id", "raw"], ["/data", "/name"], undefined]);
   assert.deepEqual([...get(controller.state).pendingColumns.keys()], ["a.csv"]);
   controller.setPendingDelimiter("a.csv", ";");
   assert.equal(get(controller.canCreateProject), false);
@@ -524,6 +525,26 @@ test("identical source bytes can open as independent projects without prompting 
   assert.deepEqual(prompts, [["copy.csv", "access.csv"], ["copy.csv", "access.csv"]]);
 });
 
+test("import progress is per file while tab and Recent updates are batched", async () => {
+  const { controller } = fixture();
+  const paths = Array.from({ length: 257 }, (_, i) => i + ".csv");
+  let progress = 0, copies = 0;
+  controller.setPendingFiles(paths);
+  const stop = controller.importProgress.subscribe(value => { if (value) progress++; });
+  let previous = get(controller.state).projects;
+  const unsubscribe = controller.state.subscribe(({ projects }) => {
+    if (previous !== projects) copies += projects.length;
+    previous = projects;
+  });
+  await controller.createProjects();
+  assert.equal(progress, paths.length);
+  assert.ok(copies <= 5 * paths.length);
+  assert.deepEqual(get(controller.state).openProjectIds, paths);
+  unsubscribe();
+  stop();
+  controller.dispose();
+});
+
 test("an import batch only checks duplicates against tabs that are still open", async () => {
   const { backend } = fixture();
   const prompts: string[] = [];
@@ -535,13 +556,13 @@ test("an import batch only checks duplicates against tabs that are still open", 
   backend.createProject = async args => {
     if (args.path === "second.csv") await controller.closeProject("first.csv");
     const project = await create(args);
-    project.meta.source_sha256 = "a".repeat(64);
+    project.meta.source_sha256 = (args.path === "first.csv" || args.path === "second.csv" ? "a" : "b").repeat(64);
     return project;
   };
-  controller.setPendingFiles(["first.csv", "second.csv", "third.csv"]);
+  controller.setPendingFiles(["first.csv", "second.csv", "third.csv", "fourth.csv"]);
   await controller.createProjects();
-  assert.deepEqual(prompts, ["second.csv"]);
-  assert.deepEqual(get(controller.state).openProjectIds, ["second.csv"]);
+  assert.deepEqual(prompts, ["third.csv"]);
+  assert.deepEqual(get(controller.state).openProjectIds, ["second.csv", "third.csv"]);
   controller.dispose();
 });
 

@@ -70,7 +70,8 @@ impl CsvImporter {
             columns,
         )?;
         let source_width = prepared.columns.len();
-        let source_indices = options.select_columns(&mut prepared.columns)?;
+        let source_indices =
+            options.select_columns(&mut prepared.columns, prepared.header_width)?;
         let column_max_chars = prepared
             .columns
             .iter()

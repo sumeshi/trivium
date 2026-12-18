@@ -44,7 +44,11 @@ export type ImportOptions = { encoding: TextEncoding, hasHeaders: boolean, recov
 /**
  * Zero-based source positions paired with the exact preview header or JSON pointer.
  */
-excludedColumns?: Array<[number, string]>, };
+excludedColumns?: Array<[number, string]>,
+/**
+ * Ordered source names confirmed in the preview, before exclusions.
+ */
+expectedColumns?: Array<string>, };
 export type ImportIssueAction = "skipped" | "repaired" | "unreadableTail";
 export type ImportIssue = {
 /**

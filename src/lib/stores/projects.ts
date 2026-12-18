@@ -35,7 +35,6 @@ export interface ProjectsState {
   pendingColumns: ReadonlyMap<string, ImportColumns>;
   pendingRestoreAnnotations: boolean;
   pendingImportOptions: ImportOptions;
-  importProgress: { index: number; total: number; fileName: string } | null;
   importFailures: ProjectImportFailure[];
 }
 
@@ -78,13 +77,14 @@ export function createProjectController(
   const deletingProjects = new Set<string>();
   const temporaryProjects = new Map<string, ProjectSummary>();
   const pendingTemporaryDiscards = new Set<string>();
+  const importProgress = writable<{ index: number; total: number; fileName: string } | null>(null);
   const state = writable<ProjectsState>({
     projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
     isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false, cancellingImport: false,
     projectsLoaded: false, detailError: "", retrySavedView: false, pendingDescription: "", pendingFilePaths: [],
     pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
     pendingImportOptions: defaultImportOptions(),
-    importProgress: null, importFailures: [],
+    importFailures: [],
   });
   const canCreateProject = derived(state, ($state) => $state.pendingFilePaths.length > 0 &&
     Array.from($state.pendingColumns.values()).every(({ sources, excluded, check }) => !check && excluded.length < sources.length));
@@ -420,6 +420,31 @@ export function createProjectController(
     const paths = [...current.pendingFilePaths];
     const importOptions = { ...current.pendingImportOptions };
     const result: ProjectImportResult = { imported: [], failures: [], cancelled: false };
+    const tabs = new Map<string, ProjectSummary>();
+    let published = 0, publishedProjects = 0;
+    // Publish the first file immediately, then double the batch size to bound list copies.
+    function publish() {
+      const settled = result.imported.length + result.failures.length;
+      if (published === settled || disposed) return;
+      published = settled;
+      const importFailures = [...result.failures];
+      if (publishedProjects === result.imported.length) {
+        state.update(value => ({ ...value, importFailures }));
+        return;
+      }
+      const added = result.imported.slice(publishedProjects).reverse();
+      publishedProjects = result.imported.length;
+      const ids = new Set(added.map(project => project.meta.id));
+      pendingListEdits = null;
+      state.update(value => {
+        const openProjectIds = [...new Set([...value.openProjectIds, ...tabs.keys()])];
+        if (value.openProjectIds === indexedTabs) indexedTabs = openProjectIds;
+        return { ...value, openProjectIds, isLoadingProjects: false,
+          projects: [...added, ...value.projects.filter(item => !ids.has(item.meta.id))],
+          importFailures };
+      });
+      tabs.clear();
+    }
     state.update((value) => ({ ...value, creating: true, cancellingImport: false, importFailures: [] }));
     try {
       for (const [index, path] of paths.entries()) {
@@ -427,15 +452,19 @@ export function createProjectController(
         const requestId = crypto.randomUUID();
         importRequestId = requestId;
         const fileName = importFileName(path);
-        state.update((value) => ({ ...value, importProgress: { index: index + 1, total: paths.length, fileName } }));
+        importProgress.set({ index: index + 1, total: paths.length, fileName });
         try {
           const csv = isCsvSource(path);
+          const columns = current.pendingColumns.get(path);
           const summary = await backend.createProject({
             path, requestId, description: current.pendingDescription || null,
             delimiter: current.pendingDelimiters.get(path) ?? "",
             restoreAnnotations: current.pendingRestoreAnnotations && csv && importOptions.hasHeaders,
-            importOptions: withImportColumns({ ...importOptions, hasHeaders: !csv || importOptions.hasHeaders },
-              current.pendingColumns.get(path)),
+            importOptions: {
+              ...withImportColumns(importOptions, columns),
+              hasHeaders: !csv || importOptions.hasHeaders,
+              ...(columns && { expectedColumns: columns.sources }),
+            },
           });
           result.imported.push(summary);
           if (disposed) continue;
@@ -446,6 +475,7 @@ export function createProjectController(
             if (latest.openProjectIds !== indexedTabs) {
               indexedTabs = latest.openProjectIds;
               hashes = openHashes(latest);
+              for (const tab of tabs.values()) rememberHash(hashes, tab);
             }
             const prompt = duplicatePrompt(hashes, summary);
             if (prompt) open = await prompt;
@@ -454,39 +484,28 @@ export function createProjectController(
             result.openError = errorMessage(error, "Could not confirm opening the duplicate project.");
           }
           if (disposed) continue;
-          if (open) lastOpened = summary.meta.id;
-          // A list read started before this import may omit its new project.
-          // Supersede it and refresh the complete list once the batch finishes.
-          pendingListEdits = null;
-          // Each completed import needs only its summary. Inactive tabs never
-          // load pages or retain an extra detail payload during the batch.
-          state.update(value => {
-            const id = summary.meta.id;
-            const openProjectIds = open && !value.openProjectIds.includes(id)
-              ? [...value.openProjectIds, id] : value.openProjectIds;
-            if (open && value.openProjectIds === indexedTabs) {
-              rememberHash(hashes, summary);
-              indexedTabs = openProjectIds;
-            }
-            return { ...value, openProjectIds, isLoadingProjects: false,
-              projects: [summary, ...value.projects.filter(item => item.meta.id !== id)] };
-          });
+          if (open) {
+            lastOpened = summary.meta.id;
+            tabs.set(lastOpened, summary);
+            rememberHash(hashes, summary);
+          }
         } catch (error) {
           if (get(state).cancellingImport && isJobCancelled(error)) break;
           const failure = { path, fileName, message: errorMessage(error, "Failed to import file.") };
           result.failures.push(failure);
-          if (!disposed) state.update((value) => ({ ...value, importFailures: [...result.failures] }));
         } finally {
           importRequestId = null;
         }
+        if (index + 1 >= published * 2) publish();
       }
       if (disposed) return result;
+      publish();
       // A reply that won the race with cancellation has already committed.
       // Only keep failures and files without a settled import for retry.
       const remaining = paths.slice(result.imported.length + result.failures.length);
       result.cancelled = remaining.length > 0;
       const pendingFilePaths = [...result.failures.map((failure) => failure.path), ...remaining];
-      state.update((value) => ({ ...value, importProgress: null }));
+      importProgress.set(null);
       if (pendingFilePaths.length) {
         state.update((value) => ({
           ...value, pendingFilePaths,
@@ -508,7 +527,8 @@ export function createProjectController(
       }
       return result;
     } finally {
-      if (!disposed) state.update((value) => ({ ...value, creating: false, cancellingImport: false, importProgress: null }));
+      importProgress.set(null);
+      if (!disposed) state.update((value) => ({ ...value, creating: false, cancellingImport: false }));
     }
   }
 
@@ -663,12 +683,13 @@ export function createProjectController(
     preview.dispose();
     columnReads.dispose();
     temporaryProjects.clear();
+    importProgress.set(null);
     state.update((value) => ({
       ...value, projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null,
       projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "", retrySavedView: false,
       pendingFilePaths: [], pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
       pendingImportOptions: defaultImportOptions(),
-      creating: false, cancellingImport: false, importProgress: null, importFailures: [],
+      creating: false, cancellingImport: false, importFailures: [],
     }));
   }
 
@@ -683,7 +704,7 @@ export function createProjectController(
   }
 
   return {
-    dispose, preview,
+    dispose, preview, importProgress: { subscribe: importProgress.subscribe },
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
     loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,

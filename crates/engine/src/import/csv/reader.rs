@@ -30,6 +30,7 @@ pub(crate) use quotes::{complete_prefix, QuoteCheckedReader};
 pub(super) struct Prepared {
     pub reader: csv::Reader<Box<dyn Read>>,
     pub columns: Vec<ColumnMeta>,
+    pub header_width: usize,
     pub restore_annotations: bool,
     pub report: ImportReport,
     pub positions: PhysicalPositions,
@@ -277,6 +278,7 @@ pub(super) fn prepare(
         })
         .collect();
     Ok(Prepared {
+        header_width: original_width,
         reader,
         columns,
         restore_annotations,

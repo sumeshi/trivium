@@ -65,7 +65,7 @@ Use absolute paths. Preview before importing unfamiliar data. Pass the chosen de
 
 Automatic encoding uses the BOM or defaults to UTF-8. Specify `windows-1252` or `shift-jis` when needed. Enable recovery explicitly and check `skippedRecords`, `repairedRecords`, and `unreadableTail` in the report. To restore annotations from a Trivium CSV, set `restore_annotations:true` and keep the six annotation columns first in export order.
 
-To omit columns, use `preview_import` → `columnSources`. Pass `importOptions.excludedColumns` as pairs of zero-based position and exact source name, e.g. `[[2,"Payload"]]` for CSV or `[[2,"/event/payload"]]` for JSON. Fields outside the sample are kept.
+To check the schema at import, copy `columnSources` from `preview_import` into `importOptions.expectedColumns`. To omit columns, pass `importOptions.excludedColumns` as pairs of zero-based position and exact source name, e.g. `[[2,"Payload"]]` for CSV or `[[2,"/event/payload"]]` for JSON. Fields outside the sample are kept.
 
 ### Search and paging
 

@@ -80,6 +80,7 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
         [vec![Some("value23".into())]]
     );
     let options = ImportOptions {
+        expected_columns: sample.column_sources.clone(),
         excluded_columns: sample
             .column_sources
             .into_iter()
@@ -105,6 +106,13 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
         [json!(["value2", "value23"])]
     );
 
+    let mut changed = headers.clone();
+    changed[23] = "col22".into();
+    for schema in [changed.join(","), format!("{},extra", headers.join(","))] {
+        fs::write(&path, format!("{schema}\n")).unwrap();
+        let error = create_project(&store, payload(&path, Some(options.clone()))).unwrap_err();
+        assert!(error.to_string().contains("column selection"));
+    }
     fs::write(&path, "changed,b\n1,2\n").unwrap();
     assert!(create_project(&store, payload(&path, Some(options))).is_err());
     for excluded in [vec![0, 1], vec![0, 0], vec![99]] {
@@ -128,6 +136,7 @@ fn excluding_csv_fields_preserves_original_width_checks_and_recovery() {
     fs::write(&path, "a,ignored,1\nb,unused\nc,hidden,3,late\n").unwrap();
     let mut options = ImportOptions {
         has_headers: false,
+        expected_columns: vec!["column 1".into(), "column 2".into(), "column 3".into()],
         excluded_columns: vec![(1, "column 2".into())],
         ..Default::default()
     };
@@ -168,6 +177,10 @@ fn projected_json_keeps_unseen_fields_and_prunes_nested_values_from_parent_cells
     assert_eq!(preview.columns, ["event/keep", "id", "event"]);
     assert_eq!(preview.rows[0][2].as_deref(), Some(r#"{"keep":null}"#));
     assert_eq!(preview.missing_columns[&1], [0]);
+    let options = ImportOptions {
+        expected_columns: preview.column_sources,
+        ..options
+    };
     let project = create_project(&store, payload(&path, Some(options))).unwrap();
     let dir = store.project_dir(&project.meta.id);
     assert_eq!(text(&store, &project, 2, 0), preview.rows[0][2]);

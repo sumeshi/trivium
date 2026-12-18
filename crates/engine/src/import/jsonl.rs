@@ -224,8 +224,8 @@ impl JsonImporter {
         job.check_cancelled()?;
 
         let project_fields = !options.excluded_columns.is_empty();
-        if project_fields {
-            options.select_columns(&mut columns)?;
+        if project_fields || !options.expected_columns.is_empty() {
+            options.select_columns(&mut columns, 0)?;
             paths.index = columns
                 .iter()
                 .map(|c| (c.source.clone(), c.order))

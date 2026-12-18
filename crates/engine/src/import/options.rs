@@ -36,6 +36,10 @@ pub struct ImportOptions {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<(usize, String)>>", optional)]
     pub excluded_columns: Vec<(usize, String)>,
+    /// Ordered source names confirmed in the preview, before exclusions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub expected_columns: Vec<String>,
 }
 
 impl Default for ImportOptions {
@@ -45,8 +49,15 @@ impl Default for ImportOptions {
             has_headers: true,
             recover: false,
             excluded_columns: Vec::new(),
+            expected_columns: Vec::new(),
         }
     }
+}
+
+fn selection_mismatch() -> AppError {
+    AppError::InvalidImportSource(
+        "The column selection does not match this file. Check the import preview.".into(),
+    )
 }
 
 impl ImportOptions {
@@ -61,10 +72,7 @@ impl ImportOptions {
         let mut keep = vec![true; columns.len()];
         for (position, source) in &self.excluded_columns {
             if columns.get(*position).map(&name) != Some(source.as_str()) || !keep[*position] {
-                return Err(AppError::InvalidImportSource(
-                    "The column selection does not match this file. Check the import preview."
-                        .into(),
-                ));
+                return Err(selection_mismatch());
             }
             keep[*position] = false;
         }
@@ -74,7 +82,20 @@ impl ImportOptions {
     pub(super) fn select_columns(
         &self,
         columns: &mut Vec<ColumnMeta>,
+        header_width: usize,
     ) -> Result<Vec<usize>, AppError> {
+        // Only JSON fields and generated recovery columns can extend a sample.
+        let expected = &self.expected_columns;
+        if !expected.is_empty()
+            && (header_width > expected.len()
+                || expected.len() > columns.len()
+                || expected
+                    .iter()
+                    .zip(columns.iter())
+                    .any(|(name, col)| name != &col.source))
+        {
+            return Err(selection_mismatch());
+        }
         let positions = self.selected_indices(columns, |c| &c.source)?;
         if positions.len() == columns.len() {
             return Ok(positions);

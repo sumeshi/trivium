@@ -45,7 +45,7 @@
 The project stays in Recent either way.`,
       { title: 'Matching log', okLabel: 'Open anyway', cancelLabel: 'Keep closed' }));
   const projectState = projectController.state;
-  const canCreateProject = projectController.canCreateProject;
+  const { canCreateProject, importProgress } = projectController;
   const projectExports = createProjectExports(backend, queueToast, showToast);
   const pendingExports = projectExports.pending;
   let stopExtractJobs: UnlistenFn | undefined;
@@ -593,7 +593,7 @@ The project stays in Recent either way.`,
       pendingColumns={$projectState.pendingColumns}
       pendingRestoreAnnotations={$projectState.pendingRestoreAnnotations}
       pendingImportOptions={$projectState.pendingImportOptions}
-      importProgress={$projectState.importProgress}
+      importProgress={$importProgress}
       importFailures={$projectState.importFailures}
       canCreateProject={$canCreateProject}
       on:descriptionChange={(e) => projectController.setPendingDescription(e.detail)}
