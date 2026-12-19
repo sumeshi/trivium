@@ -306,10 +306,8 @@ fn unknown_annotation_booleans_fail_atomically_but_ordinary_import_keeps_raw_dat
                 .unwrap_err()
                 .to_string();
             assert!(error.contains("CSV record 2 (line 3)"), "{error}");
-            assert!(
-                error.contains(HEADERS[column]) && error.contains(value),
-                "{error}"
-            );
+            assert!(error.contains(HEADERS[column]), "{error}");
+            assert!(!error.contains(&format!("{value:?}")), "{error}");
             assert!(error.contains(&format!("column {}", column + 1)), "{error}");
             assert_no_case(&store);
             let project = create_project(&store, payload(&path, false)).unwrap();
@@ -355,10 +353,7 @@ fn contradictory_flags_are_rejected_instead_of_picking_a_precedence() {
             error.contains(HEADERS[enabled[0]]) && error.contains(HEADERS[enabled[1]]),
             "{error}"
         );
-        assert!(
-            error.contains("\"1\"") && error.contains("\"TRUE\""),
-            "{error}"
-        );
+        assert!(!error.contains("\"TRUE\""), "{error}");
         assert_no_case(&store);
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }

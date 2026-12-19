@@ -33,15 +33,14 @@ pub(crate) fn check_annotation_headers(
 }
 
 fn boolean_cell(record: &csv::StringRecord, index: usize) -> Result<bool, AppError> {
-    let original = record.get(index).unwrap_or_default();
-    let value = original.trim();
+    let value = record.get(index).unwrap_or_default().trim();
     if value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false") {
         Ok(false)
     } else if value == "1" || value.eq_ignore_ascii_case("true") {
         Ok(true)
     } else {
         Err(AppError::Message(format!(
-            "Invalid {} annotation at column {}: {original:?}. Expected 0/1 or true/false.",
+            "Invalid {} annotation at column {}. Expected 0/1 or true/false.",
             ANNOTATION_COLUMNS[index],
             index + 1
         )))
@@ -51,17 +50,14 @@ fn boolean_cell(record: &csv::StringRecord, index: usize) -> Result<bool, AppErr
 pub(crate) fn flag_entry(record: &csv::StringRecord) -> Result<Option<FlagEntry>, AppError> {
     let flags = ["safe", "suspicious", "critical"];
     let mut active: Option<usize> = None;
-    for index in 0..flags.len() {
+    for (index, header) in ANNOTATION_COLUMNS.iter().take(flags.len()).enumerate() {
         if !boolean_cell(record, index)? {
             continue;
         }
         if let Some(first) = active {
             return Err(AppError::Message(format!(
-                "Conflicting flag annotations: {}={:?}, {}={:?}. Only one flag may be true.",
-                ANNOTATION_COLUMNS[first],
-                &record[first],
-                ANNOTATION_COLUMNS[index],
-                &record[index]
+                "Conflicting flag annotations: {} and {}. Only one flag may be true.",
+                ANNOTATION_COLUMNS[first], header
             )));
         }
         active = Some(index);
@@ -72,8 +68,10 @@ pub(crate) fn flag_entry(record: &csv::StringRecord) -> Result<Option<FlagEntry>
         .filter(|text| !text.is_empty())
         .map(str::to_string);
     let tags = if let Some(value) = record.get(4) {
-        serde_json::from_str::<Vec<String>>(value).map_err(|e| {
-            AppError::Message(format!("Invalid trivium-tags-json annotation: {}", e))
+        serde_json::from_str::<Vec<String>>(value).map_err(|_| {
+            AppError::Message(
+                "Invalid trivium-tags-json annotation at column 5. Expected a JSON array of strings.".into(),
+            )
         })?
     } else {
         Vec::new()

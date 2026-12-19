@@ -85,9 +85,9 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
         concat!(
             "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id\r\n",
             "0,0,0,,[],0,\"keep\r\nthis\"\r\n",
-            "0,0,2,,[],0,excluded,phantom\r\n",
+            "0,0,private-flag,,[],0,excluded,phantom\r\n",
             "0,0,1,without-tags\r\n",
-            "0,0,0,,,0,invalid-tags\r\n",
+            "0,0,0,,\"\"\"private-tag\"\"\",0,invalid-tags\r\n",
             "0,0,0,,[],0,last\r\n",
         ),
     )
@@ -99,6 +99,13 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
     let omitted = preview_import(payload(&path, options.clone())).unwrap();
     assert_eq!(omitted.rows.len(), 5);
     assert_eq!(omitted.columns[7], "column 8");
+    let options = ImportOptions {
+        excluded_columns: vec![
+            (2, "trivium-critical".into()),
+            (4, "trivium-tags-json".into()),
+        ],
+        ..options
+    };
     let request = serde_json::from_value(serde_json::json!({
         "path": path,
         "restore_annotations": true,
@@ -111,9 +118,7 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
         [
             "trivium-safe",
             "trivium-suspicious",
-            "trivium-critical",
             "trivium-memo",
-            "trivium-tags-json",
             "trivium-bookmarked",
             "id"
         ]
@@ -156,7 +161,11 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
         .collect();
     assert_eq!(preview.rows, imported_rows);
     assert_eq!(preview.rows.len(), 3);
-    assert!(preview.rows[1][4].is_none());
+    assert!(preview.rows[1][3].is_none());
+    let journal = store
+        .project_dir(&imported.id)
+        .join(trivium_engine::import::diagnostics::ISSUES_FILE);
+    assert!(!fs::read_to_string(journal).unwrap().contains("private-"));
     let report = imported.import_report.unwrap();
     assert_eq!(report.skipped_records, 2);
     for issue in report
@@ -164,6 +173,7 @@ fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics()
         .iter()
         .filter(|issue| issue.reason.starts_with("Invalid restored annotation"))
     {
+        assert!(!issue.reason.contains("private-"));
         assert!(preview.warnings.contains(&format!(
             "CSV line {}: {}",
             issue.source_record.unwrap(),
