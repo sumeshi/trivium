@@ -15,7 +15,11 @@ pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<Stri
         .columns
         .iter()
         .map(|column| {
-            let header = if source.is_json() && !keep_pointers {
+            let header = if keep_pointers || column.source.is_empty() {
+                &column.source
+            } else if !column.needs_source_identity() {
+                &column.label
+            } else if source.is_json() {
                 column.source.strip_prefix('/').unwrap_or(&column.source)
             } else {
                 &column.source

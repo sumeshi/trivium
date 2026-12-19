@@ -99,6 +99,7 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
     assert_eq!(meta.columns.len(), 2);
     assert_eq!(meta.columns[0].source, duplicate);
     assert_eq!(meta.columns[0].source_position, Some(3));
+    assert_eq!(meta.columns[0].source_occurrence, Some(2));
     assert_eq!(meta.columns[1].source_position, None);
     assert_eq!(meta.columns[1].id, "c000002");
     assert_eq!(meta.columns[1].order, 1);
@@ -110,6 +111,16 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
         read_original_records(&store.project_dir(&meta.id)).unwrap(),
         [json!(["value2", "value23"])]
     );
+
+    // A saved projection can identify the source position without the occurrence.
+    trivium_engine::storage::update_project_meta(&store.project_dir(&meta.id), |saved| {
+        saved.columns[0].label = duplicate.clone();
+        saved.columns[0].source_occurrence = None;
+    })
+    .unwrap();
+    let reopened = store.try_find(&meta.id).unwrap().unwrap();
+    assert_eq!(reopened.columns[0].label, format!("{duplicate} (column 3)"));
+    assert_eq!(reopened.columns[0].source_occurrence, None);
 
     let mut changed = headers.clone();
     changed[23] = "col22".into();

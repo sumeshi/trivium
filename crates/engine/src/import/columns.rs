@@ -4,87 +4,86 @@ use crate::{models::ColumnMeta, search::fold_case};
 
 use super::column_id;
 
-/// Count exact occurrences before projection. Query scopes also need to know
-/// when different source names collide under Unicode case folding.
 pub(crate) fn identify(sources: &[String], json: bool) -> Vec<ColumnMeta> {
-    let mut exact = HashMap::new();
-    let labels: Vec<_> = sources
+    let mut columns: Vec<_> = sources
         .iter()
-        .map(|s| {
-            if json {
-                s.strip_prefix('/').unwrap_or(s)
+        .enumerate()
+        .map(|(order, source)| ColumnMeta {
+            id: column_id(order),
+            label: if json {
+                source.strip_prefix('/').unwrap_or(source).to_owned()
             } else {
-                s.as_str()
-            }
+                source.clone()
+            },
+            source: source.clone(),
+            source_position: None,
+            source_occurrence: None,
+            order,
         })
         .collect();
-    let mut names = HashMap::new();
-    for (source, label) in sources.iter().zip(&labels) {
-        exact.entry(source).or_insert((0, 0)).0 += 1;
-        *names.entry(fold_case(label)).or_insert(0) += 1;
-    }
-    sources
-        .iter()
-        .zip(labels)
-        .enumerate()
-        .map(|(order, (source, name))| {
-            let position = order + 1;
-            let mut label = name.to_owned();
-            let unnamed = blank(name);
-            let (total, seen) = exact.get_mut(source).unwrap();
-            *seen += 1;
-            let source_position = (unnamed || *total > 1).then_some(position);
-            let source_occurrence = (names[&fold_case(name)] > 1).then_some(*seen);
-            if unnamed {
-                label = format!("column {position}");
-            }
-            if unnamed || source_occurrence.is_some() {
-                let suffix = if unnamed {
-                    " (unnamed)".to_string()
-                } else {
-                    format!(" (column {position})")
-                };
-                while names.contains_key(fold_case(&label).as_ref()) {
-                    label.push_str(&suffix);
-                }
-            }
-            ColumnMeta {
-                id: column_id(order),
-                label,
-                source: source.clone(),
-                source_position,
-                source_occurrence,
-                order,
-            }
-        })
-        .collect()
+    resolve_names(&mut columns);
+    columns
 }
 
-/// Saved schemas may still contain raw duplicate labels. Keep stored IDs and
-/// paths intact, and never infer a new position for an already projected field.
+/// Only upgrade raw headings. Custom labels and already resolved names are
+/// part of the saved schema, even if two aliases happen to be identical.
 pub(crate) fn resolve_saved(columns: &mut [ColumnMeta]) {
-    let mut seen = HashSet::new();
-    if columns.iter().any(ColumnMeta::needs_source_identity)
-        || columns
-            .iter()
-            .all(|c| !blank(&c.label) && seen.insert(fold_case(&c.label)))
-    {
+    if columns.iter().any(|c| {
+        c.source_occurrence.is_some()
+            || (!blank(&c.source)
+                && c.label != c.source
+                && c.source.strip_prefix('/') != Some(c.label.as_str()))
+    }) {
         return;
     }
-    let names: Vec<_> = columns
-        .iter()
-        .map(|c| {
-            if c.source.is_empty() {
-                String::new()
-            } else {
-                c.label.clone()
-            }
-        })
-        .collect();
-    for (column, resolved) in columns.iter_mut().zip(identify(&names, false)) {
-        column.label = resolved.label;
-        column.source_position = resolved.source_position;
-        column.source_occurrence = resolved.source_occurrence;
+    let mut seen = HashSet::new();
+    if columns.iter().any(|c| {
+        blank(&c.label)
+            || (c.source_position.is_some() && c.label == c.source)
+            || (c.source_position.is_none() && blank(&c.source))
+            || !seen.insert(fold_case(&c.label))
+    }) {
+        resolve_names(columns);
+    }
+}
+
+/// Count exact occurrences before projection. Query scopes also need to know
+/// when different source names collide under Unicode case folding.
+fn resolve_names(columns: &mut [ColumnMeta]) {
+    let mut exact = HashMap::new();
+    let mut names = HashMap::new();
+    for column in columns.iter() {
+        exact.entry(column.source.clone()).or_insert((0, 0)).0 += 1;
+        if !blank(&column.source) {
+            *names
+                .entry(fold_case(&column.label).into_owned())
+                .or_insert(0) += 1;
+        }
+    }
+    for column in columns {
+        let position = column.source_position.unwrap_or(column.order + 1);
+        let unnamed = blank(&column.source) || blank(&column.label);
+        let (total, seen) = exact.get_mut(&column.source).unwrap();
+        *seen += 1;
+        if unnamed || *total > 1 {
+            column.source_position = Some(position);
+        }
+        if *total > 1 || (!unnamed && names[fold_case(&column.label).as_ref()] > 1) {
+            // An older projection may have omitted earlier occurrences.
+            column.source_occurrence = (position == column.order + 1).then_some(*seen);
+        }
+        if !column.needs_source_identity() {
+            continue;
+        }
+        let suffix = if unnamed {
+            column.label = format!("column {position}");
+            " (unnamed)".to_string()
+        } else {
+            format!(" (column {position})")
+        };
+        while names.contains_key(fold_case(&column.label).as_ref()) {
+            column.label.push_str(&suffix);
+        }
     }
 }
 
