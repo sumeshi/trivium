@@ -77,6 +77,30 @@ fn empty_csv_warns_without_rejecting_a_header_only_file_or_a_partial_sample() {
 }
 
 #[test]
+fn only_excluding_a_restored_annotation_needs_a_preview_notice() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("annotations.csv");
+    fs::write(&path, "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,id\n0,0,0,note,[],0,1\n").unwrap();
+    for (restore, excluded, notice) in [
+        (true, vec![(3, "trivium-memo")], true),
+        (false, vec![(3, "trivium-memo")], false),
+        (true, vec![(6, "id")], false),
+        (true, vec![], false),
+    ] {
+        let preview = preview_import(serde_json::from_value(serde_json::json!({
+            "path":path,"restore_annotations":restore,"importOptions":{"excludedColumns":excluded}
+        })).unwrap()).unwrap();
+        assert_eq!(
+            preview
+                .warnings
+                .iter()
+                .any(|s| s.contains("Annotations are restored")),
+            notice
+        );
+    }
+}
+
+#[test]
 fn restoring_annotations_in_csv_preview_matches_recovered_rows_and_diagnostics() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("annotations.csv");
