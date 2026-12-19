@@ -545,6 +545,34 @@ test("import progress is per file while tab and Recent updates are batched", asy
   controller.dispose();
 });
 
+test("refresh during import publishes committed tabs once and respects later closes and deletions", async () => {
+  const { backend, projects } = fixture();
+  const fourth = deferred();
+  backend.deleteProject = async id => { projects.splice(projects.findIndex(p => p.meta.id === id), 1); };
+  const create = backend.createProject;
+  const prompts: string[] = [];
+  const controller = createProjectController(backend, undefined, async (_, name) => { prompts.push(name); return false; });
+  backend.createProject = async args => {
+    const project = await create(args);
+    if (args.path === "third" || args.path === "fourth") project.meta.source_sha256 = "a".repeat(64);
+    if (args.path === "fourth") await fourth.promise;
+    return project;
+  };
+  controller.setPendingFiles(["first", "second", "third", "fourth"]);
+  const importing = controller.createProjects();
+  await turn();
+  await controller.loadProjects(true);
+  assert.deepEqual(get(controller.state).openProjectIds, ["first", "second", "third"]);
+  assert.deepEqual(get(controller.state).projects.map(p => p.meta.id), ["third", "second", "first"]);
+  await controller.closeProject("third");
+  await controller.deleteProject("third");
+  fourth.resolve();
+  await importing;
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(get(controller.state).openProjectIds, ["first", "second", "fourth"]);
+  controller.dispose();
+});
+
 test("an import batch only checks duplicates against tabs that are still open", async () => {
   const { backend } = fixture();
   const prompts: string[] = [];

@@ -74,6 +74,7 @@ export function createProjectController(
   let navigationRevision = 0;
   let pendingListEdits: Map<string, MetadataPatch> | null = null;
   let importRequestId: string | null = null;
+  let refreshDuringImport: (() => void) | null = null;
   const deletingProjects = new Set<string>();
   const temporaryProjects = new Map<string, ProjectSummary>();
   const pendingTemporaryDiscards = new Set<string>();
@@ -195,6 +196,7 @@ export function createProjectController(
   async function loadProjects(force = false) {
     if (disposed) return;
     if (get(state).projectsLoaded && !force) return;
+    if (refreshDuringImport) return refreshDuringImport();
     const edits = new Map<string, MetadataPatch>();
     pendingListEdits = edits;
     state.update((value) => ({ ...value, isLoadingProjects: true, projectsError: "" }));
@@ -434,18 +436,18 @@ export function createProjectController(
       }
       const added = result.imported.slice(publishedProjects).reverse();
       publishedProjects = result.imported.length;
-      const ids = new Set(added.map(project => project.meta.id));
-      pendingListEdits = null;
       state.update(value => {
-        const openProjectIds = [...new Set([...value.openProjectIds, ...tabs.keys()])];
+        const openProjectIds = [...value.openProjectIds, ...tabs.keys()];
         if (value.openProjectIds === indexedTabs) indexedTabs = openProjectIds;
-        return { ...value, openProjectIds, isLoadingProjects: false,
-          projects: [...added, ...value.projects.filter(item => !ids.has(item.meta.id))],
-          importFailures };
+        return { ...value, openProjectIds, projects: [...added, ...value.projects], importFailures };
       });
       tabs.clear();
     }
-    state.update((value) => ({ ...value, creating: true, cancellingImport: false, importFailures: [] }));
+    // Recent and the tab strip must see each import at the same time, after any duplicate prompt.
+    let refreshRequested = pendingListEdits !== null;
+    pendingListEdits = null;
+    refreshDuringImport = () => { refreshRequested = true; publish(); };
+    state.update((value) => ({ ...value, creating: true, cancellingImport: false, isLoadingProjects: false, importFailures: [] }));
     try {
       for (const [index, path] of paths.entries()) {
         if (disposed || get(state).cancellingImport) break;
@@ -466,8 +468,7 @@ export function createProjectController(
               ...(columns && { expectedColumns: columns.sources }),
             },
           });
-          result.imported.push(summary);
-          if (disposed) continue;
+          if (disposed) { result.imported.push(summary); break; }
           importRequestId = null;
           let open = true;
           try {
@@ -483,7 +484,8 @@ export function createProjectController(
             open = false;
             result.openError = errorMessage(error, "Could not confirm opening the duplicate project.");
           }
-          if (disposed) continue;
+          result.imported.push(summary);
+          if (disposed) break;
           if (open) {
             lastOpened = summary.meta.id;
             tabs.set(lastOpened, summary);
@@ -500,6 +502,7 @@ export function createProjectController(
       }
       if (disposed) return result;
       publish();
+      refreshDuringImport = null;
       // A reply that won the race with cancellation has already committed.
       // Only keep failures and files without a settled import for retry.
       const remaining = paths.slice(result.imported.length + result.failures.length);
@@ -517,7 +520,7 @@ export function createProjectController(
       } else resetPending();
       // A user may navigate or start a note while importing. Keep the new tabs
       // available without replacing a newer choice or a view with an unsaved draft.
-      if (result.imported.length) {
+      if (result.imported.length || refreshRequested) {
         if (lastOpened && navigationAtStart === navigationRevision && get(state).openProjectIds.includes(lastOpened) && canAutoNavigate()) {
           try { await loadProjectDetail(lastOpened); }
           catch (error) { result.openError = errorMessage(error, "Could not open the imported project."); }
@@ -527,6 +530,7 @@ export function createProjectController(
       }
       return result;
     } finally {
+      refreshDuringImport = null;
       importProgress.set(null);
       if (!disposed) state.update((value) => ({ ...value, creating: false, cancellingImport: false }));
     }
