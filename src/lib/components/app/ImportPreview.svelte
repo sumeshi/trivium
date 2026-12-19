@@ -41,7 +41,8 @@
     }
   }
   $: columns = sources.map((_, index) => String(index));
-  $: names = columnDisplayNames(sources.map(source => isCsvSource(path ?? '') ? source : source.slice(1)));
+  $: sourceNames = isCsvSource(path ?? '') ? sources : sources.map(source => source.slice(1));
+  $: names = columnDisplayNames(sourceNames);
   $: labels = new Map(columns.map((id, index) => [id, names[index]]));
   $: excluded = new Set(selection?.excluded.map(([index]) => String(index)));
   function chooseColumns(ids: Set<string>) {
@@ -70,7 +71,15 @@
       matching = false;
     }
   }
-  $: headings = columnDisplayNames($state.result?.columns ?? []);
+  let headings: string[] = [];
+  $: if (!choosing) {
+    const shown = $state.result?.columns ?? [];
+    headings = columns.filter(id => !excluded.has(id)).slice(0, shown.length).map((id, position) => {
+      const index = Number(id);
+      const heading = shown[position];
+      return sourceNames[index].length > heading.length ? `${heading} (column ${index + 1})` : names[index];
+    });
+  }
   $: fileName = importFileName(path ?? '');
   $: suggestion = $state.result?.suggestedDelimiter;
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };

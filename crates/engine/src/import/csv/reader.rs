@@ -30,7 +30,8 @@ pub(crate) use quotes::{complete_prefix, QuoteCheckedReader};
 pub(super) struct Prepared {
     pub reader: csv::Reader<Box<dyn Read>>,
     pub columns: Vec<ColumnMeta>,
-    pub header_width: usize,
+    pub source_width: usize,
+    pub source_indices: Vec<usize>,
     pub restore_annotations: bool,
     pub report: ImportReport,
     pub positions: PhysicalPositions,
@@ -252,15 +253,12 @@ pub(super) fn prepare(
             super::NO_READABLE_COLUMNS.into(),
         ));
     }
-    let columns = headers
+    let generated = |index: usize| !options.has_headers || headers[index].is_empty();
+    let mut columns = headers
         .iter()
         .enumerate()
         .map(|(order, header)| {
-            let generated = !options.has_headers || header.is_empty();
-            if generated {
-                report.generated_columns += 1;
-            }
-            let label = if generated {
+            let label = if generated(order) {
                 format!("column {}", order + 1)
             } else {
                 header.to_owned()
@@ -277,8 +275,11 @@ pub(super) fn prepare(
             }
         })
         .collect();
+    let source_indices = options.select_columns(&mut columns, original_width)?;
+    report.generated_columns = source_indices.iter().filter(|&&i| generated(i)).count();
     Ok(Prepared {
-        header_width: original_width,
+        source_width: headers.len(),
+        source_indices,
         reader,
         columns,
         restore_annotations,

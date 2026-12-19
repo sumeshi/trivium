@@ -385,7 +385,11 @@ impl CsvImporter {
                 self.diagnostics.as_ref(),
                 self.header_line,
                 ImportIssueAction::Repaired,
-                format!("Generated names for {generated} columns; source values were retained."),
+                if generated == 1 {
+                    "Generated a name for one column.".into()
+                } else {
+                    format!("Generated names for {generated} columns.")
+                },
             );
         }
     }

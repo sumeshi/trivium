@@ -100,7 +100,10 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
     assert_eq!(meta.columns[0].source, duplicate);
     assert_eq!(meta.columns[1].id, "c000002");
     assert_eq!(meta.columns[1].order, 1);
-    assert_eq!(meta.import_report.unwrap().excluded_column_count, Some(22));
+    let report = meta.import_report.unwrap();
+    assert_eq!(report.excluded_column_count, Some(22));
+    assert_eq!(report.generated_columns, 0);
+    assert_eq!(report.issue_count, 0);
     assert_eq!(
         read_original_records(&store.project_dir(&meta.id)).unwrap(),
         [json!(["value2", "value23"])]
@@ -146,7 +149,9 @@ fn excluding_csv_fields_preserves_original_width_checks_and_recovery() {
     assert_eq!(project.meta.columns[1].label, "column 3");
     assert_eq!(text(&store, &project, 1, 1), None);
     assert_eq!(text(&store, &project, 2, 2).as_deref(), Some("late"));
-    assert_eq!(project.meta.import_report.unwrap().repaired_records, 2);
+    let report = project.meta.import_report.unwrap();
+    assert_eq!(report.repaired_records, 2);
+    assert_eq!(report.generated_columns, 3);
 }
 
 #[test]

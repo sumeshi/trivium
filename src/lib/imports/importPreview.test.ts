@@ -157,7 +157,7 @@ test('the preview starts collapsed and suggestions require explicit selection', 
 const Preview=await compileHeadless('app/ImportPreview');
 const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
 const calls=[];
-const backend={previewImport:async args=>{calls.push(args);return {columns:['a','b'],rows:[['1','2']],encoding:'utf-8',bom:false,truncated:true,suggestedDelimiter:'\t',warnings:[]};},cancelRequest:async()=>0};
+const backend={previewImport:async args=>{calls.push(args);return {columnSources:['a','b'],columns:['a','b'],rows:[['1','2']],encoding:'utf-8',bom:false,truncated:true,suggestedDelimiter:'\t',warnings:[]};},cancelRequest:async()=>0};
 const options={encoding:'auto',hasHeaders:true,recover:false};
 const component=await mountHeadless(Preview,{preview:createImportPreview(backend),path:'/logs/a.csv',delimiter:'',options});
 const {cellText}=component.$capture_state();
@@ -177,11 +177,26 @@ assert.deepEqual(options,{encoding:'auto',hasHeaders:true,recover:false});
 component.$inject_state({expanded:false});await tick();component.$destroy();
 `));
 
+test('the picker and preview retain source positions when duplicate columns are excluded', () => runSvelteTest(String.raw`
+const Preview=await compileHeadless('app/ImportPreview');
+const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
+const sources=['time','ip','ip','ip','column 6',''];
+const selection={sources,excluded:[[0,'time'],[2,'ip']]};
+const backend={previewImport:async()=>({columnSources:sources,columns:['ip','ip','column 6','column 6'],rows:[],warnings:[]})};
+const component=await mountHeadless(Preview,{preview:createImportPreview(backend),path:'events.csv',selection,
+  options:{encoding:'auto',hasHeaders:true,recover:false}});
+component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
+const {headings,labels}=component.$capture_state();
+assert.deepEqual(headings,['ip (column 2)','ip (column 4)','column 6','column 6 (unnamed)']);
+assert.deepEqual(headings,['1','3','4','5'].map(id=>labels.get(id)));
+component.$destroy();
+`));
+
 test('an explicit reselection refreshes a changed file at the same path and labels blank headings', () => runSvelteTest(String.raw`
 const Preview=await compileHeadless('app/ImportPreview');
 const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
 let scans=0, value='before';
-const backend={previewImport:async()=>{scans++;return {columns:['','  ','host'],rows:[['a','b',value]],warnings:[]};},cancelRequest:async()=>0};
+const backend={previewImport:async()=>{scans++;return {columnSources:['','  ','host'],columns:['column 1','  ','host'],rows:[['a','b',value]],warnings:[]};},cancelRequest:async()=>0};
 const props={path:'/logs/events.csv',options:{encoding:'auto',hasHeaders:true,recover:false}};
 const component=await mountHeadless(Preview,{preview:createImportPreview(backend),...props,selectionRevision:1});
 const settle=async()=>{await tick();await new Promise(r=>setImmediate(r));await tick();};
