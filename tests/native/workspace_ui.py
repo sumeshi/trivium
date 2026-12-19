@@ -217,7 +217,16 @@ class WorkspaceView(WebView):
 
     def write(self, selector: str, value: str, index: int = 0) -> None:
         element = self.node(selector, index)
-        if value:
+        if value and selector == '[aria-label="Search rows"]':
+            # Slow WebDriver keystrokes can outlast the debounce and submit a partial query.
+            self.script("""
+              const [field, query] = arguments;
+              field.focus();
+              if (document.activeElement !== field || field.readOnly) throw Error("Search is not editable");
+              field.value = query;
+              field.dispatchEvent(new Event("input", {bubbles: true}));
+            """, element, value)
+        elif value:
             self.request("POST", self.route(f"element/{element[ELEMENT]}/clear"), {})
             self.request("POST", self.route(f"element/{element[ELEMENT]}/value"), {"text": value})
         else:
