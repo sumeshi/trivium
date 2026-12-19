@@ -15,13 +15,17 @@ pub const LITERAL: u8 = 2;
 pub const STRING: u8 = 3;
 pub const PARENT: u8 = 4;
 pub const MIXED: u8 = 5;
+pub const MIXED_PARENT: u8 = 6;
+
+pub fn has_children(kind: u8) -> bool {
+    matches!(kind, PARENT | MIXED_PARENT)
+}
 
 pub fn grouped(previous: u8, next: u8) -> u8 {
     match (previous, next) {
-        // A parent in any row protects its descendants throughout the group.
-        (PARENT, _) | (_, PARENT) => PARENT,
         (MISSING, kind) | (kind, MISSING) => kind,
         (a, b) if a == b => a,
+        (a, b) if has_children(a) || has_children(b) => MIXED_PARENT,
         _ => MIXED,
     }
 }
@@ -56,7 +60,7 @@ pub(super) fn cell_kind(tag: u8, value: &AnyValue) -> Result<&'static str> {
         MISSING => "missing",
         STRING => "string",
         PARENT => "object",
-        MIXED => "mixed",
+        MIXED | MIXED_PARENT => "mixed",
         // Only a known JSON literal can be classified by its spelling.
         LITERAL => match super::anyvalue_text(value).as_deref() {
             None => "null",

@@ -108,13 +108,15 @@ impl Cells<'_> {
         let fields = self.fields;
         let mut event = String::new();
         let mut append = |index: usize, kind: u8, text: &str| -> Result<(), AppError> {
-            if kind == json_kind::PARENT && fields.incomplete.contains(&fields.columns[index].id) {
+            if json_kind::has_children(kind)
+                && fields.incomplete.contains(&fields.columns[index].id)
+            {
                 return Ok(());
             }
             let value = match kind {
                 json_kind::STRING => event_text(text, true),
                 json_kind::CSV => event_text(text, false),
-                json_kind::MIXED => Cow::Owned(format!(
+                json_kind::MIXED | json_kind::MIXED_PARENT => Cow::Owned(format!(
                     "{} (mixed types)",
                     serde_json::to_string(text).unwrap()
                 )),

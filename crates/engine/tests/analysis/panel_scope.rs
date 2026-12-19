@@ -442,6 +442,53 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
 }
 
 #[test]
+fn mixed_object_groups_preserve_type_and_protect_hidden_children() {
+    let (root, store) = common::workspace();
+    let path = root.path().join("mixed.jsonl");
+    fs::write(
+        &path,
+        r#"{"t":"2026-03-01T00:00:00Z","v":{"u":null}}
+{"t":"2026-03-01T00:00:01Z","v":"{\"u\":null}"}
+"#,
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let job = JobContext::none();
+    let groups = ops::group::open_group_csv(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectId":project_id, "groupColumns":[ids["/v"],ids["/v/u"]], "timeColumn":ids["/t"]
+        }))
+        .unwrap(),
+        &job,
+    )
+    .unwrap()
+    .meta;
+    let rows = common::rows(&store, groups.id);
+    let parent = &groups.columns[0].id;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].cells[parent].kind, "mixed");
+    let event = |fields| {
+        let query = || LogQuery {
+            project_id: groups.id,
+            time: Some(groups.columns[3].id.clone()),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
+        let count = count_log(&store, query(), &job).unwrap();
+        let timeline = open_logs_csv(&store, timeline_input(query(), count, fields), &job).unwrap();
+        let rows = common::rows(&store, timeline.meta.id);
+        common::cell_text(&rows[0], &timeline.meta.columns[3].id)
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(event(vec![parent.clone()]), "");
+    assert!(event(vec![parent.clone(), groups.columns[1].id.clone()])
+        .starts_with(r#"v="{\"u\":null}" (mixed types)"#));
+}
+
+#[test]
 fn grouped_and_nearby_timelines_only_suppress_nonempty_objects_with_hidden_children() {
     use trivium_engine::ops::{group::open_group_csv, nearby::open_nearby_csv};
     use trivium_engine::project_io::{read_project_dataframe, INTERNAL_JSON_TYPES};
