@@ -242,8 +242,16 @@ pub(super) fn finish_result<'a>(
     } else {
         Vec::new()
     };
-    let map_columns =
-        source.datetime_formats.is_some() || track_annotations || !json_parents.is_empty();
+    let positions: HashMap<_, _> = source
+        .columns
+        .iter()
+        .filter(|c| c.source_position.is_some())
+        .map(|c| (&c.id, c))
+        .collect();
+    let map_columns = source.datetime_formats.is_some()
+        || track_annotations
+        || !json_parents.is_empty()
+        || !positions.is_empty();
     if flags.is_none() && !map_columns {
         return Ok(result);
     }
@@ -264,9 +272,13 @@ pub(super) fn finish_result<'a>(
         let known: HashSet<_> = annotations.known.into_iter().collect();
         let mut formats = BTreeMap::new();
         let mut mapped = Vec::new();
+        let mut positioned = Vec::new();
         let mut remap = HashMap::new();
         for (original, derived) in source_columns.zip(&result.meta.columns) {
             let Some(id) = original else { continue };
+            if let Some(column) = positions.get(id).filter(|c| c.source == derived.source) {
+                positioned.push((derived.order, *column));
+            }
             if !json_parents.is_empty() {
                 remap.insert(id, &derived.id);
             }
@@ -290,8 +302,13 @@ pub(super) fn finish_result<'a>(
                 .unwrap_or_default();
             parents.push((id.clone(), retained));
         }
-        if !formats.is_empty() || track_annotations || !parents.is_empty() {
+        if !formats.is_empty() || track_annotations || !parents.is_empty() || !positioned.is_empty()
+        {
             update_project_meta(&store.project_dir(&pending.id), |meta| {
+                for (index, original) in positioned {
+                    meta.columns[index].source_position = original.source_position;
+                    meta.columns[index].label.clone_from(&original.label);
+                }
                 if !formats.is_empty() {
                     meta.datetime_formats = Some(formats);
                 }

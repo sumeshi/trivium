@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use crate::models::ProjectMeta;
+use crate::{import::csv::duplicate_headers, models::ProjectMeta};
 
 pub(crate) const ANNOTATION_COLUMNS: [&str; 6] = [
     "trivium-safe",
@@ -50,11 +50,6 @@ fn leading_block(headers: &[&str]) -> bool {
             .iter()
             .zip(ANNOTATION_COLUMNS)
             .all(|(actual, canonical)| matches_header(actual, canonical))
-}
-
-fn duplicate_headers<'a>(headers: impl Iterator<Item = &'a str>) -> HashSet<&'a str> {
-    let mut seen = HashSet::new();
-    headers.filter(|name| !seen.insert(*name)).collect()
 }
 
 pub(crate) fn leading_annotation_width<'a>(

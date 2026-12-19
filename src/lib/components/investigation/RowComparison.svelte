@@ -21,7 +21,7 @@
   const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, columns_meta, project } = projectDetail;
-  const labels = columnPickerLabels(columns, new Map(columns_meta.map(c => [c.id, c.label])));
+  const labels = columnPickerLabels(columns, columns_meta);
   const projectId = project.meta.id;
   const pageSize = 8;
   let rows: ComparedRow[] = [];

@@ -29,6 +29,7 @@ fn stored_object_values_keep_distinct_null_missing_and_scalar_cells() {
         id: "c000001".into(),
         label: "context".into(),
         source: "/context".into(),
+        source_position: None,
         order: 0,
     }];
     let builder = CellColumns::new(&df, &columns);

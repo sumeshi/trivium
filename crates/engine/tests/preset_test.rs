@@ -451,6 +451,42 @@ fn matching_duplicate_header_schemas_preserve_their_source_positions() {
 }
 
 #[test]
+fn presets_cannot_move_a_rule_to_a_different_copy_of_the_same_header() {
+    let (root, store) = common::workspace();
+    let input = root.path().join("ip.csv");
+    let destination = root.path().join("hunt.json");
+    fs::write(&input, "time,ip,ip,ip\n00:01,a,b,c\n00:02,b,a,c\n").unwrap();
+    let project = |drop: &[usize]| {
+        let mut payload = common::import_payload(&input);
+        payload.import_options = Some(trivium_engine::import::options::ImportOptions {
+            excluded_columns: drop.iter().map(|&i| (i, "ip".into())).collect(),
+            ..Default::default()
+        });
+        ops::projects::create_project(&store, payload)
+            .unwrap()
+            .meta
+            .id
+    };
+    for (saved, other) in [
+        (project(&[2]), project(&[1])),
+        (project(&[2, 3]), project(&[1, 3])),
+    ] {
+        for mut settings in [
+            serde_json::json!({"condition":{"column":"c000002","op":"eq","values":["a"]}}),
+            serde_json::json!({"filters":{"search":"c000002:a","searchColumns":[],"flagFilter":"all","bookmarkedOnly":false}}),
+        ] {
+            settings["projectId"] = serde_json::json!(saved);
+            settings["destination"] = serde_json::json!(destination);
+            settings["allowOverwrite"] = true.into();
+            save_preset(&store, serde_json::from_value(settings).unwrap()).unwrap();
+            assert!(load_preset(&store, load_payload(Some(saved), &destination)).is_ok());
+            let error = load_preset(&store, load_payload(Some(other), &destination)).unwrap_err();
+            assert!(error.to_string().contains("Preset"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn an_unmapped_id_never_silently_binds_to_an_extra_target_column() {
     let (root, store, id_a, _id_b, ids) = setup();
     let destination = root.path().join("preset.json");

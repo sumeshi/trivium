@@ -237,6 +237,7 @@ fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {
         id: String::new(),
         label: trace.to_owned(),
         source: format!("/{trace}"),
+        source_position: None,
         order: 0,
     };
     std::iter::once(provenance)

@@ -254,7 +254,7 @@ pub(super) fn prepare(
         ));
     }
     let generated = |index: usize| !options.has_headers || headers[index].is_empty();
-    let mut columns = headers
+    let mut columns: Vec<_> = headers
         .iter()
         .enumerate()
         .map(|(order, header)| {
@@ -271,10 +271,21 @@ pub(super) fn prepare(
                     header.to_owned()
                 },
                 label,
+                source_position: None,
                 order,
             }
         })
         .collect();
+    let duplicates: std::collections::HashSet<_> =
+        super::duplicate_headers(columns.iter().map(|c| c.source.as_str()))
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    for column in &mut columns {
+        if column.source.trim().is_empty() || duplicates.contains(&column.source) {
+            column.source_position = Some(column.order + 1);
+        }
+    }
     let source_indices = options.select_columns(&mut columns, original_width)?;
     report.generated_columns = source_indices.iter().filter(|&&i| generated(i)).count();
     Ok(Prepared {

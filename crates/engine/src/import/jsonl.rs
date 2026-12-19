@@ -211,6 +211,7 @@ impl JsonImporter {
                             id: column_id(order),
                             label: pointer_label(pointer),
                             source: pointer.to_owned(),
+                            source_position: None,
                             order,
                         });
                     })?;

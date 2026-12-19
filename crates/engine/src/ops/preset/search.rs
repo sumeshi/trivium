@@ -26,8 +26,9 @@ pub(super) fn validate_qualified_search(
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
         let positional =
             actual.id.eq_ignore_ascii_case(column) || saved.id.eq_ignore_ascii_case(column);
-        if actual.source != saved.source
-            && (positional || !same_named_search_source(saved, actual, original, columns))
+        if actual.source_position != saved.source_position
+            || (actual.source != saved.source
+                && (positional || !same_named_search_source(saved, actual, original, columns)))
         {
             return Err(AppError::Message(format!(
                 "Preset search column {column} refers to a different source. Use source column names."

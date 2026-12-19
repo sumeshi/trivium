@@ -216,12 +216,30 @@ fn resolve_columns(
     let same_sources = preset
         .columns
         .iter()
-        .map(|column| &column.source)
-        .eq(target.iter().map(|column| &column.source));
+        .map(ColumnMeta::source_key)
+        .eq(target.iter().map(ColumnMeta::source_key));
+    let mut targets = HashMap::new();
     let joined_scope = if same_sources {
         None
     } else {
-        remap_implicit_join_order(preset, target)?
+        // Only an unambiguous source can be remapped across different layouts.
+        let mut seen = HashSet::new();
+        for column in target {
+            targets
+                .entry(column.source.as_str())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(column));
+        }
+        for saved in &preset.columns {
+            if let Some(slot) = targets.get_mut(saved.source.as_str()) {
+                if !seen.insert(&saved.source)
+                    || slot.is_some_and(|c| c.source_key() != saved.source_key())
+                {
+                    *slot = None;
+                }
+            }
+        }
+        remap_implicit_join_order(preset, target, &targets)?
     };
     if let Some(filters) = &preset.filters {
         let original = (!same_sources).then_some(preset.columns.as_slice());
@@ -249,52 +267,32 @@ fn resolve_columns(
             .flat_map(|widths| widths.keys())
             .cloned(),
     );
-    let mut ids = HashSet::new();
-    if preset
-        .columns
-        .iter()
-        .any(|column| !ids.insert(column.id.to_lowercase()))
-    {
-        return Err(AppError::Message("Invalid preset column mapping.".into()));
+    let mut ids = HashMap::new();
+    for (index, column) in preset.columns.iter().enumerate() {
+        if ids.insert(column.id.to_lowercase(), index).is_some() {
+            return Err(AppError::Message("Invalid preset column mapping.".into()));
+        }
     }
     let mut mapping = HashMap::new();
     let mut missing = Vec::new();
     for reference in references {
-        let key = reference.to_lowercase();
-        let resolved = if let Some(index) = preset
-            .columns
-            .iter()
-            .position(|column| column.id.to_lowercase() == key)
-        {
-            let source = &preset.columns[index].source;
-            if same_sources {
-                Some(&target[index])
-            } else {
-                let mut matches = target.iter().filter(|column| &column.source == source);
-                let first = matches.next();
-                if first.is_none()
-                    || matches.next().is_some()
-                    || preset
-                        .columns
-                        .iter()
-                        .filter(|column| &column.source == source)
-                        .count()
-                        != 1
-                {
-                    return Err(AppError::Message(format!(
-                        "Preset column is missing or ambiguous: {source}"
-                    )));
-                }
-                first
-            }
-        } else {
-            None
-        };
-        if let Some(column) = resolved {
-            mapping.insert(reference, column.id.clone());
-        } else {
+        let Some(&index) = ids.get(&reference.to_lowercase()) else {
             missing.push(reference);
-        }
+            continue;
+        };
+        let column = if same_sources {
+            &target[index]
+        } else {
+            let source = &preset.columns[index].source;
+            targets
+                .get(source.as_str())
+                .copied()
+                .flatten()
+                .ok_or_else(|| {
+                    AppError::Message(format!("Preset column is missing or ambiguous: {source}"))
+                })?
+        };
+        mapping.insert(reference, column.id.clone());
     }
     let remap = |column: &mut String| {
         if let Some(id) = mapping.get(column.as_str()) {
@@ -337,6 +335,7 @@ fn resolve_columns(
 fn remap_implicit_join_order(
     preset: &PresetFile,
     target: &[ColumnMeta],
+    targets: &HashMap<&str, Option<&ColumnMeta>>,
 ) -> Result<Option<Vec<String>>, AppError> {
     if !preset
         .filters
@@ -346,29 +345,22 @@ fn remap_implicit_join_order(
     {
         return Ok(None);
     }
-    let mut targets = HashMap::new();
-    for column in target {
-        targets
-            .entry(column.source.as_str())
-            .and_modify(|known| *known = None)
-            .or_insert(Some(column.id.as_str()));
-    }
-
     // An all-column scope stays all columns. Join shared fields in the saved
     // order, then any newly introduced fields in destination order.
     let mut used = HashSet::new();
     let mut ordered = Vec::with_capacity(target.len());
     for column in &preset.columns {
-        let Some(id) = targets.get(column.source.as_str()) else {
+        let Some(target) = targets.get(column.source.as_str()) else {
             continue;
         };
-        let Some(id) = id.filter(|id| used.insert(*id)) else {
+        let Some(target) = target else {
             return Err(AppError::Message(format!(
                 "Preset join column is ambiguous: {}",
                 column.source
             )));
         };
-        ordered.push(id);
+        used.insert(target.id.as_str());
+        ordered.push(target.id.as_str());
     }
     ordered.extend(
         target

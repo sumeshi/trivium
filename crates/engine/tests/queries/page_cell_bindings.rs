@@ -13,6 +13,7 @@ fn column(id: &str, source: &str) -> ColumnMeta {
         id: id.into(),
         label: id.into(),
         source: source.into(),
+        source_position: None,
         order: 0,
     }
 }

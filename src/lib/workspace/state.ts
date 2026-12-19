@@ -34,11 +34,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     if (detail?.columns === labelColumns && detail?.columns_meta === labelMetadata) return;
     labelColumns = detail?.columns;
     labelMetadata = detail?.columns_meta;
-    const labels = new Map<string, string>();
-    for (const meta of detail?.columns_meta ?? []) {
-      labels.set(meta.id, meta.label);
-    }
-    set(columnPickerLabels(detail?.columns ?? [], labels));
+    set(columnPickerLabels(detail?.columns ?? [], detail?.columns_meta ?? []));
   }, new Map<string, string>());
 
   const currentProjectId = writable<string | null>(null);

@@ -98,6 +98,8 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
         .meta;
     assert_eq!(meta.columns.len(), 2);
     assert_eq!(meta.columns[0].source, duplicate);
+    assert_eq!(meta.columns[0].source_position, Some(3));
+    assert_eq!(meta.columns[1].source_position, None);
     assert_eq!(meta.columns[1].id, "c000002");
     assert_eq!(meta.columns[1].order, 1);
     let report = meta.import_report.unwrap();

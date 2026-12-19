@@ -27,6 +27,7 @@ fn column(id: &str, label: &str, source: &str, order: usize) -> ColumnMeta {
         id: id.to_string(),
         label: label.to_string(),
         source: source.to_string(),
+        source_position: None,
         order,
     }
 }

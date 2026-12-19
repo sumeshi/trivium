@@ -214,7 +214,7 @@ fn prepare_csv_entry(
             "IOC rule {rule}: source column {source:?} was not found in this project."
         ))
     })?;
-    if matches.next().is_some() {
+    if resolved.source_position.is_some() || matches.next().is_some() {
         return Err(AppError::Message(format!(
             "IOC rule {rule}: source column {source:?} is ambiguous in this project."
         )));
@@ -262,6 +262,12 @@ fn prepare_csv_query(
                     "IOC rule {rule}: query column {scope:?} refers to an unnamed source column and cannot be shared through CSV."
                 )));
             }
+            column
+        };
+        if column.source_position.is_some() {
+            return Err(unshareable());
+        }
+        if !positional {
             let is_source = fold_case(scope) == fold_case(&column.source);
             if matches!(direction, CsvColumns::Import) {
                 if scope.starts_with('/') && !is_source {
@@ -274,8 +280,7 @@ fn prepare_csv_query(
             if is_source {
                 return Ok(None);
             }
-            column
-        };
+        }
         let source = &column.source;
         if !is_portable_query_scope(source, quoted && !positional)
             || !resolve_search_column(source, columns)

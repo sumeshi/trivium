@@ -298,6 +298,7 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
                 id: "c000001".into(),
                 label: "seq".into(),
                 source: "/seq".into(),
+                source_position: None,
                 order: 0,
             }],
         })

@@ -110,6 +110,7 @@ mod tests {
             id: id.into(),
             label: label.into(),
             source: source.into(),
+            source_position: None,
             order: 0,
         }
     }

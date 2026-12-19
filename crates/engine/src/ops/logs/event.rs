@@ -174,14 +174,22 @@ impl Cells<'_> {
 fn event_labels(columns: &[ColumnMeta], fields: &[&ColumnMeta]) -> Vec<String> {
     let mut counts = HashMap::new();
     for column in columns {
-        *counts.entry(&column.label).or_insert(0) += 1;
+        if !column.source.trim().is_empty() {
+            *counts.entry(&column.label).or_insert(0) += 1;
+        }
     }
     fields
         .iter()
         .map(|column| {
             let mut name = column.label.clone();
-            if counts[&name] > 1 {
-                let suffix = format!(" (column {})", column.order + 1);
+            let position = column.source_position.unwrap_or(column.order + 1);
+            if column.source.trim().is_empty() {
+                name = format!("column {position}");
+                while counts.contains_key(&name) {
+                    name.push_str(" (unnamed)");
+                }
+            } else if column.source_position.is_some() || counts[&name] > 1 {
+                let suffix = format!(" (column {position})");
                 while counts.contains_key(&name) {
                     name.push_str(&suffix);
                 }

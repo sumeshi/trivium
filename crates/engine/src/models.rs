@@ -19,8 +19,18 @@ pub struct ColumnMeta {
     pub label: String,
     /// Original CSV header or JSON Pointer.
     pub source: String,
-    /// Column order in the source.
+    /// One-based CSV position for repeated or unnamed headings, before exclusions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_position: Option<usize>,
+    /// Zero-based position in storage.
     pub order: usize,
+}
+
+impl ColumnMeta {
+    pub(crate) fn source_key(&self) -> (&str, Option<usize>) {
+        (&self.source, self.source_position)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

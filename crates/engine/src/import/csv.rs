@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 use polars::prelude::*;
@@ -34,6 +34,11 @@ pub const MAX_CSV_COLUMNS: usize = 4_096;
 /// Read buffer for the CSV reader.
 pub const DEFAULT_READ_BUFFER_BYTES: usize = 64 * 1024;
 pub(crate) const NO_READABLE_COLUMNS: &str = "The CSV data has no readable columns.";
+
+pub(crate) fn duplicate_headers<'a>(headers: impl Iterator<Item = &'a str>) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    headers.filter(|name| !seen.insert(*name)).collect()
+}
 
 /// Batch and buffer sizing for one CSV import.
 #[derive(Debug, Clone, Copy)]

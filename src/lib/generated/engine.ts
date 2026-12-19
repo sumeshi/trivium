@@ -103,7 +103,11 @@ label: string,
  */
 source: string,
 /**
- * Column order in the source.
+ * One-based CSV position for repeated or unnamed headings, before exclusions.
+ */
+source_position?: number,
+/**
+ * Zero-based position in storage.
  */
 order: number, };
 export type ProjectMeta = { id: string, name: string, description: string | null, created_at: string, total_records: number, flagged_records: number, source_sha256: string | null,

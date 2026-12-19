@@ -337,6 +337,34 @@ fn ambiguous_and_unnamed_sources_never_replace_rules_exports_or_annotations() {
 }
 
 #[test]
+fn a_projected_duplicate_is_not_a_portable_ioc_name_even_after_grouping() {
+    let fixture = Fixture::new();
+    let input = fixture.root.path().join("ip.csv");
+    fs::write(&input, "ip,ip\na,b\n").unwrap();
+    let mut payload = crate::common::import_payload(&input);
+    payload.import_options = Some(trivium_engine::import::options::ImportOptions {
+        excluded_columns: vec![(0, "ip".into())],
+        ..Default::default()
+    });
+    let meta = create_project(&fixture.store, payload).unwrap().meta;
+    let rules = fixture.root.path().join("rules.csv");
+    for project in [&meta, &fixture.group(&meta, &["ip"], None)] {
+        let id = column(project, "ip");
+        write_cell_csv(&rules, "ip", "a");
+        let original = fs::read(&rules).unwrap();
+        assert!(fixture.import(project.id, &rules).is_err());
+        for rule in [
+            cell(id, "a"),
+            query_rule("ip:a"),
+            query_rule(&format!("{id}:a")),
+        ] {
+            assert!(fixture.export(project.id, &rules, vec![rule]).is_err());
+        }
+        assert_eq!(fs::read(&rules).unwrap(), original);
+    }
+}
+
+#[test]
 fn unnamed_csv_headers_keep_their_source_identity_and_named_ioc_bindings_after_export() {
     let fixture = Fixture::new();
     let first = fixture.case("original.csv", "id,,column 2\nx,left,right\n");

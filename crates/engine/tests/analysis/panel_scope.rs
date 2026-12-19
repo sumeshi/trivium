@@ -218,13 +218,21 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
     fs::write(
         &path,
         "time,user,status,other,other\n\
-         2024-01-01T00:00:00Z,artex|x,deny,allow,\n\
+         2024-01-01T00:00:00Z,artex|x,deny,,allow\n\
          invalid,artex|x,allow,,\n\
          2024-01-01T00:00:02Z,artex,allow,,\n\
          2024-01-01T00:00:03Z,artex|x,allow,first,alice  host=pc2\n",
     )
     .unwrap();
-    let project_id = common::import(&store, &path);
+    let mut payload = common::import_payload(&path);
+    payload.import_options = Some(trivium_engine::import::options::ImportOptions {
+        excluded_columns: vec![(3, "other".into())],
+        ..Default::default()
+    });
+    let project_id = ops::projects::create_project(&store, payload)
+        .unwrap()
+        .meta
+        .id;
     let ids = common::column_ids(&store, project_id);
     let query = || LogQuery {
         project_id,

@@ -110,6 +110,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
                 .collect::<Vec<_>>(),
             expected_headers
         );
+        assert_eq!(project.columns[2 + depth].source_position, Some(2));
         let report = project.import_report.as_ref().unwrap();
         assert_eq!(report.repaired_records, 0);
         assert_eq!(report.skipped_records, 0);
