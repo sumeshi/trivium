@@ -14,6 +14,7 @@ fn column(id: &str, source: &str) -> ColumnMeta {
         label: id.into(),
         source: source.into(),
         source_position: None,
+        source_occurrence: None,
         order: 0,
     }
 }

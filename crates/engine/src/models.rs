@@ -15,21 +15,31 @@ use crate::{analysis::datetime::DateTimeFormat, error::AppError};
 pub struct ColumnMeta {
     /// Internal column id, such as `c000001`.
     pub id: String,
-    /// Display label. Not guaranteed to be unique.
+    /// Display label shared by the table, scoped search and timelines.
     pub label: String,
     /// Original CSV header or JSON Pointer.
     pub source: String,
-    /// One-based CSV position for repeated or unnamed headings, before exclusions.
+    /// One-based position for repeated or unnamed headings, before exclusions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_position: Option<usize>,
+    /// Exact occurrence before exclusions, for names ambiguous in search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_occurrence: Option<usize>,
     /// Zero-based position in storage.
     pub order: usize,
 }
 
+pub(crate) type SourceKey<'a> = (&'a str, Option<usize>, Option<usize>);
+
 impl ColumnMeta {
-    pub(crate) fn source_key(&self) -> (&str, Option<usize>) {
-        (&self.source, self.source_position)
+    pub(crate) fn source_key(&self) -> SourceKey<'_> {
+        (&self.source, self.source_position, self.source_occurrence)
+    }
+
+    pub(crate) fn needs_source_identity(&self) -> bool {
+        self.source_position.is_some() || self.source_occurrence.is_some()
     }
 }
 

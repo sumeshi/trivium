@@ -15,17 +15,17 @@ pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<Stri
         .columns
         .iter()
         .map(|column| {
-            let header = if keep_pointers || column.source.is_empty() {
-                &column.source
+            let header = if source.is_json() && !keep_pointers {
+                column.source.strip_prefix('/').unwrap_or(&column.source)
             } else {
-                &column.label
+                &column.source
             };
             (&column.id, header)
         })
         .collect();
     columns
         .iter()
-        .map(|id| headers.get(id).copied().unwrap_or(id).clone())
+        .map(|id| headers.get(id).copied().unwrap_or(id).to_owned())
         .collect()
 }
 

@@ -46,6 +46,7 @@ fn read_metadata(db: &Connection) -> Result<Option<ProjectMeta>> {
         }
     })?;
     crate::project_io::validate_project_storage(&meta)?;
+    crate::import::columns::resolve_saved(&mut meta.columns);
     meta.flagged_records = usize::try_from(count)?;
     Ok(Some(meta))
 }

@@ -26,26 +26,14 @@ pub(super) fn validate_qualified_search(
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
         let positional =
             actual.id.eq_ignore_ascii_case(column) || saved.id.eq_ignore_ascii_case(column);
-        if actual.source_position != saved.source_position
-            || (actual.source != saved.source
-                && (positional || !same_named_search_source(saved, actual, original, columns)))
+        if actual.source_key() != saved.source_key()
+            && (positional
+                || saved.needs_source_identity()
+                || actual.needs_source_identity()
+                || !same_named_search_source(saved, actual, original, columns))
         {
             return Err(AppError::Message(format!(
                 "Preset search column {column} refers to a different source. Use source column names."
-            )));
-        }
-        if !positional && !saved.source.is_empty() {
-            continue;
-        }
-        if [original, columns].iter().any(|schema| {
-            schema
-                .iter()
-                .filter(|field| field.source == saved.source)
-                .nth(1)
-                .is_some()
-        }) {
-            return Err(AppError::Message(format!(
-                "Preset search column {column} is ambiguous after the source columns changed."
             )));
         }
     }

@@ -182,7 +182,7 @@ const Preview=await compileHeadless('app/ImportPreview');
 const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
 const sources=['time','ip','ip','ip','column 6',''];
 const selection={sources,excluded:[[0,'time'],[2,'ip']]};
-const backend={previewImport:async()=>({columnSources:sources,columns:['ip','ip','column 6','column 6'],rows:[],warnings:[]})};
+const backend={previewImport:async()=>({columnSources:sources,columnLabels:{1:'ip (column 2)',2:'ip (column 3)',3:'ip (column 4)',5:'column 6 (unnamed)'},columns:['ip','ip','column 6','column 6'],rows:[],warnings:[]})};
 const component=await mountHeadless(Preview,{preview:createImportPreview(backend),path:'events.csv',selection,
   options:{encoding:'auto',hasHeaders:true,recover:false}});
 component.$inject_state({expanded:true});await tick();await new Promise(r=>setImmediate(r));await tick();
@@ -196,7 +196,7 @@ test('an explicit reselection refreshes a changed file at the same path and labe
 const Preview=await compileHeadless('app/ImportPreview');
 const {createImportPreview}=await import('./src/lib/imports/importPreview.ts');
 let scans=0, value='before';
-const backend={previewImport:async()=>{scans++;return {columnSources:['','  ','host'],columns:['column 1','  ','host'],rows:[['a','b',value]],warnings:[]};},cancelRequest:async()=>0};
+const backend={previewImport:async()=>{scans++;return {columnSources:['','  ','host'],columnLabels:{0:'column 1',1:'column 2'},columns:['column 1','  ','host'],rows:[['a','b',value]],warnings:[]};},cancelRequest:async()=>0};
 const props={path:'/logs/events.csv',options:{encoding:'auto',hasHeaders:true,recover:false}};
 const component=await mountHeadless(Preview,{preview:createImportPreview(backend),...props,selectionRevision:1});
 const settle=async()=>{await tick();await new Promise(r=>setImmediate(r));await tick();};

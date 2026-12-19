@@ -227,6 +227,7 @@ fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
                 label: "Timestamp".into(),
                 source: "/Timestamp".into(),
                 source_position: None,
+                source_occurrence: None,
                 order: 0,
             }],
         })

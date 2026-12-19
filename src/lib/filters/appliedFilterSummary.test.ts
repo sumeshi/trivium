@@ -84,7 +84,7 @@ test("filter status tracks flag scope, empty OR and duplicate headers", () => ru
 const { createWorkspaceController } = await import('./src/lib/workspace/controller.ts');
 const workspace = globalThis.__workspace = createWorkspaceController();
 const columns = ['c1', 'c2'];
-workspace.projectDetail.set({ columns, columns_meta: columns.map(id => ({ id, label: 'event' })) });
+workspace.projectDetail.set({ columns, columns_meta: columns.map((id, order) => ({ id, order, source: 'event', label: 'event (column ' + (order + 1) + ')' })) });
 workspace.columnOrder.set(['c2', 'c1']);
 const panel = await mountHeadless(await compileHeadless('filters/FilterStatus'));
 for (const [flagFilter, active] of [['safe|suspicious|critical|none', false], ['empty', true], ['all', false]]) {

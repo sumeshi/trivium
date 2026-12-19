@@ -41,6 +41,10 @@ pub struct ImportPreview {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub column_sources: Vec<String>,
+    /// Generated display labels indexed by the original sample position.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<usize, String>>", optional)]
+    pub column_labels: BTreeMap<usize, String>,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Option<String>>>,
     /// Zero-based missing JSON column indices by displayed row. Explicit nulls are present.
@@ -148,6 +152,7 @@ pub fn preview_import_from_path_with_job(
     let mut result = ImportPreview {
         columns_only,
         column_sources: Vec::new(),
+        column_labels: BTreeMap::new(),
         columns: Vec::new(),
         rows: Vec::new(),
         missing_columns: BTreeMap::new(),
@@ -190,6 +195,14 @@ pub fn preview_import_from_path_with_job(
                 job,
             )?;
         }
+    }
+    if !columns_only {
+        result.column_labels =
+            crate::import::columns::identify(&result.column_sources, format != "csv")
+                .into_iter()
+                .filter(|column| column.needs_source_identity())
+                .map(|column| (column.order, column.label))
+                .collect();
     }
     job.check_cancelled()?;
     Ok(result)

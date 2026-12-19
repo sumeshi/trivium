@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use polars::prelude::*;
 
 use crate::error::AppError;
-use crate::import::column_id;
 use crate::import::diagnostics::IssueSink;
 use crate::import::json_source::{for_each_record, value_to_cell, visit_fields, visit_leaves};
 use crate::import::options::{ImportOptions, ImportReport, TextEncoding};
@@ -56,12 +55,6 @@ impl BatchLimits {
             max_bytes: self.max_bytes.max(1),
         }
     }
-}
-
-/// Display label derived from an absolute JSON Pointer. The leading slash is
-/// dropped, but escapes are kept so `/a.b` and `/a/b` stay distinguishable.
-fn pointer_label(pointer: &str) -> String {
-    pointer.strip_prefix('/').unwrap_or(pointer).to_string()
 }
 
 /// Tracks distinct escaped JSON Pointer paths in first-seen order for both
@@ -185,9 +178,10 @@ impl JsonImporter {
         job.check_cancelled()?;
         let metadata = fs::metadata(path)
             .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-        let mut columns = source_columns.unwrap_or_default().to_vec();
+        let mut pointers = Vec::new();
         let mut paths = JsonColumnPaths {
-            index: columns
+            index: source_columns
+                .unwrap_or_default()
                 .iter()
                 .enumerate()
                 .map(|(index, column)| (column.source.clone(), index))
@@ -206,14 +200,8 @@ impl JsonImporter {
             |record_no, value| {
                 rows += 1;
                 if source_columns.is_none() {
-                    paths.collect(&value, record_no, |pointer, order| {
-                        columns.push(ColumnMeta {
-                            id: column_id(order),
-                            label: pointer_label(pointer),
-                            source: pointer.to_owned(),
-                            source_position: None,
-                            order,
-                        });
+                    paths.collect(&value, record_no, |pointer, _| {
+                        pointers.push(pointer.to_owned())
                     })?;
                 }
                 if rows.is_multiple_of(PROGRESS_RECORD_INTERVAL) {
@@ -225,6 +213,10 @@ impl JsonImporter {
         )?;
         job.check_cancelled()?;
 
+        let mut columns = match source_columns {
+            Some(columns) => columns.to_vec(),
+            None => super::columns::identify(&pointers, true),
+        };
         let project_fields = !options.excluded_columns.is_empty();
         if project_fields || !options.expected_columns.is_empty() {
             options.select_columns(&mut columns, 0)?;

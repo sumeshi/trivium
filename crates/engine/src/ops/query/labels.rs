@@ -61,9 +61,13 @@ pub(crate) fn resolve_search_column<'a>(
         return Ok(Some(column));
     }
     let folded = fold_case(name);
-    let mut matches = columns
-        .iter()
-        .filter(|column| fold_case(&column.label) == folded || fold_case(&column.source) == folded);
+    let mut matches = columns.iter().filter(|column| {
+        fold_case(&column.label) == folded || fold_case(&column.source) == folded
+            // Keep the short JSON name when the display label acquired a suffix.
+            || (column.source_occurrence.is_some() && column.source.strip_prefix('/').is_some_and(
+                |short| column.label.starts_with(short) && fold_case(short) == folded,
+            ))
+    });
     let Some(first) = matches.next() else {
         return Ok(None);
     };
@@ -111,6 +115,7 @@ mod tests {
             label: label.into(),
             source: source.into(),
             source_position: None,
+            source_occurrence: None,
             order: 0,
         }
     }

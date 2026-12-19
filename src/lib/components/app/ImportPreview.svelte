@@ -4,7 +4,6 @@
   import { importColumnCount, importFileName, isCsvSource, matchesSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import type { createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
-  import { columnDisplayNames } from '../../columns/columnLabelFilter';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
   export let preview: ReturnType<typeof createImportPreview>;
@@ -42,7 +41,7 @@
   }
   $: columns = sources.map((_, index) => String(index));
   $: sourceNames = isCsvSource(path ?? '') ? sources : sources.map(source => source.slice(1));
-  $: names = columnDisplayNames(sourceNames);
+  $: names = sourceNames.map((name, i) => $state.result?.columnLabels?.[i] ?? name);
   $: labels = new Map(columns.map((id, index) => [id, names[index]]));
   $: excluded = new Set(selection?.excluded.map(([index]) => String(index)));
   function chooseColumns(ids: Set<string>) {

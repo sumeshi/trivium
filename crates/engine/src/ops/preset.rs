@@ -174,6 +174,7 @@ pub fn load_preset(
             preset.version, current.major, current.minor
         )));
     }
+    crate::import::columns::resolve_saved(&mut preset.columns);
     validate_preset(&preset)?;
 
     let unknown_columns = match payload.project_id {
@@ -222,28 +223,16 @@ fn resolve_columns(
     let joined_scope = if same_sources {
         None
     } else {
-        // Only an unambiguous source can be remapped across different layouts.
-        let mut seen = HashSet::new();
         for column in target {
             targets
-                .entry(column.source.as_str())
+                .entry(column.source_key())
                 .and_modify(|slot| *slot = None)
                 .or_insert(Some(column));
-        }
-        for saved in &preset.columns {
-            if let Some(slot) = targets.get_mut(saved.source.as_str()) {
-                if !seen.insert(&saved.source)
-                    || slot.is_some_and(|c| c.source_key() != saved.source_key())
-                {
-                    *slot = None;
-                }
-            }
         }
         remap_implicit_join_order(preset, target, &targets)?
     };
     if let Some(filters) = &preset.filters {
-        let original = (!same_sources).then_some(preset.columns.as_slice());
-        validate_qualified_search(&filters.search, target, original)?;
+        validate_qualified_search(&filters.search, target, Some(&preset.columns))?;
     }
     let mut references = preset
         .condition
@@ -285,7 +274,7 @@ fn resolve_columns(
         } else {
             let source = &preset.columns[index].source;
             targets
-                .get(source.as_str())
+                .get(&preset.columns[index].source_key())
                 .copied()
                 .flatten()
                 .ok_or_else(|| {
@@ -335,7 +324,7 @@ fn resolve_columns(
 fn remap_implicit_join_order(
     preset: &PresetFile,
     target: &[ColumnMeta],
-    targets: &HashMap<&str, Option<&ColumnMeta>>,
+    targets: &HashMap<crate::models::SourceKey<'_>, Option<&ColumnMeta>>,
 ) -> Result<Option<Vec<String>>, AppError> {
     if !preset
         .filters
@@ -348,12 +337,13 @@ fn remap_implicit_join_order(
     // An all-column scope stays all columns. Join shared fields in the saved
     // order, then any newly introduced fields in destination order.
     let mut used = HashSet::new();
+    let names: HashSet<_> = target.iter().map(|c| c.source.as_str()).collect();
     let mut ordered = Vec::with_capacity(target.len());
     for column in &preset.columns {
-        let Some(target) = targets.get(column.source.as_str()) else {
-            continue;
-        };
-        let Some(target) = target else {
+        let Some(target) = targets.get(&column.source_key()).copied().flatten() else {
+            if !names.contains(column.source.as_str()) {
+                continue;
+            }
             return Err(AppError::Message(format!(
                 "Preset join column is ambiguous: {}",
                 column.source

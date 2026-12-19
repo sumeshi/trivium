@@ -116,6 +116,53 @@ fn write_csv(root: &Path) -> PathBuf {
 }
 
 #[test]
+fn displayed_labels_search_the_same_column_even_when_a_literal_header_collides() {
+    let (root, store) = common::workspace();
+    let path = root.path().join("labels.csv");
+    fs::write(
+        &path,
+        "ip,ip,,column 3,IP (column 1)\na,0,0,0,0\n0,a,0,0,0\n0,0,a,0,0\n0,0,0,a,0\n0,0,0,0,a\n",
+    )
+    .unwrap();
+    let meta = create(&store, &path, None).meta;
+    assert_eq!(meta.columns[0].label, "ip (column 1) (column 1)");
+    assert_eq!(meta.columns[2].label, "column 3 (unnamed)");
+
+    // Reopen a saved schema that only recorded raw headings and generated blanks.
+    trivium_engine::storage::update_project_meta(&store.project_dir(&meta.id), |saved| {
+        for column in &mut saved.columns {
+            column.label = if column.source.is_empty() {
+                "column 3".into()
+            } else {
+                column.source.clone()
+            };
+            column.source_position = None;
+            column.source_occurrence = None;
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        store.try_find(&meta.id).unwrap().unwrap().columns,
+        meta.columns
+    );
+    for column in &meta.columns {
+        let page = query(
+            &store,
+            meta.id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some(format!(r#""{}":a"#, column.label)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        assert_eq!(page.total_filtered_rows, 1);
+        assert_eq!(page.rows[0].row_index, column.order);
+    }
+}
+
+#[test]
 fn csv_duplicate_and_empty_headers_get_positional_ids() {
     let (directory, store) = common::workspace();
     let root = directory.path();
@@ -168,8 +215,8 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
             .map(|column| column.label.as_str())
             .collect::<Vec<_>>(),
         vec![
-            "msg",
-            "msg",
+            "msg (column 1)",
+            "msg (column 2)",
             "column 3",
             "__rowid",
             "trivium-memo",

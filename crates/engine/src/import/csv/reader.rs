@@ -13,10 +13,7 @@ use super::{
 use crate::{
     annotation_columns::{leading_annotation_width, ANNOTATION_COLUMNS},
     error::AppError,
-    import::{
-        column_id,
-        options::{ImportOptions, ImportReport},
-    },
+    import::options::{ImportOptions, ImportReport},
     jobs::JobContext,
     models::ColumnMeta,
 };
@@ -254,38 +251,18 @@ pub(super) fn prepare(
         ));
     }
     let generated = |index: usize| !options.has_headers || headers[index].is_empty();
-    let mut columns: Vec<_> = headers
+    let sources: Vec<_> = headers
         .iter()
         .enumerate()
         .map(|(order, header)| {
-            let label = if generated(order) {
+            if !options.has_headers || order >= original_width {
                 format!("column {}", order + 1)
             } else {
                 header.to_owned()
-            };
-            ColumnMeta {
-                id: column_id(order),
-                source: if !options.has_headers || order >= original_width {
-                    label.clone()
-                } else {
-                    header.to_owned()
-                },
-                label,
-                source_position: None,
-                order,
             }
         })
         .collect();
-    let duplicates: std::collections::HashSet<_> =
-        super::duplicate_headers(columns.iter().map(|c| c.source.as_str()))
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-    for column in &mut columns {
-        if column.source.trim().is_empty() || duplicates.contains(&column.source) {
-            column.source_position = Some(column.order + 1);
-        }
-    }
+    let mut columns = crate::import::columns::identify(&sources, false);
     let source_indices = options.select_columns(&mut columns, original_width)?;
     report.generated_columns = source_indices.iter().filter(|&&i| generated(i)).count();
     Ok(Prepared {

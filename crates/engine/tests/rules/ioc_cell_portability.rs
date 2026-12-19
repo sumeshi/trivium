@@ -337,6 +337,42 @@ fn ambiguous_and_unnamed_sources_never_replace_rules_exports_or_annotations() {
 }
 
 #[test]
+fn projected_case_collisions_are_not_portable_search_scopes() {
+    let fixture = Fixture::new();
+    let rules = fixture.root.path().join("query.csv");
+    for (file, data, source, excluded) in [
+        ("ip.csv", "ip,IP\na,b\n", "ip", "IP"),
+        ("ip.jsonl", "{\"ip\":\"a\",\"IP\":\"b\"}\n", "/ip", "/IP"),
+    ] {
+        let input = fixture.root.path().join(file);
+        fs::write(&input, data).unwrap();
+        let meta = create_project(
+            &fixture.store,
+            serde_json::from_value(serde_json::json!({
+                "path":input, "importOptions":{"excludedColumns":[[1,excluded]]},
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+        .meta;
+        let plain = fixture.case("plain.csv", "ip\na\n");
+        fixture
+            .export(plain.id, &rules, vec![query_rule("ip:a")])
+            .unwrap();
+        for project in [&meta, &fixture.group(&meta, &[source], None)] {
+            assert!(fixture.import(project.id, &rules).is_err());
+            assert!(fixture
+                .export(project.id, &rules, vec![query_rule("ip:a")])
+                .is_err());
+        }
+        fixture
+            .export(meta.id, &rules, vec![cell(column(&meta, source), "a")])
+            .unwrap();
+        assert!(fixture.import(meta.id, &rules).is_ok());
+    }
+}
+
+#[test]
 fn a_projected_duplicate_is_not_a_portable_ioc_name_even_after_grouping() {
     let fixture = Fixture::new();
     let input = fixture.root.path().join("ip.csv");

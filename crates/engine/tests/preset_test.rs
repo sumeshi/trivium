@@ -487,6 +487,72 @@ fn presets_cannot_move_a_rule_to_a_different_copy_of_the_same_header() {
 }
 
 #[test]
+fn projected_preset_columns_keep_their_original_occurrence() {
+    use serde_json::{from_value, json};
+    let (root, store) = common::workspace();
+    let destination = root.path().join("columns.json");
+    let project = |name: &str, data: &str, drop: &[(usize, &str)]| {
+        let path = root.path().join(name);
+        fs::write(&path, data).unwrap();
+        ops::projects::create_project(
+            &store,
+            from_value(json!({
+                "path": path, "importOptions": {"excludedColumns": drop}
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+        .meta
+        .id
+    };
+    let a = project("a.csv", "host,host,x\na,b,0\n", &[(0, "host"), (2, "x")]);
+    let b = project("b.csv", "x,host,host\n0,a,b\n", &[(0, "x"), (2, "host")]);
+    let mixed = project(
+        "mixed.csv",
+        "HOST,host,host\n0,a,b\n",
+        &[(0, "HOST"), (2, "host")],
+    );
+    let c = project("c.csv", "host,host,x\na,b,0\n", &[]);
+    let d = project("d.csv", "host,host,x\na,b,0\n", &[(2, "x")]);
+    for (saved, target, column, query, valid) in [
+        (a, b, "c000001", "host:b", false),
+        (a, mixed, "c000001", "host:b", false),
+        (c, d, "c000002", "c000002:b", true),
+        (d, a, "c000002", r#""host (column 2)":b"#, true),
+    ] {
+        for mut args in [
+            json!({"condition":{"column":column,"op":"eq","values":["b"]}}),
+            json!({"filters":{"search":query,"searchColumns":[],"flagFilter":"all","bookmarkedOnly":false}}),
+        ] {
+            args["projectId"] = json!(saved);
+            args["destination"] = json!(destination);
+            args["allowOverwrite"] = json!(true);
+            save_preset(&store, from_value(args).unwrap()).unwrap();
+            let loaded = load_preset(&store, load_payload(Some(target), &destination));
+            assert_eq!(loaded.is_ok(), valid, "{query}: {loaded:?}");
+        }
+    }
+    for (file, body, lower, upper) in [
+        ("ip.csv", "ip,IP\nalice,bob\nbob,alice\n", "ip", "IP"),
+        (
+            "ip.jsonl",
+            "{\"ip\":\"alice\",\"IP\":\"bob\"}\n{\"ip\":\"bob\",\"IP\":\"alice\"}\n",
+            "/ip",
+            "/IP",
+        ),
+    ] {
+        let first = project(file, body, &[(1, upper)]);
+        let second = project(file, body, &[(0, lower)]);
+        save_preset(&store, from_value(json!({
+            "projectId":first, "destination":destination, "allowOverwrite":true,
+            "filters":{"search":"ip:alice","searchColumns":[],"flagFilter":"all","bookmarkedOnly":false},
+        })).unwrap()).unwrap();
+        assert!(load_preset(&store, load_payload(Some(first), &destination)).is_ok());
+        assert!(load_preset(&store, load_payload(Some(second), &destination)).is_err());
+    }
+}
+
+#[test]
 fn an_unmapped_id_never_silently_binds_to_an_extra_target_column() {
     let (root, store, id_a, _id_b, ids) = setup();
     let destination = root.path().join("preset.json");

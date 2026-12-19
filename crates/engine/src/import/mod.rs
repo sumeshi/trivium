@@ -1,3 +1,4 @@
+pub(crate) mod columns;
 pub mod csv;
 pub mod diagnostics;
 mod json_source;

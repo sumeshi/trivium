@@ -299,6 +299,7 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
                 label: "seq".into(),
                 source: "/seq".into(),
                 source_position: None,
+                source_occurrence: None,
                 order: 0,
             }],
         })

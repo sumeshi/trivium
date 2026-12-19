@@ -219,6 +219,7 @@ fn source_row_label(source: &ProjectMeta, json: bool) -> String {
     let mut suffix = 2;
     while source.columns.iter().any(|column| {
         column.label.eq_ignore_ascii_case(&trace)
+            || column.source.eq_ignore_ascii_case(&trace)
             || (json
                 && column
                     .source
@@ -238,6 +239,7 @@ fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {
         label: trace.to_owned(),
         source: format!("/{trace}"),
         source_position: None,
+        source_occurrence: None,
         order: 0,
     };
     std::iter::once(provenance)

@@ -264,7 +264,7 @@ fn prepare_csv_query(
             }
             column
         };
-        if column.source_position.is_some() {
+        if column.needs_source_identity() {
             return Err(unshareable());
         }
         if !positional {

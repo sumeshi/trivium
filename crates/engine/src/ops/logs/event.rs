@@ -68,7 +68,7 @@ impl<'a> Fields<'a> {
             }
         }
         Ok(Self {
-            labels: event_labels(&source.columns, &columns),
+            labels: columns.iter().map(|c| event_label(&c.label)).collect(),
             incomplete: source.incomplete_json_parents(ids),
             projection,
             source,
@@ -171,36 +171,12 @@ impl Cells<'_> {
     }
 }
 
-fn event_labels(columns: &[ColumnMeta], fields: &[&ColumnMeta]) -> Vec<String> {
-    let mut counts = HashMap::new();
-    for column in columns {
-        if !column.source.trim().is_empty() {
-            *counts.entry(&column.label).or_insert(0) += 1;
-        }
+fn event_label(name: &str) -> String {
+    if name.contains('=') || needs_quotes(name) {
+        serde_json::to_string(name).unwrap()
+    } else {
+        name.to_owned()
     }
-    fields
-        .iter()
-        .map(|column| {
-            let mut name = column.label.clone();
-            let position = column.source_position.unwrap_or(column.order + 1);
-            if column.source.trim().is_empty() {
-                name = format!("column {position}");
-                while counts.contains_key(&name) {
-                    name.push_str(" (unnamed)");
-                }
-            } else if column.source_position.is_some() || counts[&name] > 1 {
-                let suffix = format!(" (column {position})");
-                while counts.contains_key(&name) {
-                    name.push_str(&suffix);
-                }
-            }
-            if name.contains('=') || needs_quotes(&name) {
-                serde_json::to_string(&name).unwrap()
-            } else {
-                name
-            }
-        })
-        .collect()
 }
 
 fn needs_quotes(text: &str) -> bool {

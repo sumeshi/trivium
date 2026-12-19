@@ -245,7 +245,7 @@ pub(super) fn finish_result<'a>(
     let positions: HashMap<_, _> = source
         .columns
         .iter()
-        .filter(|c| c.source_position.is_some())
+        .filter(|c| c.needs_source_identity())
         .map(|c| (&c.id, c))
         .collect();
     let map_columns = source.datetime_formats.is_some()
@@ -276,7 +276,11 @@ pub(super) fn finish_result<'a>(
         let mut remap = HashMap::new();
         for (original, derived) in source_columns.zip(&result.meta.columns) {
             let Some(id) = original else { continue };
-            if let Some(column) = positions.get(id).filter(|c| c.source == derived.source) {
+            if let Some(column) = positions.get(id).filter(|c| {
+                c.source == derived.source
+                    || (source.is_json()
+                        && c.source.strip_prefix('/') == Some(derived.source.as_str()))
+            }) {
                 positioned.push((derived.order, *column));
             }
             if !json_parents.is_empty() {
@@ -307,6 +311,7 @@ pub(super) fn finish_result<'a>(
             update_project_meta(&store.project_dir(&pending.id), |meta| {
                 for (index, original) in positioned {
                     meta.columns[index].source_position = original.source_position;
+                    meta.columns[index].source_occurrence = original.source_occurrence;
                     meta.columns[index].label.clone_from(&original.label);
                 }
                 if !formats.is_empty() {

@@ -76,7 +76,11 @@ export type ImportPreview = {
 /**
  * Unclipped sources in sample order, including fields outside the displayed slice.
  */
-columnSources?: Array<string>, columns: Array<string>, rows: Array<Array<string | null>>,
+columnSources?: Array<string>,
+/**
+ * Generated display labels indexed by the original sample position.
+ */
+columnLabels?: { [key in number]?: string }, columns: Array<string>, rows: Array<Array<string | null>>,
 /**
  * Zero-based missing JSON column indices by displayed row. Explicit nulls are present.
  */
@@ -95,7 +99,7 @@ export type ColumnMeta = {
  */
 id: string,
 /**
- * Display label. Not guaranteed to be unique.
+ * Display label shared by the table, scoped search and timelines.
  */
 label: string,
 /**
@@ -103,9 +107,13 @@ label: string,
  */
 source: string,
 /**
- * One-based CSV position for repeated or unnamed headings, before exclusions.
+ * One-based position for repeated or unnamed headings, before exclusions.
  */
 source_position?: number,
+/**
+ * Exact occurrence before exclusions, for names ambiguous in search.
+ */
+source_occurrence?: number,
 /**
  * Zero-based position in storage.
  */
