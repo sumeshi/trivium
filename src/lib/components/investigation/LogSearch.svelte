@@ -1,9 +1,10 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Backend } from '../../backend';
-  import type { LogInput, OpenLogsPayload } from '../../generated/engine';
-  import { countLog, scanLogs, type OpenLog } from '../../analysis/logs';
+  import type { OpenLogsPayload } from '../../generated/engine';
+  import { countLog, logResults, scanLogs, type LogResult, type OpenLog } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
+  import LogResultRow from './LogResultRow.svelte';
   import PanelAction from '../PanelAction.svelte';
 
   export let backend: Backend;
@@ -13,24 +14,34 @@
   const dispatch = createEventDispatcher<{ submit: OpenLogsPayload; merge: OpenLog[] }>();
   const reads = useWorkspace().createReadScope();
   let alive = true;
-  let results = new Map<string, LogInput>();
-  let errors = new Map<string, string>();
-  $: matched = logs.filter(log => results.get(log.id)?.expectedCount);
-  $: total = [...results.values()].reduce((sum, input) => sum + input.expectedCount, 0);
-  $: checked = results.size + errors.size;
-  $: ordered = [...matched, ...logs.filter(log => errors.has(log.id)),
-    ...logs.filter(log => !errors.has(log.id) && !results.get(log.id)?.expectedCount)];
+  const targets = logs.filter(log => !log.temporary);
+  const results = logResults(targets);
+  const matched: OpenLog[] = [], failed: OpenLog[] = [], empty: OpenLog[] = [];
+  let ordered = targets;
+  let total = 0, checked = 0, hits = 0, unavailable = 0;
 
-  function merge() {
-    dispatch('merge', matched.map(log => ({ ...log, matchCount: results.get(log.id)?.expectedCount })));
+  function record(log: OpenLog, result: LogResult) {
+    results.get(log.id)!.set(result);
+    const count = result.input?.expectedCount ?? 0;
+    if (count) hits = matched.push({ ...log, matchCount: count });
+    else if (result.error) unavailable = failed.push(log);
+    else empty.push(log);
+    total += count;
+    checked++;
+    if (checked === targets.length) ordered = [...matched, ...failed, ...empty];
   }
 
-  onMount(() => {
-    void scanLogs(logs, () => alive,
+  function merge() {
+    dispatch('merge', matched);
+  }
+
+  function search() {
+    return scanLogs(targets, () => alive,
       log => reads.run('search', backend, id => countLog(backend, log, literal, id)),
-      (log, input) => results = results.set(log.id, input),
-      (log, error) => errors = errors.set(log.id, error));
-  });
+      (log, input) => record(log, { input }),
+      (log, error) => record(log, { error }));
+  }
+  onMount(() => { void search(); });
   onDestroy(() => { alive = false; reads.dispose(); });
 </script>
 
@@ -40,33 +51,32 @@
     <thead><tr><th>Log</th><th class="matches">Matches</th><th class="open" aria-label="Open results"></th></tr></thead>
     <tbody>
       {#each ordered as log (log.id)}
-        {@const result = results.get(log.id)}
-        <tr>
+        <LogResultRow result={results.get(log.id)} let:input let:error>
           <td>{log.name}</td>
           <td class="matches">
-            {#if errors.has(log.id)}
-              <span role="alert" title={errors.get(log.id)}>Unavailable</span>
+            {#if error}
+              <span role="alert" title={error}>Unavailable</span>
             {:else}
-              {result?.expectedCount.toLocaleString() ?? '…'}
+              {input?.expectedCount.toLocaleString() ?? '…'}
             {/if}
           </td>
           <td class="open">
-            {#if result?.expectedCount}
+            {#if input?.expectedCount}
               <PanelAction icon="open" label={`Open matches from ${log.name} in a new tab`}
-                on:click={() => dispatch('submit', { projectId, logs: [result] })} />
+                on:click={() => dispatch('submit', { projectId, logs: [input] })} />
             {/if}
           </td>
-        </tr>
+        </LogResultRow>
       {/each}
     </tbody>
   </table>
 </div>
 <div class="controls dialog-actions">
   <span role="status">
-    {total.toLocaleString()} {total === 1 ? 'match' : 'matches'} in {matched.length} {matched.length === 1 ? 'log' : 'logs'}
-    ({checked}/{logs.length} checked{#if errors.size}, {errors.size} unavailable{/if})
+    {total.toLocaleString()} {total === 1 ? 'match' : 'matches'} in {hits} {hits === 1 ? 'log' : 'logs'}
+    ({checked}/{targets.length} checked{#if unavailable}, {unavailable} unavailable{/if})
   </span>
-  <button class="primary" disabled={!total || checked < logs.length} on:click={merge}>Unified timeline…</button>
+  <button class="primary" disabled={!total || checked < targets.length} on:click={merge}>Unified timeline…</button>
 </div>
 
 <style>

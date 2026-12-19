@@ -1,3 +1,4 @@
+import { writable } from "svelte/store";
 import { errorMessage } from "../errors.ts";
 import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
 import { buildCondition } from "../stores/condition.ts";
@@ -55,6 +56,12 @@ export function logLabels(logs: Pick<OpenLog, "id" | "name">[]): Map<string, str
     labels.set(log.id, label);
   }
   return labels;
+}
+
+export type LogResult = { input?: LogInput; error?: string };
+
+export function logResults(logs: readonly OpenLog[]) {
+  return new Map(logs.map(log => [log.id, writable<LogResult>({})]));
 }
 
 export async function scanLogs<T extends OpenLog, R>(

@@ -130,7 +130,15 @@ def verify_investigation(web, data, root, evidence):
     def search():
         _open_cell_menu(web, first["columns"][1]["id"])
         _settle(web)
-        web.named("Search across logs…", ".cell-context-menu")
+        web.script("window.__workspaceBeforeCommit={name:'count_log',projectId:arguments[0],ready:false};", second["id"])
+        try:
+            web.named("Search across logs…", ".cell-context-menu")
+            wait_for(lambda: web.script("""
+              const counts = [...document.querySelectorAll('.investigation tbody .matches')].map(el => el.textContent.trim());
+              return !!window.__workspaceBeforeCommit.ready && counts.includes('1') && counts.includes('…');
+            """), bool, "completed counts appear while other logs are still pending")
+        finally:
+            web.script("window.__workspaceBeforeCommit?.release?.();delete window.__workspaceBeforeCommit;")
         wait_for(lambda: web.script("return document.querySelector('.investigation [role=status]')?.textContent"),
                  lambda text: text and text.startswith("6 matches in 3 logs") and f"{total_logs}/{total_logs}" in text, "cross-log counts", 10)
         assert web.script("return document.querySelector('.investigation strong').textContent") == "token-x7"

@@ -183,6 +183,34 @@ test("origin lookup reads only trace columns and rejects missing or invalid refe
   await assert.rejects(readOrigin(api, { source: "first" }, ["name"], target, "id"), /unavailable/);
 });
 
+test("cross-log searches keep their initial scope and merge only hits even as tabs open", () => runSvelteTest(String.raw`
+globalThis.__workspace={createReadScope:()=>({run:(_key,_api,work)=>work('id'),dispose(){}})};
+const logs=['empty','temporary','error','first','last'].map(id=>({id,name:id,columnsMeta:[],temporary:id==='temporary'}));
+const reads=[];
+const backend={countLog:async ({projectId})=>{
+  reads.push(projectId);
+  if(projectId==='error') throw Error('cannot read');
+  return {expectedCount:projectId==='empty'?0:2};
+}};
+const Panel=await compileHeadless('investigation/LogSearch');
+const panel=await mountHeadless(Panel,{projectId:'first',backend,logs,literal:'alex'});
+let merged;
+panel.$on('merge',e=>merged=e.detail);
+try {
+  const search=panel.$capture_state().search();
+  panel.$set({logs:[...logs,{id:'added',name:'added',columnsMeta:[]}]});
+  await search;await tick();
+  const state=panel.$capture_state();
+  assert.deepEqual(reads,['empty','error','first','last']);
+  assert.equal(state.checked,state.targets.length);
+  assert.equal(state.total,4);
+  assert.equal(state.unavailable,1);
+  assert.deepEqual(state.ordered.map(log=>log.id),['first','last','error','empty']);
+  state.merge();
+  assert.deepEqual(merged.map(log=>[log.id,log.matchCount]),[['first',2],['last',2]]);
+} finally {panel.$destroy();}
+`));
+
 test("timeline isolates unavailable logs and only recounts changed sources", () => runSvelteTest(String.raw`
 const reads = [];
 const detail = id => ({project:{meta:{id}},columns:['t','u','host','client','msg','ip','id','os'],columns_meta:[],column_kinds:{t:'datetime',u:'datetime'}});
@@ -217,13 +245,15 @@ panel.$on('submit',e=>submitted=e.detail);
 try {
   await state().loadSources();await tick();await timer();await tick();
   assert.deepEqual(state().unavailable,[{name:'broken',error:'cannot open'}]);
-  assert.equal(state().failures.get('retry'),'read failed');
+  const {get}=await import('svelte/store');
+  assert.equal(get(state().preview.get('retry')).error,'read failed');
   assert.deepEqual(reads,['first','retry','last']);
   assert.deepEqual(state().sources[0].times,['t','u']);
   state().submit();assert.equal(submitted,undefined);
   panel.$set({sources:state().sources.map(s=>s.id==='retry'?{...s,time:'u'}:s)});
   await tick();await timer();await tick();
   assert.deepEqual(reads,['first','retry','last','retry']);
+  assert.equal(state().total,6);
   state().submit();
   assert.deepEqual(submitted.logs.map(log=>log.projectId),['first','retry','last']);
   assert.equal(submitted.logs[0].filters.search,'vpn');

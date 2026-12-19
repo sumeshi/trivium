@@ -1,9 +1,11 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
+  import { get } from 'svelte/store';
+  import LogResultRow from './LogResultRow.svelte';
   import type { Backend } from '../../backend';
   import type { LoadProjectResponse } from '../../types';
-  import type { LogInput, OpenLogsPayload } from '../../generated/engine';
-  import { configureLog, countLog, eventColumns, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
+  import type { OpenLogsPayload } from '../../generated/engine';
+  import { configureLog, countLog, eventColumns, logResults, scanLogs, type LogSource, type OpenLog } from '../../analysis/logs';
   import { createLatestRequest } from '../../utils/latestRequest';
   import Icon from '../Icon.svelte';
   import TemporaryIcon from '../TemporaryIcon.svelte';
@@ -20,10 +22,10 @@
   let loading = true, within = true;
   let sources: LogSource[] = [];
   let unavailable: { name: string; error: string }[] = [];
-  let preview = new Map<string, LogInput>();
-  let failures = new Map<string, string>();
+  let preview = logResults([]);
+  let countFailed = false;
   let timer: ReturnType<typeof setTimeout>;
-  $: total = [...preview.values()].reduce((n, item) => n + item.expectedCount, 0);
+  $: total = loading ? 0 : [...preview.values()].reduce((n, row) => n + (get(row).input?.expectedCount ?? 0), 0);
 
   async function loadSources() {
     const ticket = request.next();
@@ -58,33 +60,35 @@
     const current = () => request.isCurrent(ticket);
     const selected = sources.filter(s => s.enabled && s.time);
     const previous = preview;
-    preview = new Map();
-    failures = new Map();
+    preview = logResults(selected);
+    countFailed = false;
+    const pending: LogSource[] = [];
     for (const log of selected) {
-      const input = previous.get(log.id);
+      const cached = previous.get(log.id);
+      const input = cached && get(cached).input;
       if (input?.time === log.time && useTabFilters(log, lastWithin) === useTabFilters(log, within)) {
-        preview.set(log.id, input);
-      }
+        preview.get(log.id)!.set({ input });
+      } else pending.push(log);
     }
     lastWithin = within;
-    const pending = selected.filter(log => !preview.has(log.id));
     loading = pending.length > 0;
     if (!loading) return;
     timer = setTimeout(async () => {
       await scanLogs(pending, current,
         log => reads.run('count', backend, id => countLog(backend, log, literal, id, useTabFilters(log, within) ? log.filters : undefined, log.time)),
-        (log, input) => preview = preview.set(log.id, input),
-        (log, error) => failures = failures.set(log.id, error));
+        (log, input) => preview.get(log.id)!.set({ input }),
+        (log, error) => { preview.get(log.id)!.set({ error }); countFailed = true; });
       if (current()) loading = false;
     }, previous.size ? 200 : 0);
   }
 
   function submit() {
     const inputs = sources.flatMap(log => {
-      const input = preview.get(log.id);
+      const row = preview.get(log.id);
+      const input = row && get(row).input;
       return input?.expectedCount ? [{ ...input, fields: eventColumns(log).filter(id => !log.hidden.has(id)) }] : [];
     });
-    if (!loading && !failures.size && inputs.length) dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
+    if (!loading && !countFailed && inputs.length) dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
   }
 </script>
 
@@ -103,7 +107,7 @@
       </tr></thead>
       <tbody>
         {#each sources as log (log.id)}
-          <tr>
+          <LogResultRow result={preview.get(log.id)} errorLabel={log.name} columns={literal ? 5 : 4} let:input>
             <td>
               <label title={log.temporary ? `${log.name} (temporary view)` : log.name}>
                 <input type="checkbox" disabled={!log.time} bind:checked={log.enabled} />
@@ -126,7 +130,7 @@
               {/if}
             </td>
             {#if literal}<td class="count">{log.matchCount?.toLocaleString() ?? '—'}</td>{/if}
-            <td class="count events">{preview.get(log.id)?.expectedCount.toLocaleString() ?? '—'}</td>
+            <td class="count events">{input?.expectedCount.toLocaleString() ?? '—'}</td>
             <td>
               {#if log.time}
                 <ColumnPicker compact id={`event-columns-${log.id}`} heading={log.name}
@@ -135,10 +139,7 @@
                   on:change={event => log.hidden = event.detail} />
               {/if}
             </td>
-          </tr>
-          {#if failures.has(log.id)}
-            <tr><td colspan={literal ? 5 : 4}><span role="alert">{log.name}: {failures.get(log.id)}</span></td></tr>
-          {/if}
+          </LogResultRow>
         {/each}
         {#each unavailable as item}
           <tr><td>{item.name}</td><td colspan={literal ? 4 : 3}><span role="alert" title={item.error}>Unavailable</span></td></tr>
@@ -152,7 +153,7 @@
       {:else if total === 1}1 event with a timestamp
       {:else}{total.toLocaleString()} events with timestamps{/if}
     </span>
-    <button class="primary" disabled={loading || !!failures.size || !total} on:click={submit}>Open in new tab</button>
+    <button class="primary" disabled={loading || countFailed || !total} on:click={submit}>Open in new tab</button>
   </div>
 {:else}
   {loading ? 'Loading logs…' : 'No source logs open.'}
