@@ -97,6 +97,11 @@ enum Output {
     Csv,
 }
 
+fn group_type_column(meta: &ProjectMeta, levels: &[GroupGranularity]) -> Option<&'static str> {
+    json_kind::column(meta)
+        .filter(|_| levels.is_empty() || levels.contains(&GroupGranularity::Exact))
+}
+
 fn build_tree(
     store: &ProjectsStore,
     request: ResultRequest<GroupTreePayload>,
@@ -180,22 +185,22 @@ fn build_tree(
     );
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
-    let mut parents = Vec::new();
-    if matches!(output, Output::Csv) {
-        for (id, _) in source.meta.json_parents() {
-            if let Some(level) = resolved.iter().position(|name| name == &id) {
-                parents.push((level, source.meta.require_column(&id)?));
+    let mut typed = Vec::new();
+    let type_column = match output {
+        Output::Csv => group_type_column(&source.meta, &payload.group_granularities),
+        Output::Preview => None,
+    };
+    if let Some(column) = type_column {
+        projected.push(column.to_owned());
+        for (index, (id, (level, _))) in resolved.iter().zip(&levels).enumerate() {
+            if *level == GroupGranularity::Exact {
+                typed.push((index, source.meta.require_column(id)?));
             }
         }
-        if !parents.is_empty() {
-            projected.extend(json_kind::column(&source.meta).map(str::to_owned));
-        }
     }
-    let mut json_types = if parents.is_empty() {
-        Vec::new()
-    } else {
-        vec![json_kind::CSV; resolved.len()]
-    };
+    let mut json_types = type_column
+        .map(|_| vec![json_kind::CSV; resolved.len()])
+        .unwrap_or_default();
     let total = source.ids.len();
     let selected = SelectedRows::new(source.meta.total_records, &source.ids);
     let mut reader = source.selected_reader(&projected)?;
@@ -264,10 +269,14 @@ fn build_tree(
                 .and_then(|series| series.get(row_idx).ok())
                 .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()))
                 .map(|nanos| Observation { nanos, row_index });
-            if !parents.is_empty() {
+            if !typed.is_empty() {
                 let types = json_kind::Row::read(&source.meta, &batch.frame, row_idx)?;
-                for &(level, field) in &parents {
-                    json_types[level] = types.get(field).max(json_kind::CSV);
+                for &(level, field) in &typed {
+                    json_types[level] = if values[level].is_null() {
+                        json_kind::CSV
+                    } else {
+                        types.get(field)
+                    };
                 }
             }
             tree.add_row_with_times(&labels, &values, &ranges, observation, &json_types)

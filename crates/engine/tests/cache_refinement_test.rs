@@ -865,7 +865,7 @@ fn timeline_reuses_sparse_matches_and_isolates_equal_size_searches() {
 }
 
 #[test]
-fn a_projected_json_timeline_does_not_read_the_unselected_payload() {
+fn json_timelines_skip_large_hidden_payloads_and_keep_sparse_reads_bounded() {
     use trivium_engine::{
         jobs::JobContext,
         ops::logs::{count_log, open_logs_csv, LogInput, LogQuery, OpenLogsPayload},
@@ -879,14 +879,14 @@ fn a_projected_json_timeline_does_not_read_the_unselected_payload() {
         })
         .to_string(),
     );
-    let query = || LogQuery {
-        project_id: f.id,
-        time: Some(f.col("time")),
-        literal: String::new(),
-        filters: QueryFilters::default(),
-    };
     let job = JobContext::none();
-    let run = |fields: Vec<String>| {
+    let run = |f: &Fixture, fields: Vec<String>| {
+        let query = || LogQuery {
+            project_id: f.id,
+            time: Some(f.col("time")),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
         let count = count_log(&f.store, query(), &job).unwrap();
         reset_project_read_counters();
         let log = LogInput {
@@ -906,7 +906,16 @@ fn a_projected_json_timeline_does_not_read_the_unselected_payload() {
         .unwrap();
         project_read_stats().column_bytes
     };
-    assert!(run(vec![f.col("user")]) < run(vec![f.col("user"), f.col("payload")]));
+    assert!(run(&f, vec![f.col("user")]) < run(&f, vec![f.col("user"), f.col("payload")]));
+
+    let sparse = (0..128)
+        .map(|i| format!("{{\"time\":\"2026-01-01T00:00:00Z\",\"field{i}\":1}}\n"))
+        .collect::<String>();
+    let f = Fixture::new("jsonl", &sparse);
+    let mut fields: Vec<_> = (0..128).map(|i| f.col(&format!("field{i}"))).collect();
+    let all = run(&f, fields.clone());
+    fields.pop();
+    assert!(run(&f, fields) <= all);
 }
 
 #[test]

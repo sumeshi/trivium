@@ -89,9 +89,8 @@ impl GroupTreeBuilder {
             MAX_GROUP_NODES,
             MAX_LABEL_BYTES,
         )?;
-        // A text group containing a parent object must always retain its child protection.
         for (stored, &kind) in leaf.json_types.iter_mut().zip(json_types) {
-            *stored = (*stored).max(kind);
+            *stored = crate::value_utils::json_kind::grouped(*stored, kind);
         }
         Ok(())
     }

@@ -262,7 +262,7 @@ fn timeline_accepts_the_full_rule_budget_and_rejects_reinterpreted_dates() {
     let path = root.path().join("dates.csv");
     fs::write(
         &path,
-        "time,user\n02/03/2026 14:00:00,alice\n03/02/2026 15:00:00,alice\ninvalid,alice\n",
+        "time,user,received\n02/03/2026 14:00:00,alice,2030-01-01T00:00:00Z\n03/02/2026 15:00:00,alice,2030-01-02T00:00:00Z\ninvalid,alice,invalid\n",
     )
     .unwrap();
     let project_id = common::import(&store, &path);
@@ -303,6 +303,14 @@ fn timeline_accepts_the_full_rule_budget_and_rejects_reinterpreted_dates() {
     };
     let count = count_log(&store, query(), &job).unwrap();
     assert_eq!(count.expected_count, 2);
+    let received = LogQuery {
+        time: Some(ids["received"].clone()),
+        ..query()
+    };
+    let other = count_log(&store, received, &job).unwrap();
+    assert_eq!(other.expected_result_token, count.expected_result_token);
+    let error = open_logs_csv(&store, timeline_input(query(), other, vec![]), &job).unwrap_err();
+    assert!(error.to_string().contains("time column changed"));
     change("MM/dd/yyyy HH:mm:ss", Some(day));
     assert_eq!(
         count_log(&store, query(), &job)
@@ -349,6 +357,54 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
     assert_eq!(event(3), r#"event=true  status="123""#);
     assert_eq!(event(4), r#"event="true"  status=123"#);
     assert_eq!(event(5), r#"event="[1]"  status=[1]"#);
+}
+
+#[test]
+fn grouped_timelines_keep_scalar_types_and_identify_mixed_groups() {
+    let (root, store) = common::workspace();
+    let path = root.path().join("flat.jsonl");
+    fs::write(
+        &path,
+        r#"{"t":"2026-03-01T00:00:00Z","status":0,"key":"a"}
+{"t":"2026-03-01T00:00:01Z","status":"0","key":"b"}
+{"t":"2026-03-01T00:00:02Z","status":false,"key":"c"}
+{"t":"2026-03-01T00:00:03Z","status":"false","key":"c"}
+{"t":"2026-03-01T00:00:04Z","status":"false (mixed types)","key":"d"}
+"#,
+    )
+    .unwrap();
+    let project_id = common::import(&store, &path);
+    let ids = common::column_ids(&store, project_id);
+    let job = JobContext::none();
+    let payload = serde_json::from_value(serde_json::json!({
+        "projectId": project_id, "groupColumns": [ids["/status"], ids["/key"]], "timeColumn": ids["/t"]
+    })).unwrap();
+    let grouped = ops::group::open_group_csv(&store, payload, &job)
+        .unwrap()
+        .meta;
+    let query = || LogQuery {
+        project_id: grouped.id,
+        time: Some(grouped.columns[3].id.clone()),
+        literal: String::new(),
+        filters: QueryFilters::default(),
+    };
+    let count = count_log(&store, query(), &job).unwrap();
+    let input = timeline_input(query(), count, vec![grouped.columns[0].id.clone()]);
+    let result = open_logs_csv(&store, input, &job).unwrap();
+    let rows = common::rows(&store, result.meta.id);
+    let events: Vec<_> = rows
+        .iter()
+        .map(|row| common::cell_text(row, &result.meta.columns[3].id).unwrap())
+        .collect();
+    assert_eq!(
+        events,
+        [
+            "status=0",
+            r#"status="0""#,
+            r#"status="false" (mixed types)"#,
+            "status=false (mixed types)"
+        ]
+    );
 }
 
 #[test]

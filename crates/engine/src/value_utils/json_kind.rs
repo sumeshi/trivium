@@ -14,6 +14,17 @@ pub const CSV: u8 = 1;
 pub const LITERAL: u8 = 2;
 pub const STRING: u8 = 3;
 pub const PARENT: u8 = 4;
+pub const MIXED: u8 = 5;
+
+pub fn grouped(previous: u8, next: u8) -> u8 {
+    match (previous, next) {
+        // A parent in any row protects its descendants throughout the group.
+        (PARENT, _) | (_, PARENT) => PARENT,
+        (MISSING, kind) | (kind, MISSING) => kind,
+        (a, b) if a == b => a,
+        _ => MIXED,
+    }
+}
 
 pub fn of(value: &Value) -> u8 {
     match value {

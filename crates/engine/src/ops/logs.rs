@@ -16,7 +16,7 @@ use crate::{
     condition::{Condition, Node, Op},
     error::AppError,
     jobs::JobContext,
-    models::ProjectSummary,
+    models::{ColumnMeta, ProjectMeta, ProjectSummary},
     store::ProjectsStore,
 };
 
@@ -60,6 +60,13 @@ const LIMIT: CsvLimit = CsvLimit {
 };
 
 impl LogQuery {
+    fn time_column<'a>(&self, meta: &'a ProjectMeta) -> Result<Option<&'a ColumnMeta>, AppError> {
+        self.time
+            .as_deref()
+            .map(|id| meta.require_column(id))
+            .transpose()
+    }
+
     fn resolve(&self, store: &ProjectsStore, job: &JobContext) -> Result<AnalysisSource, AppError> {
         let spec = QuerySpec {
             filters: self.filters.clone(),
@@ -84,11 +91,7 @@ pub fn count_log(
     job: &JobContext,
 ) -> Result<LogCount, AppError> {
     let source = query.resolve(store, job)?;
-    let time = query
-        .time
-        .as_deref()
-        .map(|id| source.meta.require_column(id))
-        .transpose()?;
+    let time = query.time_column(&source.meta)?;
     Ok(LogCount {
         expected_count: source.ids.len(),
         expected_result_token: source.result_token,
@@ -109,6 +112,16 @@ pub fn open_logs_csv(
     let mut remaining = LIMIT.bytes;
     for (index, log) in logs.iter().enumerate() {
         let source = log.query.resolve(store, job)?;
+        let time = log.query.time_column(&source.meta)?;
+        if time
+            .iter()
+            .map(|col| &col.id)
+            .ne(log.count.expected_datetime_formats.keys())
+        {
+            return Err(AppError::Message(
+                "The time column changed. Preview the timeline again.".into(),
+            ));
+        }
         check_datetime_formats(&source.meta, &log.count.expected_datetime_formats)?;
         source.check_result(log.count.expected_result_token.as_deref())?;
         if source.ids.len() != log.count.expected_count {
@@ -116,7 +129,7 @@ pub fn open_logs_csv(
                 "The matches changed. Run the search again.".into(),
             ));
         }
-        let Some(time_id) = &log.query.time else {
+        let Some(time) = time else {
             if logs.len() != 1 {
                 return Err(AppError::Message("Choose a timestamp for each log.".into()));
             }
@@ -129,7 +142,6 @@ pub fn open_logs_csv(
                 job,
             );
         };
-        let time = source.meta.require_column(time_id)?;
         let format = source.meta.datetime_format(&time.id)?;
         let fields = event::Fields::new(&source.meta, time, &log.fields)?;
         let mut reader = source.selected_reader(&fields.projection)?;

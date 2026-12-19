@@ -47,8 +47,12 @@ impl<'a> Fields<'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let mut projection = vec![time.id.clone()];
         let mut paths = HashMap::new();
-        // Wide, complete JSON events can have thousands of columns but only a few present keys.
-        let wide = ids.len() >= 64 && by_id.keys().all(|id| *id == time.id);
+        // In sparse logs even one byte per selected cell can exceed the entire JSON input.
+        let sparse = source.source_size.is_some_and(|bytes| {
+            bytes <= (source.total_records as u64).saturating_mul(ids.len() as u64)
+        });
+        let complete = by_id.keys().all(|id| *id == time.id);
+        let wide = source.columns.len() > 64 && (complete || sparse);
         if !ids.is_empty() {
             if source.is_json() && (wide || json_kind::column(source) == Some(INTERNAL_ORIGINAL)) {
                 projection.push(INTERNAL_ORIGINAL.to_owned());
@@ -110,6 +114,10 @@ impl Cells<'_> {
             let value = match kind {
                 json_kind::STRING => event_text(text, true),
                 json_kind::CSV => event_text(text, false),
+                json_kind::MIXED => Cow::Owned(format!(
+                    "{} (mixed types)",
+                    serde_json::to_string(text).unwrap()
+                )),
                 json_kind::LITERAL | json_kind::PARENT => Cow::Borrowed(text),
                 _ => return Err(AppError::Message("Invalid JSON type information.".into())),
             };
