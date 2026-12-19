@@ -6,19 +6,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use polars::prelude::{AnyValue, DataFrame};
 use serde::Deserialize;
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{Cell, ColumnMeta, ProjectMeta};
 use crate::project_io::{
-    is_internal_column, read_page_rows_dataframe_with_job, ProjectBatchReader, INTERNAL_ORIGINAL,
+    is_internal_column, read_page_rows_dataframe_with_job, ProjectBatchReader,
 };
 use crate::store::ProjectsStore;
-use crate::value_utils::{build_full_cell_with_datetime_format, original_record_at, CellColumns};
+use crate::value_utils::CellColumns;
 
 #[derive(Debug, Deserialize)]
 pub struct GetCellPayload {
@@ -48,7 +46,7 @@ pub type GetRowCellsResponse = HashMap<String, Cell>;
 
 /// Reads one cell with its full text.
 ///
-/// Only the requested column and, for JSON, `__original` are projected.
+/// Only the requested column and its type information are projected.
 /// Hidden data columns are valid; internal storage columns are not.
 pub fn get_cell(
     store: &ProjectsStore,
@@ -75,11 +73,10 @@ pub(super) fn get_cell_with_meta(
     job: &JobContext,
 ) -> Result<GetCellResponse, AppError> {
     let column = meta.require_column(column_id)?;
-    let row = read_cell_row(store, meta, row_index, vec![column.id.clone()], job)?;
-    let original = cell_row_original(&row);
-    let cell = full_cell(&row, original.as_ref(), column, meta)?;
-    job.check_cancelled()?;
-    Ok(cell)
+    let mut cells = read_cell_row(store, meta, row_index, &[column], job)?;
+    cells
+        .remove(&column.id)
+        .ok_or_else(|| AppError::Message("Column not found.".into()))
 }
 
 pub fn get_row_cells(
@@ -121,19 +118,7 @@ pub fn get_row_cells_with_job(
             "Choose valid data columns for the row.".into(),
         ));
     }
-    let projection = columns.iter().map(|column| column.id.clone()).collect();
-    let row = read_cell_row(store, &meta, payload.row_index, projection, job)?;
-    let original = cell_row_original(&row);
-    let mut cells = HashMap::with_capacity(columns.len());
-    for column in columns {
-        job.check_cancelled()?;
-        cells.insert(
-            column.id.clone(),
-            full_cell(&row, original.as_ref(), column, &meta)?,
-        );
-    }
-    job.check_cancelled()?;
-    Ok(cells)
+    read_cell_row(store, &meta, payload.row_index, &columns, job)
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,10 +149,7 @@ pub fn get_comparison_rows(
     let mut remaining = (16usize * 1024 * 1024)
         .checked_sub(ids.len() * meta.columns.len() * 64)
         .ok_or_else(too_large)?;
-    let mut projection: Vec<_> = meta.columns.iter().map(|c| c.id.clone()).collect();
-    if meta.is_json() {
-        projection.push(INTERNAL_ORIGINAL.to_owned());
-    }
+    let projection = CellColumns::projection(&meta, &meta.columns);
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
     let mut result = HashMap::with_capacity(ids.len());
@@ -176,7 +158,7 @@ pub fn get_comparison_rows(
         let columns = CellColumns::for_project(&batch.frame, &meta.columns, &meta)?;
         for &id in selected {
             job.check_cancelled()?;
-            let cells = columns.row_cells(id - batch.offset, None);
+            let cells = columns.row_cells(id - batch.offset, None)?;
             for text in cells.values().filter_map(|c| c.text.as_ref()) {
                 remaining = remaining
                     .checked_sub(text.encode_utf16().count())
@@ -196,49 +178,21 @@ fn read_cell_row(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     row_index: usize,
-    mut projection: Vec<String>,
+    columns: &[&ColumnMeta],
     job: &JobContext,
-) -> Result<DataFrame, AppError> {
+) -> Result<GetRowCellsResponse, AppError> {
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");
     if row_index >= meta.total_records {
         return Err(AppError::Message("Row not found.".into()));
     }
-    if meta.source_format.as_deref() != Some("csv") {
-        projection.push(INTERNAL_ORIGINAL.to_string());
-    }
+    let projection = CellColumns::projection(meta, columns.iter().copied());
     let row = read_page_rows_dataframe_with_job(&parquet_path, &projection, &[row_index], job)
         .map_err(AppError::from)?;
     if row.height() != 1 {
         return Err(AppError::Message("Row not found.".into()));
     }
-    Ok(row)
-}
-
-fn cell_row_original(row: &DataFrame) -> Option<Value> {
-    original_record_at(
-        row.column(INTERNAL_ORIGINAL)
-            .ok()
-            .map(|column| column.as_materialized_series()),
-        0,
-    )
-}
-
-fn full_cell(
-    row: &DataFrame,
-    original: Option<&Value>,
-    column: &ColumnMeta,
-    meta: &ProjectMeta,
-) -> Result<Cell, AppError> {
-    let value = row
-        .column(&column.id)
-        .ok()
-        .and_then(|series| series.get(0).ok())
-        .unwrap_or(AnyValue::Null);
-    let format = meta.datetime_format(&column.id)?;
-    Ok(build_full_cell_with_datetime_format(
-        &value,
-        original,
-        &column.source,
-        format.as_ref(),
-    ))
+    let cells =
+        CellColumns::for_project(&row, columns.iter().copied(), meta)?.row_cells(0, None)?;
+    job.check_cancelled()?;
+    Ok(cells)
 }

@@ -5,7 +5,6 @@ use polars::prelude::*;
 use crate::error::AppError;
 use crate::flags::normalize_flag_value;
 use crate::models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow};
-use crate::project_io::INTERNAL_ORIGINAL;
 use crate::value_utils::CellColumns;
 
 /// Parse once per query population, rather than splitting a combination for
@@ -118,11 +117,7 @@ pub(crate) fn page_projection(
                 .collect()
         }
     };
-    let mut projection: Vec<_> = visible.iter().map(|column| column.id.clone()).collect();
-    // JSON cell kinds distinguish missing keys from explicit nulls using the source record.
-    if !visible.is_empty() && meta.source_format.as_deref() != Some("csv") {
-        projection.push(INTERNAL_ORIGINAL.to_owned());
-    }
+    let projection = CellColumns::projection(meta, &visible);
     Ok((visible, projection))
 }
 
@@ -149,7 +144,7 @@ pub fn materialize_page_rows(
             position,
             row_idx,
             flags.get(&row_idx),
-        ));
+        )?);
     }
     Ok(rows)
 }
@@ -159,10 +154,10 @@ pub(crate) fn materialize_row(
     position: usize,
     row_idx: usize,
     entry: Option<&FlagEntry>,
-) -> ProjectRow {
-    ProjectRow {
+) -> Result<ProjectRow, AppError> {
+    Ok(ProjectRow {
         row_index: row_idx,
-        cells: columns.build_row(position),
+        cells: columns.build_row(position)?,
         flag: entry
             .map(|entry| normalize_flag_value(&entry.flag))
             .unwrap_or_default(),
@@ -171,5 +166,5 @@ pub(crate) fn materialize_row(
             .filter(|memo| !memo.is_empty()),
         tags: entry.map(|entry| entry.tags.clone()).unwrap_or_default(),
         bookmarked: entry.is_some_and(|entry| entry.bookmarked),
-    }
+    })
 }

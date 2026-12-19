@@ -41,7 +41,7 @@ fn stored_object_values_keep_distinct_null_missing_and_scalar_cells() {
     .into_iter()
     .enumerate()
     {
-        let page = builder.build_row(index);
+        let page = builder.build_row(index).unwrap();
         let full = build_full_cell(
             &df.column("c000001").unwrap().get(index).unwrap(),
             Some(&records[index]),

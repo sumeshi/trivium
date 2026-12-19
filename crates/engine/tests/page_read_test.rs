@@ -166,7 +166,7 @@ fn unconditional_page_moves_read_pages_not_the_whole_frame() {
 }
 
 #[test]
-fn json_page_reads_the_original_record_for_cell_kinds() {
+fn json_page_reads_type_tags_without_the_full_record() {
     let _guard = page_test_guard();
     let root = tempfile::tempdir().unwrap();
     let jsonl = root.path().join("page.jsonl");
@@ -184,8 +184,11 @@ fn json_page_reads_the_original_record_for_cell_kinds() {
     assert_eq!(response.rows.len(), 2);
     let projection = last_page_projection();
     assert!(
-        projection.iter().any(|column| column == "__original"),
-        "a JSON page needs the original record to classify null and missing: {projection:?}"
+        projection
+            .iter()
+            .any(|column| column == trivium_engine::project_io::INTERNAL_JSON_TYPES)
+            && !projection.iter().any(|column| column == "__original"),
+        "a JSON page should only need type tags: {projection:?}"
     );
     assert_eq!(
         response.rows[0]

@@ -57,7 +57,7 @@ fn bindings_follow_each_sliced_or_reordered_frame_and_metadata_projection() {
     ] {
         let cells = CellColumns::new(&page, &columns);
         for (position, source) in originals.into_iter().enumerate() {
-            let row = cells.build_row(position);
+            let row = cells.build_row(position).unwrap();
             assert_eq!(row.len(), 2);
             expect(&row, "name", Some(names[source]), "string");
             expect(&row, "number", Some(numbers[source]), kinds[source]);
@@ -89,7 +89,7 @@ fn decoded_paths_keep_empty_escaped_keys_and_do_not_descend_into_arrays() {
         column("number", "/number"),
     ];
     let cells = CellColumns::new(&frame, &columns);
-    let first = cells.build_row(0);
+    let first = cells.build_row(0).unwrap();
     expect(&first, "escaped", Some("object-zero"), "string");
     expect(&first, "empty_key", Some("tilde-one"), "string");
     expect(&first, "parent", Some(r#"{"0":"object-zero"}"#), "object");
@@ -102,14 +102,14 @@ fn decoded_paths_keep_empty_escaped_keys_and_do_not_descend_into_arrays() {
     expect(&first, "nullv", None, "null");
     expect(&first, "number", Some("18446744073709551616"), "int");
 
-    let second = cells.build_row(1);
+    let second = cells.build_row(1).unwrap();
     expect(&second, "escaped", None, "missing");
     expect(&second, "empty_key", Some("tilde-two"), "string");
     expect(&second, "parent", Some(r#"["array-zero"]"#), "array");
     expect(&second, "nullv", None, "null");
     expect(&second, "number", Some("4.2e-400"), "float");
 
-    let third = cells.build_row(2);
+    let third = cells.build_row(2).unwrap();
     expect(&third, "escaped", None, "missing");
     expect(&third, "empty_key", None, "null");
     expect(&third, "parent", Some("{}"), "object");
@@ -128,18 +128,18 @@ fn omitted_series_and_original_columns_keep_the_existing_null_fallbacks() {
         DataFrame::new_infer_height(vec![Series::new("real".into(), [Some("0007"), None]).into()])
             .unwrap();
     let cells = CellColumns::new(&csv, &columns);
-    expect(&cells.build_row(0), "real", Some("0007"), "string");
+    expect(&cells.build_row(0).unwrap(), "real", Some("0007"), "string");
     for name in ["absent", "missing"] {
-        expect(&cells.build_row(0), name, None, "null");
+        expect(&cells.build_row(0).unwrap(), name, None, "null");
     }
-    expect(&cells.build_row(1), "real", None, "null");
+    expect(&cells.build_row(1).unwrap(), "real", None, "null");
 
     let json = DataFrame::new_infer_height(vec![
         Series::new("real".into(), ["kept"]).into(),
         Series::new("__original".into(), [r#"{"present":"kept"}"#]).into(),
     ])
     .unwrap();
-    let row = CellColumns::new(&json, &columns).build_row(0);
+    let row = CellColumns::new(&json, &columns).build_row(0).unwrap();
     expect(&row, "absent", None, "null");
     expect(&row, "missing", None, "missing");
 }
@@ -165,10 +165,15 @@ fn original_records_still_use_strict_duplicate_and_arbitrary_precision_parsing()
         column("private", "/$serde_json::private::Number"),
     ];
     let cells = CellColumns::new(&frame, &columns);
-    let first = cells.build_row(0);
+    let first = cells.build_row(0).unwrap();
     expect(&first, "value", Some("true"), "bool");
     expect(&first, "private", Some("42"), "string");
     // Duplicate keys discard source-type hints instead of silently using one value.
-    expect(&cells.build_row(1), "value", Some("true"), "string");
-    expect(&cells.build_row(2), "value", Some("true"), "bool");
+    expect(
+        &cells.build_row(1).unwrap(),
+        "value",
+        Some("true"),
+        "string",
+    );
+    expect(&cells.build_row(2).unwrap(), "value", Some("true"), "bool");
 }

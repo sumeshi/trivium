@@ -12,7 +12,7 @@ use crate::analysis::{
 };
 use crate::error::AppError;
 use crate::models::{Cell, ColumnMeta, ProjectMeta};
-use crate::project_io::INTERNAL_ORIGINAL;
+use crate::project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL};
 
 pub(crate) mod bounded_text;
 pub(crate) mod json_kind;
@@ -105,32 +105,45 @@ pub fn value_display_length(value: &Value) -> usize {
 /// `char`, so a multi-byte character is never split.
 pub const CELL_PREVIEW_CHARS: usize = 256;
 
-/// Column bindings for cells built from this exact frame.
-///
-/// Original CSV headers / JSON Pointers distinguish absent JSON keys from
-/// explicit nulls and retain per-value source types without scanning the page.
+/// Binds projected columns once per frame. Type tags use the source order,
+/// even when a page or a row detail requests just a subset of the columns.
 pub struct CellColumns<'a> {
     columns: Vec<CellColumn<'a>>,
     original: Option<&'a Series>,
+    types: Option<(&'a DataFrame, usize)>,
 }
 
 struct CellColumn<'a> {
-    id: &'a str,
+    meta: &'a ColumnMeta,
     series: Option<&'a Series>,
     path: Option<Vec<String>>,
     datetime_format: Option<DateTimeFormat>,
 }
 
 impl<'a> CellColumns<'a> {
-    pub fn new(df: &'a DataFrame, columns: &'a [ColumnMeta]) -> Self {
+    pub(crate) fn projection(
+        meta: &ProjectMeta,
+        columns: impl IntoIterator<Item = &'a ColumnMeta>,
+    ) -> Vec<String> {
+        let mut ids: Vec<_> = columns
+            .into_iter()
+            .map(|column| column.id.clone())
+            .collect();
+        if !ids.is_empty() {
+            ids.extend(json_kind::column(meta).map(str::to_owned));
+        }
+        ids
+    }
+
+    pub fn new(df: &'a DataFrame, columns: impl IntoIterator<Item = &'a ColumnMeta>) -> Self {
         let original = df
             .column(INTERNAL_ORIGINAL)
             .ok()
             .map(|column| column.as_materialized_series());
         let columns = columns
-            .iter()
+            .into_iter()
             .map(|column| CellColumn {
-                id: &column.id,
+                meta: column,
                 series: df
                     .column(&column.id)
                     .ok()
@@ -139,29 +152,43 @@ impl<'a> CellColumns<'a> {
                 datetime_format: None,
             })
             .collect();
-        Self { columns, original }
+        Self {
+            columns,
+            original,
+            types: None,
+        }
     }
 
     pub(crate) fn for_project(
         df: &'a DataFrame,
-        columns: &'a [ColumnMeta],
+        columns: impl IntoIterator<Item = &'a ColumnMeta>,
         meta: &ProjectMeta,
     ) -> Result<Self, AppError> {
         let mut bindings = Self::new(df, columns);
+        if !bindings.columns.is_empty() && json_kind::column(meta) == Some(INTERNAL_JSON_TYPES) {
+            bindings.types = Some((df, meta.columns.len()));
+        }
         if meta.datetime_formats.is_some() {
             for column in &mut bindings.columns {
-                column.datetime_format = meta.datetime_format(column.id)?;
+                column.datetime_format = meta.datetime_format(&column.meta.id)?;
             }
         }
         Ok(bindings)
     }
 
-    /// Parses the original once, then builds cells at the bound frame position.
-    pub fn build_row(&self, row_idx: usize) -> HashMap<String, Cell> {
+    pub fn build_row(&self, row_idx: usize) -> Result<HashMap<String, Cell>, AppError> {
         self.row_cells(row_idx, Some(CELL_PREVIEW_CHARS))
     }
 
-    pub(crate) fn row_cells(&self, row_idx: usize, limit: Option<usize>) -> HashMap<String, Cell> {
+    pub(crate) fn row_cells(
+        &self,
+        row_idx: usize,
+        limit: Option<usize>,
+    ) -> Result<HashMap<String, Cell>, AppError> {
+        let tags = self
+            .types
+            .map(|(df, width)| json_kind::stored(df, row_idx, width))
+            .transpose()?;
         let original = original_record_at(self.original, row_idx);
         let mut result = HashMap::with_capacity(self.columns.len());
         for column in &self.columns {
@@ -169,60 +196,57 @@ impl<'a> CellColumns<'a> {
                 .series
                 .and_then(|series| series.get(row_idx).ok())
                 .unwrap_or(AnyValue::Null);
-            let cell = build_value_cell(
-                &value,
-                original.as_ref(),
-                column.path.as_deref(),
-                limit,
-                column.datetime_format.as_ref(),
-            );
-            result.insert(column.id.to_owned(), cell);
+            let kind = match tags {
+                Some(tags) => json_kind::cell_kind(tags[column.meta.order], &value)?,
+                None => original_kind(&value, original.as_ref(), column.path.as_deref()),
+            };
+            let cell = build_value_cell(&value, kind, limit, column.datetime_format.as_ref());
+            result.insert(column.meta.id.clone(), cell);
         }
-        result
+        Ok(result)
     }
 }
 
-/// Builds one list cell: full text reduced to a preview plus its original
-/// length.
 pub fn build_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> Cell {
+    source_cell(value, original, source, Some(CELL_PREVIEW_CHARS))
+}
+
+pub fn build_full_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> Cell {
+    source_cell(value, original, source, None)
+}
+
+fn source_cell(
+    value: &AnyValue,
+    original: Option<&Value>,
+    source: &str,
+    limit: Option<usize>,
+) -> Cell {
     let path = original
         .filter(|value| value.is_object())
         .and_then(|_| decode_json_path(source));
     build_value_cell(
         value,
-        original,
-        path.as_deref(),
-        Some(CELL_PREVIEW_CHARS),
+        original_kind(value, original, path.as_deref()),
+        limit,
         None,
     )
 }
 
-/// Builds one cell with the full source text and no truncation.
-///
-/// A JSON source record carries the per-cell JSON type. Reading it here keeps
-/// `"123"` (string) distinct from `123` (number), preserves booleans, and
-/// keeps arrays/objects in one cell. CSV originals are arrays of strings;
-/// CSV and standalone typed values use the Polars value's own type.
-pub fn build_full_cell(value: &AnyValue, original: Option<&Value>, source: &str) -> Cell {
-    build_full_cell_with_datetime_format(value, original, source, None)
-}
-
-pub(crate) fn build_full_cell_with_datetime_format(
+fn original_kind(
     value: &AnyValue,
     original: Option<&Value>,
-    source: &str,
-    format: Option<&DateTimeFormat>,
-) -> Cell {
-    let path = original
-        .filter(|value| value.is_object())
-        .and_then(|_| decode_json_path(source));
-    build_value_cell(value, original, path.as_deref(), None, format)
+    path: Option<&[String]>,
+) -> &'static str {
+    if value.is_null() {
+        null_cell_kind(original, path)
+    } else {
+        original_json_kind(original, path).unwrap_or_else(|| anyvalue_kind(value))
+    }
 }
 
 fn build_value_cell(
     value: &AnyValue,
-    original: Option<&Value>,
-    path: Option<&[String]>,
+    kind: &str,
     preview_chars: Option<usize>,
     format: Option<&DateTimeFormat>,
 ) -> Cell {
@@ -230,7 +254,6 @@ fn build_value_cell(
     match text {
         Some(text) => {
             let length = text.chars().count();
-            let kind = original_json_kind(original, path).unwrap_or_else(|| anyvalue_kind(value));
             let datetime = match value {
                 AnyValue::Date(_)
                 | AnyValue::Datetime(_, _, _)
@@ -265,7 +288,7 @@ fn build_value_cell(
         }
         None => Cell {
             text: None,
-            kind: null_cell_kind(original, path).to_string(),
+            kind: kind.to_string(),
             truncated: false,
             length: None,
             datetime_nanos: None,
@@ -281,11 +304,7 @@ fn original_json_kind(original: Option<&Value>, path: Option<&[String]>) -> Opti
         Value::Bool(_) => Some("bool"),
         // is_i64/is_u64 test the machine-sized range, not whether an
         // arbitrary-precision JSON number was written as an integer.
-        Value::Number(number) => Some(if number.as_str().contains(['.', 'e', 'E']) {
-            "float"
-        } else {
-            "int"
-        }),
+        Value::Number(number) => Some(json_kind::number_kind(number.as_str())),
         Value::String(_) => Some("string"),
         Value::Array(_) => Some("array"),
         Value::Object(_) => Some("object"),
@@ -322,6 +341,7 @@ pub(crate) fn decode_json_path(source: &str) -> Option<Vec<String>> {
 /// Maps a Polars value to a cell kind when no JSON source type is available.
 fn anyvalue_kind(value: &AnyValue) -> &'static str {
     match value {
+        AnyValue::Null => "null",
         AnyValue::Boolean(_) => "bool",
         AnyValue::Int8(_)
         | AnyValue::Int16(_)

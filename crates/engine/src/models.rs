@@ -302,7 +302,7 @@ pub struct Cell {
     /// Preview text for list responses; full text from `get_cell`. `None` for
     /// null/missing.
     pub text: Option<String>,
-    /// "string" | "int" | "float" | "bool" | "null" | "missing"
+    /// "string" | "int" | "float" | "bool" | "array" | "object" | "null" | "missing" | "mixed"
     pub kind: String,
     /// True when `text` is a prefix of the original value.
     #[serde(default)]

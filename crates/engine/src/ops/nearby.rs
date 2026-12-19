@@ -16,8 +16,7 @@ use crate::{
     jobs::JobContext,
     models::{ColumnMeta, ProjectMeta, ProjectSummary},
     project_io::{
-        read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_JSON_TYPES,
-        INTERNAL_ORIGINAL,
+        read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
     },
     store::ProjectsStore,
     value_utils::{anyvalue_text, json_kind},
@@ -296,10 +295,10 @@ fn write_csv_rows(
         .iter()
         .map(|column| column.id.clone())
         .collect::<Vec<_>>();
-    let mut types = (!source.json_parents().is_empty()).then(Vec::new);
-    if types.is_some() {
-        columns.push(INTERNAL_JSON_TYPES.to_owned());
-    }
+    let mut types = json_kind::column(source).map(|column| {
+        columns.push(column.to_owned());
+        Vec::new()
+    });
     let mut record = crate::export::CsvRecord::default();
     for_nearby_rows(
         path,

@@ -14,7 +14,7 @@ use trivium_engine::ops::cell::{get_cell, get_row_cells, GetCellPayload, GetRowC
 use trivium_engine::ops::rows::{query_project_rows_with_projection, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{
     is_internal_column, last_page_projection, project_full_reads, project_page_reads,
-    project_read_stats, reset_project_read_counters, INTERNAL_ORIGINAL,
+    project_read_stats, reset_project_read_counters, INTERNAL_JSON_TYPES,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -181,7 +181,10 @@ fn get_cell_keeps_null_missing_and_empty_kinds() {
         assert_eq!(full.kind, page_cell.kind, "{source} kind differs");
         assert_eq!(full.length, page_cell.length, "{source} length differs");
         assert!(!full.truncated);
-        assert_eq!(last_page_projection(), [column_id, "__original".into()]);
+        assert_eq!(
+            last_page_projection(),
+            [column_id, INTERNAL_JSON_TYPES.into()]
+        );
         assert_eq!(project_read_stats().decoded_rows, 1);
     }
 
@@ -238,7 +241,7 @@ fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
     assert_eq!(projection.len(), cells.len() + 1);
     assert!(projection
         .iter()
-        .all(|id| id == INTERNAL_ORIGINAL || cells.contains_key(id)));
+        .all(|id| id == INTERNAL_JSON_TYPES || cells.contains_key(id)));
     assert!(get_row_cells(
         &store,
         GetRowCellsPayload {
@@ -263,7 +266,10 @@ fn full_row_copy_returns_exact_hidden_and_visible_values_in_one_read() {
         selected,
         HashMap::from([(note.clone(), cells[&note].clone())])
     );
-    assert_eq!(last_page_projection(), [note, INTERNAL_ORIGINAL.to_owned()]);
+    assert_eq!(
+        last_page_projection(),
+        [note, INTERNAL_JSON_TYPES.to_owned()]
+    );
 
     for (column, cell) in cells {
         assert!(!cell.truncated);
@@ -285,7 +291,12 @@ fn get_cell_rejects_internal_unknown_and_out_of_range_rows() {
     let payload_id = common::id(&ids, "payload");
 
     reset_project_read_counters();
-    for internal in ["__rowid", "__original", "__trivium_source_record"] {
+    for internal in [
+        "__rowid",
+        "__original",
+        "__trivium_source_record",
+        INTERNAL_JSON_TYPES,
+    ] {
         assert!(
             get_cell(&store, cell_payload(id, 0, internal)).is_err(),
             "{internal} must be rejected"

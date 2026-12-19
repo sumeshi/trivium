@@ -360,7 +360,8 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
 }
 
 #[test]
-fn grouped_timelines_keep_scalar_types_and_identify_mixed_groups() {
+fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
+    use trivium_engine::ops::cell::{get_comparison_rows, ComparisonRows};
     let (root, store) = common::workspace();
     let path = root.path().join("flat.jsonl");
     fs::write(
@@ -382,29 +383,62 @@ fn grouped_timelines_keep_scalar_types_and_identify_mixed_groups() {
     let grouped = ops::group::open_group_csv(&store, payload, &job)
         .unwrap()
         .meta;
-    let query = || LogQuery {
-        project_id: grouped.id,
-        time: Some(grouped.columns[3].id.clone()),
-        literal: String::new(),
-        filters: QueryFilters::default(),
-    };
-    let count = count_log(&store, query(), &job).unwrap();
-    let input = timeline_input(query(), count, vec![grouped.columns[0].id.clone()]);
-    let result = open_logs_csv(&store, input, &job).unwrap();
-    let rows = common::rows(&store, result.meta.id);
-    let events: Vec<_> = rows
-        .iter()
-        .map(|row| common::cell_text(row, &result.meta.columns[3].id).unwrap())
-        .collect();
-    assert_eq!(
-        events,
-        [
-            "status=0",
-            r#"status="0""#,
-            r#"status="false" (mixed types)"#,
-            "status=false (mixed types)"
-        ]
-    );
+    let nearby = ops::nearby::open_nearby_csv(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectId": grouped.id, "rowIndex": 0, "columnId": grouped.columns[3].id, "minutes": 1
+        }))
+        .unwrap(),
+        &job,
+    )
+    .unwrap()
+    .meta;
+    for (view, offset) in [(&grouped, 0), (&nearby, 1)] {
+        let status = &view.columns[offset].id;
+        let key = &view.columns[offset + 1].id;
+        let rows = common::rows(&store, view.id);
+        let comparison = get_comparison_rows(
+            &store,
+            ComparisonRows {
+                project_id: view.id,
+                row_indices: (0..4).collect(),
+            },
+            &job,
+        )
+        .unwrap();
+        for row in &rows {
+            let kind = match common::cell_text(row, key).unwrap() {
+                "a" => "int",
+                "c" => "mixed",
+                _ => "string",
+            };
+            assert_eq!(row.cells[status].kind, kind);
+            assert_eq!(comparison[&row.row_index][status], row.cells[status]);
+        }
+        let query = || LogQuery {
+            project_id: view.id,
+            time: Some(view.columns[offset + 3].id.clone()),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
+        let count = count_log(&store, query(), &job).unwrap();
+        let input = timeline_input(query(), count, vec![status.clone()]);
+        let result = open_logs_csv(&store, input, &job).unwrap();
+        let timeline = common::rows(&store, result.meta.id);
+        let events: Vec<_> = timeline
+            .iter()
+            .map(|row| common::cell_text(row, &result.meta.columns[3].id).unwrap())
+            .collect();
+        assert_eq!(
+            events,
+            [
+                "status=0",
+                r#"status="0""#,
+                r#"status="false" (mixed types)"#,
+                "status=false (mixed types)"
+            ]
+        );
+    }
 }
 
 #[test]

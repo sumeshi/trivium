@@ -1,6 +1,6 @@
 //! Type tags for projected JSON cells and their derived CSV columns.
 use anyhow::{Context, Result};
-use polars::prelude::DataFrame;
+use polars::prelude::{AnyValue, DataFrame};
 use serde_json::Value;
 
 use super::{decode_json_path, original_json_field, original_record_at};
@@ -40,6 +40,33 @@ pub fn column(meta: &ProjectMeta) -> Option<&'static str> {
     } else {
         meta.is_json().then_some(INTERNAL_ORIGINAL)
     }
+}
+
+pub(super) fn number_kind(text: &str) -> &'static str {
+    if text.contains(['.', 'e', 'E']) {
+        "float"
+    } else {
+        "int"
+    }
+}
+
+pub(super) fn cell_kind(tag: u8, value: &AnyValue) -> Result<&'static str> {
+    Ok(match tag {
+        CSV => super::anyvalue_kind(value),
+        MISSING => "missing",
+        STRING => "string",
+        PARENT => "object",
+        MIXED => "mixed",
+        // Only a known JSON literal can be classified by its spelling.
+        LITERAL => match super::anyvalue_text(value).as_deref() {
+            None => "null",
+            Some("true" | "false") => "bool",
+            Some(text) if text.starts_with('[') => "array",
+            Some(text) if text.starts_with('{') => "object",
+            Some(text) => number_kind(text),
+        },
+        _ => anyhow::bail!("Invalid JSON type information"),
+    })
 }
 
 pub fn stored(frame: &DataFrame, row: usize, width: usize) -> Result<&[u8]> {

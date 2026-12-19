@@ -63,7 +63,7 @@ fn assert_rows(frame: &DataFrame, columns: &[ColumnMeta], expected: &Value, rows
             );
         }
         assert_eq!(
-            serde_json::to_value(cells.build_row(local)).unwrap(),
+            serde_json::to_value(cells.build_row(local).unwrap()).unwrap(),
             expected["rows"][row]["cells"],
             "cell DTOs for row {row}"
         );

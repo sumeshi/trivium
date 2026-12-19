@@ -128,7 +128,7 @@ impl AnalysisPage {
                 }
                 let id = ids[position];
                 let row =
-                    super::query::materialize_row(&columns, id - batch.offset, id, flags.get(&id));
+                    super::query::materialize_row(&columns, id - batch.offset, id, flags.get(&id))?;
                 for cell in row.cells.values() {
                     if let Some(text) = &cell.text {
                         charge(text.len())?;

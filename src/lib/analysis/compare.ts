@@ -74,6 +74,7 @@ export function differs(a?: Cell, b?: Cell) {
 
 function cellText(cell: Cell | undefined, mixed: boolean) {
   if (cell?.text == null) return cell?.kind === "null" ? "(null)" : "(missing)";
+  if (cell.kind === "mixed") return `${JSON.stringify(cell.text)} (mixed types)`;
   if (cell.kind !== "string") return cell.text;
   if (cell.text && (mixed || cell.text === "(missing)")) return JSON.stringify(cell.text);
   return exactValueLabel(cell.text, "(empty)", "(null)");
@@ -91,7 +92,8 @@ export function difference(base?: Cell, cell?: Cell, mixed = false): Segment[] {
   if (text === cell.text) return parts;
   // Quoting and escaping belong to the display, not the edit sequence.
   const quote = { text: '"', changed: false };
-  return [quote, ...parts.map(part => ({ ...part, text: JSON.stringify(part.text).slice(1, -1) })), quote];
+  const end = cell.kind === "mixed" ? { text: '" (mixed types)', changed: false } : quote;
+  return [quote, ...parts.map(part => ({ ...part, text: JSON.stringify(part.text).slice(1, -1) })), end];
 }
 
 function textDifference(left: string, right: string): Segment[] {

@@ -152,7 +152,7 @@ export type Cell = {
  */
 text: string | null,
 /**
- * "string" | "int" | "float" | "bool" | "null" | "missing"
+ * "string" | "int" | "float" | "bool" | "array" | "object" | "null" | "missing" | "mixed"
  */
 kind: string,
 /**
