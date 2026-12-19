@@ -11,6 +11,8 @@ from row_navigation import open_project, wait_for
 
 
 _GEOMETRY = """
+const row=document.querySelector('.data-row:not(.loading)');
+if(!row)return null;
 const viewport=document.querySelector('.virtual-viewport'),v=viewport.getBoundingClientRect();
 const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const c=canvas.getContext('2d');
 const alpha=value=>{c.clearRect(0,0,1,1);c.fillStyle=value;c.fillRect(0,0,1,1);return c.getImageData(0,0,1,1).data[3];};
@@ -22,15 +24,15 @@ const sample=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
 return {scroll:viewport.scrollLeft,overflow:viewport.scrollWidth>viewport.clientWidth,viewport:{left:v.left,right:v.right},
  staticWidth:[...document.querySelectorAll('.data-header>.sticky:not([data-column-id])')].reduce((n,e)=>n+e.getBoundingClientRect().width,0),
  headers:[...document.querySelectorAll('.data-header>[data-column-id]')].map(sample),
- cells:[...document.querySelector('.data-row:not(.loading)').querySelectorAll(':scope>[data-column-id]')].map(sample),
+ cells:[...row.querySelectorAll(':scope>[data-column-id]')].map(sample),
  annotationHeaders:[...document.querySelectorAll('.data-header>.sticky:not([data-column-id])')].map(sample),
- annotationCells:[...document.querySelector('.data-row:not(.loading)').querySelectorAll(':scope>.sticky:not([data-column-id])')].map(sample)};
+ annotationCells:[...row.querySelectorAll(':scope>.sticky:not([data-column-id])')].map(sample)};
 """
 
 
 def _geometry(web):
     _settle(web)
-    return web.script(_GEOMETRY)
+    return wait_for(lambda: web.script(_GEOMETRY), bool, "a loaded row for column measurements")
 
 
 def _menu_items(web) -> list[str]:
