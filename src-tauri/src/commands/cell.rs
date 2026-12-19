@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use tauri::State;
 
 use crate::commands::job::run_job_with_request;
@@ -6,7 +5,8 @@ use crate::state::AppState;
 use trivium_engine::jobs::JobKind;
 use trivium_engine::ops;
 use trivium_engine::ops::cell::{
-    ComparisonRows, GetCellPayload, GetCellResponse, GetRowCellsPayload, GetRowCellsResponse,
+    ComparedRow, ComparisonRows, GetCellPayload, GetCellResponse, GetRowCellsPayload,
+    GetRowCellsResponse,
 };
 
 /// Reads one projected cell through the common cancellable worker queue.
@@ -47,7 +47,7 @@ pub async fn get_comparison_rows(
     state: State<'_, AppState>,
     payload: ComparisonRows,
     request_id: Option<String>,
-) -> Result<HashMap<usize, GetRowCellsResponse>, String> {
+) -> Result<Vec<ComparedRow>, String> {
     let store = state.projects.clone();
     run_job_with_request(
         app,

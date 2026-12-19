@@ -15,7 +15,7 @@ use crate::{
     jobs::JobContext,
     ops::{
         analysis_data::AnalysisSource,
-        query::{select_result_rows, QuerySpec, ResultRequest, SelectionMode},
+        query::{QuerySpec, ResultRequest, SelectionMode},
     },
     project_io::INTERNAL_ROW_ID,
     store::ProjectsStore,
@@ -24,7 +24,7 @@ use crate::{
 use anyhow::Context;
 use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, SerWriter};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, io::Write, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, io::Write, path::PathBuf};
 use uuid::Uuid;
 
 /// Export selection.
@@ -126,7 +126,7 @@ pub fn export_project_with_job(
             } else {
                 SelectionMode::Exclude
             };
-            source.ids = Arc::new(select_result_rows(rows, &source.ids, mode, job)?);
+            source.select_rows(rows, mode, job)?;
         }
         other => return Err(AppError::Message(format!("Unknown export scope: {other}."))),
     }

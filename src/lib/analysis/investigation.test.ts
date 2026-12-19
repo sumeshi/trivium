@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { configureLog, readOrigin, logLabels } from "./logs.ts";
-import { difference, groupRows, loadComparison, MAX_COMPARE_ROWS } from "./compare.ts";
+import { difference, groupRows } from "./compare.ts";
 import type { Cell, ViewState, LoadViewStateResult } from "../types";
 
 function cell(text: string): Cell {
@@ -123,49 +123,6 @@ test("comparison retains the full text when an edit exceeds the detailed diff bu
   const payload = "a".repeat(300_000);
   assert.deepEqual(difference(cell("A0B"), cell("A" + payload + "B")),
     [{ text: "A", changed: false }, { text: payload, changed: true }, { text: "B", changed: false }]);
-});
-
-test("whole-result comparison reads selected IDs in sorted order and fetches full cells once", async () => {
-  const selection = { all: { total: 3, token: "sorted" }, ids: new Set([11]) };
-  const row = (row_index: number) => ({
-    row_index, cells: {},
-    flag: "", memo: null, tags: [], bookmarked: false,
-  });
-  const source = {
-    current: () => true,
-    readRows: async (ids: number[]) => {
-      assert.deepEqual(ids, [19, 8]);
-      return { 19: { value: cell("19") }, 8: { value: cell("8, full text") } };
-    },
-    readPage: async (offset: number) => ({
-      offset, rows: offset ? [row(8)] : [row(19), row(11)],
-      result_token: "sorted", total_filtered_rows: 3, total_rows: 30,
-      annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
-    }),
-  };
-  const rows = await loadComparison(selection, source);
-  assert.deepEqual(rows.map(r => [r.index, r.cells.value.text]), [[19, "19"], [8, "8, full text"]]);
-  await assert.rejects(loadComparison({ ...selection, all: { total: 3, token: "old" } }, source), /results changed/);
-  await assert.rejects(loadComparison(selection, { ...source, readRows: async () => ({}) }), /results changed/);
-});
-
-test("comparison checks the selected count before reading rows or pages", async () => {
-  const ids = new Set(Array.from({ length: MAX_COMPARE_ROWS }, (_, i) => i));
-  let reads = 0;
-  const source = {
-    current: () => true,
-    readRows: async (indices: number[]) => {
-      reads++;
-      assert.deepEqual(indices, [...ids]);
-      return Object.fromEntries(indices.map(i => [i, { value: cell("a") }]));
-    },
-    readPage: async () => assert.fail("no pages should be requested"),
-  };
-  assert.equal((await loadComparison({ ids }, source)).length, MAX_COMPARE_ROWS);
-  ids.add(MAX_COMPARE_ROWS);
-  await assert.rejects(loadComparison({ ids }, source), /limited to/);
-  await assert.rejects(loadComparison({ all: { total: MAX_COMPARE_ROWS + 2 }, ids: new Set([1]) }, source), /limited to/);
-  assert.equal(reads, 1);
 });
 
 test("origin lookup reads only trace columns and rejects missing or invalid references", async () => {

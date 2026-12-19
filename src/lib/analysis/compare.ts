@@ -1,48 +1,11 @@
 import { diffChars, diffWordsWithSpace } from "diff";
-import type { GetRowCellsResult, QueryProjectRowsResponse } from "../backend";
 import { exactValueLabel } from "../ipcValues.ts";
-import { isRowSelected, selectionCount, type RowSelection } from "../table/selection.ts";
 import type { Cell } from "../types";
 
 export const MAX_COMPARE_ROWS = 100;
 
 export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
-
-export async function loadComparison(selection: RowSelection, source: {
-  readRows: (indices: number[]) => Promise<Record<number, GetRowCellsResult>>;
-  readPage: (offset: number) => Promise<QueryProjectRowsResponse>;
-  current: () => boolean;
-}): Promise<ComparedRow[]> {
-  const count = selectionCount(selection);
-  if (count > MAX_COMPARE_ROWS) throw new Error(`Compare rows is limited to ${MAX_COMPARE_ROWS} rows.`);
-  const changed = "The current results changed. Refresh the table and try again.";
-  const indices: number[] = [];
-  if (selection.all) {
-    const { total, token } = selection.all;
-    for (let offset = 0; offset < total;) {
-      if (!source.current()) return [];
-      const page = await source.readPage(offset);
-      if (page.result_token !== token || page.total_filtered_rows !== total || page.offset !== offset || !page.rows.length) {
-        throw new Error(changed);
-      }
-      for (const { row_index: index } of page.rows) {
-        if (isRowSelected(selection, index)) indices.push(index);
-      }
-      offset += page.rows.length;
-    }
-    if (indices.length !== count) throw new Error(changed);
-  } else {
-    indices.push(...selection.ids);
-  }
-  if (!indices.length || !source.current()) return [];
-  const rows = await source.readRows(indices);
-  if (!source.current()) return [];
-  return indices.map(index => {
-    if (!rows[index]) throw new Error(changed);
-    return { index, cells: rows[index] };
-  });
-}
 
 export function groupRows(rows: ComparedRow[], fields: string[]): Pattern[] {
   const patterns = new Map<string, Pattern>();

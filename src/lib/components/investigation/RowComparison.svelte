@@ -4,11 +4,10 @@
   import { get } from 'svelte/store';
   import type { Backend } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
-  import { PAGE_SIZE } from '../../table/state';
-  import { selectionCount } from '../../table/selection';
+  import { selectionCount, selectionTarget } from '../../table/selection';
   import type { LoadProjectResponse } from '../../types';
   import type { RowTarget } from '../../analysis/logs';
-  import { loadComparison, groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
+  import { groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
   import { columnPickerLabels } from '../../columns/columnLabelFilter';
   import { createPanelRequest } from '../../panelRequest';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
@@ -32,14 +31,12 @@
   let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
   onMount(() => {
-    const query = { projectId, ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
-      sortDirection: get(workspace.sortDirection) };
-    void request.run(current => loadComparison(selection, {
-      readRows: rowIndices => reads.run('rows', backend, requestId => backend.getComparisonRows({ projectId, rowIndices, requestId })),
-      readPage: offset => reads.run('page', backend, requestId =>
-        backend.queryProjectRows({ ...query, offset, limit: PAGE_SIZE, pageColumns: [], requestId })),
-      current,
-    }), result => {
+    const target = selectionTarget('selected', selection);
+    void request.run(() => reads.run('rows', backend, requestId => backend.getComparisonRows({
+      projectId, requestId, ...target,
+      ...(selection.all && { total: selection.all.total, ...get(workspace.appliedFilters),
+        sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection) }),
+    })), result => {
       rows = result;
       baselineRow = rows[0]?.index ?? 0;
     });

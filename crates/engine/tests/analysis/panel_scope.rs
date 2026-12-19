@@ -60,6 +60,50 @@ fn bookmark(store: &ProjectsStore, id: Uuid, row_index: usize) {
 }
 
 #[test]
+fn comparison_resolves_selection_in_display_order_and_rejects_stale_results() {
+    use ops::cell::get_comparison_rows;
+    use serde_json::{from_value, json, Value};
+    let (_root, store, id, _) = setup();
+    let compare = |args: Value| {
+        get_comparison_rows(&store, from_value(args).unwrap(), &JobContext::none())
+            .map(|rows| rows.into_iter().map(|row| row.index).collect::<Vec<_>>())
+    };
+    let mut args = json!({
+        "projectId": id, "scope": "filteredExcept", "rowIndices": [1], "total": 3,
+        "search": "alpha", "sortKey": "c000001", "sortDirection": "desc"
+    });
+    let page = ops::rows::query_project_rows(&store, from_value(args.clone()).unwrap()).unwrap();
+    args["expectedResultToken"] = json!(page.result_token);
+    assert_eq!(compare(args.clone()).unwrap(), [4, 0]);
+    args["rowIndices"] = json!([2]);
+    assert!(compare(args.clone()).is_err());
+    args["scope"] = json!("filtered");
+    args["rowIndices"] = json!([]);
+    assert_eq!(compare(args.clone()).unwrap(), [4, 1, 0]);
+    args["total"] = json!(4);
+    assert!(compare(args.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("results changed"));
+    args["total"] = json!(3);
+    args["expectedResultToken"] = json!("old");
+    assert!(compare(args)
+        .unwrap_err()
+        .to_string()
+        .contains("results changed"));
+    assert_eq!(
+        compare(json!({"projectId":id, "scope":"selected", "rowIndices":[4,0,2]})).unwrap(),
+        [4, 0, 2]
+    );
+    let too_many =
+        json!({"projectId":id, "scope":"selected", "rowIndices":(0..101).collect::<Vec<_>>()});
+    assert!(compare(too_many)
+        .unwrap_err()
+        .to_string()
+        .contains("100 rows"));
+}
+
+#[test]
 fn stats_histogram_and_time_follow_bookmark_and_search_scope() {
     let (_root, store, id, ids) = setup();
     let id_column = common::id(&ids, "id");
@@ -407,10 +451,10 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
         let rows = common::rows(&store, view.id);
         let comparison = get_comparison_rows(
             &store,
-            ComparisonRows {
-                project_id: view.id,
-                row_indices: (0..4).collect(),
-            },
+            serde_json::from_value::<ComparisonRows>(serde_json::json!({
+                "projectId": view.id, "scope": "selected", "rowIndices": [0, 1, 2, 3],
+            }))
+            .unwrap(),
             &job,
         )
         .unwrap();
@@ -421,7 +465,7 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
                 _ => "string",
             };
             assert_eq!(row.cells[status].kind, kind);
-            assert_eq!(comparison[&row.row_index][status], row.cells[status]);
+            assert_eq!(comparison[row.row_index].cells[status], row.cells[status]);
         }
         let query = || LogQuery {
             project_id: view.id,

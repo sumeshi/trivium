@@ -4,6 +4,7 @@ import { forgetAnnotationWrites, queueAfterAnnotationWrites, queueAnnotationRead
 import type { AnnotationReadLabel } from "./annotations/annotationWrites";
 import type { FormatDefinition, FormatCatalogEntry } from "./patterns/formats";
 import type { ExtractBackend, ExtractPayload } from "./patterns/extractTypes";
+import type { ComparedRow } from "./analysis/compare";
 import type { NearbyIntent } from "./analysis/nearbyEvents";
 import { markAnnotationsChanged, markBulkAnnotationsChanged, forgetAnnotationVersion } from "./annotations/annotationVersions.ts";
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
@@ -207,7 +208,13 @@ export interface GetCellArgs extends ProjectRowId, RequestOwned {
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Omit<Wire.Cell, "kind"> & { kind: CellKind };
 export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
-type ComparisonRows = RequestOwned & { projectId: string; rowIndices: number[] };
+type ComparisonRows = RequestOwned & Partial<QuerySpec> & {
+  projectId: string;
+  scope: ExportScope;
+  rowIndices?: number[];
+  expectedResultToken?: string;
+  total?: number;
+};
 export type GetRowCellsResult = Record<string, GetCellResult>;
 
 export type GroupTreeArgs = FilteredRequest<Wire.GroupTreePayload>;
@@ -258,7 +265,7 @@ export interface Backend extends ExtractBackend {
   locateProjectRow(args: LocateProjectRowArgs): Promise<LocateProjectRowResponse>;
   getCell(args: GetCellArgs): Promise<GetCellResult>;
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult>;
-  getComparisonRows(args: ComparisonRows): Promise<Record<number, GetRowCellsResult>>;
+  getComparisonRows(args: ComparisonRows): Promise<ComparedRow[]>;
   groupTree(args: GroupTreeArgs): Promise<GroupTreeResponse>;
   openGroupCsv(args: OpenGroupCsvArgs): Promise<ProjectSummary>;
   countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount>;
@@ -549,7 +556,7 @@ class NativeBackend implements Backend {
     return invokePayload("get_cell", args);
   }
 
-  getComparisonRows(args: ComparisonRows): Promise<Record<number, GetRowCellsResult>> {
+  getComparisonRows(args: ComparisonRows): Promise<ComparedRow[]> {
     return invokePayload("get_comparison_rows", args);
   }
 

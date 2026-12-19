@@ -73,12 +73,11 @@ fn resolve_bulk_target(
             let mut resolved = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
             resolved.check_result(request.expected_result_token.as_deref())?;
             if payload.target == "filteredExcept" {
-                resolved.ids = Arc::new(select_result_rows(
+                resolved.select_rows(
                     payload.row_indices.as_deref().unwrap_or_default(),
-                    &resolved.ids,
                     SelectionMode::Exclude,
                     job,
-                )?);
+                )?;
             }
             spec.resolve_search_labels(&resolved.meta.columns)?;
             (resolved.ids, resolved.annotation_version)

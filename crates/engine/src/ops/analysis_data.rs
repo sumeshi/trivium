@@ -128,6 +128,16 @@ impl AnalysisSource {
         Ok(())
     }
 
+    pub fn select_rows(
+        &mut self,
+        rows: &[usize],
+        mode: query::SelectionMode,
+        job: &JobContext,
+    ) -> Result<(), AppError> {
+        self.ids = Arc::new(query::select_result_rows(rows, &self.ids, mode, job)?);
+        Ok(())
+    }
+
     pub fn annotations(
         &self,
         store: &ProjectsStore,

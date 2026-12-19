@@ -246,7 +246,7 @@ def verify_investigation(web, data, root, evidence):
     web.tap(web.node(".table-meta-left a"))
     fields = "return [...document.querySelectorAll('.investigation tr[data-column-id]')].map(row=>row.cells[0].textContent)"
     wait_for(lambda: web.script(fields), lambda names: names == ["value", "status"], "only differences on page one")
-    assert [e["name"] for e in web.trace(after=start) if e["name"] in {"get_comparison_rows", "get_row_cells"}] == ["get_comparison_rows"]
+    assert [e["name"] for e in web.trace(after=start) if e["name"] in {"get_comparison_rows", "get_row_cells", "query_project_rows"}] == ["get_comparison_rows"]
     wait_for(lambda: web.script("return [...document.querySelectorAll('.investigation tbody tr:last-child td.value')].slice(0,2).map(td=>td.textContent)"),
              lambda values: values == ["true", '"true"'], "typed and literal values have distinct text")
     web.named("Next", dialog)

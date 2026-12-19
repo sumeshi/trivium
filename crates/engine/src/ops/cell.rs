@@ -4,9 +4,16 @@
 //! operation with a project id and original row id to obtain untruncated
 //! values without reading the whole frame.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use serde::Deserialize;
+use super::{
+    analysis_data::AnalysisSource,
+    query::{QuerySpec, SelectionMode},
+};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::AppError;
@@ -125,22 +132,57 @@ pub fn get_row_cells_with_job(
 #[serde(rename_all = "camelCase")]
 pub struct ComparisonRows {
     pub project_id: Uuid,
+    pub scope: String,
+    #[serde(default)]
     pub row_indices: Vec<usize>,
+    pub expected_result_token: Option<String>,
+    pub total: Option<usize>,
+    #[serde(flatten)]
+    pub spec: QuerySpec,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ComparedRow {
+    pub index: usize,
+    pub cells: GetRowCellsResponse,
 }
 
 pub fn get_comparison_rows(
     store: &ProjectsStore,
     payload: ComparisonRows,
     job: &JobContext,
-) -> Result<HashMap<usize, GetRowCellsResponse>, AppError> {
+) -> Result<Vec<ComparedRow>, AppError> {
     job.check_cancelled()?;
-    let mut ids = payload.row_indices;
-    if ids.is_empty() || ids.len() > 100 {
+    let changed = || {
+        AppError::Message("The current results changed. Refresh the table and try again.".into())
+    };
+    let (meta, order) = match payload.scope.as_str() {
+        "selected" => (
+            project_meta(store, payload.project_id)?,
+            Arc::new(payload.row_indices),
+        ),
+        "filtered" | "filteredExcept" => {
+            let mut source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
+            if Some(source.ids.len()) != payload.total
+                || source.result_token != payload.expected_result_token
+            {
+                return Err(changed());
+            }
+            if payload.scope == "filteredExcept" {
+                source.select_rows(&payload.row_indices, SelectionMode::Exclude, job)?;
+            }
+            (source.meta, source.ids)
+        }
+        _ => return Err(AppError::Message("Unknown comparison scope.".into())),
+    };
+    if order.is_empty() || order.len() > 100 {
         return Err(AppError::Message("Choose 1 to 100 rows to compare.".into()));
     }
+    let mut ids = order.to_vec();
     ids.sort_unstable();
-    ids.dedup();
-    let meta = project_meta(store, payload.project_id)?;
+    if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(changed());
+    }
     if ids.last().is_some_and(|&id| id >= meta.total_records) {
         return Err(AppError::Message("Row not found.".into()));
     }
@@ -167,7 +209,15 @@ pub fn get_comparison_rows(
             result.insert(id, cells);
         }
     }
-    Ok(result)
+    order
+        .iter()
+        .map(|&index| {
+            Ok(ComparedRow {
+                index,
+                cells: result.remove(&index).ok_or_else(changed)?,
+            })
+        })
+        .collect()
 }
 
 fn project_meta(store: &ProjectsStore, project_id: Uuid) -> Result<ProjectMeta, AppError> {
