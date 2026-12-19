@@ -4,7 +4,7 @@
   import { get } from 'svelte/store';
   import type { Backend } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
-  import { projectedPageSize } from '../../table/pageCache';
+  import { PAGE_SIZE } from '../../table/state';
   import { selectionCount } from '../../table/selection';
   import type { LoadProjectResponse } from '../../types';
   import type { RowTarget } from '../../analysis/logs';
@@ -34,10 +34,10 @@
   onMount(() => {
     const query = { projectId, ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
       sortDirection: get(workspace.sortDirection) };
-    const limit = projectedPageSize(columns, projectDetail.column_max_chars ?? {});
-    void request.run(current => loadComparison(selection, columns.length, {
+    void request.run(current => loadComparison(selection, {
       readRows: rowIndices => reads.run('rows', backend, requestId => backend.getComparisonRows({ projectId, rowIndices, requestId })),
-      readPage: offset => reads.run('page', backend, requestId => backend.queryProjectRows({ ...query, offset, limit, requestId })),
+      readPage: offset => reads.run('page', backend, requestId =>
+        backend.queryProjectRows({ ...query, offset, limit: PAGE_SIZE, pageColumns: [], requestId })),
       current,
     }), result => {
       rows = result;

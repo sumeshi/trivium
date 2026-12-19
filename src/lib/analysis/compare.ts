@@ -9,25 +9,15 @@ export const MAX_COMPARE_ROWS = 100;
 export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
 
-export async function loadComparison(selection: RowSelection, columnCount: number, source: {
+export async function loadComparison(selection: RowSelection, source: {
   readRows: (indices: number[]) => Promise<Record<number, GetRowCellsResult>>;
   readPage: (offset: number) => Promise<QueryProjectRowsResponse>;
   current: () => boolean;
 }): Promise<ComparedRow[]> {
   const count = selectionCount(selection);
   if (count > MAX_COMPARE_ROWS) throw new Error(`Compare rows is limited to ${MAX_COMPARE_ROWS} rows.`);
-  const tooLarge = "Selection too large to compare. Select fewer rows.";
-  let remaining = 16 * 1024 * 1024 - count * Math.max(columnCount, 1) * 64;
-  if (remaining < 0) throw new Error(tooLarge);
   const changed = "The current results changed. Refresh the table and try again.";
   const indices: number[] = [];
-  const complete = new Map<number, GetRowCellsResult>();
-  function retain(index: number, cells: GetRowCellsResult) {
-    if (!cells) throw new Error(changed);
-    for (const cell of Object.values(cells)) remaining -= cell.text?.length ?? 0;
-    if (remaining < 0) throw new Error(tooLarge);
-    complete.set(index, cells);
-  }
   if (selection.all) {
     const { total, token } = selection.all;
     for (let offset = 0; offset < total;) {
@@ -36,10 +26,8 @@ export async function loadComparison(selection: RowSelection, columnCount: numbe
       if (page.result_token !== token || page.total_filtered_rows !== total || page.offset !== offset || !page.rows.length) {
         throw new Error(changed);
       }
-      for (const { row_index: index, cells } of page.rows) {
-        if (!isRowSelected(selection, index)) continue;
-        indices.push(index);
-        if (!Object.values(cells).some(cell => cell.truncated)) retain(index, cells);
+      for (const { row_index: index } of page.rows) {
+        if (isRowSelected(selection, index)) indices.push(index);
       }
       offset += page.rows.length;
     }
@@ -47,14 +35,13 @@ export async function loadComparison(selection: RowSelection, columnCount: numbe
   } else {
     indices.push(...selection.ids);
   }
+  if (!indices.length || !source.current()) return [];
+  const rows = await source.readRows(indices);
   if (!source.current()) return [];
-  const missing = indices.filter(index => !complete.has(index));
-  if (missing.length) {
-    const full = await source.readRows(missing);
-    if (!source.current()) return [];
-    for (const index of missing) retain(index, full[index]);
-  }
-  return indices.map(index => ({ index, cells: complete.get(index)! }));
+  return indices.map(index => {
+    if (!rows[index]) throw new Error(changed);
+    return { index, cells: rows[index] };
+  });
 }
 
 export function groupRows(rows: ComparedRow[], fields: string[]): Pattern[] {
