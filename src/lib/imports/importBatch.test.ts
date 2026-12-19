@@ -561,9 +561,12 @@ test("refresh during import publishes committed tabs once and respects later clo
   controller.setPendingFiles(["first", "second", "third", "fourth"]);
   const importing = controller.createProjects();
   await turn();
+  projects[0] = { meta: { ...projects[0].meta, description: "Edited on disk" } };
   await controller.loadProjects(true);
   assert.deepEqual(get(controller.state).openProjectIds, ["first", "second", "third"]);
-  assert.deepEqual(get(controller.state).projects.map(p => p.meta.id), ["third", "second", "first"]);
+  const recent = get(controller.state).projects;
+  assert.deepEqual(recent.map(p => p.meta.id), ["first", "second", "third"]);
+  assert.equal(recent[0].meta.description, "Edited on disk");
   await controller.closeProject("third");
   await controller.deleteProject("third");
   fourth.resolve();

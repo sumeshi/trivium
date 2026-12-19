@@ -196,7 +196,7 @@ export function createProjectController(
   async function loadProjects(force = false) {
     if (disposed) return;
     if (get(state).projectsLoaded && !force) return;
-    if (refreshDuringImport) return refreshDuringImport();
+    refreshDuringImport?.();
     const edits = new Map<string, MetadataPatch>();
     pendingListEdits = edits;
     state.update((value) => ({ ...value, isLoadingProjects: true, projectsError: "" }));
@@ -213,10 +213,12 @@ export function createProjectController(
     if (pendingListEdits !== edits) return;
     pendingListEdits = null;
     const current = get(state);
+    // During a batch, a directory scan can see a project before its import reply arrives.
+    const known = refreshDuringImport && new Set(current.projects.map(project => project.meta.id));
     const retained = new Set(listing.warnings.map(warning => warning.project_id));
     // Keep edits committed after this read started without discarding other discoveries.
     const projects = [
-      ...listing.projects.filter(project => !temporaryProjects.has(project.meta.id))
+      ...listing.projects.filter(({ meta }) => !temporaryProjects.has(meta.id) && (!known || known.has(meta.id)))
         .map(project => patchSummary(project, edits.get(project.meta.id))),
       ...temporaryProjects.values(),
     ];
@@ -436,10 +438,11 @@ export function createProjectController(
       }
       const added = result.imported.slice(publishedProjects).reverse();
       publishedProjects = result.imported.length;
+      pendingListEdits = null;
       state.update(value => {
         const openProjectIds = [...value.openProjectIds, ...tabs.keys()];
         if (value.openProjectIds === indexedTabs) indexedTabs = openProjectIds;
-        return { ...value, openProjectIds, projects: [...added, ...value.projects], importFailures };
+        return { ...value, openProjectIds, projects: [...added, ...value.projects], isLoadingProjects: false, importFailures };
       });
       tabs.clear();
     }
