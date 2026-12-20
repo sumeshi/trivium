@@ -1040,9 +1040,8 @@ fn column_matching_uses_the_same_sample_without_display_rows() {
         let columns =
             preview_import_from_path_with_job(&request, &path, true, &JobContext::none()).unwrap();
         assert!(columns.rows.is_empty() && columns.columns.is_empty());
-        assert_eq!(
-            columns.column_sources,
-            preview_import(request).unwrap().column_sources
-        );
+        let preview = preview_import(request).unwrap();
+        assert_eq!(columns.column_sources, preview.column_sources);
+        assert_eq!(columns.column_schema, preview.column_schema);
     }
 }

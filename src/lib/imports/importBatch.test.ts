@@ -154,12 +154,12 @@ test("column selections survive retries and block imports until a changed schema
   const f = fixture(async ({ path }) => { if (path === "a.csv") throw new Error("retry"); });
   const controller = f.controller;
   controller.setPendingFiles(["a.csv", "b.jsonl", "c.csv"]);
-  controller.setPendingColumns(["a.csv"], { sources: ["id", "raw"], excluded: [[1, "raw"]] });
-  controller.setPendingColumns(["b.jsonl"], { sources: ["/data"], excluded: [[0, "/data"]] });
+  controller.setPendingColumns(["a.csv"], { columnSchema: "id-raw", sources: ["id", "raw"], excluded: [[1, "raw"]] });
+  controller.setPendingColumns(["b.jsonl"], { columnSchema: "data", sources: ["/data"], excluded: [[0, "/data"]] });
   assert.equal(get(controller.canCreateProject), false);
   await assert.rejects(controller.createProjects(), /at least one column/);
   assert.equal(f.calls.length, 0);
-  controller.setPendingColumns(["b.jsonl"], { sources: ["/data", "/name"], excluded: [[0, "/data"]] });
+  controller.setPendingColumns(["b.jsonl"], { columnSchema: "data-name", sources: ["/data", "/name"], excluded: [[0, "/data"]] });
   assert.equal(get(controller.canCreateProject), true);
   await controller.createProjects();
   assert.deepEqual(f.calls.map(call => call.importOptions?.excludedColumns), [[[1, "raw"]], [[0, "/data"]], undefined]);
@@ -176,11 +176,11 @@ test("column selections survive retries and block imports until a changed schema
 test("a changed header blocks import even when excluded names still match, and restoring it keeps choices", async () => {
   const { controller, backend, calls } = fixture();
   backend.previewImport = async ({ importOptions }) => ({
-    columnSources: ["column 1", "column 2"], csvHeaderWidth: importOptions?.hasHeaders ? 2 : 0,
+    columnSchema: importOptions?.hasHeaders ? "header" : "no-header", columnSources: ["column 1", "column 2"], csvHeaderWidth: importOptions?.hasHeaders ? 2 : 0,
     columns: [], rows: [], truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
   });
   controller.setPendingFiles(["a.csv"]);
-  controller.setPendingColumns(["a.csv"], { sources: ["column 1", "column 2"], csvHeaderWidth: 2, excluded: [[1, "column 2"]] });
+  controller.setPendingColumns(["a.csv"], { columnSchema: "header", sources: ["column 1", "column 2"], csvHeaderWidth: 2, excluded: [[1, "column 2"]] });
   const options = get(controller.state).pendingImportOptions;
   controller.setPendingImportOptions({ ...options, hasHeaders: false });
   await turn();
@@ -606,21 +606,21 @@ test("recovery refreshes selected source widths without losing exclusions or ove
     assert.equal(args.columnsOnly, true);
     assert.equal(args.importOptions?.recover, true);
     await held.promise;
-    return { columnSources: ["role", "host", "column 3"], columns: [], rows: [],
+    return { columnSchema: "wide", columnSources: ["role", "host", "column 3"], columns: [], rows: [],
       truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null };
   };
   controller.setPendingFiles(files);
-  controller.setPendingColumns(files, { sources: ["role", "host"], excluded: [[0, "role"], [1, "host"]] });
+  controller.setPendingColumns(files, { columnSchema: "pair", sources: ["role", "host"], excluded: [[0, "role"], [1, "host"]] });
   controller.setPendingImportOptions({ encoding: "auto", recover: true, hasHeaders: true });
   assert.equal(get(controller.canCreateProject), false);
-  controller.setPendingColumns(["b.csv"], { sources: ["role", "host", "column 3"], excluded: [[0, "role"]] });
+  controller.setPendingColumns(["b.csv"], { columnSchema: "wide", sources: ["role", "host", "column 3"], excluded: [[0, "role"]] });
   held.resolve();
   await turn();
   assert.equal(get(controller.canCreateProject), true);
   const updated = [...get(controller.state).pendingColumns.values()];
   assert.equal(updated[0].sources, updated[1].sources);
   assert.deepEqual(updated, [
-    { sources: ["role", "host", "column 3"], excluded: [[0, "role"], [1, "host"]] }, { sources: ["role", "host", "column 3"], excluded: [[0, "role"]] },
+    { columnSchema: "wide", sources: ["role", "host", "column 3"], excluded: [[0, "role"], [1, "host"]] }, { columnSchema: "wide", sources: ["role", "host", "column 3"], excluded: [[0, "role"]] },
   ]);
   controller.dispose();
 });
@@ -630,14 +630,15 @@ test("batch rechecks share identical schemas, including resized ones, without me
   const sources = ["/role", "/host", "/ip"];
   const wider = [...sources, "/user"];
   const shorter = sources.slice(0, 2);
-  const schemas = [sources, wider, shorter, [...sources, "/id"], wider, shorter];
+  const schemas = [sources, wider, shorter, [...sources, "/id"], wider, shorter, [...sources, "/host", "/user"], [...sources, "/ip", "/user"]];
   const files = schemas.map((_, index) => index + ".jsonl");
   backend.previewImport = async ({ path }) => ({
+    columnSchema: JSON.stringify(schemas[files.indexOf(path)]),
     columnSources: [...schemas[files.indexOf(path)]], columns: [], rows: [],
     truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
   });
   controller.setPendingFiles(files);
-  controller.setPendingColumns(files, { sources, excluded: [[0, "/role"]] });
+  controller.setPendingColumns(files, { columnSchema: JSON.stringify(sources), sources, excluded: [[0, "/role"]] });
   controller.setPendingImportOptions({ encoding: "auto", recover: true, hasHeaders: true });
   await turn();
   const selections = get(controller.state).pendingColumns;

@@ -75,6 +75,10 @@ derivedAnnotationColumns?: Array<string>,
 fullDiagnostics?: boolean, diagnosticsProjectId?: string, warnings?: Array<string>, sourceRecords: number, importedRecords: number, skippedRecords: number, repairedRecords: number, generatedColumns: number, unreadableTail: boolean, issueCount: number, issues: Array<ImportIssue>, };
 export type ImportPreview = {
 /**
+ * Identifies the ordered source names and CSV header width, including hidden fields.
+ */
+columnSchema: string,
+/**
  * Unclipped sources in sample order, including fields outside the displayed slice.
  */
 columnSources?: Array<string>,

@@ -30,7 +30,7 @@
       ? { path, delimiter, importOptions: withImportColumns(options, selection), restoreAnnotations }
       : null, selectionRevision);
   }
-  $: layout = $state.result ? columnLayout($state.result) : { sources: [] };
+  $: layout = $state.result ? columnLayout($state.result) : { columnSchema: '', sources: [] };
   $: sources = layout.sources;
   $: checked = selection && $state.result && recheckedSelection(selection, layout);
   $: mismatch = selection && $state.result && !checked;

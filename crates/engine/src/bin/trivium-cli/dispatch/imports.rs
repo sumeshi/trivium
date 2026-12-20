@@ -1,51 +1,14 @@
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use serde::Deserialize;
 use trivium_engine::{
     error::AppError,
     jobs::JobContext,
     models::ProjectSummary,
     ops::{
-        import_preview::{
-            preview_import, preview_import_from_path_with_job, ImportPreview, PreviewImportPayload,
-        },
+        import_preview::{preview_import_from_path_with_job, PreviewImportPayload},
         projects::{create_project, CreateProjectPayload},
     },
     store::ProjectsStore,
 };
-
-// Long JSON pointer prefixes repeat across many columns. Bind indices to the
-// ordered sample without sending all those paths back through the CLI.
-fn schema_id(sample: &ImportPreview) -> String {
-    let mut hash = Sha256::new();
-    if let Some(width) = sample.csv_header_width {
-        hash.update(b"csv");
-        hash.update((width as u64).to_le_bytes());
-    }
-    for column in &sample.column_sources {
-        hash.update((column.len() as u64).to_le_bytes());
-        hash.update(column.as_bytes());
-    }
-    format!("{:x}", hash.finalize())
-}
-
-#[derive(Serialize)]
-pub(super) struct Preview {
-    #[serde(rename = "columnSchema")]
-    schema: String,
-    #[serde(flatten)]
-    sample: ImportPreview,
-}
-
-pub(super) fn preview(
-    _: &ProjectsStore,
-    payload: PreviewImportPayload,
-) -> Result<Preview, AppError> {
-    let sample = preview_import(payload)?;
-    Ok(Preview {
-        schema: schema_id(&sample),
-        sample,
-    })
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -84,7 +47,7 @@ pub(super) fn create(store: &ProjectsStore, request: Import) -> Result<ProjectSu
             true,
             &JobContext::none(),
         )?;
-        if sample.column_sources.is_empty() || schema_id(&sample) != selection.schema {
+        if sample.column_sources.is_empty() || sample.column_schema != selection.schema {
             return Err(AppError::InvalidImportSource(
                 "Column schema changed. Run preview_import again.".into(),
             ));

@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{error::AppError, import::options::ImportOptions, jobs::JobContext};
 
@@ -37,6 +38,8 @@ pub struct ImportPreview {
     #[serde(skip)]
     #[ts(skip)]
     columns_only: bool,
+    /// Identifies the ordered source names and CSV header width, including hidden fields.
+    pub column_schema: String,
     /// Unclipped sources in sample order, including fields outside the displayed slice.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
@@ -60,6 +63,19 @@ pub struct ImportPreview {
     pub truncated: bool,
     pub suggested_delimiter: Option<String>,
     pub warnings: Vec<String>,
+}
+
+fn schema_id(sample: &ImportPreview) -> String {
+    let mut hash = Sha256::new();
+    if let Some(width) = sample.csv_header_width {
+        hash.update(b"csv");
+        hash.update((width as u64).to_le_bytes());
+    }
+    for column in &sample.column_sources {
+        hash.update((column.len() as u64).to_le_bytes());
+        hash.update(column.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
 }
 
 impl ImportPreview {
@@ -155,6 +171,7 @@ pub fn preview_import_from_path_with_job(
     bytes.truncate(MAX_PREVIEW_BYTES);
     let mut result = ImportPreview {
         columns_only,
+        column_schema: String::new(),
         column_sources: Vec::new(),
         csv_header_width: None,
         column_labels: BTreeMap::new(),
@@ -216,6 +233,7 @@ pub fn preview_import_from_path_with_job(
                 .map(|column| (column.order, column.label))
                 .collect();
     }
+    result.column_schema = schema_id(&result);
     job.check_cancelled()?;
     Ok(result)
 }

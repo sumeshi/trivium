@@ -15,11 +15,11 @@ export function importFileName(path: string): string {
 /** A new selection must never inherit a previous file's recovery choices. */
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });
 
-type ColumnLayout = { sources: string[]; csvHeaderWidth?: number };
+type ColumnLayout = { columnSchema: string; sources: string[]; csvHeaderWidth?: number };
 
 export function columnLayout(sample: ImportPreview): ColumnLayout {
-  const { columnSources: sources = [], csvHeaderWidth } = sample;
-  return csvHeaderWidth === undefined ? { sources } : { sources, csvHeaderWidth };
+  const { columnSchema, columnSources: sources = [], csvHeaderWidth } = sample;
+  return csvHeaderWidth === undefined ? { columnSchema, sources } : { columnSchema, sources, csvHeaderWidth };
 }
 
 export type ImportColumns = ColumnLayout & {
@@ -44,17 +44,13 @@ export function recheckedSelection(selection: ImportColumns, layout: ColumnLayou
 }
 
 export function createColumnPool() {
-  const layouts = new Map<string, ColumnLayout[]>();
+  const layouts = new Map<string, ColumnLayout>();
   return (selection: ImportColumns): ImportColumns => {
-    // Recovery can split or merge layouts. Compare the resulting names without copying long JSON paths.
-    const key = selection.sources[selection.sources.length - 1];
-    const candidates = layouts.get(key) ?? [];
-    const match = candidates.find(other => sameSources(other, selection));
-    if (!match) {
-      candidates.push(selection);
-      layouts.set(key, candidates);
-    }
-    return match && match.sources !== selection.sources ? { ...selection, sources: match.sources } : selection;
+    const { columnSchema } = selection;
+    const match = layouts.get(columnSchema);
+    if (!match) layouts.set(columnSchema, selection);
+    return match && match.sources !== selection.sources && sameSources(match, selection)
+      ? { ...selection, sources: match.sources } : selection;
   };
 }
 

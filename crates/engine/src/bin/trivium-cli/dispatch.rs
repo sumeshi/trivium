@@ -79,7 +79,11 @@ static METHODS: &[Method] = &[
     (
         "preview_import",
         &[&["path", "delimiter", "restore_annotations", "importOptions"]],
-        |store, params| operation(store, params, imports::preview),
+        |store, params| {
+            operation(store, params, |_, payload| {
+                ops::import_preview::preview_import(payload)
+            })
+        },
     ),
     (
         "export_import_report",
