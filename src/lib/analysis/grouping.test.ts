@@ -35,6 +35,26 @@ test("group ordering sorts siblings by name or count without flattening or chang
   assert.deepEqual(nodes, original);
 });
 
+test("equal text with different JSON types has distinct paths and restores the selected type", () => {
+  const values = ["string", "int"].map(valueKind => ({ ...node("9007199254740993"), valueKind }));
+  assert.notEqual(groupPathKey([values[0]]), groupPathKey([values[1]]));
+  assert.deepEqual(sortGroupTree(values, "name", "asc").map(groupDisplayValue), ["9007199254740993", '"9007199254740993"']);
+  const state = createConditionState();
+  for (const value of values) {
+    state.filterByGroupPath(["id"], [value]);
+    assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
+      { column: "id", op: "eq", values: [value.label], negated: false },
+      { column: "id", op: "kind", values: [value.valueKind], negated: false },
+    ] });
+  }
+  const saved = state.snapshotGroupFilter();
+  state.conditionTree.set(structuredClone(get(state.conditionTree)));
+  state.restoreGroupFilter(saved);
+  assert.deepEqual(get(state.groupSelection)?.path, [values[1]]);
+  state.clearGroupFilter();
+  assert.equal(get(state.conditionPayload), null);
+});
+
 test("sorting retains null, empty and whitespace groups and exact calendar ranges", () => {
   const day = { ...node("2026-11-14"), range: { start: "2026-11-14T00:00:00Z", end: "2026-11-15T00:00:00Z" } };
   const nodes = [node("", [], null), day, node(""), node(" ")];

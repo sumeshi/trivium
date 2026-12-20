@@ -171,20 +171,12 @@ impl AnalysisSource {
     }
 
     pub fn columns(&self, requested: &[String], label: &str) -> Result<Vec<String>, AppError> {
-        requested
-            .iter()
-            .map(|requested| {
-                self.meta
-                    .column(requested)
-                    .map(|c| c.id.clone())
-                    .ok_or_else(|| {
-                        AppError::Message(format!(
-                            "Column '{}' not found in project {}.",
-                            requested, label
-                        ))
-                    })
-            })
-            .collect()
+        Ok(self
+            .meta
+            .resolve_columns(requested.iter().map(String::as_str), label)?
+            .into_iter()
+            .map(|field| field.id.clone())
+            .collect())
     }
 
     /// Compact sparse selections and keep their source IDs for annotation lookups.

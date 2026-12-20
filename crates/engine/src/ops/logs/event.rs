@@ -32,26 +32,25 @@ impl<'a> Fields<'a> {
         time: &ColumnMeta,
         ids: &[String],
     ) -> Result<Self, AppError> {
-        let mut by_id: HashMap<_, _> = source
-            .columns
-            .iter()
-            .map(|column| (column.id.as_str(), column))
-            .collect();
+        let mut selected = HashSet::with_capacity(ids.len());
         let columns = ids
             .iter()
             .map(|id| {
-                by_id
-                    .remove(id.as_str())
-                    .ok_or_else(|| AppError::Message("Unknown or repeated event column.".into()))
+                let field = source.require_column(id)?;
+                if !selected.insert(field.id.as_str()) {
+                    return Err(AppError::Message("Repeated event column.".into()));
+                }
+                Ok(field)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, AppError>>()?;
         let mut projection = vec![time.id.clone()];
         let mut paths = HashMap::new();
         // In sparse logs even one byte per selected cell can exceed the entire JSON input.
         let sparse = source.source_size.is_some_and(|bytes| {
             bytes <= (source.total_records as u64).saturating_mul(ids.len() as u64)
         });
-        let complete = by_id.keys().all(|id| *id == time.id);
+        let complete = selected.len() + usize::from(!selected.contains(time.id.as_str()))
+            == source.columns.len();
         let wide = source.columns.len() > 64 && (complete || sparse);
         if !ids.is_empty() {
             if source.is_json() && (wide || json_kind::column(source) == Some(INTERNAL_ORIGINAL)) {
@@ -63,13 +62,13 @@ impl<'a> Fields<'a> {
                         .map(|(i, c)| (c.source.as_str(), i)),
                 );
             } else {
-                projection.extend_from_slice(ids);
+                projection.extend(columns.iter().map(|field| field.id.clone()));
                 projection.extend(json_kind::column(source).map(str::to_owned));
             }
         }
         Ok(Self {
             labels: columns.iter().map(|c| event_label(&c.label)).collect(),
-            incomplete: source.incomplete_json_parents(ids),
+            incomplete: source.incomplete_json_parents(&selected),
             projection,
             source,
             columns,
@@ -190,11 +189,7 @@ fn needs_quotes(text: &str) -> bool {
 fn event_text(text: &str, json: bool) -> Cow<'_, str> {
     if needs_quotes(text)
         || matches!(text, "null" | "missing")
-        || (json
-            && (matches!(text, "true" | "false")
-                || text.starts_with(['[', '{'])
-                || (matches!(text.as_bytes().first(), Some(b'-' | b'0'..=b'9'))
-                    && text.parse::<serde_json::Number>().is_ok())))
+        || (json && json_kind::looks_like_literal(text))
     {
         Cow::Owned(serde_json::to_string(text).unwrap())
     } else {

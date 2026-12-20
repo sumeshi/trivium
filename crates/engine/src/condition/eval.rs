@@ -16,6 +16,7 @@ mod budget;
 mod formats;
 mod ordered;
 pub use bound::BoundNode;
+pub(crate) use bound::RowSource;
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
 
@@ -83,6 +84,7 @@ impl PreparedTag {
 pub struct PreparedCondition {
     column: String,
     op: Op,
+    kind_slot: Option<usize>,
     values: Vec<String>,
     folded_values: Vec<String>,
     regexes: Vec<Regex>,
@@ -191,6 +193,11 @@ impl PreparedNode {
                 negated: condition.negated,
             })),
             Node::Condition(condition) => {
+                if condition.op == Op::Kind && condition.column.is_empty() {
+                    return Err(EvalError {
+                        message: "A type condition needs a source column.".into(),
+                    });
+                }
                 let ordered_values = if matches!(condition.op, Op::Gt | Op::Ge | Op::Lt | Op::Le) {
                     condition
                         .values
@@ -222,6 +229,7 @@ impl PreparedNode {
                 Ok(Self::Condition(PreparedCondition {
                     column: condition.column.clone(),
                     op: condition.op,
+                    kind_slot: None,
                     values: condition.values.clone(),
                     folded_values,
                     regexes,
@@ -353,7 +361,9 @@ impl PreparedCondition {
             false
         } else {
             match self.op {
-                Op::Eq | Op::In => self.values.iter().any(|value| cell == Some(value.as_str())),
+                Op::Eq | Op::In | Op::Kind => {
+                    self.values.iter().any(|value| cell == Some(value.as_str()))
+                }
                 Op::Ne => !self.values.iter().any(|value| cell == Some(value.as_str())),
                 Op::Gt | Op::Lt | Op::Ge | Op::Le => ordered_matches(
                     cell,

@@ -2,7 +2,7 @@
 // Source integers/timestamps travel in Cell.text as strings; JSON counters are numbers.
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]?: JsonValue } | null;
-export type Op = "eq" | "ne" | "gt" | "lt" | "ge" | "le" | "contains" | "startsWith" | "endsWith" | "regex" | "in";
+export type Op = "eq" | "kind" | "ne" | "gt" | "lt" | "ge" | "le" | "contains" | "startsWith" | "endsWith" | "regex" | "in";
 export type GroupKind = "and" | "or";
 export type Condition = { column: string, op: Op, values: Array<string>, negated: boolean, };
 export type FormatExample = { text: string, values: Array<string>, };
@@ -373,7 +373,7 @@ export type TimeAnalysis = { column: string, missing: number, invalid: number, g
 export type GroupGranularity = "exact" | "year" | "month" | "day" | "hour" | "minute";
 export type GroupTimeRange = { start: string, end: string, };
 export type GroupOccurrence = { timestamp: string, rowIndex: number, };
-export type GroupTreeNode = { value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
+export type GroupTreeNode = { valueKind?: string, value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
 export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, resultToken?: string, datetimeFormats?: { [key in string]?: string | null }, };
 export type BulkCount = { count: number,
 /**

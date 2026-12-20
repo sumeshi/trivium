@@ -4,6 +4,17 @@ use serde_json::Value;
 
 use super::group_time::GroupTimeRange;
 
+#[derive(Debug)]
+pub(crate) struct GroupValue {
+    pub label: String,
+    pub value: Value,
+    pub range: Option<GroupTimeRange>,
+    pub kind: &'static str,
+    pub tag: u8,
+}
+
+type Children = HashMap<(String, &'static str), PartialNode>;
+
 pub const MAX_GROUP_LEVELS: usize = 8;
 pub const MAX_GROUP_NODES: usize = 10_000;
 const MAX_LABEL_BYTES: usize = 32 * 1024 * 1024;
@@ -11,11 +22,11 @@ const MAX_LABEL_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Debug, Default)]
 struct PartialNode {
     count: usize,
-    json_types: [u8; MAX_GROUP_LEVELS],
+    tag: u8,
     value: Value,
     range: Option<GroupTimeRange>,
     observed: Option<ObservedBounds>,
-    children: HashMap<(String, bool), PartialNode>,
+    children: Children,
 }
 
 /// A timestamp and the zero-based identity of the original event.
@@ -53,7 +64,8 @@ pub struct GroupNode {
     pub children: Vec<GroupNode>,
     pub range: Option<GroupTimeRange>,
     pub observed: Option<ObservedBounds>,
-    pub(crate) json_types: [u8; MAX_GROUP_LEVELS],
+    pub(crate) tag: u8,
+    pub(crate) kind: &'static str,
 }
 
 /// Bounded aggregation. Exceeding a limit rejects the entire result rather
@@ -66,74 +78,48 @@ pub struct GroupTreeBuilder {
 }
 
 impl GroupTreeBuilder {
-    pub fn add_row(&mut self, labels: &[String], values: &[Value]) -> Result<(), &'static str> {
-        self.add_with_limits(labels, values, MAX_GROUP_NODES, MAX_LABEL_BYTES)
-    }
-
-    pub fn add_row_with_times(
+    pub(crate) fn add_levels(
         &mut self,
-        labels: &[String],
-        values: &[Value],
-        ranges: &[Option<GroupTimeRange>],
+        levels: &mut Vec<GroupValue>,
         observation: Option<Observation>,
-        json_types: &[u8],
     ) -> Result<(), &'static str> {
-        if ranges.len() != labels.len() {
-            return Err("Each group level must have a matching time range.");
-        }
-        let leaf = self.add_with_range_limits(
-            labels,
-            values,
-            ranges,
-            observation,
-            MAX_GROUP_NODES,
-            MAX_LABEL_BYTES,
-        )?;
-        for (stored, &kind) in leaf.json_types.iter_mut().zip(json_types) {
-            *stored = crate::value_utils::json_kind::grouped(*stored, kind);
-        }
-        Ok(())
+        self.insert(levels, observation, MAX_GROUP_NODES, MAX_LABEL_BYTES)
     }
 
-    fn add_with_limits(
+    fn insert(
         &mut self,
-        labels: &[String],
-        values: &[Value],
-        max_nodes: usize,
-        max_bytes: usize,
-    ) -> Result<(), &'static str> {
-        self.add_with_range_limits(labels, values, &[], None, max_nodes, max_bytes)
-            .map(|_| ())
-    }
-
-    fn add_with_range_limits(
-        &mut self,
-        labels: &[String],
-        values: &[Value],
-        ranges: &[Option<GroupTimeRange>],
+        levels: &mut Vec<GroupValue>,
         observation: Option<Observation>,
         max_nodes: usize,
         max_bytes: usize,
-    ) -> Result<&mut PartialNode, &'static str> {
-        if labels.len() != values.len() || labels.len() > MAX_GROUP_LEVELS {
+    ) -> Result<(), &'static str> {
+        if levels.len() > MAX_GROUP_LEVELS {
             return Err("Grouping supports at most 8 matching column levels.");
         }
         let mut node = &mut self.root;
-        for (index, (label, value)) in labels.iter().zip(values).enumerate() {
-            let key = (label.clone(), value.is_null() && label.is_empty());
+        for GroupValue {
+            label,
+            kind,
+            tag,
+            value,
+            range,
+        } in levels.drain(..)
+        {
+            let bytes = label.len();
+            let key = (label, kind);
             let child = match node.children.entry(key) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
-                    if self.nodes >= max_nodes
-                        || label.len() > max_bytes.saturating_sub(self.label_bytes)
+                    if self.nodes >= max_nodes || bytes > max_bytes.saturating_sub(self.label_bytes)
                     {
                         return Err("Too many group values (limit: 10,000 groups / 32 MiB labels). Add a filter or remove a grouping level.");
                     }
                     self.nodes += 1;
-                    self.label_bytes += label.len();
+                    self.label_bytes += bytes;
                     entry.insert(PartialNode {
-                        value: value.clone(),
-                        range: ranges.get(index).cloned().flatten(),
+                        value,
+                        range,
+                        tag,
                         ..PartialNode::default()
                     })
                 }
@@ -150,7 +136,7 @@ impl GroupTreeBuilder {
             }
             node = child;
         }
-        Ok(node)
+        Ok(())
     }
 
     pub fn finish(self) -> Vec<GroupNode> {
@@ -158,19 +144,20 @@ impl GroupTreeBuilder {
     }
 }
 
-fn finalize(children: HashMap<(String, bool), PartialNode>) -> Vec<GroupNode> {
+fn finalize(children: Children) -> Vec<GroupNode> {
     let mut children: Vec<_> = children.into_iter().collect();
     children.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
     children
         .into_iter()
-        .map(|((label, _), child)| GroupNode {
+        .map(|((label, kind), child)| GroupNode {
             value: child.value,
             label,
             count: child.count,
             children: finalize(child.children),
             range: child.range,
             observed: child.observed,
-            json_types: child.json_types,
+            tag: child.tag,
+            kind,
         })
         .collect()
 }
@@ -178,7 +165,35 @@ fn finalize(children: HashMap<(String, bool), PartialNode>) -> Vec<GroupNode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value_utils::json_kind;
     use serde_json::json;
+
+    impl GroupTreeBuilder {
+        fn add_row(&mut self, labels: &[String], values: &[Value]) -> Result<(), &'static str> {
+            self.add_with_limits(labels, values, MAX_GROUP_NODES, MAX_LABEL_BYTES)
+        }
+
+        fn add_with_limits(
+            &mut self,
+            labels: &[String],
+            values: &[Value],
+            max_nodes: usize,
+            max_bytes: usize,
+        ) -> Result<(), &'static str> {
+            let mut levels = labels
+                .iter()
+                .zip(values)
+                .map(|(label, value)| GroupValue {
+                    label: label.clone(),
+                    value: value.clone(),
+                    kind: if value.is_null() { "null" } else { "string" },
+                    range: None,
+                    tag: json_kind::CSV,
+                })
+                .collect();
+            self.insert(&mut levels, None, max_nodes, max_bytes)
+        }
+    }
 
     #[test]
     fn exact_group_identity_and_nested_values_survive() {
@@ -241,8 +256,19 @@ mod tests {
             (json!("first"), first_range.clone()),
             (json!("later"), later_range),
         ] {
-            tree.add_with_range_limits(&["slot".into()], &[value], &[Some(range)], None, 1, 4)
-                .unwrap();
+            tree.insert(
+                &mut vec![GroupValue {
+                    label: "slot".into(),
+                    value,
+                    range: Some(range),
+                    kind: "string",
+                    tag: json_kind::CSV,
+                }],
+                None,
+                1,
+                4,
+            )
+            .unwrap();
         }
         assert_eq!((tree.nodes, tree.label_bytes), (1, 4));
         let nodes = tree.finish();

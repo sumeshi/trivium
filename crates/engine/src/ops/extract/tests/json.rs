@@ -137,6 +137,66 @@ fn grouped_json_patterns_scan_values_once_and_skip_only_generated_missing_labels
 }
 
 #[test]
+fn exact_groups_distinguish_json_containers_from_identical_text() {
+    use crate::ops::group::{group_tree, open_group_csv};
+    use serde_json::{from_value, json};
+    let case = Case::new(
+        "events.jsonl",
+        r#"{"x":["alice"]}
+{"x":"[\"alice\"]"}
+{"x":{"key":"bob"}}
+{"x":"{\"key\":\"bob\"}"}"#,
+    );
+    let id = source_column(&case, "/x");
+    let request = json!({"projectId":case.id, "groupColumns":[id]});
+    let tree = group_tree(&case.store, from_value(request.clone()).unwrap()).unwrap();
+    let job = JobContext::none();
+    let group = open_group_csv(&case.store, from_value(request).unwrap(), &job)
+        .unwrap()
+        .meta;
+    assert_eq!((tree.nodes.len(), group.total_records), (4, 4));
+    for (project, column) in [(case.id, &id), (group.id, &group.columns[0].id)] {
+        for node in &tree.nodes {
+            let kind = node.value_kind.unwrap();
+            let result = query_project_rows(
+                &case.store,
+                from_value(json!({
+                    "projectId":project, "condition":{"kind":"and","children":[
+                        {"column":column, "op":"eq", "values":[node.label]},
+                        {"column":column, "op":"kind", "values":[kind]}
+                    ]}
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(result.rows.len(), 1);
+            assert_eq!(result.rows[0].cells[column].kind, kind);
+        }
+        for (pattern, kind, expected) in [
+            ("^alice$", "array", "alice"),
+            ("^bob$", "object", "bob"),
+            (r#"^\["alice"\]$"#, "string", r#"["alice"]"#),
+            (r#"^\{"key":"bob"\}$"#, "string", r#"{"key":"bob"}"#),
+        ] {
+            let format = all_columns(&case, Some(pattern)).format;
+            let request = json!({"projectId":project, "columns":[column], "format":format,
+                "condition":{"kind":"and","children":[
+                    {"columns":[column], "format":format},
+                    {"column":column, "op":"kind", "values":[kind]}
+                ]}
+            });
+            let result = extract_values(&case.store, from_value(request).unwrap(), &job).unwrap();
+            let rows = csv::Reader::from_path(result.meta.source_path.unwrap())
+                .unwrap()
+                .records()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(rows, [record(expected, "1", "1")]);
+        }
+    }
+}
+
+#[test]
 fn json_column_subtrees_form_a_union_without_deduplicating_real_occurrences() {
     let case = Case::new(
         "overlap.json",

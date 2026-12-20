@@ -6,14 +6,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::analysis::group::{GroupNode, GroupTreeBuilder, Observation, MAX_GROUP_LEVELS};
+use crate::analysis::group::{
+    GroupNode, GroupTreeBuilder, GroupValue, Observation, MAX_GROUP_LEVELS,
+};
 use crate::analysis::group_time::{bucket_with, GroupGranularity, GroupTimeRange};
 use crate::analysis::temporal::datetime_value_nanos;
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::ProjectMeta;
 use crate::store::ProjectsStore;
-use crate::value_utils::{analysis_key, json_kind};
+use crate::value_utils::{analysis_value, anyvalue_to_search_string, exact::key_kind, json_kind};
 
 use super::analysis_data::{AnalysisSource, SelectedRows};
 use super::query::{QueryFilters, QuerySpec, ResultRequest};
@@ -47,7 +49,10 @@ pub struct GroupOccurrence {
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct GroupTreeNode {
     #[serde(skip)]
-    json_types: [u8; MAX_GROUP_LEVELS],
+    tag: u8,
+    #[serde(rename = "valueKind", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub value_kind: Option<&'static str>,
     pub value: serde_json::Value,
     pub label: String,
     pub count: usize,
@@ -173,8 +178,7 @@ fn build_tree(
             } else {
                 source.meta.datetime_format(name)?
             };
-            let missing = source.meta.require_column(name)?.group_missing_label();
-            Ok((granularity, format, missing))
+            Ok((granularity, format, source.meta.require_column(name)?))
         })
         .collect::<Result<Vec<_>, AppError>>()?;
     let datetime_formats = source.meta.datetime_patterns(
@@ -186,29 +190,13 @@ fn build_tree(
     );
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
-    let mut typed = Vec::new();
-    let type_column = match output {
-        Output::Csv => group_type_column(&source.meta, &payload.group_granularities),
-        Output::Preview => None,
-    };
-    if let Some(column) = type_column {
-        projected.push(column.to_owned());
-        for (index, (id, (level, ..))) in resolved.iter().zip(&levels).enumerate() {
-            if *level == GroupGranularity::Exact {
-                typed.push((index, source.meta.require_column(id)?));
-            }
-        }
-    }
-    let mut json_types = type_column
-        .map(|_| vec![json_kind::CSV; resolved.len()])
-        .unwrap_or_default();
+    let type_column = group_type_column(&source.meta, &payload.group_granularities);
+    projected.extend(type_column.map(str::to_owned));
     let total = source.ids.len();
     let selected = SelectedRows::new(source.meta.total_records, &source.ids);
     let mut reader = source.selected_reader(&projected)?;
     let mut tree = GroupTreeBuilder::default();
-    let mut labels = Vec::with_capacity(resolved.len());
-    let mut values = Vec::with_capacity(resolved.len());
-    let mut ranges = Vec::with_capacity(resolved.len());
+    let mut path = Vec::with_capacity(resolved.len());
     let mut scanned = 0;
     job.report_progress(0, Some(total as u64), Some("Grouping rows".into()));
     while let Some(batch) = reader.next_with_job(job) {
@@ -234,23 +222,27 @@ fn build_tree(
             if !selected.contains(row_index) {
                 continue;
             }
-            for (index, (series, (granularity, format, missing))) in
+            let types = if type_column.is_some() {
+                json_kind::Row::read(&source.meta, &batch.frame, row_idx)?
+            } else {
+                json_kind::Row::Csv
+            };
+            for (index, (series, (granularity, format, field))) in
                 group_series.iter().zip(&levels).enumerate()
             {
-                let value = series.get(row_idx).ok();
-                let (label, original) = value.as_ref().map(analysis_key).unwrap_or_default();
+                let value = series.get(row_idx).map_err(anyhow::Error::from)?;
+                let label = anyvalue_to_search_string(&value).unwrap_or_default();
+                let original = analysis_value(&value, &label);
                 // Keep missing, empty and whitespace-only values distinct;
                 // their exact drill-down remains useful even for a time level.
                 let time = if original.is_null()
                     || label.trim().is_empty()
-                    || *missing == Some(label.as_str())
+                    || field.group_missing_label() == Some(label.as_str())
                 {
                     None
                 } else {
                     bucket_with(*granularity, || {
-                        value
-                            .as_ref()
-                            .and_then(|value| datetime_value_nanos(value, format.as_ref()))
+                        datetime_value_nanos(&value, format.as_ref())
                     })
                     .map_err(|message| {
                         AppError::Message(format!(
@@ -259,36 +251,37 @@ fn build_tree(
                         ))
                     })?
                 };
-                if let Some(time) = time {
-                    values.push(Value::String(time.label.clone()));
-                    labels.push(time.label);
-                    ranges.push(Some(time.range));
+                path.push(if let Some(time) = time {
+                    GroupValue {
+                        value: Value::String(time.label.clone()),
+                        label: time.label,
+                        range: Some(time.range),
+                        kind: "string",
+                        tag: json_kind::CSV,
+                    }
                 } else {
-                    labels.push(label);
-                    values.push(original);
-                    ranges.push(None);
-                }
+                    let tag = if *granularity == GroupGranularity::Exact && !original.is_null() {
+                        types.get(field)
+                    } else {
+                        json_kind::CSV
+                    };
+                    let kind = key_kind(json_kind::cell_kind(tag, &value)?);
+                    GroupValue {
+                        label,
+                        value: original,
+                        range: None,
+                        kind,
+                        tag,
+                    }
+                });
             }
             let observation = time_series
                 .and_then(|series| series.get(row_idx).ok())
                 .and_then(|value| datetime_value_nanos(&value, time_format.as_ref()))
                 .map(|nanos| Observation { nanos, row_index });
-            if !typed.is_empty() {
-                let types = json_kind::Row::read(&source.meta, &batch.frame, row_idx)?;
-                for &(level, field) in &typed {
-                    json_types[level] = if values[level].is_null() {
-                        json_kind::CSV
-                    } else {
-                        types.get(field)
-                    };
-                }
-            }
-            tree.add_row_with_times(&labels, &values, &ranges, observation, &json_types)
+            tree.add_levels(&mut path, observation)
                 .map_err(|message| AppError::Message(message.into()))?;
             scanned += 1;
-            labels.clear();
-            values.clear();
-            ranges.clear();
         }
         job.report_progress(
             scanned as u64,
@@ -325,7 +318,10 @@ fn build_tree(
 
 fn to_response(node: GroupNode, observation_format: SecondsFormat) -> GroupTreeNode {
     GroupTreeNode {
-        json_types: node.json_types,
+        tag: node.tag,
+        value_kind: (node.tag != json_kind::CSV
+            && (node.kind != "string" || json_kind::looks_like_literal(&node.label)))
+        .then_some(node.kind),
         value: node.value,
         label: node.label,
         count: node.count,

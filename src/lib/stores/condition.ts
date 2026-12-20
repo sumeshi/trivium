@@ -11,7 +11,7 @@ import {
 } from "../filters/conditionFilters.ts";
 
 const OP_LABELS = {
-  eq: "=", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
+  eq: "=", kind: "type is", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
   contains: "contains", startsWith: "starts", endsWith: "ends", regex: "regex", in: "in",
 } satisfies Record<CompareOp, string>;
 
@@ -317,6 +317,7 @@ export function createConditionState(scope: {
       setGroupFilter({ ids: added.map(node => node.id), signature: JSON.stringify(added), path: key,
         selection: { columns: columns.slice(0, path.length), path: path.map(node => ({
           label: node.label, value: node.value === null ? null : node.label, count: node.count, children: [],
+          ...(node.valueKind ? { valueKind: node.valueKind } : {}),
           ...(node.range ? { range: { ...node.range } } : {}),
         })) } });
       return next;

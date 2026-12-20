@@ -149,6 +149,29 @@ impl ProjectMeta {
             .ok_or_else(|| AppError::Message("Column not found.".into()))
     }
 
+    pub(crate) fn column_set<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a String>,
+    ) -> Result<HashSet<&str>, AppError> {
+        ids.into_iter()
+            .map(|id| self.require_column(id).map(|c| c.id.as_str()))
+            .collect()
+    }
+
+    pub(crate) fn resolve_columns<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+        label: &str,
+    ) -> Result<Vec<&ColumnMeta>, AppError> {
+        ids.into_iter()
+            .map(|id| {
+                self.column(id).ok_or_else(|| {
+                    AppError::Message(format!("Column '{id}' not found in project {label}."))
+                })
+            })
+            .collect()
+    }
+
     pub(crate) fn is_json(&self) -> bool {
         matches!(
             self.source_format.as_deref(),
@@ -156,10 +179,9 @@ impl ProjectMeta {
         )
     }
 
-    pub(crate) fn incomplete_json_parents(&self, fields: &[String]) -> HashSet<String> {
+    pub(crate) fn incomplete_json_parents(&self, selected: &HashSet<&str>) -> HashSet<String> {
         let mut incomplete = HashSet::new();
         if let Some(parents) = &self.json_parents {
-            let selected: HashSet<_> = fields.iter().collect();
             // Children precede ancestors, so a hidden descendant propagates up the tree.
             for JsonParent {
                 id,
@@ -167,11 +189,11 @@ impl ProjectMeta {
                 partial,
             } in parents
             {
-                if selected.contains(id)
+                if selected.contains(id.as_str())
                     && (*partial
-                        || children
-                            .iter()
-                            .any(|child| !selected.contains(child) || incomplete.contains(child)))
+                        || children.iter().any(|child| {
+                            !selected.contains(child.as_str()) || incomplete.contains(child)
+                        }))
                 {
                     incomplete.insert(id.clone());
                 }

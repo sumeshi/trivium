@@ -50,6 +50,7 @@ pub fn validate_condition_values(
     }
     let ordered = matches!(payload.op, Op::Gt | Op::Ge | Op::Lt | Op::Le);
     let hint = match (payload.op, payload.kind.as_str()) {
+        (Op::Kind, _) => "Matches the source type of each cell.".into(),
         (Op::Regex, _) => "Use a Rust regular expression. Patterns are case-sensitive unless a flag such as (?i) is included.".into(),
         (_, "datetime") if ordered => DATETIME_HINT.into(),
         (Op::Eq | Op::Ne | Op::In, "datetime") => "Equality compares the original timestamp text exactly, including its time zone and fractional digits. Use <, ≤, > or ≥ to compare instants.".into(),

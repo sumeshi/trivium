@@ -3,6 +3,12 @@ use std::borrow::Cow;
 use super::{EvalError, GroupKind, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag};
 use crate::{error::AppError, formats::FormatRow};
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RowSource<'a> {
+    pub format: FormatRow<'a>,
+    pub kinds: &'a [&'static str],
+}
+
 /// Prepared predicates reference column slots, not per-row maps. `None` is
 /// the selected search cells (or their joined text for other unscoped ops).
 pub enum BoundNode<'a> {
@@ -127,7 +133,7 @@ impl BoundNode<'_> {
             unscoped_cells,
             joined,
             tags,
-            FormatRow::default(),
+            RowSource::default(),
             check,
         )
     }
@@ -138,7 +144,7 @@ impl BoundNode<'_> {
         unscoped_cells: &[Option<Cow<'_, str>>],
         joined: Option<&str>,
         tags: &[String],
-        source: FormatRow<'_>,
+        source: RowSource<'_>,
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<bool, AppError> {
         match self {
@@ -156,6 +162,13 @@ impl BoundNode<'_> {
                 }
                 Ok(condition.negated ^ matched)
             }
+            Self::Condition { condition, .. } if condition.op == super::Op::Kind => {
+                let kind = condition
+                    .kind_slot
+                    .and_then(|i| source.kinds.get(i))
+                    .ok_or_else(|| AppError::Message("Missing column type information.".into()))?;
+                Ok(condition.eval_text(Some(kind))?)
+            }
             Self::Condition { condition, slot } => condition
                 .eval_text(match slot {
                     Some(slot) => cells.get(*slot).and_then(Option::as_deref),
@@ -170,7 +183,7 @@ impl BoundNode<'_> {
                 slots
                     .iter()
                     .map(|slot| cells.get(*slot).and_then(Option::as_deref)),
-                source,
+                source.format,
                 check,
             ),
             Self::Tag(condition) => Ok(condition.eval(tags)),

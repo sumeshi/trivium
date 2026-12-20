@@ -12,9 +12,10 @@ use crate::analysis::{
 };
 use crate::error::AppError;
 use crate::models::{Cell, ColumnMeta, ProjectMeta};
-use crate::project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL};
+use crate::project_io::INTERNAL_ORIGINAL;
 
 pub(crate) mod bounded_text;
+pub(crate) mod exact;
 pub(crate) mod json_kind;
 
 #[cfg(feature = "test-support")]
@@ -68,21 +69,19 @@ pub fn anyvalue_to_json(value: &AnyValue) -> Value {
     }
 }
 
-/// Comparison text and the representative key returned by grouping and diff.
-pub(crate) fn analysis_key(value: &AnyValue) -> (String, Value) {
-    let text = anyvalue_to_search_string(value).unwrap_or_default();
-    let key = match value {
+/// The representative key returned by grouping and diff.
+pub(crate) fn analysis_value(value: &AnyValue, text: &str) -> Value {
+    match value {
         // A bare physical date/timestamp number would lose its storage unit.
         AnyValue::Date(_)
         | AnyValue::Datetime(_, _, _)
         | AnyValue::DatetimeOwned(_, _, _)
-        | AnyValue::Time(_) => Value::String(text.clone()),
+        | AnyValue::Time(_) => Value::String(text.to_owned()),
         // JSON numbers cannot represent these three distinct comparison keys.
-        AnyValue::Float32(n) if !n.is_finite() => Value::String(text.clone()),
-        AnyValue::Float64(n) if !n.is_finite() => Value::String(text.clone()),
+        AnyValue::Float32(n) if !n.is_finite() => Value::String(text.to_owned()),
+        AnyValue::Float64(n) if !n.is_finite() => Value::String(text.to_owned()),
         _ => anyvalue_to_json(value),
-    };
-    (text, key)
+    }
 }
 
 pub fn value_display_length(value: &Value) -> usize {
@@ -159,15 +158,25 @@ impl<'a> CellColumns<'a> {
         }
     }
 
+    pub(crate) fn with_types(
+        df: &'a DataFrame,
+        columns: impl IntoIterator<Item = &'a ColumnMeta>,
+        typed_width: Option<usize>,
+    ) -> Self {
+        let mut bindings = Self::new(df, columns);
+        if let Some(width) = typed_width.filter(|_| !bindings.columns.is_empty()) {
+            bindings.types = Some((df, width));
+            bindings.original = None;
+        }
+        bindings
+    }
+
     pub(crate) fn for_project(
         df: &'a DataFrame,
         columns: impl IntoIterator<Item = &'a ColumnMeta>,
         meta: &ProjectMeta,
     ) -> Result<Self, AppError> {
-        let mut bindings = Self::new(df, columns);
-        if !bindings.columns.is_empty() && json_kind::column(meta) == Some(INTERNAL_JSON_TYPES) {
-            bindings.types = Some((df, meta.columns.len()));
-        }
+        let mut bindings = Self::with_types(df, columns, json_kind::typed_width(meta));
         if meta.datetime_formats.is_some() {
             for column in &mut bindings.columns {
                 column.datetime_format = meta.datetime_format(&column.meta.id)?;
@@ -185,12 +194,37 @@ impl<'a> CellColumns<'a> {
         row_idx: usize,
         limit: Option<usize>,
     ) -> Result<HashMap<String, Cell>, AppError> {
+        let mut result = HashMap::with_capacity(self.columns.len());
+        self.visit_row(row_idx, |column, value, kind| {
+            let cell = build_value_cell(value, kind, limit, column.datetime_format.as_ref());
+            result.insert(column.meta.id.clone(), cell);
+            Ok(())
+        })?;
+        Ok(result)
+    }
+
+    pub(crate) fn row_kinds(
+        &self,
+        row: usize,
+        kinds: &mut Vec<&'static str>,
+    ) -> Result<(), AppError> {
+        kinds.clear();
+        self.visit_row(row, |_, _, kind| {
+            kinds.push(kind);
+            Ok(())
+        })
+    }
+
+    fn visit_row(
+        &self,
+        row_idx: usize,
+        mut visit: impl FnMut(&CellColumn<'_>, &AnyValue<'_>, &'static str) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
         let tags = self
             .types
             .map(|(df, width)| json_kind::stored(df, row_idx, width))
             .transpose()?;
         let original = original_record_at(self.original, row_idx);
-        let mut result = HashMap::with_capacity(self.columns.len());
         for column in &self.columns {
             let value = column
                 .series
@@ -200,10 +234,9 @@ impl<'a> CellColumns<'a> {
                 Some(tags) => json_kind::cell_kind(tags[column.meta.order], &value)?,
                 None => original_kind(&value, original.as_ref(), column.path.as_deref()),
             };
-            let cell = build_value_cell(&value, kind, limit, column.datetime_format.as_ref());
-            result.insert(column.meta.id.clone(), cell);
+            visit(column, &value, kind)?;
         }
-        Ok(result)
+        Ok(())
     }
 }
 

@@ -52,7 +52,7 @@ fn ids(rows: &[ProjectRow]) -> Vec<usize> {
 }
 
 #[test]
-fn persisted_json_null_is_not_an_empty_string_duplicate_and_non_null_text_semantics_stay_exact() {
+fn duplicate_keys_preserve_types_and_whitespace_and_group_absent_values() {
     let (_root, store, id, columns) = fixture(&[
         json!({"key": null}),
         json!({"key": ""}),
@@ -65,9 +65,9 @@ fn persisted_json_null_is_not_an_empty_string_duplicate_and_non_null_text_semant
     ]);
     let key = common::id(&columns, "/key");
     let duplicates = rows(&store, id, std::slice::from_ref(&key), DupeMode::Duplicates);
-    assert_eq!(ids(&duplicates), [0, 2, 3, 5, 6, 7]);
+    assert_eq!(ids(&duplicates), [0, 2, 3, 7]);
     let unique = rows(&store, id, std::slice::from_ref(&key), DupeMode::Unique);
-    assert_eq!(ids(&unique), [1, 4]);
+    assert_eq!(ids(&unique), [1, 4, 5, 6]);
     assert_eq!(common::cell_text(&unique[0], &key), Some(""));
     assert_eq!(common::cell_text(&unique[1], &key), Some(" same"));
     assert_eq!(common::cell_text(&duplicates[0], &key), None);

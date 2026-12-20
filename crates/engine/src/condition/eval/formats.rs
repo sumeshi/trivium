@@ -3,7 +3,7 @@ use crate::{
     condition::model::FormatCondition,
     error::AppError,
     formats::{CompiledFormat, FormatInput, FormatRow, PrimitiveSink},
-    models::ProjectMeta,
+    models::{ColumnMeta, ProjectMeta},
 };
 
 #[derive(Debug)]
@@ -64,7 +64,11 @@ impl PreparedFormat {
 }
 
 impl PreparedNode {
-    pub(crate) fn prepare_format_inputs(&mut self, meta: &ProjectMeta) -> Result<bool, AppError> {
+    pub(crate) fn prepare_inputs(
+        &mut self,
+        meta: &ProjectMeta,
+        kinds: &mut Vec<ColumnMeta>,
+    ) -> Result<bool, AppError> {
         match self {
             Self::Format(format) => {
                 format.input = FormatInput::prepare(meta, &mut format.columns)?;
@@ -73,9 +77,21 @@ impl PreparedNode {
             Self::Group(group) => {
                 let mut uses_formats = false;
                 for child in &mut group.children {
-                    uses_formats |= child.prepare_format_inputs(meta)?;
+                    uses_formats |= child.prepare_inputs(meta, kinds)?;
                 }
                 Ok(uses_formats)
+            }
+            Self::Condition(condition) if condition.op == super::Op::Kind => {
+                let column = meta.require_column(&condition.column)?;
+                let slot = kinds
+                    .iter()
+                    .position(|c| c.order == column.order)
+                    .unwrap_or_else(|| {
+                        kinds.push(column.clone());
+                        kinds.len() - 1
+                    });
+                condition.kind_slot = Some(slot);
+                Ok(false)
             }
             Self::Tag(_) | Self::Condition(_) => Ok(false),
         }

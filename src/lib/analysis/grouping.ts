@@ -58,12 +58,13 @@ export const isMissingGroup = (node: GroupTreeNode): boolean => node.value === n
 
 /** JSON tuple keys retain separators, types, null and empty string distinctly. */
 export function groupPathKey(path: GroupTreeNode[]): string {
-  return JSON.stringify(path.map((node) => [isMissingGroup(node), node.label]));
+  return JSON.stringify(path.map((node) => [isMissingGroup(node), node.label, node.valueKind]));
 }
 
 export function groupDisplayValue(node: GroupTreeNode): string {
   const missing = "(missing / null)";
   if (isMissingGroup(node)) return missing;
+  if (node.valueKind) return node.valueKind === "string" ? JSON.stringify(node.label) : node.label;
   return exactValueLabel(node.label, "(empty string)", missing);
 }
 
@@ -71,9 +72,11 @@ export function groupDisplayValue(node: GroupTreeNode): string {
 export function sortGroupTree(
   nodes: readonly GroupTreeNode[], by: GroupSortKey, direction: GroupSortDirection,
 ): GroupTreeNode[] {
+  const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   const names = (left: GroupTreeNode, right: GroupTreeNode) =>
-    (left.label < right.label ? -1 : left.label > right.label ? 1 : 0)
-      || Number(isMissingGroup(left)) - Number(isMissingGroup(right));
+    compareText(left.label, right.label)
+      || Number(isMissingGroup(left)) - Number(isMissingGroup(right))
+      || compareText(left.valueKind ?? "", right.valueKind ?? "");
   const sign = direction === "asc" ? 1 : -1;
   const compare = by === "count"
     ? (left: GroupTreeNode, right: GroupTreeNode) => sign * (left.count - right.count) || names(left, right)
@@ -137,6 +140,7 @@ export function groupPathConditions(
     } else {
       // The original text is exact even for integers beyond JS Number precision.
       children.push(condition("eq", node.label));
+      if (node.valueKind) children.push(condition("kind", node.valueKind));
     }
   });
   return children;

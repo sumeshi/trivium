@@ -14,6 +14,10 @@ export function isOrderedCondition(op: CompareOp): boolean {
 
 /** Formatting help follows the evaluator: equality/membership remain text. */
 export function conditionValueHelp(kind: ColumnKind, op: CompareOp, exact = false) {
+  if (op === "kind") return {
+    placeholder: "Source type",
+    hint: "string, int, float, bool, array, object, null or missing",
+  };
   if (op === "regex") return {
     placeholder: "e.g. (?i)error|failed",
     hint: "Regular expression (Rust syntax); (?i) ignores case.",

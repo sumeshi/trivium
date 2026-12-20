@@ -15,19 +15,14 @@ use crate::value_utils::anyvalue_to_search_string;
 /// Fixed evaluation batch. Cancellation is checked at each boundary.
 const EVAL_BATCH_ROWS: usize = 1024;
 
-/// A query prepared once at the start of a search.
-///
-/// Preparation tokenizes the search string, builds the condition tree, compiles
-/// regexes, and resolves the columns the tree actually reads. Evaluation then
-/// touches only those columns, plus the selected search scope when an unscoped
-/// predicate exists. Only multi-column scopes need joined text.
+/// Compiled once per search. Only unscoped predicates need the selected search columns.
 pub struct PreparedQuery {
     node: Option<PreparedNode>,
     required_columns: Vec<String>,
     join_columns: Vec<String>,
     needs_joined_text: bool,
     reads_tags: bool,
-    format_column: Option<&'static str>,
+    inputs: formats::SourceInputs,
 }
 
 impl PreparedQuery {
@@ -104,7 +99,7 @@ impl PreparedQuery {
             },
             needs_joined_text,
             reads_tags,
-            format_column: None,
+            inputs: Default::default(),
         })
     }
 
@@ -175,7 +170,7 @@ impl PreparedQuery {
             let extra = self.join_columns.iter().filter(|id| !required.contains(id));
             columns.extend(extra.cloned());
         }
-        columns.extend(self.format_column.map(str::to_owned));
+        self.inputs.project(&mut columns);
         columns
     }
 
@@ -265,7 +260,7 @@ impl PreparedQuery {
                 })
                 .expect("validated query column")
         });
-        let formats = crate::formats::FormatRows::bind(df, self.format_column)?;
+        let mut inputs = self.inputs.bind(df)?;
         let row_count = df.height();
         let mut mask = vec![false; row_count];
         let mut cells = Vec::with_capacity(required_series.len());
@@ -323,7 +318,7 @@ impl PreparedQuery {
                         &unscoped_cells,
                         self.needs_joined_text.then_some(joined.as_str()),
                         tags,
-                        formats.row(row_idx, row_offset + row_idx)?,
+                        inputs.row(row_idx, row_offset + row_idx)?,
                         &mut || job.check_cancelled(),
                     )?;
                 }

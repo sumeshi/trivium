@@ -156,7 +156,11 @@ pub fn export_project_with_job(
     if !columns.is_empty() && source.meta.is_json() {
         warnings.push("CSV does not preserve JSON types. Nulls, missing fields and empty strings all export as empty fields.".into());
     }
-    if !source.meta.incomplete_json_parents(&columns).is_empty() {
+    if !source
+        .meta
+        .incomplete_json_parents(&columns.iter().map(String::as_str).collect())
+        .is_empty()
+    {
         warnings.push("Excluded fields may still appear inside exported JSON parent columns. Review those columns before sharing.".into());
     }
     let plan = if include_annotations {

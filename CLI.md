@@ -101,7 +101,8 @@ Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negate
 
 | Operators | Comparison |
 | --- | --- |
-| `eq`, `in`, `ne` | Exact, case-sensitive matches. `ne` excludes all listed values. |
+| `eq`, `in`, `ne` | Exact, case-sensitive text. `ne` excludes all listed values. |
+| `kind` | Cell type in a named column (`string`, `int`, `float`, `bool`, `object`, `array`, `null`, `missing`). |
 | `contains`, `startsWith`, `endsWith` | Case-insensitive text |
 | `regex` | Rust regex. Use `(?i)` to ignore case. |
 | `gt`, `ge`, `lt`, `le` | Numbers or datetimes. Prefer RFC 3339 timestamps with a timezone. |
@@ -121,7 +122,8 @@ Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negate
 - Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC.
 - Histogram `range` takes string bounds, e.g. `{"min":"0","max":"100"}`. In time analysis, gap counts are seconds. Session and burst counts are events.
 - For `surround`, use a datetime column. `neighbors` counts events on each side and `window` counts seconds on each side. Both include the anchor.
-- For `dupes`, choose `duplicates` or `unique`. For `diff`, verify the same IDs identify the intended columns in both cases. A `changed` key has different occurrence counts.
+- Exact groups, `dupes` and `diff` preserve types and whitespace. Missing fields and nulls share a bucket. If a group has `valueKind`, filter by both `eq` on its `label` and `kind` on its `valueKind`.
+- For `dupes`, choose `duplicates` or `unique`. For `diff`, verify the same IDs identify the intended columns in both cases. A `changed` key has different occurrence counts. `key_kinds` lists non-string fields. When comparing JSON, the diff CSV uses JSON literals for key values.
 
 ### Export and edits
 

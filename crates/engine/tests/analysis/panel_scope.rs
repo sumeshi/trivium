@@ -499,8 +499,11 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
     let job = JobContext::none();
     let count = count_log(&store, query(), &job).unwrap();
     let fields = ["/event", "/event/actor", "/event/actor/user", "/status"]
-        .map(|key| ids[key].clone())
+        .map(|key| ids[key].to_ascii_uppercase())
         .to_vec();
+    let repeated = vec![ids["/event"].clone(), ids["/event"].to_ascii_uppercase()];
+    let repeated = timeline_input(query(), count_log(&store, query(), &job).unwrap(), repeated);
+    assert!(open_logs_csv(&store, repeated, &job).is_err());
     let result = open_logs_csv(&store, timeline_input(query(), count, fields), &job).unwrap();
     let columns = common::column_ids(&store, result.meta.id);
     let rows = common::rows(&store, result.meta.id);
@@ -554,19 +557,34 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
         let comparison = get_comparison_rows(
             &store,
             serde_json::from_value::<ComparisonRows>(serde_json::json!({
-                "projectId": view.id, "scope": "selected", "rowIndices": [0, 1, 2, 3],
+                "projectId": view.id, "scope": "selected", "rowIndices": [0, 1, 2, 3, 4],
             }))
             .unwrap(),
             &job,
         )
         .unwrap();
+        assert_eq!(rows.len(), 5);
+        let mut kinds: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    common::cell_text(row, key).unwrap(),
+                    row.cells[status].kind.as_str(),
+                )
+            })
+            .collect();
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            [
+                ("a", "int"),
+                ("b", "string"),
+                ("c", "bool"),
+                ("c", "string"),
+                ("d", "string")
+            ]
+        );
         for row in &rows {
-            let kind = match common::cell_text(row, key).unwrap() {
-                "a" => "int",
-                "c" => "mixed",
-                _ => "string",
-            };
-            assert_eq!(row.cells[status].kind, kind);
             assert_eq!(comparison[row.row_index].cells[status], row.cells[status]);
         }
         let query = || LogQuery {
@@ -588,7 +606,8 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
             [
                 "status=0",
                 r#"status="0""#,
-                r#"status="false" (mixed types)"#,
+                "status=false",
+                r#"status="false""#,
                 "status=false (mixed types)"
             ]
         );
@@ -621,8 +640,9 @@ fn mixed_object_groups_preserve_type_and_protect_hidden_children() {
     .meta;
     let rows = common::rows(&store, groups.id);
     let parent = &groups.columns[0].id;
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].cells[parent].kind, "mixed");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].cells[parent].kind, "object");
+    assert_eq!(rows[1].cells[parent].kind, "string");
     let event = |fields| {
         let query = || LogQuery {
             project_id: groups.id,
@@ -633,13 +653,18 @@ fn mixed_object_groups_preserve_type_and_protect_hidden_children() {
         let count = count_log(&store, query(), &job).unwrap();
         let timeline = open_logs_csv(&store, timeline_input(query(), count, fields), &job).unwrap();
         let rows = common::rows(&store, timeline.meta.id);
-        common::cell_text(&rows[0], &timeline.meta.columns[3].id)
-            .unwrap()
-            .to_owned()
+        rows.iter()
+            .map(|row| {
+                common::cell_text(row, &timeline.meta.columns[3].id)
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
     };
-    assert_eq!(event(vec![parent.clone()]), "");
-    assert!(event(vec![parent.clone(), groups.columns[1].id.clone()])
-        .starts_with(r#"v="{\"u\":null}" (mixed types)"#));
+    assert_eq!(event(vec![parent.clone()]), ["", r#"v="{\"u\":null}""#]);
+    assert!(
+        event(vec![parent.clone(), groups.columns[1].id.clone()])[0].starts_with(r#"v={"u":null}"#)
+    );
 }
 
 #[test]

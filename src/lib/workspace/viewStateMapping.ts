@@ -100,6 +100,7 @@ function savedGroupFilter(value: unknown, known: Set<string>): SavedGroupFilter 
   const selected: GroupTreeNode[] = [];
   for (const node of path) {
     if (!isRecord(node) || typeof node.label !== "string" || (node.value !== null && node.value !== node.label)
+      || (node.valueKind !== undefined && (typeof node.valueKind !== "string" || !node.valueKind || node.valueKind.length > 16))
       || typeof node.count !== "number" || !Number.isSafeInteger(node.count) || node.count < 1
       || !Array.isArray(node.children) || node.children.length !== 0) return null;
     labelLength += node.label.length;
@@ -112,7 +113,7 @@ function savedGroupFilter(value: unknown, known: Set<string>): SavedGroupFilter 
       range = { start: bounds.start, end: bounds.end };
     }
     selected.push({ label: node.label, value: node.value, count: node.count, children: [],
-      ...(range ? { range } : {}) });
+      ...(node.valueKind ? { valueKind: node.valueKind } : {}), ...(range ? { range } : {}) });
   }
   return { ids: [...value.ids], selection: { columns: [...columns], path: selected } };
 }

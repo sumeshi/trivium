@@ -99,12 +99,12 @@ pub fn get_row_cells_with_job(
 ) -> Result<GetRowCellsResponse, AppError> {
     job.check_cancelled()?;
     let meta = project_meta(store, payload.project_id)?;
-    let requested = payload.column_ids.as_ref().map(|columns| {
-        columns
-            .iter()
-            .map(|id| id.to_ascii_lowercase())
-            .collect::<HashSet<_>>()
-    });
+    let requested = payload
+        .column_ids
+        .as_ref()
+        .map(|ids| meta.column_set(ids))
+        .transpose()
+        .map_err(|_| AppError::Message("Choose valid data columns for the row.".into()))?;
     let columns: Vec<_> = meta
         .columns
         .iter()
@@ -115,10 +115,7 @@ pub fn get_row_cells_with_job(
                     .is_none_or(|ids| ids.contains(column.id.as_str()))
         })
         .collect();
-    if requested
-        .as_ref()
-        .is_some_and(|ids| ids.is_empty() || ids.len() != columns.len())
-    {
+    if requested.is_some() && columns.is_empty() {
         return Err(AppError::Message(
             "Choose valid data columns for the row.".into(),
         ));
@@ -154,7 +151,7 @@ struct ComparisonMask<'a> {
 }
 
 impl<'a> ComparisonMask<'a> {
-    fn new(meta: &'a ProjectMeta, ignored: &HashSet<String>) -> Self {
+    fn new(meta: &'a ProjectMeta, ignored: &HashSet<&str>) -> Self {
         let Some(parents) = meta.json_parents.as_ref().filter(|_| !ignored.is_empty()) else {
             return Self::default();
         };
@@ -163,14 +160,14 @@ impl<'a> ComparisonMask<'a> {
             if parent
                 .children
                 .iter()
-                .any(|id| ignored.contains(id) || affected.contains(id.as_str()))
+                .any(|id| ignored.contains(id.as_str()) || affected.contains(id.as_str()))
             {
                 affected.insert(parent.id.as_str());
             }
         }
         let mut mask = Self::default();
         for column in &meta.columns {
-            let omit = ignored.contains(&column.id);
+            let omit = ignored.contains(column.id.as_str());
             if !omit && affected.contains(column.id.as_str()) {
                 mask.parents.push(column);
             }
@@ -260,7 +257,7 @@ pub fn get_comparison_rows(
     let mut remaining = (16usize * 1024 * 1024)
         .checked_sub(ids.len() * meta.columns.len() * 64)
         .ok_or_else(too_large)?;
-    let mask = ComparisonMask::new(&meta, &payload.ignored_columns);
+    let mask = ComparisonMask::new(&meta, &meta.column_set(&payload.ignored_columns)?);
     let projection = CellColumns::projection(&meta, &meta.columns);
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;

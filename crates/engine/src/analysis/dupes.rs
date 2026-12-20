@@ -1,9 +1,7 @@
 use std::{collections::HashMap, mem::size_of};
 
-use polars::prelude::{AnyValue, Series};
-
 use super::key_table::{reserve_entry, table_bytes, ALLOCATION_OVERHEAD};
-use crate::{error::AppError, jobs::JobContext, value_utils::bounded_text::present_text};
+use crate::{error::AppError, jobs::JobContext, value_utils::CellColumns};
 
 const MAX_INDEX_BYTES: usize = 64 * 1024 * 1024;
 
@@ -39,20 +37,20 @@ impl DuplicateIndex {
         })
     }
 
-    pub(crate) fn push(
+    pub(crate) fn push_batch(
         &mut self,
-        columns: &[&Series],
+        columns: &CellColumns,
+        height: usize,
         offset: usize,
         job: &JobContext,
     ) -> Result<(), AppError> {
-        let height = columns.first().map_or(0, |series| series.len());
         let mut key = Vec::new();
         for idx in 0..height {
             if idx.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
             let available = self.remaining.saturating_sub(table_bytes(&self.first));
-            row_key(&mut key, columns, idx, available / 2)?;
+            columns.row_key(idx, &mut key, available / 2, limit_error, None)?;
             let row = offset + idx;
             if let Some(&first) = self.first.get(key.as_slice()) {
                 for id in [first, row] {
@@ -91,40 +89,55 @@ impl DuplicateIndex {
     }
 }
 
-fn row_key(
-    key: &mut Vec<u8>,
-    columns: &[&Series],
-    row: usize,
-    limit: usize,
-) -> Result<(), AppError> {
-    key.clear();
-    for column in columns {
-        let value = column.get(row).map_err(anyhow::Error::from)?;
-        let available = limit.saturating_sub(key.len());
-        let text = present_text(&value, available)
-            .map_err(|_| limit_error())?
-            .unwrap_or_default();
-        if text.len().saturating_add(size_of::<u32>()) > available {
-            return Err(limit_error());
-        }
-        // Length prefixes preserve arbitrary separators. Null and missing share a distinct marker.
-        let length = if matches!(value, AnyValue::Null) {
-            u32::MAX
-        } else {
-            text.len() as u32
-        };
-        key.try_reserve_exact(size_of::<u32>() + text.len())
-            .map_err(|_| limit_error())?;
-        key.extend_from_slice(&length.to_le_bytes());
-        key.extend_from_slice(text.as_bytes());
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use polars::prelude::NamedFrom;
+    use polars::prelude::{DataFrame, NamedFrom, Series};
+
+    impl DuplicateIndex {
+        fn push(
+            &mut self,
+            columns: &[&Series],
+            offset: usize,
+            job: &JobContext,
+        ) -> Result<(), AppError> {
+            let names = columns
+                .iter()
+                .map(|c| c.name().to_string())
+                .collect::<Vec<_>>();
+            let meta = crate::import::columns::identify(&names, false);
+            let frame = DataFrame::new(
+                columns[0].len(),
+                columns
+                    .iter()
+                    .zip(&meta)
+                    .map(|(series, column)| {
+                        (*series).clone().with_name(column.id.clone().into()).into()
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            self.push_batch(
+                &CellColumns::new(&frame, &meta),
+                frame.height(),
+                offset,
+                job,
+            )
+        }
+    }
+
+    #[test]
+    fn oversized_single_key_is_rejected_before_copying_its_payload() {
+        let meta = crate::import::columns::identify(&["key".into()], false);
+        let series = Series::new(meta[0].id.clone().into(), ["x".repeat(10_000)]);
+        let frame = DataFrame::new(1, vec![series.into()]).unwrap();
+        let columns = CellColumns::new(&frame, &meta);
+        let mut key = Vec::new();
+        assert!(columns
+            .row_key(0, &mut key, 1024, limit_error, None)
+            .is_err());
+        assert_eq!(key.capacity(), 0);
+    }
 
     #[test]
     fn compound_keys_preserve_nulls_separators_and_source_order_across_words() {
@@ -216,13 +229,5 @@ mod tests {
                 assert!(first.unwrap_err().to_string().contains("duplicate index"));
             }
         }
-    }
-
-    #[test]
-    fn oversized_single_key_is_rejected_before_copying_its_payload() {
-        let series = Series::new("key".into(), ["x".repeat(10_000)]);
-        let mut key = Vec::new();
-        assert!(row_key(&mut key, &[&series], 0, 1024).is_err());
-        assert_eq!(key.capacity(), 0);
     }
 }

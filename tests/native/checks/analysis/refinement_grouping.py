@@ -137,10 +137,11 @@ def _levels(web):
 
 
 def _condition(columns: dict[str, str], path, base=None):
-    children = ([] if base is None else [base]) + [
-        {"column": columns[name], "op": "eq", "values": [value], "negated": False}
-        for name, value in path
-    ]
+    children = [] if base is None else [base]
+    for name, value in path:
+        children.append({"column": columns[name], "op": "eq", "values": [value], "negated": False})
+        if name == "large":
+            children.append({"column": columns[name], "op": "kind", "values": ["int"], "negated": False})
     return None if not children else children[0] if len(children) == 1 else {"kind": "and", "children": children}
 
 

@@ -207,7 +207,7 @@ fn singleton_diff_preserves_raw_text_keys_in_result_and_csv() {
 }
 
 #[test]
-fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
+fn json_diff_and_its_csv_preserve_null_empty_literal_types_and_whitespace() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let import = |name: &str, rows: &[&str]| {
@@ -218,21 +218,40 @@ fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
     let null = r#"{"key":null}"#;
     let empty = r#"{"key":""}"#;
     let literal = r#"{"key":"null"}"#;
-    let a = import("a.jsonl", &[null, empty, literal]);
-    let b = import("b.jsonl", &[null, literal, literal]);
+    let a = import(
+        "a.jsonl",
+        &[null, empty, literal, r#"{"key":1}"#, r#"{"key":" alice "}"#],
+    );
+    let b = import(
+        "b.jsonl",
+        &[
+            null,
+            literal,
+            literal,
+            r#"{"key":"1"}"#,
+            r#"{"key":"alice"}"#,
+        ],
+    );
     let key = common::id(&common::column_ids(&store, a), "/key");
     let destination = root.path().join("keys.csv");
-    diff_projects(
+    let diff = diff_projects(
         &store,
         DiffProjectsPayload {
             project_id_a: a,
             project_id_b: b,
-            key_columns: vec![key],
+            key_columns: vec![key.clone()],
             destination: Some(destination.to_string_lossy().into()),
             allow_overwrite: false,
         },
     )
     .unwrap();
+    let ones = diff
+        .entries
+        .iter()
+        .filter(|entry| entry.key[&key] == "1")
+        .map(|entry| (entry.status.as_str(), entry.key_kinds.get(&key).copied()))
+        .collect::<Vec<_>>();
+    assert_eq!(ones, [("only_a", Some("int")), ("only_b", None)]);
     let rows: Vec<(String, usize, usize, String)> = csv::Reader::from_path(destination)
         .unwrap()
         .deserialize()
@@ -241,8 +260,13 @@ fn csv_diff_keys_keep_the_null_empty_group_distinct_from_literal_null() {
     assert_eq!(
         rows,
         [
-            ("changed".into(), 2, 1, String::new()),
-            ("changed".into(), 1, 2, "null".into()),
+            ("only_a".into(), 1, 0, r#""""#.into()),
+            ("only_a".into(), 1, 0, r#"" alice ""#.into()),
+            ("only_a".into(), 1, 0, "1".into()),
+            ("only_b".into(), 0, 1, r#""1""#.into()),
+            ("only_b".into(), 0, 1, r#""alice""#.into()),
+            ("changed".into(), 1, 2, r#""null""#.into()),
+            ("same".into(), 1, 1, "null".into()),
         ]
     );
 }

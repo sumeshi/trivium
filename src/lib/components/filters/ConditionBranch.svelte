@@ -131,7 +131,7 @@
         on:change={(event) => patchCondition(node.id, { column: event.currentTarget.value })}
         aria-label="Column"
       >
-        {#if node.searchScope}<option value="">Search in</option>{/if}
+        {#if node.searchScope && node.op !== "kind"}<option value="">Search in</option>{/if}
         {#each columns as column}
           <option value={column}>{$columnLabels.get(column) ?? column}</option>
         {/each}
@@ -143,7 +143,7 @@
         aria-label="Operator"
       >
         {#each COMPARE_OPS as op}
-          <option value={op.value}>{op.label}</option>
+          {#if op.value !== "kind" || !node.searchScope || node.op === "kind"}<option value={op.value}>{op.label}</option>{/if}
         {/each}
       </select>
       <label class="condition-not">

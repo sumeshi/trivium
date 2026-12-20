@@ -706,7 +706,7 @@ fn comparison_prunes_only_branches_emptied_by_ignored_fields() {
     ]);
     let request = serde_json::from_value(json!({
         "projectId":id, "scope":"selected", "rowIndices":[0,1,2,3],
-        "ignoredColumns":[ids["/e/a/ignore"]]
+        "ignoredColumns":[ids["/e/a/ignore"].to_ascii_uppercase()]
     }))
     .unwrap();
     let rows = ops::cell::get_comparison_rows(&store, request, &JobContext::none()).unwrap();
@@ -715,6 +715,11 @@ fn comparison_prunes_only_branches_emptied_by_ignored_fields() {
     assert_eq!(parent(1), r#"{"k":"same"}"#);
     assert_eq!(parent(2), r#"{"a":{"keep":{}},"k":"same"}"#);
     assert_eq!(parent(3), "ping");
+    let unknown = serde_json::from_value(json!({
+        "projectId":id, "scope":"selected", "rowIndices":[0,1], "ignoredColumns":["c999999"]
+    }))
+    .unwrap();
+    assert!(ops::cell::get_comparison_rows(&store, unknown, &JobContext::none()).is_err());
 }
 
 #[test]

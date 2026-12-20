@@ -21,21 +21,19 @@ pub fn has_children(kind: u8) -> bool {
     matches!(kind, PARENT | MIXED_PARENT)
 }
 
-pub fn grouped(previous: u8, next: u8) -> u8 {
-    match (previous, next) {
-        (MISSING, kind) | (kind, MISSING) => kind,
-        (a, b) if a == b => a,
-        (a, b) if has_children(a) || has_children(b) => MIXED_PARENT,
-        _ => MIXED,
-    }
-}
-
 pub fn of(value: &Value) -> u8 {
     match value {
         Value::String(_) => STRING,
         Value::Object(map) if !map.is_empty() => PARENT,
         _ => LITERAL,
     }
+}
+
+pub fn looks_like_literal(text: &str) -> bool {
+    matches!(text, "true" | "false" | "null")
+        || text.starts_with(['[', '{'])
+        || (matches!(text.as_bytes().first(), Some(b'-' | b'0'..=b'9'))
+            && text.parse::<serde_json::Number>().is_ok())
 }
 
 pub fn column(meta: &ProjectMeta) -> Option<&'static str> {
@@ -46,6 +44,10 @@ pub fn column(meta: &ProjectMeta) -> Option<&'static str> {
     }
 }
 
+pub fn typed_width(meta: &ProjectMeta) -> Option<usize> {
+    (column(meta) == Some(INTERNAL_JSON_TYPES)).then_some(meta.columns.len())
+}
+
 pub(super) fn number_kind(text: &str) -> &'static str {
     if text.contains(['.', 'e', 'E']) {
         "float"
@@ -54,7 +56,7 @@ pub(super) fn number_kind(text: &str) -> &'static str {
     }
 }
 
-pub(super) fn cell_kind(tag: u8, value: &AnyValue) -> Result<&'static str> {
+pub(crate) fn cell_kind(tag: u8, value: &AnyValue) -> Result<&'static str> {
     Ok(match tag {
         CSV => super::anyvalue_kind(value),
         MISSING => "missing",

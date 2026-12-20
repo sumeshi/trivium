@@ -189,6 +189,7 @@ fn sort_tree(nodes: &mut [GroupTreeNode], key: SortKey, direction: SortDirection
                 .encode_utf16()
                 .cmp(right.label.encode_utf16())
                 .then_with(|| is_missing(left).cmp(&is_missing(right)))
+                .then_with(|| left.value_kind.cmp(&right.value_kind))
         };
         match key {
             SortKey::Count => direction
@@ -239,19 +240,20 @@ fn write_leaves<'a>(
     nodes: &'a [GroupTreeNode],
     types: &mut derived_csv::RowTypes,
     missing_labels: &'a [Option<String>],
-    path: &mut Vec<&'a str>,
+    path: &mut Vec<(&'a str, u8)>,
     include_times: bool,
     job: &JobContext,
 ) -> Result<(), AppError> {
     for node in nodes {
         job.check_cancelled()?;
-        path.push(if is_missing(node) {
+        let label = if is_missing(node) {
             missing_labels[path.len()]
                 .as_deref()
                 .expect("missing group has a reserved label")
         } else {
             &node.label
-        });
+        };
+        path.push((label, node.tag));
         if node.children.is_empty() {
             let count = node.count.to_string();
             let metrics = [
@@ -265,12 +267,16 @@ fn write_leaves<'a>(
                 &metrics[..1]
             };
             if let Some(rows) = types {
-                let mut kinds = node.json_types[..path.len()].to_vec();
+                let mut kinds: Vec<_> = path.iter().map(|(_, tag)| *tag).collect();
                 kinds.resize(path.len() + metrics.len(), json_kind::CSV);
                 rows.push(kinds);
             }
-            csv.write_record(path.iter().copied().chain(metrics.iter().copied()))
-                .map_err(|error| AppError::Other(error.into()))?;
+            csv.write_record(
+                path.iter()
+                    .map(|(label, _)| *label)
+                    .chain(metrics.iter().copied()),
+            )
+            .map_err(|error| AppError::Other(error.into()))?;
         } else {
             write_leaves(
                 csv,

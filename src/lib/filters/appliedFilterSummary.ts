@@ -6,7 +6,7 @@ import { FLAG_FILTER_VALUES, parseFlagFilter } from "./flagFilters.ts";
 import { normalizeSearchText, ruleUsesSearchScope } from "./searchScope.ts";
 
 const operators: Record<string, string> = {
-  eq: "=", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
+  eq: "=", kind: "type is", ne: "≠", gt: ">", lt: "<", ge: "≥", le: "≤",
   contains: "contains", startsWith: "starts with", endsWith: "ends with",
   regex: "matches regex", in: "is one of",
 };

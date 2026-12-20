@@ -6,6 +6,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
+use crate::value_utils::{json_kind, CellColumns};
 
 use super::rows::AnalysisRequest;
 pub use super::rows::AnalysisRowsResponse as DupesResponse;
@@ -56,28 +57,23 @@ pub fn duplicate_rows_page(
     }
     let (meta, _) = store.project_data(&payload.project_id)?;
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");
-    let mut projection = payload
+    let selected = meta.column_set(&payload.columns)?;
+    let fields: Vec<_> = meta
         .columns
         .iter()
-        .map(|id| meta.require_column(id).map(|c| c.id.clone()))
-        .collect::<Result<Vec<_>, _>>()?;
-    projection.sort();
-    projection.dedup();
+        .filter(|field| selected.contains(field.id.as_str()))
+        .collect();
+    let projection = CellColumns::projection(&meta, fields.iter().copied());
     let mut keys = ProjectBatchReader::open(&parquet_path, &projection).map_err(AppError::from)?;
     let mut index = DuplicateIndex::new(keys.total_rows())?;
     while let Some(batch) = keys.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        let columns = projection
-            .iter()
-            .map(|name| {
-                batch
-                    .frame
-                    .column(name)
-                    .expect("validated key column")
-                    .as_materialized_series()
-            })
-            .collect::<Vec<_>>();
-        index.push(&columns, batch.offset, job)?;
+        let columns = CellColumns::with_types(
+            &batch.frame,
+            fields.iter().copied(),
+            json_kind::typed_width(&meta),
+        );
+        index.push_batch(&columns, batch.frame.height(), batch.offset, job)?;
         job.report_progress(
             (batch.offset + batch.frame.height()) as u64,
             Some(keys.total_rows() as u64),
