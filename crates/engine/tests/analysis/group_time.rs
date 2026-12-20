@@ -639,3 +639,105 @@ fn exact_json_groups_retain_pointers_for_presets_and_ioc_rules() {
     )
     .unwrap();
 }
+
+#[test]
+fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
+    let (_root, store, id, ids) = setup(&[
+        json!({"ts":"2026-01-02T10:00:00Z"}),
+        json!({"ts":null}),
+        json!({}),
+    ]);
+    let exact = open_group_csv(
+        &store,
+        serde_json::from_value(json!({"projectId":id, "groupColumns":[ids["/ts"]]})).unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap()
+    .meta;
+    let days = |id, column| payload(id, vec![column], vec![GroupGranularity::Day]);
+    let column = &exact.columns[0].id;
+    let tree = ops::group::group_tree(&store, days(exact.id, column.clone())).unwrap();
+    let marker = tree.nodes.iter().find(|n| n.range.is_none()).unwrap();
+    assert_eq!(marker.value, "(missing / null)");
+    assert_eq!(
+        query_total(
+            &store,
+            exact.id,
+            Some(predicate(column, Op::Eq, &marker.label))
+        ),
+        1
+    );
+
+    let (_root, store, id, ids) = setup(&[json!({"ts":marker.label})]);
+    assert!(ops::group::group_tree(&store, days(id, ids["/ts"].clone())).is_err());
+}
+
+#[test]
+fn ignoring_a_calendar_group_masks_its_raw_timestamp_but_keeps_unprojected_fields() {
+    let (_root, store, id, ids) = setup(&[
+        json!({"event":{"ts":"2026-01-01T00:00:00Z","id":9007199254740993u64}}),
+        json!({"event":"ping"}),
+    ]);
+    let job = JobContext::none();
+    let group = open_group_csv(
+        &store,
+        serde_json::from_value(json!({
+            "projectId":id,"groupColumns":[ids["/event/ts"],ids["/event"]],
+            "groupGranularities":["day","exact"]
+        }))
+        .unwrap(),
+        &job,
+    )
+    .unwrap()
+    .meta;
+    let parent = &group.json_parents.as_ref().unwrap()[0];
+    assert!(parent.partial);
+    assert_eq!(parent.children, [group.columns[0].id.clone()]);
+    let compare =
+        |masked: &[&str]| {
+            ops::cell::get_comparison_rows(&store, serde_json::from_value(json!({
+        "projectId":group.id, "scope":"selected","rowIndices":[0,1],"maskedParents":masked
+    })).unwrap(), &job).unwrap()
+        };
+    let values = |masked: &[&str]| {
+        compare(masked)
+            .into_iter()
+            .map(|row| row.cells[&parent.id].text.clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert!(values(&[])
+        .iter()
+        .any(|s| s.contains("2026-01-01T00:00:00Z")));
+    let masked = values(&[&parent.id]);
+    assert!(masked.iter().any(|v| v == r#"{"id":9007199254740993}"#));
+    assert!(masked.iter().any(|v| v == "ping"));
+}
+
+#[test]
+fn exact_json_groups_export_original_headings_even_when_labels_are_reserved_or_ambiguous() {
+    let (root, store, id, ids) = setup(&[json!({"A":1,"a":2,"tag":3,"c000001":4,"name":5})]);
+    let columns = ["/A", "/a", "/tag", "/c000001", "/name"].map(|key| &ids[key]);
+    let group = open_group_csv(
+        &store,
+        serde_json::from_value(json!({
+            "projectId":id, "groupColumns":columns
+        }))
+        .unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap()
+    .meta;
+    let path = root.path().join("group.csv");
+    ops::export::export_project(
+        &store,
+        serde_json::from_value(json!({
+            "projectId":group.id,"destination":path,"includeAnnotations":false
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap().lines().next(),
+        Some("A,a,tag,c000001,name,Count")
+    );
+}

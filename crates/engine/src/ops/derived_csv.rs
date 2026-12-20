@@ -245,11 +245,11 @@ pub(super) fn finish_result<'a>(
 ) -> Result<ProjectSummary, AppError> {
     let annotations = crate::annotation_columns::annotation_sources(source);
     let track_annotations = !annotations.known.is_empty() || !annotations.possible.is_empty();
-    let json_parents = if result.meta.source_format.as_deref() == Some("csv") {
-        source.json_parents()
-    } else {
-        Vec::new()
-    };
+    let csv = !result.meta.is_json();
+    let json_parents = source
+        .json_parents
+        .as_deref()
+        .filter(|p| csv && !p.is_empty());
     let mut pending = PendingResult {
         store,
         id: result.meta.id,
@@ -276,33 +276,42 @@ pub(super) fn finish_result<'a>(
         let id = &original.id;
         column.source_position = original.source_position;
         column.source_occurrence = original.source_occurrence;
+        if json_parents.is_some() {
+            let transformed =
+                matches!(field, Field::Group(_, level, _) if level != GroupGranularity::Exact);
+            remap.insert(id, (&column.id, transformed));
+        }
         if let Field::Group(_, granularity, missing) = field {
             column.origin = Some(ColumnOrigin::Group {
                 source: original.original_source().to_owned(),
                 granularity,
                 input: original.origin.clone().map(Box::new),
-                missing: missing.map(str::to_owned),
+                missing: missing
+                    .or_else(|| original.group_missing_label())
+                    .map(str::to_owned),
             });
             if granularity != GroupGranularity::Exact {
                 continue;
             }
         } else {
+            // The CSV heading and the original JSON pointer serve different purposes.
+            column.alias = if csv && source.is_json() && column.source != original.label {
+                Some(column.source.clone())
+            } else {
+                original.alias.clone()
+            };
             column.source.clone_from(&original.source);
             column.origin.clone_from(&original.origin);
             column.label.clone_from(&original.label);
-            column.alias.clone_from(&original.alias);
         }
         if let Some(pattern) = source.datetime_formats.as_ref().and_then(|f| f.get(id)) {
             formats.insert(column.id.clone(), pattern.clone());
-        }
-        if !json_parents.is_empty() {
-            remap.insert(id, &column.id);
         }
         if known.contains(id) {
             mapped.push(column.id.clone());
         }
     }
-    let parents = JsonParent::project(json_parents, &remap);
+    let parents = json_parents.map(|parents| JsonParent::project(parents, &remap));
     update_project_meta(&store.project_dir(&pending.id), |meta| {
         meta.columns = columns;
         if !formats.is_empty() {
@@ -310,7 +319,9 @@ pub(super) fn finish_result<'a>(
         }
         if let Some(report) = &mut meta.import_report {
             report.derived_annotation_columns = track_annotations.then_some(mapped);
-            report.derived_json_parents = parents;
+        }
+        if let Some(parents) = parents {
+            meta.json_parents = (!parents.is_empty()).then_some(parents);
         }
     })?;
     job.check_cancelled()?;

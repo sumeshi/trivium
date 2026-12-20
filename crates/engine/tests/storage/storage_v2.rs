@@ -79,6 +79,7 @@ fn create_project_fixture(root: &Path) -> (ProjectsStore, Uuid) {
 
     let meta = ProjectMeta {
         import_report: None,
+        json_parents: None,
         id,
         name: "storage-v2".to_string(),
         description: None,

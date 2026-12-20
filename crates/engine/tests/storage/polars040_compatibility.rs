@@ -121,6 +121,7 @@ fn polars040_projects_retain_exact_values_through_readers_and_queries() {
             source_size: None,
             source_path: None,
             import_report: None,
+            json_parents: None,
             created_with_version: None,
             storage_version: 2,
             datetime_formats: None,

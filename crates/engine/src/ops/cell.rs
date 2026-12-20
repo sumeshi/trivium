@@ -132,6 +132,8 @@ pub struct ComparisonRows {
     pub scope: String,
     #[serde(default)]
     pub row_indices: Vec<usize>,
+    #[serde(default)]
+    pub masked_parents: HashSet<String>,
     pub expected_result_token: Option<String>,
     pub total: Option<usize>,
     #[serde(flatten)]
@@ -142,32 +144,23 @@ pub struct ComparisonRows {
 pub struct ComparedRow {
     pub index: usize,
     pub cells: GetRowCellsResponse,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub remainders: HashMap<String, String>,
 }
 
-// In a partial group, some values exist only in the parent object. Keep those
-// when the comparison masks its child columns, preserving exact JSON numbers.
-fn parent_remainders(
+// A partial parent can contain fields with no separate column. Preserve those
+// and their exact JSON numbers while removing values represented by children.
+fn mask_parent(
     meta: &ProjectMeta,
-    cells: &GetRowCellsResponse,
-) -> Result<HashMap<String, String>, AppError> {
-    let mut result = HashMap::new();
-    let Some(report) = &meta.import_report else {
-        return Ok(result);
+    parent: &crate::models::JsonParent,
+    cell: &mut Cell,
+) -> Result<(), AppError> {
+    let Some(text) = cell
+        .text
+        .as_mut()
+        .filter(|text| matches!(cell.kind.as_str(), "object" | "mixed") && text.starts_with('{'))
+    else {
+        return Ok(());
     };
-    for parent in &report.derived_json_parents {
-        if !parent.partial || parent.children.is_empty() {
-            continue;
-        }
-        let Some(text) = cells
-            .get(&parent.id)
-            .filter(|cell| matches!(cell.kind.as_str(), "object" | "mixed"))
-            .and_then(|cell| cell.text.as_deref())
-            .filter(|text| text.starts_with('{'))
-        else {
-            continue;
-        };
+    if parent.partial {
         let root = meta.require_column(&parent.id)?.original_source();
         let mut value =
             crate::import::parse_json_value(text.as_bytes()).map_err(anyhow::Error::from)?;
@@ -185,9 +178,12 @@ fn parent_remainders(
                 }
             }
         }
-        result.insert(parent.id.clone(), value.to_string());
+        *text = value.to_string();
+    } else {
+        *text = "{…}".into();
     }
-    Ok(result)
+    cell.length = Some(text.chars().count());
+    Ok(())
 }
 
 pub fn get_comparison_rows(
@@ -243,6 +239,12 @@ pub fn get_comparison_rows(
     let mut remaining = (16usize * 1024 * 1024)
         .checked_sub(ids.len() * meta.columns.len() * 64)
         .ok_or_else(too_large)?;
+    let masks: Vec<_> = meta
+        .json_parents
+        .iter()
+        .flatten()
+        .filter(|parent| payload.masked_parents.contains(&parent.id))
+        .collect();
     let projection = CellColumns::projection(&meta, &meta.columns);
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
@@ -252,25 +254,18 @@ pub fn get_comparison_rows(
         let columns = CellColumns::for_project(&batch.frame, &meta.columns, &meta)?;
         for &id in selected {
             job.check_cancelled()?;
-            let cells = columns.row_cells(id - batch.offset, None)?;
-            let remainders = parent_remainders(&meta, &cells)?;
-            for text in cells
-                .values()
-                .filter_map(|c| c.text.as_ref())
-                .chain(remainders.values())
-            {
+            let mut cells = columns.row_cells(id - batch.offset, None)?;
+            for parent in &masks {
+                if let Some(cell) = cells.get_mut(&parent.id) {
+                    mask_parent(&meta, parent, cell)?;
+                }
+            }
+            for text in cells.values().filter_map(|c| c.text.as_ref()) {
                 remaining = remaining
                     .checked_sub(text.encode_utf16().count())
                     .ok_or_else(too_large)?;
             }
-            result.insert(
-                id,
-                ComparedRow {
-                    index: id,
-                    cells,
-                    remainders,
-                },
-            );
+            result.insert(id, ComparedRow { index: id, cells });
         }
     }
     order

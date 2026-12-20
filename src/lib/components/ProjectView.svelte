@@ -740,8 +740,8 @@
       allColumns: [...projectDetail.columns],
       annotationSourceLabels: labelsFor(projectDetail.annotation_source_columns),
       possibleAnnotationLabels: labelsFor(projectDetail.possible_annotation_columns),
-      jsonParents: projectDetail.json_parents?.map(([id, children]) => ({
-        id, children, label: $columnLabels.get(id) || id
+      jsonParents: projectDetail.project.meta.json_parents?.map(parent => ({
+        ...parent, label: $columnLabels.get(parent.id) || parent.id
       })),
       visibleColumns: [...$visibleColumns]
     };

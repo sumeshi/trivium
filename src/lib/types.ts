@@ -3,6 +3,7 @@ import type * as Wire from "./generated/engine";
 // Wire shapes are generated from Rust; refinements express UI enums.
 export type ImportOptions = Wire.ImportOptions;
 export type ImportReport = Wire.ImportReport;
+export type JsonParent = Wire.JsonParent;
 export type ImportPreview = Wire.ImportPreview;
 export type TextEncoding = Wire.TextEncoding;
 export type ProjectListing = Wire.ProjectListing;

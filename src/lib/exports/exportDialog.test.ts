@@ -107,7 +107,7 @@ dialog.$destroy();
 
 test('visible JSON columns disclose hidden descendants only inside selected parents', () => runSvelteTest(fixture + String.raw`
 const detail={...snapshot,annotationSourceLabels:new Map(),
- jsonParents:[{id:'c0',label:'user',children:['c1','c3']}],
+ jsonParents:[{id:'c0',label:'user',children:['c1','c3'],partial:false}],
  allColumns:['c0','c1','c2','c3','c4'],visibleColumns:['c0','c2']};
 const parents=()=>dialog.$capture_state().jsonParentLabels;
 dialog.$set({snapshot:detail});await tick();
@@ -121,8 +121,8 @@ assert.deepEqual(parents(),[],'unrelated hidden columns do not trigger a warning
 dialog.$set({snapshot:{...detail,visibleColumns:['c1']}});await tick();
 assert.deepEqual(parents(),[],'children do not contain parent values');
 const grouped={...detail,jsonParents:[
- {id:'c1',label:'user/details',children:[]},
- {id:'c0',label:'user',children:['c1','c3']}
+ {id:'c1',label:'user/details',children:['c2'],partial:true},
+ {id:'c0',label:'user',children:['c1','c3'],partial:false}
 ]};
 dialog.$set({snapshot:grouped});dialog.$inject_state({columnMode:'all'});await tick();
 assert.deepEqual(parents(),['user/details','user'],'an omitted group field remains in both ancestors');

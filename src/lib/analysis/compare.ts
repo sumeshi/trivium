@@ -1,24 +1,15 @@
 import { diffChars, diffWordsWithSpace } from "diff";
 import { exactValueLabel } from "../ipcValues.ts";
-import { incompleteParents } from "../columns/jsonParents.ts";
 import type { Cell } from "../types";
 
 export const MAX_COMPARE_ROWS = 100;
 
-export type ComparedRow = { index: number; cells: Record<string, Cell>; remainders?: Record<string, string> };
+export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
 
-export function groupRows(rows: ComparedRow[], fields: string[], parents?: { id: string; children: string[] }[]): Pattern[] {
+export function groupRows(rows: ComparedRow[], fields: string[]): Pattern[] {
   const patterns = new Map<string, Pattern>();
-  const incomplete = incompleteParents(parents?.filter(parent => parent.children.length), fields);
-  for (const { index, cells: source, remainders } of rows) {
-    let cells = source;
-    for (const { id } of incomplete) {
-      const cell = source[id];
-      if (cell?.kind !== "object" && !(cell?.kind === "mixed" && cell.text?.startsWith("{"))) continue;
-      if (cells === source) cells = { ...source };
-      cells[id] = { ...cell, text: remainders?.[id] ?? "{…}" };
-    }
+  for (const { index, cells } of rows) {
     const key = JSON.stringify(fields.map(id => [cells[id]?.kind, cells[id]?.text]));
     const pattern = patterns.get(key);
     if (pattern) pattern.indices.push(index);

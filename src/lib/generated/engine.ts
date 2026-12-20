@@ -57,7 +57,7 @@ export type ImportIssue = {
 sourceRecord: number | null, action: ImportIssueAction, reason: string, };
 export type JsonParent = { id: string, children: Array<string>,
 /**
- * The original object contains fields absent from the derived table.
+ * The object retains source values omitted or transformed in the derived table.
  */
 partial: boolean, };
 export type ImportReport = { encoding: string, bom: boolean, hasHeaders: boolean | null,
@@ -69,10 +69,6 @@ delimiter?: string, recover?: boolean, restoreAnnotations?: boolean, excludedCol
  * Original annotation IDs mapped into a generated CSV's columns.
  */
 derivedAnnotationColumns?: Array<string>,
-/**
- * JSON parent and child column IDs retained by a derived CSV.
- */
-derivedJsonParents?: Array<JsonParent>,
 /**
  * True only after the complete, streamed diagnostic journal was finalized.
  */
@@ -157,7 +153,11 @@ import_report?: ImportReport, created_with_version?: string,
 /**
  * Version 3 also binds the Parquet footer to the case ID.
  */
-storage_version: number, columns: Array<ColumnMeta>, datetime_formats?: { [key in string]?: string }, };
+storage_version: number, columns: Array<ColumnMeta>,
+/**
+ * Materialized JSON parents and retained children, deepest first.
+ */
+json_parents?: Array<JsonParent>, datetime_formats?: { [key in string]?: string }, };
 export type ProjectSummary = { meta: ProjectMeta, };
 export type ProjectWarning = { project_id: string | null, message: string, };
 export type ProjectListing = { projects: Array<ProjectSummary>, warnings: Array<ProjectWarning>, };
@@ -225,11 +225,7 @@ annotation_source_columns?: Array<string>,
 /**
  * Ambiguous CSV headers to review before sharing, never automatically excluded.
  */
-possible_annotation_columns?: Array<string>,
-/**
- * JSON parent IDs and direct child IDs, deepest first. An empty list means a child was omitted.
- */
-json_parents?: Array<[string, Array<string>]>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, };
+possible_annotation_columns?: Array<string>, column_max_chars: { [key in string]?: number }, column_kinds: { [key in string]?: string }, iocs: Array<IocEntry>, };
 export type DateTimeFormatRequest = { projectId: string, columnId: string, pattern: string | null, };
 export type DateTimeFormatSample = { text: string, iso: string | null, };
 export type DateTimeFormatPreview = { samples: Array<DateTimeFormatSample>, };

@@ -126,11 +126,7 @@ pub(crate) fn project_data_schema(
         || !schema.iter().any(|field| field == INTERNAL_ORIGINAL)
         || !schema.iter().any(|field| field == INTERNAL_ROW_ID)
         || typed != schema.iter().any(|field| field == INTERNAL_JSON_TYPES)
-        || (!typed
-            && meta
-                .import_report
-                .as_ref()
-                .is_some_and(|r| !r.derived_json_parents.is_empty()))
+        || (!typed && !meta.is_json() && meta.json_parents.is_some())
         || (meta.storage_version >= SOURCE_RECORD_VERSION
             && !schema.iter().any(|field| field == INTERNAL_SOURCE_RECORD))
     {

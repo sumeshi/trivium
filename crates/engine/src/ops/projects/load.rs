@@ -55,27 +55,13 @@ pub fn load_project_with_job(
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     Ok(LoadProjectResponse {
-        project: ProjectSummary { meta: meta.clone() },
         columns: columns.ids(),
         columns_meta: columns.columns().to_vec(),
         annotation_source_columns: annotations.known,
         possible_annotation_columns: annotations.possible,
-        json_parents: meta
-            .json_parents()
-            .into_iter()
-            .map(|parent| {
-                (
-                    parent.id,
-                    if parent.partial {
-                        Vec::new()
-                    } else {
-                        parent.children
-                    },
-                )
-            })
-            .collect(),
         column_max_chars: profile.widths,
         column_kinds: effective_kinds(&meta, profile.kinds),
+        project: ProjectSummary { meta },
         iocs,
     })
 }

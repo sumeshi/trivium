@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { configureLog, readOrigin, logLabels } from "./logs.ts";
+import { incompleteParents } from "../columns/jsonParents.ts";
 import { difference, groupRows } from "./compare.ts";
 import type { Cell, ViewState, LoadViewStateResult } from "../types";
 
@@ -73,27 +74,16 @@ try {
 } finally { picker.$destroy(); }
 `));
 
-test("ignoring JSON children suppresses their enclosing objects but keeps scalar values", () => {
-  const rows = ["1", "2", "ping"].map((value, index) => ({
-    index,
-    cells: index === 2 ? { event: cell(value), name: cell(""), time: cell("") } : {
-      event: { ...cell(JSON.stringify({ time: value, name: "a" })), kind: "object" as const },
-      name: cell("a"), time: cell(value),
-    },
-  }));
-  const parents = [{ id: "event", children: ["time", "name"], partial: false }];
-  const patterns = groupRows(rows, ["event", "name"], parents);
-  assert.deepEqual(patterns.map(p => p.indices), [[0, 1], [2]]);
-  assert.equal(patterns[0].cells.event.text, "{…}");
-  assert.equal(patterns[1].cells.event.text, "ping");
-  assert.equal(groupRows(rows, ["event", "name", "time"], parents).length, 3);
-  const grouped = [{ id: "event", children: ["time"], partial: true }];
-  const partial = ["a", "a", "b"].map((name, index) => ({
-    index, cells: { event: { ...cell(JSON.stringify({ name, time: index })), kind: "object" as const },
-      time: cell(String(index)) }, remainders: { event: JSON.stringify({ name }) },
-  }));
-  assert.equal(groupRows(partial.slice(0, 2), ["event", "time"], grouped).length, 2);
-  assert.deepEqual(groupRows(partial, ["event"], grouped).map(pattern => pattern.indices), [[0, 1], [2]]);
+test("comparison masks ignored descendants while export also flags fields absent from the derived table", () => {
+  const parents = [
+    { id: "event", children: ["time"], partial: true },
+    { id: "root", children: ["event"], partial: false },
+  ];
+  const fields = ["root", "event", "time"];
+  assert.deepEqual(incompleteParents(parents, fields, "compare"), []);
+  assert.deepEqual(incompleteParents(parents, fields, "export"), parents);
+  assert.deepEqual(incompleteParents(parents, ["root", "event"], "compare"), parents);
+  assert.deepEqual(incompleteParents(parents, ["root"], "compare"), [parents[1]]);
 });
 
 test("comparison groups full typed values after exclusions and highlights Unicode differences", () => {

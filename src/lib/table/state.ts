@@ -1,4 +1,4 @@
-import type { FlagEntry, FlagSymbol, ProjectRow, QueryFilters } from "../types";
+import type { FlagEntry, FlagSymbol, JsonParent, ProjectRow, QueryFilters } from "../types";
 import type { RowSelection } from "./selection";
 import { buildCellCaches } from "../ipcValues.ts";
 import { ROW_HEIGHT } from "./virtualScroll.ts";
@@ -61,7 +61,7 @@ export type ExportSnapshot = QueryFilters & {
   allColumns: string[];
   annotationSourceLabels: Map<string, string>;
   possibleAnnotationLabels?: Map<string, string>;
-  jsonParents?: { id: string; label: string; children: string[] }[];
+  jsonParents?: (JsonParent & { label: string })[];
   /** Visible data column ids for the "Visible columns" option. */
   visibleColumns: string[];
 };

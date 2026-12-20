@@ -68,6 +68,13 @@ impl ColumnMeta {
         }
     }
 
+    pub(crate) fn group_missing_label(&self) -> Option<&str> {
+        match &self.origin {
+            Some(ColumnOrigin::Group { missing, .. }) => missing.as_deref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn source_key(&self) -> SourceKey<'_> {
         // A case-only collision affects searches, not an exact source match.
         (
@@ -87,7 +94,7 @@ impl ColumnMeta {
 pub struct JsonParent {
     pub id: String,
     pub children: Vec<String>,
-    /// The original object contains fields absent from the derived table.
+    /// The object retains source values omitted or transformed in the derived table.
     pub partial: bool,
 }
 
@@ -95,32 +102,33 @@ pub type JsonParents = Vec<JsonParent>;
 
 impl JsonParent {
     pub(crate) fn project(
-        parents_in_order: JsonParents,
-        remap: &HashMap<&String, &String>,
+        parents_in_order: &[Self],
+        remap: &HashMap<&String, (&String, bool)>,
     ) -> JsonParents {
         let mut parents = Vec::new();
         let mut descendants = HashMap::new();
         for parent in parents_in_order {
             let mut partial = parent.partial;
             let mut children = Vec::new();
-            for child in parent.children {
-                if let Some(&id) = remap.get(&child) {
+            for child in &parent.children {
+                if let Some(&(id, transformed)) = remap.get(child) {
+                    partial |= transformed;
                     children.push(id.clone());
                 } else {
                     partial = true;
-                    if let Some(retained) = descendants.remove(&child) {
+                    if let Some(retained) = descendants.remove(child) {
                         children.extend(retained);
                     }
                 }
             }
-            if let Some(&id) = remap.get(&parent.id) {
+            if let Some(&(id, false)) = remap.get(&parent.id) {
                 parents.push(JsonParent {
                     id: id.clone(),
                     children,
                     partial,
                 });
             } else {
-                descendants.insert(parent.id, children);
+                descendants.insert(&parent.id, children);
             }
         }
         parents
@@ -147,9 +155,8 @@ impl ProjectMeta {
     }
 
     pub(crate) fn incomplete_json_parents(&self, fields: &[String]) -> HashSet<String> {
-        let parents = self.json_parents();
         let mut incomplete = HashSet::new();
-        if !parents.is_empty() {
+        if let Some(parents) = &self.json_parents {
             let selected: HashSet<_> = fields.iter().collect();
             // Children precede ancestors, so a hidden descendant propagates up the tree.
             for JsonParent {
@@ -158,26 +165,22 @@ impl ProjectMeta {
                 partial,
             } in parents
             {
-                if selected.contains(&id)
-                    && (partial
+                if selected.contains(id)
+                    && (*partial
                         || children
                             .iter()
                             .any(|child| !selected.contains(child) || incomplete.contains(child)))
                 {
-                    incomplete.insert(id);
+                    incomplete.insert(id.clone());
                 }
             }
         }
         incomplete
     }
 
-    pub(crate) fn json_parents(&self) -> JsonParents {
-        if !self.is_json() {
-            return self
-                .import_report
-                .as_ref()
-                .map(|report| report.derived_json_parents.clone())
-                .unwrap_or_default();
+    pub(crate) fn resolve_json_parents(&mut self) {
+        if self.json_parents.is_some() || !self.is_json() {
+            return;
         }
         let paths: HashMap<_, _> = self
             .columns
@@ -200,14 +203,16 @@ impl ProjectMeta {
                 path = parent;
             }
         }
-        parents
-            .into_iter()
-            .rev()
-            .map(|((_, id), children)| JsonParent {
-                id: id.clone(),
-                children,
-                partial: false,
-            })
-            .collect()
+        self.json_parents = Some(
+            parents
+                .into_iter()
+                .rev()
+                .map(|((_, id), children)| JsonParent {
+                    id: id.clone(),
+                    children,
+                    partial: false,
+                })
+                .collect(),
+        );
     }
 }

@@ -353,7 +353,7 @@ fn create_project_impl(
     }
     job.check_cancelled()?;
 
-    let metadata = ProjectMeta {
+    let mut metadata = ProjectMeta {
         id: project_id,
         name: source_path
             .file_stem()
@@ -382,8 +382,10 @@ fn create_project_impl(
         created_with_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         storage_version: imported.storage_version,
         columns: imported.columns,
+        json_parents: None,
         datetime_formats: None,
     };
+    metadata.resolve_json_parents();
 
     crate::storage::insert_project_meta(staging.path(), &metadata).map_err(AppError::from)?;
 

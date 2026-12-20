@@ -43,6 +43,10 @@ pub struct ProjectMeta {
     /// Version 3 also binds the Parquet footer to the case ID.
     pub storage_version: u32,
     pub columns: Vec<ColumnMeta>,
+    /// Materialized JSON parents and retained children, deepest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub json_parents: Option<JsonParents>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub datetime_formats: Option<BTreeMap<String, String>>,
@@ -271,8 +275,6 @@ pub struct IocEntry {
     pub pending_apply: bool,
 }
 
-pub type JsonParentIds = Vec<(String, Vec<String>)>;
-
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct LoadProjectResponse {
     pub project: ProjectSummary,
@@ -288,10 +290,6 @@ pub struct LoadProjectResponse {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub possible_annotation_columns: Vec<String>,
-    /// JSON parent IDs and direct child IDs, deepest first. An empty list means a child was omitted.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<JsonParentIds>", optional)]
-    pub json_parents: JsonParentIds,
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,

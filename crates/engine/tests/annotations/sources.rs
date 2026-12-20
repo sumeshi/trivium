@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 use serde_json::json;
 use trivium_engine::{
     jobs::JobContext,
-    models::LoadProjectResponse,
+    models::{JsonParent, LoadProjectResponse},
     ops::{
         export::{export_project, ExportProjectPayload},
         group::open_group_csv,
@@ -249,9 +249,16 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
             .id
             .clone()
     };
+    let parent = |id: String, children: Vec<String>, partial| {
+        Some(vec![JsonParent {
+            id,
+            children,
+            partial,
+        }])
+    };
     assert_eq!(
-        detail.json_parents,
-        [(id("user"), vec![id("user/name"), id("user/note")])]
+        detail.project.meta.json_parents,
+        parent(id("user"), vec![id("user/name"), id("user/note")], false)
     );
 
     let group = |levels: &[&str]| {
@@ -296,30 +303,30 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
         };
     let full = group(&["date", "user/name", "user", "user/note"]);
     assert_eq!(
-        full.json_parents,
-        [(
+        full.project.meta.json_parents,
+        parent(
             full.columns[2].clone(),
-            vec![full.columns[1].clone(), full.columns[3].clone()]
-        )]
+            vec![full.columns[1].clone(), full.columns[3].clone()],
+            false
+        )
     );
     export(&full, "user/note (group)", true, true);
     export(&full, "Count", false, true);
 
     let partial = group(&["date", "user", "user/name"]);
-    assert_eq!(partial.json_parents, [(partial.columns[1].clone(), vec![])]);
-    let parent = &partial
-        .project
-        .meta
-        .import_report
-        .as_ref()
-        .unwrap()
-        .derived_json_parents[0];
-    assert!(parent.partial);
-    assert_eq!(parent.children, partial.columns[2..3]);
+    assert_eq!(
+        partial.project.meta.json_parents,
+        parent(
+            partial.columns[1].clone(),
+            partial.columns[2..3].to_vec(),
+            true
+        )
+    );
     let comparison = trivium_engine::ops::cell::get_comparison_rows(
         &store,
         serde_json::from_value(json!({
-            "projectId":partial.project.meta.id, "scope":"selected", "rowIndices":[0,1]
+            "projectId":partial.project.meta.id, "scope":"selected", "rowIndices":[0,1],
+            "maskedParents":[partial.columns[1]]
         }))
         .unwrap(),
         &JobContext::none(),
@@ -327,7 +334,8 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
     .unwrap();
     let remainders: Vec<_> = comparison
         .iter()
-        .flat_map(|row| row.remainders.values())
+        .filter_map(|row| row.cells[&partial.columns[1]].text.as_deref())
+        .filter(|value| value.starts_with('{'))
         .collect();
     assert_eq!(remainders, [r#"{"note":"UNSHARED"}"#]);
     export(&partial, "", true, true);
@@ -345,13 +353,20 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
     )
     .unwrap();
     let nearby = load(&store, nearby.meta.id);
-    assert_eq!(nearby.json_parents, [(nearby.columns[2].clone(), vec![])]);
+    assert_eq!(
+        nearby.project.meta.json_parents,
+        parent(
+            nearby.columns[2].clone(),
+            nearby.columns[3..4].to_vec(),
+            true
+        )
+    );
     export(&nearby, "", true, true);
 
     let csv = root.path().join("ordinary.csv");
     fs::write(&csv, "user,user/name\nAlice,Bob\n").unwrap();
     let plain = load(&store, import(&store, &csv, false));
-    assert!(plain.json_parents.is_empty());
+    assert!(plain.project.meta.json_parents.is_none());
     export(&plain, "user/name", false, false);
 }
 

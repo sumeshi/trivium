@@ -210,6 +210,7 @@ export type GetCellResult = Omit<Wire.Cell, "kind"> & { kind: CellKind };
 export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
 type ComparisonRows = RequestOwned & Partial<QuerySpec> & {
   projectId: string;
+  maskedParents?: string[];
   scope: ExportScope;
   rowIndices?: number[];
   expectedResultToken?: string;

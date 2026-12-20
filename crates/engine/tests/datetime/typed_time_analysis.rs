@@ -219,6 +219,7 @@ fn saved_case(store: &ProjectsStore, mut series: Series) -> Uuid {
             source_size: None,
             source_path: None,
             import_report: None,
+            json_parents: None,
             created_with_version: None,
             storage_version: 2,
             datetime_formats: None,

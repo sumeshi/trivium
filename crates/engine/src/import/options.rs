@@ -1,7 +1,4 @@
-use crate::{
-    error::AppError,
-    models::{ColumnMeta, JsonParents},
-};
+use crate::{error::AppError, models::ColumnMeta};
 use serde::{Deserialize, Serialize};
 
 /// No encoding detection beyond an explicit Unicode byte-order mark.
@@ -168,10 +165,6 @@ pub struct ImportReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub derived_annotation_columns: Option<Vec<String>>,
-    /// JSON parent and child column IDs retained by a derived CSV.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<JsonParents>", optional)]
-    pub derived_json_parents: JsonParents,
     /// True only after the complete, streamed diagnostic journal was finalized.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

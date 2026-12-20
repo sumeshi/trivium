@@ -280,6 +280,7 @@ fn two_million_row_lookup_reaches_source_start_middle_and_end_without_full_reads
     store
         .insert(ProjectMeta {
             import_report: None,
+            json_parents: None,
             id,
             name: "2m source rows".into(),
             description: None,

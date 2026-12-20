@@ -8,6 +8,7 @@
   import type { LoadProjectResponse } from '../../types';
   import type { RowTarget } from '../../analysis/logs';
   import { groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
+  import { incompleteParents } from '../../columns/jsonParents';
   import { columnPickerLabels } from '../../columns/columnLabelFilter';
   import { createPanelRequest } from '../../panelRequest';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
@@ -20,8 +21,7 @@
   const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, columns_meta, project } = projectDetail;
-  const parents = project.meta.import_report?.derivedJsonParents
-    ?? projectDetail.json_parents?.map(([id, children]) => ({ id, children }));
+  const parents = project.meta.json_parents;
   const labels = columnPickerLabels(columns, columns_meta);
   const projectId = project.meta.id;
   const pageSize = 8;
@@ -32,17 +32,31 @@
   let onlyChanges = true, loading = false, error = '';
   let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
-  onMount(() => {
-    const target = selectionTarget('selected', selection);
+  function loadRows(maskedParents: string[]) {
+    const target = rows.length
+      ? { scope: 'selected' as const, rowIndices: rows.map(row => row.index) }
+      : { ...selectionTarget('selected', selection),
+          ...(selection.all && { total: selection.all.total, ...get(workspace.appliedFilters),
+            sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection) }) };
     void request.run(() => reads.run('rows', backend, requestId => backend.getComparisonRows({
-      projectId, requestId, ...target,
-      ...(selection.all && { total: selection.all.total, ...get(workspace.appliedFilters),
-        sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection) }),
+      projectId, requestId, ...target, maskedParents,
     })), result => {
+      if (!rows.length) baselineRow = result[0]?.index ?? 0;
       rows = result;
-      baselineRow = rows[0]?.index ?? 0;
     });
-  });
+  }
+  onMount(() => loadRows([]));
+
+  function masks(excluded: Set<string>) {
+    if (!parents?.length || !excluded.size) return [];
+    return incompleteParents(parents, columns.filter(id => !excluded.has(id)), "compare").map(p => p.id);
+  }
+  function applyIgnored(next: Set<string>) {
+    const before = masks(ignored);
+    const after = masks(next);
+    ignored = next;
+    if (before.length !== after.length || after.some((id, i) => id !== before[i])) loadRows(after);
+  }
   let observer: IntersectionObserver | undefined;
   let inView = new Set<string>();
   function observeField(row: HTMLTableRowElement) {
@@ -77,9 +91,9 @@
   onDestroy(() => { observer?.disconnect(); request.dispose(); reads.dispose(); });
 
   // Regroup on close so the dialog stays under the picker while choosing fields.
-  $: if (!choosingFields && pendingIgnored !== ignored) ignored = pendingIgnored;
+  $: if (!choosingFields && pendingIgnored !== ignored) applyIgnored(pendingIgnored);
   $: fields = columns.filter(id => !ignored.has(id));
-  $: patterns = groupRows(rows, fields, ignored.size ? parents : undefined);
+  $: patterns = groupRows(rows, fields);
   $: if (patterns.length) offset = 0;
   $: base = patterns.find(pattern => pattern.indices.includes(baselineRow));
   $: others = patterns.filter(pattern => pattern !== base);

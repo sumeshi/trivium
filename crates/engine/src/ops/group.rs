@@ -173,14 +173,15 @@ fn build_tree(
             } else {
                 source.meta.datetime_format(name)?
             };
-            Ok((granularity, format))
+            let missing = source.meta.require_column(name)?.group_missing_label();
+            Ok((granularity, format, missing))
         })
         .collect::<Result<Vec<_>, AppError>>()?;
     let datetime_formats = source.meta.datetime_patterns(
         resolved
             .iter()
             .zip(&levels)
-            .filter_map(|(name, (level, _))| (*level != GroupGranularity::Exact).then_some(name))
+            .filter_map(|(name, (level, ..))| (*level != GroupGranularity::Exact).then_some(name))
             .chain(time_column.iter()),
     );
     let mut projected = resolved.clone();
@@ -192,7 +193,7 @@ fn build_tree(
     };
     if let Some(column) = type_column {
         projected.push(column.to_owned());
-        for (index, (id, (level, _))) in resolved.iter().zip(&levels).enumerate() {
+        for (index, (id, (level, ..))) in resolved.iter().zip(&levels).enumerate() {
             if *level == GroupGranularity::Exact {
                 typed.push((index, source.meta.require_column(id)?));
             }
@@ -233,14 +234,17 @@ fn build_tree(
             if !selected.contains(row_index) {
                 continue;
             }
-            for (index, (series, (granularity, format))) in
+            for (index, (series, (granularity, format, missing))) in
                 group_series.iter().zip(&levels).enumerate()
             {
                 let value = series.get(row_idx).ok();
                 let (label, original) = value.as_ref().map(analysis_key).unwrap_or_default();
                 // Keep missing, empty and whitespace-only values distinct;
                 // their exact drill-down remains useful even for a time level.
-                let time = if original.is_null() || label.trim().is_empty() {
+                let time = if original.is_null()
+                    || label.trim().is_empty()
+                    || *missing == Some(label.as_str())
+                {
                     None
                 } else {
                     bucket_with(*granularity, || {
