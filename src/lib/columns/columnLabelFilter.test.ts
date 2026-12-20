@@ -2,9 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { columnLabelList, columnPickerLabels, filterColumnLabels } from "./columnLabelFilter.ts";
 
-const metadata = (labels: Map<string, string>) =>
-  [...labels].map(([id, label], order) => ({ id, label, source: label, order }));
-
 const columns = ["c1", "c2", "c3", "RawName"];
 const labels = new Map([
   ["c1", "ΟΣ"],
@@ -34,7 +31,9 @@ test("column selection uses literal text, keeps order and falls back to IDs", ()
 test("column pickers distinguish repeated source headers by their original positions", () => {
   const columns = Array.from({ length: 4096 }, (_, index) => `c${index + 1}`);
   const labels = new Map([["c1", "Host (column 1)"], ["c2", "Time"], ["c4096", "Host (column 4096)"]]);
-  const pickerLabels = columnPickerLabels(columns, metadata(labels));
+  const pickerLabels = columnPickerLabels(columns.map((id, order) => ({
+    id, order, label: labels.get(id) ?? id, source: order === 0 || order === 4095 ? "Host" : id,
+  })));
   assert.equal(pickerLabels.size, 4096);
   assert.equal(pickerLabels.get("c1"), "Host (column 1)");
   assert.equal(pickerLabels.get("c2"), "Time");

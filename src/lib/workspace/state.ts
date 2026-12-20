@@ -24,18 +24,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const projectDetail = writable<LoadProjectResponse | null>(null);
   const backend = writable<Backend | null>(null);
 
-  /**
-   * Maps internal column ids to display labels. Data values, sort keys,
-   * conditions and search scopes keep using the id; only display code reads
-   * this map.
-   */
-  let labelColumns: LoadProjectResponse["columns"] | undefined;
   let labelMetadata: ColumnMeta[] | undefined;
   const columnLabels = derived(projectDetail, (detail, set) => {
-    if (detail?.columns === labelColumns && detail?.project?.meta.columns === labelMetadata) return;
-    labelColumns = detail?.columns;
-    labelMetadata = detail?.project?.meta.columns;
-    set(columnPickerLabels(labelColumns ?? [], labelMetadata ?? []));
+    const columns = detail?.project?.meta.columns;
+    if (columns === labelMetadata) return;
+    labelMetadata = columns;
+    set(columnPickerLabels(columns ?? []));
   }, new Map<string, string>());
 
   const currentProjectId = writable<string | null>(null);

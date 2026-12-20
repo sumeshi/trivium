@@ -21,7 +21,7 @@
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, project } = projectDetail;
   const children = project.meta.json_parents?.flatMap(parent => parent.children) ?? [];
-  const labels = columnPickerLabels(columns, project.meta.columns);
+  const labels = columnPickerLabels(project.meta.columns);
   const projectId = project.meta.id;
   const pageSize = 8;
   let rows: ComparedRow[] = [];

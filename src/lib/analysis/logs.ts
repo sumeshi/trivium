@@ -100,7 +100,7 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
     ...view, searchColumns,
     condition: buildCondition(view.condition, searchColumns.length ? searchColumns : ids),
   }) : emptyFilters();
-  const labels = columnPickerLabels(ids, log.columnsMeta);
+  const labels = columnPickerLabels(log.columnsMeta);
   const columns = displayColumnOrder(ids, view?.columnOrder ?? []);
   const hidden = new Set(view?.hiddenColumns);
   const times = datetimeAnalysisColumns(columns, kinds).inferred;

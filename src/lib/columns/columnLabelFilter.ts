@@ -9,9 +9,8 @@ export function columnLabelList(columns: readonly string[], labels: ReadonlyMap<
   }).join(", ");
 }
 
-export function columnPickerLabels(columns: readonly string[], metadata: readonly ColumnMeta[]): Map<string, string> {
-  const labels = new Map(metadata.map(column => [column.id, column.label]));
-  return new Map(columns.map(id => [id, labels.get(id) ?? id]));
+export function columnPickerLabels(columns: readonly ColumnMeta[]) {
+  return new Map(columns.map(({ id, label }) => [id, label]));
 }
 
 export function filterColumnLabels(
