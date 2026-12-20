@@ -122,45 +122,71 @@ pub(in crate::ops) struct QueryScope<'a> {
     pub within: Option<&'a CachedResult>,
 }
 
-/// Locate and Compare need row IDs only. Check the annotation revision
-/// before decoding any notes, and release SQLite before reading the data.
+pub(in crate::ops) struct OrderedRows {
+    pub result: CachedResult,
+    pub version: AnnotationVersion,
+    pub flags: Option<HashMap<usize, FlagEntry>>,
+}
+
+/// A literal search can narrow the population before the user's filters run.
 pub(in crate::ops) fn ordered_rows(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     spec: &QuerySpec,
     mut db: rusqlite::Connection,
+    within: Option<&CachedResult>,
     job: &JobContext,
-) -> Result<CachedResult, AppError> {
+) -> Result<OrderedRows, AppError> {
     job.check_cancelled()?;
-    let snapshot = if result_cache::spec_depends_on_annotations(spec) {
-        let tx = db.transaction().map_err(anyhow::Error::from)?;
-        let version = storage::annotation_state(&tx)?.version;
-        let path = store.project_dir(&meta.id).join("data.parquet");
-        let key = result_cache::query_cache_key(
-            meta.id,
-            spec,
-            &path,
-            meta.datetime_formats.as_ref(),
-            Some(version),
-        );
-        if let Some(hit) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
-            return Ok(hit);
+    let tx = db.transaction().map_err(anyhow::Error::from)?;
+    let version = storage::annotation_state(&tx)?.version;
+    let flags = if result_cache::spec_depends_on_annotations(spec) {
+        let key = population_key(store, meta, spec, Some(version), within);
+        if let Some(result) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
+            return Ok(OrderedRows {
+                result,
+                version,
+                flags: None,
+            });
         }
-        let flags = storage::load_matching_flags_on(&tx, |_| {
+        Some(storage::load_matching_flags_on(&tx, |_| {
             job.check_cancelled()?;
             Ok(true)
-        })?;
-        Some((flags, version))
+        })?)
     } else {
         None
     };
+    drop(tx);
     drop(db);
-    let columns: Vec<_> = meta.columns.iter().map(|c| c.id.clone()).collect();
     let scope = QueryScope {
-        annotations: snapshot.as_ref().map(|(flags, v)| (flags, *v)),
-        within: None,
+        annotations: flags.as_ref().map(|flags| (flags, version)),
+        within,
     };
-    resolve_population(store, meta, spec, &columns, scope, job).map(|(_, result)| result)
+    let columns: Vec<_> = meta.columns.iter().map(|c| c.id.clone()).collect();
+    let (_, result) = resolve_population(store, meta, spec, &columns, scope, job)?;
+    Ok(OrderedRows {
+        result,
+        version,
+        flags,
+    })
+}
+
+fn population_key(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    spec: &QuerySpec,
+    version: Option<AnnotationVersion>,
+    within: Option<&CachedResult>,
+) -> Option<result_cache::QueryCacheKey> {
+    let path = store.project_dir(&meta.id).join("data.parquet");
+    result_cache::query_cache_key(
+        meta.id,
+        spec,
+        &path,
+        meta.datetime_formats.as_ref(),
+        version,
+    )?
+    .for_scope(within)
 }
 
 pub(in crate::ops) fn resolve_population(
@@ -181,14 +207,11 @@ pub(in crate::ops) fn resolve_population(
             CachedResult::new((0..meta.total_records).collect(), 0, None),
         ));
     }
-    let path = store.project_dir(&meta.id).join("data.parquet");
     let token = scope
         .annotations
         .filter(|_| result_cache::spec_depends_on_annotations(spec))
         .map(|(_, version)| version);
-    let key =
-        result_cache::query_cache_key(meta.id, spec, &path, meta.datetime_formats.as_ref(), token)
-            .and_then(|key| key.for_scope(scope.within));
+    let key = population_key(store, meta, spec, token, scope.within);
     let result = resolve_ordered(store, meta, spec, columns, key.clone(), scope, job)?;
     Ok((key, result))
 }

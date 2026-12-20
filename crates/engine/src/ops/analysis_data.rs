@@ -68,7 +68,7 @@ impl AnalysisSource {
         job: &JobContext,
     ) -> Result<Self, AppError> {
         job.check_cancelled()?;
-        let (meta, _, mut db) = store.open_project_data(&project_id)?;
+        let (meta, _, db) = store.open_project_data(&project_id)?;
         spec.resolve_search_labels(&meta.columns)?;
         // Keep internal predicates outside the user's condition budget.
         let extra = if spec.filters.condition.is_none() {
@@ -78,44 +78,38 @@ impl AnalysisSource {
             extra
         };
         let path = store.project_dir(&project_id).join("data.parquet");
-        let tx = db.transaction().map_err(anyhow::Error::from)?;
-        let version = storage::annotation_state(&tx)?.version;
-        let flags = query::spec_depends_on_annotations(&spec)
-            .then(|| storage::load_flags_on(&tx))
-            .transpose()?;
-        drop(tx);
-        drop(db);
-        let columns = meta
-            .columns
-            .iter()
-            .map(|c| c.id.clone())
-            .collect::<Vec<_>>();
-        let annotations = flags.as_ref().map(|entries| (entries, version));
-        let mut population = None;
-        let search = (!literal.is_empty()).then(|| QuerySpec::literal(literal));
-        let extra = extra.map(QuerySpec::condition);
-        for stage in search.iter().chain([&spec]).chain(extra.iter()) {
-            let (_, result) = query::resolve_population(
+        let columns = std::cell::OnceCell::new();
+        let filter = |stage: QuerySpec, within| {
+            let ids: &Vec<String> =
+                columns.get_or_init(|| meta.columns.iter().map(|c| c.id.clone()).collect());
+            query::resolve_population(
                 store,
                 &meta,
-                stage,
-                &columns,
+                &stage,
+                ids,
                 QueryScope {
-                    annotations,
-                    within: population.as_ref(),
+                    annotations: None,
+                    within,
                 },
                 job,
-            )?;
-            population = Some(result);
-        }
-        let result = population.expect("the requested query always runs");
+            )
+            .map(|(_, result)| result)
+        };
+        let matches = (!literal.is_empty())
+            .then(|| filter(QuerySpec::literal(literal), None))
+            .transpose()?;
+        let ordered = query::ordered_rows(store, &meta, &spec, db, matches.as_ref(), job)?;
+        let result = match extra {
+            Some(node) => filter(QuerySpec::condition(node), Some(&ordered.result))?,
+            None => ordered.result,
+        };
         Ok(Self {
             path,
             meta,
             ids: result.ids,
             result_token: result.result_token,
-            annotation_version: version,
-            flags,
+            annotation_version: ordered.version,
+            flags: ordered.flags,
         })
     }
 
@@ -145,7 +139,14 @@ impl AnalysisSource {
     ) -> Result<Cow<'_, HashMap<usize, FlagEntry>>, AppError> {
         match &self.flags {
             Some(flags) => Ok(Cow::Borrowed(flags)),
-            None => selected_annotations(store, &self.meta, &self.ids, job).map(Cow::Owned),
+            None => selected_annotations(
+                store,
+                &self.meta,
+                &self.ids,
+                Some(self.annotation_version),
+                job,
+            )
+            .map(Cow::Owned),
         }
     }
 
@@ -261,12 +262,18 @@ pub(super) fn selected_annotations(
     store: &ProjectsStore,
     meta: &ProjectMeta,
     ids: &[usize],
+    expected: Option<storage::AnnotationVersion>,
     job: &JobContext,
 ) -> Result<HashMap<usize, FlagEntry>, AppError> {
     job.check_cancelled()?;
     let mut db = storage::existing_annotation_connection(&store.database_path(&meta.id))?;
     let tx = db.transaction().map_err(anyhow::Error::from)?;
-    storage::annotation_state(&tx)?;
+    let version = storage::annotation_state(&tx)?.version;
+    if expected.is_some_and(|expected| expected != version) {
+        return Err(AppError::Message(
+            "Annotations changed. Refresh the results and try again.".into(),
+        ));
+    }
     if ids.len() <= super::util::DEFAULT_PAGE_SIZE {
         return Ok(storage::load_page_flags_on(&tx, ids, |_| Ok(()))?);
     }

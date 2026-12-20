@@ -161,7 +161,7 @@ pub fn get_comparison_rows(
         "filtered" | "filteredExcept" => {
             let (meta, _, db) = store.open_project_data(&payload.project_id)?;
             payload.spec.resolve_search_labels(&meta.columns)?;
-            let result = ordered_rows(store, &meta, &payload.spec, db, job)?;
+            let result = ordered_rows(store, &meta, &payload.spec, db, None, job)?.result;
             if Some(result.ids.len()) != payload.total
                 || result.result_token != payload.expected_result_token
             {

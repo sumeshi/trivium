@@ -59,7 +59,7 @@ pub fn locate_project_row_with_job(
         });
     }
 
-    let result = ordered_rows(store, &meta, &payload.spec, db, job)?;
+    let result = ordered_rows(store, &meta, &payload.spec, db, None, job)?.result;
     let ids = result.ids;
     let result_token = result.result_token;
 

@@ -315,6 +315,44 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
 }
 
 #[test]
+fn timeline_reuses_bookmarked_matches_only_for_the_same_literal_and_revision() {
+    let (_root, store, project_id, ids) = setup();
+    let query = |literal: &str| LogQuery {
+        project_id,
+        time: Some(ids["ts"].clone()),
+        literal: literal.into(),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
+    };
+    let job = JobContext::none();
+    let count = |text| count_log(&store, query(text), &job).unwrap();
+    bookmark(&store, project_id, 0);
+    let first = count("alpha");
+    assert_eq!(first.expected_count, 1);
+    assert_eq!(count("beta").expected_count, 0);
+    bookmark(&store, project_id, 1);
+    let current = count("alpha");
+    assert_eq!(current.expected_count, 2);
+    let open = |preview| {
+        open_logs_csv(
+            &store,
+            timeline_input(query("alpha"), preview, vec![ids["id"].clone()]),
+            &job,
+        )
+    };
+    assert!(open(first).is_err());
+    // A cache hit must not decode notes again during either preview or merge.
+    rusqlite::Connection::open(store.database_path(&project_id))
+        .unwrap()
+        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=0", [])
+        .unwrap();
+    assert_eq!(count("alpha").expected_count, 2);
+    assert_eq!(open(current).unwrap().meta.total_records, 2);
+}
+
+#[test]
 fn timeline_accepts_the_full_rule_budget_and_rejects_reinterpreted_dates() {
     use trivium_engine::{
         condition::{Condition, Group, GroupKind, Node, Op},

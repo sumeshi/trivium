@@ -106,7 +106,7 @@ pub(super) fn open_source_rows(
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let path = store.project_dir(&source.id).join("data.parquet");
-    let mut flags = super::analysis_data::selected_annotations(store, source, rows, job)?;
+    let mut flags = super::analysis_data::selected_annotations(store, source, rows, None, job)?;
     let mut remapped = HashMap::new();
     for (position, original) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {
