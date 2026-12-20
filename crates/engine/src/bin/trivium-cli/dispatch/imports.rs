@@ -15,9 +15,13 @@ use trivium_engine::{
 
 // Long JSON pointer prefixes repeat across many columns. Bind indices to the
 // ordered sample without sending all those paths back through the CLI.
-fn schema_id(columns: &[String]) -> String {
+fn schema_id(sample: &ImportPreview) -> String {
     let mut hash = Sha256::new();
-    for column in columns {
+    if let Some(width) = sample.csv_header_width {
+        hash.update(b"csv");
+        hash.update((width as u64).to_le_bytes());
+    }
+    for column in &sample.column_sources {
         hash.update((column.len() as u64).to_le_bytes());
         hash.update(column.as_bytes());
     }
@@ -38,7 +42,7 @@ pub(super) fn preview(
 ) -> Result<Preview, AppError> {
     let sample = preview_import(payload)?;
     Ok(Preview {
-        schema: schema_id(&sample.column_sources),
+        schema: schema_id(&sample),
         sample,
     })
 }
@@ -63,7 +67,10 @@ pub(super) fn create(store: &ProjectsStore, request: Import) -> Result<ProjectSu
     let mut payload = request.payload;
     if let Some(selection) = request.selection {
         let options = payload.import_options.get_or_insert_default();
-        if !options.expected_columns.is_empty() || !options.excluded_columns.is_empty() {
+        if !options.expected_columns.is_empty()
+            || options.expected_header_width.is_some()
+            || !options.excluded_columns.is_empty()
+        {
             return Err(AppError::Message(
                 "Use columnSelection or named columns, not both.".into(),
             ));
@@ -80,12 +87,12 @@ pub(super) fn create(store: &ProjectsStore, request: Import) -> Result<ProjectSu
             true,
             &JobContext::none(),
         )?;
-        let columns = sample.column_sources;
-        if columns.is_empty() || schema_id(&columns) != selection.schema {
+        if sample.column_sources.is_empty() || schema_id(&sample) != selection.schema {
             return Err(AppError::InvalidImportSource(
                 "Column schema changed. Run preview_import again.".into(),
             ));
         }
+        let columns = sample.column_sources;
         let mut seen = vec![false; columns.len()];
         for i in selection.exclude {
             if i >= columns.len() || std::mem::replace(&mut seen[i], true) {
@@ -96,6 +103,7 @@ pub(super) fn create(store: &ProjectsStore, request: Import) -> Result<ProjectSu
             options.excluded_columns.push((i, columns[i].clone()));
         }
         options.expected_columns = columns;
+        options.expected_header_width = sample.csv_header_width;
     }
     create_project(store, payload)
 }

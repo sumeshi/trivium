@@ -157,7 +157,7 @@ export function createProjectController(
         if (get(state).pendingColumns.get(path) !== selection) continue;
         const sample = visible ?? await columnReads.run("columns", backend, requestId =>
           backend.previewImport({ ...request, requestId, columnsOnly: true, importOptions: options }));
-        const checked = sample.columnSources && recheck(selection, sample.columnSources);
+        const checked = recheck(selection, sample);
         if (checked) refreshed.set(path, checked);
       } catch { /* The preview offers a reset for invalid selections. */ }
     }
@@ -467,7 +467,7 @@ export function createProjectController(
             importOptions: {
               ...withImportColumns(importOptions, columns),
               hasHeaders: !csv || importOptions.hasHeaders,
-              ...(columns && { expectedColumns: columns.sources }),
+              ...(columns && { expectedColumns: columns.sources, expectedHeaderWidth: columns.csvHeaderWidth }),
             },
           });
           if (disposed) { result.imported.push(summary); break; }

@@ -117,11 +117,11 @@ test('matching compares full ordered sources with each file’s delimiter before
       if (args.path === 'long.csv') columnSources[21] += 'b';
       if (args.path === 'reordered.csv') columnSources.reverse();
       if (args.path === 'extra.csv') columnSources.push('last');
-      return { ...result('value'), columnSources };
+      return { ...result('value'), columnSources, csvHeaderWidth: args.path === 'recovered.csv' ? 2 : columns.length };
     },
     cancelRequest: async () => 0,
   });
-  const paths = ['source.csv', 'skip.json', 'reordered.csv', 'bad.csv', 'other.csv', 'long.csv', 'extra.csv'];
+  const paths = ['source.csv', 'skip.json', 'reordered.csv', 'bad.csv', 'recovered.csv', 'other.csv', 'long.csv', 'extra.csv'];
   preview.configure({ path: paths[0], importOptions: { ...defaultImportOptions(), excludedColumns: [[2, 'key']] } });
   await tick();
   assert.deepEqual(calls, ['source.csv']);

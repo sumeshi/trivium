@@ -217,8 +217,11 @@ impl JsonImporter {
             None => super::columns::identify(&pointers, true),
         };
         let project_fields = !options.excluded_columns.is_empty();
-        if project_fields || !options.expected_columns.is_empty() {
-            options.select_columns(&mut columns, 0)?;
+        if project_fields
+            || !options.expected_columns.is_empty()
+            || options.expected_header_width.is_some()
+        {
+            options.select_columns(&mut columns, None)?;
             paths.index = columns
                 .iter()
                 .map(|c| (c.source.clone(), c.order))

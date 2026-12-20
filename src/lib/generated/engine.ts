@@ -48,7 +48,7 @@ excludedColumns?: Array<[number, string]>,
 /**
  * Ordered source names confirmed in the preview, before exclusions.
  */
-expectedColumns?: Array<string>, };
+expectedColumns?: Array<string>, expectedHeaderWidth?: number, };
 export type ImportIssueAction = "skipped" | "repaired" | "unreadableTail";
 export type ImportIssue = {
 /**
@@ -82,6 +82,10 @@ export type ImportPreview = {
  * Unclipped sources in sample order, including fields outside the displayed slice.
  */
 columnSources?: Array<string>,
+/**
+ * CSV names beyond this width were generated, even if they look like real headers.
+ */
+csvHeaderWidth?: number,
 /**
  * Generated display labels indexed by the original sample position.
  */

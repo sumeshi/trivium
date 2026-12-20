@@ -98,6 +98,7 @@ pub(super) fn preview(
     let mut expected = 0;
     let mut annotation_width = 0;
     let mut restore = false;
+    result.csv_header_width = Some(0);
     if has_headers {
         let mut record = csv::StringRecord::new();
         if reader
@@ -109,6 +110,7 @@ pub(super) fn preview(
                 return Err(error);
             }
             expected = record.len();
+            result.csv_header_width = Some(expected);
             annotation_width = leading_annotation_width(record.iter());
             validate_width(
                 expected,

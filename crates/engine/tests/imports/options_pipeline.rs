@@ -145,6 +145,25 @@ fn preview_and_import_project_csv_by_source_position_before_storage() {
 }
 
 #[test]
+fn recovery_checks_header_width_again_at_import() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("expanded.csv");
+    let options = ImportOptions {
+        recover: true,
+        expected_columns: vec!["user".into(), "column 2".into()],
+        expected_header_width: Some(1),
+        excluded_columns: vec![(1, "column 2".into())],
+        ..Default::default()
+    };
+    fs::write(&path, "user,column 2\nalice,important\n").unwrap();
+    assert!(create_project(&store, payload(&path, Some(options.clone()))).is_err());
+    fs::write(&path, "user\nalice,junk,late\n").unwrap();
+    let project = create_project(&store, payload(&path, Some(options))).unwrap();
+    assert_eq!(text(&store, &project, 1, 0).as_deref(), Some("late"));
+}
+
+#[test]
 fn excluding_csv_fields_preserves_original_width_checks_and_recovery() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();

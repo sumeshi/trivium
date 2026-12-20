@@ -3,7 +3,7 @@ import type { Backend, PreviewImportArgs } from '../backend';
 import type { ImportPreview } from '../types';
 import { errorMessage } from '../errors.ts';
 import { createOwnedRequests } from '../workspace/requests.ts';
-import { isCsvSource, sameSources } from './importOptions.ts';
+import { columnLayout, isCsvSource, sameSources } from './importOptions.ts';
 
 export interface ImportPreviewState {
   loading: boolean;
@@ -57,8 +57,9 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
 
   async function matchingFiles(paths: readonly string[], delimiters: ReadonlyMap<string, string>) {
     const source = current;
-    const columns = get(state).result?.columnSources;
-    if (disposed || !source || !columns?.length) return;
+    const result = get(state).result;
+    if (disposed || !source || !result?.columnSources?.length) return;
+    const layout = columnLayout(result);
     const matches: string[] = [];
     let failed = 0;
     const csv = isCsvSource(source.path);
@@ -70,8 +71,7 @@ export function createImportPreview(backend: Pick<Backend, 'previewImport' | 'ca
         const sample = await reads.run('match-columns', backend, requestId => backend.previewImport({
           path, requestId, columnsOnly: true, delimiter: delimiters.get(path) ?? '', importOptions, restoreAnnotations: source.restoreAnnotations,
         }));
-        const other = sample.columnSources;
-        if (other && sameSources(columns, other)) matches.push(path);
+        if (sameSources(layout, columnLayout(sample))) matches.push(path);
       } catch {
         failed++;
       }

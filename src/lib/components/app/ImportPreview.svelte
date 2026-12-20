@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { ImportOptions } from '../../types';
-  import { importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
+  import { columnLayout, importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import type { createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
@@ -30,8 +30,9 @@
       ? { path, delimiter, importOptions: withImportColumns(options, selection), restoreAnnotations }
       : null, selectionRevision);
   }
-  $: sources = $state.result?.columnSources ?? [];
-  $: checked = selection && $state.result && recheckedSelection(selection, sources);
+  $: layout = $state.result ? columnLayout($state.result) : { sources: [] };
+  $: sources = layout.sources;
+  $: checked = selection && $state.result && recheckedSelection(selection, layout);
   $: mismatch = selection && $state.result && !checked;
   $: if (path && !choosing && selection && $state.result) {
     if (mismatch && !selection.check) {
@@ -48,7 +49,7 @@
   function chooseColumns(ids: Set<string>) {
     if (!path) return;
     dispatch('columnsChange', { paths: [path], selection: {
-      sources,
+      ...layout,
       excluded: Array.from(ids, id => [Number(id), sources[Number(id)]]),
     } });
   }
@@ -63,7 +64,7 @@
       if (!result) return;
       const { matches, failed } = result;
       if (matches.length) {
-        dispatch('columnsChange', { paths: matches, selection: checked ?? { sources, excluded: [] } });
+        dispatch('columnsChange', { paths: matches, selection: checked ?? { ...layout, excluded: [] } });
       }
       matchMessage = matches.length ? 'Applied to ' + formatCount(matches.length, 'other file') + '.' : 'No other matches.';
       if (failed) matchMessage += ' Could not check ' + formatCount(failed, 'file') + '.';

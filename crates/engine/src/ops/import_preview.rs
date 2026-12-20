@@ -41,6 +41,10 @@ pub struct ImportPreview {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub column_sources: Vec<String>,
+    /// CSV names beyond this width were generated, even if they look like real headers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub csv_header_width: Option<usize>,
     /// Generated display labels indexed by the original sample position.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<usize, String>>", optional)]
@@ -152,6 +156,7 @@ pub fn preview_import_from_path_with_job(
     let mut result = ImportPreview {
         columns_only,
         column_sources: Vec::new(),
+        csv_header_width: None,
         column_labels: BTreeMap::new(),
         columns: Vec::new(),
         rows: Vec::new(),

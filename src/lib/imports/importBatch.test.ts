@@ -644,5 +644,11 @@ test("batch rechecks share identical schemas, including resized ones, without me
   assert.deepEqual(actual, schemas);
   assert.equal(actual[1], actual[4]);
   assert.equal(actual[2], actual[5]);
+  schemas.fill(sources);
+  controller.setPendingImportOptions({ encoding: "auto", recover: false, hasHeaders: true });
+  await turn();
+  const merged = get(controller.state).pendingColumns;
+  assert.equal(get(controller.canCreateProject), true);
+  for (const path of files) assert.equal(merged.get(path)?.sources, sources);
   controller.dispose();
 });

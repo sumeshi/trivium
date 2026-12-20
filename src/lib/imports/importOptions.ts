@@ -1,7 +1,7 @@
 import { formatCount } from '../utils/formatCount.ts';
 import { isTauri } from '@tauri-apps/api/core';
 import { sep } from '@tauri-apps/api/path';
-import type { ImportOptions, ImportReport } from '../types';
+import type { ImportOptions, ImportPreview, ImportReport } from '../types';
 
 export const isCsvSource = (path: string) => /\.csv$/i.test(path);
 
@@ -15,8 +15,14 @@ export function importFileName(path: string): string {
 /** A new selection must never inherit a previous file's recovery choices. */
 export const defaultImportOptions = (): ImportOptions => ({ encoding: 'auto', hasHeaders: true, recover: false });
 
-export type ImportColumns = {
-  sources: string[];
+type ColumnLayout = { sources: string[]; csvHeaderWidth?: number };
+
+export function columnLayout(sample: ImportPreview): ColumnLayout {
+  const { columnSources: sources = [], csvHeaderWidth } = sample;
+  return csvHeaderWidth === undefined ? { sources } : { sources, csvHeaderWidth };
+}
+
+export type ImportColumns = ColumnLayout & {
   excluded: NonNullable<ImportOptions['excludedColumns']>;
   check?: 'schema' | 'width';
 };
@@ -24,30 +30,33 @@ export type ImportColumns = {
 export const importColumnCount = ({ sources, excluded, check }: ImportColumns) =>
   check ? 'Check columns' : `${sources.length - excluded.length}/${sources.length} columns`;
 
-export function sameSources(a: readonly string[], b: readonly string[], allowResize = false) {
-  return (allowResize || a.length === b.length)
-    && a.every((name, index) => index >= b.length || name === b[index]);
+export function sameSources(a: ColumnLayout, b: ColumnLayout, allowResize = false) {
+  return a.csvHeaderWidth === b.csvHeaderWidth
+    && (allowResize || a.sources.length === b.sources.length)
+    && a.sources.every((name, index) => index >= b.sources.length || name === b.sources[index]);
 }
 
-export function recheckedSelection(selection: ImportColumns, sources: string[]): ImportColumns | undefined {
-  const valid = sameSources(selection.sources, sources, selection.check === 'width')
-    && selection.excluded.every(([index, name]) => sources[index] === name);
-  if (!valid) return undefined;
-  return { sources: sources.length === selection.sources.length ? selection.sources : sources, excluded: selection.excluded };
+export function recheckedSelection(selection: ImportColumns, layout: ColumnLayout): ImportColumns | undefined {
+  if (!sameSources(selection, layout, selection.check === 'width')
+    || selection.excluded.some(([index, name]) => layout.sources[index] !== name)) return undefined;
+  const sources = layout.sources.length === selection.sources.length ? selection.sources : layout.sources;
+  return { ...layout, sources, excluded: selection.excluded };
 }
 
 export function createColumnRecheck() {
-  const resized = new Map<string[], Map<number | string, string[]>>();
-  return (selection: ImportColumns, sources: string[]) => {
-    const checked = recheckedSelection(selection, sources);
-    const original = selection.sources;
-    if (!checked || checked.sources === original) return checked;
-    // The prefix already matched. Only the new width or appended names can differ.
-    const variants = resized.get(original) ?? new Map<number | string, string[]>();
-    resized.set(original, variants);
-    const key = sources.length < original.length ? sources.length : JSON.stringify(sources.slice(original.length));
-    checked.sources = variants.get(key) ?? sources;
-    variants.set(key, checked.sources);
+  const layouts = new Map<string, ColumnLayout[]>();
+  return (selection: ImportColumns, sample: ImportPreview) => {
+    const checked = recheckedSelection(selection, columnLayout(sample));
+    if (!checked) return;
+    // Recovery can split or merge layouts. Compare the resulting names without copying long JSON paths.
+    const key = checked.sources[checked.sources.length - 1];
+    const candidates = layouts.get(key) ?? [];
+    const match = candidates.find(other => sameSources(other, checked));
+    if (match) checked.sources = match.sources;
+    else {
+      candidates.push(checked);
+      layouts.set(key, candidates);
+    }
     return checked;
   };
 }

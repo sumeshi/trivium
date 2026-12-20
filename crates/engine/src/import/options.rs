@@ -40,6 +40,9 @@ pub struct ImportOptions {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub expected_columns: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expected_header_width: Option<usize>,
 }
 
 impl Default for ImportOptions {
@@ -50,6 +53,7 @@ impl Default for ImportOptions {
             recover: false,
             excluded_columns: Vec::new(),
             expected_columns: Vec::new(),
+            expected_header_width: None,
         }
     }
 }
@@ -82,12 +86,15 @@ impl ImportOptions {
     pub(super) fn select_columns(
         &self,
         columns: &mut Vec<ColumnMeta>,
-        header_width: usize,
+        header_width: Option<usize>,
     ) -> Result<Vec<usize>, AppError> {
         // Only JSON fields and generated recovery columns can extend a sample.
         let expected = &self.expected_columns;
+        if self.expected_header_width.is_some() && self.expected_header_width != header_width {
+            return Err(selection_mismatch());
+        }
         if !expected.is_empty()
-            && (header_width > expected.len()
+            && (header_width.unwrap_or_default() > expected.len()
                 || expected.len() > columns.len()
                 || expected
                     .iter()

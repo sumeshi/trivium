@@ -1313,6 +1313,23 @@ fn analysis_and_csv_only_decode_annotations_they_need() {
 }
 
 #[test]
+fn compact_selection_distinguishes_generated_and_literal_headers() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("columns.csv");
+    let mut cli = Session::start(root.path());
+    let mut request = json!({"path":path, "importOptions":{"recover":true}});
+    fs::write(&path, "user\nalice,junk\n").unwrap();
+    let sample = cli.call("preview_import", request.clone());
+    fs::write(&path, "user,column 2\nalice,important\n").unwrap();
+    let literal = cli.call("preview_import", request.clone());
+    assert_eq!(sample["columnSources"], literal["columnSources"]);
+    assert_ne!(sample["columnSchema"], literal["columnSchema"]);
+    request["columnSelection"] = json!({"schema":sample["columnSchema"],"exclude":[1]});
+    assert_eq!(cli.request("import", request)["ok"], false);
+    cli.finish();
+}
+
+#[test]
 fn compact_selection_checks_wide_json_schema_and_indices() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("wide.jsonl");
