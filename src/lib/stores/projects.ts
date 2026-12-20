@@ -4,7 +4,7 @@ import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend, DateTimeFormatEdit } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
 import { createImportPreview } from "../imports/importPreview.ts";
-import { defaultImportOptions, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from "../imports/importOptions.ts";
+import { defaultImportOptions, importFileName, isCsvSource, createColumnRecheck, withImportColumns, type ImportColumns } from "../imports/importOptions.ts";
 
 type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
 
@@ -143,6 +143,7 @@ export function createProjectController(
   async function recheckColumns(snapshot: ProjectsState) {
     const { pendingImportOptions: options, pendingRestoreAnnotations, pendingDelimiters } = snapshot;
     const refreshed = new Map<string, ImportColumns>();
+    const recheck = createColumnRecheck();
     for (const [path, selection] of snapshot.pendingColumns) {
       if (get(state).pendingImportOptions !== options) return;
       if (!selection.check || get(state).pendingColumns.get(path) !== selection) continue;
@@ -156,7 +157,7 @@ export function createProjectController(
         if (get(state).pendingColumns.get(path) !== selection) continue;
         const sample = visible ?? await columnReads.run("columns", backend, requestId =>
           backend.previewImport({ ...request, requestId, columnsOnly: true, importOptions: options }));
-        const checked = sample.columnSources && recheckedSelection(selection, sample.columnSources);
+        const checked = sample.columnSources && recheck(selection, sample.columnSources);
         if (checked) refreshed.set(path, checked);
       } catch { /* The preview offers a reset for invalid selections. */ }
     }

@@ -36,6 +36,22 @@ export function recheckedSelection(selection: ImportColumns, sources: string[]):
   return { sources: sources.length === selection.sources.length ? selection.sources : sources, excluded: selection.excluded };
 }
 
+export function createColumnRecheck() {
+  const resized = new Map<string[], Map<number | string, string[]>>();
+  return (selection: ImportColumns, sources: string[]) => {
+    const checked = recheckedSelection(selection, sources);
+    const original = selection.sources;
+    if (!checked || checked.sources === original) return checked;
+    // The prefix already matched. Only the new width or appended names can differ.
+    const variants = resized.get(original) ?? new Map<number | string, string[]>();
+    resized.set(original, variants);
+    const key = sources.length < original.length ? sources.length : JSON.stringify(sources.slice(original.length));
+    checked.sources = variants.get(key) ?? sources;
+    variants.set(key, checked.sources);
+    return checked;
+  };
+}
+
 export function withImportColumns(options: ImportOptions, columns?: ImportColumns): ImportOptions {
   return columns?.excluded.length ? { ...options, excludedColumns: columns.excluded } : options;
 }

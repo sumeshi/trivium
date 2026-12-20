@@ -63,7 +63,7 @@
       if (!result) return;
       const { matches, failed } = result;
       if (matches.length) {
-        dispatch('columnsChange', { paths: matches, selection: { sources, excluded: selection?.excluded ?? [] } });
+        dispatch('columnsChange', { paths: matches, selection: checked ?? { sources, excluded: [] } });
       }
       matchMessage = matches.length ? 'Applied to ' + formatCount(matches.length, 'other file') + '.' : 'No other matches.';
       if (failed) matchMessage += ' Could not check ' + formatCount(failed, 'file') + '.';

@@ -622,20 +622,27 @@ test("recovery refreshes selected source widths without losing exclusions or ove
   controller.dispose();
 });
 
-test("rechecking unchanged batch selections keeps one shared schema", async () => {
+test("batch rechecks share identical schemas, including resized ones, without merging different fields", async () => {
   const { controller, backend } = fixture();
-  const files = ["a.csv", "b.csv"];
-  const sources = ["role", "host"];
-  backend.previewImport = async () => ({ columnSources: [...sources], columns: [], rows: [],
-    truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null });
+  const sources = ["/role", "/host", "/ip"];
+  const wider = [...sources, "/user"];
+  const shorter = sources.slice(0, 2);
+  const schemas = [sources, wider, shorter, [...sources, "/id"], wider, shorter];
+  const files = schemas.map((_, index) => index + ".jsonl");
+  backend.previewImport = async ({ path }) => ({
+    columnSources: [...schemas[files.indexOf(path)]], columns: [], rows: [],
+    truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
+  });
   controller.setPendingFiles(files);
-  controller.setPendingColumns(files, { sources, excluded: [[0, "role"]] });
+  controller.setPendingColumns(files, { sources, excluded: [[0, "/role"]] });
   controller.setPendingImportOptions({ encoding: "auto", recover: true, hasHeaders: true });
   await turn();
-  for (const path of files) {
-    const selection = get(controller.state).pendingColumns.get(path);
-    assert.equal(selection?.check, undefined);
-    assert.equal(selection?.sources, sources);
-  }
+  const selections = get(controller.state).pendingColumns;
+  const actual = files.map(path => selections.get(path)?.sources);
+  assert.equal(get(controller.canCreateProject), true);
+  assert.equal(actual[0], sources);
+  assert.deepEqual(actual, schemas);
+  assert.equal(actual[1], actual[4]);
+  assert.equal(actual[2], actual[5]);
   controller.dispose();
 });
