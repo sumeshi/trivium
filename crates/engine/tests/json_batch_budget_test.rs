@@ -59,7 +59,7 @@ fn sparse_batches_bound_missing_cells_and_preserve_values_ids_and_originals() {
         let mut position = 0;
         let mut batches = 0;
         importer
-            .write_batches(&JobContext::none(), |frame| {
+            .write_batches(&JobContext::none(), |frame, _| {
                 batches += 1;
                 // Even the occupied lengths alone impose this necessary memory
                 // bound; payload-only accounting used to put all 800 rows here.
@@ -225,7 +225,7 @@ fn one_oversized_record_is_alone_and_budget_flushes_observe_cancellation() {
     .unwrap();
     let mut heights = Vec::new();
     importer
-        .write_batches(&JobContext::none(), |frame| {
+        .write_batches(&JobContext::none(), |frame, _| {
             heights.push(frame.height());
             Ok(())
         })
@@ -239,7 +239,7 @@ fn one_oversized_record_is_alone_and_budget_flushes_observe_cancellation() {
     let importer = JsonImporter::open(&source, RecordFormat::JsonLines, limits, &job).unwrap();
     let mut written = 0;
     let error = importer
-        .write_batches(&job, |frame| {
+        .write_batches(&job, |frame, _| {
             written += frame.height();
             request_cancel(id);
             Ok(())

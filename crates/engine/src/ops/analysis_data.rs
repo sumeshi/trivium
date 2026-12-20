@@ -7,14 +7,14 @@ use std::{
     sync::Arc,
 };
 
-use polars::prelude::{DataType, Series};
+use polars::prelude::{DataFrame, DataType, IntoSeries, Series};
 use uuid::Uuid;
 
 use crate::{
     analysis::{datetime::DateTimeFormat, infer::series_kind_with_job, ColumnKind},
     error::AppError,
     jobs::JobContext,
-    models::{FlagEntry, ProjectMeta},
+    models::{ColumnMeta, FlagEntry, ProjectMeta},
     project_io::{
         read_page_rows_dataframe_with_job, read_project_columns_with_job, ProjectBatchReader,
     },
@@ -26,6 +26,28 @@ use super::{
     projects::{cached_column_kind, KindAccumulator},
     query::{self, QueryScope, QuerySpec},
 };
+
+/// Group markers stay literal for display and drill-down. Only analysis sees them as nulls.
+pub(super) fn analysis_values<'a>(
+    frame: &'a DataFrame,
+    field: &ColumnMeta,
+) -> Result<Cow<'a, Series>, AppError> {
+    let series = frame
+        .column(&field.id)
+        .map_err(anyhow::Error::from)?
+        .as_materialized_series();
+    let Some(marker) = field.group_missing_label() else {
+        return Ok(Cow::Borrowed(series));
+    };
+    let strings = series.str().map_err(anyhow::Error::from)?;
+    let valid = strings
+        .iter()
+        .map(|v| v.is_some_and(|s| s != marker))
+        .collect();
+    Ok(Cow::Owned(
+        strings.clone().with_validity(Some(valid)).into_series(),
+    ))
+}
 
 pub(crate) struct AnalysisSource {
     pub meta: ProjectMeta,
@@ -189,11 +211,7 @@ impl AnalysisSource {
             };
             (frame, Cow::Owned((0..ids.len()).collect()), Some(ids))
         };
-        let series = frame?
-            .column(column)
-            .map_err(|error| AppError::Other(error.into()))?
-            .as_materialized_series()
-            .clone();
+        let series = analysis_values(&frame?, self.meta.require_column(column)?)?.into_owned();
         job.check_cancelled()?;
         Ok(AnalysisColumn {
             series,
@@ -226,11 +244,12 @@ impl AnalysisSource {
         }
         // A stale/missing cache still keeps the old whole-column inference for
         // an empty result. Scan only this column without retaining its batches.
+        let field = self.meta.require_column(name)?;
         let projection = [name.to_owned()];
         let mut reader = ProjectBatchReader::open(&self.path, &projection)?;
         let mut inferred = KindAccumulator::default();
         while let Some(batch) = reader.next_with_job(job) {
-            inferred.observe(&batch?.frame, &projection, job)?;
+            inferred.observe(&batch?.frame, std::slice::from_ref(field), job)?;
             if inferred.kind(name) == ColumnKind::String {
                 break;
             }

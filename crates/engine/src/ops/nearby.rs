@@ -125,6 +125,10 @@ pub(super) fn open_source_rows(
         derived_csv::safe_name(&source.name)
     );
     let trace = source_row_label(source, json);
+    // The first output field is the source row number.
+    let source_columns = std::iter::once(derived_csv::Field::Computed)
+        .chain(source.columns.iter().map(derived_csv::Field::Original))
+        .collect::<Vec<_>>();
     let result = if json {
         let columns = json_columns(source, &trace);
         let key =
@@ -156,6 +160,7 @@ pub(super) fn open_source_rows(
             description,
             job,
             derived_csv::CsvOptions {
+                fields: &source_columns,
                 byte_limit: Some(CSV_LIMIT),
                 max_columns: source.columns.len() + 1,
                 allow_short_rows: true,
@@ -164,9 +169,6 @@ pub(super) fn open_source_rows(
             |csv| write_csv_rows(csv, source, &trace, &path, rows, job),
         )?
     };
-    // The first output field is the source row number.
-    let source_columns = std::iter::once(derived_csv::Field::Computed)
-        .chain(source.columns.iter().map(derived_csv::Field::Original));
     derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)
 }
 

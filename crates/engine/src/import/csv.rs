@@ -135,6 +135,10 @@ impl CsvImporter {
         &self.columns
     }
 
+    pub(crate) fn columns_mut(&mut self) -> &mut [ColumnMeta] {
+        &mut self.columns
+    }
+
     /// Restored annotations for the most recently returned batch.
     pub fn annotations(&self) -> &[(usize, FlagEntry)] {
         &self.flags

@@ -7,7 +7,8 @@ use crate::{
     analysis::{infer::series_kind_with_job, ColumnKind},
     error::AppError,
     jobs::JobContext,
-    models::ProjectMeta,
+    models::{ColumnMeta, ProjectMeta},
+    ops::analysis_data::analysis_values,
     project_io::{read_project_schema_and_row_count, ProjectBatchReader},
     storage::{
         compute_column_max_chars, load_setting_bytes, save_setting, COLUMN_WIDTH_SAMPLE_ROWS,
@@ -73,20 +74,20 @@ impl KindAccumulator {
     pub fn observe(
         &mut self,
         frame: &DataFrame,
-        columns: &[String],
+        columns: &[ColumnMeta],
         job: &JobContext,
     ) -> Result<(), AppError> {
-        for name in columns {
+        for column in columns {
+            let name = &column.id;
             if self.0.get(name) == Some(&ColumnKind::String) {
                 continue;
             }
-            if let Ok(series) = frame.column(name) {
-                let kind = series_kind_with_job(series.as_materialized_series(), job)?;
-                self.0
-                    .entry(name.clone())
-                    .and_modify(|old| *old = merge(*old, kind))
-                    .or_insert(kind);
-            }
+            let values = analysis_values(frame, column)?;
+            let kind = series_kind_with_job(&values, job)?;
+            self.0
+                .entry(name.clone())
+                .and_modify(|old| *old = merge(*old, kind))
+                .or_insert(kind);
         }
         Ok(())
     }
@@ -95,8 +96,9 @@ impl KindAccumulator {
         self.0.get(column).copied().unwrap_or(ColumnKind::Null)
     }
 
-    pub fn finish(mut self, columns: &[String]) -> HashMap<String, String> {
-        for name in columns {
+    pub fn finish(mut self, columns: &[ColumnMeta]) -> HashMap<String, String> {
+        for column in columns {
+            let name = &column.id;
             self.0.entry(name.clone()).or_insert(ColumnKind::Null);
         }
         self.0
@@ -192,7 +194,7 @@ pub(super) fn load_profile(
     job.report_progress(0, Some(rows as u64), Some("Updating column types".into()));
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        inferred.observe(&batch.frame, &ids, job)?;
+        inferred.observe(&batch.frame, &meta.columns, job)?;
         if remaining_width_rows > 0 {
             let sample = batch
                 .frame
@@ -215,7 +217,7 @@ pub(super) fn load_profile(
     let profile = ColumnProfile {
         inference_version: INFERENCE_VERSION,
         signature,
-        kinds: inferred.finish(&ids),
+        kinds: inferred.finish(&meta.columns),
         widths,
     };
     save_setting(

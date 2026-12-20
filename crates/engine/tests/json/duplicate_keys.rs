@@ -225,7 +225,7 @@ fn second_pass_also_rejects_duplicate_keys() {
         fs::write(&path, r#"{"a":1,"a":2}"#).expect("same-size duplicate");
         let mut writes = 0;
         let error = importer
-            .write_batches(&JobContext::none(), |_| {
+            .write_batches(&JobContext::none(), |_, _| {
                 writes += 1;
                 Ok(())
             })

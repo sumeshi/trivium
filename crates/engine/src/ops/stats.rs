@@ -6,7 +6,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
 
-use super::analysis_data::{AnalysisSource, SelectedRows};
+use super::analysis_data::{analysis_values, AnalysisSource, SelectedRows};
 use super::query::QuerySpec;
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -50,23 +50,20 @@ fn column_stats_with_limits(
     limits: StatsLimits,
 ) -> Result<ColumnStats, AppError> {
     let source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
-    let projection = source.columns(&[payload.column], "statistics column")?;
-    let mut reader = source.selected_reader(&projection)?;
+    let field = source.meta.require_column(&payload.column)?;
+    let mut reader = source.selected_reader(std::slice::from_ref(&field.id))?;
     let empty = reader.empty_frame().map_err(AppError::from)?;
     let dtype = empty
-        .column(&projection[0])
-        .map_err(|error| AppError::Other(error.into()))?
+        .column(&field.id)
+        .map_err(anyhow::Error::from)?
         .dtype();
-    let mut stats = StatsAccumulator::with_limits(&projection[0], dtype, limits);
+    let mut stats = StatsAccumulator::with_limits(&field.id, dtype, limits);
     let selected = SelectedRows::new(source.meta.total_records, &source.ids);
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        let series = batch
-            .frame
-            .column(&projection[0])
-            .map_err(|error| AppError::Other(error.into()))?;
+        let series = analysis_values(&batch.frame, field)?;
         stats.observe(
-            series.as_materialized_series(),
+            &series,
             (0..batch.frame.height()).filter(|row| selected.contains(batch.offset + row)),
             job,
         )?;
@@ -76,7 +73,7 @@ fn column_stats_with_limits(
         .meta
         .datetime_formats
         .as_ref()
-        .is_some_and(|formats| formats.contains_key(&projection[0]))
+        .is_some_and(|formats| formats.contains_key(&field.id))
     {
         result.kind = "datetime".into();
     }

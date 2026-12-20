@@ -10,14 +10,14 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
+    models::{ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
     project_io::project_data_schema,
     store::ProjectsStore,
 };
 
 use sha2::{Digest, Sha256};
 
-use super::query::cache_remove_project;
+use super::{derived_csv::GeneratedColumns, query::cache_remove_project};
 pub mod datetime_format;
 mod load;
 mod parse;
@@ -212,18 +212,7 @@ pub fn create_project_from_path_with_job(
     source: &Path,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
-    create_project_impl(
-        store,
-        payload,
-        source,
-        job,
-        false,
-        ImportColumns::Discover {
-            max_columns: crate::import::csv::MAX_CSV_COLUMNS,
-            allow_short_rows: false,
-            json_types: None,
-        },
-    )
+    create_project_impl(store, payload, source, job, None)
 }
 
 /// Generated results use the ordinary import/storage/query path. Their owned
@@ -232,25 +221,15 @@ pub(super) fn create_temporary_project_with_job(
     store: &ProjectsStore,
     payload: CreateProjectPayload,
     job: &JobContext,
-    columns: ImportColumns<'_>,
+    columns: GeneratedColumns<'_>,
 ) -> Result<ProjectSummary, AppError> {
     create_project_impl(
         store,
         &payload,
         Path::new(&payload.path),
         job,
-        true,
-        columns,
+        Some(columns),
     )
-}
-
-pub(super) enum ImportColumns<'a> {
-    Discover {
-        max_columns: usize,
-        allow_short_rows: bool,
-        json_types: Option<Vec<Vec<u8>>>,
-    },
-    Json(&'a [ColumnMeta]),
 }
 
 fn create_project_impl(
@@ -258,10 +237,10 @@ fn create_project_impl(
     payload: &CreateProjectPayload,
     source: &Path,
     job: &JobContext,
-    temporary: bool,
-    columns: ImportColumns<'_>,
+    columns: Option<GeneratedColumns<'_>>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
+    let temporary = columns.is_some();
     let source_path = PathBuf::from(&payload.path);
     if !source.exists() {
         return Err(AppError::InvalidImportSource(
@@ -323,11 +302,6 @@ fn create_project_impl(
     // CSV and JSON parsers may wrap a cancelled reader as a parse error.
     job.check_cancelled()?;
     let mut imported = imported?;
-    if temporary && source_format == "csv" {
-        for column in &mut imported.columns {
-            column.origin = Some(crate::models::ColumnOrigin::Computed);
-        }
-    }
     diagnostics.finish(imported.report.issue_count)?;
     imported.report.full_diagnostics = Some(true);
     imported.report.diagnostics_project_id = Some(project_id);

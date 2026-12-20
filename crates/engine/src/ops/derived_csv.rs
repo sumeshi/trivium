@@ -19,8 +19,7 @@ use crate::{
 };
 
 use super::projects::{
-    create_temporary_project_with_job, delete_project, CreateProjectPayload, ImportColumns,
-    ProjectRequest,
+    create_temporary_project_with_job, delete_project, CreateProjectPayload, ProjectRequest,
 };
 
 pub(super) fn check_datetime_formats(
@@ -54,16 +53,26 @@ pub(super) struct CsvLimit {
     pub message: &'static str,
 }
 
-pub(super) struct CsvOptions {
+pub(super) enum GeneratedColumns<'a> {
+    Csv {
+        options: CsvOptions<'a>,
+        json_types: RowTypes,
+    },
+    Json(&'a [ColumnMeta]),
+}
+
+pub(super) struct CsvOptions<'a> {
+    pub fields: &'a [Field<'a>],
     pub byte_limit: Option<CsvLimit>,
     pub max_columns: usize,
     pub quote_style: csv::QuoteStyle,
     pub allow_short_rows: bool,
 }
 
-impl Default for CsvOptions {
+impl Default for CsvOptions<'_> {
     fn default() -> Self {
         Self {
+            fields: &[],
             byte_limit: None,
             max_columns: MAX_CSV_COLUMNS,
             quote_style: csv::QuoteStyle::Necessary,
@@ -106,7 +115,7 @@ pub(super) fn open_csv(
     filename: &str,
     description: String,
     job: &JobContext,
-    options: CsvOptions,
+    options: CsvOptions<'_>,
     write: impl FnOnce(&mut csv::Writer<&mut GeneratedOutput>) -> Result<RowTypes, AppError>,
 ) -> Result<ProjectSummary, AppError> {
     open_generated(
@@ -123,9 +132,8 @@ pub(super) fn open_csv(
                 .from_writer(output);
             let json_types = write(&mut csv)?;
             csv.flush().context("failed to flush result CSV")?;
-            Ok(ImportColumns::Discover {
-                max_columns: options.max_columns,
-                allow_short_rows: options.allow_short_rows,
+            Ok(GeneratedColumns::Csv {
+                options,
                 json_types,
             })
         },
@@ -150,7 +158,7 @@ pub(super) fn open_jsonl(
         None,
         |output| {
             write(output)?;
-            Ok(ImportColumns::Json(columns))
+            Ok(GeneratedColumns::Json(columns))
         },
     )
 }
@@ -162,7 +170,7 @@ fn open_generated<'a>(
     job: &JobContext,
     limit: Option<CsvLimit>,
     delimiter: Option<&str>,
-    write: impl FnOnce(&mut GeneratedOutput) -> Result<ImportColumns<'a>, AppError>,
+    write: impl FnOnce(&mut GeneratedOutput) -> Result<GeneratedColumns<'a>, AppError>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
     fs::create_dir_all(store.staging_root()).context("failed to create result workspace")?;
@@ -234,6 +242,23 @@ pub(super) enum Field<'a> {
     Computed,
 }
 
+impl Field<'_> {
+    pub(super) fn origin(self) -> Option<ColumnOrigin> {
+        match self {
+            Self::Computed => Some(ColumnOrigin::Computed),
+            Self::Original(column) => column.origin.clone(),
+            Self::Group(column, granularity, missing) => Some(ColumnOrigin::Group {
+                source: column.original_source().to_owned(),
+                granularity,
+                input: column.origin.clone().map(Box::new),
+                missing: missing
+                    .or_else(|| column.group_missing_label())
+                    .map(str::to_owned),
+            }),
+        }
+    }
+}
+
 /// Trailing columns are generated metrics.
 pub(super) fn finish_result<'a>(
     store: &ProjectsStore,
@@ -281,15 +306,7 @@ pub(super) fn finish_result<'a>(
                 matches!(field, Field::Group(_, level, _) if level != GroupGranularity::Exact);
             remap.insert(id, (&column.id, transformed));
         }
-        if let Field::Group(_, granularity, missing) = field {
-            column.origin = Some(ColumnOrigin::Group {
-                source: original.original_source().to_owned(),
-                granularity,
-                input: original.origin.clone().map(Box::new),
-                missing: missing
-                    .or_else(|| original.group_missing_label())
-                    .map(str::to_owned),
-            });
+        if let Field::Group(_, granularity, _) = field {
             if granularity != GroupGranularity::Exact {
                 continue;
             }
@@ -301,7 +318,6 @@ pub(super) fn finish_result<'a>(
                 original.alias.clone()
             };
             column.source.clone_from(&original.source);
-            column.origin.clone_from(&original.origin);
             column.label.clone_from(&original.label);
         }
         if let Some(pattern) = source.datetime_formats.as_ref().and_then(|f| f.get(id)) {

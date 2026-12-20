@@ -656,6 +656,20 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
     .meta;
     let days = |id, column| payload(id, vec![column], vec![GroupGranularity::Day]);
     let column = &exact.columns[0].id;
+    let kinds = || {
+        ops::projects::load_column_kinds_with_job(&store, exact.id, &JobContext::none()).unwrap()
+    };
+    assert_eq!(kinds()[column], "datetime");
+    trivium_engine::storage::remove_setting(&store.project_dir(&exact.id), "column_profile")
+        .unwrap();
+    assert_eq!(kinds()[column], "datetime");
+    let request = json!({"projectId":exact.id, "column":column});
+    let time =
+        ops::time::time_analysis(&store, serde_json::from_value(request.clone()).unwrap()).unwrap();
+    assert_eq!((time.missing, time.invalid), (1, 0));
+    let stats = ops::stats::column_stats(&store, serde_json::from_value(request).unwrap()).unwrap();
+    assert_eq!(stats.kind, "datetime");
+    assert_eq!(stats.missing, 1);
     let tree = ops::group::group_tree(&store, days(exact.id, column.clone())).unwrap();
     let marker = tree.nodes.iter().find(|n| n.range.is_none()).unwrap();
     assert_eq!(marker.value, "(missing / null)");
@@ -668,7 +682,21 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
         1
     );
 
-    let (_root, store, id, ids) = setup(&[json!({"ts":marker.label})]);
+    let (_root, store, id, ids) = setup(&[
+        json!({"ts":marker.label}),
+        json!({"ts":"2026-01-02T10:00:00Z"}),
+        json!({}),
+    ]);
+    let mixed = open_group_csv(
+        &store,
+        serde_json::from_value(json!({"projectId":id, "groupColumns":[ids["/ts"]]})).unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap()
+    .meta;
+    let kinds =
+        ops::projects::load_column_kinds_with_job(&store, mixed.id, &JobContext::none()).unwrap();
+    assert_eq!(kinds[&mixed.columns[0].id], "string");
     assert!(ops::group::group_tree(&store, days(id, ids["/ts"].clone())).is_err());
 }
 

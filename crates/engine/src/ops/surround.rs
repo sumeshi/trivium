@@ -10,8 +10,8 @@ use crate::jobs::JobContext;
 use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 
-use super::rows::AnalysisRequest;
 pub use super::rows::AnalysisRowsResponse as SurroundingRowsResponse;
+use super::{analysis_data::analysis_values, rows::AnalysisRequest};
 
 /// `neighbors` takes `count` parsed rows before and after the anchor in time order.
 /// `window` takes parsed rows within `count` seconds of the anchor, inclusive.
@@ -66,7 +66,8 @@ pub fn surrounding_rows_page(
     job.check_cancelled()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
     let parquet_path = store.project_dir(&meta.id).join("data.parquet");
-    let column = &meta.require_column(&payload.column)?.id;
+    let field = meta.require_column(&payload.column)?;
+    let column = &field.id;
     let datetime_format = meta.datetime_format(column)?;
     let mut reader = ProjectBatchReader::open(&parquet_path, std::slice::from_ref(column))
         .map_err(AppError::from)?;
@@ -78,7 +79,7 @@ pub fn surrounding_rows_page(
     let mut inferred = KindFlags::default();
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        let series = batch.frame.column(column).expect("validated time column");
+        let series = analysis_values(&batch.frame, field)?;
         kind = datetime_format
             .as_ref()
             .map(|_| ColumnKind::Datetime)

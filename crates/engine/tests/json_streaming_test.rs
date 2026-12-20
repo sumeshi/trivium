@@ -280,7 +280,7 @@ fn cancellation_at_a_pass_two_batch_boundary_returns_cancelled() {
     .expect("open importer");
 
     let error = importer
-        .write_batches(&job, |_batch| {
+        .write_batches(&job, |_batch, _| {
             request_cancel(id);
             Ok(())
         })

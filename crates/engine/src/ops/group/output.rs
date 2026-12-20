@@ -105,6 +105,7 @@ pub fn open_group_csv(
         description,
         job,
         derived_csv::CsvOptions {
+            fields: &fields,
             byte_limit: Some(GROUP_CSV_LIMIT),
             quote_style,
             ..Default::default()

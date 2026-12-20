@@ -265,7 +265,7 @@ impl JsonImporter {
         mut write: F,
     ) -> Result<JsonImportSummary, AppError>
     where
-        F: FnMut(&DataFrame) -> Result<(), AppError>,
+        F: FnMut(&DataFrame, &[ColumnMeta]) -> Result<(), AppError>,
     {
         let JsonImporter {
             path,
@@ -348,7 +348,7 @@ impl JsonImporter {
 
                 if batch.len() > 0 && batch.would_exceed(&record, limits.max_bytes) {
                     let frame = batch.take_frame(&columns)?;
-                    write(&frame)?;
+                    write(&frame, &columns)?;
                     job.report_progress(rows_read as u64, None, Some("Reading JSON".into()));
                     job.check_cancelled()?;
                 }
@@ -356,7 +356,7 @@ impl JsonImporter {
                 rows_read += 1;
                 if batch.len() >= limits.max_rows || batch.allocated_bytes() >= limits.max_bytes {
                     let frame = batch.take_frame(&columns)?;
-                    write(&frame)?;
+                    write(&frame, &columns)?;
                     job.report_progress(rows_read as u64, None, Some("Reading JSON".into()));
                     job.check_cancelled()?;
                 }
@@ -366,7 +366,7 @@ impl JsonImporter {
 
         if batch.len() > 0 {
             let frame = batch.take_frame(&columns)?;
-            write(&frame)?;
+            write(&frame, &columns)?;
             job.report_progress(rows_read as u64, None, Some("Reading JSON".into()));
         }
 

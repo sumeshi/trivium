@@ -39,7 +39,7 @@ fn read(path: &Path, format: RecordFormat) -> (JsonImportSummary, Vec<DataFrame>
     .expect("open recoverable fixture");
     let mut frames = Vec::new();
     let summary = importer
-        .write_batches(&job, |batch| {
+        .write_batches(&job, |batch, _| {
             frames.push(batch.clone());
             Ok(())
         })
