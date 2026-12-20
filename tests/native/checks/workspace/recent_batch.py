@@ -53,12 +53,12 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     assert [[c["label"] for c in meta["columns"]] for meta in projects] == [
         ["Time", "EventID", "User"], ["Time", "EventID", "User"], ["Time", "Host", "User", "Raw"]]
     for meta in projects[:2]:
-        web.tap(web.node("#project-tab-" + meta["id"]))
+        web.tab(meta["id"])
         web.results(1)
         web.named("Actions for column User")
         web.named("Hide this column", ".column-context-menu")
         web.write('[aria-label="Search rows"]', "462")
-        web.applied(search="462")
+        web.applied(projectId=meta["id"], search="462")
         web.named("Close " + meta["source_file_name"])
         wait_for_tab_closed(web, meta["id"])
 
@@ -117,7 +117,8 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     assert not any(entry["name"] == "delete_project" for entry in web.trace(after=start))
     web.named("Delete selected projects")
     web.named("Delete", ".delete-project-dialog")
-    wait_for_tab_closed(web, projects[0]["id"])
+    for meta in projects:
+        wait_for_tab_closed(web, meta["id"])
     web.applied(**previous)
     web.results(total)
     deleted = [entry["request"]["projectId"] for entry in web.trace(after=start) if entry["name"] == "delete_project"]

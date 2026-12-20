@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
+from fixture_cleanup import wait_for_tab_closed
 from row_navigation import emit_navigation_failure, wait_for
 from runtime import PickerStep, PickerTimeout
 from workspace_ui import WorkspaceView, emit_unexpected_ipc_errors, emit_workspace_failure, main
@@ -120,7 +121,8 @@ class WorkspaceDiagnosticsTests(unittest.TestCase):
 
     def test_timeout_annotation_contains_native_location_without_values_or_paths(self):
         try:
-            wait_for(lambda: "private-source-value", lambda value: False, "private-query", timeout=0)
+            with patch("fixture_cleanup.wait_for", side_effect=AssertionError("private-query")):
+                wait_for_tab_closed(None, "private-project")
         except AssertionError as error:
             annotation = self.capture("virtualized wide table and unchanged rows", error)
         self.assertRegex(annotation, r"^::error title=Native workspace::Native workspace failed: virtualized wide table and unchanged rows \(AssertionError at workspace_diagnostics_test\.py:[0-9]+\)\n$")
