@@ -12,7 +12,7 @@ use crate::{
         options::{ImportOptions, ImportReport},
     },
     jobs::JobContext,
-    models::{ColumnMeta, FlagEntry},
+    models::ColumnMeta,
     project_io::{BatchDataWriter, INTERNAL_JSON_TYPES},
 };
 
@@ -20,7 +20,7 @@ pub(super) struct ImportedSource {
     pub storage_version: u32,
     pub columns: Vec<ColumnMeta>,
     pub total_records: usize,
-    pub flags: HashMap<usize, FlagEntry>,
+    pub flagged_records: usize,
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub report: ImportReport,
@@ -80,7 +80,7 @@ pub(super) fn import_batches(
         storage_version,
         columns: summary.columns,
         total_records: summary.rows,
-        flags: summary.flags,
+        flagged_records: 0,
         column_max_chars: summary.column_max_chars,
         column_kinds: kinds.finish(&ids),
         report: summary.report,
@@ -129,6 +129,7 @@ fn import_csv(
         .map(|column| column.id.clone())
         .collect::<Vec<_>>();
     let mut kinds = KindAccumulator::default();
+    let mut flagged_records = 0;
     let mut offset = 0;
     while let Some(mut batch) = importer.next_batch(job)? {
         if let Some(types) = &json_types {
@@ -144,6 +145,11 @@ fn import_csv(
         }
         kinds.observe(&batch, &ids, job)?;
         writer.write_batch(&batch).map_err(AppError::from)?;
+        flagged_records += crate::storage::stage_annotations(
+            parquet_path.parent().expect("staged parquet directory"),
+            importer.annotations(),
+            job,
+        )?;
     }
     if json_types.is_some_and(|types| types.len() != offset) {
         return Err(AppError::Message("Unexpected generated row count.".into()));
@@ -154,7 +160,7 @@ fn import_csv(
         storage_version,
         columns: summary.columns,
         total_records: summary.rows,
-        flags: summary.flags,
+        flagged_records,
         column_max_chars: summary.column_max_chars,
         column_kinds: kinds.finish(&ids),
         report: summary.report,

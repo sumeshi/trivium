@@ -1,5 +1,5 @@
 use super::{reader, AppError, BatchLimits, CsvImporter, IssueSink, JobContext, MAX_CSV_COLUMNS};
-use std::{collections::HashMap, path::Path};
+use std::path::Path;
 
 use crate::import::options::ImportOptions;
 use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
@@ -87,7 +87,7 @@ impl CsvImporter {
             header_line: prepared.header_line,
             limits,
             rows_read: 0,
-            flags: HashMap::new(),
+            flags: Vec::new(),
             column_max_chars,
             sample_rows: COLUMN_WIDTH_SAMPLE_ROWS,
             finished: false,

@@ -12,7 +12,6 @@ use crate::{
     jobs::JobContext,
     models::{ColumnMeta, ProjectListing, ProjectMeta, ProjectSummary, ProjectWarning},
     project_io::project_data_schema,
-    storage::save_flags,
     store::ProjectsStore,
 };
 
@@ -363,11 +362,7 @@ fn create_project_impl(
         description: payload.description.clone(),
         created_at: Utc::now(),
         total_records: imported.total_records,
-        flagged_records: imported
-            .flags
-            .values()
-            .filter(|entry| entry.is_flagged())
-            .count(),
+        flagged_records: imported.flagged_records,
         source_sha256: Some(copied.sha256),
         source_file_name: source_path
             .file_name()
@@ -390,8 +385,6 @@ fn create_project_impl(
         datetime_formats: None,
     };
 
-    // Registration creates the staged database. Subsequent settings and
-    // annotation operations require it to exist, including before publication.
     crate::storage::insert_project_meta(staging.path(), &metadata).map_err(AppError::from)?;
 
     let schema = project_data_schema(&parquet_path, &metadata).map_err(AppError::from)?;
@@ -402,11 +395,6 @@ fn create_project_impl(
         imported.column_kinds,
         imported.column_max_chars,
     )?;
-
-    let database_path = crate::storage::project_database_path(staging.path());
-    if !imported.flags.is_empty() {
-        save_flags(&database_path, &imported.flags).map_err(AppError::from)?;
-    }
 
     // Ordinary imports discard the copied source. Temporary result cases
     // keep their generated source and marker inside the atomic publication.

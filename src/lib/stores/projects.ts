@@ -4,7 +4,7 @@ import { errorMessage, isJobCancelled } from "../errors.ts";
 import type { Backend, DateTimeFormatEdit } from "../backend";
 import type { ImportOptions, IocEntry, LoadProjectResponse, ProjectListing, ProjectSummary } from "../types";
 import { createImportPreview } from "../imports/importPreview.ts";
-import { defaultImportOptions, importFileName, isCsvSource, matchesSelection, withImportColumns, type ImportColumns } from "../imports/importOptions.ts";
+import { defaultImportOptions, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from "../imports/importOptions.ts";
 
 type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
 
@@ -156,10 +156,8 @@ export function createProjectController(
         if (get(state).pendingColumns.get(path) !== selection) continue;
         const sample = visible ?? await columnReads.run("columns", backend, requestId =>
           backend.previewImport({ ...request, requestId, columnsOnly: true, importOptions: options }));
-        const sources = sample.columnSources;
-        if (sources && matchesSelection(selection, sources)) {
-          refreshed.set(path, { sources, excluded: selection.excluded });
-        }
+        const checked = sample.columnSources && recheckedSelection(selection, sample.columnSources);
+        if (checked) refreshed.set(path, checked);
       } catch { /* The preview offers a reset for invalid selections. */ }
     }
     if (!refreshed.size || disposed) return;

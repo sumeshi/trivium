@@ -127,6 +127,15 @@ pub(super) fn preview(
             }
         }
     }
+    if !result.columns_only
+        && restore
+        && options
+            .excluded_columns
+            .iter()
+            .any(|(index, _)| *index < ANNOTATION_COLUMNS.len())
+    {
+        result.warning("Annotations are restored even when their source columns are excluded.");
+    }
     let mut width = expected;
     let mut rows = Vec::new();
     let mut unequal = false;
@@ -236,14 +245,6 @@ pub(super) fn preview(
         return Ok(());
     }
     let mut selected = options.selected_indices(&headers, String::as_str)?;
-    if restore
-        && options
-            .excluded_columns
-            .iter()
-            .any(|(index, _)| *index < ANNOTATION_COLUMNS.len())
-    {
-        result.warning("Annotations are restored even when their source columns are excluded.");
-    }
     result.truncated |= selected.len() > MAX_COLUMNS;
     selected.truncate(MAX_COLUMNS);
     result.columns = selected

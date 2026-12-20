@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from 'svelte';
   import type { ImportOptions } from '../../types';
-  import { importColumnCount, importFileName, isCsvSource, matchesSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
+  import { importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import type { createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
@@ -31,12 +31,13 @@
       : null, selectionRevision);
   }
   $: sources = $state.result?.columnSources ?? [];
-  $: mismatch = selection && $state.result && !matchesSelection(selection, sources);
+  $: checked = selection && $state.result && recheckedSelection(selection, sources);
+  $: mismatch = selection && $state.result && !checked;
   $: if (path && !choosing && selection && $state.result) {
     if (mismatch && !selection.check) {
       dispatch('columnsChange', { paths: [path], selection: { ...selection, check: 'schema' } });
-    } else if (!mismatch && selection.check) {
-      dispatch('columnsChange', { paths: [path], selection: { sources, excluded: selection.excluded } });
+    } else if (checked && selection.check) {
+      dispatch('columnsChange', { paths: [path], selection: checked });
     }
   }
   $: columns = sources.map((_, index) => String(index));

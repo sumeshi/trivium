@@ -29,9 +29,11 @@ export function sameSources(a: readonly string[], b: readonly string[], allowRes
     && a.every((name, index) => index >= b.length || name === b[index]);
 }
 
-export function matchesSelection(selection: ImportColumns, sources: string[]) {
-  return sameSources(selection.sources, sources, selection.check === 'width')
+export function recheckedSelection(selection: ImportColumns, sources: string[]): ImportColumns | undefined {
+  const valid = sameSources(selection.sources, sources, selection.check === 'width')
     && selection.excluded.every(([index, name]) => sources[index] === name);
+  if (!valid) return undefined;
+  return { sources: sources.length === selection.sources.length ? selection.sources : sources, excluded: selection.excluded };
 }
 
 export function withImportColumns(options: ImportOptions, columns?: ImportColumns): ImportOptions {

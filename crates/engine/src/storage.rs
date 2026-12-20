@@ -11,7 +11,7 @@ pub use annotations::{
 };
 pub(crate) use annotations::{
     count_matching_flags_on, load_flags_on, load_matching_flags_on, load_page_flag_snapshot_on,
-    load_page_flags_on, patch_flag_if_current,
+    load_page_flags_on, patch_flag_if_current, stage_annotations,
 };
 pub use metadata::{
     insert_project_meta, project_revision, project_was_registered, read_project_meta,

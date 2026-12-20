@@ -147,6 +147,30 @@ pub(crate) fn load_page_flags_on(
     Ok(flags)
 }
 
+/// The staging directory is private until registration and publication.
+pub(crate) fn stage_annotations(
+    directory: &Path,
+    entries: &[(usize, FlagEntry)],
+    job: &JobContext,
+) -> Result<usize, AppError> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let mut db = super::sqlite::open_for_registration(directory)?;
+    let (tx, state) = annotation_write(&mut db)?;
+    if state.version.revision == 0 {
+        advance_revision(&tx, 0)?;
+    }
+    let mut count = 0;
+    for (index, entry) in entries {
+        job.check_cancelled()?;
+        write_entry(&tx, *index, Some(entry))?;
+        count += usize::from(entry.is_flagged());
+    }
+    tx.commit().map_err(anyhow::Error::from)?;
+    Ok(count)
+}
+
 pub fn save_flags(path: &Path, flags: &HashMap<usize, FlagEntry>) -> Result<()> {
     let mut db = connection(path)?;
     let (tx, _) = annotation_write(&mut db)?;

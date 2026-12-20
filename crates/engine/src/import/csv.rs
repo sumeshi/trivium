@@ -99,7 +99,6 @@ fn invalid_delimiter() -> AppError {
 pub struct CsvImportSummary {
     pub columns: Vec<ColumnMeta>,
     pub rows: usize,
-    pub flags: HashMap<usize, FlagEntry>,
     pub column_max_chars: HashMap<String, usize>,
     pub report: ImportReport,
 }
@@ -125,7 +124,7 @@ pub struct CsvImporter {
     diagnostics: Option<IssueSink>,
     limits: BatchLimits,
     rows_read: usize,
-    flags: HashMap<usize, FlagEntry>,
+    flags: Vec<(usize, FlagEntry)>,
     column_max_chars: HashMap<String, usize>,
     sample_rows: usize,
     finished: bool,
@@ -136,6 +135,11 @@ impl CsvImporter {
         &self.columns
     }
 
+    /// Restored annotations for the most recently returned batch.
+    pub fn annotations(&self) -> &[(usize, FlagEntry)] {
+        &self.flags
+    }
+
     /// Reads at most one batch. The batch stops at the row or estimated-byte
     /// limit, checks cancellation at the boundary, and reports the global row
     /// count through the job context. `None` means the input is exhausted.
@@ -143,6 +147,7 @@ impl CsvImporter {
         // Cancel is observed at the batch boundary, including a request made
         // from the previous batch's progress callback.
         job.check_cancelled()?;
+        self.flags.clear();
         if self.finished {
             return Ok(None);
         }
@@ -284,6 +289,14 @@ impl CsvImporter {
                     .fold(original.capacity(), |bytes, value| {
                         bytes.saturating_add(value.len())
                     });
+                let incoming_bytes =
+                    incoming_bytes.saturating_add(annotation.as_ref().map_or(0, |entry| {
+                        std::mem::size_of::<(usize, FlagEntry)>()
+                            + entry.flag.capacity()
+                            + entry.memo.as_ref().map_or(0, String::capacity)
+                            + entry.tags.capacity() * std::mem::size_of::<String>()
+                            + entry.tags.iter().map(String::capacity).sum::<usize>()
+                    }));
                 if batch_rows > 0
                     && batch_budget::retained_bytes(
                         &cells,
@@ -327,7 +340,7 @@ impl CsvImporter {
                 source_records.push(source_line as i64);
 
                 if let Some(entry) = annotation {
-                    flags.insert(row_index, entry);
+                    flags.push((row_index, entry));
                 }
 
                 report.source_records += 1;
@@ -376,7 +389,6 @@ impl CsvImporter {
         CsvImportSummary {
             columns: self.columns,
             rows: self.rows_read,
-            flags: self.flags,
             column_max_chars: self.column_max_chars,
             report: self.report,
         }

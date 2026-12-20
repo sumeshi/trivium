@@ -621,3 +621,21 @@ test("recovery refreshes selected source widths without losing exclusions or ove
   ]);
   controller.dispose();
 });
+
+test("rechecking unchanged batch selections keeps one shared schema", async () => {
+  const { controller, backend } = fixture();
+  const files = ["a.csv", "b.csv"];
+  const sources = ["role", "host"];
+  backend.previewImport = async () => ({ columnSources: [...sources], columns: [], rows: [],
+    truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null });
+  controller.setPendingFiles(files);
+  controller.setPendingColumns(files, { sources, excluded: [[0, "role"]] });
+  controller.setPendingImportOptions({ encoding: "auto", recover: true, hasHeaders: true });
+  await turn();
+  for (const path of files) {
+    const selection = get(controller.state).pendingColumns.get(path);
+    assert.equal(selection?.check, undefined);
+    assert.equal(selection?.sources, sources);
+  }
+  controller.dispose();
+});

@@ -1,6 +1,6 @@
 //! CSV bounds include retained cell slots and preserve its annotation side channel.
-use trivium_engine::annotation::AnnotationPatch;
 use std::{fs, path::Path};
+use trivium_engine::annotation::AnnotationPatch;
 
 use trivium_engine::{
     import::{
@@ -148,8 +148,14 @@ fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
     let body = csv_bytes(&headers, &[values.clone()]);
     for (name, bytes) in [
         ("utf8.csv", body.clone()),
-        ("utf16le.csv", utf16(std::str::from_utf8(&body).unwrap(), false)),
-        ("utf16be.csv", utf16(std::str::from_utf8(&body).unwrap(), true)),
+        (
+            "utf16le.csv",
+            utf16(std::str::from_utf8(&body).unwrap(), false),
+        ),
+        (
+            "utf16be.csv",
+            utf16(std::str::from_utf8(&body).unwrap(), true),
+        ),
     ] {
         let path = root.path().join(name);
         fs::write(&path, &bytes).unwrap();
@@ -161,8 +167,8 @@ fn exact_column_boundary_preserves_blank_duplicate_and_utf16_headers() {
         assert_eq!(columns[1].source, columns[2].source);
         assert_ne!(columns[1].id, columns[2].id);
         assert_eq!(columns.last().unwrap().source, "調査😀");
-        let frame = read_project_dataframe(&store.project_dir(&meta.id).join("data.parquet"))
-            .unwrap();
+        let frame =
+            read_project_dataframe(&store.project_dir(&meta.id).join("data.parquet")).unwrap();
         assert_eq!(frame.height(), 1);
         for index in [0, MAX_CSV_COLUMNS - 1] {
             assert_eq!(
@@ -466,12 +472,56 @@ fn preflush_keeps_multiline_annotation_records_and_the_oversized_row_contract() 
                 .get(0),
             Some(physical_line)
         );
+        let [(row, entry)] = reader.annotations() else {
+            panic!("expected one annotation")
+        };
+        assert_eq!(*row, index);
+        if index == 0 {
+            assert_eq!(entry.flag, "critical");
+            assert_eq!(entry.memo.as_deref(), Some("first\nsecond"));
+            assert_eq!(entry.tags, ["review"]);
+        } else {
+            assert_eq!(entry.flag, "safe");
+        }
     }
     assert!(reader.next_batch(&JobContext::none()).unwrap().is_none());
     let summary = reader.into_summary();
     assert_eq!(summary.rows, 2);
-    assert_eq!(summary.flags[&0].flag, "critical");
-    assert_eq!(summary.flags[&0].memo.as_deref(), Some("first\nsecond"));
-    assert_eq!(summary.flags[&0].tags, ["review"]);
-    assert_eq!(summary.flags[&1].flag, "safe");
+}
+
+#[test]
+fn excluded_memos_still_count_toward_the_restoration_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("annotations.csv");
+    let header = "trivium-safe,trivium-suspicious,trivium-critical,trivium-memo,trivium-tags-json,trivium-bookmarked,value";
+    let record = format!("1,0,0,{},[],0,x\n", "m".repeat(20000));
+    fs::write(&path, format!("{header}\n{}", record.repeat(3))).unwrap();
+    let options = ImportOptions {
+        excluded_columns: header
+            .split(',')
+            .take(6)
+            .map(str::to_owned)
+            .enumerate()
+            .collect(),
+        ..Default::default()
+    };
+    let job = JobContext::none();
+    let mut reader = CsvImporter::open_with_options(
+        &path,
+        None,
+        BatchLimits {
+            max_bytes: 32768,
+            ..Default::default()
+        },
+        &options,
+        true,
+        &job,
+    )
+    .unwrap();
+    for row in 0..3 {
+        assert_eq!(reader.next_batch(&job).unwrap().unwrap().height(), 1);
+        assert_eq!(reader.annotations().len(), 1);
+        assert_eq!(reader.annotations()[0].0, row);
+    }
+    assert!(reader.next_batch(&job).unwrap().is_none());
 }

@@ -9,7 +9,7 @@ use crate::import::diagnostics::IssueSink;
 use crate::import::json_source::{for_each_record, value_to_cell, visit_fields, visit_leaves};
 use crate::import::options::{ImportOptions, ImportReport, TextEncoding};
 use crate::jobs::JobContext;
-use crate::models::{ColumnMeta, FlagEntry};
+use crate::models::ColumnMeta;
 use crate::storage::COLUMN_WIDTH_SAMPLE_ROWS;
 use crate::value_utils::json_kind;
 
@@ -104,7 +104,6 @@ impl JsonColumnPaths {
 pub struct JsonImportSummary {
     pub columns: Vec<ColumnMeta>,
     pub rows: usize,
-    pub flags: HashMap<usize, FlagEntry>,
     pub column_max_chars: HashMap<String, usize>,
     pub report: ImportReport,
 }
@@ -378,7 +377,6 @@ impl JsonImporter {
         Ok(JsonImportSummary {
             columns,
             rows: rows_read,
-            flags: HashMap::new(),
             column_max_chars,
             report,
         })
