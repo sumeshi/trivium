@@ -141,9 +141,7 @@ impl ProjectMeta {
     }
 
     pub(crate) fn column(&self, id: &str) -> Option<&ColumnMeta> {
-        self.columns
-            .iter()
-            .find(|column| column.id.eq_ignore_ascii_case(id))
+        crate::import::columns::column_by_id(&self.columns, id, |c| &c.id)
     }
 
     pub(crate) fn require_column(&self, id: &str) -> Result<&ColumnMeta, AppError> {

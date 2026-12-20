@@ -65,6 +65,78 @@ fn mixed_json_parents_do_not_duplicate_a_source_url_in_json_or_jsonl() {
 }
 
 #[test]
+fn grouped_json_patterns_scan_values_once_and_skip_only_generated_missing_labels() {
+    use serde_json::{from_value, json};
+    let case = Case::new(
+        "events.jsonl",
+        concat!(
+            r#"{"e":{"192.0.2.9":"192.0.2.3","user":"alice"},"a":[{"key":"192.0.2.3"}]}"#,
+            "\n",
+            r#"{"e":"legacy","a":"(missing / null)"}"#,
+            "\n",
+            r#"{"e":"{\"user\":\"bob\"}"}"#,
+        ),
+    );
+    let job = JobContext::none();
+    let group = crate::ops::group::open_group_csv(
+        &case.store,
+        from_value(json!({
+            "projectId":case.id, "groupColumns":case.columns
+        }))
+        .unwrap(),
+        &job,
+    )
+    .unwrap()
+    .meta;
+    let id = |source: &str| {
+        &group
+            .columns
+            .iter()
+            .find(|c| c.original_source() == source)
+            .unwrap()
+            .id
+    };
+    let columns = [id("/e/user"), id("/e/192.0.2.9"), id("/e"), id("/a")];
+    let result = extract_values(
+        &case.store,
+        from_value(json!({
+            "projectId":group.id, "columns":columns, "format":ipv4(),
+            "condition":{"kind":"and","children":[
+                {"columns":columns, "format":ipv4(), "equals":"192.0.2.3"},
+                {"column":id("/e/user"), "op":"eq", "values":["alice"]}
+            ]}
+        }))
+        .unwrap(),
+        &job,
+    )
+    .unwrap();
+    let records = csv::Reader::from_path(result.meta.source_path.unwrap())
+        .unwrap()
+        .records()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(records, [record("192.0.2.3", "2", "1")]);
+    for (id, pattern, expected) in [
+        (id("/e"), "^alice$", 1),
+        (id("/e"), "^bob$", 0),
+        (id("/e"), "192[.]0[.]2[.]9", 0),
+        (id("/a"), "^192[.]0[.]2[.]3$", 1),
+        (id("/a"), "missing / null", 1),
+    ] {
+        let format = all_columns(&case, Some(pattern)).format;
+        let result = query_project_rows(
+            &case.store,
+            from_value(json!({
+                "projectId":group.id, "condition":{"columns":[id],"format":format}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result.rows.len(), expected, "{pattern}");
+    }
+}
+
+#[test]
 fn json_column_subtrees_form_a_union_without_deduplicating_real_occurrences() {
     let case = Case::new(
         "overlap.json",

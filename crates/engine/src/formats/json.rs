@@ -14,6 +14,11 @@ pub(crate) struct JsonSelection {
 }
 
 impl JsonSelection {
+    pub(super) const WHOLE: Self = Self {
+        selected: true,
+        children: BTreeMap::new(),
+    };
+
     pub(crate) fn add_source(&mut self, source: &str) -> Result<(), AppError> {
         let path = decode_json_path(source).ok_or_else(|| {
             AppError::Message(
@@ -56,7 +61,7 @@ impl JsonSelection {
             outcome: None,
         };
         let mut parser = serde_json::Deserializer::from_str(text);
-        let result = parser.deserialize_map(Container {
+        let result = parser.deserialize_any(Container {
             selection: self,
             state: &mut state,
         });

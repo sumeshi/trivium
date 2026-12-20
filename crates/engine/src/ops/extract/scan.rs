@@ -3,21 +3,20 @@ use std::{fs, path::Path, sync::Arc, time::SystemTime};
 use crate::{
     error::AppError,
     export::headers::GeneratedHeaders,
-    formats::CompiledFormat,
+    formats::{CompiledFormat, FormatInput, FormatRows, PrimitiveSink},
     jobs::JobContext,
     ops::{
         analysis_data::{AnalysisSource, SelectedRows},
         derived_csv::safe_name,
         query::QuerySpec,
     },
-    project_io::{ProjectBatchReader, INTERNAL_ORIGINAL},
+    project_io::ProjectBatchReader,
     store::ProjectsStore,
     value_utils::bounded_text::present_text,
 };
 
 use super::{
     aggregate::{limit_error, Accumulator, ExtractValue, Limits},
-    json::JsonExtraction,
     ExtractPayload, ExtractScope,
 };
 
@@ -33,7 +32,8 @@ pub(super) struct ExtractedTable {
 
 struct ScanColumns<'a> {
     cells: &'a [String],
-    json: Option<&'a JsonExtraction>,
+    input: FormatInput,
+    extra: Option<&'static str>,
 }
 
 pub(super) fn build(
@@ -59,14 +59,20 @@ pub(super) fn build(
     };
     let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
     source.check_result(expected.as_deref())?;
-    let columns = source.columns(&payload.columns, "extraction columns")?;
+    let mut columns = source.columns(&payload.columns, "extraction columns")?;
     let mut unique = std::collections::HashSet::new();
     if columns.iter().any(|column| !unique.insert(column)) {
         return Err(AppError::Message(
             "Choose each extraction column only once.".into(),
         ));
     }
-    let json = JsonExtraction::from_project(&source.meta, &columns, &path, job)?;
+    if !source.meta.is_json() && source.meta.source_format.as_deref() != Some("csv") {
+        return Err(AppError::Message(
+            "Extraction requires a supported source format. Reimport this project.".into(),
+        ));
+    }
+    let input = FormatInput::prepare(&source.meta, &mut columns)?;
+    let extra = FormatRows::column(&source.meta);
     let total_rows = source.meta.total_records;
     let source_rows = source.ids.len();
     let name = source
@@ -92,7 +98,8 @@ pub(super) fn build(
         &path,
         ScanColumns {
             cells: &columns,
-            json: json.as_ref(),
+            input,
+            extra,
         },
         total_rows,
         ids.as_deref().map(Vec::as_slice),
@@ -134,17 +141,11 @@ fn walk(
     accumulator: &mut Accumulator,
     job: &JobContext,
 ) -> Result<(), AppError> {
-    // JSON table columns can contain overlapping serialized parent values.
-    // Read their source record once instead of decoding those duplicate cells.
-    let original = [INTERNAL_ORIGINAL.to_string()];
-    let projection = if columns.json.is_some() {
-        &original[..]
-    } else {
-        columns.cells
-    };
+    let mut projection = columns.cells.to_vec();
+    projection.extend(columns.extra.map(str::to_owned));
     let mut reader = match ids {
-        Some(ids) => ProjectBatchReader::for_rows(path, projection, ids),
-        None => ProjectBatchReader::open(path, projection),
+        Some(ids) => ProjectBatchReader::for_rows(path, &projection, ids),
+        None => ProjectBatchReader::open(path, &projection),
     }
     .map_err(AppError::from)?;
     let selected = ids.map(|ids| SelectedRows::new(total_rows, ids));
@@ -153,7 +154,9 @@ fn walk(
     job.report_progress(0, Some(expected as u64), Some("Extracting values".into()));
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
-        let series = projection
+        let formats = FormatRows::bind(&batch.frame, columns.extra)?;
+        let series = columns
+            .cells
             .iter()
             .map(|column| batch.frame.column(column))
             .collect::<Result<Vec<_>, _>>()
@@ -169,25 +172,21 @@ fn walk(
             {
                 continue;
             }
-            if let Some(json) = columns.json {
-                let value = series[0]
-                    .get(local)
-                    .map_err(|error| AppError::Other(error.into()))?;
-                let text = present_text(&value, accumulator.available())
-                    .map_err(|_| limit_error())?
-                    .ok_or_else(|| AppError::Message(format!(
-                        "JSON extraction source row {} has no stored original record. Reimport this project.",
-                        row + 1
-                    )))?;
-                json.scan(&text, row, matcher, accumulator, job)?;
-            } else {
-                for series in &series {
+            let source = formats.row(local, row)?;
+            let mut sink = Extraction {
+                row,
+                matcher,
+                accumulator,
+                job,
+            };
+            if columns.input.scan_record(source, &mut sink)?.is_none() {
+                for (index, series) in series.iter().enumerate() {
                     job.check_cancelled()?;
                     let value = series
                         .get(local)
                         .map_err(|error| AppError::Other(error.into()))?;
-                    let Some(text) =
-                        present_text(&value, accumulator.available()).map_err(|_| limit_error())?
+                    let Some(text) = present_text(&value, sink.accumulator.available())
+                        .map_err(|_| limit_error())?
                     else {
                         continue;
                     };
@@ -195,12 +194,9 @@ fn walk(
                         std::borrow::Cow::Owned(value) => value.capacity(),
                         _ => 0,
                     };
-                    let mut occurrences = matcher.occurrences(&text);
-                    while let Some(found) =
-                        occurrences.next_with_check(&mut || job.check_cancelled())?
-                    {
-                        accumulator.observe(row, found, transient)?;
-                    }
+                    columns
+                        .input
+                        .scan_cell(index, &text, transient, source, &mut sink)?;
                 }
             }
             read_rows += 1;
@@ -239,4 +235,33 @@ fn validate_metadata_size(payload: &ExtractPayload) -> Result<(), AppError> {
             "Extraction request exceeds 512 KiB. Reduce its columns or conditions.".into(),
         )
     })
+}
+
+struct Extraction<'a> {
+    row: usize,
+    matcher: &'a CompiledFormat,
+    accumulator: &'a mut Accumulator,
+    job: &'a JobContext,
+}
+
+impl PrimitiveSink for Extraction<'_> {
+    fn check(&mut self) -> Result<(), AppError> {
+        self.job.check_cancelled()
+    }
+
+    fn check_scratch(&self, bytes: usize) -> Result<(), AppError> {
+        if bytes > self.accumulator.available() {
+            return Err(limit_error());
+        }
+        Ok(())
+    }
+
+    fn visit(&mut self, text: &str, transient: usize) -> Result<bool, AppError> {
+        self.job.check_cancelled()?;
+        let mut occurrences = self.matcher.occurrences(text);
+        while let Some(found) = occurrences.next_with_check(&mut || self.job.check_cancelled())? {
+            self.accumulator.observe(self.row, found, transient)?;
+        }
+        Ok(false)
+    }
 }

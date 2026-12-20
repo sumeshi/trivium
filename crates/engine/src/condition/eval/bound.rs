@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use super::{EvalError, GroupKind, PreparedCondition, PreparedFormat, PreparedNode, PreparedTag};
-use crate::error::AppError;
+use crate::{error::AppError, formats::FormatRow};
 
 /// Prepared predicates reference column slots, not per-row maps. `None` is
 /// the selected search cells (or their joined text for other unscoped ops).
@@ -73,15 +73,11 @@ impl PreparedNode {
                 condition,
             },
             Self::Format(condition) => BoundNode::Format {
-                slots: if condition.reads_json() {
-                    Vec::new()
-                } else {
-                    condition
-                        .columns
-                        .iter()
-                        .map(|column| resolve(column))
-                        .collect()
-                },
+                slots: condition
+                    .columns
+                    .iter()
+                    .map(|column| resolve(column))
+                    .collect(),
                 condition,
             },
             Self::Tag(condition) => BoundNode::Tag(condition),
@@ -126,7 +122,14 @@ impl BoundNode<'_> {
         tags: &[String],
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<bool, AppError> {
-        self.eval_with_source(cells, unscoped_cells, joined, tags, None, check)
+        self.eval_with_source(
+            cells,
+            unscoped_cells,
+            joined,
+            tags,
+            FormatRow::default(),
+            check,
+        )
     }
 
     pub(crate) fn eval_with_source(
@@ -135,7 +138,7 @@ impl BoundNode<'_> {
         unscoped_cells: &[Option<Cow<'_, str>>],
         joined: Option<&str>,
         tags: &[String],
-        original: Option<(&str, usize)>,
+        source: FormatRow<'_>,
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<bool, AppError> {
         match self {
@@ -163,13 +166,11 @@ impl BoundNode<'_> {
                     }),
                 })
                 .map_err(AppError::from),
-            Self::Format { condition, .. } if condition.reads_json() => {
-                condition.eval_json(original, check)
-            }
-            Self::Format { condition, slots } => condition.eval_cells_with_check(
+            Self::Format { condition, slots } => condition.eval_cells(
                 slots
                     .iter()
                     .map(|slot| cells.get(*slot).and_then(Option::as_deref)),
+                source,
                 check,
             ),
             Self::Tag(condition) => Ok(condition.eval(tags)),
@@ -183,7 +184,7 @@ impl BoundNode<'_> {
                         unscoped_cells,
                         joined,
                         tags,
-                        original,
+                        source,
                         check,
                     )? {
                         return Ok(false);
@@ -196,14 +197,7 @@ impl BoundNode<'_> {
                 children,
             } => {
                 for child in children {
-                    if child.eval_with_source(
-                        cells,
-                        unscoped_cells,
-                        joined,
-                        tags,
-                        original,
-                        check,
-                    )? {
+                    if child.eval_with_source(cells, unscoped_cells, joined, tags, source, check)? {
                         return Ok(true);
                     }
                 }

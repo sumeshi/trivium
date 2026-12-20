@@ -135,3 +135,30 @@ pub(crate) fn is_positional_query_scope(scope: &str) -> bool {
         && digits.iter().all(u8::is_ascii_digit)
         && digits.iter().any(|&digit| digit != b'0')
 }
+
+/// Full schemas normally follow ID order. Never assume that a projection does.
+pub(crate) fn column_by_id<'a, T>(
+    columns: &'a [T],
+    id: &str,
+    name: impl Fn(&T) -> &str,
+) -> Option<&'a T> {
+    let slot = id
+        .strip_prefix(['c', 'C'])
+        .and_then(|digits| digits.parse::<usize>().ok())
+        .and_then(|number| number.checked_sub(1));
+    slot.and_then(|i| columns.get(i))
+        .filter(|c| name(c).eq_ignore_ascii_case(id))
+        .or_else(|| columns.iter().find(|c| name(c) == id))
+        .or_else(|| columns.iter().find(|c| name(c).eq_ignore_ascii_case(id)))
+}
+
+#[test]
+fn positional_ids_are_verified_against_the_actual_schema() {
+    let ids = ["c000002", "c000001", "c000004"];
+    let find = |id| column_by_id(&ids, id, |name| *name).copied();
+    assert_eq!(find("C000001"), Some("c000001"));
+    assert_eq!(find("c000004"), Some("c000004"));
+    assert_eq!(find("c000003"), None);
+    assert_eq!(find("c2"), None);
+    assert_eq!(find("c000000"), None);
+}

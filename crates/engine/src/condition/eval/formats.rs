@@ -2,8 +2,8 @@ use super::{EvalError, PreparedNode};
 use crate::{
     condition::model::FormatCondition,
     error::AppError,
-    formats::{CompiledFormat, JsonSelection, PrimitiveSink},
-    models::ColumnMeta,
+    formats::{CompiledFormat, FormatInput, FormatRow, PrimitiveSink},
+    models::ProjectMeta,
 };
 
 #[derive(Debug)]
@@ -12,7 +12,7 @@ pub struct PreparedFormat {
     matcher: CompiledFormat,
     equals: Option<String>,
     negated: bool,
-    json: Option<JsonSelection>,
+    input: FormatInput,
 }
 
 impl PreparedFormat {
@@ -35,88 +35,49 @@ impl PreparedFormat {
             matcher,
             equals: condition.equals.clone(),
             negated: condition.negated,
-            json: None,
+            input: FormatInput::default(),
         })
     }
 
-    pub(super) fn eval_cells_with_check<'a>(
+    pub(super) fn eval_cells<'a>(
         &self,
         cells: impl Iterator<Item = Option<&'a str>>,
+        row: FormatRow<'_>,
         check: &mut impl FnMut() -> Result<(), AppError>,
     ) -> Result<bool, AppError> {
-        for cell in cells.flatten() {
-            if self
-                .matcher
-                .has_match_with_check(cell, self.equals.as_deref(), check)?
-            {
-                return Ok(!self.negated);
+        let mut sink = Match {
+            condition: self,
+            check,
+        };
+        if let Some(matched) = self.input.scan_record(row, &mut sink)? {
+            return Ok(matched ^ self.negated);
+        }
+        for (index, cell) in cells.enumerate() {
+            if let Some(text) = cell {
+                if self.input.scan_cell(index, text, 0, row, &mut sink)? {
+                    return Ok(!self.negated);
+                }
             }
         }
         Ok(self.negated)
     }
-
-    pub(super) fn reads_json(&self) -> bool {
-        self.json.is_some()
-    }
-
-    pub(super) fn eval_json(
-        &self,
-        original: Option<(&str, usize)>,
-        check: &mut impl FnMut() -> Result<(), AppError>,
-    ) -> Result<bool, AppError> {
-        let (text, row) = original.ok_or_else(|| {
-            AppError::Message(
-                "JSON format filters require stored original records. Reimport this project."
-                    .into(),
-            )
-        })?;
-        let selection = self.json.as_ref().expect("prepared JSON format");
-        selection
-            .scan(
-                text,
-                row,
-                &mut Match {
-                    condition: self,
-                    check,
-                },
-            )
-            .map(|matched| matched ^ self.negated)
-    }
 }
 
 impl PreparedNode {
-    pub(crate) fn prepare_json_formats(
-        &mut self,
-        meta: &[ColumnMeta],
-        ordinary_columns: &mut Vec<String>,
-    ) -> Result<bool, AppError> {
+    pub(crate) fn prepare_format_inputs(&mut self, meta: &ProjectMeta) -> Result<bool, AppError> {
         match self {
             Self::Format(format) => {
-                let mut selection = JsonSelection::default();
-                for column in &format.columns {
-                    let source = meta
-                        .iter()
-                        .find(|candidate| candidate.id.eq_ignore_ascii_case(column))
-                        .ok_or_else(|| AppError::Message(format!("Unknown column: {column}")))?;
-                    selection.add_source(&source.source)?;
-                }
-                format.json = Some(selection);
+                format.input = FormatInput::prepare(meta, &mut format.columns)?;
                 Ok(true)
             }
-            Self::Condition(condition) => {
-                if !condition.column.is_empty() {
-                    ordinary_columns.push(condition.column.clone());
-                }
-                Ok(false)
-            }
             Self::Group(group) => {
-                let mut uses_json = false;
+                let mut uses_formats = false;
                 for child in &mut group.children {
-                    uses_json |= child.prepare_json_formats(meta, ordinary_columns)?;
+                    uses_formats |= child.prepare_format_inputs(meta)?;
                 }
-                Ok(uses_json)
+                Ok(uses_formats)
             }
-            Self::Tag(_) => Ok(false),
+            Self::Tag(_) | Self::Condition(_) => Ok(false),
         }
     }
 }

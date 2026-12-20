@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(super) mod formats;
 mod text;
@@ -27,7 +27,7 @@ pub struct PreparedQuery {
     join_columns: Vec<String>,
     needs_joined_text: bool,
     reads_tags: bool,
-    reads_json_formats: bool,
+    format_column: Option<&'static str>,
 }
 
 impl PreparedQuery {
@@ -74,6 +74,7 @@ impl PreparedQuery {
         // An empty search scope is the same as "every data column".
         let requested_scope = requested_columns.filter(|columns| !columns.is_empty());
         let mut required_columns = Vec::new();
+        let mut seen = HashSet::new();
         let mut needs_unscoped_cells = false;
         let mut needs_joined_text = false;
         let mut reads_tags = false;
@@ -86,7 +87,7 @@ impl PreparedQuery {
                     continue;
                 }
                 let actual = resolve_column(column_names, column)?;
-                if !required_columns.iter().any(|known| known == actual) {
+                if seen.insert(actual) {
                     required_columns.push(actual.to_string());
                 }
             }
@@ -103,7 +104,7 @@ impl PreparedQuery {
             },
             needs_joined_text,
             reads_tags,
-            reads_json_formats: false,
+            format_column: None,
         })
     }
 
@@ -169,14 +170,12 @@ impl PreparedQuery {
     /// conditions use exactly the same selected scope as search-bar terms.
     pub(super) fn projection(&self) -> Vec<String> {
         let mut columns = self.required_columns.clone();
-        for column in &self.join_columns {
-            if !self.required_columns.contains(column) {
-                columns.push(column.clone());
-            }
+        if !self.join_columns.is_empty() {
+            let required: HashSet<_> = self.required_columns.iter().collect();
+            let extra = self.join_columns.iter().filter(|id| !required.contains(id));
+            columns.extend(extra.cloned());
         }
-        if self.reads_json_formats {
-            columns.push(crate::project_io::INTERNAL_ORIGINAL.to_owned());
-        }
+        columns.extend(self.format_column.map(str::to_owned));
         columns
     }
 
@@ -249,18 +248,24 @@ impl PreparedQuery {
         )? {
             return Ok(Some(mask));
         }
+        let slots: HashMap<_, _> = self
+            .required_columns
+            .iter()
+            .enumerate()
+            .map(|(slot, id)| (id.as_str(), slot))
+            .collect();
         let bound = node.bind_columns(&|column| {
-            self.required_columns
-                .iter()
-                .position(|name| name == column)
+            slots
+                .get(column)
+                .copied()
                 .or_else(|| {
                     self.required_columns
                         .iter()
-                        .position(|name| name.eq_ignore_ascii_case(column))
+                        .position(|id| id.eq_ignore_ascii_case(column))
                 })
                 .expect("validated query column")
         });
-        let original = self.original_json(df)?;
+        let formats = crate::formats::FormatRows::bind(df, self.format_column)?;
         let row_count = df.height();
         let mut mask = vec![false; row_count];
         let mut cells = Vec::with_capacity(required_series.len());
@@ -318,9 +323,7 @@ impl PreparedQuery {
                         &unscoped_cells,
                         self.needs_joined_text.then_some(joined.as_str()),
                         tags,
-                        original.and_then(|column| {
-                            column.get(row_idx).map(|text| (text, row_offset + row_idx))
-                        }),
+                        formats.row(row_idx, row_offset + row_idx)?,
                         &mut || job.check_cancelled(),
                     )?;
                 }
@@ -377,9 +380,10 @@ fn append_searchable(joined: &mut String, text: &str) {
 
 fn resolve_columns(column_names: &[String], requested: &[String]) -> Result<Vec<String>, AppError> {
     let mut resolved = Vec::new();
+    let mut seen = HashSet::new();
     for column in requested {
         let actual = resolve_column(column_names, column)?;
-        if !resolved.iter().any(|known| known == actual) {
+        if seen.insert(actual) {
             resolved.push(actual.to_string());
         }
     }
@@ -387,12 +391,7 @@ fn resolve_columns(column_names: &[String], requested: &[String]) -> Result<Vec<
 }
 
 fn resolve_column<'a>(column_names: &'a [String], column: &str) -> Result<&'a str, AppError> {
-    if let Some(name) = column_names.iter().find(|name| name.as_str() == column) {
-        return Ok(name.as_str());
-    }
-    column_names
-        .iter()
-        .find(|name| name.eq_ignore_ascii_case(column))
+    crate::import::columns::column_by_id(column_names, column, String::as_str)
         .map(String::as_str)
         .ok_or_else(|| AppError::Message(format!("Unknown column: {}", column)))
 }
