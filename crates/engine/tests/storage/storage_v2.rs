@@ -29,6 +29,8 @@ fn column(id: &str, label: &str, source: &str, order: usize) -> ColumnMeta {
         source: source.to_string(),
         source_position: None,
         source_occurrence: None,
+        origin: None,
+        alias: None,
         order,
     }
 }
@@ -138,13 +140,18 @@ fn load_returns_metadata_and_hides_internal_columns() {
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
     assert_eq!(loaded.columns, vec!["c000001", "c000002", "c000003"]);
     assert_eq!(
-        loaded.columns_meta,
-        vec![
-            column("c000001", "name", "name", 0),
-            column("c000002", "name", "alias", 1),
-            column("c000003", "__rowid", "__rowid", 2)
+        loaded
+            .columns_meta
+            .iter()
+            .map(|c| (c.label.as_str(), c.source.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("name (column 1)", "name"),
+            ("name (column 2)", "alias"),
+            ("__rowid", "__rowid")
         ]
     );
+    assert_eq!(loaded.columns_meta[1].alias.as_deref(), Some("name"));
     assert_eq!(
         loaded.columns_meta[2].label, "__rowid",
         "a data column may share a name with an internal column"

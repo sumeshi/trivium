@@ -42,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         diagnostics::SkippedRecordPreview,
         ops::import_report::SkippedRecord,
         ops::import_report::SkippedRecordsPage,
+        models::ColumnOrigin,
         models::ColumnMeta,
         models::ProjectMeta,
         models::ProjectSummary,

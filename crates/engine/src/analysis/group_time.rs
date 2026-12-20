@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::datetime::parse_datetime_nanos;
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ts_rs::TS)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
 pub enum GroupGranularity {
     #[default]

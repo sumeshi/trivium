@@ -505,6 +505,38 @@ fn projected_preset_columns_keep_their_original_occurrence() {
         .meta
         .id
     };
+    for (saved, target, id) in [
+        (
+            project("mixed.csv", "id,USER,user\n1,bob,alpha\n", &[(1, "USER")]),
+            project("plain.csv", "user,id\nalpha,1\n", &[]),
+            "c000002",
+        ),
+        (
+            project("empty.jsonl", r#"{"":"alpha","name":"x"}"#, &[]),
+            project("moved.jsonl", r#"{"name":"x","":"alpha"}"#, &[]),
+            "c000001",
+        ),
+    ] {
+        save_preset(
+            &store,
+            from_value(json!({
+                "projectId":saved,"destination":destination,"allowOverwrite":true,
+                "condition":{"column":id,"op":"eq","values":["alpha"]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let loaded = load_preset(&store, load_payload(Some(target), &destination)).unwrap();
+        let result = ops::rows::query_project_rows(
+            &store,
+            from_value(json!({
+                "projectId":target, "condition":loaded.condition
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result.total_filtered_rows, 1);
+    }
     let a = project("a.csv", "host,host,x\na,b,0\n", &[(0, "host"), (2, "x")]);
     let b = project("b.csv", "x,host,host\n0,a,b\n", &[(0, "x"), (2, "host")]);
     let mixed = project(
@@ -1460,5 +1492,38 @@ fn named_preset_search_preserves_matching_csv_and_json_fields() {
         .unwrap();
         assert_eq!(page.total_filtered_rows, 1);
         assert_eq!(page.rows[0].row_index, 0);
+    }
+}
+
+#[test]
+fn transformed_group_keys_cannot_swap_duplicate_source_columns() {
+    use serde_json::{from_value, json};
+    let (root, store) = common::workspace();
+    let destination = root.path().join("columns.json");
+    let path = root.path().join("source.csv");
+    for (data, granularity) in [
+        ("t,time,time\n1,2025-01-01,2025-01-02\n", "day"),
+        ("t,ip,ip\n1,bad,safe\n2\n", "exact"),
+    ] {
+        fs::write(&path, data).unwrap();
+        let source = ops::projects::create_project(
+            &store,
+            from_value(json!({
+                "path":path, "importOptions":{"recover":true}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let group = |column| {
+            ops::group::open_group_csv(&store, from_value(json!({
+            "projectId":source.meta.id, "groupColumns":[column], "groupGranularities":[granularity]
+        })).unwrap(), &trivium_engine::jobs::JobContext::none()).unwrap().meta.id
+        };
+        let first = group("c000002");
+        save_preset(&store, from_value(json!({
+            "projectId":first,"destination":destination,"allowOverwrite":true,"sortKey":"c000001"
+        })).unwrap()).unwrap();
+        assert!(load_preset(&store, load_payload(Some(group("c000002")), &destination)).is_ok());
+        assert!(load_preset(&store, load_payload(Some(group("c000003")), &destination)).is_err());
     }
 }

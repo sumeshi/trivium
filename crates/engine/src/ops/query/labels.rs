@@ -1,5 +1,7 @@
 //! Resolve search-bar column labels before projection, caching or evaluation.
 
+use std::{borrow::Cow, collections::HashMap};
+
 use crate::{
     error::AppError,
     models::ColumnMeta,
@@ -41,48 +43,83 @@ pub(super) fn unknown_sort_column(key: &str) -> AppError {
     AppError::Message(format!("Unknown sort column: {key:?}."))
 }
 
-pub(crate) fn resolve_search_column<'a>(
-    name: &str,
-    columns: &'a [ColumnMeta],
-) -> Result<Option<&'a ColumnMeta>, AppError> {
-    if crate::search::is_tag_scope(name) {
-        return Ok(None);
+/// Shared for a complete query or rule set. Source names for cell rules
+/// are exact, whereas text searches use Unicode case folding.
+pub(crate) struct ColumnIndex<'a> {
+    ids: HashMap<&'a str, &'a ColumnMeta>,
+    sources: HashMap<&'a str, Option<&'a ColumnMeta>>,
+    names: HashMap<Cow<'a, str>, (&'a ColumnMeta, Option<&'a ColumnMeta>)>,
+}
+
+impl<'a> ColumnIndex<'a> {
+    pub(crate) fn new(columns: &'a [ColumnMeta]) -> Self {
+        let mut index = Self {
+            ids: HashMap::new(),
+            sources: HashMap::new(),
+            names: HashMap::new(),
+        };
+        for c in columns {
+            index.ids.insert(&c.id, c);
+            index
+                .sources
+                .entry(&c.source)
+                .and_modify(|v| *v = None)
+                .or_insert(Some(c));
+            let short = c
+                .source
+                .strip_prefix('/')
+                .filter(|s| c.source_occurrence.is_some() && c.label.starts_with(s));
+            for name in [c.source.as_str(), c.label.as_str()]
+                .into_iter()
+                .chain(short)
+            {
+                let (first, other) = index.names.entry(fold_case(name)).or_insert((c, None));
+                if first.id != c.id && other.is_none() {
+                    *other = Some(c);
+                }
+            }
+        }
+        index
     }
-    // An empty scope has the tokenizer's joined-text meaning, even when the
-    // source contains an unnamed CSV header.
-    if name.is_empty() {
-        return Ok(None);
+
+    pub(crate) fn id(&self, id: &str) -> Option<&'a ColumnMeta> {
+        let id = if id.starts_with('C') {
+            Cow::Owned(id.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(id)
+        };
+        self.ids.get(id.as_ref()).copied()
     }
-    // Explicit IDs win even if another source happens to have that label.
-    if let Some(column) = columns
-        .iter()
-        .find(|column| column.id.eq_ignore_ascii_case(name))
-    {
-        return Ok(Some(column));
+
+    pub(crate) fn source(&self, name: &str) -> Option<Option<&'a ColumnMeta>> {
+        self.sources.get(name).copied()
     }
-    let folded = fold_case(name);
-    let mut matches = columns.iter().filter(|column| {
-        fold_case(&column.label) == folded || fold_case(&column.source) == folded
-            // Keep the short JSON name when the display label acquired a suffix.
-            || (column.source_occurrence.is_some() && column.source.strip_prefix('/').is_some_and(
-                |short| column.label.starts_with(short) && fold_case(short) == folded,
-            ))
-    });
-    let Some(first) = matches.next() else {
-        return Ok(None);
-    };
-    if let Some(other) = matches.find(|column| column.id != first.id) {
-        return Err(AppError::Message(format!(
-            "Ambiguous search column: {name}. Use an internal ID such as {} or {}.",
-            first.id, other.id
-        )));
+
+    pub(crate) fn resolve(&self, name: &str) -> Result<Option<&'a ColumnMeta>, AppError> {
+        if name.is_empty() || crate::search::is_tag_scope(name) {
+            return Ok(None);
+        }
+        if let Some(c) = self.id(name) {
+            return Ok(Some(c));
+        }
+        match self.names.get(&fold_case(name)) {
+            Some((first, Some(other))) => Err(AppError::Message(format!(
+                "Ambiguous search column: {name}. Use an internal ID such as {} or {}.",
+                first.id, other.id
+            ))),
+            Some((first, None)) => Ok(Some(*first)),
+            None => Ok(None),
+        }
     }
-    Ok(Some(first))
 }
 
 fn rewrite_scopes(input: &str, columns: &[ColumnMeta]) -> Result<String, AppError> {
+    let index = std::cell::OnceCell::new();
     rewrite_search_scopes(input, |scope, _quoted| {
-        resolve_search_column(scope, columns).map(|column| column.map(|column| column.id.as_str()))
+        index
+            .get_or_init(|| ColumnIndex::new(columns))
+            .resolve(scope)
+            .map(|column| column.map(|column| column.id.as_str()))
     })
 }
 
@@ -116,6 +153,8 @@ mod tests {
             source: source.into(),
             source_position: None,
             source_occurrence: None,
+            origin: None,
+            alias: None,
             order: 0,
         }
     }

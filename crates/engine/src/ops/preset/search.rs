@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::error::AppError;
 use crate::models::ColumnMeta;
-use crate::ops::query::resolve_search_column;
+use crate::ops::query::ColumnIndex;
 use crate::search::{fold_case, is_tag_scope, search_scopes};
 
 /// Reuse the query's binding rules without changing the user's search text.
@@ -11,18 +11,24 @@ pub(super) fn validate_qualified_search(
     columns: &[ColumnMeta],
     original: Option<&[ColumnMeta]>,
 ) -> Result<(), AppError> {
+    let current = std::cell::OnceCell::new();
+    let previous = std::cell::OnceCell::new();
     let mut checked = HashSet::new();
     for scope in search_scopes(search) {
         let column = scope.name;
         if column.is_empty() || is_tag_scope(column) || !checked.insert(column.to_owned()) {
             continue;
         }
-        let actual = resolve_search_column(column, columns)?
+        let actual = current
+            .get_or_init(|| ColumnIndex::new(columns))
+            .resolve(column)?
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
         let Some(original) = original else {
             continue;
         };
-        let saved = resolve_search_column(column, original)?
+        let saved = previous
+            .get_or_init(|| ColumnIndex::new(original))
+            .resolve(column)?
             .ok_or_else(|| AppError::Message(format!("Unknown preset search column: {column}")))?;
         let positional =
             actual.id.eq_ignore_ascii_case(column) || saved.id.eq_ignore_ascii_case(column);

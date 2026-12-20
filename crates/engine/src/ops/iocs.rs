@@ -3,10 +3,11 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::query::{resolve_search_column, rewrite_search_scopes};
+use super::query::{rewrite_search_scopes, ColumnIndex};
 use crate::{
     error::AppError,
     export::atomic::{validate_destination, write_atomically},
+    import::columns::is_positional_query_scope,
     ioc::{
         load_ioc_entries, prepare_ioc_entries_checked, read_ioc_csv, save_prepared_ioc_entries,
         write_ioc_csv_to_writer,
@@ -142,9 +143,10 @@ fn prepare_project_entries(
     meta: &ProjectMeta,
     entries: Vec<IocEntry>,
 ) -> Result<Vec<IocEntry>, AppError> {
+    let index = ColumnIndex::new(&meta.columns);
     let entries = prepare_ioc_entries_checked(entries, |rule, entry| {
         if let Some(cell) = &mut entry.cell {
-            let column = meta.column(&cell.column).ok_or_else(|| {
+            let column = index.id(&cell.column).ok_or_else(|| {
                 AppError::Message(format!(
                     "IOC rule {rule}: column {:?} was not found in this project.",
                     cell.column
@@ -153,7 +155,7 @@ fn prepare_project_entries(
             cell.column.clone_from(&column.id);
         }
         for scope in search_scopes(&entry.query) {
-            resolve_query_scope(scope.name, &meta.columns, rule)?;
+            resolve_query_scope(scope.name, &index, rule)?;
         }
         Ok(())
     })
@@ -172,8 +174,9 @@ fn prepare_csv_entries(
     entries: Vec<IocEntry>,
     direction: CsvColumns,
 ) -> Result<Vec<IocEntry>, AppError> {
+    let index = ColumnIndex::new(&meta.columns);
     prepare_ioc_entries_checked(entries, |rule, entry| {
-        prepare_csv_entry(entry, &meta.columns, &direction, rule)?;
+        prepare_csv_entry(entry, &index, &direction, rule)?;
         Ok(())
     })
     .map_err(AppError::from)
@@ -181,7 +184,7 @@ fn prepare_csv_entries(
 
 fn prepare_csv_entry(
     entry: &mut IocEntry,
-    columns: &[ColumnMeta],
+    columns: &ColumnIndex<'_>,
     direction: &CsvColumns,
     rule: usize,
 ) -> Result<(), AppError> {
@@ -192,8 +195,7 @@ fn prepare_csv_entry(
     let source = match direction {
         CsvColumns::Import => cell.column.as_str(),
         CsvColumns::Export => columns
-            .iter()
-            .find(|column| column.id.eq_ignore_ascii_case(&cell.column))
+            .id(&cell.column)
             .ok_or_else(|| {
                 AppError::Message(format!(
                     "IOC rule {rule}: column {:?} was not found in this project.",
@@ -208,17 +210,23 @@ fn prepare_csv_entry(
             "IOC rule {rule}: an unnamed source column cannot be shared through CSV."
         )));
     }
-    let mut matches = columns.iter().filter(|column| column.source == source);
-    let resolved = matches.next().ok_or_else(|| {
+    let resolved = columns.source(source).ok_or_else(|| {
         AppError::Message(format!(
             "IOC rule {rule}: source column {source:?} was not found in this project."
         ))
     })?;
-    if resolved.source_position.is_some() || matches.next().is_some() {
+    if resolved.is_some_and(|c| c.origin.is_some()) {
         return Err(AppError::Message(format!(
-            "IOC rule {rule}: source column {source:?} is ambiguous in this project."
+            "IOC rule {rule}: generated column {source:?} cannot be shared through CSV."
         )));
     }
+    let resolved = resolved
+        .filter(|c| c.source_position.is_none())
+        .ok_or_else(|| {
+            AppError::Message(format!(
+                "IOC rule {rule}: source column {source:?} is ambiguous in this project."
+            ))
+        })?;
     cell.column = match direction {
         CsvColumns::Import => resolved.id.clone(),
         CsvColumns::Export => source.to_string(),
@@ -228,7 +236,7 @@ fn prepare_csv_entry(
 
 fn prepare_csv_query(
     query: &str,
-    columns: &[ColumnMeta],
+    columns: &ColumnIndex<'_>,
     direction: &CsvColumns,
     rule: usize,
 ) -> Result<String, AppError> {
@@ -249,10 +257,7 @@ fn prepare_csv_query(
             if matches!(direction, CsvColumns::Import) {
                 return Err(unshareable());
             }
-            columns
-                .iter()
-                .find(|column| column.id.eq_ignore_ascii_case(scope))
-                .ok_or_else(unshareable)?
+            columns.id(scope).ok_or_else(unshareable)?
         } else {
             let Some(column) = resolve_query_scope(scope, columns, rule)? else {
                 return Ok(None);
@@ -283,7 +288,8 @@ fn prepare_csv_query(
         }
         let source = &column.source;
         if !is_portable_query_scope(source, quoted && !positional)
-            || !resolve_search_column(source, columns)
+            || !columns
+                .resolve(source)
                 .ok()
                 .flatten()
                 .is_some_and(|resolved| resolved.id == column.id)
@@ -305,13 +311,14 @@ fn prepare_csv_query(
 
 fn resolve_query_scope<'a>(
     scope: &str,
-    columns: &'a [ColumnMeta],
+    columns: &ColumnIndex<'a>,
     rule: usize,
 ) -> Result<Option<&'a ColumnMeta>, AppError> {
     if scope.is_empty() || is_tag_scope(scope) {
         return Ok(None);
     }
-    resolve_search_column(scope, columns)
+    columns
+        .resolve(scope)
         .map_err(|error| AppError::Message(format!("IOC rule {rule}: {error}")))?
         .map(Some)
         .ok_or_else(|| {
@@ -319,18 +326,6 @@ fn resolve_query_scope<'a>(
                 "IOC rule {rule}: unknown query column {scope:?} in this project."
             ))
         })
-}
-
-fn is_positional_query_scope(scope: &str) -> bool {
-    let [b'c' | b'C', digits @ ..] = scope.as_bytes() else {
-        return false;
-    };
-    // IDs are one-based and padded to six digits. Other c-prefixed names
-    // remain ordinary source names.
-    digits.len() >= 6
-        && (digits.len() == 6 || digits[0] != b'0')
-        && digits.iter().all(u8::is_ascii_digit)
-        && digits.iter().any(|&digit| digit != b'0')
 }
 
 fn is_portable_query_scope(scope: &str, quoted: bool) -> bool {

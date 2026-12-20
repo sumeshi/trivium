@@ -17,12 +17,16 @@ pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<Stri
         .map(|column| {
             let header = if keep_pointers || column.source.is_empty() {
                 &column.source
-            } else if !column.needs_source_identity() {
-                &column.label
+            } else if let Some(alias) = &column.alias {
+                alias
             } else if source.is_json() {
                 column.source.strip_prefix('/').unwrap_or(&column.source)
-            } else {
+            } else if column.needs_source_identity()
+                || crate::import::columns::reserved(&column.source)
+            {
                 &column.source
+            } else {
+                &column.label
             };
             (&column.id, header)
         })

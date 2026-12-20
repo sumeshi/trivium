@@ -120,6 +120,8 @@ mod tests {
                 source: name.into(),
                 source_position: None,
                 source_occurrence: None,
+                origin: None,
+                alias: None,
                 order: 0,
             };
             BatchDataWriter::create(&path, &[column], id, false)?.finish()

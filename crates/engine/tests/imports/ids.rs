@@ -624,3 +624,35 @@ fn source_record_numbers_survive_csv_and_json_import() {
     let json_id = create(&store, &json_path, None).meta.id;
     assert_eq!(source_records(&store, json_id), vec![1, 2]);
 }
+
+#[test]
+fn displayed_names_are_unambiguous_query_scopes_even_when_headers_are_reserved() {
+    let (root, store) = common::workspace();
+    for (file, data) in [
+        (
+            "reserved.csv",
+            "foo,c000001,@tag,  ,\u{feff}\nouter,inner,third,a,b\n",
+        ),
+        ("nested.jsonl", r#"{"host":"outer","":{"host":"inner"}}"#),
+    ] {
+        let path = root.path().join(file);
+        fs::write(&path, data).unwrap();
+        let meta = create(&store, &path, None).meta;
+        if file.ends_with(".csv") {
+            assert_eq!(meta.import_report.as_ref().unwrap().generated_columns, 2);
+        }
+        for (column, value) in meta
+            .columns
+            .iter()
+            .zip(["outer", "inner", "third", "a", "b"])
+        {
+            let search = format!(r#""{}":{value}"#, column.label);
+            let result = query(
+                &store,
+                meta.id,
+                serde_json::from_value(json!({"search": search})).unwrap(),
+            );
+            assert_eq!(result.total_filtered_rows, 1, "{search}");
+        }
+    }
+}

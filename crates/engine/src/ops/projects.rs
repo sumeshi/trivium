@@ -324,6 +324,11 @@ fn create_project_impl(
     // CSV and JSON parsers may wrap a cancelled reader as a parse error.
     job.check_cancelled()?;
     let mut imported = imported?;
+    if temporary && source_format == "csv" {
+        for column in &mut imported.columns {
+            column.origin = Some(crate::models::ColumnOrigin::Computed);
+        }
+    }
     diagnostics.finish(imported.report.issue_count)?;
     imported.report.full_diagnostics = Some(true);
     imported.report.diagnostics_project_id = Some(project_id);

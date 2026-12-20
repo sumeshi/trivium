@@ -7,6 +7,18 @@ use uuid::Uuid;
 
 use crate::{analysis::datetime::DateTimeFormat, error::AppError};
 
+/// Generated names are local to their result, never portable source headers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnOrigin {
+    Generated,
+    Computed,
+    Group {
+        source: String,
+        granularity: crate::analysis::group_time::GroupGranularity,
+    },
+}
+
 /// Where a data column came from and how it is displayed.
 ///
 /// Internal ids (`c000001`) keep query addressing separate from display labels
@@ -27,19 +39,37 @@ pub struct ColumnMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_occurrence: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<ColumnOrigin>,
+    /// Saved custom heading when the display name needs disambiguation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub alias: Option<String>,
     /// Zero-based position in storage.
     pub order: usize,
 }
 
-pub(crate) type SourceKey<'a> = (&'a str, Option<usize>, Option<usize>);
+pub(crate) type SourceKey<'a> = (
+    &'a str,
+    Option<&'a ColumnOrigin>,
+    Option<usize>,
+    Option<usize>,
+);
 
 impl ColumnMeta {
     pub(crate) fn source_key(&self) -> SourceKey<'_> {
-        (&self.source, self.source_position, self.source_occurrence)
+        // A case-only collision affects searches, not an exact source match.
+        (
+            &self.source,
+            self.origin.as_ref(),
+            self.source_position,
+            self.source_position.and(self.source_occurrence),
+        )
     }
 
     pub(crate) fn needs_source_identity(&self) -> bool {
-        self.source_position.is_some() || self.source_occurrence.is_some()
+        self.origin.is_some() || self.source_position.is_some() || self.source_occurrence.is_some()
     }
 }
 

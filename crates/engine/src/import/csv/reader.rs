@@ -250,7 +250,8 @@ pub(super) fn prepare(
             super::NO_READABLE_COLUMNS.into(),
         ));
     }
-    let generated = |index: usize| !options.has_headers || headers[index].is_empty();
+    let generated =
+        |index: usize| !options.has_headers || crate::import::columns::blank(&headers[index]);
     let sources: Vec<_> = headers
         .iter()
         .enumerate()
@@ -263,6 +264,11 @@ pub(super) fn prepare(
         })
         .collect();
     let mut columns = crate::import::columns::identify(&sources, false);
+    for column in &mut columns {
+        if !options.has_headers || column.order >= original_width {
+            column.origin = Some(crate::models::ColumnOrigin::Generated);
+        }
+    }
     let source_indices = options.select_columns(&mut columns, original_width)?;
     report.generated_columns = source_indices.iter().filter(|&&i| generated(i)).count();
     Ok(Prepared {

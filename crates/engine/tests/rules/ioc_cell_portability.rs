@@ -850,3 +850,34 @@ fn query_ioc_csv_exports_json_display_names_as_source_pointers() {
     );
     assert_eq!(fixture.snapshot(alias_only.id), before);
 }
+
+#[test]
+fn computed_and_generated_columns_cannot_take_the_place_of_omitted_headers() {
+    let fixture = Fixture::new();
+    let rules = fixture.root.path().join("rules.csv");
+    let source = fixture.case("source.csv", "host,Count,column 1\na,1,1\na,1,1\nb,2,2\n");
+    let path = fixture.root.path().join("projected.csv");
+    fs::write(&path, "host,Count\na,1\na,1\nb,2\n").unwrap();
+    let project = |options: Value| {
+        create_project(
+            &fixture.store,
+            serde_json::from_value(serde_json::json!({"path":path,"importOptions":options}))
+                .unwrap(),
+        )
+        .unwrap()
+        .meta
+    };
+    let projected = project(serde_json::json!({"excludedColumns":[[1,"Count"]]}));
+    let grouped = fixture.group(&projected, &["host"], None);
+    let generated = project(serde_json::json!({"hasHeaders":false}));
+    for (target, name) in [(&grouped, "Count"), (&generated, "column 1")] {
+        assert!(target.columns.iter().any(|c| c.source == name));
+        for rule in [
+            cell(column(&source, name), "2"),
+            query_rule(&format!(r#""{name}":2"#)),
+        ] {
+            fixture.export(source.id, &rules, vec![rule]).unwrap();
+            assert!(fixture.import(target.id, &rules).is_err());
+        }
+    }
+}

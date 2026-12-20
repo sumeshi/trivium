@@ -13,7 +13,7 @@ use crate::{
 };
 
 use super::{build_tree, BTreeMap, GroupTreeNode, GroupTreePayload, ResultRequest};
-use crate::ops::derived_csv;
+use crate::ops::derived_csv::{self, Field};
 
 const GROUP_CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
     bytes: 64 * 1024 * 1024,
@@ -80,13 +80,13 @@ pub fn open_group_csv(
     )?;
     sort_tree(&mut result.nodes, payload.sort_by, payload.sort_direction);
     let missing_labels = missing_labels(&result.nodes, result.columns.len());
-    let headers = group_headers(
+    let (headers, fields) = group_headers(
         &source,
         &result.columns,
         &granularities,
         &missing_labels,
         include_times,
-    );
+    )?;
     let source_name = source.source_file_name.as_deref().unwrap_or(&source.name);
     let filename = format!("groups-{}.csv", derived_csv::safe_name(&source.name));
     let description = format!(
@@ -125,26 +125,28 @@ pub fn open_group_csv(
             Ok(types)
         },
     )?;
-    let source_columns = result.columns.iter().enumerate().map(|(index, id)| {
-        (granularities.get(index).copied().unwrap_or_default() == GroupGranularity::Exact)
-            .then_some(id)
-    });
-    derived_csv::finish_result(store, &source, grouped, source_columns, None, job)
+    derived_csv::finish_result(store, &source, grouped, fields, None, job)
 }
 
-fn group_headers(
-    source: &ProjectMeta,
+fn group_headers<'a>(
+    source: &'a ProjectMeta,
     columns: &[String],
     granularities: &[GroupGranularity],
     missing_labels: &[Option<String>],
     include_times: bool,
-) -> Vec<String> {
+) -> Result<(Vec<String>, Vec<Field<'a>>), AppError> {
+    let mut fields = Vec::with_capacity(columns.len());
     let mut headers = data_headers(source, columns);
     let mut generated = GeneratedHeaders::new(source);
     // Portable rules must not match a synthesized label as an original cell.
     for (index, header) in headers.iter_mut().enumerate() {
-        let kind = match granularities.get(index).copied().unwrap_or_default() {
-            GroupGranularity::Exact if missing_labels[index].is_none() => continue,
+        let column = source.require_column(&columns[index])?;
+        let granularity = granularities.get(index).copied().unwrap_or_default();
+        let kind = match granularity {
+            GroupGranularity::Exact if missing_labels[index].is_none() => {
+                fields.push(Field::Original(column));
+                continue;
+            }
             GroupGranularity::Exact => "group",
             GroupGranularity::Year => "year UTC",
             GroupGranularity::Month => "month UTC",
@@ -152,14 +154,22 @@ fn group_headers(
             GroupGranularity::Hour => "hour UTC",
             GroupGranularity::Minute => "minute UTC",
         };
-        *header = generated.grouped(header, kind);
+        fields.push(Field::Group(column, granularity));
+        let name = if column.needs_source_identity()
+            && crate::annotation_columns::possible_annotation(header).is_none()
+        {
+            &column.label
+        } else {
+            header.as_str()
+        };
+        *header = generated.grouped(name, kind);
     }
     headers.push(generated.metric("Count"));
     if include_times {
         headers.push(generated.metric("First seen"));
         headers.push(generated.metric("Last seen"));
     }
-    headers
+    Ok((headers, fields))
 }
 
 fn is_missing(node: &GroupTreeNode) -> bool {

@@ -200,7 +200,14 @@ pub fn preview_import_from_path_with_job(
         result.column_labels =
             crate::import::columns::identify(&result.column_sources, format != "csv")
                 .into_iter()
-                .filter(|column| column.needs_source_identity())
+                .filter(|c| {
+                    c.label
+                        != if format == "csv" {
+                            &c.source
+                        } else {
+                            c.source.strip_prefix('/').unwrap_or(&c.source)
+                        }
+                })
                 .map(|column| (column.order, column.label))
                 .collect();
     }

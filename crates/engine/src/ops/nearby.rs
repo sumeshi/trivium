@@ -164,8 +164,8 @@ pub(super) fn open_source_rows(
         )?
     };
     // The first output field is the source row number.
-    let source_columns =
-        std::iter::once(None).chain(source.columns.iter().map(|col| Some(&col.id)));
+    let source_columns = std::iter::once(derived_csv::Field::Computed)
+        .chain(source.columns.iter().map(derived_csv::Field::Original));
     derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)
 }
 
@@ -215,18 +215,22 @@ fn nearby_rows(
 }
 
 fn source_row_label(source: &ProjectMeta, json: bool) -> String {
+    use crate::search::fold_case;
+    let mut reserved = std::collections::HashSet::new();
+    for c in &source.columns {
+        reserved.insert(fold_case(&c.label));
+        reserved.insert(fold_case(&c.source));
+        if json {
+            if let Some(key) = c.source.split('/').nth(1) {
+                reserved.insert(fold_case(key));
+            }
+        }
+    }
     let mut trace = "Source row".to_string();
     let mut suffix = 2;
-    while source.columns.iter().any(|column| {
-        column.label.eq_ignore_ascii_case(&trace)
-            || column.source.eq_ignore_ascii_case(&trace)
-            || (json
-                && column
-                    .source
-                    .split('/')
-                    .nth(1)
-                    .is_some_and(|key| key.eq_ignore_ascii_case(&trace)))
-    }) {
+    while reserved.contains(&fold_case(&trace))
+        || (json && reserved.contains(&fold_case(&format!("/{trace}"))))
+    {
         trace = format!("Source row ({suffix})");
         suffix += 1;
     }
@@ -240,6 +244,8 @@ fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {
         source: format!("/{trace}"),
         source_position: None,
         source_occurrence: None,
+        origin: Some(crate::models::ColumnOrigin::Computed),
+        alias: None,
         order: 0,
     };
     std::iter::once(provenance)

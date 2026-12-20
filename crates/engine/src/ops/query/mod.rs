@@ -11,7 +11,7 @@ mod target;
 #[cfg(feature = "test-support")]
 mod test_support;
 
-pub(super) use labels::{resolve_search_column, rewrite_search_scopes};
+pub(super) use labels::{rewrite_search_scopes, ColumnIndex};
 pub use locate::{
     locate_project_row, locate_project_row_with_job, LocateRowPayload, LocateRowResponse,
 };

@@ -93,6 +93,7 @@ complete: boolean, };
 export type SkippedRecordPreview = { text: string, truncated: boolean, };
 export type SkippedRecord = { sourceRecord: number | null, reason: string, preview: SkippedRecordPreview | null, };
 export type SkippedRecordsPage = { records: Array<SkippedRecord>, nextCursor: number | null, };
+export type ColumnOrigin = "generated" | "computed" | { "group": { source: string, granularity: GroupGranularity, } };
 export type ColumnMeta = {
 /**
  * Internal column id, such as `c000001`.
@@ -113,7 +114,11 @@ source_position?: number,
 /**
  * Exact occurrence before exclusions, for names ambiguous in search.
  */
-source_occurrence?: number,
+source_occurrence?: number, origin?: ColumnOrigin,
+/**
+ * Saved custom heading when the display name needs disambiguation.
+ */
+alias?: string,
 /**
  * Zero-based position in storage.
  */
