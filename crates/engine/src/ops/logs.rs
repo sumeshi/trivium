@@ -111,7 +111,7 @@ pub fn open_logs_csv(
     let mut events = Vec::new();
     let mut remaining = LIMIT.bytes;
     for (index, log) in logs.iter().enumerate() {
-        let source = log.query.resolve(store, job)?;
+        let mut source = log.query.resolve(store, job)?;
         let time = log.query.time_column(&source.meta)?;
         if time
             .iter()
@@ -133,10 +133,12 @@ pub fn open_logs_csv(
             if logs.len() != 1 {
                 return Err(AppError::Message("Choose a timestamp for each log.".into()));
             }
+            let flags = source.take_annotations(store, job)?;
             return super::nearby::open_source_rows(
                 store,
                 &source.meta,
                 &source.ids,
+                flags,
                 "matches",
                 format!("{} matches in {}", source.ids.len(), log.name),
                 job,

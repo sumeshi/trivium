@@ -132,21 +132,20 @@ impl AnalysisSource {
         Ok(())
     }
 
-    pub fn annotations(
-        &self,
+    pub fn take_annotations(
+        &mut self,
         store: &ProjectsStore,
         job: &JobContext,
-    ) -> Result<Cow<'_, HashMap<usize, FlagEntry>>, AppError> {
-        match &self.flags {
-            Some(flags) => Ok(Cow::Borrowed(flags)),
+    ) -> Result<HashMap<usize, FlagEntry>, AppError> {
+        match self.flags.take() {
+            Some(flags) => Ok(flags),
             None => selected_annotations(
                 store,
                 &self.meta,
                 &self.ids,
                 Some(self.annotation_version),
                 job,
-            )
-            .map(Cow::Owned),
+            ),
         }
     }
 
@@ -274,13 +273,22 @@ pub(super) fn selected_annotations(
             "Annotations changed. Refresh the results and try again.".into(),
         ));
     }
-    if ids.len() <= super::util::DEFAULT_PAGE_SIZE {
-        return Ok(storage::load_page_flags_on(&tx, ids, |_| Ok(()))?);
+    scoped_annotations(&tx, meta.total_records, Some(ids), job)
+}
+
+pub(super) fn scoped_annotations(
+    tx: &rusqlite::Transaction<'_>,
+    total: usize,
+    ids: Option<&[usize]>,
+    job: &JobContext,
+) -> Result<HashMap<usize, FlagEntry>, AppError> {
+    if let Some(ids) = ids.filter(|ids| ids.len() <= super::util::DEFAULT_PAGE_SIZE) {
+        return Ok(storage::load_page_flags_on(tx, ids, |_| Ok(()))?);
     }
-    let selected = SelectedRows::new(meta.total_records, ids);
-    Ok(storage::load_matching_flags_on(&tx, |id| {
+    let selected = ids.map(|ids| SelectedRows::new(total, ids));
+    Ok(storage::load_matching_flags_on(tx, |id| {
         job.check_cancelled()?;
-        Ok(selected.contains(id))
+        Ok(selected.as_ref().is_none_or(|rows| rows.contains(id)))
     })?)
 }
 

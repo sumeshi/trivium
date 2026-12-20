@@ -67,15 +67,15 @@ pub fn histogram_with_job(
         filters: payload.filters,
         ..Default::default()
     };
-    let source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
+    let mut source = AnalysisSource::open(store, payload.project_id, &spec, job)?;
     let projection = source.columns(std::slice::from_ref(&payload.column), "histogram")?;
+    let flags = source.take_annotations(store, job)?;
     let column = source.read_column(&projection[0], job)?;
     let kind = source.column_kind(&column, payload.as_datetime, job)?;
     let range = payload
         .range
         .as_ref()
         .map(|range| (range.min.as_str(), range.max.as_str()));
-    let flags = source.annotations(store, job)?;
     histogram_series_annotated_kind(
         &projection[0],
         &column.series,

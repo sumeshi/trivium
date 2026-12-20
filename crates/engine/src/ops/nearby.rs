@@ -14,7 +14,7 @@ use crate::{
     analysis::{datetime::DateTimeFormat, temporal::datetime_value_nanos},
     error::AppError,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectMeta, ProjectSummary},
+    models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
     project_io::{
         read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
     },
@@ -91,6 +91,7 @@ pub fn open_nearby_csv(
         store,
         &source,
         &rows,
+        super::analysis_data::selected_annotations(store, &source, &rows, None, job)?,
         &format!("nearby-{}m-{}", payload.minutes, source_row),
         description,
         job,
@@ -101,12 +102,12 @@ pub(super) fn open_source_rows(
     store: &ProjectsStore,
     source: &ProjectMeta,
     rows: &[usize],
+    mut flags: HashMap<usize, FlagEntry>,
     prefix: &str,
     description: String,
     job: &JobContext,
 ) -> Result<ProjectSummary, AppError> {
     let path = store.project_dir(&source.id).join("data.parquet");
-    let mut flags = super::analysis_data::selected_annotations(store, source, rows, None, job)?;
     let mut remapped = HashMap::new();
     for (position, original) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {

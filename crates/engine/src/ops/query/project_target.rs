@@ -149,10 +149,12 @@ pub(in crate::ops) fn ordered_rows(
                 flags: None,
             });
         }
-        Some(storage::load_matching_flags_on(&tx, |_| {
-            job.check_cancelled()?;
-            Ok(true)
-        })?)
+        Some(crate::ops::analysis_data::scoped_annotations(
+            &tx,
+            meta.total_records,
+            within.map(|result| result.ids.as_slice()),
+            job,
+        )?)
     } else {
         None
     };

@@ -215,7 +215,7 @@ pub fn export_project_with_job(
     };
     let reader = source.selected_reader(&projection)?;
     let flags = include_annotations
-        .then(|| source.annotations(store, job))
+        .then(|| source.take_annotations(store, job))
         .transpose()?;
     let source_order = source.ids.windows(2).all(|ids| ids[0] < ids[1]);
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");

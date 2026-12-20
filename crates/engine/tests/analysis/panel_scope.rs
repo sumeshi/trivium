@@ -350,6 +350,53 @@ fn timeline_reuses_bookmarked_matches_only_for_the_same_literal_and_revision() {
         .unwrap();
     assert_eq!(count("alpha").expected_count, 2);
     assert_eq!(open(current).unwrap().meta.total_records, 2);
+    // Neither cold search needs the damaged entry outside its literal matches.
+    assert_eq!(count("row1").expected_count, 1);
+    assert_eq!(count("absent").expected_count, 0);
+}
+
+#[test]
+fn opening_matches_copies_the_annotations_that_selected_the_rows() {
+    use trivium_engine::jobs::{queue_job, JobKind, ProgressFn};
+
+    let (_root, store, project_id, _) = setup();
+    bookmark(&store, project_id, 0);
+    let query = LogQuery {
+        project_id,
+        time: None,
+        literal: String::new(),
+        filters: QueryFilters {
+            bookmarked_only: Some(true),
+            ..Default::default()
+        },
+    };
+    let preview = LogCount {
+        expected_count: 1,
+        expected_result_token: None,
+        expected_datetime_formats: Default::default(),
+    };
+    let other = store.clone();
+    let change: ProgressFn = std::sync::Arc::new(move |progress| {
+        if progress.message.as_deref() == Some("Evaluating query") {
+            update_annotation(
+                &other,
+                UpdateAnnotationPayload {
+                    project_id,
+                    row_index: 0,
+                    patch: AnnotationPatch {
+                        bookmarked: Some(false),
+                        ..Default::default()
+                    },
+                },
+            )
+            .unwrap();
+        }
+    });
+    let guard = queue_job(JobKind::Analysis, Some(project_id)).unwrap();
+    let job = JobContext::with_job(guard, Some(change));
+    let result = open_logs_csv(&store, timeline_input(query, preview, vec![]), &job).unwrap();
+    assert!(!common::rows(&store, project_id)[0].bookmarked);
+    assert!(common::rows(&store, result.meta.id)[0].bookmarked);
 }
 
 #[test]
