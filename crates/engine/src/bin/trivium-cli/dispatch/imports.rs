@@ -67,10 +67,7 @@ pub(super) fn create(store: &ProjectsStore, request: Import) -> Result<ProjectSu
     let mut payload = request.payload;
     if let Some(selection) = request.selection {
         let options = payload.import_options.get_or_insert_default();
-        if !options.expected_columns.is_empty()
-            || options.expected_header_width.is_some()
-            || !options.excluded_columns.is_empty()
-        {
+        if options.has_column_selection() {
             return Err(AppError::Message(
                 "Use columnSelection or named columns, not both.".into(),
             ));

@@ -33,7 +33,7 @@ export const importColumnCount = ({ sources, excluded, check }: ImportColumns) =
 export function sameSources(a: ColumnLayout, b: ColumnLayout, allowResize = false) {
   return a.csvHeaderWidth === b.csvHeaderWidth
     && (allowResize || a.sources.length === b.sources.length)
-    && a.sources.every((name, index) => index >= b.sources.length || name === b.sources[index]);
+    && (a.sources === b.sources || a.sources.every((name, index) => index >= b.sources.length || name === b.sources[index]));
 }
 
 export function recheckedSelection(selection: ImportColumns, layout: ColumnLayout): ImportColumns | undefined {
@@ -43,21 +43,18 @@ export function recheckedSelection(selection: ImportColumns, layout: ColumnLayou
   return { ...layout, sources, excluded: selection.excluded };
 }
 
-export function createColumnRecheck() {
+export function createColumnPool() {
   const layouts = new Map<string, ColumnLayout[]>();
-  return (selection: ImportColumns, sample: ImportPreview) => {
-    const checked = recheckedSelection(selection, columnLayout(sample));
-    if (!checked) return;
+  return (selection: ImportColumns): ImportColumns => {
     // Recovery can split or merge layouts. Compare the resulting names without copying long JSON paths.
-    const key = checked.sources[checked.sources.length - 1];
+    const key = selection.sources[selection.sources.length - 1];
     const candidates = layouts.get(key) ?? [];
-    const match = candidates.find(other => sameSources(other, checked));
-    if (match) checked.sources = match.sources;
-    else {
-      candidates.push(checked);
+    const match = candidates.find(other => sameSources(other, selection));
+    if (!match) {
+      candidates.push(selection);
       layouts.set(key, candidates);
     }
-    return checked;
+    return match && match.sources !== selection.sources ? { ...selection, sources: match.sources } : selection;
   };
 }
 

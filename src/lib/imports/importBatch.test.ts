@@ -176,11 +176,11 @@ test("column selections survive retries and block imports until a changed schema
 test("a changed header blocks import even when excluded names still match, and restoring it keeps choices", async () => {
   const { controller, backend, calls } = fixture();
   backend.previewImport = async ({ importOptions }) => ({
-    columnSources: [importOptions?.hasHeaders ? "user" : "column 1", "column 2"],
+    columnSources: ["column 1", "column 2"], csvHeaderWidth: importOptions?.hasHeaders ? 2 : 0,
     columns: [], rows: [], truncated: false, warnings: [], encoding: "utf-8", bom: false, suggestedDelimiter: null,
   });
   controller.setPendingFiles(["a.csv"]);
-  controller.setPendingColumns(["a.csv"], { sources: ["user", "column 2"], excluded: [[1, "column 2"]] });
+  controller.setPendingColumns(["a.csv"], { sources: ["column 1", "column 2"], csvHeaderWidth: 2, excluded: [[1, "column 2"]] });
   const options = get(controller.state).pendingImportOptions;
   controller.setPendingImportOptions({ ...options, hasHeaders: false });
   await turn();
@@ -189,6 +189,7 @@ test("a changed header blocks import even when excluded names still match, and r
   await turn();
   await controller.createProjects();
   assert.deepEqual(calls[0].importOptions?.excludedColumns, [[1, "column 2"]]);
+  assert.equal(calls[0].importOptions?.expectedHeaderWidth, 2);
   controller.dispose();
 });
 
@@ -616,7 +617,9 @@ test("recovery refreshes selected source widths without losing exclusions or ove
   held.resolve();
   await turn();
   assert.equal(get(controller.canCreateProject), true);
-  assert.deepEqual([...get(controller.state).pendingColumns.values()], [
+  const updated = [...get(controller.state).pendingColumns.values()];
+  assert.equal(updated[0].sources, updated[1].sources);
+  assert.deepEqual(updated, [
     { sources: ["role", "host", "column 3"], excluded: [[0, "role"], [1, "host"]] }, { sources: ["role", "host", "column 3"], excluded: [[0, "role"]] },
   ]);
   controller.dispose();

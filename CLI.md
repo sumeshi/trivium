@@ -67,7 +67,7 @@ Automatic encoding uses the BOM or defaults to UTF-8. Specify `windows-1252` or 
 
 To omit columns, run `preview_import` and pass `"columnSelection":{"schema":"<columnSchema>","exclude":[2,5]}` to `import`. Indices are zero-based in `columnSources`. Use the same import settings. The CLI verifies the sampled column order and keeps fields outside the sample.
 
-For selection by name, use `importOptions.expectedColumns` (the full `columnSources` array) and `importOptions.excludedColumns` (pairs such as `[[2,"/event/payload"]]`) instead.
+For selection by name, set `importOptions.expectedColumns` to `columnSources` and `importOptions.excludedColumns` to pairs such as `[[2,"/event/payload"]]`. For CSV, copy `csvHeaderWidth` to `importOptions.expectedHeaderWidth` so generated names stay distinct from real headers.
 
 ### Search and paging
 

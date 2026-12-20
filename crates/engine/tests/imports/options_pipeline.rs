@@ -171,10 +171,14 @@ fn excluding_csv_fields_preserves_original_width_checks_and_recovery() {
     fs::write(&path, "a,ignored,1\nb,unused\nc,hidden,3,late\n").unwrap();
     let mut options = ImportOptions {
         has_headers: false,
+        expected_header_width: Some(0),
         expected_columns: vec!["column 1".into(), "column 2".into(), "column 3".into()],
         excluded_columns: vec![(1, "column 2".into())],
         ..Default::default()
     };
+    let changed = root.path().join("wider.csv");
+    fs::write(&changed, "a,ignored,1,extra\n").unwrap();
+    assert!(create_project(&store, payload(&changed, Some(options.clone()))).is_err());
     assert!(create_project(&store, payload(&path, Some(options.clone()))).is_err());
     options.recover = true;
     let project = create_project(&store, payload(&path, Some(options))).unwrap();

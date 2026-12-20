@@ -62,6 +62,12 @@ fn selection_mismatch() -> AppError {
 }
 
 impl ImportOptions {
+    pub fn has_column_selection(&self) -> bool {
+        !self.excluded_columns.is_empty()
+            || !self.expected_columns.is_empty()
+            || self.expected_header_width.is_some()
+    }
+
     pub(crate) fn selected_indices<T>(
         &self,
         columns: &[T],
@@ -83,15 +89,16 @@ impl ImportOptions {
     pub(super) fn select_columns(
         &self,
         columns: &mut Vec<ColumnMeta>,
-        header_width: Option<usize>,
+        original_width: Option<usize>,
     ) -> Result<Vec<usize>, AppError> {
         // Only JSON fields and generated recovery columns can extend a sample.
         let expected = &self.expected_columns;
+        let header_width = original_width.map(|width| if self.has_headers { width } else { 0 });
         if self.expected_header_width.is_some() && self.expected_header_width != header_width {
             return Err(selection_mismatch());
         }
         if !expected.is_empty()
-            && (header_width.unwrap_or_default() > expected.len()
+            && (original_width.unwrap_or_default() > expected.len()
                 || expected.len() > columns.len()
                 || expected
                     .iter()

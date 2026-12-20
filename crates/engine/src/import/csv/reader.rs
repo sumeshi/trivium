@@ -269,12 +269,7 @@ pub(super) fn prepare(
             column.origin = Some(crate::models::ColumnOrigin::Generated);
         }
     }
-    let header_width = if options.has_headers {
-        original_width
-    } else {
-        0
-    };
-    let source_indices = options.select_columns(&mut columns, Some(header_width))?;
+    let source_indices = options.select_columns(&mut columns, Some(original_width))?;
     report.generated_columns = source_indices.iter().filter(|&&i| generated(i)).count();
     Ok(Prepared {
         source_width: headers.len(),
