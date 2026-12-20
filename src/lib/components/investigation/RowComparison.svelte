@@ -8,7 +8,6 @@
   import type { LoadProjectResponse } from '../../types';
   import type { RowTarget } from '../../analysis/logs';
   import { groupRows, difference, differs, type ComparedRow } from '../../analysis/compare';
-  import { incompleteParents } from '../../columns/jsonParents';
   import { columnPickerLabels } from '../../columns/columnLabelFilter';
   import { createPanelRequest } from '../../panelRequest';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
@@ -21,7 +20,7 @@
   const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, project } = projectDetail;
-  const parents = project.meta.json_parents;
+  const children = project.meta.json_parents?.flatMap(parent => parent.children) ?? [];
   const labels = columnPickerLabels(columns, project.meta.columns);
   const projectId = project.meta.id;
   const pageSize = 8;
@@ -32,14 +31,14 @@
   let onlyChanges = true, loading = false, error = '';
   let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
-  function loadRows(maskedParents: string[]) {
+  function loadRows(ignoredColumns: string[]) {
     const target = rows.length
       ? { scope: 'selected' as const, rowIndices: rows.map(row => row.index) }
       : { ...selectionTarget('selected', selection),
           ...(selection.all && { total: selection.all.total, ...get(workspace.appliedFilters),
             sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection) }) };
     void request.run(() => reads.run('rows', backend, requestId => backend.getComparisonRows({
-      projectId, requestId, ...target, maskedParents,
+      projectId, requestId, ...target, ignoredColumns,
     })), result => {
       if (!rows.length) baselineRow = result[0]?.index ?? 0;
       rows = result;
@@ -47,15 +46,11 @@
   }
   onMount(() => loadRows([]));
 
-  function masks(excluded: Set<string>) {
-    if (!parents?.length || !excluded.size) return [];
-    return incompleteParents(parents, columns.filter(id => !excluded.has(id)), "compare").map(p => p.id);
-  }
   function applyIgnored(next: Set<string>) {
-    const before = masks(ignored);
-    const after = masks(next);
+    if (children.some(id => ignored.has(id) !== next.has(id))) {
+      loadRows(children.filter(id => next.has(id)));
+    }
     ignored = next;
-    if (before.length !== after.length || after.some((id, i) => id !== before[i])) loadRows(after);
   }
   let observer: IntersectionObserver | undefined;
   let inView = new Set<string>();

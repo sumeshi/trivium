@@ -3,33 +3,37 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use crate::{models::ProjectMeta, search::fold_case};
+use crate::{
+    models::{ColumnMeta, ProjectMeta},
+    search::fold_case,
+};
 
-pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<String> {
+fn column_headers(source: &ProjectMeta) -> impl Iterator<Item = (&ColumnMeta, &str)> {
     // Dropping the leading slash of //host would turn it into another field's /host.
     let keep_pointers = source
         .columns
         .iter()
         .any(|column| column.source == "/" || column.source.starts_with("//"));
-    let headers: HashMap<_, _> = source
-        .columns
-        .iter()
-        .map(|column| {
-            let header = if keep_pointers || column.source.is_empty() {
-                &column.source
-            } else if let Some(alias) = &column.alias {
-                alias
-            } else if source.is_json() {
-                column.source.strip_prefix('/').unwrap_or(&column.source)
-            } else if column.needs_source_identity()
-                || crate::import::columns::reserved(&column.source)
-            {
-                &column.source
-            } else {
-                &column.label
-            };
-            (&column.id, header)
-        })
+    source.columns.iter().map(move |column| {
+        let header = if keep_pointers || column.source.is_empty() {
+            &column.source
+        } else if let Some(alias) = &column.alias {
+            alias
+        } else if source.is_json() {
+            column.source.strip_prefix('/').unwrap_or(&column.source)
+        } else if column.needs_source_identity() || crate::import::columns::reserved(&column.source)
+        {
+            &column.source
+        } else {
+            &column.label
+        };
+        (column, header)
+    })
+}
+
+pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<String> {
+    let headers: HashMap<_, _> = column_headers(source)
+        .map(|(column, header)| (&column.id, header))
         .collect();
     columns
         .iter()
@@ -43,7 +47,10 @@ pub(crate) struct GeneratedHeaders<'a>(HashSet<Cow<'a, str>>);
 impl<'a> GeneratedHeaders<'a> {
     pub(crate) fn new(source: &'a ProjectMeta) -> Self {
         let mut reserved = HashSet::new();
-        for column in &source.columns {
+        for (column, header) in column_headers(source) {
+            if header != column.source && header != column.label {
+                reserved.insert(fold_case(header));
+            }
             reserved.insert(fold_case(&column.label));
             if column.label != column.source {
                 reserved.insert(fold_case(&column.source));

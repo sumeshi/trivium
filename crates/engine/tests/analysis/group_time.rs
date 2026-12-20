@@ -673,17 +673,18 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
 }
 
 #[test]
-fn ignoring_a_calendar_group_masks_its_raw_timestamp_but_keeps_unprojected_fields() {
+fn comparison_ignores_only_requested_paths_in_grouped_json() {
     let (_root, store, id, ids) = setup(&[
-        json!({"event":{"ts":"2026-01-01T00:00:00Z","id":9007199254740993u64}}),
+        json!({"event":{"ts":"2026-01-01T00:00:01Z","a/b":"same","id":9007199254740993u64}}),
+        json!({"event":{"ts":"2026-01-01T00:00:02Z","a/b":"same","id":9007199254740993u64}}),
         json!({"event":"ping"}),
     ]);
     let job = JobContext::none();
     let group = open_group_csv(
         &store,
         serde_json::from_value(json!({
-            "projectId":id,"groupColumns":[ids["/event/ts"],ids["/event"]],
-            "groupGranularities":["day","exact"]
+            "projectId":id,"groupColumns":[ids["/event/ts"],ids["/event"],ids["/event/a~1b"]],
+            "groupGranularities":["day","exact","exact"]
         }))
         .unwrap(),
         &job,
@@ -692,25 +693,32 @@ fn ignoring_a_calendar_group_masks_its_raw_timestamp_but_keeps_unprojected_field
     .meta;
     let parent = &group.json_parents.as_ref().unwrap()[0];
     assert!(parent.partial);
-    assert_eq!(parent.children, [group.columns[0].id.clone()]);
-    let compare =
-        |masked: &[&str]| {
-            ops::cell::get_comparison_rows(&store, serde_json::from_value(json!({
-        "projectId":group.id, "scope":"selected","rowIndices":[0,1],"maskedParents":masked
-    })).unwrap(), &job).unwrap()
-        };
-    let values = |masked: &[&str]| {
-        compare(masked)
+    let values = |ignored: &[usize]| {
+        let columns: Vec<_> = ignored.iter().map(|&i| &group.columns[i].id).collect();
+        let request = serde_json::from_value(json!({
+            "projectId":group.id, "scope":"selected","rowIndices":[0,1,2],"ignoredColumns":columns
+        }))
+        .unwrap();
+        ops::cell::get_comparison_rows(&store, request, &job)
+            .unwrap()
             .into_iter()
             .map(|row| row.cells[&parent.id].text.clone().unwrap())
             .collect::<Vec<_>>()
     };
-    assert!(values(&[])
-        .iter()
-        .any(|s| s.contains("2026-01-01T00:00:00Z")));
-    let masked = values(&[&parent.id]);
-    assert!(masked.iter().any(|v| v == r#"{"id":9007199254740993}"#));
-    assert!(masked.iter().any(|v| v == "ping"));
+    let same = values(&[2]);
+    assert!(same.iter().all(|v| !v.contains("same")));
+    for second in ["01Z", "02Z"] {
+        assert!(same.iter().any(|v| v.contains(second)));
+    }
+    assert!(values(&[0]).iter().all(|v| !v.contains("2026-")));
+    let both = values(&[0, 2]);
+    assert_eq!(
+        both.iter()
+            .filter(|v| *v == r#"{"id":9007199254740993}"#)
+            .count(),
+        2
+    );
+    assert!(both.iter().any(|v| v == "ping"));
 }
 
 #[test]

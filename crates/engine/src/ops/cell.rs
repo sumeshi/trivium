@@ -133,7 +133,7 @@ pub struct ComparisonRows {
     #[serde(default)]
     pub row_indices: Vec<usize>,
     #[serde(default)]
-    pub masked_parents: HashSet<String>,
+    pub ignored_columns: HashSet<String>,
     pub expected_result_token: Option<String>,
     pub total: Option<usize>,
     #[serde(flatten)]
@@ -146,13 +146,54 @@ pub struct ComparedRow {
     pub cells: GetRowCellsResponse,
 }
 
-// A partial parent can contain fields with no separate column. Preserve those
-// and their exact JSON numbers while removing values represented by children.
-fn mask_parent(
-    meta: &ProjectMeta,
-    parent: &crate::models::JsonParent,
-    cell: &mut Cell,
-) -> Result<(), AppError> {
+struct ParentMask<'a> {
+    id: &'a str,
+    paths: Vec<Vec<String>>,
+}
+
+fn comparison_masks<'a>(meta: &'a ProjectMeta, ignored: &HashSet<String>) -> Vec<ParentMask<'a>> {
+    let Some(parents) = meta.json_parents.as_ref().filter(|_| !ignored.is_empty()) else {
+        return Vec::new();
+    };
+    let sources: HashMap<_, _> = meta
+        .columns
+        .iter()
+        .map(|c| (&c.id, c.original_source()))
+        .collect();
+    let mut omitted = HashMap::<_, Vec<&str>>::new();
+    let mut masks = Vec::new();
+    // A grouped child can be less precise than the original value in its parent.
+    // Propagate only explicitly ignored paths through the deepest-first tree.
+    for parent in parents {
+        if ignored.contains(&parent.id) {
+            continue;
+        }
+        let mut paths = Vec::new();
+        for child in &parent.children {
+            if ignored.contains(child) {
+                paths.extend(sources.get(child).copied());
+            } else if let Some(descendants) = omitted.remove(child) {
+                paths.extend(descendants);
+            }
+        }
+        if paths.is_empty() {
+            continue;
+        }
+        if let Some(root) = sources.get(&parent.id) {
+            masks.push(ParentMask {
+                id: &parent.id,
+                paths: paths
+                    .iter()
+                    .filter_map(|path| path.strip_prefix(*root).and_then(decode_json_path))
+                    .collect(),
+            });
+            omitted.insert(&parent.id, paths);
+        }
+    }
+    masks
+}
+
+fn mask_parent(mask: &ParentMask<'_>, cell: &mut Cell) -> Result<(), AppError> {
     let Some(text) = cell
         .text
         .as_mut()
@@ -160,28 +201,19 @@ fn mask_parent(
     else {
         return Ok(());
     };
-    if parent.partial {
-        let root = meta.require_column(&parent.id)?.original_source();
-        let mut value =
-            crate::import::parse_json_value(text.as_bytes()).map_err(anyhow::Error::from)?;
-        for child in &parent.children {
-            let path = meta.require_column(child)?.original_source();
-            let Some(tokens) = path.strip_prefix(root).and_then(decode_json_path) else {
-                continue;
-            };
-            if let Some((name, ancestors)) = tokens.split_last() {
-                let node = ancestors
-                    .iter()
-                    .try_fold(&mut value, |v, key| v.get_mut(key));
-                if let Some(object) = node.and_then(serde_json::Value::as_object_mut) {
-                    object.shift_remove(name);
-                }
+    let mut value =
+        crate::import::parse_json_value(text.as_bytes()).map_err(anyhow::Error::from)?;
+    for tokens in &mask.paths {
+        if let Some((name, ancestors)) = tokens.split_last() {
+            let node = ancestors
+                .iter()
+                .try_fold(&mut value, |v, key| v.get_mut(key));
+            if let Some(object) = node.and_then(serde_json::Value::as_object_mut) {
+                object.shift_remove(name);
             }
         }
-        *text = value.to_string();
-    } else {
-        *text = "{…}".into();
     }
+    *text = value.to_string();
     cell.length = Some(text.chars().count());
     Ok(())
 }
@@ -239,12 +271,7 @@ pub fn get_comparison_rows(
     let mut remaining = (16usize * 1024 * 1024)
         .checked_sub(ids.len() * meta.columns.len() * 64)
         .ok_or_else(too_large)?;
-    let masks: Vec<_> = meta
-        .json_parents
-        .iter()
-        .flatten()
-        .filter(|parent| payload.masked_parents.contains(&parent.id))
-        .collect();
+    let masks = comparison_masks(&meta, &payload.ignored_columns);
     let projection = CellColumns::projection(&meta, &meta.columns);
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
@@ -255,9 +282,9 @@ pub fn get_comparison_rows(
         for &id in selected {
             job.check_cancelled()?;
             let mut cells = columns.row_cells(id - batch.offset, None)?;
-            for parent in &masks {
-                if let Some(cell) = cells.get_mut(&parent.id) {
-                    mask_parent(&meta, parent, cell)?;
+            for mask in &masks {
+                if let Some(cell) = cells.get_mut(mask.id) {
+                    mask_parent(mask, cell)?;
                 }
             }
             for text in cells.values().filter_map(|c| c.text.as_ref()) {

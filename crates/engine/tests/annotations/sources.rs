@@ -226,6 +226,49 @@ fn restored_columns_follow_source_ids_into_nearby_and_group_results() {
 }
 
 #[test]
+fn generated_columns_reserve_the_actual_json_export_headers() {
+    let root = tempfile::tempdir().unwrap();
+    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
+    let path = root.path().join("case.jsonl");
+    fs::write(
+        &path,
+        r#"{"Count":7,"count":8,"trivium-memo":"source","TRIVIUM-MEMO":"other"}"#,
+    )
+    .unwrap();
+    let source = load(&store, import(&store, &path, false));
+    let grouped = open_group_csv(
+        &store,
+        serde_json::from_value(json!({
+            "projectId":source.project.meta.id, "groupColumns":source.columns
+        }))
+        .unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap();
+    for id in [source.project.meta.id, grouped.meta.id] {
+        let output = root.path().join(format!("{id}.csv"));
+        let result = export_project(
+            &store,
+            serde_json::from_value(json!({
+                "projectId":id, "destination":output, "includeAnnotations":true
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(result.columns[3], "trivium-memo_2");
+        assert_eq!(
+            result.columns[6..10],
+            ["Count", "count", "trivium-memo", "TRIVIUM-MEMO"]
+        );
+        if id == grouped.meta.id {
+            assert_eq!(result.columns[10], "Count (2)");
+        }
+        let restored = load(&store, import(&store, &output, true));
+        assert_eq!(restored.annotation_source_columns, restored.columns[..6]);
+    }
+}
+
+#[test]
 fn json_parent_warnings_follow_projections_and_generated_column_ids() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
@@ -330,7 +373,7 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
         &store,
         serde_json::from_value(json!({
             "projectId":partial.project.meta.id, "scope":"selected", "rowIndices":[0,1],
-            "maskedParents":[partial.columns[1]]
+            "ignoredColumns":[partial.columns[2]]
         }))
         .unwrap(),
         &JobContext::none(),

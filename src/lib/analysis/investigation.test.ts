@@ -74,16 +74,15 @@ try {
 } finally { picker.$destroy(); }
 `));
 
-test("comparison masks ignored descendants while export also flags fields absent from the derived table", () => {
+test("export flags unprojected JSON fields and affected ancestors", () => {
   const parents = [
     { id: "event", children: ["time"], partial: true },
     { id: "root", children: ["event"], partial: false },
   ];
   const fields = ["root", "event", "time"];
-  assert.deepEqual(incompleteParents(parents, fields, "compare"), []);
-  assert.deepEqual(incompleteParents(parents, fields, "export"), parents);
-  assert.deepEqual(incompleteParents(parents, ["root", "event"], "compare"), parents);
-  assert.deepEqual(incompleteParents(parents, ["root"], "compare"), [parents[1]]);
+  assert.deepEqual(incompleteParents(parents, fields), parents);
+  assert.deepEqual(incompleteParents(parents, ["root", "event"]), parents);
+  assert.deepEqual(incompleteParents(parents, ["root"]), [parents[1]]);
 });
 
 test("comparison groups full typed values after exclusions and highlights Unicode differences", () => {

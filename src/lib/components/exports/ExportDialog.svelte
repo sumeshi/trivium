@@ -27,7 +27,7 @@
   $: outputColumns = selectedColumns.filter(id =>
     !(excludeOriginalAnnotations && snapshot.annotationSourceLabels.has(id))
     && !(excludePossibleAnnotations && snapshot.possibleAnnotationLabels?.has(id)));
-  $: jsonParentLabels = incompleteParents(snapshot.jsonParents, outputColumns, "export").map(parent => parent.label);
+  $: jsonParentLabels = incompleteParents(snapshot.jsonParents, outputColumns).map(parent => parent.label);
   $: canExport = includeAnnotations || outputColumns.length > 0;
   let dialogEl: HTMLDivElement;
   let closeButton: HTMLButtonElement;
