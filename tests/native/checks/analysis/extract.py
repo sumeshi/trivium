@@ -14,7 +14,7 @@ import uuid
 from checks.table.column_presentation import _action
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose
 
 
@@ -285,7 +285,7 @@ def _open_generated(web, case):
     web.tab(derived_id)
     web.applied(projectId=derived_id); web.results(len(case["expected_values"]))
     detail = web.command("load_project", {"projectId": derived_id}, request=True)
-    columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+    columns = column_ids(detail)
     assert list(columns) == ["Value", "Count", "Rows"], columns
     ranked = _ranking(web, case["expected_values"], columns)
     assert not web.script("return !!document.querySelector('.extract-view');"), "Results reuse the existing table"
@@ -367,7 +367,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         web.write('[aria-label="Search rows"]', "")
         web.applied(search=""); web.results(3)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {item["label"]: item["id"] for item in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         web.named("Choose search patterns")
         bundled = wait_for(lambda: web.script("""
           return [...document.querySelectorAll('#search-pattern-menu .pattern-row')]

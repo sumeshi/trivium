@@ -8,7 +8,7 @@ import uuid
 from checks.table.column_presentation import _action
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from checks.appearance.wallpaper_paint import assert_no_text_leak, assert_planes, capture, changed_pixels
 
 
@@ -27,7 +27,7 @@ def verify_table_wallpaper(web, data: dict, root: Path, evidence: Path, report: 
         open_project(web, case["meta"]["name"])
         web.applied(projectId=project_id); web.results(400)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         _horizontal_to(web, 700)
         ordinary = assert_no_text_leak(web)
         planes = assert_planes(web)

@@ -9,7 +9,7 @@ import uuid
 from checks.table.column_pin import _saved
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 
 
 def _ids(web) -> list[int]:
@@ -229,7 +229,7 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         wait_for(lambda: _ids(web), lambda value: value == [2], "editing a restored multiline query keeps the two terms")
         report["review_multiline_search_edit"] = True
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         for query, expected in [('"-powershell"', [3]),
                                 ('-command:"powershell -enc"', [1, 2, 3, 4, 5, 7]),
                                 ('command:notepad|-"powershell -enc"', [1, 2, 3, 4, 5, 7])]:

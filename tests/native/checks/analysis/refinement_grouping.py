@@ -6,7 +6,7 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from checks.workspace.feedback import _settle
 
 
@@ -220,7 +220,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         open_project(web, case["meta"]["name"])
         web.results(len(records))
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         # Navigation is available before any group or managed rule exists.
         original_query, checkpoint = web.query(), web.checkpoint()
         web.drawer("Conditions")

@@ -67,7 +67,7 @@ from checks.workspace.storage_responsiveness import verify_storage_responsivenes
 from checks.workspace.tab_menu import verify_tab_close_menu
 from checks.workspace.tab_workspace import verify_tab_workspace
 from checks.workspace.toolbar import verify_toolbar, verify_condition_buttons, verify_drawer_interaction
-from row_navigation import ELEMENT, WebView, free_port, open_project, wait_for
+from row_navigation import ELEMENT, WebView, column_ids, free_port, open_project, wait_for
 from runtime import ApplicationSession, IPC_COMMAND_JS, PickerTimeout, isolated_environment, native_driver_default, native_workspace, start_driver, stop_driver
 
 
@@ -521,7 +521,7 @@ def fixture(web: WorkspaceView, root: Path, total: int = 512) -> dict[str, Any]:
         assert applied["updated"] == len(ids), (label, applied)
     web.command("update_flag", {"projectId": project_id, "row_index": 9, "memo": "Persist native audit", "flag": "critical"})
     detail = web.command("load_project", {"projectId": project_id}, request=True)
-    ids = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+    ids = column_ids(detail)
     assert len(ids) == 27, ids
     return {"id": project_id, "name": project["meta"]["name"], "filename": source.name, "source": source,
             "columns": ids, "sha": sha, "total": total, "timestamps": timestamps}

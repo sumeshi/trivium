@@ -10,7 +10,7 @@ from checks.workspace.feedback import _check_sticky, _settle
 from checks.workspace.refinement import _scope
 from checks.analysis.refinement_grouping import _rows
 from fixture_cleanup import delete_fixture_project
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 
 
 def _badge(web, row: int):
@@ -154,7 +154,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         open_project(web, case["meta"]["name"])
         web.results(100)
         detail = web.command("load_project", {"projectId": owner}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         first = web.script("""
           const r=document.querySelector('.data-row[data-row-index="0"]');
           return {note:r.querySelector('.memo-button').textContent.trim(),

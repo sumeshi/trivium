@@ -6,7 +6,7 @@ import uuid
 
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
-from row_navigation import open_project
+from row_navigation import column_ids, open_project
 
 
 def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
@@ -23,7 +23,7 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         open_project(web, case["meta"]["name"])
         web.results(5199)
         detail = web.command("load_project", {"projectId": owner}, request=True)
-        cohort = next(column["id"] for column in detail["project"]["meta"]["columns"] if column["label"] == "cohort")
+        cohort = column_ids(detail)["cohort"]
         web.write('input[aria-label="Original row number"]', "4001")
         web.press("\ue007")
         web.result(5199, 4001)

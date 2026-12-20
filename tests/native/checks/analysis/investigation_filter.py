@@ -5,7 +5,7 @@ from pathlib import Path
 import uuid
 
 from fixture_cleanup import delete_fixture_project
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from runtime import REPO_ROOT
 
 
@@ -102,7 +102,7 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
         open_project(web, case["meta"]["name"])
         web.results(5)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        ids = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        ids = column_ids(detail)
         timestamp = ids["Timestamp"]
         assert detail["column_kinds"][timestamp] == "string"
 

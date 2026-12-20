@@ -10,7 +10,7 @@ import uuid
 from checks.table.column_pin import _menu_items, _prefix, _saved
 from checks.workspace.feedback import _horizontal_to, _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from runtime import context_click
 
 
@@ -376,7 +376,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         open_project(web, case["meta"]["name"])
         web.results(83)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         assert not web.script("return !!document.querySelector('.data-header .column-type');"), "Column types belong in the context menu, not table headings"
         types = []
         for name, column in columns.items():

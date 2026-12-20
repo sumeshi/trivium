@@ -393,6 +393,10 @@ class WebView:
         path.write_bytes(base64.b64decode(self.request("GET", self.route("screenshot"))))
 
 
+def column_ids(detail: dict[str, Any]) -> dict[str, str]:
+    return {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+
+
 def open_project(web: WebView, name: str) -> None:
     if not web.script("return !!document.querySelector('.workspace-drawer');"):
         web.click(web.element('[aria-label="Open project menu"]'))
@@ -506,7 +510,7 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
     memo = "Native navigation preserves this original row."
     web.command("update_flag", {"projectId": project_id, "row_index": middle - 1, "flag": "critical", "memo": memo})
     detail = web.command("load_project", {"projectId": project_id}, request=True)
-    score = next(column["id"] for column in detail["project"]["meta"]["columns"] if column["label"] == "score")
+    score = column_ids(detail)["score"]
     observations: list[dict[str, Any]] = []
     progress.update(import_seconds=imported_seconds, navigation=observations)
     stage("open project")

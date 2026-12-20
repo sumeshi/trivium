@@ -8,7 +8,7 @@ import uuid
 from checks.workspace.feedback import _settle
 from checks.analysis.refinement_grouping import _row, _rows, _sort
 from fixture_cleanup import delete_fixture_project
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 
 
 def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) -> None:
@@ -32,7 +32,7 @@ def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) 
         open_project(web, case["meta"]["name"])
         web.results(len(records))
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         web.drawer("Groups")
         web.choose('select[aria-label="Group column"]', columns["timestamp"])
         assert web.script("return [...document.querySelector('select[aria-label=\"Group timestamp by\"]').options].map(e=>e.value);") == ["exact", "year", "month", "day", "hour", "minute"], "Datetime groups retain Exact and UTC calendar units"

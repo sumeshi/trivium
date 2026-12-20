@@ -8,7 +8,7 @@ import uuid
 from checks.workspace.feedback import _clear, _settle
 from fixture_cleanup import delete_fixture_project
 from checks.workspace.refinement import _scope
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from runtime import context_click
 
 
@@ -504,7 +504,7 @@ def verify_detail_timeline(web, data, root: Path, evidence: Path, report: dict) 
         web.tap(web.node(f'#column-{hidden}'))
         web.named("Close visible columns", "#visible-column-menu")
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         report["followup_detail"] = _details(web, project_id, source.name, columns, records[0], len(records), evidence)
         report["followup_timeline"] = _timeline(web, project_id, evidence)
         report["followup_timeline"]["tag_breakdown"] = _timeline_tags(web, project_id)

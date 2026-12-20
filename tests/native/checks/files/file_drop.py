@@ -14,7 +14,7 @@ import uuid
 
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from runtime import IPC_COMMAND_JS, context_click
 
 
@@ -405,7 +405,7 @@ def verify_file_drop(web, data, root: Path, evidence: Path, report: dict) -> Non
             web.tab(meta["id"])
             web.results(2)
             detail = web.command("load_project", {"projectId": meta["id"]}, request=True)
-            columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+            columns = column_ids(detail)
             host_column = columns.get("host") or columns["/host"]
             rows = web.command("query_project_rows", {"projectId": meta["id"], "offset": 0, "limit": 10})["rows"]
             assert [row["cells"][host_column]["text"] for row in rows] == hosts, rows

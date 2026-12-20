@@ -7,7 +7,7 @@ import uuid
 
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project
-from row_navigation import open_project, wait_for
+from row_navigation import column_ids, open_project, wait_for
 from checks.table.recycled_input import verify_recycled_inputs
 from runtime import context_click
 
@@ -171,7 +171,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         open_project(web, case["meta"]["name"])
         web.results(total)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
+        columns = column_ids(detail)
         first = _geometry(web)
         assert len(columns) == 120 and len(first["headers"]) < 16, first
         assert first["rows"] > 0 and max(first["cellCounts"]) < 16, first
