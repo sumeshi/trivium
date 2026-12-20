@@ -8,6 +8,8 @@ use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStor
 
 use super::protocol::Failure;
 
+mod imports;
+
 #[derive(Serialize)]
 pub(super) struct Output {
     pub result: Box<RawValue>,
@@ -70,17 +72,14 @@ static METHODS: &[Method] = &[
             "delimiter",
             "restore_annotations",
             "importOptions",
+            "columnSelection",
         ]],
-        |store, params| operation(store, params, ops::projects::create_project),
+        |store, params| operation(store, params, imports::create),
     ),
     (
         "preview_import",
         &[&["path", "delimiter", "restore_annotations", "importOptions"]],
-        |store, params| {
-            operation(store, params, |_, payload| {
-                ops::import_preview::preview_import(payload)
-            })
-        },
+        |store, params| operation(store, params, imports::preview),
     ),
     (
         "export_import_report",
@@ -315,7 +314,8 @@ fn check_objects(name: &str, value: &Value) -> Result<(), Failure> {
         .ok_or_else(|| Failure::new("invalid_params", format!("{name} must be a JSON object.")))?;
     for (key, field) in fields {
         match key.as_str() {
-            "importOptions" | "state" | "condition" | "groupPanel" | "format" | "range"
+            "importOptions" | "columnSelection" | "state" | "condition" | "groupPanel"
+            | "format" | "range"
                 if !field.is_null() =>
             {
                 check_objects(key, field)?

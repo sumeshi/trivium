@@ -1311,3 +1311,32 @@ fn analysis_and_csv_only_decode_annotations_they_need() {
     assert_eq!(cli.request("export", json!({"projectId":id,"destination":all}))["ok"], false);
     assert!(!all.exists());
 }
+
+#[test]
+fn compact_selection_checks_wide_json_schema_and_indices() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("wide.jsonl");
+    let mut cli = Session::start(root.path());
+    let object = (0..2048)
+        .map(|i| (format!("key{i}"), i))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    fs::write(&path, json!({ "x".repeat(2100): object }).to_string()).unwrap();
+    let sample = cli.call("preview_import", json!({"path":path}));
+    let columns = sample["columnSources"].as_array().unwrap();
+    let exclude: Vec<_> = (0..columns.len() - 1).collect();
+    let request = |indices: &[usize]| {
+        json!({"path":path, "columnSelection":{
+            "schema":sample["columnSchema"], "exclude":indices
+        }})
+    };
+    for invalid in [vec![0, 0], vec![columns.len()]] {
+        assert_eq!(cli.request("import", request(&invalid))["ok"], false);
+    }
+    let imported = cli.call("import", request(&exclude));
+    let kept = imported["meta"]["columns"].as_array().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(&kept[0]["source"], columns.last().unwrap());
+    fs::write(&path, r#"{"changed":"schema"}"#).unwrap();
+    assert_eq!(cli.request("import", request(&[]))["ok"], false);
+    cli.finish();
+}
