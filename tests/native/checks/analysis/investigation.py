@@ -235,7 +235,7 @@ def verify_investigation(web, data, root, evidence):
     wait_for_tab_closed(web, result)
 
     path = root / "comparison.jsonl"
-    path.write_text("".join(json.dumps({"value": "x" * 257 + str(i), "host": "A" if i < 9 else "B",
+    path.write_text("".join(json.dumps({"value": "x" * 257 + str(i), "host": {"name": "A"} if i < 9 else "B",
                                        "status": True if i == 0 else "true"}) + "\n" for i in range(10)), encoding="utf-8")
     case = web.command("create_project", {"path": str(path)})["meta"]
     cases.append(case)
@@ -247,10 +247,14 @@ def verify_investigation(web, data, root, evidence):
     fields = "return [...document.querySelectorAll('.investigation tr[data-column-id]')].map(row=>row.cells[0].textContent)"
     wait_for(lambda: web.script(fields), lambda names: names == ["value", "status"], "only differences on page one")
     assert [e["name"] for e in web.trace(after=start) if e["name"] in {"get_comparison_rows", "get_row_cells", "query_project_rows"}] == ["get_comparison_rows"]
-    wait_for(lambda: web.script("return [...document.querySelectorAll('.investigation tbody tr:last-child td.value')].slice(0,2).map(td=>td.textContent)"),
-             lambda values: values == ["true", '"true"'], "typed and literal values have distinct text")
+    status = "return [...document.querySelectorAll('.investigation tbody tr:last-child td.value')].slice(0,2).map(td=>td.textContent)"
+    wait_for(lambda: web.script(status), lambda values: values == ["true", '"true"'], "typed and literal values have distinct text")
     web.named("Next", dialog)
-    wait_for(lambda: web.script(fields), lambda names: names == ["value", "host", "status"], "additional difference on page two")
+    wait_for(lambda: web.script(fields), lambda names: set(names) == {"value", "host/name", "host", "status"}, "additional differences on page two")
+    web.named("Choose fields to ignore", dialog)
+    web.tap(web.node('#ignored-fields label[title="host/name"]'))
+    web.named("Close fields to ignore", "#ignored-fields")
+    wait_for(lambda: web.script(status), lambda values: values == ["true", '"true"'], "comparison cells render after masking a JSON parent")
     _dismiss_on_backdrop(web, dialog)
     open_project(web, data["name"])
     web.results(data["total"])

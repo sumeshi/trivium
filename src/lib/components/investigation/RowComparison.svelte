@@ -62,7 +62,15 @@
   function observeField(row: HTMLTableRowElement) {
     if (typeof IntersectionObserver === 'undefined') return;
     const scroll = row.closest<HTMLElement>('.scroll')!;
-    observer ??= new IntersectionObserver(async entries => {
+    if (observer?.root !== scroll) {
+      observer?.disconnect();
+      observer = observeScroll(scroll);
+    }
+    observer.observe(row);
+    return { destroy() { observer?.unobserve(row); inView.delete(row.dataset.columnId!); } };
+  }
+  function observeScroll(scroll: HTMLElement) {
+    return new IntersectionObserver(async entries => {
       const viewport = scroll.getBoundingClientRect();
       const anchor = document.elementFromPoint(viewport.left + 8, viewport.top + (scroll.querySelector('thead')?.offsetHeight ?? 0) + 1)
         ?.closest('tbody tr');
@@ -85,8 +93,6 @@
         if (scroll.contains(anchor)) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
       }
     }, { root: scroll, rootMargin: '120px 0px' });
-    observer.observe(row);
-    return { destroy() { observer?.unobserve(row); inView.delete(row.dataset.columnId!); } };
   }
   onDestroy(() => { observer?.disconnect(); request.dispose(); reads.dispose(); });
 
