@@ -10,7 +10,7 @@ use crate::{
     },
     error::AppError,
     jobs::JobContext,
-    models::ProjectMeta,
+    ops::analysis_data::analysis_values,
     project_io::ProjectBatchReader,
     storage::update_datetime_format,
     store::ProjectsStore,
@@ -50,21 +50,21 @@ const SAMPLE_CHARS: usize = 160;
 
 pub fn preview_datetime_format(
     store: &ProjectsStore,
-    mut request: DateTimeFormatRequest,
+    request: DateTimeFormatRequest,
 ) -> Result<DateTimeFormatPreview, AppError> {
     let format = request
         .pattern
         .as_deref()
         .map(DateTimeFormat::compile)
         .transpose()?;
-    let (meta, _) = project_column(store, &mut request)?;
+    let (meta, _) = store.project_data(&request.project_id)?;
+    let field = meta.require_column(&request.column_id)?;
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut samples = Vec::with_capacity(SAMPLE_LIMIT);
     // Probe at most three projected batches, even when the column is entirely empty.
     let rows = meta.total_records;
     let probes = [0, rows / 2, rows.saturating_sub(1)];
-    let mut reader =
-        ProjectBatchReader::for_rows(&path, std::slice::from_ref(&request.column_id), &probes)?;
+    let mut reader = ProjectBatchReader::for_rows(&path, std::slice::from_ref(&field.id), &probes)?;
     let mut checked = 0;
     for position in probes {
         if position < checked || position >= reader.total_rows() {
@@ -72,10 +72,7 @@ pub fn preview_datetime_format(
         }
         let batch = reader.batch_at_row(position, &JobContext::none())?;
         checked = batch.offset + batch.frame.height();
-        let series = batch
-            .frame
-            .column(&request.column_id)
-            .map_err(anyhow::Error::from)?;
+        let series = analysis_values(&batch.frame, field)?;
         for row in 0..batch.frame.height() {
             let value = series.get(row).map_err(anyhow::Error::from)?;
             let Some(text) = anyvalue_text(&value).filter(|text| !text.trim().is_empty()) else {
@@ -101,28 +98,20 @@ pub fn preview_datetime_format(
 
 pub fn save_datetime_format(
     store: &ProjectsStore,
-    mut request: DateTimeFormatRequest,
+    request: DateTimeFormatRequest,
     expected: Option<&str>,
 ) -> Result<DateTimeFormatSetting, AppError> {
-    let (meta, schema) = project_column(store, &mut request)?;
+    let (meta, schema) = store.project_data(&request.project_id)?;
+    let field = meta.require_column(&request.column_id)?;
     let dir = store.project_dir(&meta.id);
     if let Some(pattern) = &request.pattern {
         DateTimeFormat::compile(pattern)?;
     }
     let profile = load_profile(&dir, &meta, &schema, &JobContext::none())?;
     let updated =
-        update_datetime_format(&dir, meta.id, request.column_id, expected, request.pattern)?;
+        update_datetime_format(&dir, meta.id, field.id.clone(), expected, request.pattern)?;
     Ok(DateTimeFormatSetting {
         column_kinds: effective_kinds(&updated, profile.kinds),
         datetime_formats: updated.datetime_formats,
     })
-}
-
-fn project_column(
-    store: &ProjectsStore,
-    request: &mut DateTimeFormatRequest,
-) -> Result<(ProjectMeta, std::sync::Arc<[String]>), AppError> {
-    let (meta, schema) = store.project_data(&request.project_id)?;
-    request.column_id = meta.require_column(&request.column_id)?.id.clone();
-    Ok((meta, schema))
 }

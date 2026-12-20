@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::{
+    error::AppError,
     models::{ColumnMeta, ProjectMeta},
     search::fold_case,
 };
@@ -31,13 +32,28 @@ fn column_headers(source: &ProjectMeta) -> impl Iterator<Item = (&ColumnMeta, &s
     })
 }
 
-pub(crate) fn data_headers(source: &ProjectMeta, columns: &[String]) -> Vec<String> {
-    let headers: HashMap<_, _> = column_headers(source)
-        .map(|(column, header)| (&column.id, header))
+pub(crate) fn data_headers<'a>(
+    source: &'a ProjectMeta,
+    requested: Option<&[String]>,
+) -> Result<Vec<(&'a ColumnMeta, &'a str)>, AppError> {
+    let headers = column_headers(source);
+    let Some(ids) = requested else {
+        return Ok(headers.collect());
+    };
+    let mut by_id: HashMap<_, _> = headers
+        .map(|(column, header)| (column.id.to_ascii_lowercase(), Some((column, header))))
         .collect();
-    columns
-        .iter()
-        .map(|id| headers.get(id).copied().unwrap_or(id).to_owned())
+    ids.iter()
+        .map(|id| {
+            let entry = by_id.get_mut(&id.to_ascii_lowercase()).ok_or_else(|| {
+                AppError::Message(format!(
+                    "Unknown export column '{id}'. Choose columns from the current project."
+                ))
+            })?;
+            entry
+                .take()
+                .ok_or_else(|| AppError::Message(format!("Duplicate export column '{id}'.")))
+        })
         .collect()
 }
 
@@ -57,6 +73,22 @@ impl<'a> GeneratedHeaders<'a> {
             }
         }
         Self(reserved)
+    }
+
+    pub(crate) fn source_row(source: &'a ProjectMeta) -> String {
+        let mut headers = Self::new(source);
+        if source.is_json() {
+            // The trace also becomes a top-level JSON key and a /key pointer.
+            for column in &source.columns {
+                if let Some(key) = column.source.split('/').nth(1) {
+                    headers.0.insert(fold_case(key));
+                }
+                if let Some(label) = column.label.strip_prefix('/') {
+                    headers.0.insert(fold_case(label));
+                }
+            }
+        }
+        headers.metric("Source row")
     }
 
     pub(crate) fn grouped(&mut self, name: &str, kind: &str) -> String {

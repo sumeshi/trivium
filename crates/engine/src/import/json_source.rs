@@ -52,6 +52,34 @@ pub(super) fn with_pointer_token<T>(
     result
 }
 
+pub(crate) enum JsonField {
+    Leaf,
+    Branch,
+    Emptied,
+}
+
+/// Prune in one pass, distinguishing original empty objects from emptied branches.
+pub(crate) fn retain_fields(
+    value: &mut Value,
+    path: &mut String,
+    keep: &impl Fn(&str, JsonField) -> bool,
+) -> bool {
+    let Some(object) = value.as_object_mut().filter(|object| !object.is_empty()) else {
+        return keep(path, JsonField::Leaf);
+    };
+    object.retain(|key, field| {
+        with_pointer_token(path, key, |path| retain_fields(field, path, keep))
+    });
+    keep(
+        path,
+        if object.is_empty() {
+            JsonField::Emptied
+        } else {
+            JsonField::Branch
+        },
+    )
+}
+
 /// Arrays, scalars and nested empty objects are leaves. An empty root
 /// object is still a record but contributes no data columns.
 pub(crate) fn visit_leaves(

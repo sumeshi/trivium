@@ -306,7 +306,7 @@ impl JsonImporter {
             |record_no, mut value| {
                 job.check_cancelled()?;
                 if project_fields {
-                    retain_fields(&mut value, &mut String::new(), &column_index);
+                    retain_columns(&mut value, &column_index);
                 }
                 let mut cells = Vec::new();
                 let mut types = vec![json_kind::MISSING; columns.len()];
@@ -385,21 +385,10 @@ impl JsonImporter {
     }
 }
 
-pub(crate) fn retain_fields(
-    value: &mut serde_json::Value,
-    path: &mut String,
-    columns: &HashMap<String, usize>,
-) -> bool {
-    if let Some(object) = value.as_object_mut().filter(|object| !object.is_empty()) {
-        object.retain(|key, field| {
-            super::json_source::with_pointer_token(path, key, |path| {
-                retain_fields(field, path, columns)
-            })
-        });
-        !object.is_empty() || columns.contains_key(path.as_str())
-    } else {
-        columns.contains_key(path.as_str())
-    }
+pub(crate) fn retain_columns(value: &mut serde_json::Value, columns: &HashMap<String, usize>) {
+    super::retain_fields(value, &mut String::new(), &|path, field| {
+        matches!(field, super::JsonField::Branch) || columns.contains_key(path)
+    });
 }
 
 #[cfg(test)]

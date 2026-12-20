@@ -11,7 +11,7 @@ pub mod text_encoding;
 pub(crate) use json_source::lines::{
     scan_lines as scan_json_lines, SampleLimits as JsonLineSample,
 };
-pub(crate) use json_source::{array_object, value_to_cell, visit_fields};
+pub(crate) use json_source::{array_object, retain_fields, value_to_cell, visit_fields, JsonField};
 pub use strict_json::from_reader as parse_json_value;
 
 pub(crate) fn blank_json_line(line: &str) -> bool {

@@ -24,7 +24,7 @@ use crate::{
 use anyhow::Context;
 use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, SerWriter};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, io::Write, path::PathBuf};
+use std::{io::Write, path::PathBuf};
 use uuid::Uuid;
 
 /// Export selection.
@@ -132,40 +132,17 @@ pub fn export_project_with_job(
     }
     let destination = PathBuf::from(&payload.destination);
     let validate = || validate_destination(&destination, store, payload.allow_overwrite);
-    let columns = match &payload.columns {
-        Some(requested) => {
-            let mut seen = HashSet::new();
-            let mut columns = Vec::with_capacity(requested.len());
-            for name in requested {
-                let column = source.meta.column(name).ok_or_else(|| {
-                    AppError::Message(format!(
-                        "Unknown export column '{}'. Choose columns from the current project.",
-                        name
-                    ))
-                })?;
-                if !seen.insert(&column.id) {
-                    return Err(AppError::Message(format!(
-                        "Duplicate export column '{name}'."
-                    )));
-                }
-                columns.push(column.id.clone());
-            }
-            columns
-        }
-        None => source
-            .meta
-            .columns
-            .iter()
-            .map(|column| column.id.clone())
-            .collect(),
-    };
+    let (columns, data_headers): (Vec<_>, Vec<_>) =
+        data_headers(&source.meta, payload.columns.as_deref())?
+            .into_iter()
+            .map(|(column, header)| (column.id.clone(), header.to_owned()))
+            .unzip();
     let include_annotations = payload.include_annotations.unwrap_or(true);
     if columns.is_empty() && !include_annotations {
         return Err(AppError::Message(
             "Select at least one output column.".into(),
         ));
     }
-    let data_headers = data_headers(&source.meta, &columns);
     let mut warnings = Vec::new();
     if !include_annotations {
         let annotations = crate::annotation_columns::annotation_sources(&source.meta);

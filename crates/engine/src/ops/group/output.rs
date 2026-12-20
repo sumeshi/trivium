@@ -137,15 +137,15 @@ fn group_headers<'a>(
     include_times: bool,
 ) -> Result<(Vec<String>, Vec<Field<'a>>), AppError> {
     let mut fields = Vec::with_capacity(columns.len());
-    let mut headers = data_headers(source, columns);
+    let mut headers = Vec::with_capacity(columns.len() + 3);
     let mut generated = GeneratedHeaders::new(source);
     // Portable rules must not match a synthesized label as an original cell.
-    for (index, header) in headers.iter_mut().enumerate() {
-        let column = source.require_column(&columns[index])?;
+    for (index, (column, header)) in data_headers(source, Some(columns))?.into_iter().enumerate() {
         let granularity = granularities.get(index).copied().unwrap_or_default();
         let kind = match granularity {
             GroupGranularity::Exact if missing_labels[index].is_none() => {
                 fields.push(Field::Original(column));
+                headers.push(header.to_owned());
                 continue;
             }
             GroupGranularity::Exact => "group",
@@ -165,9 +165,9 @@ fn group_headers<'a>(
         {
             &column.label
         } else {
-            header.as_str()
+            header
         };
-        *header = generated.grouped(name, kind);
+        headers.push(generated.grouped(name, kind));
     }
     headers.push(generated.metric("Count"));
     if include_times {

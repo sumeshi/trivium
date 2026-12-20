@@ -8,7 +8,7 @@ use crate::{
     error::AppError,
     import::{
         array_object,
-        jsonl::{retain_fields, JsonColumnPaths},
+        jsonl::{retain_columns, JsonColumnPaths},
         options::{ImportOptions, TextEncoding},
         parse_json_value, scan_json_lines, value_to_cell, visit_fields, JsonLineSample,
     },
@@ -222,7 +222,7 @@ fn display(
     preview.column_sources = pointers;
     for (_, mut value) in values {
         if !options.excluded_columns.is_empty() {
-            retain_fields(&mut value, &mut String::new(), &columns);
+            retain_columns(&mut value, &columns);
         }
         let mut row = vec![None; preview.columns.len()];
         let mut present = vec![false; row.len()];

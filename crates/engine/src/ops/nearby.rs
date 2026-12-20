@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     analysis::{datetime::DateTimeFormat, temporal::datetime_value_nanos},
     error::AppError,
+    export::headers::GeneratedHeaders,
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectSummary},
     project_io::{
@@ -124,7 +125,7 @@ pub(super) fn open_source_rows(
         "{prefix}-{}.{extension}",
         derived_csv::safe_name(&source.name)
     );
-    let trace = source_row_label(source, json);
+    let trace = GeneratedHeaders::source_row(source);
     // The first output field is the source row number.
     let source_columns = std::iter::once(derived_csv::Field::Computed)
         .chain(source.columns.iter().map(derived_csv::Field::Original))
@@ -215,29 +216,6 @@ fn nearby_rows(
         || job.check_cancelled(),
     )?;
     Ok(order.into_iter().map(|index| matches[index].1).collect())
-}
-
-fn source_row_label(source: &ProjectMeta, json: bool) -> String {
-    use crate::search::fold_case;
-    let mut reserved = std::collections::HashSet::new();
-    for c in &source.columns {
-        reserved.insert(fold_case(&c.label));
-        reserved.insert(fold_case(&c.source));
-        if json {
-            if let Some(key) = c.source.split('/').nth(1) {
-                reserved.insert(fold_case(key));
-            }
-        }
-    }
-    let mut trace = "Source row".to_string();
-    let mut suffix = 2;
-    while reserved.contains(&fold_case(&trace))
-        || (json && reserved.contains(&fold_case(&format!("/{trace}"))))
-    {
-        trace = format!("Source row ({suffix})");
-        suffix += 1;
-    }
-    trace
 }
 
 fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {

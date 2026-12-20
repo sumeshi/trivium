@@ -8,6 +8,7 @@ use trivium_engine::{
     analysis::group_time::GroupGranularity,
     condition::{Condition, Group, GroupKind, Node, Op},
     jobs::JobContext,
+    models::ProjectMeta,
     ops::{
         self,
         flags::UpdateAnnotationPayload,
@@ -42,6 +43,13 @@ fn setup(
     let id = common::import(&store, &path);
     let ids = common::column_ids(&store, id);
     (root, store, id, ids)
+}
+
+fn exact_group(store: &ProjectsStore, id: Uuid, columns: &[&str]) -> ProjectMeta {
+    let request = serde_json::from_value(json!({"projectId":id, "groupColumns":columns})).unwrap();
+    open_group_csv(store, request, &JobContext::none())
+        .unwrap()
+        .meta
 }
 
 fn payload(
@@ -574,16 +582,10 @@ fn portable_rules_follow_exact_columns_but_not_calendar_labels_or_missing_marker
 fn grouped_csv_preserves_a_leading_bom_character_in_the_first_header() {
     let (root, store, id, ids) = setup(&[json!({"\u{feff}Channel": "System"})]);
     let source_column = common::id(&ids, "/\u{feff}Channel");
-    let request = serde_json::from_value(json!({
-        "projectId": id,
-        "groupColumns": [source_column]
-    }))
-    .unwrap();
-
-    let project = open_group_csv(&store, request, &JobContext::none()).unwrap();
-    let column = &project.meta.columns[0];
+    let project = exact_group(&store, id, &[&source_column]);
+    let column = &project.columns[0];
     assert_eq!(column.label, "\u{feff}Channel");
-    let rows = common::rows(&store, project.meta.id);
+    let rows = common::rows(&store, project.id);
     assert_eq!(common::cell_text(&rows[0], &column.id), Some("System"));
     root.close().unwrap();
 }
@@ -591,20 +593,8 @@ fn grouped_csv_preserves_a_leading_bom_character_in_the_first_header() {
 #[test]
 fn exact_json_groups_retain_pointers_for_presets_and_ioc_rules() {
     use serde_json::{from_value, json};
-    let (root, store) = common::workspace();
-    let path = root.path().join("events.jsonl");
-    fs::write(&path, r#"{"event":{"user":"alice"}}"#).unwrap();
-    let id = common::import(&store, &path);
-    let group = open_group_csv(
-        &store,
-        from_value(json!({
-            "projectId":id, "groupColumns":["c000001"]
-        }))
-        .unwrap(),
-        &JobContext::none(),
-    )
-    .unwrap()
-    .meta;
+    let (root, store, id, ids) = setup(&[json!({"event":{"user":"alice"}})]);
+    let group = exact_group(&store, id, &[&ids["/event/user"]]);
     assert_eq!(group.columns[0].source, "/event/user");
     assert_eq!(group.columns[0].label, "event/user");
     let preset = root.path().join("preset.json");
@@ -642,18 +632,20 @@ fn exact_json_groups_retain_pointers_for_presets_and_ioc_rules() {
 
 #[test]
 fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
+    let preview = |store: &ProjectsStore, id: Uuid, column: &str| {
+        ops::projects::datetime_format::preview_datetime_format(
+            store,
+            serde_json::from_value(json!({"projectId":id, "columnId":column})).unwrap(),
+        )
+        .unwrap()
+        .samples
+    };
     let (_root, store, id, ids) = setup(&[
         json!({"ts":"2026-01-02T10:00:00Z"}),
         json!({"ts":null}),
         json!({}),
     ]);
-    let exact = open_group_csv(
-        &store,
-        serde_json::from_value(json!({"projectId":id, "groupColumns":[ids["/ts"]]})).unwrap(),
-        &JobContext::none(),
-    )
-    .unwrap()
-    .meta;
+    let exact = exact_group(&store, id, &[&ids["/ts"]]);
     let days = |id, column| payload(id, vec![column], vec![GroupGranularity::Day]);
     let column = &exact.columns[0].id;
     let kinds = || {
@@ -670,6 +662,9 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
     let stats = ops::stats::column_stats(&store, serde_json::from_value(request).unwrap()).unwrap();
     assert_eq!(stats.kind, "datetime");
     assert_eq!(stats.missing, 1);
+    let samples = preview(&store, exact.id, column);
+    assert_eq!(samples.len(), 1);
+    assert!(samples[0].iso.is_some());
     let tree = ops::group::group_tree(&store, days(exact.id, column.clone())).unwrap();
     let marker = tree.nodes.iter().find(|n| n.range.is_none()).unwrap();
     assert_eq!(marker.value, "(missing / null)");
@@ -687,17 +682,39 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
         json!({"ts":"2026-01-02T10:00:00Z"}),
         json!({}),
     ]);
-    let mixed = open_group_csv(
-        &store,
-        serde_json::from_value(json!({"projectId":id, "groupColumns":[ids["/ts"]]})).unwrap(),
-        &JobContext::none(),
-    )
-    .unwrap()
-    .meta;
+    let mixed = exact_group(&store, id, &[&ids["/ts"]]);
     let kinds =
         ops::projects::load_column_kinds_with_job(&store, mixed.id, &JobContext::none()).unwrap();
     assert_eq!(kinds[&mixed.columns[0].id], "string");
+    let samples = preview(&store, mixed.id, &mixed.columns[0].id);
+    let invalid: Vec<_> = samples
+        .iter()
+        .filter(|s| s.iso.is_none())
+        .map(|s| &s.text)
+        .collect();
+    assert_eq!(invalid, [&marker.label]);
     assert!(ops::group::group_tree(&store, days(id, ids["/ts"].clone())).is_err());
+}
+
+#[test]
+fn comparison_prunes_only_branches_emptied_by_ignored_fields() {
+    let (_root, store, id, ids) = setup(&[
+        json!({"e":{"a":{"ignore":1},"k":"same"}}),
+        json!({"e":{"k":"same"}}),
+        json!({"e":{"a":{"ignore":2,"keep":{}},"k":"same"}}),
+        json!({"e":"ping"}),
+    ]);
+    let request = serde_json::from_value(json!({
+        "projectId":id, "scope":"selected", "rowIndices":[0,1,2,3],
+        "ignoredColumns":[ids["/e/a/ignore"]]
+    }))
+    .unwrap();
+    let rows = ops::cell::get_comparison_rows(&store, request, &JobContext::none()).unwrap();
+    let parent = |i: usize| rows[i].cells[&ids["/e"]].text.as_deref().unwrap();
+    assert_eq!(parent(0), parent(1));
+    assert_eq!(parent(1), r#"{"k":"same"}"#);
+    assert_eq!(parent(2), r#"{"a":{"keep":{}},"k":"same"}"#);
+    assert_eq!(parent(3), "ping");
 }
 
 #[test]
@@ -750,19 +767,46 @@ fn comparison_ignores_only_requested_paths_in_grouped_json() {
 }
 
 #[test]
-fn exact_json_groups_export_original_headings_even_when_labels_are_reserved_or_ambiguous() {
-    let (root, store, id, ids) = setup(&[json!({"A":1,"a":2,"tag":3,"c000001":4,"name":5})]);
-    let columns = ["/A", "/a", "/tag", "/c000001", "/name"].map(|key| &ids[key]);
-    let group = open_group_csv(
+fn nearby_row_number_reserves_the_exported_heading_of_a_grouped_json_field() {
+    let (root, store, id, ids) = setup(&[json!({
+        "Source row":"original", "SOURCE ROW":"other", "ts":"2026-01-01T01:02:03Z"
+    })]);
+    let job = JobContext::none();
+    let group = exact_group(&store, id, &[&ids["/Source row"], &ids["/ts"]]);
+    let nearby = ops::nearby::open_nearby_csv(
         &store,
         serde_json::from_value(json!({
-            "projectId":id, "groupColumns":columns
+            "projectId":group.id, "rowIndex":0, "columnId":group.columns[1].id, "minutes":1
         }))
         .unwrap(),
-        &JobContext::none(),
+        &job,
     )
     .unwrap()
     .meta;
+    let path = root.path().join("nearby.csv");
+    ops::export::export_project(
+        &store,
+        serde_json::from_value(json!({
+            "projectId":nearby.id, "destination":path, "includeAnnotations":false,
+            "columns":[nearby.columns[1].id.to_ascii_uppercase(), nearby.columns[0].id]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["Source row,Source row (2)", "original,1"]
+    );
+}
+
+#[test]
+fn exact_json_groups_export_original_headings_even_when_labels_are_reserved_or_ambiguous() {
+    let (root, store, id, ids) = setup(&[json!({"A":1,"a":2,"tag":3,"c000001":4,"name":5})]);
+    let columns = ["/A", "/a", "/tag", "/c000001", "/name"].map(|key| ids[key].as_str());
+    let group = exact_group(&store, id, &columns);
     let path = root.path().join("group.csv");
     ops::export::export_project(
         &store,
