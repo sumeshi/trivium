@@ -300,8 +300,20 @@ pub(super) fn scoped_annotations(
     ids: Option<&[usize]>,
     job: &JobContext,
 ) -> Result<HashMap<usize, FlagEntry>, AppError> {
-    if let Some(ids) = ids.filter(|ids| ids.len() <= super::util::DEFAULT_PAGE_SIZE) {
-        return Ok(storage::load_page_flags_on(tx, ids, |_| Ok(()))?);
+    // Probe only enough entries to decide whether indexed lookups beat scanning annotations.
+    const SCAN_RATIO: usize = 4;
+    if let Some(ids) = ids.filter(|ids| ids.len() <= total / SCAN_RATIO) {
+        let limit = ids.len() * SCAN_RATIO;
+        let count = storage::annotation_count_up_to(tx, limit)?;
+        if count == 0 {
+            return Ok(HashMap::new());
+        }
+        if count == limit {
+            return Ok(storage::load_page_flags_on(tx, ids, |_| {
+                job.check_cancelled()?;
+                Ok(())
+            })?);
+        }
     }
     let selected = ids.map(|ids| SelectedRows::new(total, ids));
     Ok(storage::load_matching_flags_on(tx, |id| {

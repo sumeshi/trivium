@@ -72,6 +72,18 @@ pub(crate) fn load_flags_on(tx: &rusqlite::Transaction<'_>) -> Result<HashMap<us
     load_matching_flags_on(tx, |_| Ok(true))
 }
 
+pub(crate) fn annotation_count_up_to(
+    tx: &rusqlite::Transaction<'_>,
+    limit: usize,
+) -> Result<usize> {
+    let count: i64 = tx.query_row(
+        "SELECT count(*) FROM (SELECT 1 FROM annotations LIMIT ?1)",
+        [i64::try_from(limit)?],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count)?)
+}
+
 pub(crate) fn load_matching_flags_on(
     tx: &rusqlite::Transaction<'_>,
     mut include: impl FnMut(usize) -> Result<bool>,
@@ -131,7 +143,7 @@ pub(crate) fn load_page_flag_snapshot_on(
 pub(crate) fn load_page_flags_on(
     tx: &rusqlite::Transaction<'_>,
     rows: &[usize],
-    mut check_entry: impl FnMut(usize) -> Result<()>,
+    mut check_row: impl FnMut(usize) -> Result<()>,
 ) -> Result<HashMap<usize, FlagEntry>> {
     let mut statement = tx.prepare("SELECT entry FROM annotations WHERE row_id=?1")?;
     let mut flags = HashMap::new();
@@ -139,8 +151,8 @@ pub(crate) fn load_page_flags_on(
         let text: Option<String> = statement
             .query_row([i64::try_from(*index)?], |row| row.get(0))
             .optional()?;
+        check_row(text.as_ref().map_or(0, String::len))?;
         if let Some(text) = text {
-            check_entry(text.len())?;
             flags.insert(*index, serde_json::from_str(&text)?);
         }
     }

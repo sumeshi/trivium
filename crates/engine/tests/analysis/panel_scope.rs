@@ -353,6 +353,12 @@ fn timeline_reuses_bookmarked_matches_only_for_the_same_literal_and_revision() {
     // Neither cold search needs the damaged entry outside its literal matches.
     assert_eq!(count("row1").expected_count, 1);
     assert_eq!(count("absent").expected_count, 0);
+    // The indexed path must also find bookmark-only entries in a densely annotated log.
+    for row in [3, 4] {
+        bookmark(&store, project_id, row);
+    }
+    assert_eq!(count("row4").expected_count, 1);
+    assert_eq!(count("row5").expected_count, 0);
 }
 
 #[test]
