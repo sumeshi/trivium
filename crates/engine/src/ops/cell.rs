@@ -20,7 +20,7 @@ use crate::project_io::{
     is_internal_column, read_page_rows_dataframe_with_job, ProjectBatchReader,
 };
 use crate::store::ProjectsStore;
-use crate::value_utils::CellColumns;
+use crate::value_utils::{decode_json_path, CellColumns};
 
 #[derive(Debug, Deserialize)]
 pub struct GetCellPayload {
@@ -142,6 +142,52 @@ pub struct ComparisonRows {
 pub struct ComparedRow {
     pub index: usize,
     pub cells: GetRowCellsResponse,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub remainders: HashMap<String, String>,
+}
+
+// In a partial group, some values exist only in the parent object. Keep those
+// when the comparison masks its child columns, preserving exact JSON numbers.
+fn parent_remainders(
+    meta: &ProjectMeta,
+    cells: &GetRowCellsResponse,
+) -> Result<HashMap<String, String>, AppError> {
+    let mut result = HashMap::new();
+    let Some(report) = &meta.import_report else {
+        return Ok(result);
+    };
+    for parent in &report.derived_json_parents {
+        if !parent.partial || parent.children.is_empty() {
+            continue;
+        }
+        let Some(text) = cells
+            .get(&parent.id)
+            .filter(|cell| matches!(cell.kind.as_str(), "object" | "mixed"))
+            .and_then(|cell| cell.text.as_deref())
+            .filter(|text| text.starts_with('{'))
+        else {
+            continue;
+        };
+        let root = meta.require_column(&parent.id)?.original_source();
+        let mut value =
+            crate::import::parse_json_value(text.as_bytes()).map_err(anyhow::Error::from)?;
+        for child in &parent.children {
+            let path = meta.require_column(child)?.original_source();
+            let Some(tokens) = path.strip_prefix(root).and_then(decode_json_path) else {
+                continue;
+            };
+            if let Some((name, ancestors)) = tokens.split_last() {
+                let node = ancestors
+                    .iter()
+                    .try_fold(&mut value, |v, key| v.get_mut(key));
+                if let Some(object) = node.and_then(serde_json::Value::as_object_mut) {
+                    object.shift_remove(name);
+                }
+            }
+        }
+        result.insert(parent.id.clone(), value.to_string());
+    }
+    Ok(result)
 }
 
 pub fn get_comparison_rows(
@@ -207,22 +253,29 @@ pub fn get_comparison_rows(
         for &id in selected {
             job.check_cancelled()?;
             let cells = columns.row_cells(id - batch.offset, None)?;
-            for text in cells.values().filter_map(|c| c.text.as_ref()) {
+            let remainders = parent_remainders(&meta, &cells)?;
+            for text in cells
+                .values()
+                .filter_map(|c| c.text.as_ref())
+                .chain(remainders.values())
+            {
                 remaining = remaining
                     .checked_sub(text.encode_utf16().count())
                     .ok_or_else(too_large)?;
             }
-            result.insert(id, cells);
+            result.insert(
+                id,
+                ComparedRow {
+                    index: id,
+                    cells,
+                    remainders,
+                },
+            );
         }
     }
     order
         .iter()
-        .map(|&index| {
-            Ok(ComparedRow {
-                index,
-                cells: result.remove(&index).ok_or_else(changed)?,
-            })
-        })
+        .map(|index| result.remove(index).ok_or_else(changed))
         .collect()
 }
 

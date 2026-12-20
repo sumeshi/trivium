@@ -1527,3 +1527,66 @@ fn transformed_group_keys_cannot_swap_duplicate_source_columns() {
         assert!(load_preset(&store, load_payload(Some(group("c000003")), &destination)).is_err());
     }
 }
+
+#[test]
+fn group_presets_bind_to_the_input_and_missing_marker_not_the_generated_heading() {
+    use serde_json::{from_value, json};
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.csv");
+    let preset = root.path().join("rules.json");
+    let group = |data: &str, options: serde_json::Value, granularity: &str| {
+        fs::write(&path, data).unwrap();
+        let source = ops::projects::create_project(
+            &store,
+            from_value(json!({
+                "path":path, "importOptions":options
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        ops::group::open_group_csv(&store, from_value(json!({
+            "projectId":source.meta.id,"groupColumns":["c000001"],"groupGranularities":[granularity]
+        })).unwrap(), &trivium_engine::jobs::JobContext::none()).unwrap().meta.id
+    };
+    let save = |id: Uuid, text: &str| {
+        save_preset(
+            &store,
+            from_value(json!({
+                "projectId":id, "destination":preset, "allowOverwrite":true,
+                "condition":{"column":"c000001","op":"eq","values":[text]}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    let load = |id| load_preset(&store, load_payload(Some(id), &preset));
+    let csv = "column 1,column 1 (day UTC)\n2026-03-02,x\n";
+    save(group(csv, json!({}), "day"), "2026-03-02");
+    load(group(
+        csv,
+        json!({"excludedColumns":[[1,"column 1 (day UTC)"]]}),
+        "day",
+    ))
+    .unwrap();
+    assert!(load(group("2026-03-02,x\n", json!({"hasHeaders":false}), "day")).is_err());
+
+    let json = root.path().join("sparse.jsonl");
+    let sparse = |value: &str| {
+        fs::write(&json, format!("{{\"name\":\"{value}\"}}\n{{}}\n")).unwrap();
+        let id = common::import(&store, &json);
+        ops::group::open_group_csv(
+            &store,
+            from_value(json!({
+                "projectId":id,"groupColumns":["c000001"]
+            }))
+            .unwrap(),
+            &trivium_engine::jobs::JobContext::none(),
+        )
+        .unwrap()
+        .meta
+        .id
+    };
+    save(sparse("alice"), "(missing / null)");
+    load(sparse("bob")).unwrap();
+    assert!(load(sparse("(missing / null)")).is_err());
+}

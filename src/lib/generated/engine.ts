@@ -55,6 +55,11 @@ export type ImportIssue = {
  * Physical CSV/JSONL line or 1-based JSON array element, when known.
  */
 sourceRecord: number | null, action: ImportIssueAction, reason: string, };
+export type JsonParent = { id: string, children: Array<string>,
+/**
+ * The original object contains fields absent from the derived table.
+ */
+partial: boolean, };
 export type ImportReport = { encoding: string, bom: boolean, hasHeaders: boolean | null,
 /**
  * Actual separator used for CSV; absent on older reports and other formats.
@@ -67,7 +72,7 @@ derivedAnnotationColumns?: Array<string>,
 /**
  * JSON parent and child column IDs retained by a derived CSV.
  */
-derivedJsonParents?: Array<[string, Array<string>]>,
+derivedJsonParents?: Array<JsonParent>,
 /**
  * True only after the complete, streamed diagnostic journal was finalized.
  */
@@ -93,7 +98,7 @@ complete: boolean, };
 export type SkippedRecordPreview = { text: string, truncated: boolean, };
 export type SkippedRecord = { sourceRecord: number | null, reason: string, preview: SkippedRecordPreview | null, };
 export type SkippedRecordsPage = { records: Array<SkippedRecord>, nextCursor: number | null, };
-export type ColumnOrigin = "generated" | "computed" | { "group": { source: string, granularity: GroupGranularity, } };
+export type ColumnOrigin = "generated" | "computed" | { "group": { source: string, granularity: GroupGranularity, input?: ColumnOrigin, missing?: string, } };
 export type ColumnMeta = {
 /**
  * Internal column id, such as `c000001`.

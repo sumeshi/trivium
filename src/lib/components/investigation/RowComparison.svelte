@@ -20,7 +20,8 @@
   const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, columns_meta, project } = projectDetail;
-  const parents = projectDetail.json_parents?.filter(([, children]) => children.length).map(([id, children]) => ({ id, children }));
+  const parents = project.meta.import_report?.derivedJsonParents
+    ?? projectDetail.json_parents?.map(([id, children]) => ({ id, children }));
   const labels = columnPickerLabels(columns, columns_meta);
   const projectId = project.meta.id;
   const pageSize = 8;

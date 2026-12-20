@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -7,71 +7,10 @@ use uuid::Uuid;
 
 use crate::{analysis::datetime::DateTimeFormat, error::AppError};
 
-/// Generated names are local to their result, never portable source headers.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub enum ColumnOrigin {
-    Generated,
-    Computed,
-    Group {
-        source: String,
-        granularity: crate::analysis::group_time::GroupGranularity,
-    },
-}
+mod columns;
 
-/// Where a data column came from and how it is displayed.
-///
-/// Internal ids (`c000001`) keep query addressing separate from display labels
-/// and original source paths.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
-pub struct ColumnMeta {
-    /// Internal column id, such as `c000001`.
-    pub id: String,
-    /// Display label shared by the table, scoped search and timelines.
-    pub label: String,
-    /// Original CSV header or JSON Pointer.
-    pub source: String,
-    /// One-based position for repeated or unnamed headings, before exclusions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub source_position: Option<usize>,
-    /// Exact occurrence before exclusions, for names ambiguous in search.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub source_occurrence: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub origin: Option<ColumnOrigin>,
-    /// Saved custom heading when the display name needs disambiguation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub alias: Option<String>,
-    /// Zero-based position in storage.
-    pub order: usize,
-}
-
-pub(crate) type SourceKey<'a> = (
-    &'a str,
-    Option<&'a ColumnOrigin>,
-    Option<usize>,
-    Option<usize>,
-);
-
-impl ColumnMeta {
-    pub(crate) fn source_key(&self) -> SourceKey<'_> {
-        // A case-only collision affects searches, not an exact source match.
-        (
-            &self.source,
-            self.origin.as_ref(),
-            self.source_position,
-            self.source_position.and(self.source_occurrence),
-        )
-    }
-
-    pub(crate) fn needs_source_identity(&self) -> bool {
-        self.origin.is_some() || self.source_position.is_some() || self.source_occurrence.is_some()
-    }
-}
+pub(crate) use columns::SourceKey;
+pub use columns::{ColumnMeta, ColumnOrigin, JsonParent, JsonParents};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 pub struct ProjectMeta {
@@ -109,88 +48,12 @@ pub struct ProjectMeta {
     pub datetime_formats: Option<BTreeMap<String, String>>,
 }
 
-pub type JsonParents = Vec<(String, Vec<String>)>;
-
 impl ProjectMeta {
     pub(crate) fn creator_hint(&self) -> String {
         self.created_with_version
             .as_deref()
             .map(|version| format!(" Created with Trivium {version}."))
             .unwrap_or_default()
-    }
-
-    pub(crate) fn column(&self, id: &str) -> Option<&ColumnMeta> {
-        self.columns
-            .iter()
-            .find(|column| column.id.eq_ignore_ascii_case(id))
-    }
-
-    pub(crate) fn require_column(&self, id: &str) -> Result<&ColumnMeta, AppError> {
-        self.column(id)
-            .ok_or_else(|| AppError::Message("Column not found.".into()))
-    }
-
-    pub(crate) fn is_json(&self) -> bool {
-        matches!(
-            self.source_format.as_deref(),
-            Some("json" | "jsonl" | "ndjson")
-        )
-    }
-
-    pub(crate) fn incomplete_json_parents(&self, fields: &[String]) -> HashSet<String> {
-        let parents = self.json_parents();
-        let mut incomplete = HashSet::new();
-        if !parents.is_empty() {
-            let selected: HashSet<_> = fields.iter().collect();
-            // Children precede ancestors, so a hidden descendant propagates up the tree.
-            for (id, children) in parents {
-                if selected.contains(&id)
-                    && (children.is_empty()
-                        || children
-                            .iter()
-                            .any(|child| !selected.contains(child) || incomplete.contains(child)))
-                {
-                    incomplete.insert(id);
-                }
-            }
-        }
-        incomplete
-    }
-
-    pub(crate) fn json_parents(&self) -> JsonParents {
-        if !self.is_json() {
-            return self
-                .import_report
-                .as_ref()
-                .map(|report| report.derived_json_parents.clone())
-                .unwrap_or_default();
-        }
-        let paths: HashMap<_, _> = self
-            .columns
-            .iter()
-            .map(|column| (column.source.as_str(), &column.id))
-            .collect();
-        let mut parents = BTreeMap::<_, Vec<String>>::new();
-        for column in &self.columns {
-            // Only materialized ancestors have cells. Link to the closest one
-            // so a deep path costs one edge regardless of nesting depth.
-            let mut path = column.source.as_str();
-            while let Some((parent, _)) = path.rsplit_once('/') {
-                if let Some(id) = paths.get(parent) {
-                    parents
-                        .entry((parent.len(), *id))
-                        .or_default()
-                        .push(column.id.clone());
-                    break;
-                }
-                path = parent;
-            }
-        }
-        parents
-            .into_iter()
-            .rev()
-            .map(|((_, id), children)| (id.clone(), children))
-            .collect()
     }
 
     pub(crate) fn datetime_patterns<'a>(
@@ -408,6 +271,8 @@ pub struct IocEntry {
     pub pending_apply: bool,
 }
 
+pub type JsonParentIds = Vec<(String, Vec<String>)>;
+
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct LoadProjectResponse {
     pub project: ProjectSummary,
@@ -425,8 +290,8 @@ pub struct LoadProjectResponse {
     pub possible_annotation_columns: Vec<String>,
     /// JSON parent IDs and direct child IDs, deepest first. An empty list means a child was omitted.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[ts(as = "Option<JsonParents>", optional)]
-    pub json_parents: JsonParents,
+    #[ts(as = "Option<JsonParentIds>", optional)]
+    pub json_parents: JsonParentIds,
     pub column_max_chars: HashMap<String, usize>,
     pub column_kinds: HashMap<String, String>,
     pub iocs: Vec<IocEntry>,

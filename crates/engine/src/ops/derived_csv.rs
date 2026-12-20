@@ -13,7 +13,7 @@ use crate::{
     error::AppError,
     import::csv::MAX_CSV_COLUMNS,
     jobs::JobContext,
-    models::{ColumnMeta, ColumnOrigin, FlagEntry, ProjectMeta, ProjectSummary},
+    models::{ColumnMeta, ColumnOrigin, FlagEntry, JsonParent, ProjectMeta, ProjectSummary},
     storage::{save_flags, update_project_meta},
     store::ProjectsStore,
 };
@@ -230,7 +230,7 @@ impl Drop for PendingResult<'_> {
 #[derive(Clone, Copy)]
 pub(super) enum Field<'a> {
     Original(&'a ColumnMeta),
-    Group(&'a ColumnMeta, GroupGranularity),
+    Group(&'a ColumnMeta, GroupGranularity, Option<&'a str>),
     Computed,
 }
 
@@ -271,25 +271,26 @@ pub(super) fn finish_result<'a>(
     for (column, field) in columns.iter_mut().zip(source_columns) {
         let original = match field {
             Field::Computed => continue,
-            Field::Original(c) | Field::Group(c, _) => c,
+            Field::Original(c) | Field::Group(c, ..) => c,
         };
         let id = &original.id;
         column.source_position = original.source_position;
         column.source_occurrence = original.source_occurrence;
-        if let Field::Group(_, granularity) = field {
+        if let Field::Group(_, granularity, missing) = field {
             column.origin = Some(ColumnOrigin::Group {
-                source: original.source.clone(),
+                source: original.original_source().to_owned(),
                 granularity,
+                input: original.origin.clone().map(Box::new),
+                missing: missing.map(str::to_owned),
             });
             if granularity != GroupGranularity::Exact {
                 continue;
             }
         } else {
+            column.source.clone_from(&original.source);
             column.origin.clone_from(&original.origin);
-            if original.needs_source_identity() || original.alias.is_some() {
-                column.label.clone_from(&original.label);
-                column.alias.clone_from(&original.alias);
-            }
+            column.label.clone_from(&original.label);
+            column.alias.clone_from(&original.alias);
         }
         if let Some(pattern) = source.datetime_formats.as_ref().and_then(|f| f.get(id)) {
             formats.insert(column.id.clone(), pattern.clone());
@@ -301,19 +302,7 @@ pub(super) fn finish_result<'a>(
             mapped.push(column.id.clone());
         }
     }
-    let mut parents = Vec::new();
-    for (parent, children) in json_parents {
-        let Some(&id) = remap.get(&parent) else {
-            continue;
-        };
-        // A dropped child still exists inside its parent's original JSON text.
-        let retained = children
-            .iter()
-            .map(|child| remap.get(child).copied().cloned())
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
-        parents.push((id.clone(), retained));
-    }
+    let parents = JsonParent::project(json_parents, &remap);
     update_project_meta(&store.project_dir(&pending.id), |meta| {
         meta.columns = columns;
         if !formats.is_empty() {

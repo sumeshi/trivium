@@ -132,7 +132,7 @@ fn group_headers<'a>(
     source: &'a ProjectMeta,
     columns: &[String],
     granularities: &[GroupGranularity],
-    missing_labels: &[Option<String>],
+    missing_labels: &'a [Option<String>],
     include_times: bool,
 ) -> Result<(Vec<String>, Vec<Field<'a>>), AppError> {
     let mut fields = Vec::with_capacity(columns.len());
@@ -154,7 +154,11 @@ fn group_headers<'a>(
             GroupGranularity::Hour => "hour UTC",
             GroupGranularity::Minute => "minute UTC",
         };
-        fields.push(Field::Group(column, granularity));
+        fields.push(Field::Group(
+            column,
+            granularity,
+            missing_labels[index].as_deref(),
+        ));
         let name = if column.needs_source_identity()
             && crate::annotation_columns::possible_annotation(header).is_none()
         {

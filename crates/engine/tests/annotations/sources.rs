@@ -305,8 +305,31 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
     export(&full, "user/note (group)", true, true);
     export(&full, "Count", false, true);
 
-    let partial = group(&["date", "user"]);
+    let partial = group(&["date", "user", "user/name"]);
     assert_eq!(partial.json_parents, [(partial.columns[1].clone(), vec![])]);
+    let parent = &partial
+        .project
+        .meta
+        .import_report
+        .as_ref()
+        .unwrap()
+        .derived_json_parents[0];
+    assert!(parent.partial);
+    assert_eq!(parent.children, partial.columns[2..3]);
+    let comparison = trivium_engine::ops::cell::get_comparison_rows(
+        &store,
+        serde_json::from_value(json!({
+            "projectId":partial.project.meta.id, "scope":"selected", "rowIndices":[0,1]
+        }))
+        .unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap();
+    let remainders: Vec<_> = comparison
+        .iter()
+        .flat_map(|row| row.remainders.values())
+        .collect();
+    assert_eq!(remainders, [r#"{"note":"UNSHARED"}"#]);
     export(&partial, "", true, true);
     export(&partial, "user (group)", false, false);
     let nearby = open_nearby_csv(

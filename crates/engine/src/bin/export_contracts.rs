@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         options::ImportOptions,
         options::ImportIssueAction,
         options::ImportIssue,
+        models::JsonParent,
         options::ImportReport,
         ops::import_preview::ImportPreview,
         ops::import_report::ExportImportReportResult,

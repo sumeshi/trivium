@@ -468,14 +468,11 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
         ]
     );
     drop(saved);
-    let output_ids = common::column_ids(&store, project.meta.id);
+    assert_eq!(project.meta.columns[0].source, "/Provider");
     let output_rows = common::rows(&store, project.meta.id);
     for (row, expected) in output_rows.iter().zip(rows) {
-        for (column, expected) in headers.iter().zip(expected) {
-            assert_eq!(
-                common::cell_text(row, &common::id(&output_ids, column)),
-                Some(expected)
-            );
+        for (column, expected) in project.meta.columns.iter().zip(expected) {
+            assert_eq!(common::cell_text(row, &column.id), Some(expected));
         }
     }
     ops::projects::delete_project(
@@ -589,4 +586,56 @@ fn grouped_csv_preserves_a_leading_bom_character_in_the_first_header() {
     let rows = common::rows(&store, project.meta.id);
     assert_eq!(common::cell_text(&rows[0], &column.id), Some("System"));
     root.close().unwrap();
+}
+
+#[test]
+fn exact_json_groups_retain_pointers_for_presets_and_ioc_rules() {
+    use serde_json::{from_value, json};
+    let (root, store) = common::workspace();
+    let path = root.path().join("events.jsonl");
+    fs::write(&path, r#"{"event":{"user":"alice"}}"#).unwrap();
+    let id = common::import(&store, &path);
+    let group = open_group_csv(
+        &store,
+        from_value(json!({
+            "projectId":id, "groupColumns":["c000001"]
+        }))
+        .unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap()
+    .meta;
+    assert_eq!(group.columns[0].source, "/event/user");
+    assert_eq!(group.columns[0].label, "event/user");
+    let preset = root.path().join("preset.json");
+    ops::preset::save_preset(
+        &store,
+        from_value(json!({
+            "projectId":id, "destination":preset, "sortKey":"c000001"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    ops::preset::load_preset(
+        &store,
+        from_value(json!({
+            "projectId":group.id, "source":preset
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let rules = root.path().join("rules.csv");
+    fs::write(
+        &rules,
+        "flag,tag,query,column,value\ncritical,test,,/event/user,alice\n",
+    )
+    .unwrap();
+    ops::iocs::prepare_ioc_import(
+        &store,
+        from_value(json!({
+            "projectId":group.id, "expected":[], "path":rules
+        }))
+        .unwrap(),
+    )
+    .unwrap();
 }

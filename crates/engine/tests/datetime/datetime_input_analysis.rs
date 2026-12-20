@@ -162,13 +162,14 @@ fn configured_input_interpretation_is_shared_by_temporal_operations() {
                 &JobContext::none(),
             ).unwrap().meta;
             let ids = common::column_ids(&store, grouped.id);
+            let time = &ids[&source.columns[0].source];
             let settings = grouped.datetime_formats.unwrap();
             assert_eq!(settings.len(), 1);
-            assert_eq!(settings[&ids["time"]], PATTERN);
+            assert_eq!(settings[time], PATTERN);
             let rows = common::rows(&store, grouped.id);
             assert_eq!(rows.len(), 4);
             for row in rows {
-                let timestamp = &row.cells[&ids["time"]];
+                let timestamp = &row.cells[time];
                 let first = &row.cells[&ids["First seen"]];
                 assert!(timestamp.datetime_nanos.is_some());
                 assert_eq!(timestamp.datetime_nanos, first.datetime_nanos);

@@ -1,0 +1,213 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::{AppError, ProjectMeta};
+
+/// Generated names are local to their result, never portable source headers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnOrigin {
+    Generated,
+    Computed,
+    Group {
+        source: String,
+        granularity: crate::analysis::group_time::GroupGranularity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        input: Option<Box<ColumnOrigin>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        missing: Option<String>,
+    },
+}
+
+/// Where a data column came from and how it is displayed.
+///
+/// Internal ids (`c000001`) keep query addressing separate from display labels
+/// and original source paths.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+pub struct ColumnMeta {
+    /// Internal column id, such as `c000001`.
+    pub id: String,
+    /// Display label shared by the table, scoped search and timelines.
+    pub label: String,
+    /// Original CSV header or JSON Pointer.
+    pub source: String,
+    /// One-based position for repeated or unnamed headings, before exclusions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_position: Option<usize>,
+    /// Exact occurrence before exclusions, for names ambiguous in search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_occurrence: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<ColumnOrigin>,
+    /// Saved custom heading when the display name needs disambiguation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub alias: Option<String>,
+    /// Zero-based position in storage.
+    pub order: usize,
+}
+
+pub(crate) type SourceKey<'a> = (
+    &'a str,
+    Option<&'a ColumnOrigin>,
+    Option<usize>,
+    Option<usize>,
+);
+
+impl ColumnMeta {
+    pub(crate) fn original_source(&self) -> &str {
+        match &self.origin {
+            Some(ColumnOrigin::Group { source, .. }) => source,
+            _ => &self.source,
+        }
+    }
+
+    pub(crate) fn source_key(&self) -> SourceKey<'_> {
+        // A case-only collision affects searches, not an exact source match.
+        (
+            self.original_source(),
+            self.origin.as_ref(),
+            self.source_position,
+            self.source_position.and(self.source_occurrence),
+        )
+    }
+
+    pub(crate) fn needs_source_identity(&self) -> bool {
+        self.origin.is_some() || self.source_position.is_some() || self.source_occurrence.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+pub struct JsonParent {
+    pub id: String,
+    pub children: Vec<String>,
+    /// The original object contains fields absent from the derived table.
+    pub partial: bool,
+}
+
+pub type JsonParents = Vec<JsonParent>;
+
+impl JsonParent {
+    pub(crate) fn project(
+        parents_in_order: JsonParents,
+        remap: &HashMap<&String, &String>,
+    ) -> JsonParents {
+        let mut parents = Vec::new();
+        let mut descendants = HashMap::new();
+        for parent in parents_in_order {
+            let mut partial = parent.partial;
+            let mut children = Vec::new();
+            for child in parent.children {
+                if let Some(&id) = remap.get(&child) {
+                    children.push(id.clone());
+                } else {
+                    partial = true;
+                    if let Some(retained) = descendants.remove(&child) {
+                        children.extend(retained);
+                    }
+                }
+            }
+            if let Some(&id) = remap.get(&parent.id) {
+                parents.push(JsonParent {
+                    id: id.clone(),
+                    children,
+                    partial,
+                });
+            } else {
+                descendants.insert(parent.id, children);
+            }
+        }
+        parents
+    }
+}
+
+impl ProjectMeta {
+    pub(crate) fn column(&self, id: &str) -> Option<&ColumnMeta> {
+        self.columns
+            .iter()
+            .find(|column| column.id.eq_ignore_ascii_case(id))
+    }
+
+    pub(crate) fn require_column(&self, id: &str) -> Result<&ColumnMeta, AppError> {
+        self.column(id)
+            .ok_or_else(|| AppError::Message("Column not found.".into()))
+    }
+
+    pub(crate) fn is_json(&self) -> bool {
+        matches!(
+            self.source_format.as_deref(),
+            Some("json" | "jsonl" | "ndjson")
+        )
+    }
+
+    pub(crate) fn incomplete_json_parents(&self, fields: &[String]) -> HashSet<String> {
+        let parents = self.json_parents();
+        let mut incomplete = HashSet::new();
+        if !parents.is_empty() {
+            let selected: HashSet<_> = fields.iter().collect();
+            // Children precede ancestors, so a hidden descendant propagates up the tree.
+            for JsonParent {
+                id,
+                children,
+                partial,
+            } in parents
+            {
+                if selected.contains(&id)
+                    && (partial
+                        || children
+                            .iter()
+                            .any(|child| !selected.contains(child) || incomplete.contains(child)))
+                {
+                    incomplete.insert(id);
+                }
+            }
+        }
+        incomplete
+    }
+
+    pub(crate) fn json_parents(&self) -> JsonParents {
+        if !self.is_json() {
+            return self
+                .import_report
+                .as_ref()
+                .map(|report| report.derived_json_parents.clone())
+                .unwrap_or_default();
+        }
+        let paths: HashMap<_, _> = self
+            .columns
+            .iter()
+            .map(|column| (column.source.as_str(), &column.id))
+            .collect();
+        let mut parents = BTreeMap::<_, Vec<String>>::new();
+        for column in &self.columns {
+            // Only materialized ancestors have cells. Link to the closest one
+            // so a deep path costs one edge regardless of nesting depth.
+            let mut path = column.source.as_str();
+            while let Some((parent, _)) = path.rsplit_once('/') {
+                if let Some(id) = paths.get(parent) {
+                    parents
+                        .entry((parent.len(), *id))
+                        .or_default()
+                        .push(column.id.clone());
+                    break;
+                }
+                path = parent;
+            }
+        }
+        parents
+            .into_iter()
+            .rev()
+            .map(|((_, id), children)| JsonParent {
+                id: id.clone(),
+                children,
+                partial: false,
+            })
+            .collect()
+    }
+}
