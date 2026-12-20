@@ -185,15 +185,16 @@ class _OwnedDialog:
         self.x11.XSync(self.display, 0)
         self.check_focus()
 
-    def check_focus(self) -> None:
-        assert self.window and self.find() == self.window and self._inside(self._focus(), self.window), \
-            "The owned native chooser must retain keyboard focus"
+    def check_focus(self, *, required: bool = True) -> bool:
+        focused = bool(self.window and self.find() == self.window and self._inside(self._focus(), self.window))
+        if required and not focused:
+            raise AssertionError("The owned native chooser must retain keyboard focus")
+        return focused
 
     def _emit(self, code: int, pressed: bool) -> None:
         assert code and self.xtest.XTestFakeKeyEvent(self.display, code, int(pressed), 0), "Native chooser keyboard event failed"
 
-    def _key(self, keysym: int) -> None:
-        self.check_focus()
+    def _key(self, keysym: int, *, retry: bool = False) -> None:
         code = self.x11.XKeysymToKeycode(self.display, keysym)
         assert code, "The selected X11 keyboard must support the fixture character"
         base = self.x11.XkbKeycodeToKeysym(self.display, code, 0, 0)
@@ -201,6 +202,8 @@ class _OwnedDialog:
         shift = self.x11.XKeysymToKeycode(self.display, 0xFFE1)
         needs_shift = base != keysym
         assert not needs_shift or shifted == keysym, "The fixture path must use the active ASCII keyboard layout"
+        if not self.check_focus(required=not retry):
+            return
         try:
             if needs_shift:
                 self._emit(shift, True)
@@ -295,8 +298,7 @@ def _confirm_gtk(chooser: _OwnedDialog, result, overwrite: bool) -> None:
         if overwrite and chooser.accept_replacement():
             return
         if time.monotonic() >= deadline:
-            if chooser.find() == chooser.window and chooser._inside(chooser._focus(), chooser.window):
-                chooser._key(0xFF0D)
+            chooser._key(0xFF0D, retry=True)
             if overwrite:
                 wait_for(lambda: result()["done"] or chooser.accept_replacement(), bool,
                          PickerStep.REPLACE, 15)

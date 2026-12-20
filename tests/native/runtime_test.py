@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from row_navigation import WebView
-from native_file_picker import _confirm_gtk, _windows_save_action
+from native_file_picker import _OwnedDialog, _confirm_gtk, _windows_save_action
 from runtime import ApplicationSession, isolated_environment, debuggable_webview, emit_failure_annotation, _select_windows_main_window, _cleanup_workspace, native_workspace, PickerStep, PickerTimeout
 
 
@@ -113,13 +113,23 @@ class RuntimeTests(unittest.TestCase):
             (False, 123, False, False),
         ]:
             with self.subTest(done=done, window=window, focused=focused):
-                chooser = Mock(window=123)
-                chooser.find.return_value = window
-                chooser._inside.return_value = focused
+                chooser = _OwnedDialog.__new__(_OwnedDialog)
+                chooser.window, chooser.display, chooser.x11 = 123, None, Mock()
+                chooser.x11.XkbKeycodeToKeysym.return_value = 0xFF0D
+                chooser.find = Mock(return_value=window)
+                chooser._focus = Mock()
+                chooser._inside = Mock(return_value=focused)
+                chooser._emit = Mock()
+                chooser.accept_replacement = Mock()
                 with patch("native_file_picker.time.monotonic", side_effect=[0, 1]):
                     _confirm_gtk(chooser, lambda: {"done": done}, overwrite=False)
-                self.assertEqual(chooser._key.call_count, int(retry))
+                self.assertEqual(chooser.find.call_count, int(not done))
+                self.assertEqual(chooser._emit.call_count, 2 if retry else 0)
                 chooser.accept_replacement.assert_not_called()
+                if not focused or window != chooser.window:
+                    with self.assertRaisesRegex(AssertionError, "retain keyboard focus"):
+                        chooser._key(0xFF0D)
+                    chooser._emit.assert_not_called()
 
     def test_native_save_scopes_filename_and_overwrite_to_the_same_owned_fixture(self):
         fixture = Path("private fixture [01] $events.csv")
