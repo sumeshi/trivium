@@ -16,7 +16,6 @@ use trivium_engine::ops::projects::{load_project, ProjectRequest};
 use trivium_engine::ops::rows::{query_project_rows, QueryRowsPayload, QuerySpec};
 use trivium_engine::project_io::{
     is_internal_column, read_original_records, validate_project_storage, write_project_dataframe,
-    ProjectColumns,
 };
 use trivium_engine::store::ProjectsStore;
 
@@ -142,7 +141,9 @@ fn load_returns_metadata_and_hides_internal_columns() {
     assert_eq!(loaded.columns, vec!["c000001", "c000002", "c000003"]);
     assert_eq!(
         loaded
-            .columns_meta
+            .project
+            .meta
+            .columns
             .iter()
             .map(|c| (c.label.as_str(), c.source.as_str()))
             .collect::<Vec<_>>(),
@@ -152,9 +153,12 @@ fn load_returns_metadata_and_hides_internal_columns() {
             ("__rowid", "__rowid")
         ]
     );
-    assert_eq!(loaded.columns_meta[1].alias.as_deref(), Some("name"));
     assert_eq!(
-        loaded.columns_meta[2].label, "__rowid",
+        loaded.project.meta.columns[1].alias.as_deref(),
+        Some("name")
+    );
+    assert_eq!(
+        loaded.project.meta.columns[2].label, "__rowid",
         "a data column may share a name with an internal column"
     );
     assert!(!loaded.columns.iter().any(|name| name.starts_with("__")));
@@ -358,13 +362,7 @@ fn unsupported_storage_versions_are_rejected() {
 }
 
 #[test]
-fn column_mapping_uses_only_recorded_metadata() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    let (store, id) = create_project_fixture(root);
-    let mut meta = store.try_find(&id).unwrap().unwrap();
-    meta.columns.clear();
-    assert!(ProjectColumns::from_meta(&meta).columns().is_empty());
+fn internal_columns_are_reserved() {
     for name in ["__rowid", "__original", "__trivium_source_record"] {
         assert!(is_internal_column(name));
     }

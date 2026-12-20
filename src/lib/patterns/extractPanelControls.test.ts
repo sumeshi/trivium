@@ -5,7 +5,7 @@ const fixture = String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const workspace=createWorkspaceController();
 workspace.projectDetail.set({project:{meta:{id:'source',name:'source',source_file_name:'source.csv',total_records:4}},
- columns:['first','second'],columns_meta:[],column_kinds:{},column_max_chars:{},
+ columns:['first','second'],column_kinds:{},column_max_chars:{},
  iocs:[]});
 workspace.hiddenColumns.set(new Set(['second']));
 workspace.queryCountKnown.set(true);

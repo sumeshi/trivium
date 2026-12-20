@@ -148,7 +148,7 @@ def verify_memo_ime(app, data: dict, root: Path, evidence: Path, report: dict) -
         open_project(web, case["meta"]["name"])
         web.results(3)
         detail = web.command("load_project", {"projectId": owner}, request=True)
-        message_column = next(column["id"] for column in detail["columns_meta"] if column["label"] == "message")
+        message_column = next(column["id"] for column in detail["project"]["meta"]["columns"] if column["label"] == "message")
         _verify_note_keyboard_owner(web, message_column)
         focus = _verify_note_focus(web, owner)
         for note in samples:

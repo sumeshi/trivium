@@ -186,7 +186,7 @@ try {
 
 test("timeline isolates unavailable logs and only recounts changed sources", () => runSvelteTest(String.raw`
 const reads = [];
-const detail = id => ({project:{meta:{id}},columns:['t','u','host','client','msg','ip','id','os'],columns_meta:[],column_kinds:{t:'datetime',u:'datetime'}});
+const detail = id => ({project:{meta:{id}},columns:['t','u','host','client','msg','ip','id','os'],column_kinds:{t:'datetime',u:'datetime'}});
 const backend = {
   loadColumnKinds: async id => {
     if(id==='broken') throw Error('cannot open');

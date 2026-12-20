@@ -178,7 +178,9 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
 
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
     let sources: Vec<&str> = loaded
-        .columns_meta
+        .project
+        .meta
+        .columns
         .iter()
         .map(|column| column.source.as_str())
         .collect();
@@ -210,7 +212,9 @@ fn csv_duplicate_and_empty_headers_get_positional_ids() {
     );
     assert_eq!(
         loaded
-            .columns_meta
+            .project
+            .meta
+            .columns
             .iter()
             .map(|column| column.label.as_str())
             .collect::<Vec<_>>(),
@@ -417,11 +421,15 @@ fn restore_annotations_is_explicit_and_keeps_the_columns() {
     )
     .expect("load failed");
     assert!(loaded_without
-        .columns_meta
+        .project
+        .meta
+        .columns
         .iter()
         .any(|column| column.source == "trivium-memo"));
     assert!(loaded_without
-        .columns_meta
+        .project
+        .meta
+        .columns
         .iter()
         .any(|column| column.source == "trivium-critical"));
 
@@ -445,7 +453,9 @@ fn restore_annotations_is_explicit_and_keeps_the_columns() {
     .expect("load failed");
     assert!(
         loaded_with
-            .columns_meta
+            .project
+            .meta
+            .columns
             .iter()
             .any(|column| column.source == "trivium-memo"),
         "restoring annotations must not delete the source columns"
@@ -479,7 +489,9 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
 
     let loaded_rows = common::rows(&store, loaded.project.meta.id);
     let sources: Vec<&str> = loaded
-        .columns_meta
+        .project
+        .meta
+        .columns
         .iter()
         .map(|column| column.source.as_str())
         .collect();
@@ -496,7 +508,9 @@ fn jsonl_pointer_paths_keep_collisions_apart() {
         ]
     );
     let labels: Vec<&str> = loaded
-        .columns_meta
+        .project
+        .meta
+        .columns
         .iter()
         .map(|column| column.label.as_str())
         .collect();

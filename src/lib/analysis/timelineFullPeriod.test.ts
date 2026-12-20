@@ -32,7 +32,7 @@ workspace.backend.set({histogram:args=>{
  if(emptyNext){emptyNext=false;return Promise.resolve({...resultFor(args),buckets:[],full_range:null,outside:0,auto_focused:false});}
  return Promise.resolve(resultFor(args));
 }});
-workspace.projectDetail.set({project:{meta:{id:'case-a'}},columns:['Timestamp','OtherTime','Host','EventID'],columns_meta:[],
+workspace.projectDetail.set({project:{meta:{id:'case-a'}},columns:['Timestamp','OtherTime','Host','EventID'],
  column_kinds:{Timestamp:'datetime',OtherTime:'datetime'},column_max_chars:{},iocs:[],});
 workspace.currentProjectId.set('case-a');
 workspace.conditionTree.set(presetCondition(manual));
@@ -152,7 +152,7 @@ const tags={series:[{tag:'review',counts:[2,...Array(59).fill(0)]}],untagged:[1,
 workspace.backend.set({histogram:async({tagBreakdown})=>({column:'Timestamp',kind:'datetime',
  buckets,missing:1,invalid:1,outside:0,full_range:{min:timestamp,max:timestamp},auto_focused:false,
  ...(tagBreakdown?{tags}:{}),})});
-workspace.projectDetail.set({project:{meta:{id:'constant-case'}},columns:['Timestamp'],columns_meta:[],
+workspace.projectDetail.set({project:{meta:{id:'constant-case'}},columns:['Timestamp'],
  column_kinds:{Timestamp:'string'},column_max_chars:{},iocs:[],});
 workspace.currentProjectId.set('constant-case');
 globalThis.__workspace=workspace;
@@ -216,7 +216,7 @@ globalThis.Element=class {};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
 const Project=await compileHeadless('ProjectView');
 const detail={project:{meta:{id:'saved-range',name:'two-times.csv',total_records:2,flagged_records:0}},
- columns:['Created','Modified'],columns_meta:[],column_kinds:{Created:'datetime',Modified:'datetime'},column_max_chars:{},iocs:[]};
+ columns:['Created','Modified'],column_kinds:{Created:'datetime',Modified:'datetime'},column_max_chars:{},iocs:[]};
 let disk=null;
 const backend={loadViewState:async()=>({status:disk?'ok':'missing',state:disk}),
  saveViewState:async({state})=>{disk=JSON.parse(JSON.stringify(state));},cancelRequest:async()=>0,
@@ -250,7 +250,7 @@ const {get}=await import('svelte/store');
 const Project=await compileHeadless('ProjectView');
 const Select=await compileHeadless('analysis/TimeColumnSelect');
 const detail={project:{meta:{id:'switch-range',name:'dates.csv',total_records:3,flagged_records:0}},
- columns:['Modified','Created'],columns_meta:[],column_kinds:{Modified:'datetime',Created:'datetime'},column_max_chars:{},iocs:[]};
+ columns:['Modified','Created'],column_kinds:{Modified:'datetime',Created:'datetime'},column_max_chars:{},iocs:[]};
 const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:3,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
 for(const source of ['timeline','time-analysis']){

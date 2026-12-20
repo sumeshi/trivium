@@ -56,7 +56,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
         open_project(web, case["meta"]["name"])
         web.results(2)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         for height in (827, 620):
             web.request("POST", web.route("window/rect"), {"width": 1280, "height": height})
             opened = web.checkpoint()

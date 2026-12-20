@@ -174,8 +174,8 @@ fn missing_markers_keep_each_renamed_annotation_candidate_visible_to_export() {
     )
     .unwrap();
     let detail = load(&store, group.meta.id);
-    assert_eq!(detail.columns_meta[1].source, "trivium-memo_3");
-    assert_eq!(detail.columns_meta[2].source, "trivium-memo_4");
+    assert_eq!(detail.project.meta.columns[1].source, "trivium-memo_3");
+    assert_eq!(detail.project.meta.columns[2].source, "trivium-memo_4");
     assert_eq!(detail.possible_annotation_columns, detail.columns[1..3]);
 }
 
@@ -242,7 +242,9 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
     let detail = load(&store, import(&store, &source, false));
     let id = |label: &str| {
         detail
-            .columns_meta
+            .project
+            .meta
+            .columns
             .iter()
             .find(|column| column.label == label)
             .unwrap()
@@ -278,7 +280,9 @@ fn json_parent_warnings_follow_projections_and_generated_column_ids() {
         |detail: &LoadProjectResponse, exclude: &str, expect_warning: bool, has_value: bool| {
             let path = root.path().join(format!("{}.csv", Uuid::new_v4()));
             let columns: Vec<_> = detail
-                .columns_meta
+                .project
+                .meta
+                .columns
                 .iter()
                 .filter(|column| column.label != exclude)
                 .map(|column| &column.id)

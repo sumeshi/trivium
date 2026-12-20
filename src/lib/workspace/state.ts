@@ -1,4 +1,5 @@
 import { derived, get, writable } from "svelte/store";
+import type { ColumnMeta } from "../generated/engine";
 import type { AnnotationPatch, Backend } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, QueryFilters } from "../types";
 import { createWorkspacePages } from "./pages.ts";
@@ -29,12 +30,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
    * this map.
    */
   let labelColumns: LoadProjectResponse["columns"] | undefined;
-  let labelMetadata: LoadProjectResponse["columns_meta"] | undefined;
+  let labelMetadata: ColumnMeta[] | undefined;
   const columnLabels = derived(projectDetail, (detail, set) => {
-    if (detail?.columns === labelColumns && detail?.columns_meta === labelMetadata) return;
+    if (detail?.columns === labelColumns && detail?.project?.meta.columns === labelMetadata) return;
     labelColumns = detail?.columns;
-    labelMetadata = detail?.columns_meta;
-    set(columnPickerLabels(detail?.columns ?? [], detail?.columns_meta ?? []));
+    labelMetadata = detail?.project?.meta.columns;
+    set(columnPickerLabels(labelColumns ?? [], labelMetadata ?? []));
   }, new Map<string, string>());
 
   const currentProjectId = writable<string | null>(null);

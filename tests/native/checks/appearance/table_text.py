@@ -267,7 +267,7 @@ def verify_table_text(app, data, root: Path, evidence: Path, report: dict) -> No
         saved = web.command("query_project_rows", {"projectId": owner, "offset": 1, "limit": 1})["rows"][0]
         assert saved["memo"] == "Table text check" and saved["flag"] == "safe" and saved["tags"] == ["text-size"], saved
         detail = web.command("load_project", {"projectId": owner}, request=True)
-        first_column = detail["columns_meta"][0]["id"]
+        first_column = detail["project"]["meta"]["columns"][0]["id"]
         _horizontal_to(web, 700); _prefix(web, [first_column], "large-text frozen column remains opaque and pinned")
         checks.append(_change(web, 300, "Decrease", 130, baseline))
         _prefix(web, [first_column], "changing text size keeps horizontal frozen geometry")

@@ -215,10 +215,6 @@ export type LoadProjectResponse = { project: ProjectSummary,
  */
 columns: Array<string>,
 /**
- * Display and source metadata for `columns`.
- */
-columns_meta: Array<ColumnMeta>,
-/**
  * Source columns containing annotations from a previous CSV export.
  */
 annotation_source_columns?: Array<string>,

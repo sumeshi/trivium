@@ -7,7 +7,8 @@ use crate::{
     analysis::{infer::series_kind_with_job, ColumnKind},
     error::AppError,
     jobs::JobContext,
-    project_io::{read_project_schema_and_row_count, ProjectBatchReader, ProjectColumns},
+    models::ProjectMeta,
+    project_io::{read_project_schema_and_row_count, ProjectBatchReader},
     storage::{
         compute_column_max_chars, load_setting_bytes, save_setting, COLUMN_WIDTH_SAMPLE_ROWS,
     },
@@ -154,19 +155,19 @@ pub(super) fn save_import_profile(
 /// Use a matching cached profile or rebuild it through projected batches.
 pub(super) fn load_profile(
     project_dir: &Path,
-    rows: usize,
+    meta: &ProjectMeta,
     schema: &[String],
-    columns: &ProjectColumns,
     job: &JobContext,
 ) -> Result<ColumnProfile, AppError> {
     job.check_cancelled()?;
     let path = project_dir.join("data.parquet");
+    let rows = meta.total_records;
     let signature = Signature::read(&path, rows, schema)?;
-    let ids = columns.ids();
     let mut matching_widths = None;
     if let Some(profile) = read_matching_profile(project_dir, &signature)?.filter(|profile| {
-        ids.iter()
-            .all(|id| profile.kinds.contains_key(id) && profile.widths.contains_key(id))
+        meta.columns
+            .iter()
+            .all(|c| profile.kinds.contains_key(&c.id) && profile.widths.contains_key(&c.id))
     }) {
         if profile.inference_version == INFERENCE_VERSION {
             return Ok(profile);
@@ -175,6 +176,7 @@ pub(super) fn load_profile(
         // retain the import-time width sample exactly.
         matching_widths = Some(profile.widths);
     }
+    let ids = meta.column_ids();
     let mut remaining_width_rows = if matching_widths.is_some() {
         0
     } else {

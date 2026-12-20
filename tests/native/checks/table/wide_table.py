@@ -171,7 +171,7 @@ def verify_wide_table(web, data, root: Path, evidence: Path, report: dict) -> No
         open_project(web, case["meta"]["name"])
         web.results(total)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         first = _geometry(web)
         assert len(columns) == 120 and len(first["headers"]) < 16, first
         assert first["rows"] > 0 and max(first["cellCounts"]) < 16, first

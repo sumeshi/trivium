@@ -19,7 +19,7 @@ function summary(id: string): ProjectSummary {
     total_records: 2, flagged_records: 0 } };
 }
 function detail(project: ProjectSummary): LoadProjectResponse {
-  return { project, columns: [], columns_meta: [], column_max_chars: {}, column_kinds: {},
+  return { project, columns: [], column_max_chars: {}, column_kinds: {},
     iocs: [] };
 }
 function fixture(create: (args: CreateProjectArgs) => Promise<void> = async () => {}, canAutoNavigate?: () => boolean) {

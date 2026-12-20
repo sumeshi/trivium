@@ -62,11 +62,7 @@ pub fn resolve_project_target(
     job.check_cancelled()?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
-    let columns = meta
-        .columns
-        .iter()
-        .map(|column| column.id.clone())
-        .collect::<Vec<_>>();
+    let columns = meta.column_ids();
     job.check_cancelled()?;
     let snapshot =
         storage::load_flag_snapshot(&store.database_path(&meta.id)).map_err(AppError::from)?;
@@ -164,7 +160,7 @@ pub(in crate::ops) fn ordered_rows(
         annotations: flags.as_ref().map(|flags| (flags, version)),
         within,
     };
-    let columns: Vec<_> = meta.columns.iter().map(|c| c.id.clone()).collect();
+    let columns = meta.column_ids();
     let (_, result) = resolve_population(store, meta, spec, &columns, scope, job)?;
     Ok(OrderedRows {
         result,

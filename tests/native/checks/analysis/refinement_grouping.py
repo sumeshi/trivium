@@ -220,7 +220,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
         open_project(web, case["meta"]["name"])
         web.results(len(records))
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         # Navigation is available before any group or managed rule exists.
         original_query, checkpoint = web.query(), web.checkpoint()
         web.drawer("Conditions")

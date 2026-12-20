@@ -88,7 +88,7 @@ impl Drop for Session {
 }
 
 fn column(loaded: &Value, source: &str) -> String {
-    loaded["columns_meta"]
+    loaded["project"]["meta"]["columns"]
         .as_array()
         .unwrap()
         .iter()
@@ -120,7 +120,7 @@ fn diff_csv_reserves_columns_for_its_result_metadata() {
     let imported = cli.call("import", json!({"path":source}));
     let id = &imported["meta"]["id"];
     let loaded = cli.call("load", json!({"projectId":id}));
-    let keys: Vec<_> = loaded["columns_meta"]
+    let keys: Vec<_> = loaded["project"]["meta"]["columns"]
         .as_array()
         .unwrap()
         .iter()
@@ -234,7 +234,8 @@ fn import_query_annotations_bulk_export_view_and_reopen_use_the_real_engine() {
     let imported = cli.call("import", json!({"path":source}));
     let id = imported["meta"]["id"].as_str().unwrap().to_string();
     let loaded = cli.call("load", json!({"projectId":id}));
-    assert_eq!(loaded["columns_meta"].as_array().unwrap().len(), 3);
+    assert!(loaded.get("columns_meta").is_none());
+    assert_eq!(loaded["project"]["meta"]["columns"].as_array().unwrap().len(), 3);
     let name = column(&loaded, "/name");
     let number = column(&loaded, "/number");
     let time = column(&loaded, "/time");

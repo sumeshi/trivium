@@ -280,8 +280,6 @@ pub struct LoadProjectResponse {
     pub project: ProjectSummary,
     /// Data column ids in source order.
     pub columns: Vec<String>,
-    /// Display and source metadata for `columns`.
-    pub columns_meta: Vec<ColumnMeta>,
     /// Source columns containing annotations from a previous CSV export.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]

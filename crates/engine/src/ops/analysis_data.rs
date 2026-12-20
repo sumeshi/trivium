@@ -80,8 +80,7 @@ impl AnalysisSource {
         let path = store.project_dir(&project_id).join("data.parquet");
         let columns = std::cell::OnceCell::new();
         let filter = |stage: QuerySpec, within| {
-            let ids: &Vec<String> =
-                columns.get_or_init(|| meta.columns.iter().map(|c| c.id.clone()).collect());
+            let ids: &Vec<String> = columns.get_or_init(|| meta.column_ids());
             query::resolve_population(
                 store,
                 &meta,

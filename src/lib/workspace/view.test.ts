@@ -16,7 +16,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 function detail(id: string): LoadProjectResponse {
-  return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], columns_meta: [], column_max_chars: {},
+  return { project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026", total_records: 5199, flagged_records: 0 } }, columns: ["c1"], column_max_chars: {},
     column_kinds: {}, iocs: [] };
 }
 function saved(search = "restored"): ViewState {

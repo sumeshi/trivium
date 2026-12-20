@@ -213,7 +213,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
                     assert actual == (expected[field] if restore else {"flag": "", "memo": "", "tags": [], "bookmarked": False}[field]), (field, row)
             assert loaded["project"]["meta"]["flagged_records"] == (3 if restore else 0)
             # Colliding source names remain independent data columns in either mode.
-            data_columns = loaded["columns_meta"][-len(fields):]
+            data_columns = loaded["project"]["meta"]["columns"][-len(fields):]
             assert [column["label"] for column in data_columns] == fields, data_columns
             for row, expected in zip(rows, records):
                 assert [row["cells"][column["id"]]["text"] for column in data_columns] == expected
@@ -280,12 +280,12 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         web.results(len(records))
         assert next(entry for entry in web.trace(after=start) if entry["name"] == "create_project")["request"]["restore_annotations"] is True
         loaded = web.command("load_project", {"projectId": second_id}, request=True)
-        all_column_ids = [column["id"] for column in loaded["columns_meta"]]
+        all_column_ids = [column["id"] for column in loaded["project"]["meta"]["columns"]]
         rows = web.command("query_project_rows", {"projectId": second_id, "offset": 0, "limit": 10})["rows"]
         assert [row["row_index"] for row in rows] == list(range(len(records)))
         for row, current in zip(rows, latest):
             assert all((row[field] or "" if field in {"flag", "memo"} else row[field]) == value for field, value in current.items()), row
-        data_columns = loaded["columns_meta"][-len(fields):]
+        data_columns = loaded["project"]["meta"]["columns"][-len(fields):]
         assert [column["label"] for column in data_columns] == fields
         assert [[row["cells"][column["id"]]["text"] for column in data_columns] for row in rows] == records
         _displayed_annotations(web, latest)
@@ -316,7 +316,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
         web.results(2)
         reopened = web.command("load_project", {"projectId": second_id}, request=True)
         reopened_rows = web.command("query_project_rows", {"projectId": second_id, "offset": 0, "limit": 10})["rows"]
-        assert reopened["columns_meta"] == loaded["columns_meta"]
+        assert reopened["project"]["meta"]["columns"] == loaded["project"]["meta"]["columns"]
         saved = web.command("load_view_state", {"projectId": second_id}, request=True)["state"]
         assert set(saved["hiddenColumns"]) == hidden and web.visible_column_count() == 1
         rendered = web.script("return [...document.querySelectorAll('.data-row:not(.loading)')].map(row=>[...row.querySelectorAll('[data-column-id]')].map(cell=>cell.dataset.columnId));")
@@ -359,7 +359,7 @@ def verify_annotation_restore(web, data: dict, root: Path, evidence: Path, repor
             web.results(len(original_indices))
             restored_detail = web.command("load_project", {"projectId": restored_id}, request=True)
             restored_rows = web.command("query_project_rows", {"projectId": restored_id, "offset": 0, "limit": 10})["rows"]
-            restored_columns = restored_detail["columns_meta"][-len(fields):]
+            restored_columns = restored_detail["project"]["meta"]["columns"][-len(fields):]
             assert [column["label"] for column in restored_columns] == fields
             assert [row["row_index"] for row in restored_rows] == list(range(len(original_indices)))
             assert [[row["cells"][column["id"]]["text"] for column in restored_columns] for row in restored_rows] == [records[index] for index in original_indices]

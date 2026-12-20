@@ -25,7 +25,7 @@ const filters = (search = ""): QueryFilters => ({ search, flagFilter: "all", boo
 function detail(id: string, total = 5199): LoadProjectResponse {
   return {
     project: { meta: { description: null, source_sha256: null, source_file_name: null, source_format: null, source_size: null, source_path: null, storage_version: 2, columns: [], id, name: id, created_at: "2026-11-11", total_records: total, flagged_records: 0 } },
-    columns: ["c1"], columns_meta: [], column_max_chars: {}, column_kinds: {},
+    columns: ["c1"], column_max_chars: {}, column_kinds: {},
     iocs: [],
   };
 }

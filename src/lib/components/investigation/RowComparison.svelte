@@ -20,9 +20,9 @@
   const selection = get(workspace.rowSelection);
   const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
-  const { columns, columns_meta, project } = projectDetail;
+  const { columns, project } = projectDetail;
   const parents = project.meta.json_parents;
-  const labels = columnPickerLabels(columns, columns_meta);
+  const labels = columnPickerLabels(columns, project.meta.columns);
   const projectId = project.meta.id;
   const pageSize = 8;
   let rows: ComparedRow[] = [];

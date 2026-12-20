@@ -41,7 +41,7 @@ globalThis.MouseEvent = class {};
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
-  columns: ['Created', 'Received'], columns_meta: [], column_max_chars: {},
+  columns: ['Created', 'Received'], column_max_chars: {},
   column_kinds: {Created: 'datetime', Received: 'datetime'}, iocs: []});
 workspace.currentProjectId.set('case');
 const table = await mountHeadless(await compileHeadless('table/DataTable'));
@@ -87,7 +87,7 @@ workspace.backend.set({
   cancelRequest: async owner => { cancelled.push(owner); return 1; },
 });
 workspace.projectDetail.set({project: {meta: {id: 'case', total_records: 2}},
-  columns: ['Created', 'Sent', 'Received', 'Message'], columns_meta: [],
+  columns: ['Created', 'Sent', 'Received', 'Message'],
   column_max_chars: {}, iocs: [],
   column_kinds: {Created: 'datetime', Sent: 'datetime', Received: 'datetime', Message: 'string'}});
 workspace.hiddenColumns.set(new Set(['Sent', 'Received']));
@@ -147,7 +147,7 @@ globalThis.__workspace = workspace;
 const columns = Array.from({length: 200}, (_,i) => 'c' + i);
 const column_kinds = Object.fromEntries(columns.map(id => [id, 'int']));
 Object.assign(column_kinds, {c0:'string', c195:'string', c198:'string', c199:'string'});
-workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}}, columns, columns_meta:[],
+workspace.projectDetail.set({project:{meta:{id:'case',total_records:1}}, columns,
   column_max_chars:{}, column_kinds, iocs:[]});
 workspace.hiddenColumns.set(new Set(['c199']));
 workspace.currentProjectId.set('case');
@@ -243,7 +243,7 @@ globalThis.HTMLElement = class extends Element {};
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
 const columns = Array.from({length: 20}, (_, index) => 'c' + index);
-workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 8}}, columns, columns_meta: [], column_max_chars: {}, column_kinds: {c0: 'datetime'}, iocs: []});
+workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 8}}, columns, column_max_chars: {}, column_kinds: {c0: 'datetime'}, iocs: []});
 workspace.currentProjectId.set('wide');
 workspace.totalRows.set(8);
 workspace.totalFilteredRows.set(8);

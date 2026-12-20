@@ -11,7 +11,7 @@ const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 const {reopenSaveAdmission}=await import('./src/lib/workspace/saveDrain.ts');
 const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv',created_at:'2026-11-19',
   total_records:1,flagged_records:0}});
-const detail=id=>({project:summary(id),columns:['c1'],columns_meta:[],column_max_chars:{},
+const detail=id=>({project:summary(id),columns:['c1'],column_max_chars:{},
   column_kinds:{},iocs:[],});
 const failReads=new Set(),heldReads=new Map();
 const loaded=[],deleted=[],extractionJobs=[],groupJobs=[],nearbyJobs=[],logJobs=[],deleteJobs=[],cancelledRequests=[];

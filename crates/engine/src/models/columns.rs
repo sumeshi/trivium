@@ -136,6 +136,10 @@ impl JsonParent {
 }
 
 impl ProjectMeta {
+    pub(crate) fn column_ids(&self) -> Vec<String> {
+        self.columns.iter().map(|c| c.id.clone()).collect()
+    }
+
     pub(crate) fn column(&self, id: &str) -> Option<&ColumnMeta> {
         self.columns
             .iter()

@@ -25,7 +25,7 @@ test('the actual table waits for the first result and reloads unblocked visible 
   return {offset:args.offset,rows:records(args.offset),total_rows:276,total_filtered_rows:276,annotated_total:0,annotated_filtered:0,annotation_revision:revision};
  }};
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
- workspace.projectDetail.set({project:{meta:{id:'bootstrap',total_records:276}},columns:['c1'],columns_meta:[],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
+ workspace.projectDetail.set({project:{meta:{id:'bootstrap',total_records:276}},columns:['c1'],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
  workspace.currentProjectId.set('bootstrap');workspace.backend.set(api);workspace.viewportHeight.set(800);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},scopeChanged(){},summary(){},notify(){}});
  queries.initialize(filters(''));workspace.totalFilteredRows.set(276);workspace.queryCountKnown.set(true);
@@ -63,7 +63,7 @@ for (const hideWhileReading of [false, true]) {
  }};
  const workspace = createWorkspaceController();
  globalThis.__workspace = workspace;
- workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 500}}, columns, columns_meta: [],
+ workspace.projectDetail.set({project: {meta: {id: 'wide', total_records: 500}}, columns,
    column_kinds: {}, column_max_chars: Object.fromEntries(columns.map(id=>[id,318])), iocs: []});
  workspace.currentProjectId.set('wide');
  workspace.backend.set(api);
@@ -107,7 +107,7 @@ for(const succeeds of [false,true]){
    total_rows:251,total_filtered_rows:251,annotated_total:0,annotated_filtered:0,annotation_revision:succeeds?1:0};
  }};
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
- workspace.projectDetail.set({project:{meta:{id:'case',total_records:276}},columns:['c1'],columns_meta:[],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
+ workspace.projectDetail.set({project:{meta:{id:'case',total_records:276}},columns:['c1'],column_max_chars:{c1:4},column_kinds:{c1:'string'},iocs:[],});
  workspace.currentProjectId.set('case');workspace.backend.set(api);
  const queries=createWorkspaceQuery(workspace,{backend:api,isReady:()=>true,restoreViewport:async()=>{},scopeChanged(){},summary(){},notify(){}});
  queries.initialize({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null});
@@ -148,7 +148,7 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
    return {rows,offset:args.offset,total_rows:30,total_filtered_rows:30,annotated_total:0,annotated_filtered:0,annotation_revision:1};
  }};
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
- workspace.projectDetail.set({project:{meta:{id:'dense',total_records:30}},columns,columns_meta:[],column_kinds:{},
+ workspace.projectDetail.set({project:{meta:{id:'dense',total_records:30}},columns,column_kinds:{},
    column_max_chars:Object.fromEntries(columns.map(id=>[id,256])),iocs:[]});
  workspace.currentProjectId.set('dense');workspace.backend.set(api);
  workspace.viewportHeight.set(640);workspace.tableWidth.set(1200);
@@ -206,7 +206,7 @@ test('horizontal paging preserves all visible rows and retries viewport overflow
    }));
    return {rows,offset,total_rows:5,total_filtered_rows:5,annotated_total:0,annotated_filtered:0,annotation_revision:1};
  }};
- workspace.projectDetail.set({project:{meta:{id:'notes',total_records:5}},columns:[],columns_meta:[],column_kinds:{},column_max_chars:{},iocs:[]});
+ workspace.projectDetail.set({project:{meta:{id:'notes',total_records:5}},columns:[],column_kinds:{},column_max_chars:{},iocs:[]});
  workspace.currentProjectId.set('notes');workspace.backend.set(api);
  const height=get(workspace.rowHeight);
  workspace.viewportHeight.set(5*height);

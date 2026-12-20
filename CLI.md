@@ -32,7 +32,7 @@ Replace `PROJECT_UUID` with the case ID. This example finds failed logins and re
 {"version":1,"id":4,"method":"query","params":{"projectId":"PROJECT_UUID","search":"\"failed login\"","limit":20}}
 ```
 
-- **Columns** — Use `load` → `result.columns_meta` to map labels and source names to IDs such as `c000001`. Labels can repeat. Look up IDs for each case.
+- **Columns** — Use `load` → `result.project.meta.columns` to map labels and source names to IDs such as `c000001`. Labels can repeat. Look up IDs for each case.
 - **Rows** — Use `result.rows[].row_index`, the zero-based ID assigned at import. Sorting and filtering change a row’s position, not its ID.
 - **Cells** — Read `row.cells[columnId].text`. If `truncated` is true, fetch the full value with `cell` before quoting it. Preserve exact text, including large numbers and timestamps. Check `kind` to distinguish null, missing, and empty values.
 
@@ -54,7 +54,7 @@ Put all fields directly in `params`. Spelling and case matter. **Bold** fields a
 | `list` | None | Array of cases, newest first |
 | `preview_import` | **`path`**, `delimiter`, `restore_annotations`, `importOptions` | Sample columns and rows, `columnSchema`, `suggestedDelimiter`, `warnings` |
 | `import` | **`path`**, `description`, `delimiter`, `restore_annotations`, `importOptions`, `columnSelection` | `meta.id`, `meta.import_report` |
-| `load` | **`projectId`** | Case metadata, `columns_meta`, `column_kinds`, saved rules |
+| `load` | **`projectId`** | Case metadata, `project.meta.columns`, `column_kinds`, saved rules |
 | `export_import_report` | **`projectId`**, **`destination`**, `allowOverwrite` | JSONL report on disk, `issuesWritten`, `complete` |
 
 Use absolute paths. Preview before importing unfamiliar data. Pass the chosen delimiter explicitly to both calls. CSV defaults to a comma.

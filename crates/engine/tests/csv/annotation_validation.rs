@@ -231,7 +231,7 @@ fn boolean_spellings_restore_consistently_without_altering_source_cells() {
         assert_eq!(row.row_index, index);
         assert_eq!(row.flag, if index < 3 { expected[6] } else { "" });
         assert_eq!(row.bookmarked, bookmark);
-        for (column, value) in loaded.columns_meta.iter().zip(expected) {
+        for (column, value) in loaded.project.meta.columns.iter().zip(expected) {
             assert_eq!(row.cells[&column.id].text.as_deref(), Some(*value));
         }
     }
@@ -261,7 +261,7 @@ fn restoration_requires_a_unique_leading_block_and_ignores_unrelated_duplicates(
     let loaded = load_project(&store, ProjectRequest { project_id: id }).unwrap();
     let rows = common::rows(&store, id);
     assert!(rows[0].flag.is_empty());
-    for (column, expected) in loaded.columns_meta.iter().zip(["a", "0", "1"]) {
+    for (column, expected) in loaded.project.meta.columns.iter().zip(["a", "0", "1"]) {
         assert_eq!(common::cell_text(&rows[0], &column.id), Some(expected));
     }
 
@@ -325,7 +325,9 @@ fn unknown_annotation_booleans_fail_atomically_but_ordinary_import_keeps_raw_dat
             assert_eq!(row.flag, "");
             assert!(!row.bookmarked);
             assert_eq!(
-                row.cells[&loaded.columns_meta[column].id].text.as_deref(),
+                row.cells[&loaded.project.meta.columns[column].id]
+                    .text
+                    .as_deref(),
                 Some(value)
             );
             assert_eq!(fs::read(&path).unwrap(), bytes);

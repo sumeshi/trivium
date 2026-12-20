@@ -23,7 +23,7 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         open_project(web, case["meta"]["name"])
         web.results(5199)
         detail = web.command("load_project", {"projectId": owner}, request=True)
-        cohort = next(column["id"] for column in detail["columns_meta"] if column["label"] == "cohort")
+        cohort = next(column["id"] for column in detail["project"]["meta"]["columns"] if column["label"] == "cohort")
         web.write('input[aria-label="Original row number"]', "4001")
         web.press("\ue007")
         web.result(5199, 4001)

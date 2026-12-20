@@ -141,7 +141,7 @@ const {initialAnalysisInputs}=await import('./src/lib/analysis/analysisInputs.ts
 document.addEventListener=()=>{};document.removeEventListener=()=>{};
 const workspace=createWorkspaceController();
 const detail=id=>({project:{meta:{id,name:id,total_records:2}},columns:['recorded','received'],
- columns_meta:[],column_kinds:{recorded:'datetime',received:'datetime'},column_max_chars:{},iocs:[]});
+ column_kinds:{recorded:'datetime',received:'datetime'},column_max_chars:{},iocs:[]});
 const edited={
  time:{column:'received',gapSeconds:5,sessionMinutes:0,burstWindowSeconds:10,burstMin:2},
  stats:{column:'recorded',histogramMode:'datetime',rareMax:2,bucketCount:3},

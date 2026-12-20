@@ -131,7 +131,9 @@ fn create_and_load_project() {
     assert_eq!(response.columns, expected_ids);
     assert_eq!(
         response
-            .columns_meta
+            .project
+            .meta
+            .columns
             .iter()
             .map(|column| column.source.as_str())
             .collect::<Vec<_>>(),

@@ -152,7 +152,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
             created.append((meta["id"], source))
             web.applied(projectId=meta["id"])
             loaded = web.command("load_project", {"projectId": meta["id"]}, request=True)
-            assert [column["label"] for column in loaded["columns_meta"]] == ["host", "message"], loaded["columns_meta"]
+            assert [column["label"] for column in loaded["project"]["meta"]["columns"]] == ["host", "message"], loaded["project"]["meta"]["columns"]
             assert meta["source_sha256"] == hashlib.sha256(before).hexdigest() and source.read_bytes() == before
             assert meta["source_path"] in web.script("return document.querySelector('.sha-button').title;")
             checks.append({"format": extension, "csv_controls_visible": controls, "real_import_rows": 2, "source_unchanged": True})
@@ -230,7 +230,7 @@ def verify_import_identity(web, data, root: Path, report: dict) -> None:
             assert meta["total_records"] == 2 and meta["source_sha256"] == hashlib.sha256(originals[source]).hexdigest(), meta
             assert web.script("return !!document.querySelector(arguments[0]);", f'#project-tab-{meta["id"]}'), meta
             loaded = web.command("load_project", {"projectId": meta["id"]}, request=True)
-            assert [column["label"] for column in loaded["columns_meta"]] == ["host", "message"], loaded["columns_meta"]
+            assert [column["label"] for column in loaded["project"]["meta"]["columns"]] == ["host", "message"], loaded["project"]["meta"]["columns"]
             rows = web.command("query_project_rows", {"projectId": meta["id"], "offset": 0, "limit": 10})["rows"]
             assert len(rows) == 2 and all(not row["flag"] for row in rows), rows
             imported.append(meta)

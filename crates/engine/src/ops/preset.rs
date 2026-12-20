@@ -12,8 +12,7 @@ use crate::condition::{Node, Op, PreparedNode};
 use crate::error::AppError;
 use crate::export::atomic::{validate_destination, write_atomically};
 use crate::jobs::JobContext;
-use crate::models::{ColumnMeta, ProjectMeta};
-use crate::project_io::ProjectColumns;
+use crate::models::ColumnMeta;
 use crate::store::ProjectsStore;
 
 mod file;
@@ -129,11 +128,7 @@ pub fn extract_columns(node: &Node) -> Vec<String> {
 
 /// Writes the current view as a portable preset file.
 pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<(), AppError> {
-    let meta = store
-        .try_find(&payload.project_id)
-        .map_err(AppError::from)?
-        .ok_or_else(|| AppError::Message("Project not found.".into()))?;
-
+    let (meta, _) = store.project_data(&payload.project_id)?;
     let preset = PresetFile {
         version: Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo package version"),
         name: payload.name,
@@ -144,7 +139,7 @@ pub fn save_preset(store: &ProjectsStore, payload: SavePresetPayload) -> Result<
         sort_direction: payload.sort_direction,
         column_order: payload.column_order,
         column_widths: payload.column_widths,
-        columns: project_columns(store, &meta)?,
+        columns: meta.columns,
     };
     validate_preset(&preset)?;
     let destination = PathBuf::from(&payload.destination);
@@ -179,11 +174,8 @@ pub fn load_preset(
 
     let unknown_columns = match payload.project_id {
         Some(id) => {
-            let meta = store
-                .try_find(&id)
-                .map_err(AppError::from)?
-                .ok_or_else(|| AppError::Message("Project not found.".into()))?;
-            resolve_columns(&mut preset, &project_columns(store, &meta)?)?
+            let (meta, _) = store.project_data(&id)?;
+            resolve_columns(&mut preset, &meta.columns)?
         }
         None => Vec::new(),
     };
@@ -200,14 +192,6 @@ pub fn load_preset(
         column_widths: preset.column_widths,
         unknown_columns,
     })
-}
-
-fn project_columns(store: &ProjectsStore, meta: &ProjectMeta) -> Result<Vec<ColumnMeta>, AppError> {
-    let parquet_path = store.project_dir(&meta.id).join("data.parquet");
-    if !parquet_path.exists() {
-        return Err(AppError::Message("Project data file missing.".into()));
-    }
-    Ok(ProjectColumns::from_meta(meta).columns().to_vec())
 }
 
 fn resolve_columns(

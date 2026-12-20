@@ -40,7 +40,7 @@ function setup(columns = ["c1"]) {
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("queue-test");
   workspace.projectDetail.set({ project: { meta: { id: "queue-test", total_records: TOTAL } },
-    columns, columns_meta: [] } as unknown as LoadProjectResponse);
+    columns } as unknown as LoadProjectResponse);
   const queries = createWorkspaceQuery(workspace, { backend, isReady: () => true,
     restoreViewport: async () => {}, scopeChanged: () => {}, summary: () => {},
     notify: (message) => notices.push(message) });
@@ -425,7 +425,7 @@ function queryStateSetup(columns = ["c1"], hiddenColumns: string[] = []) {
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set("query-state");
   workspace.projectDetail.set({ project: { meta: { id: "query-state", total_records: TOTAL } },
-    columns, columns_meta: [] } as unknown as LoadProjectResponse);
+    columns } as unknown as LoadProjectResponse);
   workspace.hiddenColumns.set(new Set(hiddenColumns));
   const backend = { queryProjectRows: (args: QueryProjectRowsArgs) => new Promise<QueryProjectRowsResponse>((resolve, reject) => {
     calls.push({ args, reject: message => reject(new Error(message)), resolve: (count = TOTAL, revision = 0, rowShift = 0, matching) => {

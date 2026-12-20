@@ -521,7 +521,7 @@ def fixture(web: WorkspaceView, root: Path, total: int = 512) -> dict[str, Any]:
         assert applied["updated"] == len(ids), (label, applied)
     web.command("update_flag", {"projectId": project_id, "row_index": 9, "memo": "Persist native audit", "flag": "critical"})
     detail = web.command("load_project", {"projectId": project_id}, request=True)
-    ids = {column["label"]: column["id"] for column in detail["columns_meta"]}
+    ids = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
     assert len(ids) == 27, ids
     return {"id": project_id, "name": project["meta"]["name"], "filename": source.name, "source": source,
             "columns": ids, "sha": sha, "total": total, "timestamps": timestamps}

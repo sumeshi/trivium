@@ -174,7 +174,9 @@ fn ops_create_project_accepts_jsonl_extension() {
     assert_eq!(loaded.columns.len(), 3);
     assert!(
         loaded
-            .columns_meta
+            .project
+            .meta
+            .columns
             .iter()
             .any(|column| column.source == "/proc/pid"),
         "flattened /proc/pid column must be present"

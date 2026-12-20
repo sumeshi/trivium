@@ -154,7 +154,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         open_project(web, case["meta"]["name"])
         web.results(100)
         detail = web.command("load_project", {"projectId": owner}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         first = web.script("""
           const r=document.querySelector('.data-row[data-row-index="0"]');
           return {note:r.querySelector('.memo-button').textContent.trim(),

@@ -229,7 +229,7 @@ def verify_review_fixes(web, data, root: Path, evidence: Path, report: dict) -> 
         wait_for(lambda: _ids(web), lambda value: value == [2], "editing a restored multiline query keeps the two terms")
         report["review_multiline_search_edit"] = True
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         for query, expected in [('"-powershell"', [3]),
                                 ('-command:"powershell -enc"', [1, 2, 3, 4, 5, 7]),
                                 ('command:notepad|-"powershell -enc"', [1, 2, 3, 4, 5, 7])]:

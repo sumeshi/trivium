@@ -6,7 +6,7 @@ import { savedViewFromUnknown, viewStateWarnings } from "../workspace/viewStateM
 import { waitForWorkspaceSave } from "../workspace/session.ts";
 import { emptyFilters, queryFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
-import type { LogInput } from "../generated/engine";
+import type { ColumnMeta, LogInput } from "../generated/engine";
 import type { LoadProjectResponse, ViewState } from "../types";
 import { columnPickerLabels } from "../columns/columnLabelFilter.ts";
 import { displayColumnOrder } from "../columns/columnLayoutActions.ts";
@@ -19,7 +19,7 @@ export type RowTarget = { projectId: string; rowIndex: number };
 export interface OpenLog {
   id: string;
   name: string;
-  columnsMeta: LoadProjectResponse["columns_meta"];
+  columnsMeta: ColumnMeta[];
   view?: ViewState;
   matchCount?: number;
   temporary?: boolean;

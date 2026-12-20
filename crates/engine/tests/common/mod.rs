@@ -42,7 +42,9 @@ pub fn column_ids(store: &ProjectsStore, project_id: Uuid) -> HashMap<String, St
     let loaded = projects::load_project(store, ProjectRequest { project_id })
         .expect("failed to load project columns");
     loaded
-        .columns_meta
+        .project
+        .meta
+        .columns
         .into_iter()
         .map(|column| (column.source, column.id))
         .collect()

@@ -102,7 +102,7 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
         open_project(web, case["meta"]["name"])
         web.results(5)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        ids = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        ids = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         timestamp = ids["Timestamp"]
         assert detail["column_kinds"][timestamp] == "string"
 

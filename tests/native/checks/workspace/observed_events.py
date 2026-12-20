@@ -213,7 +213,7 @@ def _groups(web, project_id, columns, evidence):
 
         detail = web.command("load_project", {"projectId": derived_id}, request=True)
         derived = {"id": derived_id, "meta": detail["project"]["meta"]}
-        output = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        output = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         assert list(output) == ["Provider", "Channel", "Count", "First seen", "Last seen"], output
         web.results(5)
         result = web.command("query_project_rows", {"projectId": derived_id, "offset": 0, "limit": 20})
@@ -395,7 +395,7 @@ def _nearby(web, project_id, original, columns, evidence):
         assert entry["request"] == {"projectId": project_id, "columnId": timestamp, "rowIndex": ANCHOR_ID,
                                     "minutes": minutes, "expectedDatetimeFormats": {timestamp: None}}, entry
         detail = web.command("load_project", {"projectId": derived_id}, request=True)
-        output = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        output = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         web.results(len(expected))
         rows = web.command("query_project_rows", {"projectId": derived_id, "offset": 0, "limit": 20})["rows"]
         assert [int(row["cells"][output["Source row"]]["text"]) - 1 for row in rows] == expected
@@ -482,7 +482,7 @@ def verify_observed_events(web, data, root: Path, evidence: Path, report: dict) 
         open_project(web, case["meta"]["name"])
         web.results(len(records))
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         timestamp = columns["Timestamp"]
         assert detail["column_kinds"][timestamp] == "datetime"
         web.input('[aria-label="Search rows"]', "powershell", enter=True)

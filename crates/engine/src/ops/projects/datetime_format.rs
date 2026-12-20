@@ -11,7 +11,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::ProjectMeta,
-    project_io::{ProjectBatchReader, ProjectColumns},
+    project_io::ProjectBatchReader,
     storage::update_datetime_format,
     store::ProjectsStore,
     value_utils::anyvalue_text,
@@ -109,13 +109,7 @@ pub fn save_datetime_format(
     if let Some(pattern) = &request.pattern {
         DateTimeFormat::compile(pattern)?;
     }
-    let profile = load_profile(
-        &dir,
-        meta.total_records,
-        &schema,
-        &ProjectColumns::from_meta(&meta),
-        &JobContext::none(),
-    )?;
+    let profile = load_profile(&dir, &meta, &schema, &JobContext::none())?;
     let updated =
         update_datetime_format(&dir, meta.id, request.column_id, expected, request.pattern)?;
     Ok(DateTimeFormatSetting {

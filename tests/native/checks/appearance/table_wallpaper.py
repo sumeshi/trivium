@@ -27,7 +27,7 @@ def verify_table_wallpaper(web, data: dict, root: Path, evidence: Path, report: 
         open_project(web, case["meta"]["name"])
         web.applied(projectId=project_id); web.results(400)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         _horizontal_to(web, 700)
         ordinary = assert_no_text_leak(web)
         planes = assert_planes(web)

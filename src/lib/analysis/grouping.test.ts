@@ -582,7 +582,7 @@ globalThis.__annotations=writable({});
 const {get}=await import('svelte/store');
 const nodes=['alpha','beta'].map(label=>({label,value:label,count:1,children:[]}));
 const detail={project:{meta:{id:'groups',name:'hosts.csv',total_records:2,flagged_records:0}},
- columns:['host','user'],columns_meta:[],column_kinds:{host:'string',user:'string'},column_max_chars:{},iocs:[]};
+ columns:['host','user'],column_kinds:{host:'string',user:'string'},column_max_chars:{},iocs:[]};
 const requests=[];
 let finish;
 const backend={loadViewState:async()=>({status:'missing'}),saveViewState:async()=>{},cancelRequest:async()=>0,

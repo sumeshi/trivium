@@ -506,7 +506,7 @@ def scenario(web: WebView, directory: Path, total: int, progress: dict[str, Any]
     memo = "Native navigation preserves this original row."
     web.command("update_flag", {"projectId": project_id, "row_index": middle - 1, "flag": "critical", "memo": memo})
     detail = web.command("load_project", {"projectId": project_id}, request=True)
-    score = next(column["id"] for column in detail["columns_meta"] if column["label"] == "score")
+    score = next(column["id"] for column in detail["project"]["meta"]["columns"] if column["label"] == "score")
     observations: list[dict[str, Any]] = []
     progress.update(import_seconds=imported_seconds, navigation=observations)
     stage("open project")

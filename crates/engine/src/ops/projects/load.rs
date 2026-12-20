@@ -7,7 +7,6 @@ use crate::{
     ioc::load_ioc_entries,
     jobs::JobContext,
     models::{LoadProjectResponse, ProjectSummary},
-    project_io::ProjectColumns,
     store::ProjectsStore,
 };
 
@@ -29,11 +28,9 @@ pub fn load_column_kinds_with_job(
     job.check_cancelled()?;
     let (meta, schema) = store.project_data(&project_id)?;
     let dir = store.project_dir(&meta.id);
-    let rows = meta.total_records;
-    let columns = ProjectColumns::from_meta(&meta);
     Ok(effective_kinds(
         &meta,
-        load_profile(&dir, rows, &schema, &columns, job)?.kinds,
+        load_profile(&dir, &meta, &schema, job)?.kinds,
     ))
 }
 
@@ -47,16 +44,13 @@ pub fn load_project_with_job(
     crate::storage::annotation_state(&db)?;
     drop(db);
     let dir = store.project_dir(&meta.id);
-    let rows = meta.total_records;
-    let columns = ProjectColumns::from_meta(&meta);
-    let profile = load_profile(&dir, rows, &schema, &columns, job)?;
+    let profile = load_profile(&dir, &meta, &schema, job)?;
     job.check_cancelled()?;
     let iocs = load_ioc_entries(&dir).map_err(AppError::from)?;
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     Ok(LoadProjectResponse {
-        columns: columns.ids(),
-        columns_meta: columns.columns().to_vec(),
+        columns: meta.column_ids(),
         annotation_source_columns: annotations.known,
         possible_annotation_columns: annotations.possible,
         column_max_chars: profile.widths,

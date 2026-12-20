@@ -152,7 +152,7 @@ fn unicode_boms_import_exact_values_and_invalid_utf32_leaves_no_partial_case() {
 
         let loaded_rows = common::rows(&store, loaded.project.meta.id);
         assert_eq!(loaded.project.meta.total_records, 2);
-        assert_eq!(loaded.columns_meta[0].source, "value");
+        assert_eq!(loaded.project.meta.columns[0].source, "value");
         assert_eq!(loaded_rows[0].row_index, 0);
         assert_eq!(
             loaded_rows[0].cells["c000001"].text.as_deref(),

@@ -165,8 +165,9 @@ const api={loadViewState:()=>restoring,saveViewState:async args=>{viewWrites.pus
   return {version:'0.7.0',condition:null,hiddenColumns:['c1'],columnWidths:{c1:347},sortKey:null,sortDirection:'asc',unknown_columns:[],
     filters:{search:'loaded-preset',searchColumns:['c1'],flagFilter:'critical',bookmarkedOnly:true}};},
  queryProjectRows:async()=>({offset:0,rows:[],total_rows:1,total_filtered_rows:0,annotated_total:0,annotated_filtered:0,annotation_revision:0})};
-const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0}},
- columns:['c1'],columns_meta:[{id:'c1',label:'Message',source:'Message',order:0}],column_kinds:{c1:'string'},
+const detail={project:{meta:{id:'case',name:'case',source_file_name:'case.csv',total_records:1,flagged_records:0,
+ columns:[{id:'c1',label:'Message',source:'Message',order:0}]}},
+ columns:['c1'],column_kinds:{c1:'string'},
  column_max_chars:{c1:20},iocs:[]};
 const Project=await compileHeadless('ProjectView');
 const project=await mountHeadless(Project,{projectDetail:detail,backend:api});

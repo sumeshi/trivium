@@ -376,7 +376,7 @@ def verify_column_presentation(web, data, root: Path, evidence: Path, report: di
         open_project(web, case["meta"]["name"])
         web.results(83)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
-        columns = {column["label"]: column["id"] for column in detail["columns_meta"]}
+        columns = {column["label"]: column["id"] for column in detail["project"]["meta"]["columns"]}
         assert not web.script("return !!document.querySelector('.data-header .column-type');"), "Column types belong in the context menu, not table headings"
         types = []
         for name, column in columns.items():

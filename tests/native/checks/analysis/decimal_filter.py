@@ -22,7 +22,7 @@ def verify_decimal_filters(web, data: dict, root: Path, report: dict) -> None:
         open_project(web, case["meta"]["name"])
         web.results(3)
         detail = web.command("load_project", {"projectId": owner}, request=True)
-        column = detail["columns_meta"][0]["id"]
+        column = detail["project"]["meta"]["columns"][0]["id"]
         assert detail["column_kinds"][column] == "float"
         web.drawer("Conditions")
         web.named("Add condition", "#analysis-drawer")

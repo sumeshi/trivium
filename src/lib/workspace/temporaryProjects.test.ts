@@ -10,7 +10,7 @@ function summary(id: string): ProjectSummary {
     total_records: 3, flagged_records: 0 } };
 }
 function detail(id: string): LoadProjectResponse {
-  return { project: summary(id), columns: ['c1'], columns_meta: [], column_max_chars: {}, column_kinds: {},
+  return { project: summary(id), columns: ['c1'], column_max_chars: {}, column_kinds: {},
     iocs: [] };
 }
 function fixture(overrides: Partial<Backend> = {}) {

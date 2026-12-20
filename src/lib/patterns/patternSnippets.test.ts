@@ -305,7 +305,7 @@ test("a preset restores equivalent visible multi-column format rules with exact 
 
 test("case workspaces get full data columns and clear filters also removes chips", () => {
   const workspace = createWorkspaceController();
-  workspace.projectDetail.set({ columns: ["a", "b"], columns_meta: [] } as unknown as LoadProjectResponse);
+  workspace.projectDetail.set({ columns: ["a", "b"] } as unknown as LoadProjectResponse);
   workspace.hiddenColumns.set(new Set(["b"]));
   workspace.addPatternSnippet(ipv4);
   assert.deepEqual(get(workspace.conditionPayload), { columns: ["a", "b"], format: ipv4, negated: false });
