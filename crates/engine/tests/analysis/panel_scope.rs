@@ -95,6 +95,17 @@ fn comparison_resolves_selection_in_display_order_and_rejects_stale_results() {
         compare(json!({"projectId":id, "scope":"selected", "rowIndices":[4,0,2]})).unwrap(),
         [4, 0, 2]
     );
+    bookmark(&store, id, 1);
+    let mut filtered = json!({"projectId":id,"bookmarkedOnly":true,"scope":"filtered","total":1});
+    let page =
+        ops::rows::query_project_rows(&store, from_value(filtered.clone()).unwrap()).unwrap();
+    filtered["expectedResultToken"] = json!(page.result_token);
+    assert_eq!(compare(filtered.clone()).unwrap(), [1]);
+    bookmark(&store, id, 4);
+    assert!(compare(filtered)
+        .unwrap_err()
+        .to_string()
+        .contains("results changed"));
     let too_many =
         json!({"projectId":id, "scope":"selected", "rowIndices":(0..101).collect::<Vec<_>>()});
     assert!(compare(too_many)

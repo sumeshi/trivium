@@ -18,7 +18,7 @@ use crate::{
     error::AppError,
     jobs::JobContext,
     models::{FlagEntry, ProjectMeta},
-    storage::{load_flag_snapshot, AnnotationVersion},
+    storage::{self, AnnotationVersion},
     store::ProjectsStore,
 };
 
@@ -62,24 +62,15 @@ pub fn resolve_project_target(
     job.check_cancelled()?;
     let mut spec = spec.clone();
     spec.resolve_search_labels(&meta.columns)?;
-    resolve_project_target_with_resolved_labels(store, &meta, &spec, job)
-}
-
-/// Resolve a search whose original input was checked before replacing its labels.
-pub(super) fn resolve_project_target_with_resolved_labels(
-    store: &ProjectsStore,
-    meta: &ProjectMeta,
-    spec: &QuerySpec,
-    job: &JobContext,
-) -> Result<ResolvedProjectTarget, AppError> {
     let columns = meta
         .columns
         .iter()
         .map(|column| column.id.clone())
         .collect::<Vec<_>>();
     job.check_cancelled()?;
-    let snapshot = load_flag_snapshot(&store.database_path(&meta.id)).map_err(AppError::from)?;
-    resolve_project_target_with_metadata(store, meta, spec, &columns, snapshot, job)
+    let snapshot =
+        storage::load_flag_snapshot(&store.database_path(&meta.id)).map_err(AppError::from)?;
+    resolve_project_target_with_metadata(store, &meta, &spec, &columns, snapshot, job)
 }
 
 /// Reuse the caller's validated columns, row count, resolved search labels and annotation snapshot.
@@ -129,6 +120,47 @@ pub(super) fn resolve_project_target_with_metadata(
 pub(in crate::ops) struct QueryScope<'a> {
     pub annotations: Option<(&'a HashMap<usize, FlagEntry>, AnnotationVersion)>,
     pub within: Option<&'a CachedResult>,
+}
+
+/// Locate and Compare need row IDs only. Check the annotation revision
+/// before decoding any notes, and release SQLite before reading the data.
+pub(in crate::ops) fn ordered_rows(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    spec: &QuerySpec,
+    mut db: rusqlite::Connection,
+    job: &JobContext,
+) -> Result<CachedResult, AppError> {
+    job.check_cancelled()?;
+    let snapshot = if result_cache::spec_depends_on_annotations(spec) {
+        let tx = db.transaction().map_err(anyhow::Error::from)?;
+        let version = storage::annotation_state(&tx)?.version;
+        let path = store.project_dir(&meta.id).join("data.parquet");
+        let key = result_cache::query_cache_key(
+            meta.id,
+            spec,
+            &path,
+            meta.datetime_formats.as_ref(),
+            Some(version),
+        );
+        if let Some(hit) = key.as_ref().and_then(result_cache::cache_lookup_if_present) {
+            return Ok(hit);
+        }
+        let flags = storage::load_matching_flags_on(&tx, |_| {
+            job.check_cancelled()?;
+            Ok(true)
+        })?;
+        Some((flags, version))
+    } else {
+        None
+    };
+    drop(db);
+    let columns: Vec<_> = meta.columns.iter().map(|c| c.id.clone()).collect();
+    let scope = QueryScope {
+        annotations: snapshot.as_ref().map(|(flags, v)| (flags, *v)),
+        within: None,
+    };
+    resolve_population(store, meta, spec, &columns, scope, job).map(|(_, result)| result)
 }
 
 pub(in crate::ops) fn resolve_population(

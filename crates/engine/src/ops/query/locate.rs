@@ -5,10 +5,7 @@ use uuid::Uuid;
 
 use crate::{error::AppError, jobs::JobContext, store::ProjectsStore};
 
-use super::{
-    page::is_unconditional_page, project_target::resolve_project_target_with_resolved_labels,
-    result_cache, target::QuerySpec,
-};
+use super::{ordered_rows, page::is_unconditional_page, target::QuerySpec};
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
 pub struct LocateRowPayload {
@@ -47,10 +44,8 @@ pub fn locate_project_row_with_job(
     job: &JobContext,
 ) -> Result<LocateRowResponse, AppError> {
     job.check_cancelled()?;
-    let (meta, _) = store.project_data(&payload.project_id)?;
+    let (meta, _, db) = store.open_project_data(&payload.project_id)?;
     payload.spec.resolve_search_labels(&meta.columns)?;
-    let project_dir = store.project_dir(&meta.id);
-    let parquet_path = project_dir.join("data.parquet");
     job.report_progress(0, Some(3), Some("Reading project metadata".into()));
     let total_rows = meta.total_records;
     if is_unconditional_page(&payload.spec) {
@@ -64,43 +59,9 @@ pub fn locate_project_row_with_job(
         });
     }
 
-    let annotation_token = if result_cache::spec_depends_on_annotations(&payload.spec) {
-        Some(crate::storage::annotation_version(&project_dir).map_err(AppError::from)?)
-    } else {
-        None
-    };
-    let cache_key = result_cache::query_cache_key(
-        meta.id,
-        &payload.spec,
-        &parquet_path,
-        meta.datetime_formats.as_ref(),
-        annotation_token,
-    );
-    let (ids, result_token) = match cache_key
-        .as_ref()
-        .and_then(result_cache::cache_lookup_if_present)
-    {
-        Some(cached) => (cached.ids, cached.result_token),
-        None if annotation_token.is_none() => {
-            let columns: Vec<_> = meta.columns.iter().map(|col| col.id.clone()).collect();
-            let result = super::project_target::resolve_ordered(
-                store,
-                &meta,
-                &payload.spec,
-                &columns,
-                cache_key,
-                super::QueryScope::default(),
-                job,
-            )?;
-            (result.ids, result.result_token)
-        }
-        None => {
-            let target =
-                resolve_project_target_with_resolved_labels(store, &meta, &payload.spec, job)?;
-            job.check_cancelled()?;
-            (target.ids, target.result_token)
-        }
-    };
+    let result = ordered_rows(store, &meta, &payload.spec, db, job)?;
+    let ids = result.ids;
+    let result_token = result.result_token;
 
     job.check_cancelled()?;
     job.report_progress(2, Some(3), Some("Finding original row in result".into()));

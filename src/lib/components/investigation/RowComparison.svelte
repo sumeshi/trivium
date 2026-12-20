@@ -20,6 +20,7 @@
   const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, columns_meta, project } = projectDetail;
+  const parents = projectDetail.json_parents?.filter(([, children]) => children.length).map(([id, children]) => ({ id, children }));
   const labels = columnPickerLabels(columns, columns_meta);
   const projectId = project.meta.id;
   const pageSize = 8;
@@ -77,7 +78,7 @@
   // Regroup on close so the dialog stays under the picker while choosing fields.
   $: if (!choosingFields && pendingIgnored !== ignored) ignored = pendingIgnored;
   $: fields = columns.filter(id => !ignored.has(id));
-  $: patterns = groupRows(rows, fields);
+  $: patterns = groupRows(rows, fields, ignored.size ? parents : undefined);
   $: if (patterns.length) offset = 0;
   $: base = patterns.find(pattern => pattern.indices.includes(baselineRow));
   $: others = patterns.filter(pattern => pattern !== base);

@@ -73,6 +73,22 @@ try {
 } finally { picker.$destroy(); }
 `));
 
+test("ignoring JSON children suppresses their enclosing objects but keeps scalar values", () => {
+  const rows = ["1", "2", "ping"].map((value, index) => ({
+    index,
+    cells: index === 2 ? { event: cell(value), name: cell(""), time: cell("") } : {
+      event: { ...cell(JSON.stringify({ time: value, name: "a" })), kind: "object" as const },
+      name: cell("a"), time: cell(value),
+    },
+  }));
+  const parents = [{ id: "event", children: ["time", "name"] }];
+  const patterns = groupRows(rows, ["event", "name"], parents);
+  assert.deepEqual(patterns.map(p => p.indices), [[0, 1], [2]]);
+  assert.equal(patterns[0].cells.event.text, "{…}");
+  assert.equal(patterns[1].cells.event.text, "ping");
+  assert.equal(groupRows(rows, ["event", "name", "time"], parents).length, 3);
+});
+
 test("comparison groups full typed values after exclusions and highlights Unicode differences", () => {
   const rows = [cell("1"), cell("1"), { ...cell("1"), kind: "int" as const }].map((ua, index) =>
     ({ index, cells: { ua, time: cell(String(index)) } }));

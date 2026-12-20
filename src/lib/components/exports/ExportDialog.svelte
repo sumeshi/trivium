@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { incompleteParents } from '../../columns/jsonParents';
   import PanelHeader from '../PanelHeader.svelte';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
@@ -20,27 +21,13 @@
   let excludePossibleAnnotations = false;
   const labels = (columns: string[], names?: Map<string, string>) =>
     columns.filter(id => names?.has(id)).map(id => names?.get(id) ?? id);
-  const exposedParents = (parents: ExportSnapshot['jsonParents'], output: string[]) => {
-    if (!parents?.length) return [];
-    const included = new Set(output);
-    const labels: string[] = [];
-    // The engine lists nested parents first. An incomplete parent also exposes
-    // the hidden field through every included ancestor.
-    for (const { id, label, children } of parents) {
-      if (included.has(id) && (!children.length || children.some(child => !included.has(child)))) {
-        included.delete(id);
-        labels.push(label);
-      }
-    }
-    return labels;
-  };
   $: selectedColumns = columnMode === 'visible' ? snapshot.visibleColumns : snapshot.allColumns;
   $: originalLabels = labels(selectedColumns, snapshot.annotationSourceLabels);
   $: possibleLabels = labels(selectedColumns, snapshot.possibleAnnotationLabels);
   $: outputColumns = selectedColumns.filter(id =>
     !(excludeOriginalAnnotations && snapshot.annotationSourceLabels.has(id))
     && !(excludePossibleAnnotations && snapshot.possibleAnnotationLabels?.has(id)));
-  $: jsonParentLabels = exposedParents(snapshot.jsonParents, outputColumns);
+  $: jsonParentLabels = incompleteParents(snapshot.jsonParents, outputColumns).map(parent => parent.label);
   $: canExport = includeAnnotations || outputColumns.length > 0;
   let dialogEl: HTMLDivElement;
   let closeButton: HTMLButtonElement;
