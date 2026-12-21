@@ -209,11 +209,12 @@ mockIPC(async(command,args)=>{
  if(command==='update_flag'){
   if(args.payload.flag==='critical'){entered();await held;}
   const previousFlag=flag;
-  flag=args.payload.flag;
+  flag=args.payload.flag ?? previousFlag;
   counts.a=flag ? 1 : 0;
   return {flaggedRecords:counts.a,revision:++revision,entry:{flag,tags:[],memo:null,bookmarked:false},
-    change:{previousFlag,flag,bookmarked:false,bookmarkChanged:false,tagsChanged:false}};
+    change:{previousFlag,flag,bookmarked:false,bookmarkChanged:false,tagsChanged:!!args.payload.tags}};
  }
+ if(command==='delete_project')return;
  if(command==='list_projects'){
   lists++;
   return {projects:Object.entries(counts).map(([id,count])=>({meta:{...summary(id).meta,flagged_records:count}})),warnings:[]};
@@ -238,6 +239,11 @@ app.$inject_state({sidebarOpen:true});await settle();
 assert.equal(lists,1,'opening Recent again with unchanged annotations reuses summaries');
 await state.backend.updateFlag({projectId:'a',rowIndex:0,flag:''});await settle();
 assert.equal(recent(),0,'an outstanding edit completing with Recent open must update the count');
+await state.backend.updateFlag({projectId:'a',rowIndex:0,tags:['review']});await settle();
+state.requestDeleteProjects(['a','b']);
+await state.confirmDeleteProjects();await settle();
+assert.deepEqual(get(state.projectState).projects,[]);
+assert.equal(lists,2,'editing tags and forgetting deleted projects must not rescan Recent');
 app.$destroy();clearMocks();
 `));
 

@@ -117,12 +117,18 @@ def verify_recent_batch(web, root: Path, evidence: Path) -> None:
     assert not any(entry["name"] == "delete_project" for entry in web.trace(after=start))
     web.named("Delete selected projects")
     web.named("Delete", ".delete-project-dialog")
+    wait_for(lambda: web.script("return !document.querySelector('.app-shell').inert;"), bool, "batch deletion finishes")
+    trace = web.trace(after=start)
+    requests = [entry for entry in trace if entry["name"] == "delete_project"]
+    deleted = [entry["request"]["projectId"] for entry in requests]
+    assert sorted(deleted) == sorted(meta["id"] for meta in projects)
+    assert not any(entry.get("error") for entry in requests), requests
+    assert not any(entry["name"] == "list_projects" and requests[0]["sequence"] < entry["sequence"] < requests[-1]["sequence"]
+                   for entry in trace), "Do not reopen projects between deletions"
     for meta in projects:
         wait_for_tab_closed(web, meta["id"])
     web.applied(**previous)
     web.results(total)
-    deleted = [entry["request"]["projectId"] for entry in web.trace(after=start) if entry["name"] == "delete_project"]
-    assert sorted(deleted) == sorted(meta["id"] for meta in projects)
     assert not any(item["meta"]["id"] in deleted for item in web.saved_projects())
     assert all(path.read_bytes() == contents for path, contents in sources.items())
     web.named("Close workspace menu", ".workspace-drawer")

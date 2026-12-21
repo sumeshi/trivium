@@ -359,11 +359,12 @@ The project stays in Recent either way.`,
     showToast('Failed to load projects.', 'error');
   });
 
-  // Flag edits and background bulk operations can outlive the originating tab.
-  // Coalesce them into one discovery when the investigator next looks at Recent.
-  $: if (sidebarOpen && closeReady && !closing && listedAnnotationVersions !== $annotationVersions) {
+  // Recent shows flag counts. Forgetting a deleted case must not reopen the next one during a batch.
+  $: if (sidebarOpen && !workspaceBlocked && listedAnnotationVersions !== $annotationVersions) {
+    const flagsChanged = Object.keys($annotationVersions).some(id =>
+      $annotationVersions[id].flags !== (listedAnnotationVersions[id]?.flags ?? 0));
     listedAnnotationVersions = $annotationVersions;
-    void refreshRecent();
+    if (flagsChanged) void refreshRecent();
   }
 
   const handleRefreshRequest = async () => {
