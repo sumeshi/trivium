@@ -27,7 +27,7 @@ jobs:
         with:
           node-version-file: '.node-version'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Read pinned Rust toolchain
@@ -101,7 +101,7 @@ jobs:
         run: python tests/native/workspace_ui.py --binary target/debug/trivium-desktop.exe --close-only
       - name: Retain native logs and screenshots
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: native-smoke-${{ runner.os }}
           path: |

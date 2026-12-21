@@ -89,7 +89,7 @@ jobs:
           "$cli" --version
           python scripts/package_artifacts.py --output target/artifacts/cli "$cli"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: trivium-macos-${{ matrix.arch }}
           path: trivium-macos-${{ matrix.arch }}-v*.zip
@@ -97,7 +97,7 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: trivium-cli-macos-${{ matrix.arch }}
           path: target/artifacts/cli/

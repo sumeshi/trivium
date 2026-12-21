@@ -24,7 +24,7 @@ jobs:
           cache: 'npm'
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -84,21 +84,21 @@ jobs:
           python scripts/package_artifacts.py --output target/artifacts/trivium-cli-linux target/release/trivium-cli
 
       - name: Upload Debian application
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: trivium-deb
           path: target/artifacts/trivium-deb/
           retention-days: ${{ github.ref == 'refs/heads/develop' && 3 || 30 }}
 
       - name: Upload portable Linux application
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: trivium-appimage
           path: target/artifacts/trivium-appimage/
           retention-days: ${{ github.ref == 'refs/heads/develop' && 3 || 30 }}
 
       - name: Upload optional Linux automation CLI
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: trivium-cli-linux-x86_64
           path: target/artifacts/trivium-cli-linux/
@@ -113,7 +113,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -139,7 +139,7 @@ jobs:
           sudo apt-get install -y webkit2gtk-driver xvfb xauth libxtst6
           cargo install tauri-driver --version 2.1.0 --locked
 
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v7
         with:
           name: trivium-appimage
           path: target/appimage-artifact
@@ -168,7 +168,7 @@ jobs:
 
       - name: Upload AppImage test evidence
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: trivium-appimage-native-evidence
           path: target/native-appimage/
