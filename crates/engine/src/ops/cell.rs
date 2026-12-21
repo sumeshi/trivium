@@ -254,19 +254,37 @@ pub fn get_comparison_rows(
     if ids.last().is_some_and(|&id| id >= meta.total_records) {
         return Err(AppError::Message("Row not found.".into()));
     }
-    let too_large =
-        || AppError::Message("Selection too large to compare. Select fewer rows.".into());
+    let ignored = meta.column_set(&payload.ignored_columns)?;
+    let fields: Vec<_> = meta
+        .columns
+        .iter()
+        .filter(|c| !ignored.contains(c.id.as_str()))
+        .collect();
+    if fields.is_empty() {
+        return Ok(order
+            .iter()
+            .map(|&index| ComparedRow {
+                index,
+                cells: HashMap::new(),
+            })
+            .collect());
+    }
+    let too_large = || {
+        AppError::Message(
+            "Selection too large to compare. Ignore large fields or select fewer rows.".into(),
+        )
+    };
     let mut remaining = (16usize * 1024 * 1024)
-        .checked_sub(ids.len() * meta.columns.len() * 64)
+        .checked_sub(ids.len() * fields.len() * 64)
         .ok_or_else(too_large)?;
-    let mask = ComparisonMask::new(&meta, &meta.column_set(&payload.ignored_columns)?);
-    let projection = CellColumns::projection(&meta, &meta.columns);
+    let mask = ComparisonMask::new(&meta, &ignored);
+    let projection = CellColumns::projection(&meta, fields.iter().copied());
     let path = store.project_dir(&meta.id).join("data.parquet");
     let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
     let mut result = HashMap::with_capacity(ids.len());
     let mut pending = ids.as_slice();
     while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
-        let columns = CellColumns::for_project(&batch.frame, &meta.columns, &meta)?;
+        let columns = CellColumns::for_project(&batch.frame, fields.iter().copied(), &meta)?;
         for &id in selected {
             job.check_cancelled()?;
             let mut cells = columns.row_cells(id - batch.offset, None)?;

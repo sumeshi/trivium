@@ -724,6 +724,25 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
 }
 
 #[test]
+fn comparison_reads_only_included_fields_in_selection_order() {
+    let (_root, store, id, ids) = setup(&[json!({"x":1,"y":2}), json!({"x":3,"y":4})]);
+    for ignored in [vec![&ids["/y"]], ids.values().collect()] {
+        let request = serde_json::from_value(json!({
+            "projectId":id, "scope":"selected", "rowIndices":[1,0], "ignoredColumns":ignored
+        }))
+        .unwrap();
+        let rows = ops::cell::get_comparison_rows(&store, request, &JobContext::none()).unwrap();
+        assert_eq!([rows[0].index, rows[1].index], [1, 0]);
+        assert!(rows
+            .iter()
+            .all(|r| r.cells.len() == ids.len() - ignored.len()));
+        if ignored.len() == 1 {
+            assert_eq!(rows[0].cells[&ids["/x"]].text.as_deref(), Some("3"));
+        }
+    }
+}
+
+#[test]
 fn comparison_prunes_only_branches_emptied_by_ignored_fields() {
     let (_root, store, id, ids) = setup(&[
         json!({"e":{"a":{"ignore":1},"k":"same"}}),
@@ -738,6 +757,9 @@ fn comparison_prunes_only_branches_emptied_by_ignored_fields() {
     .unwrap();
     let rows = ops::cell::get_comparison_rows(&store, request, &JobContext::none()).unwrap();
     let parent = |i: usize| rows[i].cells[&ids["/e"]].text.as_deref().unwrap();
+    assert!(rows
+        .iter()
+        .all(|r| !r.cells.contains_key(&ids["/e/a/ignore"])));
     assert_eq!(parent(0), parent(1));
     assert_eq!(parent(1), r#"{"k":"same"}"#);
     assert_eq!(parent(2), r#"{"a":{"keep":{}},"k":"same"}"#);

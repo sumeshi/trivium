@@ -31,26 +31,27 @@
   let onlyChanges = true, loading = false, error = '';
   let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
-  function loadRows(ignoredColumns: string[]) {
+  function loadRows() {
     const target = rows.length
       ? { scope: 'selected' as const, rowIndices: rows.map(row => row.index) }
       : { ...selectionTarget('selected', selection),
           ...(selection.all && { total: selection.all.total, ...get(workspace.appliedFilters),
             sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection) }) };
     void request.run(() => reads.run('rows', backend, requestId => backend.getComparisonRows({
-      projectId, requestId, ...target, ignoredColumns,
+      projectId, requestId, ...target, ignoredColumns: [...ignored],
     })), result => {
       if (!rows.length) baselineRow = result[0]?.index ?? 0;
       rows = result;
     });
   }
-  onMount(() => loadRows([]));
+  onMount(loadRows);
 
   function applyIgnored(next: Set<string>) {
-    if (children.some(id => ignored.has(id) !== next.has(id))) {
-      loadRows(children.filter(id => next.has(id)));
-    }
+    const needsMask = children.some(id => ignored.has(id) !== next.has(id));
     ignored = next;
+    if (error || !rows.length || needsMask || columns.some(id => !ignored.has(id) && !Object.hasOwn(rows[0].cells, id))) {
+      loadRows();
+    }
   }
   let observer: IntersectionObserver | undefined;
   let inView = new Set<string>();
@@ -104,27 +105,31 @@
 
 {#if loading}
   <span role="status">Reading {formatCount(total, 'row')}…</span>
-{:else if error}
-  <span role="alert">{error}</span>
-{:else if base}
+{:else}
   <div class="controls">
-    <strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>
-    <label>Baseline
-      <select bind:value={baselineRow} on:change={() => offset = 0}>
-        {#each patterns as pattern}
-          {@const row = pattern === base ? baselineRow : pattern.indices[0]}
-          <option value={row}>Row {row + 1} ({pattern.indices.length})</option>
-        {/each}
-      </select>
-    </label>
-    <label><input type="checkbox" bind:checked={onlyChanges}/>Differences only</label>
+    {#if error}
+      <span role="alert">{error}</span>
+    {:else if base}
+      <strong>{formatCount(rows.length, 'row')}, {formatCount(patterns.length, 'pattern')}</strong>
+      <label>Baseline
+        <select bind:value={baselineRow} on:change={() => offset = 0}>
+          {#each patterns as pattern}
+            {@const row = pattern === base ? baselineRow : pattern.indices[0]}
+            <option value={row}>Row {row + 1} ({pattern.indices.length})</option>
+          {/each}
+        </select>
+      </label>
+      <label><input type="checkbox" bind:checked={onlyChanges}/>Differences only</label>
+    {/if}
     <ColumnPicker compact label="Ignore fields" heading="Fields to ignore" id="ignored-fields"
       {columns} {labels} bind:open={choosingFields} selection={pendingIgnored} on:change={event => pendingIgnored = event.detail} />
-    {#if others.length > pageSize}
+    {#if !error && others.length > pageSize}
       <button disabled={!offset} on:click={() => offset -= pageSize}>Previous</button>
       <button disabled={offset + pageSize >= others.length} on:click={() => offset += pageSize}>Next</button>
     {/if}
   </div>
+{/if}
+{#if !loading && !error && base}
   {@const visible = [base, ...page]}
   <div class="scroll">
     <table>
