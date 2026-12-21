@@ -95,17 +95,20 @@ fn only_ambiguous_json_strings_need_a_type_read_for_exact_matches() {
 {}"#,
     );
     let column = &fixture.columns["/v"];
-    for (value, exclude, expected) in [
-        ("alice", false, vec![0]),
-        ("alice", true, vec![1, 2, 3, 4]),
-        ("1", false, vec![1]),
+    for (op, values, exclude, expected) in [
+        ("eq", vec!["alice"], false, vec![0]),
+        ("eq", vec!["alice"], true, vec![1, 2, 3, 4]),
+        ("eq", vec!["1"], false, vec![1]),
+        ("in", vec!["alice", "alice"], false, vec![0]),
+        ("in", vec!["alice", "1", "1"], false, vec![0, 1]),
+        ("in", vec!["alice", "1"], true, vec![2, 3, 4]),
     ] {
         let spec = serde_json::from_value(serde_json::json!({
             "condition": {
                 "kind": if exclude { "or" } else { "and" },
                 "children": [
                     {"column":column, "op":"kind", "values":["string"], "negated":exclude},
-                    {"column":column, "op":"eq", "values":[value], "negated":exclude}
+                    {"column":column, "op":op, "values":values, "negated":exclude}
                 ]
             }
         }))
@@ -113,7 +116,7 @@ fn only_ambiguous_json_strings_need_a_type_read_for_exact_matches() {
         assert_eq!(fixture.query(spec, 0, 10), expected);
         assert_eq!(
             last_column_read_projection().len(),
-            if value == "1" { 2 } else { 1 }
+            if values.contains(&"1") { 2 } else { 1 }
         );
     }
 }
@@ -143,7 +146,7 @@ fn compound_string_guards_follow_their_column_and_boolean_scope() {
                 "children": [
                     {"column":zone, "op":"kind", "values":["string"], "negated":exclude},
                     {"column":user, "op":"eq", "values":["alice"], "negated":exclude},
-                    {"column":zone, "op":"in", "values":[value], "negated":exclude},
+                    {"column":zone, "op":"in", "values":[value,"absent",value], "negated":exclude},
                     {"column":user, "op":"kind", "values":["string"], "negated":exclude}
                 ]
             }

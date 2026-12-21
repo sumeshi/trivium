@@ -26,14 +26,24 @@ pub(super) fn evaluate_exact(
         return Ok(None);
     };
     job.check_cancelled()?;
-    let mut mask = vec![false; df.height()];
-    for value in exact.values {
-        job.check_cancelled()?;
-        let equal = strings.equal(value.as_str());
-        for (index, matches) in equal.iter().enumerate() {
-            mask[index] |= matches.unwrap_or(false);
+    let mut mask: Vec<bool> = if let Some(value) = exact.condition.single_value() {
+        strings
+            .equal(value)
+            .iter()
+            .map(Option::unwrap_or_default)
+            .collect()
+    } else {
+        let mut mask = Vec::with_capacity(df.height());
+        for (index, cell) in strings.iter().enumerate() {
+            if index.is_multiple_of(EVAL_BATCH_ROWS) {
+                job.check_cancelled()?;
+            }
+            mask.push(
+                eligible.is_none_or(|rows| rows[index]) && exact.condition.matches_exact(cell),
+            );
         }
-    }
+        mask
+    };
     if let Some(kinds) = exact.kinds {
         let mut inputs = inputs.bind(df)?;
         for (index, matched) in mask.iter_mut().enumerate() {
@@ -46,7 +56,7 @@ pub(super) fn evaluate_exact(
                     .kinds
                     .first()
                     .ok_or_else(|| AppError::Message("Missing column type information.".into()))?;
-                *matched = kinds.iter().any(|value| value == kind);
+                *matched = kinds.matches_exact(Some(kind));
             }
         }
     }

@@ -3,12 +3,23 @@ use std::collections::HashSet;
 use super::{GroupKind, Op, PreparedCondition, PreparedNode};
 
 pub(crate) struct ExactText<'a> {
-    pub values: &'a [String],
-    pub kinds: Option<&'a [String]>,
+    pub condition: &'a PreparedCondition,
+    pub kinds: Option<&'a PreparedCondition>,
     pub inverted: bool,
 }
 
 impl PreparedCondition {
+    pub(crate) fn single_value(&self) -> Option<&str> {
+        (self.values.len() == 1).then(|| self.values.iter().next().unwrap().as_str())
+    }
+
+    pub(crate) fn matches_exact(&self, cell: Option<&str>) -> bool {
+        match self.single_value() {
+            Some(value) => cell == Some(value),
+            None => cell.is_some_and(|value| self.values.contains(value)),
+        }
+    }
+
     fn exact_inverted(&self) -> Option<bool> {
         if self.column.is_empty() || !matches!(self.op, Op::Eq | Op::Ne | Op::In) {
             return None;
@@ -25,7 +36,7 @@ impl PreparedNode {
         let inverted = group.kind == GroupKind::Or;
         let is_guard = |node: &Self| {
             matches!(node, Self::Condition(c)
-            if c.op == Op::Kind && c.negated == inverted && c.values.iter().any(|v| v == "string"))
+            if c.op == Op::Kind && c.negated == inverted && c.values.contains("string"))
         };
         if !group.children.iter().any(is_guard) {
             return;
@@ -102,12 +113,12 @@ impl PreparedNode {
             {
                 return None;
             }
-            Some(kind.values.as_slice())
+            Some(kind)
         } else {
             None
         };
         Some(ExactText {
-            values: &condition.values,
+            condition,
             kinds,
             inverted,
         })

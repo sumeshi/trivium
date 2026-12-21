@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fmt;
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -86,7 +87,7 @@ pub struct PreparedCondition {
     column: String,
     op: Op,
     kind_slot: Option<usize>,
-    values: Vec<String>,
+    values: HashSet<String>,
     folded_values: Vec<String>,
     regexes: Vec<Regex>,
     ordered_values: Vec<OrderedBound>,
@@ -202,7 +203,11 @@ impl PreparedNode {
                     column: condition.column.clone(),
                     op: condition.op,
                     kind_slot: None,
-                    values: condition.values.clone(),
+                    values: if matches!(condition.op, Op::Eq | Op::Ne | Op::In | Op::Kind) {
+                        condition.values.iter().cloned().collect()
+                    } else {
+                        HashSet::new()
+                    },
                     folded_values,
                     regexes,
                     ordered_values,
@@ -329,32 +334,24 @@ impl PreparedCondition {
 
     /// Evaluate the original textual cell without constructing a JSON row.
     pub fn eval_text(&self, cell: Option<&str>) -> Result<bool, EvalError> {
-        let matched = if self.values.is_empty() {
-            false
-        } else {
-            match self.op {
-                Op::Eq | Op::In | Op::Kind => {
-                    self.values.iter().any(|value| cell == Some(value.as_str()))
-                }
-                Op::Ne => !self.values.iter().any(|value| cell == Some(value.as_str())),
-                Op::Gt | Op::Lt | Op::Ge | Op::Le => ordered_matches(
-                    cell,
-                    &self.ordered_values,
-                    self.datetime_format.as_deref(),
-                    if matches!(self.op, Op::Gt | Op::Ge) {
-                        Ordering::Greater
-                    } else {
-                        Ordering::Less
-                    },
-                    matches!(self.op, Op::Ge | Op::Le),
-                ),
-                Op::Contains | Op::StartsWith | Op::EndsWith => {
-                    text_any(cell, &self.folded_values, self.op)
-                }
-                Op::Regex => {
-                    cell.is_some_and(|text| self.regexes.iter().any(|re| re.is_match(text)))
-                }
+        let matched = match self.op {
+            Op::Eq | Op::In | Op::Kind => self.matches_exact(cell),
+            Op::Ne => !self.values.is_empty() && !self.matches_exact(cell),
+            Op::Gt | Op::Lt | Op::Ge | Op::Le => ordered_matches(
+                cell,
+                &self.ordered_values,
+                self.datetime_format.as_deref(),
+                if matches!(self.op, Op::Gt | Op::Ge) {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                },
+                matches!(self.op, Op::Ge | Op::Le),
+            ),
+            Op::Contains | Op::StartsWith | Op::EndsWith => {
+                text_any(cell, &self.folded_values, self.op)
             }
+            Op::Regex => cell.is_some_and(|text| self.regexes.iter().any(|re| re.is_match(text))),
         };
         Ok(if self.negated { !matched } else { matched })
     }
