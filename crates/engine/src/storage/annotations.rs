@@ -227,7 +227,7 @@ pub fn patch_flag_atomic(
     index: usize,
     patch: &AnnotationPatch,
 ) -> Result<UpdateFlagResponse> {
-    Ok(patch_flag_if_current(path, index, patch, None)?)
+    Ok(patch_flag_if_current(path, index, patch, None, None)?)
 }
 
 pub(crate) fn patch_flag_if_current(
@@ -235,6 +235,7 @@ pub(crate) fn patch_flag_if_current(
     index: usize,
     patch: &AnnotationPatch,
     expected_memo: Option<&str>,
+    tag_filter: Option<&crate::condition::eval::TagFilter>,
 ) -> Result<UpdateFlagResponse, AppError> {
     let mut db = connection(path)?;
     let (tx, state) = annotation_write(&mut db)?;
@@ -246,6 +247,8 @@ pub(crate) fn patch_flag_if_current(
         }
     }
     let entry = apply_annotation_patch(previous.as_ref(), patch);
+    let before_tags = previous.as_ref().map_or(&[][..], |v| v.tags.as_slice());
+    let after_tags = entry.as_ref().map_or(&[][..], |v| v.tags.as_slice());
     let change = (entry != previous).then(|| {
         let before = previous.as_ref();
         let after = entry.as_ref();
@@ -255,8 +258,7 @@ pub(crate) fn patch_flag_if_current(
             flag: after.map_or("", |value| value.flag.as_str()).to_owned(),
             bookmarked,
             bookmark_changed: bookmarked != before.is_some_and(|value| value.bookmarked),
-            tags_changed: before.map_or(&[][..], |value| value.tags.as_slice())
-                != after.map_or(&[][..], |value| value.tags.as_slice()),
+            tags_changed: before_tags != after_tags,
         }
     });
     let (revision, flagged_records) = if change.is_some() {
@@ -268,6 +270,8 @@ pub(crate) fn patch_flag_if_current(
     };
     tx.commit().map_err(anyhow::Error::from)?;
     Ok(UpdateFlagResponse {
+        tag_match_changed: tag_filter
+            .map(|filter| before_tags != after_tags && filter.affected(before_tags, after_tags)),
         entry,
         revision,
         flagged_records,

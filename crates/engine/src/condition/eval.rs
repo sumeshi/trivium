@@ -82,6 +82,35 @@ impl PreparedTag {
     }
 }
 
+/// Only tag predicates can change when a row's tags are edited.
+#[derive(Debug, serde::Deserialize)]
+pub struct TagFilter {
+    search: String,
+    tags: Vec<String>,
+}
+
+impl TagFilter {
+    pub(crate) fn affected(&self, before: &[String], after: &[String]) -> bool {
+        if self
+            .tags
+            .iter()
+            .any(|tag| before.contains(tag) != after.contains(tag))
+        {
+            return true;
+        }
+        if !self.search.contains('@') {
+            return false;
+        }
+        let Ok(Some(node)) = super::parse_resolved_search_node(&self.search) else {
+            return true;
+        };
+        match PreparedNode::prepare_search(&node) {
+            Ok(query) => query.any_tag(&|tag| tag.eval(before) != tag.eval(after)),
+            Err(_) => true,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct PreparedCondition {
     column: String,

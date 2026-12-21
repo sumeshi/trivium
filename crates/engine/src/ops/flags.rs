@@ -30,6 +30,8 @@ pub struct UpdateAnnotationRequest {
         deserialize_with = "deserialize_double_option"
     )]
     pub expected_memo: Option<Option<String>>,
+    #[serde(rename = "tagFilter")]
+    pub tag_filter: Option<crate::condition::eval::TagFilter>,
 }
 
 /// Applies a partial annotation patch to the current stored row.
@@ -42,6 +44,7 @@ pub fn update_annotation(
         UpdateAnnotationRequest {
             edit: payload,
             expected_memo: None,
+            tag_filter: None,
         },
     )
 }
@@ -65,5 +68,6 @@ pub fn update_annotation_checked(
             .expected_memo
             .as_ref()
             .map(|memo| memo.as_deref().unwrap_or_default()),
+        request.tag_filter.as_ref(),
     )
 }

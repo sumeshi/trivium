@@ -1,5 +1,5 @@
 import { derived, get, writable } from "svelte/store";
-import type { AnnotationChange, ColumnMeta } from "../generated/engine";
+import type { ColumnMeta } from "../generated/engine";
 import type { AnnotationPatch, Backend } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, QueryFilters } from "../types";
 import { createWorkspacePages } from "./pages.ts";
@@ -13,7 +13,7 @@ import { virtualWindow } from "../table/virtualScroll.ts";
 import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { showToast } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
-import { annotationVersions, invalidateAnnotationAnalyses } from "../annotations/annotationVersions.ts";
+import { annotationVersions, invalidateAnnotationAnalyses, type RowChange } from "../annotations/annotationVersions.ts";
 import { emptyFilters, effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "../filters/searchScope.ts";
 import { normalizeFlag, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
@@ -85,12 +85,12 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const resultAnnotationVersion = writable(0);
 
   let tagUsage: { filters: QueryFilters; readsTags: boolean } | undefined;
-  function resultDependsOnAnnotations(change?: AnnotationChange): boolean {
+  function resultDependsOnAnnotations(change?: RowChange): boolean {
     const filters = get(appliedFilters);
     return annotationChangeAffectsResult(filters, change, tagUsage?.filters === filters ? tagUsage.readsTags : undefined);
   }
 
-  function observeResultChange(change?: AnnotationChange): boolean {
+  function observeResultChange(change?: RowChange): boolean {
     const id = get(currentProjectId);
     if (!id || !resultDependsOnAnnotations(change)) return false;
     resultAnnotationVersion.set(get(annotationVersions)[id]?.all ?? 0);
@@ -365,8 +365,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     try {
       const api = get(backend);
       if (!api) throw new Error("Backend is not available.");
+      const editsTags = snapshot.tags || snapshot.add_tags || snapshot.remove_tags;
+      const filters = get(appliedFilters);
       const updated = await api.updateFlag({
         projectId, rowIndex, ...snapshot,
+        ...(editsTags && tagUsage?.filters === filters && tagUsage.readsTags ? { tagFilter: filters } : {}),
         ...(snapshot.memo !== undefined ? { expectedMemo: row.memo ?? null } : {}),
       });
       if (!isCurrent()) return false;

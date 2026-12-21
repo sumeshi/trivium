@@ -1,21 +1,15 @@
 import { get } from "svelte/store";
-import { annotationChanges } from "../annotations/annotationVersions.ts";
-import type { AnnotationChange } from "../generated/engine";
-import type { ConditionNode, QueryFilters } from "../types";
+import { annotationChanges, conditionTags, type RowChange } from "../annotations/annotationVersions.ts";
+import type { QueryFilters } from "../types";
 import { FLAG_FILTER_VALUES, parseFlagFilter } from "../filters/flagFilters.ts";
 import { normalizeFlag } from "../table/state.ts";
 import type { WorkspaceController } from "./controller";
 
-function conditionReadsTags(node: ConditionNode | null): boolean {
-  if (!node) return false;
-  return "tag" in node || ("children" in node && node.children.some(conditionReadsTags));
-}
-
 export function annotationChangeAffectsResult(
   filters: QueryFilters,
-  change?: AnnotationChange,
+  change?: RowChange,
   // Until the first page arrives, conservatively cover possible tag operands.
-  readsTags = /@tag/i.test(filters.search) || conditionReadsTags(filters.condition),
+  readsTags = /@tag/i.test(filters.search) || conditionTags(filters.condition).length > 0,
 ): boolean {
   const selected = parseFlagFilter(filters.flagFilter) ?? [];
   if (!selected.length) return false;
@@ -25,7 +19,7 @@ export function annotationChangeAffectsResult(
     (!filters.bookmarkedOnly || bookmarked) && selected.includes(normalizeFlag(flag) || "none");
   const before = matches(change.previousFlag, change.bookmarkChanged ? !change.bookmarked : change.bookmarked);
   const after = matches(change.flag, change.bookmarked);
-  return before !== after || (after && readsTags && change.tagsChanged);
+  return before !== after || (after && readsTags && change.tagsChanged && change.unchangedTagsFor !== filters);
 }
 
 /** Observe only the active case's commits after setup. */

@@ -63,6 +63,7 @@ fn counters_are_json_numbers_and_evidence_values_remain_exact_strings() {
         assert_eq!(serde_json::to_value(cell).unwrap()["text"], text);
     }
     let response = UpdateFlagResponse {
+        tag_match_changed: None,
         entry: None,
         revision: 91,
         flagged_records: 2,

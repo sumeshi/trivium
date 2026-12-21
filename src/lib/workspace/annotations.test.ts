@@ -134,6 +134,9 @@ test("tag search refreshes for changed tags and ignores unrelated edits", () => 
   const noteEdit = flagChange("safe", "safe");
   const tagEdit = { ...noteEdit, tagsChanged: true };
   assert.equal(annotationChangeAffectsResult(tagSearch, tagEdit), true);
+  const unrelated = { ...tagEdit, unchangedTagsFor: tagSearch };
+  assert.equal(annotationChangeAffectsResult(tagSearch, unrelated), false);
+  assert.equal(annotationChangeAffectsResult({ ...filters, search: "@tag:other" }, unrelated), true);
   assert.equal(annotationChangeAffectsResult({ ...tagSearch, search: '"@TAG":review' }, tagEdit), true);
   assert.equal(annotationChangeAffectsResult(tagSearch, noteEdit), false);
   assert.equal(annotationChangeAffectsResult({ ...tagSearch, bookmarkedOnly: true }, tagEdit), false);

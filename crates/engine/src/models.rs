@@ -364,4 +364,8 @@ pub struct UpdateFlagResponse {
     pub flagged_records: usize,
     /// `None` when the patch left the saved annotation unchanged.
     pub change: Option<AnnotationChange>,
+    /// Only valid for the tag predicates supplied with the edit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tag_match_changed: Option<bool>,
 }

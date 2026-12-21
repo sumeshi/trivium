@@ -261,7 +261,11 @@ flaggedRecords: number,
 /**
  * `None` when the patch left the saved annotation unchanged.
  */
-change: AnnotationChange | null, };
+change: AnnotationChange | null,
+/**
+ * Only valid for the tag predicates supplied with the edit.
+ */
+tagMatchChanged?: boolean, };
 export type ViewStateLoad = { state: ViewState | null, status: string, revision: string, };
 export type ViewStateRequest = { projectId: string, };
 export type SaveViewStatePayload = { projectId: string, state: ViewState, expectedRevision?: string, };

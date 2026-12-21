@@ -1,8 +1,17 @@
 import { get, writable } from "svelte/store";
 import type { AnnotationChange } from "../generated/engine";
+import type { ConditionNode, QueryFilters } from "../types";
+
+export type RowChange = AnnotationChange & { unchangedTagsFor?: QueryFilters };
+
+export function conditionTags(node: ConditionNode | null): string[] {
+  if (!node) return [];
+  if ("tag" in node) return [node.tag];
+  return "children" in node ? node.children.flatMap(conditionTags) : [];
+}
 
 type AnnotationEvent = { projectId: string } & (
-  | { kind: "single"; change?: AnnotationChange }
+  | { kind: "single"; change?: RowChange }
   | { kind: "bulk" }
 );
 
@@ -40,7 +49,7 @@ function publish(event: AnnotationEvent, revision?: number): void {
   changes.set(event);
 }
 
-export function markAnnotationsChanged(projectId: string, change?: AnnotationChange, revision?: number): void {
+export function markAnnotationsChanged(projectId: string, change?: RowChange, revision?: number): void {
   publish({ projectId, kind: "single", change }, revision);
 }
 

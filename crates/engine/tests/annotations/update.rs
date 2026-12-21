@@ -132,6 +132,33 @@ fn annotation_change_describes_the_committed_transition() {
 }
 
 #[test]
+fn edits_check_the_committed_tags_against_search_and_exact_rules() {
+    let (_root, store, id) = setup(1);
+    let apply = |tags: &[&str], search: &str, exact: &[&str]| {
+        let request = serde_json::from_value(serde_json::json!({
+            "projectId":id, "row_index":0, "tags":tags,
+            "tagFilter":{"search":search, "tags":exact}
+        }))
+        .unwrap();
+        let update =
+            trivium_engine::ops::flags::update_annotation_checked(&store, request).unwrap();
+        assert!(update.change.unwrap().tags_changed);
+        update.tag_match_changed.unwrap()
+    };
+    assert!(apply(&["review"], "@tag:*", &[]));
+    assert!(!apply(&["review", "extra"], "@tag:*", &[]));
+    assert!(!apply(&["Review"], "-@tag:review", &[]));
+    assert!(apply(&["review"], "@tag:review", &["Review"]));
+    assert!(apply(&["hello world"], "@tag:other|hello%20world", &[]));
+    assert!(!apply(
+        &["hello world", "x"],
+        r#"@tag:"hello world""#,
+        &["y"]
+    ));
+    assert!(apply(&[], "@tag:*", &[]));
+}
+
+#[test]
 fn updating_one_row_does_not_touch_other_annotations() {
     let (_root, store, id) = setup(20);
     let path = database_path(&store, id);
