@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::{GroupKind, Op, PreparedCondition, PreparedNode};
 
 pub(crate) struct ExactText<'a> {
@@ -6,28 +8,48 @@ pub(crate) struct ExactText<'a> {
     pub inverted: bool,
 }
 
+impl PreparedCondition {
+    fn exact_inverted(&self) -> Option<bool> {
+        if self.column.is_empty() || !matches!(self.op, Op::Eq | Op::Ne | Op::In) {
+            return None;
+        }
+        Some(self.negated ^ (self.op == Op::Ne && !self.values.is_empty()))
+    }
+}
+
 impl PreparedNode {
-    /// Only a JSON string can have text such as "alice". Keep the editable
-    /// rule intact and drop the redundant type read from the execution plan.
+    /// Only JSON strings can match text such as "alice". Within a flat AND
+    /// (or its negated OR), that comparison already implies the type check.
     pub(super) fn simplify_json_string_match(&mut self) {
-        let Some(ExactText {
-            values,
-            kinds: Some(kinds),
-            ..
-        }) = self.exact_text_comparison()
-        else {
-            return;
+        let Self::Group(group) = self else { return };
+        let inverted = group.kind == GroupKind::Or;
+        let is_guard = |node: &Self| {
+            matches!(node, Self::Condition(c)
+            if c.op == Op::Kind && c.negated == inverted && c.values.iter().any(|v| v == "string"))
         };
-        if !kinds.iter().any(|kind| kind == "string")
-            || values
-                .iter()
-                .any(|text| crate::value_utils::json_kind::literal_kind(text).is_some())
-        {
+        if !group.children.iter().any(is_guard) {
             return;
         }
-        if let Self::Group(group) = self {
-            let kind_first = matches!(&group.children[0], Self::Condition(c) if c.op == Op::Kind);
-            *self = group.children.swap_remove(usize::from(kind_first));
+        let strings: HashSet<_> = group
+            .children
+            .iter()
+            .filter_map(|node| {
+                let Self::Condition(c) = node else {
+                    return None;
+                };
+                (c.exact_inverted() == Some(inverted)
+                    && c.values
+                        .iter()
+                        .all(|v| crate::value_utils::json_kind::literal_kind(v).is_none()))
+                .then(|| c.column.clone())
+            })
+            .collect();
+        group.children.retain(|node| {
+            !matches!(node, Self::Condition(c)
+            if is_guard(node) && strings.contains(&c.column))
+        });
+        if group.children.len() == 1 {
+            *self = group.children.pop().unwrap();
         }
     }
 
@@ -71,10 +93,7 @@ impl PreparedNode {
             }
             _ => return None,
         };
-        if condition.column.is_empty() || !matches!(condition.op, Op::Eq | Op::Ne | Op::In) {
-            return None;
-        }
-        let inverted = condition.negated ^ (condition.op == Op::Ne && !condition.values.is_empty());
+        let inverted = condition.exact_inverted()?;
         let kinds = if let Some((join, kind)) = guard {
             if kind.op != Op::Kind
                 || kind.column != condition.column

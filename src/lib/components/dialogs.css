@@ -35,7 +35,7 @@
   color: var(--fg);
 }
 
-.memo-dialog textarea {
+.memo-editor-label textarea {
   width: 100%;
   min-height: 180px;
   margin-top: 8px;
@@ -81,6 +81,8 @@
 
 .tag-chip {
   display: inline-flex;
+  max-width: 100%;
+  box-sizing: border-box;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
@@ -91,7 +93,14 @@
   font-size: 0.8rem;
 }
 
+.tag-chip .tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
 .tag-chip-remove {
+  flex-shrink: 0;
   padding: 0 2px;
   border: none;
   background: none;
@@ -105,6 +114,9 @@
 }
 
 .tag-input {
+  font-family: inherit;
+  resize: none;
+  scrollbar-width: none;
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--border);

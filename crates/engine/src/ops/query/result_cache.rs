@@ -334,18 +334,7 @@ fn normalized_spec_json(spec: &QuerySpec) -> String {
 /// Data-only searches retain their ids across annotation edits. Flag,
 /// bookmark and tag predicates must use the current revision.
 pub(crate) fn spec_depends_on_annotations(spec: &QuerySpec) -> bool {
-    !is_unrestricted_flag_filter(spec.filters.flag_filter.as_deref())
-        || spec.filters.bookmarked_only == Some(true)
-        || spec
-            .filters
-            .search
-            .as_deref()
-            .is_some_and(crate::search::search_reads_tags)
-        || spec
-            .filters
-            .condition
-            .as_ref()
-            .is_some_and(|node| node.reads_tags())
+    spec.filters.filters_flags_or_bookmarks() || spec.filters.reads_tags()
 }
 
 pub(crate) fn query_cache_key(

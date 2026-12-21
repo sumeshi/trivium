@@ -855,7 +855,7 @@
     on:jump={jumpToBookmark}
     on:columnWidths={event => applyPresetColumnWidths(event.detail)}
     on:grouping={event => { groupSettings = event.detail; schedulePersist(); }}
-    on:export={openExportDialog} on:refresh={queueAnnotationRefresh} on:submit={submitSearch}>
+    on:export={openExportDialog} on:submit={submitSearch}>
 
   <HistoryButtons slot="history" />
   <div slot="navigation" class="table-navigation">

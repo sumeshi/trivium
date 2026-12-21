@@ -68,7 +68,7 @@
     { id: 'groups', label: 'Groups', group: 'analysis', help: 'Group results by one or more columns and inspect matching rows.' },
     { id: 'bulk', label: 'Bulk annotate', group: 'annotations', help: 'Apply flags, tags or notes to multiple rows.' },
     { id: 'iocs', label: 'IOC rules', group: 'annotations', help: 'Manage indicator rules. Only the selected rule runs on save.' },
-    { id: 'tags', label: 'Tags', group: 'annotations', help: 'Count tags in the current results and filter by tag.' },
+    { id: 'tags', label: 'Tags', group: 'annotations', help: 'Count tags across the entire project and filter by tag.' },
   ] as const;
   type Tool = typeof tools[number]['id'];
   type ToolGroup = typeof groups[number]['id'];
@@ -473,7 +473,7 @@
           <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
             on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}
-          <BulkControls on:refresh />
+          <BulkControls />
         {:else if activeTool === 'tags'}
           <TagsPanel on:search={(event) => searchByTag(event.detail.query)}
             on:filter={(event) => filterByTag(event.detail.tag)} />

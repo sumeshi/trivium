@@ -272,7 +272,7 @@ export type QueryRowsResponse = {
 /**
  * Identifies the ordered result when annotations or datetime settings can affect it.
  */
-result_token?: string, rows: Array<ProjectRow>,
+result_token?: string, reads_tags?: boolean, rows: Array<ProjectRow>,
 /**
  * Revision of the annotation snapshot used by these rows and counts.
  */

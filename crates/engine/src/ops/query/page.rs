@@ -78,8 +78,7 @@ pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> 
             .map(str::trim)
             .is_none_or(str::is_empty)
         && filters.condition.is_none()
-        && is_unrestricted_flag_filter(filters.flag_filter.as_deref())
-        && filters.bookmarked_only != Some(true)
+        && !filters.filters_flags_or_bookmarks()
 }
 
 pub(super) fn is_unrestricted_flag_filter(filter: Option<&str>) -> bool {

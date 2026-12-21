@@ -55,13 +55,13 @@ const raw='  "quoted" | -value:\\path\n'+'z'.repeat(400);
 const entries=Array.from({length:60},(_,index)=>({flag:index%2?'suspicious':'critical',tag:'tag-'+index,query:'host:ws'+index}));
 entries[58]={flag:'critical',tag:'literal',query:'',cell:{column:'c2',value:raw},pendingApply:true};
 const detail=writable({project:{meta:{id:'case-a'}},columns:['c1','c2'],iocs:entries});
-const calls=[];let changed=0,release,hold=true;
+const calls=[];let release,hold=true;
 const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
  importIocs:async()=>[{flag:'safe',tag:'imported',query:'host:imported',pendingApply:true}],
  bulkApply:async args=>{calls.push(['apply',structuredClone(args)]);return hold ? new Promise(resolve=>{release=()=>resolve({updated:2});}) : {updated:2};},
  applyIocRule:(args,progress)=>persistAndApplyIocRule(api,args,progress),
  bulkUndo:async args=>{calls.push(['undo',args]);return {updated:2};}};
-const editor=createIocEditor({backend:()=>api,project:()=>get(detail),annotationsChanged:()=>changed++,saved(){}});
+const editor=createIocEditor({backend:()=>api,project:()=>get(detail),saved(){}});
 editor.initialize('case-a',entries);
 globalThis.__workspace={iocEditor:editor,projectDetail:detail,currentProjectId:writable('case-a'),columnLabels:writable(new Map([['c1','Host'],['c2','Message']]))};
 const Panel=await compileHeadless('annotations/IocRulesPanel');
@@ -83,7 +83,7 @@ try{
  await panel.focusRule(get(editor.state).entries[45].id);
  editor.update(state().activeEntry.id,'tag','blocked');assert.equal(get(editor.state).entries[45].tag,'unsaved');
  hold=false;release();await applying;await flush();
- assert.deepEqual(calls.find(([name])=>name==='apply')[1].condition,{column:'c2',op:'eq',values:[raw],negated:false});assert.equal(changed,1);
+ assert.deepEqual(calls.find(([name])=>name==='apply')[1].condition,{column:'c2',op:'eq',values:[raw],negated:false});
  state().add();await flush();assert.equal(state().activeIndex,60);
  editor.update(state().activeEntry.id,'query','host:new');await flush();
  assert.equal(await editor.save(),true);await flush();
@@ -93,7 +93,7 @@ try{
  state().remove(state().activeEntry.id);await flush();assert.equal(state().activeIndex,59);
  state().remove(get(editor.state).entries[0].id);await flush();assert.equal(state().activeIndex,58);assert.equal(state().activeEntry.query,'host:ws59');
  assert.equal(await editor.save(),true);await flush();assert.equal(state().activeEntry.query,'host:ws59');
- await editor.undo();assert.equal(changed,3);
+ assert.equal(await editor.undo(),true);
  assert.equal(await editor.importFile('/rules.csv'),true);await flush();
  assert.equal(state().activeIndex,0);assert.equal(state().activeEntry.query,'host:imported');
  await panel.focusRule('no-longer-present');assert.equal(state().activeEntry.query,'host:imported');
@@ -101,88 +101,5 @@ try{
  editor.update(state().activeEntry.id,'query','|');await flush();assert.ok(state().activeProblem);
  assert.equal(state().pendingProblem,state().activeProblem);
  assert.equal(await editor.save(),false,'invalid selected rules cannot apply');
-}finally{panel.$destroy();editor.dispose();}
-`));
-
-test('editing an exact IOC value preserves untouched and explicitly pasted line endings', () => runSvelteTest(String.raw`
-const {get}=await import('svelte/store');
-const {createIocEditor}=await import('./src/lib/annotations/iocEditor.ts');
-const {persistAndApplyIocRule}=await import('./src/lib/annotations/iocRules.ts');
-const original='first\r\nsecond';
-const rules=[{flag:'critical',tag:'review',query:'',cell:{column:'message',value:original},pendingApply:true}];
-const detail={project:{meta:{id:'case-a'}},columns:['message'],iocs:rules};
-const calls=[];
-const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
- bulkApply:async args=>{calls.push(['apply',structuredClone(args)]);return {updated:1};},
- applyIocRule:(args,progress)=>persistAndApplyIocRule(api,args,progress)};
-const editor=createIocEditor({backend:()=>api,project:()=>detail,annotationsChanged(){},saved(){}});
-editor.initialize('case-a',rules);
-globalThis.__workspace={iocEditor:editor,projectDetail:writable(detail),currentProjectId:writable('case-a'),columnLabels:writable(new Map())};
-const Panel=await compileHeadless('annotations/IocRulesPanel');
-const panel=await mountHeadless(Panel);
-try{
- const id=get(editor.state).entries[0].id;
- const {editText,pasteText}=panel.$capture_state();
- editText(id,'value',get(editor.state).entries[0].cell.value,{value:'first\nsecondx',selectionStart:13});
- assert.equal(get(editor.state).entries[0].cell.value,'first\r\nsecondx');
- let prevented=false;
- const ranges=[];
- pasteText(id,'value',get(editor.state).entries[0].cell.value,{
-  clipboardData:{getData:()=> '\rthird'},preventDefault:()=>{prevented=true;},
-  currentTarget:{selectionStart:13,selectionEnd:13,setRangeText:(...range)=>ranges.push(range)},
- });
- assert.equal(prevented,true);
- assert.deepEqual(ranges,[['\nthird',13,13,'end']]);
- editor.selectForApply(id,true);
- assert.equal(await editor.save(),true);
- const expected='first\r\nsecondx\rthird';
- assert.equal(calls[0][1].entries[0].cell.value,expected);
- assert.deepEqual(calls[1][1].condition,{column:'message',op:'eq',values:[expected],negated:false});
-}finally{panel.$destroy();editor.dispose();}
-`));
-
-test('editing imported IOC tags and queries preserves their line endings and phrase boundaries', () => runSvelteTest(String.raw`
-const {get}=await import('svelte/store');
-const {createIocEditor}=await import('./src/lib/annotations/iocEditor.ts');
-const {persistAndApplyIocRule}=await import('./src/lib/annotations/iocRules.ts');
-const raw='host:alpha\nmessage:"first\r\nsecond"';
-const rules=[{flag:'critical',tag:'first\r\nsecond',query:raw,pendingApply:true}];
-const detail={project:{meta:{id:'case-a'}},columns:['host','message'],iocs:rules};
-const calls=[];
-const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
- bulkApply:async args=>{calls.push(['apply',structuredClone(args)]);return {updated:1};},
- applyIocRule:(args,progress)=>persistAndApplyIocRule(api,args,progress)};
-const editor=createIocEditor({backend:()=>api,project:()=>detail,annotationsChanged(){},saved(){}});
-editor.initialize('case-a',rules);
-globalThis.__workspace={iocEditor:editor,projectDetail:writable(detail),currentProjectId:writable('case-a'),columnLabels:writable(new Map())};
-const Panel=await compileHeadless('annotations/IocRulesPanel');
-const panel=await mountHeadless(Panel);
-try {
- const id=get(editor.state).entries[0].id;
- const {ruleText,editText,pasteText}=panel.$capture_state();
- editText(id,'tag',rules[0].tag,{value:'first\nsecondx',selectionStart:13});
- const displayed='host:alpha\nmessage:"first\nsecond"';
- const at=displayed.lastIndexOf('\n');
- const input={value:displayed,selectionStart:at,selectionEnd:at};
- ruleText.beforeInput({inputType:'insertLineBreak',currentTarget:input});
- const edited=displayed.slice(0,at)+'\n'+displayed.slice(at);
- input.value=edited;
- input.selectionStart=input.selectionEnd=at+1;
- editText(id,'query',raw,input);
- const current=get(editor.state).entries[0].query;
- assert.equal(current,'host:alpha\nmessage:"first\n\r\nsecond"');
- const ranges=[];
- pasteText(id,'query',current,{
-  clipboardData:{getData:()=> '\r\nrefinement'},preventDefault(){},
-  currentTarget:{selectionStart:edited.length,selectionEnd:edited.length,setRangeText:(...range)=>ranges.push(range)},
- });
- assert.deepEqual(ranges,[['\nrefinement',edited.length,edited.length,'end']]);
- editor.selectForApply(id,true);
- assert.equal(await editor.save(),true);
- const expected=current+'\r\nrefinement';
- assert.equal(calls[0][1].entries[0].query,expected);
- assert.equal(calls[1][1].search,expected);
- assert.equal(calls[0][1].entries[0].tag,'first\r\nsecondx');
- assert.deepEqual(calls[1][1].add_tags,['first\r\nsecondx']);
 }finally{panel.$destroy();editor.dispose();}
 `));

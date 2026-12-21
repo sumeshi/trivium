@@ -19,7 +19,6 @@ export interface IocEditorState {
 interface EditorOptions {
   backend: () => Backend | null;
   project: () => LoadProjectResponse | null;
-  annotationsChanged: () => void;
   saved: (projectId: string, entries: IocEntry[]) => void;
 }
 
@@ -173,11 +172,10 @@ export function createIocEditor(options: EditorOptions) {
         }
         const result = await api.applyIocRule({ projectId, entries, expected: baseline, index, saveDefinitions }, step => {
           if (!current()) return;
-          if (step.kind === 'definitions-saved') replaceSaved(entries);
+          if (step === 'definitions-saved') replaceSaved(entries);
           else {
             // The row update is complete even when its final pending-state save fails.
             state.update(value => ({ ...value, applyId: null }));
-            if (step.updated > 0) options.annotationsChanged();
           }
         });
         if ('statusError' in result) {
@@ -210,7 +208,6 @@ export function createIocEditor(options: EditorOptions) {
         const result = await api.bulkUndo({ projectId });
         if (current()) {
           notice(`${formatCount(result.updated, 'row')} restored.`);
-          if (result.updated > 0) options.annotationsChanged();
         }
       }, isBulkUndoRejected);
     },

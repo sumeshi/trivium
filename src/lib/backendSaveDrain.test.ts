@@ -151,7 +151,7 @@ test("IOC import validation leaves close available but an actual write failure b
       await gate.promise;
       throw rejection;
     }, async backend => {
-      const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {
+      const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {
         assert.fail("A rejected import must not replace the saved rule set.");
       } });
       editor.initialize(projectId, [existing]);
@@ -189,7 +189,7 @@ test("an invalid IOC query can be corrected without poisoning export or close", 
     assert.equal(command, "export_project");
     return { rows: 1 };
   }, async backend => {
-    const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
+    const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
     editor.initialize(projectId, []);
     const invalid: IocEntry = { flag: "critical", tag: "review", query: "hostname:alpha" };
     await assert.rejects(backend.saveIocs({ expected: [], projectId, entries: [invalid] }), /unknown query column/);
@@ -236,7 +236,7 @@ for (const undoRejection of [
       return { rows: 2 };
     }, async backend => {
       const project = { project: { meta: { id: projectId } } } as LoadProjectResponse;
-      const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
+      const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
       editor.initialize(projectId, []);
       const direct = assert.rejects(backend.bulkUndo({ projectId }), { message: undoRejection });
       const fromIoc = editor.undo();
@@ -308,7 +308,7 @@ test("Save & apply reserves the case before the first IOC write and drains befor
     }
   }, async backend => {
     const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
-    const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
+    const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
     editor.initialize(projectId, []);
     editor.addCell("c1", "selected evidence");
     const applying = editor.save();
@@ -352,7 +352,7 @@ for (const conflict of [true, false]) {
       return { rows: 1 };
     }, async backend => {
       const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
-      const editor = createIocEditor({ backend: () => backend, project: () => project, annotationsChanged() {}, saved() {} });
+      const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
       editor.initialize(projectId, [rule]);
       editor.selectForApply(get(editor.state).entries[0].id!, true);
       const applying = editor.save();

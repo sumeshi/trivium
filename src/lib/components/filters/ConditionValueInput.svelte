@@ -8,10 +8,9 @@
   import { conditionValues, isIncompleteTextCondition } from "../../stores/condition";
   import { conditionValueHelp, createConditionValueChecker, isOrderedCondition } from "../../filters/conditionValueInput";
   import type { ConditionValueCheckState } from "../../filters/conditionValueInput";
-  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from "../../utils/textareaText";
+  import { rawText } from "../../utils/textareaText";
   import { useWorkspace } from "../../workspace/context";
   const { backend, projectDetail, patchCondition } = useWorkspace();
-  const conditionText = createTextareaTextEditor();
 
   export let node: EditorCondition;
   let state: ConditionValueCheckState | null = null;
@@ -53,10 +52,6 @@
   $: checkMessage = invalid ? errors.join(" ") || validationHint || "This value is not valid for the comparison." : "";
 
   const setValue = (value: string) => patchCondition(node.id, { value, exact: false });
-  const pasteValue = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const pasted = pastedTextareaText(node.value, event);
-    if (pasted !== undefined) setValue(pasted);
-  };
 </script>
 
 <div class="condition-value-input">
@@ -71,13 +66,9 @@
       class="condition-value"
       rows={/[\r\n]/.test(node.value) ? 3 : 1}
       inputmode={kind === "int" && ordered ? "numeric" : undefined}
-      value={textForTextarea(node.value)}
       placeholder={help.placeholder}
       title={inputHint}
-      on:beforeinput={conditionText.beforeInput}
-      on:input={event => setValue(conditionText.edit(node.value, event.currentTarget))}
-      on:copy={event => copyTextareaText(node.value, event)}
-      on:paste={pasteValue}
+      use:rawText={{ value: node.value, edit: setValue }}
       aria-label="Value"
       aria-describedby={`condition-help-${node.id} condition-check-${node.id}`}
       aria-invalid={invalid ? "true" : undefined}

@@ -16,10 +16,10 @@
 
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
-  import { annotationVersions } from '../../table/state';
+  import { annotationVersions } from '../../annotations/annotationVersions';
   import { useWorkspace } from "../../workspace/context";
   const {
-    appliedFilters, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
+    appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, filterByRange, clearTimelineRange, createReadScope,
   } = useWorkspace();
 
   const reads = createReadScope();
@@ -324,7 +324,7 @@
     lastRequestKey = "";
   }
 
-  $: requestKey = `${resetKey}::${JSON.stringify(zoomRange)}::${autoFocus}::${view}::${$annotationVersions[projectId] ?? 0}`;
+  $: requestKey = `${resetKey}::${JSON.stringify(zoomRange)}::${autoFocus}::${view}::${$resultAnnotationVersion}::${$annotationVersions[projectId]?.[view] ?? 0}`;
   $: if ($backend && column !== null && shouldRequestPanel({ open, projectId, column }) && requestKey !== lastRequestKey) {
     lastRequestKey = requestKey;
     scheduleHistogram($backend, projectId, column, zoomRange, $appliedFilters, autoFocus, view);

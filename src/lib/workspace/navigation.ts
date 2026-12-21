@@ -93,7 +93,7 @@ export function createWorkspaceNavigation(
     if (!projectId) return;
     const rowIndex = number - 1;
     const contextQuery = showContext ? { ...query, bookmarkedOnly: false } : query;
-    const readsAnnotations = annotationChangeAffectsResult(contextQuery);
+    const readsAnnotations = showContext ? annotationChangeAffectsResult(contextQuery) : workspace.resultDependsOnAnnotations();
     let signature = JSON.stringify(query);
     const generation = get(workspace.viewGeneration);
     let revision = queries.revision;

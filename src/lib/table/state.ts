@@ -2,7 +2,6 @@ import type { FlagEntry, FlagSymbol, JsonParent, ProjectRow, QueryFilters } from
 import type { RowSelection } from "./selection";
 import { buildCellCaches } from "../ipcValues.ts";
 import { ROW_HEIGHT } from "./virtualScroll.ts";
-export { annotationVersions } from "../annotations/annotationVersions.ts";
 
 export const FLAG_OPTIONS = [
   { value: "critical", label: "Critical", hint: "!", tone: "critical" },

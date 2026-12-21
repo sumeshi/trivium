@@ -1,4 +1,4 @@
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import type { AnnotationChange } from "../generated/engine";
 
 type AnnotationEvent = { projectId: string } & (
@@ -7,7 +7,8 @@ type AnnotationEvent = { projectId: string } & (
 );
 
 // Analyses follow both local writes and newer revisions discovered while paging.
-const versions = writable<Record<string, number>>({});
+type Versions = { revision?: number; all: number; flags: number; tags: number };
+const versions = writable<Record<string, Versions>>({});
 export const annotationVersions = { subscribe: versions.subscribe };
 const changes = writable<AnnotationEvent | null>(null);
 export const annotationChanges = { subscribe: changes.subscribe };
@@ -17,20 +18,25 @@ const writes = new Map<string, number>();
 export const annotationWriteVersion = (projectId: string) => writes.get(projectId) ?? 0;
 
 // A commit and its refreshed page can arrive in either order, even across tabs.
-const publishedRevisions = new Map<string, number>();
-export function invalidateAnnotationAnalyses(projectId: string, revision?: number): void {
-  if (revision !== undefined) {
-    // Reopening an older backup can move a project's revision backwards.
-    if (revision === (publishedRevisions.get(projectId) ?? 0)) return;
-    publishedRevisions.set(projectId, revision);
-  }
-  versions.update(current => ({ ...current, [projectId]: (current[projectId] ?? 0) + 1 }));
+export function invalidateAnnotationAnalyses(projectId: string, revision?: number, change?: AnnotationChange): void {
+  const current = get(versions);
+  const previous = current[projectId];
+  const last = previous?.revision ?? 0;
+  if (revision === last) return;
+  // A gap or a restored backup may include edits outside the reported change.
+  const unknown = !change || (revision !== undefined && revision !== last + 1);
+  const all = (previous?.all ?? 0) + 1;
+  versions.set({ ...current, [projectId]: {
+    revision: revision ?? last, all,
+    flags: unknown || change.flag !== change.previousFlag ? all : previous?.flags ?? 0,
+    tags: unknown || change.tagsChanged ? all : previous?.tags ?? 0,
+  } });
 }
 
 function publish(event: AnnotationEvent, revision?: number): void {
   const { projectId } = event;
   writes.set(projectId, annotationWriteVersion(projectId) + 1);
-  invalidateAnnotationAnalyses(projectId, revision);
+  invalidateAnnotationAnalyses(projectId, revision, event.kind === "single" ? event.change : undefined);
   changes.set(event);
 }
 
@@ -45,7 +51,6 @@ export function markBulkAnnotationsChanged(projectId: string, revision?: number)
 
 export function forgetAnnotationVersion(projectId: string): void {
   writes.delete(projectId);
-  publishedRevisions.delete(projectId);
   versions.update((current) => {
     const next = { ...current };
     delete next[projectId];

@@ -119,6 +119,45 @@ fn only_ambiguous_json_strings_need_a_type_read_for_exact_matches() {
 }
 
 #[test]
+fn compound_string_guards_follow_their_column_and_boolean_scope() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let fixture = Fixture::new(
+        "jsonl",
+        r#"{"user":"alice","zone":"east"}
+{"user":"alice","zone":1}
+{"user":"alice","zone":"1"}
+{"user":"bob","zone":"east"}
+{}"#,
+    );
+    let user = &fixture.columns["/user"];
+    let zone = &fixture.columns["/zone"];
+    for (exclude, value, expected) in [
+        (false, "east", vec![0]),
+        (true, "east", vec![1, 2, 3, 4]),
+        (false, "1", vec![2]),
+        (true, "1", vec![0, 1, 3, 4]),
+    ] {
+        let spec = serde_json::from_value(serde_json::json!({
+            "condition": {
+                "kind": if exclude { "or" } else { "and" },
+                "children": [
+                    {"column":zone, "op":"kind", "values":["string"], "negated":exclude},
+                    {"column":user, "op":"eq", "values":["alice"], "negated":exclude},
+                    {"column":zone, "op":"in", "values":[value], "negated":exclude},
+                    {"column":user, "op":"kind", "values":["string"], "negated":exclude}
+                ]
+            }
+        }))
+        .unwrap();
+        assert_eq!(fixture.query(spec, 0, 10), expected);
+        assert_eq!(
+            last_column_read_projection().len(),
+            if value == "1" { 3 } else { 2 }
+        );
+    }
+}
+
+#[test]
 fn persisted_unscoped_conditions_share_projection_for_query_export_bulk_and_locate() {
     let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     for (extension, contents, id_name, command_name, host_name) in [

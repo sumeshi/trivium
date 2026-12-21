@@ -152,7 +152,7 @@ export interface ApplyIocRuleArgs extends SaveIocsArgs {
   saveDefinitions: boolean;
 }
 
-export type IocApplyProgress = (step: { kind: "definitions-saved" } | { kind: "annotations-saved"; updated: number }) => void;
+export type IocApplyProgress = (step: "definitions-saved" | "annotations-saved") => void;
 export type IocApplyResult = { entries: IocEntry[]; updated: number } | { statusError: unknown; updated: number };
 
 /** Runs inside the caller's annotation queue reservation. */
@@ -164,7 +164,7 @@ export async function persistAndApplyIocRule(
   const bulkArgs = iocBulkArgs(projectId, entries[index]);
   // An unchanged rule must still match the saved definitions before applying it.
   await api.saveIocs({ projectId, entries, expected });
-  if (saveDefinitions) progress({ kind: "definitions-saved" });
+  if (saveDefinitions) progress("definitions-saved");
   let result;
   try {
     result = await api.bulkApply(bulkArgs, () => true);
@@ -173,7 +173,7 @@ export async function persistAndApplyIocRule(
     throw new Error(`${saveDefinitions ? "Rules saved. " : ""}Apply failed: ${errorMessage(error)}`);
   }
   const { updated } = result;
-  progress({ kind: "annotations-saved", updated });
+  progress("annotations-saved");
   if (!entries[index].pendingApply) return { entries, updated };
   const completed = entries.map((rule, position) => {
     if (position !== index) return rule;

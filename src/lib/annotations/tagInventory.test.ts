@@ -16,7 +16,7 @@ const Panel = await compileHeadless('annotations/TagsPanel');
 const panel = await mountHeadless(Panel);
 const state = () => panel.$capture_state();
 const flush = async () => { await tick(); await Promise.resolve(); await tick(); };
-const revision = async value => { globalThis.__annotations.set({ case: value }); await flush(); };
+const revision = async value => { globalThis.__annotations.set({ case: { tags: value } }); await flush(); };
 const complete = async (index, offset, total) => {
   pending[index].resolve({
     offset, total, pageSize: 100,
@@ -34,6 +34,9 @@ await flush();
 await complete(2, 200, 201);
 assert.equal(state().inventory.offset, 200);
 
+globalThis.__annotations.set({case:{all:1,flags:1,tags:0}});
+await flush();
+assert.equal(pending.length,3,'unrelated edits keep the inventory and page');
 await revision(1);
 assert.equal(pending[3].offset, 200);
 await complete(3, 100, 199);

@@ -43,6 +43,18 @@ pub struct QuerySpec {
 }
 
 impl QueryFilters {
+    pub(super) fn reads_tags(&self) -> bool {
+        self.search
+            .as_deref()
+            .is_some_and(crate::search::search_reads_tags)
+            || self.condition.as_ref().is_some_and(Node::reads_tags)
+    }
+
+    pub(super) fn filters_flags_or_bookmarks(&self) -> bool {
+        !super::page::is_unrestricted_flag_filter(self.flag_filter.as_deref())
+            || self.bookmarked_only == Some(true)
+    }
+
     fn validate(&self) -> Result<(), AppError> {
         FlagFilterMask::parse(self.flag_filter.as_deref())?;
         crate::search::validate_search_query(self.search.as_deref().unwrap_or_default())

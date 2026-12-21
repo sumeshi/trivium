@@ -31,7 +31,7 @@
     sortDirection: $sortDirection,
     pageColumns: [],
   } satisfies QueryProjectRowsArgs : null;
-  $: version = $currentProjectId ? $annotationVersions[$currentProjectId] ?? 0 : 0;
+  $: version = $currentProjectId ? $annotationVersions[$currentProjectId]?.all ?? 0 : 0;
   $: nextScope = JSON.stringify([spec, version]);
   $: if (nextScope !== scope) {
     scope = nextScope;
@@ -43,7 +43,7 @@
     const request = ++ticket;
     const isCurrent = () => ticket === request && scope === expectedScope && pageStart === offset
       && get(currentProjectId) === query.projectId
-      && (get(annotationVersions)[query.projectId] ?? 0) === expectedVersion;
+      && (get(annotationVersions)[query.projectId]?.all ?? 0) === expectedVersion;
     reads.cancel('bookmarks');
     pending = true;
     error = '';

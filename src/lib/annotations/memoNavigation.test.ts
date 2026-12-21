@@ -146,7 +146,7 @@ try{
   assert.equal(dialog.hasUnsavedChanges(),true);
   assert.match(state.memoError,/saved note changed/);
  }
- assert.equal(get(annotationVersions)[projectId],2);
+ assert.equal(get(annotationVersions)[projectId]?.all,2);
  await dialog.$capture_state().saveMemo();
  assert.deepEqual(writes.map(p=>p.expectedMemo),['original','updated by bulk','']);
  assert.equal(writes.at(-1).memo,'my draft');

@@ -152,6 +152,11 @@ def _verify_severity_keyboard(web) -> None:
 
 def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original: list[dict],
                                 root: Path, picker) -> dict:
+    def check_refresh(start: int) -> None:
+        web.refreshed(start)
+        queries = [item for item in web.trace(after=start) if item["name"] == "query_project_rows"]
+        assert len(queries) == 1, "Each IOC write should reload this single page once"
+
     query = "cohort:keep -source_id:r1"
     cell_tag, query_tag = 'z-cell,"証拠"', 'query,"調査"'
     _select_rule(web, 0)
@@ -176,11 +181,14 @@ def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original:
     _assert_rule_saved(web, 1)
     updates = [item for item in web.trace(after=start) if item["name"] == "bulk_update"]
     assert len(updates) == 1 and updates[0]["request"]["search"] == query, "Only the new rule applies on save"
+    check_refresh(start)
     applied = rows()
     assert [row["flag"] for row in applied] == ["critical", "", "critical", ""], applied
     assert applied[1] == original[1] and applied[3] == original[3]
+    start = web.checkpoint()
     web.named("Undo", ".ioc-footer")
     _notice(web, "2 rows restored.")
+    check_refresh(start)
     assert rows() == original
     export_path = root / "mixed-query-cell-iocs.csv"
     picker(web, export_path, output_kind="iocs", project_id=owner)

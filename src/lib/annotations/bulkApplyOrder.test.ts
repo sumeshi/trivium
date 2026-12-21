@@ -41,7 +41,7 @@ test("stale bulk and export targets trigger a refresh and leave the save queue u
     const output = { ...target, destination: "/synthetic/result.csv" };
     await assert.rejects(api.bulkApply({ ...target, target: "filtered", memo: "note" }, () => true), /results changed/);
     await assert.rejects(api.exportProject(output), /results changed/);
-    assert.equal(get(annotationVersions)[projectId], 2);
+    assert.equal(get(annotationVersions)[projectId]?.all, 2);
     await api.exportProject({ ...output, expectedResultToken: "fresh" });
     assert.deepEqual(commands, ["bulk_preview", "export_project", "export_project"]);
   });
@@ -63,7 +63,7 @@ test("a stale bulk preview refreshes the results without blocking a retry, expor
     }, async api => {
       const apply = () => api.bulkApply({ projectId, target: "filtered", memo: "note" }, () => true);
       await assert.rejects(apply(), /Target changed. Apply again/);
-      assert.equal(get(annotationVersions)[projectId], 1);
+      assert.equal(get(annotationVersions)[projectId]?.all, 1);
       assert.deepEqual(await apply(), { updated: 1 });
       await api.exportProject({ projectId, destination: "/synthetic/result.csv" });
       await flushAllSaves();

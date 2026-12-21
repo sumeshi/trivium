@@ -64,12 +64,32 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
     source.write_text("source_id,message\nfirst,match\nsecond,other\nthird,match\n", encoding="utf-8")
     case = web.command("create_project", {"path": str(source)})
     project_id = case["meta"]["id"]
-    for row, flag, note, tags, bookmarked in [(0, "critical", "human note", ["manual"], True), (1, "safe", "outside", [], False), (2, "suspicious", "keep note", [], False)]:
+    distinct = ["first\nsecond", "first second", "x" * 210]
+    for row, flag, note, tags, bookmarked in [(0, "critical", "human note", ["manual"], True), (1, "safe", "outside", distinct, False), (2, "suspicious", "keep note", [], False)]:
         web.command("update_flag", {"projectId": project_id, "row_index": row, "flag": flag, "memo": note, "tags": tags, "bookmarked": bookmarked})
     original = _rows(web, project_id)
     open_project(web, case["meta"]["name"])
     web.results(3)
     try:
+        web.tap(web.node('.data-row[data-row-index="1"] .memo-button'))
+        dialog = web.node(".memo-dialog")
+        assert web.script("""
+          const dialog = arguments[0];
+          return dialog.scrollWidth <= dialog.clientWidth &&
+            [...dialog.querySelectorAll('.tag-chip-remove')].every(button =>
+              button.getBoundingClientRect().right <= dialog.getBoundingClientRect().right) &&
+            new Set([...dialog.querySelectorAll('.tag-name')].map(e => e.innerText)).size === 3;
+        """, dialog), "Distinct tags stay identifiable and their remove buttons remain reachable"
+        web.named("Cancel", ".memo-dialog")
+        web.drawer("Bulk annotation")
+        web.choose('select[aria-label="Bulk tag action"]', "remove")
+        # WebKit's send-keys command drops a literal LF. Send Enter instead.
+        web.write('[aria-label="Bulk tag"]', distinct[0].replace("\n", "\ue007"))
+        _bulk_action(web, "Apply", 1)
+        assert _rows(web, project_id)[1]["tags"] == distinct[1:]
+        _bulk_action(web, "Undo", 1)
+        web.close_drawer()
+
         web.write('[aria-label="Search rows"]', "match")
         web.applied(search="match"); web.results(2)
         web.drawer("Bulk annotation")
@@ -107,7 +127,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.named("Set bulk flag Safe", ".bulk-form")
         assert not web.script("return !!document.querySelector('[aria-label=\"Bulk flag\"] [aria-pressed=true]');"), "Clicking an active optional flag removes the requested flag change"
         assert web.script("return document.querySelector('.bulk-actions .primary').getAttribute('aria-disabled')==='true';")
-        web.write('input[aria-label="Bulk tag"]', "review, exact")
+        web.write('[aria-label="Bulk tag"]', "review, exact")
         start = _bulk_action(web, "Apply", 2)
         assert len(_calls(web, start, project_id, "bulk_preview")) == len(_calls(web, start, project_id, "bulk_update")) == 1
         tag_only = _rows(web, project_id)
@@ -140,7 +160,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
 
         web.named("Set bulk flag Critical", ".bulk-form")
         web.write('textarea[aria-label="Bulk note"]', "combined note\ue007second line")
-        web.write('input[aria-label="Bulk tag"]', "combined tag")
+        web.write('[aria-label="Bulk tag"]', "combined tag")
         start = _bulk_action(web, "Apply", 2)
         updates = _calls(web, start, project_id, "bulk_update")
         assert len(updates) == 1 and updates[0]["request"]["flag"] == "critical" and updates[0]["request"]["memo"] == "combined note\nsecond line", updates
@@ -166,7 +186,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.choose('select[aria-label="Bulk target"]', "filtered")
         web.named("Clear bulk flags", ".bulk-form")
         web.click(web.element('.bulk-clear input'))
-        web.write('input[aria-label="Bulk tag"]', "manual")
+        web.write('[aria-label="Bulk tag"]', "manual")
         web.choose('select[aria-label="Bulk tag action"]', "remove")
         _bulk_action(web, "Apply", 2)
         cleared = _rows(web, project_id)
@@ -181,7 +201,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert not web.script("return !!document.querySelector('[aria-label=\"Bulk flag\"] [aria-pressed=true]');")
         web.click(web.element('.bulk-clear input'))
         web.choose('select[aria-label="Bulk tag action"]', "add")
-        web.write('input[aria-label="Bulk tag"]', "closed panel")
+        web.write('[aria-label="Bulk tag"]', "closed panel")
         web.script("window.__workspaceHold={name:'bulk_preview',projectId:arguments[0],ready:false};", project_id)
         start = web.checkpoint()
         web.named("Apply", ".bulk-form")
@@ -202,7 +222,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         _bulk_action(web, "Undo", 2)
         assert _rows(web, project_id) == original
 
-        web.write('input[aria-label="Bulk tag"]', "stale target")
+        web.write('[aria-label="Bulk tag"]', "stale target")
         web.script("window.__workspaceHold={name:'bulk_preview',projectId:arguments[0],ready:false};", project_id)
         start = web.checkpoint()
         web.named("Apply", ".bulk-form")

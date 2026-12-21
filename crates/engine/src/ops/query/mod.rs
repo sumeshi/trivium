@@ -86,6 +86,9 @@ pub struct QueryRowsResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub result_token: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub reads_tags: bool,
     pub rows: Vec<ProjectRow>,
     /// Revision of the annotation snapshot used by these rows and counts.
     #[ts(type = "number")]
@@ -173,8 +176,9 @@ pub fn query_project_rows_with_selection(
             version,
         )
     };
-    let data_result = if !unconditional && !result_cache::spec_depends_on_annotations(&payload.spec)
-    {
+    let reads_tags = payload.spec.filters.reads_tags();
+    let needs_annotations = reads_tags || payload.spec.filters.filters_flags_or_bookmarks();
+    let data_result = if !unconditional && !needs_annotations {
         let key = cache_key(None);
         let result = match key.as_ref().and_then(result_cache::cache_lookup_if_present) {
             Some(cached) => cached,
@@ -237,6 +241,7 @@ pub fn query_project_rows_with_selection(
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
             rows,
+            reads_tags,
             annotation_revision: version.revision,
             result_token: None,
             annotated_total,
@@ -282,6 +287,7 @@ pub fn query_project_rows_with_selection(
         job.report_progress(3, Some(3), Some("Rows ready".into()));
         return Ok(QueryRowsResponse {
             rows,
+            reads_tags,
             annotation_revision: version.revision,
             annotated_total,
             annotated_filtered,
@@ -323,6 +329,7 @@ pub fn query_project_rows_with_selection(
 
     Ok(QueryRowsResponse {
         rows,
+        reads_tags,
         annotation_revision: target.annotation_version.revision,
         result_token: target.result_token,
         annotated_total,

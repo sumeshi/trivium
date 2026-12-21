@@ -7,7 +7,8 @@
   import { buildMemoPatch } from '../../annotations/memoAnnotation';
   import { errorMessage, isMemoConflict } from '../../errors';
   import type { CachedRow } from '../../table/state';
-  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
+  import { copyTextareaText, rawText, textForTextarea } from '../../utils/textareaText';
+  import { tagLabel } from '../../filters/tagSearch';
   import { useWorkspace } from "../../workspace/context";
   const {
     memoEditor, backend, saveAnnotation, currentProjectId,
@@ -22,12 +23,11 @@
   let readingConflict = false;
   let savedNoteEl: HTMLTextAreaElement | null = null;
   let textareaEl: HTMLTextAreaElement | null = null;
-  let tagInputEl: HTMLInputElement | null = null;
+  let tagInputEl: HTMLTextAreaElement | null = null;
   let backdropEl: HTMLDivElement | null = null;
   let tagDraft = '';
   let tagList: string[] = [];
   let bookmarkDraft = false;
-  let memoText = createTextareaTextEditor();
   const memoComposition = createCompositionGuard();
   const tagComposition = createCompositionGuard();
 
@@ -37,7 +37,6 @@
   const useSavedNote = () => {
     if (conflictMemo === null) return;
     memoDraft = conflictMemo;
-    memoText = createTextareaTextEditor();
     textareaEl?.focus();
   };
 
@@ -59,11 +58,6 @@
   export function focusDraft(): void {
     textareaEl?.focus();
   }
-
-  const pasteMemo = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const value = pastedTextareaText(memoDraft, event);
-    if (value !== undefined) memoDraft = value;
-  };
 
   const closeMemoEditor = () => {
     const editor = get(memoEditor);
@@ -221,7 +215,6 @@
 
   const stopMemoEditorSubscription = memoEditor.subscribe(async (editor) => {
     if (!editor) return;
-    memoText = createTextareaTextEditor();
     memoDraft = editor.row.memo ?? '';
     tagList = [...(editor.row.tags ?? [])];
     tagDraft = '';
@@ -267,11 +260,7 @@
         <textarea
           aria-label="Note"
           bind:this={textareaEl}
-          value={textForTextarea(memoDraft)}
-          on:beforeinput={event => memoText.beforeInput(event)}
-          on:input={event => { memoDraft = memoText.edit(memoDraft, event.currentTarget); }}
-          on:copy={event => copyTextareaText(memoDraft, event)}
-          on:paste={pasteMemo}
+          use:rawText={{ value: memoDraft, edit: text => memoDraft = text }}
           rows="8"
           placeholder="Add note"
           spellcheck="true"
@@ -292,12 +281,13 @@
         <span class="memo-editor-caption">Tags</span>
         <div class="tag-chips">
           {#each tagList as tag}
+            {@const label = tagLabel(tag)}
             <span class="tag-chip">
-              {tag}
+              <span class="tag-name" title={label}>{label}</span>
               <button
                 type="button"
                 class="tag-chip-remove"
-                aria-label={`Remove tag ${tag}`}
+                aria-label={`Remove tag ${label}`}
                 on:click={(event) => removeTag(tag, event)}
                 disabled={memoSaving}
               >
@@ -306,10 +296,12 @@
             </span>
           {/each}
         </div>
-        <input
+        <textarea
           class="tag-input"
           bind:this={tagInputEl}
-          bind:value={tagDraft}
+          rows={/[\r\n]/.test(tagDraft) ? 2 : 1}
+          wrap="off"
+          use:rawText={{ value: tagDraft, edit: text => tagDraft = text }}
           placeholder="Add tags (Enter to add)"
           aria-label="Add tags"
           title="Press Enter to add tags. Separate multiple tags with commas."
@@ -324,7 +316,7 @@
               addTags();
             }
           }}
-        />
+        ></textarea>
       </div>
       <label class="bookmark-toggle">
         <input

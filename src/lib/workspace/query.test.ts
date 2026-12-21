@@ -14,7 +14,7 @@ const TOTAL = PAGE_SIZE * 100;
 async function settle() { for (let step = 0; step < 16; step += 1) await Promise.resolve(); }
 
 function setup(columns = ["c1"]) {
-  const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[], token?: string) => void }> = [];
+  const calls: Array<{ page: number; args: QueryProjectRowsArgs; resolve: (matching?: number[], token?: string, readsTags?: boolean) => void }> = [];
   const notices: string[] = [], cancelled: string[] = [];
   let active = 0, maximumActive = 0;
   const backend = {
@@ -24,11 +24,11 @@ function setup(columns = ["c1"]) {
       maximumActive = Math.max(maximumActive, active);
       return new Promise<QueryProjectRowsResponse>((resolve) => {
         let resolved = false;
-        calls.push({ page: offset / PAGE_SIZE, args, resolve: (matching, result_token) => {
+        calls.push({ page: offset / PAGE_SIZE, args, resolve: (matching, result_token, reads_tags) => {
           if (resolved) return;
           resolved = true;
           active -= 1;
-          resolve({ offset, result_token, rows: [{ row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
+          resolve({ offset, result_token, reads_tags, rows: [{ row_index: offset, cells: { c1: { truncated: false, length: Array.from(String(offset)).length,  kind: "string", text: String(offset) } },
             flag: "", memo: "", tags: [], bookmarked: false }], total_rows: TOTAL,
             total_filtered_rows: TOTAL, annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
             ...(matching ? { matching_selected_row_ids: matching } : {}) });
@@ -79,6 +79,20 @@ test("whole-result selection survives a refresh but never expands to changed res
     assert.equal(get(workspace.selectedCount), token === "initial" ? TOTAL - 1 : 0);
   }
   await finish();
+});
+
+test("only the current page's parsed tag dependency controls annotation refresh", async () => {
+  const { workspace, queries, calls } = setup();
+  const tagEdit = { flag: "", previousFlag: "", bookmarked: false, bookmarkChanged: false, tagsChanged: true };
+  for (const [search, readsTags] of [['"@tag:review"', false], ["@tag:review", true]] as const) {
+    queries.initialize({ ...get(workspace.appliedFilters), search });
+    const page = queries.requestPage(0);
+    await settle();
+    calls.at(-1)!.resolve(undefined, undefined, readsTags || undefined);
+    await page;
+    assert.equal(workspace.resultDependsOnAnnotations(tagEdit), readsTags);
+  }
+  workspace.dispose();
 });
 
 test("pages with changed membership restart the result before publishing a new token", async () => {
@@ -456,13 +470,13 @@ test("Retry after restoring a cancelled search refreshes analyses opened before 
   workspace.invalidateViewRequests();
   queries.initialize({ ...filters(), flagFilter: "critical" }, 0);
   assert.ok(get(workspace.queryError)?.cancelled);
-  const before = get(annotationVersions)["query-state"] ?? 0;
+  const before = get(annotationVersions)["query-state"]?.all ?? 0;
   const retry = queries.retryFailedPage();
   await settle();
   calls[0].resolve(299, 9, 1);
   await retry;
   assert.equal(get(workspace.totalFilteredRows), 299);
-  assert.equal(get(annotationVersions)["query-state"], before + 1);
+  assert.equal(get(annotationVersions)["query-state"]?.all, before + 1);
   assert.equal(calls.length, 1);
   workspace.dispose();
   forgetAnnotationVersion("query-state");
@@ -471,7 +485,7 @@ test("Retry after restoring a cancelled search refreshes analyses opened before 
 test("a new annotation revision refreshes analyses once without invalidating fresh page reads", async () => {
   const { workspace, queries, calls, filters } = queryStateSetup();
   queries.initialize({ ...filters(), flagFilter: "critical" });
-  const version = () => get(annotationVersions)["query-state"] ?? 0;
+  const version = () => get(annotationVersions)["query-state"]?.all ?? 0;
   const before = version();
   const lastWrite = get(annotationChanges);
   const initial = queries.requestPage(0);

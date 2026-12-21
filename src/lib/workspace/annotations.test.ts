@@ -42,7 +42,7 @@ test("restoring an existing revision baseline does not publish a refresh or repl
 
 test("reopening an older backup accepts its lower revision and subsequent edits exactly once", () => {
   const projectId = "restored-backup";
-  const version = () => get(annotationVersions)[projectId];
+  const version = () => get(annotationVersions)[projectId]?.all;
   const workspace = createWorkspaceController();
   workspace.currentProjectId.set(projectId);
   workspace.appliedFilters.set({ ...filters, flagFilter: "safe" });
@@ -65,6 +65,27 @@ test("reopening an older backup accepts its lower revision and subsequent edits 
   assert.equal(get(workspace.resultAnnotationVersion), 4);
   workspace.dispose();
   forgetAnnotationVersion(projectId);
+});
+
+test("only affected analyses advance, unless an intervening revision is unknown", () => {
+  const id = "analysis-revisions";
+  const workspace = createWorkspaceController();
+  workspace.currentProjectId.set(id);
+  const revisions: number[][] = [];
+  const stop = annotationVersions.subscribe(current => {
+    const value = current[id];
+    if (value) revisions.push([value.all, value.flags, value.tags]);
+  });
+  const note = flagChange("", "");
+  markAnnotationsChanged(id, note, 1);
+  workspace.observeAnnotationRevision(1);
+  markAnnotationsChanged(id, { ...note, tagsChanged: true }, 2);
+  markAnnotationsChanged(id, flagChange("", "safe"), 3);
+  markAnnotationsChanged(id, note, 5);
+  assert.deepEqual(revisions, [[1, 0, 0], [2, 0, 2], [3, 3, 2], [4, 4, 4]]);
+  stop();
+  workspace.dispose();
+  forgetAnnotationVersion(id);
 });
 
 test("active observers receive only their own case's changes, with one notification for a bulk write", () => {

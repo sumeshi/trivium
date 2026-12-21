@@ -4,7 +4,6 @@ import { createViewHistory } from "../stores/viewHistory.ts";
 import { createOwnedRequests } from "./requests.ts";
 import { derived, get } from "svelte/store";
 import { createIocEditor } from "../annotations/iocEditor.ts";
-import { annotationChangeAffectsResult } from "./annotations.ts";
 import { hasPendingFilterWrites } from "../annotations/annotationWrites.ts";
 import type { IocEntry } from "../types";
 
@@ -17,7 +16,6 @@ export function createWorkspaceController(
   const iocEditor = createIocEditor({
     backend: () => get(state.backend),
     project: () => get(state.projectDetail),
-    annotationsChanged: () => state.annotationRefreshRequested.update(value => value + 1),
     saved: (projectId, entries) => {
       state.projectDetail.update(detail => detail?.project.meta.id === projectId ? { ...detail, iocs: entries } : detail);
       onIocsSaved(projectId, entries);
@@ -41,7 +39,7 @@ export function createWorkspaceController(
     ...history,
     annotationResultPending() {
       const id = get(state.currentProjectId);
-      return !!id && annotationChangeAffectsResult(get(state.appliedFilters))
+      return !!id && state.resultDependsOnAnnotations()
         && (annotationRefreshPending() || hasPendingFilterWrites(id));
     },
     makeGroupRulesEditable() {

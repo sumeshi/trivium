@@ -1,3 +1,5 @@
+import { on } from "svelte/events";
+
 function rawOffset(value: string, offset: number): number {
   let raw = 0;
   for (let index = 0; index < offset; index++) {
@@ -54,7 +56,7 @@ export function editedTextareaText(value: string, edited: string, caret = edited
 }
 
 /** Remember the native selection before insertion, without handling the edit ourselves. */
-export function createTextareaTextEditor() {
+function createTextareaTextEditor() {
   let insertion: (TextareaSelection & { input: HTMLTextAreaElement }) | undefined;
   return {
     beforeInput(event: InputEvent & { currentTarget: HTMLTextAreaElement }) {
@@ -82,7 +84,7 @@ export function copyTextareaText(value: string, event: ClipboardEvent & { curren
 }
 
 /** Keep native paste history unless the displayed text cannot identify the raw change. */
-export function pastedTextareaText(
+function pastedTextareaText(
   value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement },
 ): string | undefined {
   const clipboard = event.clipboardData;
@@ -105,4 +107,27 @@ export function pastedTextareaText(
   const { selectionStart, selectionEnd } = event.currentTarget;
   event.currentTarget.setRangeText(textForTextarea(pasted), selectionStart, selectionEnd, "end");
   return replaceTextareaRange(value, selectionStart, selectionEnd, pasted);
+}
+
+type TextBinding = { value: string; edit: (value: string) => void };
+
+/** Bind a textarea without letting the WebView normalize stored line endings. */
+export function rawText(input: HTMLTextAreaElement, binding: TextBinding) {
+  const editor = createTextareaTextEditor();
+  function update(next: TextBinding) {
+    binding = next;
+    const displayed = textForTextarea(next.value);
+    if (input.value !== displayed) input.value = displayed;
+  }
+  update(binding);
+  const listeners = [
+    on(input, "beforeinput", editor.beforeInput),
+    on(input, "input", () => binding.edit(editor.edit(binding.value, input))),
+    on(input, "copy", event => copyTextareaText(binding.value, event)),
+    on(input, "paste", event => {
+      const value = pastedTextareaText(binding.value, event);
+      if (value !== undefined) binding.edit(value);
+    }),
+  ];
+  return { update, destroy: () => listeners.forEach(remove => remove()) };
 }

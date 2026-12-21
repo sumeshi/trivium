@@ -7,12 +7,11 @@
   import { createCompositionGuard } from '../../utils/keyboard';
   import { columnLabelList } from '../../columns/columnLabelFilter';
   import ColumnList from './ColumnList.svelte';
-  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
+  import { rawText } from '../../utils/textareaText';
   import PatternPicker from '../patterns/PatternPicker.svelte';
   const { search, searchColumns, projectDetail, columnLabels, patternSnippets, addPatternSnippet, removePatternSnippet } = useWorkspace();
   const dispatch = createEventDispatcher<{ open: void; submit: void }>();
   const searchComposition = createCompositionGuard();
-  const searchText = createTextareaTextEditor();
   const popoverGap = 5;
   let searchToolsEl: HTMLDivElement | null = null;
   let scopeOpen = false;
@@ -97,13 +96,6 @@
     event.preventDefault();
     dispatch('submit');
   };
-  const editSearch = (input: HTMLTextAreaElement) => {
-    $search = searchText.edit($search, input);
-  };
-  const pasteSearch = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const value = pastedTextareaText($search, event);
-    if (value !== undefined) $search = value;
-  };
   const clearSearch = () => { $search = ''; focusInput(); };
 </script>
 
@@ -116,11 +108,7 @@
     <Icon name="search" className="search-icon" />
     <textarea rows="1" wrap="off" role="searchbox" placeholder={SEARCH_PLACEHOLDER} aria-label="Search rows"
       title={SEARCH_SYNTAX_HELP}
-      bind:this={searchInput} value={textForTextarea($search)}
-      on:beforeinput={searchText.beforeInput}
-      on:input={event => editSearch(event.currentTarget)}
-      on:copy={event => copyTextareaText($search, event)}
-      on:paste={pasteSearch}
+      bind:this={searchInput} use:rawText={{ value: $search, edit: search.set }}
       on:compositionstart={searchComposition.start} on:compositionend={searchComposition.end}
       on:keydown={handleSearchKeydown}></textarea>
     {#if $search}

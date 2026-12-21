@@ -5,7 +5,7 @@
   import { get } from 'svelte/store';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
   import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
-  import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
+  import { rawText } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { errorMessage } from '../../errors';
   import { caseInsensitivePickerExtensions } from '../../utils/pickerExtensions';
@@ -18,7 +18,6 @@
 
   const { iocEditor, projectDetail, currentProjectId, columnLabels } = useWorkspace();
   const editorState = iocEditor.state;
-  const ruleText = createTextareaTextEditor();
   let panel: HTMLDivElement | null = null;
   let picking = false;
   let pickerError = '';
@@ -50,17 +49,6 @@
     const text = entry.cell?.kind === 'string' ? JSON.stringify(entry.cell.value.slice(0, 180)) : entry.cell?.value ?? entry.query;
     return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
   };
-  type TextField = 'query' | 'tag' | 'value';
-  const updateText = (id: string, field: TextField, value: string | undefined) => {
-    if (value === undefined) return;
-    if (field === 'value') iocEditor.updateCell(id, { value });
-    else iocEditor.update(id, field, value);
-  };
-  const editText = (id: string, field: TextField, text: string, input: HTMLTextAreaElement) =>
-    updateText(id, field, ruleText.edit(text, input));
-  const pasteText = (id: string, field: TextField, text: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) =>
-    updateText(id, field, pastedTextareaText(text, event));
-
   export async function focusRule(id: string): Promise<void> {
     const index = get(editorState).entries.findIndex(entry => entry.id === id);
     if (!alive || index < 0) return;
@@ -135,12 +123,9 @@
         <div class="ioc-labels">
           <span class="condition-count">Rule {activeIndex + 1}</span>
           <FlagSelect value={entry.flag} disabled={busy} on:change={event => iocEditor.update(id, 'flag', event.detail)} />
-          <textarea rows={/[\r\n]/.test(entry.tag) ? 2 : 1} wrap="off" value={textForTextarea(entry.tag)}
+          <textarea rows={/[\r\n]/.test(entry.tag) ? 2 : 1} wrap="off"
             placeholder="Tag" aria-label={`Rule tag ${activeIndex + 1}`}
-            on:beforeinput={ruleText.beforeInput}
-            on:input={event => editText(id, 'tag', entry.tag, event.currentTarget)}
-            on:copy={event => copyTextareaText(entry.tag, event)}
-            on:paste={event => pasteText(id, 'tag', entry.tag, event)} disabled={busy}></textarea>
+            use:rawText={{ value: entry.tag, edit: text => iocEditor.update(id, 'tag', text) }} disabled={busy}></textarea>
         </div>
         <div class="ioc-rule-body">
         {#if entry.cell}
@@ -157,22 +142,16 @@
               {#each IOC_CELL_TYPES as type}<option value={type}>{type}</option>{/each}
             </select>
           </div>
-          <textarea class="ioc-cell-value" rows="2" value={textForTextarea(cell.value)} aria-label={`Rule value ${activeIndex + 1}`}
+          <textarea class="ioc-cell-value" rows="2" aria-label={`Rule value ${activeIndex + 1}`}
             placeholder="Empty string" aria-invalid={activeProblem ? 'true' : undefined}
             aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
             title="Exact source text. Null and missing fields are excluded."
-            on:beforeinput={ruleText.beforeInput}
-            on:input={event => editText(id, 'value', cell.value, event.currentTarget)}
-            on:copy={event => copyTextareaText(cell.value, event)}
-            on:paste={event => pasteText(id, 'value', cell.value, event)} disabled={busy}></textarea>
+            use:rawText={{ value: cell.value, edit: text => iocEditor.updateCell(id, { value: text }) }} disabled={busy}></textarea>
         {:else}
           <div class="ioc-query">
-            <textarea rows="1" wrap="off" value={textForTextarea(entry.query)} placeholder="Search query" aria-label={`Rule query ${activeIndex + 1}`} title={SEARCH_SYNTAX_HELP}
+            <textarea rows="1" wrap="off" placeholder="Search query" aria-label={`Rule query ${activeIndex + 1}`} title={SEARCH_SYNTAX_HELP}
               aria-invalid={activeProblem ? 'true' : undefined} aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
-              on:beforeinput={ruleText.beforeInput}
-              on:input={event => editText(id, 'query', entry.query, event.currentTarget)}
-              on:copy={event => copyTextareaText(entry.query, event)}
-              on:paste={event => pasteText(id, 'query', entry.query, event)} disabled={busy}></textarea>
+              use:rawText={{ value: entry.query, edit: text => iocEditor.update(id, 'query', text) }} disabled={busy}></textarea>
           </div>
         {/if}
         </div>

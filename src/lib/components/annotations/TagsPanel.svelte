@@ -22,7 +22,7 @@
   let nextPage: HTMLButtonElement;
 
   $: if ($backend && $currentProjectId) {
-    reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId] ?? 0);
+    reload($backend, $currentProjectId, offset, $annotationVersions[$currentProjectId]?.tags ?? 0);
   }
 
   const pageKey = (projectId: string, offset: number, revision: number) => `${projectId}:${offset}:${revision}`;
@@ -38,7 +38,7 @@
     reads.cancel('tags');
     const ticket = requests.next();
     const isCurrent = () => requests.isCurrent(ticket) && offset === requestedOffset
-      && get(currentProjectId) === projectId && (get(annotationVersions)[projectId] ?? 0) === revision;
+      && get(currentProjectId) === projectId && (get(annotationVersions)[projectId]?.tags ?? 0) === revision;
     loading = true;
     error = '';
     try {

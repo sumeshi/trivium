@@ -18,7 +18,6 @@ const definitions = (entries: IocEntry[]) => entries.map(({ id: _, ...entry }) =
 function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored]) {
   const calls: Array<{ name: string; args: unknown }> = [];
   const saved: Array<{ projectId: string; entries: IocEntry[] }> = [];
-  let changed = 0;
   let project = { project: { meta: { id: 'case-a' } }, columns: ['c000001', 'c1'], iocs: structuredClone(entries) } as LoadProjectResponse;
   const api = {
     saveIocs: async args => { calls.push({ name: 'save', args: structuredClone(args) }); },
@@ -30,11 +29,10 @@ function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored
   } as Backend;
   api.applyIocRule ??= (args, progress) => persistAndApplyIocRule(api, args, progress);
   const editor = createIocEditor({ backend: () => api, project: () => project,
-    annotationsChanged: () => { changed += 1; },
     saved: (projectId, entries) => { saved.push({ projectId, entries }); if (project.project.meta.id === projectId) project.iocs = entries; },
   });
   editor.initialize('case-a', entries);
-  return { editor, api, calls, saved, get changed() { return changed; }, get project() { return project; },
+  return { editor, api, calls, saved, get project() { return project; },
     switchCase() {
       project = { ...project, project: { meta: { id: 'case-b' } } } as LoadProjectResponse;
       editor.initialize('case-b', []);
@@ -113,7 +111,6 @@ test('Save normalizes existing definitions without reapplying them', async () =>
   assert.deepEqual(f.calls, [{ name: 'save', args: { projectId: 'case-a', entries, expected: [stored] } }]);
   assert.deepEqual(f.saved, [{ projectId: 'case-a', entries }]);
   assert.equal(f.editor.hasUnsavedChanges(), false);
-  assert.equal(f.changed, 0);
   assert.equal(get(f.editor.state).notice, 'Rules saved.');
   f.editor.update(get(f.editor.state).entries[0].id!, 'tag', 'new draft');
   assert.deepEqual(f.saved[0].entries, entries, 'subsequent drafts cannot mutate the saved snapshot');
@@ -169,7 +166,6 @@ test('Save & apply persists the new rule before applying just that rule, then cl
     { column: 'c000001', op: 'eq', values: [value], negated: false });
   assert.deepEqual(f.calls[2].args, { projectId: 'case-a', entries: [stored, newRule], expected: [stored, { ...newRule, pendingApply: true }] });
   assert.equal(f.editor.hasUnsavedChanges(), false);
-  assert.equal(f.changed, 1);
   assert.equal(get(f.editor.state).notice, 'Rules saved. 2 rows annotated.');
   f.editor.dispose();
 });
@@ -196,7 +192,6 @@ test('Export includes unsaved definitions while Import replaces the saved baseli
   f.editor.discard();
   assert.deepEqual(definitions(get(f.editor.state).entries), imported, 'Discard restores the imported mixed rule baseline and full exact text');
   assert.deepEqual(f.project.iocs, imported);
-  assert.equal(f.changed, 0);
   f.editor.dispose();
 });
 
@@ -240,7 +235,6 @@ test('an accepted Save & apply freezes its case and full literal through panel t
   reply.resolve({ updated: 2 });
   assert.equal(await applying, true);
   await draining;
-  assert.equal(f.changed, 0, 'the old case cannot refresh a replacement screen');
   assert.deepEqual(get(f.editor.state).entries, []);
 });
 
@@ -313,7 +307,6 @@ test('Save & apply runs exactly one selected imported rule, and Undo restores it
   assert.deepEqual(args.searchColumns, []);
   assert.equal(args.flagFilter, 'all');
   assert.deepEqual(args.add_tags, ['chosen']);
-  assert.equal(f.changed, 2);
   assert.equal(f.editor.hasUnsavedChanges(), false);
   const [unapplied, applied] = get(f.editor.state).entries;
   assert.equal(unapplied.pendingApply, true);
@@ -377,7 +370,6 @@ test('stale pending rules fail before annotating and keep the draft', async () =
   f.editor.selectForApply(id, true);
   assert.equal(await f.editor.save(), false);
   assert.deepEqual(f.calls, []);
-  assert.equal(f.changed, 0);
   assert.equal(get(f.editor.state).applyId, id);
   assert.match(get(f.editor.state).error, /IOC rules changed/);
   f.editor.dispose();
@@ -391,7 +383,6 @@ test('a failed apply-status write reports committed annotations without leaving 
   f.editor.selectForApply(id, true);
   assert.equal(await f.editor.save(), false);
   assert.deepEqual(f.calls.map(call => call.name), ['apply']);
-  assert.equal(f.changed, 1);
   assert.match(get(f.editor.state).error, /2 rows annotated\. Could not save the rule's apply status: disk full/);
   assert.equal(get(f.editor.state).applyId, null);
   assert.equal(get(f.editor.state).entries[0].pendingApply, true);
@@ -399,13 +390,12 @@ test('a failed apply-status write reports committed annotations without leaving 
   f.editor.dispose();
 });
 
-test('IOC actions report zero changed rows without refreshing the table', async () => {
+test('IOC actions report zero changed rows', async () => {
   const f = fixture({ bulkApply: async () => ({ updated: 0 }), bulkUndo: async () => ({ updated: 0 }) });
   f.editor.addCell('c000001', '');
   assert.equal(await f.editor.save(), true);
   assert.equal(get(f.editor.state).notice, 'Rules saved. 0 rows annotated.');
   assert.equal(await f.editor.undo(), true);
   assert.equal(get(f.editor.state).notice, '0 rows restored.');
-  assert.equal(f.changed, 0);
   f.editor.dispose();
 });

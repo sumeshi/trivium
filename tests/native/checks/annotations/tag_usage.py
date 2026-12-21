@@ -255,7 +255,7 @@ def verify_tag_usage(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.results(3)
         web.drawer("Bulk annotation")
         web.choose('select[aria-label="Bulk tag action"]', "remove")
-        web.write('input[aria-label="Bulk tag"]', "review")
+        web.write('[aria-label="Bulk tag"]', "review")
         web.named("Apply", ".bulk-form")
         wait_for(lambda: web.script("return document.querySelector('.bulk-form [role=status]')?.textContent;"),
                  lambda text: bool(text and "applied" in text), "direct tag removal completes")

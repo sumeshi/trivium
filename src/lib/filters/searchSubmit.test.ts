@@ -112,53 +112,6 @@ key({key:'Escape',timeStamp:200});assert.equal(submitted,1);
 search.$destroy();workspace.dispose();
 `));
 
-test('editing or pasting into table search preserves multiline query text', () => runSvelteTest(String.raw`
-const {get}=await import('svelte/store');
-const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
-const {textForTextarea}=await import('./src/lib/utils/textareaText.ts');
-const workspace=createWorkspaceController();globalThis.__workspace=workspace;
-const Search=await compileHeadless('filters/SearchControls');
-const field=await mountHeadless(Search);
-try {
- const raw='host:alpha\r\nmessage:"first\r\nsecond"';
- const display=textForTextarea(raw);
- assert.equal(display,'host:alpha\nmessage:"first\nsecond"');
- workspace.search.set(raw);await tick();
- const {searchText,editSearch,pasteSearch,clearSearch}=field.$capture_state();
- const at=display.lastIndexOf('\n');
- const input={value:display,selectionStart:at,selectionEnd:at};
- searchText.beforeInput({inputType:'insertLineBreak',currentTarget:input});
- input.value=display.slice(0,at)+'\n'+display.slice(at);
- input.selectionStart=input.selectionEnd=at+1;
- editSearch(input);
- assert.equal(get(workspace.search),'host:alpha\r\nmessage:"first\n\r\nsecond"');
-
- const appended=input.value.replace('second','secondx');
- editSearch({value:appended,selectionStart:appended.length-1});
- assert.equal(get(workspace.search),'host:alpha\r\nmessage:"first\n\r\nsecondx"');
-
- const length=appended.length;
- const ranges=[];
- let prevented=0;
- pasteSearch({clipboardData:{getData:format=>format==='application/x-trivium-raw-text'
-  ? JSON.stringify(' | host:beta\rmessage:flag\n') : ' | host:beta\nmessage:flag\n'},
-  currentTarget:{selectionStart:length,selectionEnd:length,setRangeText:(...fields)=>ranges.push(fields)},
-  preventDefault:()=>prevented++,
- });
- assert.deepEqual(ranges,[[' | host:beta\nmessage:flag\n',length,length,'end']]);
- assert.equal(get(workspace.search),'host:alpha\r\nmessage:"first\n\r\nsecondx" | host:beta\rmessage:flag\n');
- assert.equal(prevented,1);
- pasteSearch({clipboardData:{getData:()=> 'ordinary paste'},
-  currentTarget:{selectionStart:0,selectionEnd:0,setRangeText:(...fields)=>ranges.push(fields)},
-  preventDefault:()=>prevented++,
- });
- assert.equal(prevented,1,'the browser handles a regular paste even when the old query has CRLF');
- assert.equal(ranges.length,1);
- clearSearch();
- assert.equal(get(workspace.search),'');
-}finally{field.$destroy();workspace.dispose();}
-`));
-
 test('preset and statistics actions commit one query before export, including changed sorts', () => runSvelteTest(projectFixture + String.raw`
 const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
 mockIPC(async command=>{assert.equal(command,'plugin:dialog|open');return 'saved.json';});

@@ -11,10 +11,14 @@ function conditionReadsTags(node: ConditionNode | null): boolean {
   return "tag" in node || ("children" in node && node.children.some(conditionReadsTags));
 }
 
-export function annotationChangeAffectsResult(filters: QueryFilters, change?: AnnotationChange): boolean {
+export function annotationChangeAffectsResult(
+  filters: QueryFilters,
+  change?: AnnotationChange,
+  // Until the first page arrives, conservatively cover possible tag operands.
+  readsTags = /@tag/i.test(filters.search) || conditionReadsTags(filters.condition),
+): boolean {
   const selected = parseFlagFilter(filters.flagFilter) ?? [];
   if (!selected.length) return false;
-  const readsTags = /@tag"?:/i.test(filters.search) || conditionReadsTags(filters.condition);
   if (!change) return filters.bookmarkedOnly || readsTags || selected.length < FLAG_FILTER_VALUES.length;
 
   const matches = (flag: string, bookmarked: boolean) =>

@@ -84,10 +84,16 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const appliedFilters = writable<QueryFilters>(emptyFilters());
   const resultAnnotationVersion = writable(0);
 
+  let tagUsage: { filters: QueryFilters; readsTags: boolean } | undefined;
+  function resultDependsOnAnnotations(change?: AnnotationChange): boolean {
+    const filters = get(appliedFilters);
+    return annotationChangeAffectsResult(filters, change, tagUsage?.filters === filters ? tagUsage.readsTags : undefined);
+  }
+
   function observeResultChange(change?: AnnotationChange): boolean {
     const id = get(currentProjectId);
-    if (!id || !annotationChangeAffectsResult(get(appliedFilters), change)) return false;
-    resultAnnotationVersion.set(get(annotationVersions)[id] ?? 0);
+    if (!id || !resultDependsOnAnnotations(change)) return false;
+    resultAnnotationVersion.set(get(annotationVersions)[id]?.all ?? 0);
     return true;
   }
 
@@ -111,6 +117,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     viewGeneration.update((value) => value + 1);
     pendingAnnotations.clear();
     lastAnnotationRevision = -1;
+    tagUsage = undefined;
     resultAnnotationVersion.set(0);
     needsAnnotationRefresh = false;
     annotationBlockedPages.clear();
@@ -560,6 +567,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     annotationRevision: () => lastAnnotationRevision,
     isAnnotationRevisionCurrent,
     observeAnnotationRevision,
+    recordTagUsage(filters: QueryFilters, readsTags: boolean) { tagUsage = { filters, readsTags }; },
+    resultDependsOnAnnotations,
     observeResultChange,
     resultAnnotationVersion: { subscribe: resultAnnotationVersion.subscribe },
     annotationRefreshRequested,

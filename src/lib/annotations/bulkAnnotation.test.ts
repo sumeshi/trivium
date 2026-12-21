@@ -145,6 +145,7 @@ import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 import { annotationChanges, annotationVersions } from './src/lib/annotations/annotationVersions.ts';
+import { createWorkspaceAnnotationObserver } from './src/lib/workspace/annotations.ts';
 globalThis.window = {};
 let updated = 0, revision = 0;
 mockIPC(command => {
@@ -168,7 +169,7 @@ const panel = await mountHeadless(Panel);
 let refreshes = 0, expected = 0;
 const changes = [];
 const unsubscribe = annotationChanges.subscribe(event => { if (event) changes.push(event); });
-panel.$on('refresh', () => refreshes++);
+createWorkspaceAnnotationObserver(workspace, () => refreshes++).initialize();
 panel.$capture_state().chooseFlag('critical');
 await tick();
 for (const operation of ['apply', 'undo']) {
@@ -179,7 +180,7 @@ for (const operation of ['apply', 'undo']) {
     expected += updated;
     assert.equal(panel.$capture_state().count, updated);
     assert.equal(refreshes, expected, operation + ' table refresh');
-    assert.equal(get(annotationVersions).case ?? 0, expected, operation + ' analyses');
+    assert.equal(get(annotationVersions).case?.all ?? 0, expected, operation + ' analyses');
     assert.deepEqual(changes, Array.from({ length: expected }, () => ({ projectId: 'case', kind: 'bulk' })), operation + ' cached rows');
   }
 }
@@ -223,7 +224,7 @@ for(const operation of ['undo','apply']){
   workspace.projectDetail.set({project:{meta:{id:'case',source_file_name:'origin.csv',total_records:1}},columns:[]});
   workspace.queryCountKnown.set(true);workspace.totalFilteredRows.set(1);
   workspace.backend.set({bulkUndo:()=>pending,bulkApply:()=>pending});
-  const panel=await mountHeadless(Panel);let refreshes=0;panel.$on('refresh',()=>refreshes++);
+  const panel=await mountHeadless(Panel);
   if(operation==='apply'){panel.$capture_state().chooseFlag('critical');await tick();}
   const running=panel.$capture_state().run(operation);
   assert.equal(panel.$capture_state().busy,true,'the accepted operation is pending');
@@ -239,7 +240,6 @@ for(const operation of ['undo','apply']){
   assert.equal(state.error,visible?message:'',operation+'/'+mode);
   const action=operation==='undo'?'undo bulk annotation':'apply bulk annotation';
   assert.deepEqual(get(toast),visible?null:{message:'Could not '+action+' for origin.csv. '+message,tone:'error'});
-  assert.equal(refreshes,0,'a failed mutation must never publish successful annotation changes');
   if(!['disposed','drawer-closed'].includes(mode))assert.equal(state.busy,false);
   if(mode!=='drawer-closed')panel.$destroy();
   workspace.dispose();

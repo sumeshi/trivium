@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatCount } from "../../utils/formatCount";
-  import { createEventDispatcher, onDestroy } from "svelte";
+  import { onDestroy } from "svelte";
+  import { rawText } from "../../utils/textareaText";
   import { get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
   import { buildBulkAnnotateArgs, buildBulkPatch } from "../../annotations/bulkAnnotation";
@@ -11,7 +12,6 @@
 
   const workspace = useWorkspace();
   const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;
-  const dispatch = createEventDispatcher<{ refresh: void }>();
   let target: BulkTarget = "filtered";
   let flag: BulkFlag = "keep";
   let memo = "";
@@ -102,7 +102,6 @@
       if (!result) { error = "Target changed. Apply again."; return; }
       count = result.updated;
       resultKind = operation === "undo" ? "restored" : "applied";
-      if (count > 0) dispatch("refresh");
     } catch (err) {
       const detail = errorMessage(err);
       if (owned() && !isResultChanged(err)) error = detail;
@@ -144,9 +143,10 @@
       <select bind:value={tagOperation} aria-label="Bulk tag action" disabled={busy} on:change={invalidate}>
         <option value="add">Add</option><option value="remove">Remove</option><option value="clear">Clear tags</option>
       </select>
-      <input id="bulk-tag" bind:value={tagInput} placeholder="Tag name" aria-label="Bulk tag"
+      <textarea id="bulk-tag" rows={/[\r\n]/.test(tagInput) ? 2 : 1} wrap="off" placeholder="Tag name" aria-label="Bulk tag"
+        use:rawText={{ value: tagInput, edit: text => { tagInput = text; invalidate(); } }}
         title={tagOperation === 'remove' ? 'Remove one exact tag name, including spaces.' : 'Add one tag name with surrounding spaces trimmed.'}
-        disabled={busy || tagOperation === 'clear'} on:input={invalidate} />
+        disabled={busy || tagOperation === 'clear'}></textarea>
     </div>
   </div>
   <div class="bulk-field">
@@ -155,8 +155,9 @@
       <input type="checkbox" bind:checked={clearMemo} disabled={busy} on:change={event => { if (event.currentTarget.checked) memo = ""; invalidate(); }} />
       Clear note
     </label>
-    <textarea id="bulk-note" rows="3" bind:value={memo} placeholder="Add or replace note" aria-label="Bulk note"
-      disabled={busy || clearMemo} on:input={invalidate}></textarea>
+    <textarea id="bulk-note" rows="3" placeholder="Add or replace note" aria-label="Bulk note"
+      use:rawText={{ value: memo, edit: text => { memo = text; invalidate(); } }}
+      disabled={busy || clearMemo}></textarea>
   </div>
   <div class="bulk-actions">
     <button type="button" class="ghost compact-action" on:click={() => void run("undo")} aria-disabled={busy} title="Undo the last bulk annotation">Undo</button>
@@ -171,8 +172,8 @@
 <style>
   .bulk-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; container-type: inline-size; }
   .bulk-field { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
-  .bulk-field input:not([type=checkbox]), .bulk-field select { min-width: 0; width: 100%; }
-  .bulk-field textarea { grid-column: 1 / -1; min-width: 0; min-height: 64px; height: auto; resize: vertical; padding: 7px 9px; }
+  .bulk-field select { min-width: 0; width: 100%; }
+  #bulk-note { grid-column: 1 / -1; min-width: 0; min-height: 64px; height: auto; resize: vertical; padding: 7px 9px; }
   .bulk-flag-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: center; gap: 4px; min-height: 31px; }
   @container (width < 400px) {
     .bulk-flag span { display: none; }
@@ -188,9 +189,9 @@
   .bulk-flag-critical.selected { background: var(--flag-critical-selected-bg, var(--danger)); color: var(--flag-critical-selected-fg, var(--flag-selected-text)); border-color: var(--flag-critical-selected-border, var(--danger)); }
   .bulk-flag:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
   .bulk-clear { display: inline-flex; justify-self: start; align-items: center; gap: 5px; white-space: nowrap; }
-  .bulk-tag { display: flex; min-width: 0; gap: 5px; }
+  .bulk-tag { display: flex; align-items: center; min-width: 0; gap: 5px; }
   .bulk-tag select { flex: 0 0 116px; }
-  .bulk-tag input { flex: 1; }
+  .bulk-tag textarea { flex: 1; min-width: 0; height: auto; padding: 7px 9px; font-family: inherit; line-height: 16px; resize: none; scrollbar-width: none; }
   .bulk-actions { display: flex; align-items: center; gap: 5px; }
   .bulk-actions .primary { flex: 1; }
   .bulk-actions button[aria-disabled='true'] { opacity: .5; cursor: default; }

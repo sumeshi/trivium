@@ -268,11 +268,11 @@ fn boolean_tag_search_keeps_source_terms_scope_and_exact_tag_identity() {
     ] {
         assert_eq!(f.ids(search), expected, "{search}");
     }
-    assert!(f
-        .query("@tag:review")
-        .rows
-        .iter()
-        .all(|row| row.memo.is_none()));
+    let cached = f.query("@tag:review");
+    assert!(cached.reads_tags);
+    assert!(cached.rows.iter().all(|row| row.memo.is_none()));
+    assert!(!f.query(r#""@tag:review""#).reads_tags);
+    assert!(!f.query("message:@tag:review").reads_tags);
     let unflagged = f.query_spec(QuerySpec {
         filters: QueryFilters {
             search: Some("@tag:review".into()),
