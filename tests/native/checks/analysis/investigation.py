@@ -4,7 +4,7 @@ import uuid
 
 from checks.analysis.detail_timeline import _open_cell_menu
 from checks.workspace.tab_menu import _active, _menu, _tabs
-from checks.workspace.feedback import _settle, panel_style
+from checks.workspace.feedback import _clear, _settle, panel_style
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import open_project, wait_for
 
@@ -256,6 +256,21 @@ def verify_investigation(web, data, root, evidence):
     web.named("Close fields to ignore", "#ignored-fields")
     wait_for(lambda: web.script(status), lambda values: values == ["true", '"true"'], "comparison cells render after masking a JSON parent")
     _dismiss_on_backdrop(web, dialog)
+
+    column = next(field["id"] for field in case["columns"] if field["source"] == "/status")
+    web.drawer("Column stats")
+    web.choose('select[aria-label="Stats column"]', column)
+    labels = '[aria-label="Most frequent values"] .value-label'
+    wait_for(lambda: web.script("return Array.from(document.querySelectorAll(arguments[0]), e=>e.textContent)", labels),
+             lambda values: values == ['"true"', 'true'], "statistics separate JSON strings and booleans")
+    web.click(web.node(labels))
+    web.results(9)
+    web.drawer("Conditions")
+    selector = 'select[aria-label="Source type"]'
+    assert web.script("return arguments[0].value", web.node(selector)) == "string"
+    web.choose(selector, "bool")
+    web.results(1)
+    _clear(web, 10)
     open_project(web, data["name"])
     web.results(data["total"])
     for case in cases:

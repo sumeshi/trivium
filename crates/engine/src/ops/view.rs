@@ -185,6 +185,22 @@ fn unique_id(node: &Value, ids: &mut HashSet<String>) -> bool {
         .is_some_and(|id| !id.is_empty() && ids.insert(id.to_owned()))
 }
 
+fn valid_cell_types(node: &Value) -> bool {
+    let valid = |v: &Value| {
+        v.as_str()
+            .and_then(crate::models::CellKind::parse)
+            .is_some()
+    };
+    node.get("searchScope").is_none()
+        && node["column"] != ""
+        && match node.get("sourceValues") {
+            Some(values) => values
+                .as_array()
+                .is_some_and(|v| !v.is_empty() && v.iter().all(valid)),
+            None => valid(&node["value"]),
+        }
+}
+
 fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
     if !unique_id(node, ids) {
         return false;
@@ -216,6 +232,7 @@ fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
                 && node["value"].is_string()
                 && node["op"].is_string()
                 && crate::condition::Op::deserialize(&node["op"]).is_ok()
+                && (node["op"] != "kind" || valid_cell_types(node))
                 && node.get("exact").is_none_or(Value::is_boolean)
                 && node.get("searchScope").is_none_or(|v| v == true)
                 && node.get("sourceValues").is_none_or(|values| {

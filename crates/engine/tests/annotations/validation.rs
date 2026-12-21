@@ -65,6 +65,24 @@ impl Fixture {
 }
 
 #[test]
+fn negating_an_invalid_cell_type_cannot_select_every_row_for_bulk_annotation() {
+    let fixture = Fixture::new();
+    for values in [vec![], vec![""], vec!["integer"], vec!["int", "mixed"]] {
+        let mut request = fixture.bulk("critical");
+        request.target = "filtered".into();
+        request.row_indices = None;
+        request.spec.filters.condition = Some(
+            serde_json::from_value(serde_json::json!({
+                "column":"c000001", "op":"kind", "values":values, "negated":true
+            }))
+            .unwrap(),
+        );
+        let error = bulk_preview(&fixture.store, request).unwrap_err();
+        assert!(error.to_string().contains("source cell type"), "{error}");
+    }
+}
+
+#[test]
 fn invalid_single_and_bulk_flags_leave_entries_revision_and_previous_undo_intact() {
     let fixture = Fixture::new();
     update_annotation(&fixture.store, fixture.update(Some("critical"))).unwrap();

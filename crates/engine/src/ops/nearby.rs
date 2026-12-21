@@ -302,14 +302,7 @@ fn write_csv_rows(
                 tags.extend_from_slice(json_kind::stored(frame, index, source.columns.len())?);
                 rows.push(tags);
             }
-            write_csv_record(
-                csv,
-                frame,
-                &columns[..source.columns.len()],
-                index,
-                original,
-                &mut record,
-            )
+            write_csv_record(csv, frame, &source.columns, index, original, &mut record)
         },
     )?;
     Ok(types)
@@ -398,7 +391,7 @@ fn for_nearby_rows(
 fn write_csv_record(
     csv: &mut csv::Writer<impl Write>,
     frame: &DataFrame,
-    columns: &[String],
+    columns: &[ColumnMeta],
     index: usize,
     original: usize,
     record: &mut crate::export::CsvRecord,
@@ -407,12 +400,12 @@ fn write_csv_record(
     record.push(Some(&(original + 1).to_string()));
     for column in columns {
         let value = frame
-            .column(column)
+            .column(&column.id)
             .context("failed to read nearby output column")?
             .get(index)
             .context("failed to read nearby output value")?;
         let text = anyvalue_text(&value);
-        record.push(text.as_deref());
+        record.push(text.as_deref().or_else(|| column.group_missing_label()));
     }
     csv.write_record(record.finish())
         .context("failed to write nearby CSV row")?;

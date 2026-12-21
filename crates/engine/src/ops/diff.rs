@@ -11,6 +11,7 @@ use crate::export::atomic::{validate_destination, write_atomically, PublishMode}
 use crate::export::write_checked_csv;
 use crate::import::csv::MAX_CSV_COLUMNS;
 use crate::jobs::JobContext;
+use crate::models::CellKind;
 use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
 use crate::value_utils::{json_kind, CellColumns};
@@ -105,8 +106,9 @@ pub fn diff_projects_with_job(
         let mut key_map = HashMap::with_capacity(names_a.len());
         let mut key_kinds = HashMap::new();
         for (name, (value, kind)) in names_a.iter().zip(counts.values) {
-            if kind != "string" {
-                key_kinds.insert(name.clone(), kind);
+            if kind != CellKind::String {
+                accum.typed = true;
+                key_kinds.insert(name.clone(), kind.as_str());
             }
             key_map.insert(name.clone(), value);
         }
@@ -144,7 +146,7 @@ pub fn diff_projects_with_job(
 
 struct KeyCounts {
     totals: [usize; 2],
-    values: Vec<(Value, &'static str)>,
+    values: Vec<(Value, CellKind)>,
 }
 
 struct KeyAccum {
@@ -169,7 +171,7 @@ impl KeyAccum {
     fn add(
         &mut self,
         key: &[u8],
-        values: &mut Vec<(Value, &'static str)>,
+        values: &mut Vec<(Value, CellKind)>,
         side: usize,
         column_bytes: usize,
     ) -> Result<(), AppError> {
@@ -301,7 +303,6 @@ fn write_diff_csv(
                         Value::String(text) if !typed || entry.key_kinds.contains_key(name) => {
                             text.clone()
                         }
-                        Value::Null if !typed => String::new(),
                         _ => value.to_string(),
                     });
                 }
@@ -322,14 +323,14 @@ mod tests {
     #[test]
     fn both_projects_share_one_budget_and_the_first_representative() {
         let mut accum = KeyAccum::new();
-        let mut values = vec![(Value::String(" x ".into()), "string")];
+        let mut values = vec![(Value::String(" x ".into()), CellKind::String)];
         accum.add(b"x", &mut values, 0, 128).unwrap();
         accum.remaining_bytes = 1024;
         accum.add(b"x", &mut values, 1, 128).unwrap();
         assert_eq!(accum.remaining_bytes, 1024);
         assert_eq!(accum.keys[&b"x"[..]].totals, [1, 1]);
         assert_eq!(accum.keys[&b"x"[..]].values[0].0, " x ");
-        values.push((Value::String("y".repeat(1024)), "string"));
+        values.push((Value::String("y".repeat(1024)), CellKind::String));
         let error = accum.add(b"y", &mut values, 1, 128).unwrap_err();
         assert!(error.to_string().contains("aggregation budget"));
         assert_eq!(accum.keys.len(), 1);

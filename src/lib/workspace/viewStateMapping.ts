@@ -1,3 +1,4 @@
+import { isCellKind } from "../ipcValues.ts";
 import type { ViewState } from "../types";
 import { isCompareOp, rootGroup, type EditorGroup, type EditorNode } from "../stores/condition.ts";
 import type { SavedView } from "./viewState";
@@ -29,7 +30,9 @@ function isNode(value: unknown, ids: Set<string>): value is EditorNode {
       typeof value.negated === "boolean" &&
       (value.exact === undefined || typeof value.exact === "boolean") &&
       (value.searchScope === undefined || value.searchScope === true) &&
-      (value.sourceValues === undefined || (strings(value.sourceValues) && value.sourceValues.join(",") === value.value))
+      (value.sourceValues === undefined || (strings(value.sourceValues) && value.sourceValues.join(",") === value.value)) &&
+      (value.op !== "kind" || (value.column !== "" && !value.searchScope && value.value !== "" &&
+        (value.sourceValues ?? [value.value]).every(isCellKind)))
     );
   }
   if (value.type === "format") {
@@ -100,7 +103,7 @@ function savedGroupFilter(value: unknown, known: Set<string>): SavedGroupFilter 
   const selected: GroupTreeNode[] = [];
   for (const node of path) {
     if (!isRecord(node) || typeof node.label !== "string" || (node.value !== null && node.value !== node.label)
-      || (node.valueKind !== undefined && (typeof node.valueKind !== "string" || !node.valueKind || node.valueKind.length > 16))
+      || (node.valueKind !== undefined && !isCellKind(node.valueKind))
       || typeof node.count !== "number" || !Number.isSafeInteger(node.count) || node.count < 1
       || !Array.isArray(node.children) || node.children.length !== 0) return null;
     labelLength += node.label.length;

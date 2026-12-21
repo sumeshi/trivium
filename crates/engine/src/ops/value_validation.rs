@@ -64,9 +64,9 @@ pub fn validate_condition_values(
         .iter()
         .map(|value| {
             let mut parsed_nanos = None;
-            let error = if payload.op == Op::Regex {
+            let error = if matches!(payload.op, Op::Regex | Op::Kind) {
                 let node = Node::Condition(Condition {
-                    column: String::new(),
+                    column: "value".into(),
                     op: payload.op,
                     values: vec![value.clone()],
                     negated: false,

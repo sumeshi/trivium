@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::import::{parse_json_value, retain_fields, JsonField};
 use crate::jobs::JobContext;
-use crate::models::{Cell, ColumnMeta, ProjectMeta};
+use crate::models::{Cell, CellKind, ColumnMeta, ProjectMeta};
 use crate::project_io::{
     is_internal_column, read_page_rows_dataframe_with_job, ProjectBatchReader,
 };
@@ -181,9 +181,11 @@ impl<'a> ComparisonMask<'a> {
             let Some(cell) = cells.get_mut(&parent.id) else {
                 continue;
             };
-            let Some(text) = cell.text.as_mut().filter(|text| {
-                matches!(cell.kind.as_str(), "object" | "mixed") && text.starts_with('{')
-            }) else {
+            let Some(text) = cell
+                .text
+                .as_mut()
+                .filter(|text| cell.kind == CellKind::Object && text.starts_with('{'))
+            else {
                 continue;
             };
             let mut value = parse_json_value(text.as_bytes()).map_err(anyhow::Error::from)?;

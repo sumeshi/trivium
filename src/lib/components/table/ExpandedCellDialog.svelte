@@ -5,7 +5,7 @@
   import { get } from 'svelte/store';
   import { errorMessage } from '../../errors';
   import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
-  import { displayText } from '../../ipcValues';
+  import { cellLiteral, displayText, exactKind, type CellLiteral } from '../../ipcValues';
   import { writeClipboard } from '../../utils/clipboard';
   import { dismissOnBackdrop } from '../../utils/dialogBackdrop';
   import { createRowDetails, detailCopyRow, detailCopyValue, detailFilterValue } from '../../table/rowDetails';
@@ -33,7 +33,7 @@
   const dispatch = createEventDispatcher<{
     jump: import('../../analysis/logs').RowTarget;
     notify: { message: string; tone: 'success' | 'error' };
-    iocRule: { projectId: string; columnId: string; value: string };
+    iocRule: CellLiteral;
   }>();
   let alive = true;
   let fields: ReadonlyMap<string, DetailField> = new Map();
@@ -330,17 +330,19 @@
   };
   const filterField = (column: string) => {
     const target = $expandedCell;
-    const value = detailFilterValue(loadedValue(column));
+    const cell = loadedValue(column);
+    const value = detailFilterValue(cell);
     if (!target || value === null || target.projectId !== $projectDetail?.project.meta.id) return;
-    addFilterCondition(column, 'eq', value);
+    addFilterCondition(column, 'eq', value, exactKind(cell));
     closeCell();
   };
   const createIocField = (column: string) => {
     const target = $expandedCell;
-    const value = detailFilterValue(loadedValue(column));
+    const cell = loadedValue(column);
+    const value = detailFilterValue(cell);
     if (!alive || !target || value === null || target.projectId !== $projectDetail?.project.meta.id
       || loadedKey !== `${target.projectId}\u0000${target.rowIndex}\u0000${target.columnId}`) return;
-    const payload = { projectId: target.projectId, columnId: column, value };
+    const payload = cellLiteral(target.projectId, column, value, exactKind(cell));
     closeCell();
     dispatch('iocRule', payload);
   };
@@ -455,7 +457,7 @@
                 {#if text !== null}
                   <dd class="observations">
                     {#key sourceKey + navigationScope.key}
-                      <CellObservations projectId={$expandedCell.projectId} {column} value={text}
+                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
                         on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail }); }} />
                     {/key}
                   </dd>

@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { CellKind } from '../../types';
 
-  import { copyText } from '../../ipcValues';
+  import { cellLiteral, exactKind, type CellLiteral } from '../../ipcValues';
   import { writeClipboard } from '../../utils/clipboard';
   import { fitsSearchLimit, normalizeSearchText } from '../../filters/searchScope';
   import { useWorkspace } from "../../workspace/context";
@@ -17,6 +17,7 @@
   export let preview: string;
   export let truncated: boolean;
   export let kind: CellKind;
+  export let quoted = false;
   export let x: number;
   export let y: number;
   export let timeColumns: readonly string[] = [];
@@ -25,7 +26,7 @@
     investigate: import('../../analysis/logs').Investigation;
     close: { restoreFocus: boolean };
     notify: { message: string; tone: 'success' | 'error' };
-    iocRule: { projectId: string; columnId: string; value: string };
+    iocRule: CellLiteral;
     nearby: void;
   }>();
 
@@ -107,104 +108,64 @@
   };
   const handleWindowResize = () => close();
 
-  /**
-   * Returns the text used by Copy/Filter actions. A truncated list preview is
-   * never promoted to the full value: the full cell is fetched instead, and a
-   * failed fetch closes the menu with an error rather than falling back.
-   */
-  const resolveValue = async (): Promise<string | null> => {
-    if (!truncated) {
-      return preview;
-    }
-    const api = $backend;
-    if (!api) {
-      dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
-      return null;
-    }
-    try {
-      const result = await reads.run("cell", api, (requestId) =>
-        api.getCell({ projectId, rowIndex, columnId, requestId }));
-      if (!alive) return null;
-      return copyText(result);
-    } catch (error) {
-      console.error(error);
-      if (!alive) return null;
-      dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
-      return null;
-    }
-  };
-
-  const applyFilter = async (op: 'eq' | 'ne') => {
-    if (busy) return;
+  const readValue = async () => {
+    const owner = { projectId, rowIndex, columnId };
+    const current = () => alive && !closed && projectId === owner.projectId
+      && rowIndex === owner.rowIndex && columnId === owner.columnId
+      && $projectDetail?.project.meta.id === owner.projectId;
+    if (busy || !current()) return;
     busy = true;
-    const value = await resolveValue();
-    if (!alive || closed) return;
-    if (value === null) { close(); return; }
-    // The menu belongs to the project and row it was opened for. A project
-    // switch must not add a condition built from another project's cell.
-    if ($projectDetail?.project.meta.id !== projectId) {
+    try {
+      if (!truncated) return { value: preview, kind: exactKind({ kind, quoted }), current };
+      const api = $backend;
+      if (!api) throw new Error('The full cell value is unavailable.');
+      const full = await reads.run('cell', api, requestId => api.getCell({ ...owner, requestId }));
+      if (!current()) return;
+      if (full.truncated || full.kind === 'null' || full.kind === 'missing' || typeof full.text !== 'string') {
+        throw new Error('The full cell value is unavailable.');
+      }
+      return { value: full.text, kind: exactKind(full), current };
+    } catch (error) {
+      if (!current()) return;
+      console.error(error);
+      dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
       close();
-      return;
     }
-    addFilterCondition(columnId, op, value);
-    close();
   };
 
   const copyValue = async (event: MouseEvent) => {
-    if (busy || kind === 'missing') return;
+    if (kind === 'missing') return;
     const keyboard = event.detail === 0;
-    busy = true;
-    const value = await resolveValue();
-    if (!alive || closed) return;
-    if (value !== null) {
-      try {
-        await writeClipboard(value);
-        if (!alive || closed) return;
-        dispatch('notify', { message: 'Copied cell value.', tone: 'success' });
-      } catch (error) {
-        console.error(error);
-        if (!alive || closed) return;
-        dispatch('notify', { message: 'Failed to copy cell value.', tone: 'error' });
-      }
+    const cell = await readValue();
+    if (!cell?.current()) return;
+    try {
+      await writeClipboard(cell.value);
+      if (!cell.current()) return;
+      dispatch('notify', { message: 'Copied cell value.', tone: 'success' });
+    } catch (error) {
+      console.error(error);
+      if (!cell.current()) return;
+      dispatch('notify', { message: 'Failed to copy cell value.', tone: 'error' });
     }
     const focused = document.activeElement;
     close(keyboard && (focused === document.body || Boolean(menuEl?.contains(focused))));
   };
 
-  const withFullValue = async (use: (value: string, owner: { projectId: string; columnId: string }) => void) => {
-    if (busy || !filterable || closed) return;
-    const owner = { projectId, rowIndex, columnId };
-    const current = () => alive && !closed && projectId === owner.projectId
-      && rowIndex === owner.rowIndex && columnId === owner.columnId
-      && $projectDetail?.project.meta.id === owner.projectId;
-    if (!current()) return;
-    busy = true;
-    try {
-      let value = preview;
-      if (truncated) {
-        const api = $backend;
-        if (!api) throw new Error('The full cell value is unavailable.');
-        const full = await reads.run('cell', api, requestId => api.getCell({ ...owner, requestId }));
-        if (!current()) return;
-        if (full.truncated || full.kind === 'null' || full.kind === 'missing' || typeof full.text !== 'string') {
-          throw new Error('The full cell value is unavailable.');
-        }
-        value = full.text;
-      }
-      if (!current()) return;
-      close();
-      use(value, owner);
-    } catch (error) {
-      if (!current()) return;
-      console.error(error);
-      dispatch('notify', { message: 'Failed to load the full cell value.', tone: 'error' });
-      close();
-    }
+  const withFullValue = async (use: (literal: CellLiteral) => void) => {
+    if (!filterable) return;
+    const cell = await readValue();
+    if (!cell?.current()) return;
+    const literal = cellLiteral(projectId, columnId, cell.value, cell.kind);
+    close();
+    use(literal);
   };
+
+  const applyFilter = (op: 'eq' | 'ne') => withFullValue(cell =>
+    addFilterCondition(cell.columnId, op, cell.value, cell.kind));
 
   const searchValue = (across = false) => {
     if (!searchable) return;
-    return withFullValue(value => {
+    return withFullValue(({ value }) => {
       if (!normalizeSearchText(value)) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
         return;
@@ -218,9 +179,7 @@
     });
   };
 
-  const createIocRule = () => withFullValue((value, { projectId, columnId }) => {
-    dispatch('iocRule', { projectId, columnId, value });
-  });
+  const createIocRule = () => withFullValue(cell => dispatch('iocRule', cell));
 </script>
 
 <svelte:window

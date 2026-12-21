@@ -198,6 +198,17 @@ impl PreparedNode {
                         message: "A type condition needs a source column.".into(),
                     });
                 }
+                if condition.op == Op::Kind
+                    && (condition.values.is_empty()
+                        || condition
+                            .values
+                            .iter()
+                            .any(|v| crate::models::CellKind::parse(v).is_none()))
+                {
+                    return Err(EvalError {
+                        message: "Choose a valid source cell type.".into(),
+                    });
+                }
                 let ordered_values = if matches!(condition.op, Op::Gt | Op::Ge | Op::Lt | Op::Le) {
                     condition
                         .values

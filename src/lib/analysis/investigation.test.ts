@@ -109,9 +109,6 @@ test("comparison highlights disjoint edits without marking unchanged log fields"
   const number = { ...cell("1"), kind: "int" as const };
   assert.deepEqual(difference(cell("1"), number, true), [{ text: "1", changed: true }]);
   assert.deepEqual(difference(number, cell("1"), true), [{ text: '"1"', changed: true }]);
-  const mixed = { ...cell("1"), kind: "mixed" as const };
-  assert.deepEqual(difference(number, mixed, true), [{ text: '"1" (mixed types)', changed: true }]);
-  assert.equal(difference(mixed, { ...mixed, text: "2" }).map(p => p.text).join(""), '"2" (mixed types)');
   for (const text of ["(empty)", "(null)", "(missing)"]) {
     assert.deepEqual(difference(cell(""), cell(text)), [{ text: JSON.stringify(text), changed: true }]);
   }

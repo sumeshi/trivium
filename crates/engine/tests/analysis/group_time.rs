@@ -480,7 +480,8 @@ fn grouped_csv_opens_sorted_leaf_rows_in_a_temporary_project() {
     let output_rows = common::rows(&store, project.meta.id);
     for (row, expected) in output_rows.iter().zip(rows) {
         for (column, expected) in project.meta.columns.iter().zip(expected) {
-            assert_eq!(common::cell_text(row, &column.id), Some(expected));
+            let value = (expected != "(missing / null) 2").then_some(expected);
+            assert_eq!(common::cell_text(row, &column.id), value);
         }
     }
     ops::projects::delete_project(
@@ -640,7 +641,7 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
         .unwrap()
         .samples
     };
-    let (_root, store, id, ids) = setup(&[
+    let (root, store, id, ids) = setup(&[
         json!({"ts":"2026-01-02T10:00:00Z"}),
         json!({"ts":null}),
         json!({}),
@@ -667,32 +668,48 @@ fn calendar_regrouping_recognizes_only_the_generated_missing_label() {
     assert!(samples[0].iso.is_some());
     let tree = ops::group::group_tree(&store, days(exact.id, column.clone())).unwrap();
     let marker = tree.nodes.iter().find(|n| n.range.is_none()).unwrap();
-    assert_eq!(marker.value, "(missing / null)");
+    assert!(marker.value.is_null());
     assert_eq!(
-        query_total(
-            &store,
-            exact.id,
-            Some(predicate(column, Op::Eq, &marker.label))
-        ),
+        query_total(&store, exact.id, Some(predicate(column, Op::Kind, "null"))),
         1
     );
 
-    let (_root, store, id, ids) = setup(&[
-        json!({"ts":marker.label}),
-        json!({"ts":"2026-01-02T10:00:00Z"}),
-        json!({}),
-    ]);
+    let mixed_path = root.path().join("mixed.jsonl");
+    fs::write(
+        &mixed_path,
+        r#"{"ts":"(missing / null)"}
+{"ts":"2026-01-02T10:00:00Z"}
+{}"#,
+    )
+    .unwrap();
+    let id = common::import(&store, &mixed_path);
+    let ids = common::column_ids(&store, id);
     let mixed = exact_group(&store, id, &[&ids["/ts"]]);
     let kinds =
         ops::projects::load_column_kinds_with_job(&store, mixed.id, &JobContext::none()).unwrap();
     assert_eq!(kinds[&mixed.columns[0].id], "string");
-    let samples = preview(&store, mixed.id, &mixed.columns[0].id);
+    let key = &mixed.columns[0].id;
+    let diff = ops::diff::diff_projects(
+        &store,
+        serde_json::from_value(json!({
+            "projectIdA":exact.id,"projectIdB":mixed.id,"keyColumns":[key]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(diff.status_counts["same"], 2);
+    assert_eq!(diff.status_counts["only_b"], 1);
+    assert!(diff
+        .entries
+        .iter()
+        .any(|e| e.key[key] == "(missing / null)" && e.status == "only_b"));
+    let samples = preview(&store, mixed.id, key);
     let invalid: Vec<_> = samples
         .iter()
         .filter(|s| s.iso.is_none())
         .map(|s| &s.text)
         .collect();
-    assert_eq!(invalid, [&marker.label]);
+    assert_eq!(invalid, ["(missing / null)"]);
     assert!(ops::group::group_tree(&store, days(id, ids["/ts"].clone())).is_err());
 }
 

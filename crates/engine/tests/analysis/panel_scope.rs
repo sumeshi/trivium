@@ -587,6 +587,48 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
         for row in &rows {
             assert_eq!(comparison[row.row_index].cells[status], row.cells[status]);
         }
+        assert!(rows
+            .iter()
+            .all(|r| !r.cells[&view.columns[offset + 2].id].quoted));
+        let stats = ops::stats::column_stats(
+            &store,
+            serde_json::from_value(serde_json::json!({
+                "projectId":view.id, "column":status
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!((stats.unique, stats.missing), (5, 0));
+        assert_eq!(stats.top, stats.rare);
+        for item in &stats.top {
+            let matched = rows
+                .iter()
+                .filter(|r| {
+                    let cell = &r.cells[status];
+                    cell.text.as_ref() == Some(&item.value)
+                        && item.value_kind.is_none_or(|k| k == cell.kind)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(matched.len(), 1);
+            assert_eq!(
+                matched[0].cells[status].quoted,
+                item.value_kind.is_some_and(|k| k == "string")
+            );
+        }
+        let destination = root.path().join(format!("export-{offset}.csv"));
+        ops::export::export_project(&store, serde_json::from_value(serde_json::json!({
+            "projectId":view.id, "destination":destination,"columns":[key,status], "includeAnnotations":false
+        })).unwrap()).unwrap();
+        let mut values: Vec<_> = csv::Reader::from_path(destination)
+            .unwrap()
+            .records()
+            .map(|record| record.unwrap()[1].to_string())
+            .collect();
+        values.sort();
+        assert_eq!(
+            values,
+            ["\"0\"", "\"false\"", "0", "false", "false (mixed types)"]
+        );
         let query = || LogQuery {
             project_id: view.id,
             time: Some(view.columns[offset + 3].id.clone()),

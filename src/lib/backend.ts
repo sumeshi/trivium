@@ -13,7 +13,6 @@ import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
 import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
-  CellKind,
   IocEntry,
   BulkApplied,
   BulkCount,
@@ -206,7 +205,7 @@ export interface GetCellArgs extends ProjectRowId, RequestOwned {
 }
 
 /** Full cell value from `getCell`; `text` is never a list preview. */
-export type GetCellResult = Omit<Wire.Cell, "kind"> & { kind: CellKind };
+export type GetCellResult = Wire.Cell;
 export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
 type ComparisonRows = RequestOwned & Partial<QuerySpec> & {
   projectId: string;

@@ -13,7 +13,7 @@ use crate::analysis::group_time::{bucket_with, GroupGranularity, GroupTimeRange}
 use crate::analysis::temporal::datetime_value_nanos;
 use crate::error::AppError;
 use crate::jobs::JobContext;
-use crate::models::ProjectMeta;
+use crate::models::{CellKind, ProjectMeta};
 use crate::store::ProjectsStore;
 use crate::value_utils::{analysis_value, anyvalue_to_search_string, exact::key_kind, json_kind};
 
@@ -52,7 +52,7 @@ pub struct GroupTreeNode {
     tag: u8,
     #[serde(rename = "valueKind", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub value_kind: Option<&'static str>,
+    pub value_kind: Option<CellKind>,
     pub value: serde_json::Value,
     pub label: String,
     pub count: usize,
@@ -235,10 +235,7 @@ fn build_tree(
                 let original = analysis_value(&value, &label);
                 // Keep missing, empty and whitespace-only values distinct;
                 // their exact drill-down remains useful even for a time level.
-                let time = if original.is_null()
-                    || label.trim().is_empty()
-                    || field.group_missing_label() == Some(label.as_str())
-                {
+                let time = if original.is_null() || label.trim().is_empty() {
                     None
                 } else {
                     bucket_with(*granularity, || {
@@ -256,7 +253,7 @@ fn build_tree(
                         value: Value::String(time.label.clone()),
                         label: time.label,
                         range: Some(time.range),
-                        kind: "string",
+                        kind: CellKind::String,
                         tag: json_kind::CSV,
                     }
                 } else {
@@ -319,9 +316,10 @@ fn build_tree(
 fn to_response(node: GroupNode, observation_format: SecondsFormat) -> GroupTreeNode {
     GroupTreeNode {
         tag: node.tag,
-        value_kind: (node.tag != json_kind::CSV
-            && (node.kind != "string" || json_kind::looks_like_literal(&node.label)))
-        .then_some(node.kind),
+        value_kind: json_kind::value_kind(
+            (node.tag != json_kind::CSV).then_some(node.kind),
+            &node.label,
+        ),
         value: node.value,
         label: node.label,
         count: node.count,

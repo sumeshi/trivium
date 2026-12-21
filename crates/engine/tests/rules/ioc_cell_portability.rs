@@ -164,6 +164,7 @@ fn cell(column: &str, value: &str) -> IocEntry {
         query: String::new(),
         pending_apply: false,
         cell: Some(IocCellMatch {
+            kind: None,
             column: column.into(),
             value: value.into(),
         }),
@@ -271,6 +272,35 @@ fn csv_source_names_and_json_pointers_follow_fields_across_reordered_cases() {
         fixture.export(next.id, &second_output, imported).unwrap();
         assert_eq!(fs::read(output).unwrap(), fs::read(second_output).unwrap());
     }
+}
+
+#[test]
+fn typed_cell_rules_survive_csv_and_settings_and_invalid_types_are_rejected() {
+    use trivium_engine::models::CellKind;
+
+    let fixture = Fixture::new();
+    let first = fixture.case("first.json", r#"{"v":"1","id":1}"#);
+    let next = fixture.case("next.json", r#"{"id":1,"v":"1"}"#);
+    let mut rule = cell(column(&first, "/v"), "1");
+    rule.cell.as_mut().unwrap().kind = Some(CellKind::String);
+    let output = fixture.root.path().join("typed.csv");
+    fixture.export(first.id, &output, vec![rule]).unwrap();
+    let imported = fixture.import(next.id, &output).unwrap();
+    let literal = imported[0].cell.as_ref().unwrap();
+    assert_eq!(literal.column, column(&next, "/v"));
+    assert_eq!(literal.kind, Some(CellKind::String));
+    for kind in ["integer", "null", "missing", "mixed"] {
+        fs::write(
+            &output,
+            format!("flag,tag,query,column,value,kind\ncritical,test,,/v,1,{kind}\n"),
+        )
+        .unwrap();
+        assert!(fixture.import(next.id, &output).is_err());
+    }
+    assert_eq!(
+        trivium_engine::ioc::load_ioc_entries(&fixture.store.project_dir(&next.id)).unwrap(),
+        imported
+    );
 }
 
 #[test]
@@ -423,6 +453,7 @@ fn unnamed_csv_headers_keep_their_source_identity_and_named_ioc_bindings_after_e
         assert_eq!(
             entries[0].cell,
             Some(IocCellMatch {
+                kind: None,
                 column: column(&imported, "column 2").into(),
                 value: "right".into()
             })

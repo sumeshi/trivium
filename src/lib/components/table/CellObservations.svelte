@@ -3,13 +3,15 @@
   import { get } from 'svelte/store';
   import { formatDateTimeInColumn } from '../../analysis/dateDisplay';
   import { createPanelRequest } from '../../panelRequest';
-  import type { GroupTreeNode } from '../../types';
+  import { exactMatch } from '../../filters/conditionFilters';
+  import type { CellKind, ConditionNode, GroupTreeNode } from '../../types';
   import { useWorkspace } from '../../workspace/context';
   import TimeColumnSelect from '../analysis/TimeColumnSelect.svelte';
 
   export let projectId: string;
   export let column: string;
   export let value: string;
+  export let kind: CellKind | undefined = undefined;
 
   const { backend, appliedFilters, columnFormats, createReadScope } = useWorkspace();
   const reads = createReadScope();
@@ -24,7 +26,7 @@
   });
   onDestroy(() => { requests.dispose(); reads.dispose(); });
 
-  function lookup(time: string | null) {
+  function lookup(time: string | null, projectId: string, column: string, match: ConditionNode) {
     requests.invalidate();
     reads.cancelAll();
     result = undefined;
@@ -33,7 +35,6 @@
     const api = get(backend);
     if (!api || !time) return;
     const filters = get(appliedFilters);
-    const match = { column, op: 'eq' as const, values: [value], negated: false };
     void requests.run(
       () => reads.run('observations', api, requestId => api.groupTree({
         ...filters, projectId, requestId, groupColumns: [column], timeColumn: time,
@@ -43,7 +44,7 @@
     );
   }
 
-  $: lookup(timeColumn);
+  $: lookup(timeColumn, projectId, column, exactMatch(column, value, kind));
 </script>
 
 <div class="time-source">

@@ -21,6 +21,24 @@ const rangeGroup = (state: ReturnType<typeof createConditionState>, index = 0) =
   return node as EditorGroup;
 };
 
+test("cell actions and statistics use the type and the entire literal value", () => {
+  const state = createConditionState();
+  const type = { column: "code", op: "kind", values: ["string"], negated: false };
+  state.filterByValue("code", "1", "string");
+  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [match("code", "1"), type] });
+  const original: ConditionNode = { kind: "or", children: [host, event] };
+  state.conditionTree.set(presetCondition(original)!);
+  state.addFilterCondition("code", "ne", "1", "string");
+  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
+    original, { kind: "or", children: [
+      { column: "code", op: "ne", values: ["1"], negated: false }, { ...type, negated: true },
+    ] },
+  ] });
+  state.conditionTree.set(presetCondition({ column: "code", op: "eq", values: ["a,b"], negated: false })!);
+  state.patchCondition(get(state.conditionTree).children[0].id, { op: "kind" });
+  assert.deepEqual(get(state.conditionPayload), type);
+});
+
 test("statistics drilldowns AND the existing rules, preserving NOT and literal arrays", () => {
   const state = createConditionState();
   const existing: ConditionNode = { kind: "and", children: [host,

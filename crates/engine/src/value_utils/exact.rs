@@ -1,12 +1,12 @@
 //! Exact keys use the same cell types and source text as Compare rows.
 use super::{analysis_value, bounded_text::present_text, CellColumns};
-use crate::error::AppError;
+use crate::{error::AppError, models::CellKind};
 use serde_json::Value;
 
-pub(crate) fn key_kind(kind: &'static str) -> &'static str {
+pub(crate) fn key_kind(kind: CellKind) -> CellKind {
     // Groups and key-based analyses have one bucket for absent values.
-    if kind == "missing" {
-        "null"
+    if kind == CellKind::Missing {
+        CellKind::Null
     } else {
         kind
     }
@@ -19,16 +19,20 @@ impl CellColumns<'_> {
         key: &mut Vec<u8>,
         limit: usize,
         limit_error: fn() -> AppError,
-        mut values: Option<&mut Vec<(Value, &'static str)>>,
+        mut values: Option<&mut Vec<(Value, CellKind)>>,
     ) -> Result<(), AppError> {
         key.clear();
-        self.visit_row(row, |_, value, kind| {
+        self.visit_row(row, |_, value, kind, _| {
             let kind = key_kind(kind);
             let available = limit.saturating_sub(key.len());
             let text = present_text(value, available)
                 .map_err(|_| limit_error())?
                 .unwrap_or_default();
-            let tag = if kind == "string" { "" } else { kind };
+            let tag = if kind == CellKind::String {
+                ""
+            } else {
+                kind.as_str()
+            };
             let bytes = (tag.len() + 1 + size_of::<u32>()).saturating_add(text.len());
             if bytes > available {
                 return Err(limit_error());

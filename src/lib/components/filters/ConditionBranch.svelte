@@ -143,7 +143,7 @@
         aria-label="Operator"
       >
         {#each COMPARE_OPS as op}
-          {#if op.value !== "kind" || !node.searchScope || node.op === "kind"}<option value={op.value}>{op.label}</option>{/if}
+          {#if op.value !== "kind" || Boolean(node.column)}<option value={op.value}>{op.label}</option>{/if}
         {/each}
       </select>
       <label class="condition-not">

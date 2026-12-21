@@ -5,9 +5,18 @@ import {
   buildCellCaches,
   copyText,
   displayText,
+  exactKind,
   exactValueLabel,
 } from "./ipcValues.ts";
 import type { Cell, ProjectRow } from "./types";
+
+test("typed string decoration never becomes source text", () => {
+  const cell: Cell = { text: "1", kind: "string", quoted: true, truncated: false, length: 1 };
+  assert.equal(buildCellCaches({ code: cell }).displayCache.code, '"1"');
+  assert.equal(copyText(cell), "1");
+  assert.equal(exactKind(cell), "string");
+  assert.equal(displayText({ ...cell, quoted: false }), "1");
+});
 
 test("count labels distinguish significant whitespace and literal placeholders", () => {
   const values = ["alice", "alice ", "alice  ", "a b", "a  b", "a\tb", "", "(empty string)"];

@@ -1,5 +1,7 @@
 import type { Backend, BulkAnnotateArgs, SaveIocsArgs } from "../backend";
-import type { FlagSymbol, IocEntry } from "../types";
+import { exactMatch } from "../filters/conditionFilters.ts";
+import { isCellKind } from "../ipcValues.ts";
+import type { CellKind, FlagSymbol, IocEntry } from "../types";
 import { errorMessage } from "../errors.ts";
 import { normalizeSearchText } from "../filters/searchScope.ts";
 
@@ -66,14 +68,17 @@ export function prepareIocEntry(entry: IocEntry, ruleNumber = 1): IocEntry | nul
   const pending = entry.pendingApply ? { pendingApply: true } : {};
   if (entry.cell) {
     if (query) throw new Error(`${location}: choose a query or a cell value, not both.`);
-    const { column, value } = entry.cell;
+    const { column, value, kind } = entry.cell;
+    if (kind !== undefined && (!isCellKind(kind) || kind === "null" || kind === "missing")) {
+      throw new Error(`${location}: invalid literal cell type.`);
+    }
     if (typeof column !== "string" || !column.trim() || typeof value !== "string") {
       throw new Error(`${location}: choose a column and enter its exact value.`);
     }
     if (new TextEncoder().encode(value).length > MAX_CELL_VALUE_BYTES) {
       throw new Error(`${location}: cell values must be at most 64 KiB.`);
     }
-    return { flag, tag, query: "", cell: { column, value }, ...pending };
+    return { flag, tag, query: "", cell: { column, value, ...(kind ? { kind } : {}) }, ...pending };
   }
   if (!query) {
     if (tag) throw new Error(`${location}: Enter a query first.`);
@@ -82,8 +87,8 @@ export function prepareIocEntry(entry: IocEntry, ruleNumber = 1): IocEntry | nul
   return { flag, tag, query: requireIocQuery(query, location), ...pending };
 }
 
-export function createCellIocEntry(column: string, value: string): IocEntry {
-  return prepareIocEntry({ flag: "critical", tag: "", query: "", cell: { column, value } })!;
+export function createCellIocEntry(column: string, value: string, kind?: CellKind): IocEntry {
+  return prepareIocEntry({ flag: "critical", tag: "", query: "", cell: { column, value, kind } })!;
 }
 
 export function iocEntryError(entry: IocEntry, columns?: readonly string[]): string | null {
@@ -102,7 +107,7 @@ export function iocBulkArgs(projectId: string, entry: IocEntry): BulkAnnotateArg
   if (!rule) throw new Error("Enter a query first.");
   return {
     projectId, target: "filtered", search: rule.query, searchColumns: [],
-    condition: rule.cell ? { column: rule.cell.column, op: "eq", values: [rule.cell.value], negated: false } : null,
+    condition: rule.cell ? exactMatch(rule.cell.column, rule.cell.value, rule.cell.kind) : null,
     flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc",
     flag: requireIocFlag(rule.flag),
     ...(rule.tag ? { add_tags: [rule.tag] } : {}),

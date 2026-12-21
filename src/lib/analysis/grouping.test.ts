@@ -36,7 +36,7 @@ test("group ordering sorts siblings by name or count without flattening or chang
 });
 
 test("equal text with different JSON types has distinct paths and restores the selected type", () => {
-  const values = ["string", "int"].map(valueKind => ({ ...node("9007199254740993"), valueKind }));
+  const values = (["string", "int"] as const).map(valueKind => ({ ...node("9007199254740993"), valueKind }));
   assert.notEqual(groupPathKey([values[0]]), groupPathKey([values[1]]));
   assert.deepEqual(sortGroupTree(values, "name", "asc").map(groupDisplayValue), ["9007199254740993", '"9007199254740993"']);
   const state = createConditionState();

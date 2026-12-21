@@ -83,7 +83,7 @@ impl KindAccumulator {
                 continue;
             }
             let values = analysis_values(frame, column)?;
-            let kind = series_kind_with_job(&values, job)?;
+            let kind = series_kind_with_job(values, job)?;
             self.0
                 .entry(name.clone())
                 .and_modify(|old| *old = merge(*old, kind))

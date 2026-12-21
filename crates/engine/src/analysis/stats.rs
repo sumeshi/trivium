@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{borrow::Cow, cell::Cell, collections::HashMap};
 
 use polars::prelude::{DataType, Series};
 use serde::Serialize;
@@ -7,9 +7,11 @@ use super::key_table::{reserve_entry, table_bytes, ALLOCATION_OVERHEAD};
 use crate::analysis::infer::{dtype_kind, ColumnKind, KindFlags};
 use crate::error::AppError;
 use crate::jobs::JobContext;
+use crate::models::CellKind;
+use crate::value_utils::{bounded_text as text, json_kind};
+
 #[cfg(test)]
 mod tests;
-use crate::value_utils::bounded_text as text;
 
 const TOP_VALUES: usize = 20;
 /// The rare list is bounded too: the UI must never receive every unique value.
@@ -34,6 +36,9 @@ impl Default for StatsLimits {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq, ts_rs::TS)]
 pub struct ValueCount {
+    #[serde(rename = "valueKind", skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub value_kind: Option<CellKind>,
     pub value: String,
     #[ts(type = "number")]
     pub count: u64,
@@ -70,7 +75,7 @@ pub(crate) struct StatsAccumulator {
     column: String,
     hinted: Option<ColumnKind>,
     flags: KindFlags,
-    counts: HashMap<Box<str>, u64>,
+    counts: HashMap<(Cow<'static, str>, Option<CellKind>), Cell<u64>>,
     missing: u64,
     limits: StatsLimits,
     key_bytes: usize,
@@ -101,10 +106,20 @@ impl StatsAccumulator {
         rows: impl IntoIterator<Item = usize>,
         job: &JobContext,
     ) -> Result<(), AppError> {
+        self.observe_tagged(series, rows, job, |_| Ok(json_kind::CSV))
+    }
+
+    pub(crate) fn observe_tagged(
+        &mut self,
+        series: &Series,
+        rows: impl IntoIterator<Item = usize>,
+        job: &JobContext,
+        tag: impl Fn(usize) -> Result<u8, AppError>,
+    ) -> Result<(), AppError> {
         if let Some(error) = &self.failure {
             return Err(AppError::Message(error.clone()));
         }
-        let result = self.observe_rows(series, rows, job);
+        let result = self.observe_rows(series, rows, job, tag);
         if let Err(error) = &result {
             self.failure = Some(error.to_string());
             self.counts = HashMap::new();
@@ -118,6 +133,7 @@ impl StatsAccumulator {
         series: &Series,
         rows: impl IntoIterator<Item = usize>,
         job: &JobContext,
+        tag: impl Fn(usize) -> Result<u8, AppError>,
     ) -> Result<(), AppError> {
         self.check_budget(self.key_bytes, table_bytes(&self.counts))?;
         for (index, row) in rows.into_iter().enumerate() {
@@ -146,8 +162,15 @@ impl StatsAccumulator {
                 self.missing += 1;
                 continue;
             };
-            if let Some(count) = self.counts.get_mut(text.as_ref()) {
-                *count += 1;
+            let tag = tag(row)?;
+            let kind = if tag == json_kind::CSV {
+                None
+            } else {
+                Some(json_kind::cell_kind(tag, &value)?)
+            };
+            // Borrow the composite key on hits, including long repeated JSON values.
+            if let Some(count) = self.counts.get(&(Cow::Borrowed(text.as_ref()), kind)) {
+                count.set(count.get() + 1);
                 continue;
             }
             if self.counts.len() >= self.limits.distinct {
@@ -155,7 +178,10 @@ impl StatsAccumulator {
             }
             let key_bytes = self
                 .key_bytes
-                .saturating_add(text.len())
+                .saturating_add(match &text {
+                    Cow::Borrowed(s) => s.len(),
+                    Cow::Owned(s) => s.capacity(),
+                })
                 .saturating_add(ALLOCATION_OVERHEAD);
             let available = self
                 .limits
@@ -165,7 +191,8 @@ impl StatsAccumulator {
             if self.hinted.is_none() {
                 self.flags.observe_text(text.as_ref());
             }
-            self.counts.insert(text.into_owned().into_boxed_str(), 1);
+            self.counts
+                .insert((Cow::Owned(text.into_owned()), kind), Cell::new(1));
             self.key_bytes = key_bytes;
         }
         job.check_cancelled()
@@ -180,12 +207,14 @@ impl StatsAccumulator {
         let unique = self.counts.len() as u64;
         let mut top = Vec::with_capacity(TOP_VALUES);
         let mut rare = Vec::with_capacity(RARE_VALUES);
-        for (index, (value, count)) in self.counts.into_iter().enumerate() {
+        for (index, ((value, value_kind), count)) in self.counts.into_iter().enumerate() {
             if index % 1024 == 0 {
                 job.check_cancelled()?;
             }
+            let count = count.get();
             let item = ValueCount {
-                value: value.into_string(),
+                value_kind: json_kind::value_kind(value_kind, &value),
+                value: value.into_owned(),
                 count,
             };
             if count <= rare_max {
@@ -260,6 +289,7 @@ fn insertion_index(items: &[ValueCount], candidate: &ValueCount, limit: usize) -
                 .count
                 .cmp(&item.count)
                 .then_with(|| item.value.cmp(&candidate.value))
+                .then_with(|| item.value_kind.cmp(&candidate.value_kind))
         })
         .unwrap_or_else(|index| index);
     (index < limit).then_some(index)

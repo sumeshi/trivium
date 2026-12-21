@@ -887,7 +887,11 @@ fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
     save_preset(&store, save_payload(source, &ids, &destination)).unwrap();
     let original = fs::read(&destination).unwrap();
     let invalid_path = root.path().join("invalid-preset.json");
-    for (op, value) in [(Op::Regex, "["), (Op::Ge, "not a number or time")] {
+    for (op, value, expected) in [
+        (Op::Regex, "[", "["),
+        (Op::Ge, "not a number or time", "not a number or time"),
+        (Op::Kind, "integer", "source cell type"),
+    ] {
         let rule = Node::Group(Group {
             kind: GroupKind::Or,
             children: vec![
@@ -904,7 +908,7 @@ fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
         payload.condition = Some(rule.clone());
         payload.allow_overwrite = true;
         let error = save_preset(&store, payload).unwrap_err().to_string();
-        assert!(error.contains(value), "{error}");
+        assert!(error.contains(expected), "{error}");
         assert_eq!(fs::read(&destination).unwrap(), original);
 
         let mut file: serde_json::Value = serde_json::from_slice(&original).unwrap();
@@ -913,7 +917,7 @@ fn invalid_structured_rules_cannot_replace_or_load_a_saved_preset() {
         let error = load_preset(&store, load_payload(Some(target), &invalid_path))
             .unwrap_err()
             .to_string();
-        assert!(error.contains(value), "{error}");
+        assert!(error.contains(expected), "{error}");
     }
 }
 

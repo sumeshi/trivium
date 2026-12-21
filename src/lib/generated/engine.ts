@@ -175,16 +175,17 @@ frozenThrough?: string, columnWidths: { [key in string]?: number }, noteColumnWi
  * Frontend grouping controls and the active drilldown's provenance.
  */
 groupPanel?: JsonValue, logicalRow: number, };
+export type CellKind = "array" | "bool" | "float" | "int" | "missing" | "null" | "object" | "string";
 export type Cell = {
 /**
  * Preview text for list responses; full text from `get_cell`. `None` for
  * null/missing.
  */
-text: string | null,
+text: string | null, kind: CellKind,
 /**
- * "string" | "int" | "float" | "bool" | "array" | "object" | "null" | "missing" | "mixed"
+ * A string that could be mistaken for a JSON literal or display marker.
  */
-kind: string,
+quoted?: boolean,
 /**
  * True when `text` is a prefix of the original value.
  */
@@ -207,7 +208,7 @@ export type ProjectRow = { row_index: number,
  * copy and filter values all come from here.
  */
 cells: { [key in string]?: Cell }, flag: string, memo: string | null, tags: Array<string>, bookmarked: boolean, };
-export type IocCellMatch = { column: string, value: string, };
+export type IocCellMatch = { kind?: CellKind, column: string, value: string, };
 export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCellMatch,
 /**
  * The rule still needs to be applied to the project rows.
@@ -306,7 +307,7 @@ position: number | null,
  * Same ordered result identifier as the corresponding page.
  */
 result_token?: string, total_rows: number, total_filtered_rows: number, };
-export type ValueCount = { value: string, count: number, };
+export type ValueCount = { valueKind?: CellKind, value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
 export type ColumnStatsPayload = { projectId: string, column: string, rareMax?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type HistogramPayload = { projectId: string, column: string,
@@ -373,7 +374,7 @@ export type TimeAnalysis = { column: string, missing: number, invalid: number, g
 export type GroupGranularity = "exact" | "year" | "month" | "day" | "hour" | "minute";
 export type GroupTimeRange = { start: string, end: string, };
 export type GroupOccurrence = { timestamp: string, rowIndex: number, };
-export type GroupTreeNode = { valueKind?: string, value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
+export type GroupTreeNode = { valueKind?: CellKind, value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
 export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, resultToken?: string, datetimeFormats?: { [key in string]?: string | null }, };
 export type BulkCount = { count: number,
 /**
@@ -395,6 +396,8 @@ export type JobInfo = { id: number, kind: JobKind, projectId: string | null,
  */
 requestId?: string, };
 export type JobProgress = { id: number, kind: JobKind, done: number, total: number | null, message: string | null, };
+
+export const CELL_KINDS = ["array","bool","float","int","missing","null","object","string"] as const;
 
 export const analysisDefaults = {
   "time": {

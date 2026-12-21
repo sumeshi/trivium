@@ -11,7 +11,7 @@ use crate::analysis::{
     temporal::{datetime_text_with_precision, datetime_value_nanos},
 };
 use crate::error::AppError;
-use crate::models::{Cell, ColumnMeta, ProjectMeta};
+use crate::models::{Cell, CellKind, ColumnMeta, ProjectMeta};
 use crate::project_io::INTERNAL_ORIGINAL;
 
 pub(crate) mod bounded_text;
@@ -195,8 +195,8 @@ impl<'a> CellColumns<'a> {
         limit: Option<usize>,
     ) -> Result<HashMap<String, Cell>, AppError> {
         let mut result = HashMap::with_capacity(self.columns.len());
-        self.visit_row(row_idx, |column, value, kind| {
-            let cell = build_value_cell(value, kind, limit, column.datetime_format.as_ref());
+        self.visit_row(row_idx, |column, value, kind, json| {
+            let cell = build_value_cell(value, kind, json, limit, column.datetime_format.as_ref());
             result.insert(column.meta.id.clone(), cell);
             Ok(())
         })?;
@@ -209,8 +209,8 @@ impl<'a> CellColumns<'a> {
         kinds: &mut Vec<&'static str>,
     ) -> Result<(), AppError> {
         kinds.clear();
-        self.visit_row(row, |_, _, kind| {
-            kinds.push(kind);
+        self.visit_row(row, |_, _, kind, _| {
+            kinds.push(kind.as_str());
             Ok(())
         })
     }
@@ -218,7 +218,7 @@ impl<'a> CellColumns<'a> {
     fn visit_row(
         &self,
         row_idx: usize,
-        mut visit: impl FnMut(&CellColumn<'_>, &AnyValue<'_>, &'static str) -> Result<(), AppError>,
+        mut visit: impl FnMut(&CellColumn<'_>, &AnyValue<'_>, CellKind, bool) -> Result<(), AppError>,
     ) -> Result<(), AppError> {
         let tags = self
             .types
@@ -230,11 +230,17 @@ impl<'a> CellColumns<'a> {
                 .series
                 .and_then(|series| series.get(row_idx).ok())
                 .unwrap_or(AnyValue::Null);
-            let kind = match tags {
-                Some(tags) => json_kind::cell_kind(tags[column.meta.order], &value)?,
-                None => original_kind(&value, original.as_ref(), column.path.as_deref()),
+            let (kind, json) = match tags {
+                Some(tags) => {
+                    let tag = tags[column.meta.order];
+                    (json_kind::cell_kind(tag, &value)?, tag != json_kind::CSV)
+                }
+                None => (
+                    original_kind(&value, original.as_ref(), column.path.as_deref()),
+                    original.as_ref().is_some_and(Value::is_object),
+                ),
             };
-            visit(column, &value, kind)?;
+            visit(column, &value, kind, json)?;
         }
         Ok(())
     }
@@ -260,16 +266,13 @@ fn source_cell(
     build_value_cell(
         value,
         original_kind(value, original, path.as_deref()),
+        original.is_some_and(Value::is_object),
         limit,
         None,
     )
 }
 
-fn original_kind(
-    value: &AnyValue,
-    original: Option<&Value>,
-    path: Option<&[String]>,
-) -> &'static str {
+fn original_kind(value: &AnyValue, original: Option<&Value>, path: Option<&[String]>) -> CellKind {
     if value.is_null() {
         null_cell_kind(original, path)
     } else {
@@ -279,13 +282,15 @@ fn original_kind(
 
 fn build_value_cell(
     value: &AnyValue,
-    kind: &str,
+    kind: CellKind,
+    json: bool,
     preview_chars: Option<usize>,
     format: Option<&DateTimeFormat>,
 ) -> Cell {
     let text = anyvalue_text(value);
     match text {
         Some(text) => {
+            let quoted = json && kind == CellKind::String && json_kind::quote_string(&text);
             let length = text.chars().count();
             let datetime = match value {
                 AnyValue::Date(_)
@@ -308,7 +313,8 @@ fn build_value_cell(
             };
             Cell {
                 text: Some(text),
-                kind: kind.to_string(),
+                kind,
+                quoted,
                 truncated,
                 length: Some(length),
                 datetime_nanos: datetime.map(|(nanos, _)| nanos.to_string()),
@@ -321,7 +327,8 @@ fn build_value_cell(
         }
         None => Cell {
             text: None,
-            kind: kind.to_string(),
+            kind,
+            quoted: false,
             truncated: false,
             length: None,
             datetime_nanos: None,
@@ -331,16 +338,16 @@ fn build_value_cell(
 }
 
 /// Returns the JSON type for a key present in a JSON source record.
-fn original_json_kind(original: Option<&Value>, path: Option<&[String]>) -> Option<&'static str> {
+fn original_json_kind(original: Option<&Value>, path: Option<&[String]>) -> Option<CellKind> {
     match original_json_field(original, path)? {
-        Value::Null => Some("null"),
-        Value::Bool(_) => Some("bool"),
+        Value::Null => Some(CellKind::Null),
+        Value::Bool(_) => Some(CellKind::Bool),
         // is_i64/is_u64 test the machine-sized range, not whether an
         // arbitrary-precision JSON number was written as an integer.
         Value::Number(number) => Some(json_kind::number_kind(number.as_str())),
-        Value::String(_) => Some("string"),
-        Value::Array(_) => Some("array"),
-        Value::Object(_) => Some("object"),
+        Value::String(_) => Some(CellKind::String),
+        Value::Array(_) => Some(CellKind::Array),
+        Value::Object(_) => Some(CellKind::Object),
     }
 }
 
@@ -372,10 +379,10 @@ pub(crate) fn decode_json_path(source: &str) -> Option<Vec<String>> {
 }
 
 /// Maps a Polars value to a cell kind when no JSON source type is available.
-fn anyvalue_kind(value: &AnyValue) -> &'static str {
+fn anyvalue_kind(value: &AnyValue) -> CellKind {
     match value {
-        AnyValue::Null => "null",
-        AnyValue::Boolean(_) => "bool",
+        AnyValue::Null => CellKind::Null,
+        AnyValue::Boolean(_) => CellKind::Bool,
         AnyValue::Int8(_)
         | AnyValue::Int16(_)
         | AnyValue::Int32(_)
@@ -383,21 +390,23 @@ fn anyvalue_kind(value: &AnyValue) -> &'static str {
         | AnyValue::UInt8(_)
         | AnyValue::UInt16(_)
         | AnyValue::UInt32(_)
-        | AnyValue::UInt64(_) => "int",
-        AnyValue::Float32(_) | AnyValue::Float64(_) => "float",
-        AnyValue::String(_) | AnyValue::StringOwned(_) => "string",
-        AnyValue::List(_) => "array",
-        _ => "string",
+        | AnyValue::UInt64(_) => CellKind::Int,
+        AnyValue::Float32(_) | AnyValue::Float64(_) => CellKind::Float,
+        AnyValue::String(_) | AnyValue::StringOwned(_) => CellKind::String,
+        AnyValue::List(_) => CellKind::Array,
+        _ => CellKind::String,
     }
 }
 
-/// A JSON object whose pointer is absent means "missing"; a present key with a
-/// JSON null means "null". CSV originals are arrays; CSV and standalone typed
+/// A JSON object whose pointer is absent means CellKind::Missing; a present key with a
+/// JSON null means CellKind::Null. CSV originals are arrays; CSV and standalone typed
 /// nulls have no absent-key distinction.
-fn null_cell_kind(original: Option<&Value>, path: Option<&[String]>) -> &'static str {
+fn null_cell_kind(original: Option<&Value>, path: Option<&[String]>) -> CellKind {
     match original {
-        Some(Value::Object(_)) if original_json_field(original, path).is_none() => "missing",
-        _ => "null",
+        Some(Value::Object(_)) if original_json_field(original, path).is_none() => {
+            CellKind::Missing
+        }
+        _ => CellKind::Null,
     }
 }
 

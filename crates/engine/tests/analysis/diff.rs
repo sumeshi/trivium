@@ -207,6 +207,37 @@ fn singleton_diff_preserves_raw_text_keys_in_result_and_csv() {
 }
 
 #[test]
+fn recovered_short_csv_keys_are_distinct_from_empty_and_literal_null_on_disk() {
+    use serde_json::{from_value, json};
+    use trivium_engine::ops::projects::create_project;
+
+    let (root, store) = common::workspace();
+    let source = root.path().join("ragged.csv");
+    fs::write(&source, "id,key\n1,\n2\n3,null\n").unwrap();
+    let case = create_project(
+        &store,
+        from_value(json!({
+            "path": source, "importOptions": {"recover":true}
+        }))
+        .unwrap(),
+    )
+    .unwrap()
+    .meta;
+    let destination = root.path().join("keys.csv");
+    let result = diff_projects(&store, from_value(json!({
+        "projectIdA":case.id,"projectIdB":case.id,"keyColumns":[case.columns[1].id],"destination":destination
+    })).unwrap()).unwrap();
+    assert_eq!(result.entries.len(), 3);
+    let mut keys: Vec<_> = csv::Reader::from_path(destination)
+        .unwrap()
+        .records()
+        .map(|record| record.unwrap()[3].to_string())
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["\"\"", "\"null\"", "null"]);
+}
+
+#[test]
 fn json_diff_and_its_csv_preserve_null_empty_literal_types_and_whitespace() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();

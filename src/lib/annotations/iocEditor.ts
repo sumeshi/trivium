@@ -1,7 +1,7 @@
 import { formatCount } from '../utils/formatCount.ts';
 import { get, writable } from 'svelte/store';
 import type { Backend } from '../backend';
-import type { IocEntry, LoadProjectResponse } from '../types';
+import type { CellKind, IocEntry, LoadProjectResponse } from '../types';
 import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
 import { errorMessage, isBulkUndoRejected } from '../errors.ts';
 import { acceptSave } from '../workspace/saveDrain.ts';
@@ -45,7 +45,7 @@ export function createIocEditor(options: EditorOptions) {
     const saved = baseline[index];
     return entry.flag !== saved.flag || entry.tag !== saved.tag || entry.query !== saved.query
       || !!entry.pendingApply !== !!saved.pendingApply || entry.cell?.column !== saved.cell?.column
-      || entry.cell?.value !== saved.cell?.value;
+      || entry.cell?.value !== saved.cell?.value || entry.cell?.kind !== saved.cell?.kind;
   });
   const hasUnsavedChanges = () => {
     const { entries, applyId } = get(state);
@@ -117,7 +117,7 @@ export function createIocEditor(options: EditorOptions) {
       state.set({ entries: next, draftId: null, applyId: null, busy: false, error: '', notice: '' });
     },
     add: () => append(() => ({ flag: 'critical', tag: '', query: '' })),
-    addCell: (column: string, value: string) => append(() => createCellIocEntry(column, value)),
+    addCell: (column: string, value: string, kind?: CellKind) => append(() => createCellIocEntry(column, value, kind)),
     selectForApply(id: string, selected: boolean) {
       if (!editable()) return;
       const { entries, draftId, applyId } = get(state);
@@ -137,7 +137,7 @@ export function createIocEditor(options: EditorOptions) {
     updateCell(id: string, column: string, value: string) {
       if (!editable()) return;
       publishEntries(get(state).entries.map(entry => entry.id !== id ? entry
-        : { ...entry, cell: { column, value } }));
+        : { ...entry, cell: { ...entry.cell, column, value } }));
     },
     remove(id: string) {
       if (!editable()) return;

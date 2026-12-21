@@ -41,6 +41,20 @@ function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored
     } };
 }
 
+test('typed IOC drafts keep the type through edits, saving and bulk application', async () => {
+  const f = fixture();
+  const id = f.editor.addCell('c000001', '1', 'int');
+  f.editor.updateCell(id, 'c1', '2');
+  f.editor.selectForApply(id, true);
+  await f.editor.save();
+  assert.deepEqual(f.project.iocs.at(-1)?.cell, { column: 'c1', value: '2', kind: 'int' });
+  const request = f.calls.find(call => call.name === 'apply')?.args as { condition: unknown };
+  assert.deepEqual(request.condition, { kind: 'and', children: [
+    { column: 'c1', op: 'eq', values: ['2'], negated: false },
+    { column: 'c1', op: 'kind', values: ['int'], negated: false },
+  ] });
+});
+
 test('IOC drafts retain edits and exact cell values until explicit Save or Discard', () => {
   const f = fixture();
   assert.equal(f.editor.hasUnsavedChanges(), false);

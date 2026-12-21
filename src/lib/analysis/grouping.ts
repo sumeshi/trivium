@@ -1,6 +1,7 @@
 import type { GroupTreeNode } from "../types";
 import type { EditorCondition } from "../stores/condition";
 import type * as Wire from "../generated/engine";
+import { literalRules } from "../filters/conditionFilters.ts";
 import { exactValueLabel } from "../ipcValues.ts";
 
 export const MAX_GROUP_LEVELS = 8;
@@ -64,8 +65,7 @@ export function groupPathKey(path: GroupTreeNode[]): string {
 export function groupDisplayValue(node: GroupTreeNode): string {
   const missing = "(missing / null)";
   if (isMissingGroup(node)) return missing;
-  if (node.valueKind) return node.valueKind === "string" ? JSON.stringify(node.label) : node.label;
-  return exactValueLabel(node.label, "(empty string)", missing);
+  return exactValueLabel(node.label, "(empty string)", missing, node.valueKind);
 }
 
 /** Sort siblings before paging, retaining original values and path identities. */
@@ -139,8 +139,7 @@ export function groupPathConditions(
       children.push({ ...condition("regex", "\\A"), negated: true });
     } else {
       // The original text is exact even for integers beyond JS Number precision.
-      children.push(condition("eq", node.label));
-      if (node.valueKind) children.push(condition("kind", node.valueKind));
+      children.push(...literalRules(column, node.label, "eq", node.valueKind, createId));
     }
   });
   return children;

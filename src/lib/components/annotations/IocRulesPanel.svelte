@@ -44,7 +44,7 @@
   $: applyProblem = applying ? iocEntryError(applying, columns) : null;
 
   const summary = (entry: IocEntry) => {
-    const text = entry.cell ? entry.cell.value : entry.query;
+    const text = entry.cell?.kind === 'string' ? JSON.stringify(entry.cell.value) : entry.cell?.value ?? entry.query;
     return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
   };
   const editCellValue = (id: string, cell: IocCellMatch, textarea: HTMLTextAreaElement) => {
@@ -142,7 +142,7 @@
         <div class="ioc-rule-body">
         {#if entry.cell}
           {@const cell = entry.cell}
-          <div class="ioc-cell-label"><span>Cell equals</span>
+          <div class="ioc-cell-label"><span>Cell equals{#if cell.kind} ({cell.kind}){/if}</span>
             <select aria-label={`Rule column ${activeIndex + 1}`} disabled={busy} value={cell.column}
               on:change={event => iocEditor.updateCell(id, event.currentTarget.value, cell.value)}>
               {#if !columns.includes(cell.column)}<option value={cell.column}>{cell.column} (unavailable)</option>{/if}

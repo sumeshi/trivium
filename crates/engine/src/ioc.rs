@@ -8,14 +8,14 @@ use crate::error::AppError;
 use crate::export::limited::write_limited;
 use crate::flags::normalize_flag_value;
 use crate::import::csv::{PhysicalPositions, QuoteCheckedReader};
-use crate::models::{IocCellMatch, IocEntry};
+use crate::models::{CellKind, IocCellMatch, IocEntry};
 use crate::search::trim_search_text;
 
 pub const MAX_IOC_CELL_VALUE_BYTES: usize = 64 * 1024;
 const MAX_IOC_CSV_BYTES: u64 = 4 * 1024 * 1024;
 const IOC_SIZE_MESSAGE: &str = "IOC CSV must be 4 MiB or smaller.";
 const MAX_IOC_RULES: usize = 10_000;
-const IOC_CSV_HEADERS: [&str; 5] = ["flag", "tag", "query", "column", "value"];
+const IOC_CSV_HEADERS: [&str; 6] = ["flag", "tag", "query", "column", "value", "kind"];
 
 pub fn load_ioc_entries(project_dir: &Path) -> Result<Vec<IocEntry>> {
     let Some(data) = crate::storage::load_setting_bytes(project_dir, "iocs")? else {
@@ -102,11 +102,23 @@ pub fn read_ioc_csv(path: &Path) -> Result<Vec<IocEntry>> {
         let query = record.get(2).unwrap_or("").to_string();
         let column = record.get(3).unwrap_or("");
         let value = record.get(4).unwrap_or("");
-        let cell = if column.is_empty() && value.is_empty() && !trim_search_text(&query).is_empty()
+        let kind = record
+            .get(5)
+            .filter(|s| !s.is_empty())
+            .map(|name| {
+                CellKind::parse(name)
+                    .with_context(|| format!("IOC CSV: invalid cell type {name:?}."))
+            })
+            .transpose()?;
+        let cell = if kind.is_none()
+            && column.is_empty()
+            && value.is_empty()
+            && !trim_search_text(&query).is_empty()
         {
             None
         } else {
             Some(IocCellMatch {
+                kind,
                 column: column.into(),
                 value: value.into(),
             })
@@ -173,8 +185,16 @@ pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Wri
         IOC_SIZE_MESSAGE,
         |output| {
             let mut writer = WriterBuilder::new().has_headers(true).from_writer(output);
+            let width = if entries
+                .iter()
+                .any(|entry| entry.cell.as_ref().and_then(|cell| cell.kind).is_some())
+            {
+                6
+            } else {
+                5
+            };
             writer
-                .write_record(IOC_CSV_HEADERS)
+                .write_record(&IOC_CSV_HEADERS[..width])
                 .context("failed to write IOC CSV header")?;
             for entry in entries {
                 let record = [
@@ -183,9 +203,14 @@ pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Wri
                     entry.query.as_str(),
                     entry.cell.as_ref().map_or("", |cell| cell.column.as_str()),
                     entry.cell.as_ref().map_or("", |cell| cell.value.as_str()),
+                    entry
+                        .cell
+                        .as_ref()
+                        .and_then(|cell| cell.kind)
+                        .map_or("", CellKind::as_str),
                 ];
                 writer
-                    .write_record(record)
+                    .write_record(&record[..width])
                     .context("failed to write IOC CSV row")?;
             }
             writer.flush().context("failed to flush IOC CSV writer")
@@ -242,6 +267,9 @@ fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>
         if cell.column.trim().is_empty() {
             bail!("{location}: a literal cell match requires a nonempty column.");
         }
+        if matches!(cell.kind, Some(CellKind::Missing | CellKind::Null)) {
+            bail!("{location}: a literal cell match requires a present value.");
+        }
         if cell.value.len() > MAX_IOC_CELL_VALUE_BYTES {
             bail!("{location}: literal cell value exceeds the 64 KiB limit.");
         }
@@ -260,8 +288,8 @@ fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>
 }
 
 fn validate_ioc_csv_headers(headers: &csv::StringRecord) -> Result<()> {
-    if headers.len() != IOC_CSV_HEADERS.len() {
-        bail!("IOC CSV header: expected flag,tag,query,column,value.");
+    if !matches!(headers.len(), 5 | 6) {
+        bail!("IOC CSV header: expected flag,tag,query,column,value with optional kind.");
     }
     for (index, (actual, expected)) in headers.iter().zip(IOC_CSV_HEADERS).enumerate() {
         if actual != expected {

@@ -375,7 +375,15 @@ impl CsvImporter {
         }
 
         let mut series: Vec<Series> = Vec::with_capacity(column_meta.len() + 3);
-        for (column, values) in column_meta.iter().zip(cells) {
+        for (column, mut values) in column_meta.iter().zip(cells) {
+            // Only generated columns reserve a collision-free marker in their CSV.
+            if let Some(marker) = column.group_missing_label() {
+                for value in &mut values {
+                    if value.as_deref() == Some(marker) {
+                        *value = None;
+                    }
+                }
+            }
             series.push(Series::new(column.id.as_str().into(), values));
         }
         series.push(Series::new(INTERNAL_ORIGINAL.into(), originals));

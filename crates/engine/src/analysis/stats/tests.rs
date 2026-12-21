@@ -25,10 +25,12 @@ fn distinct_boundary_counts_repeats_and_missing_exactly_but_rejects_partial_resu
         result.top,
         vec![
             ValueCount {
+                value_kind: None,
                 value: "a".into(),
                 count: 2
             },
             ValueCount {
+                value_kind: None,
                 value: "b".into(),
                 count: 1
             }
@@ -37,6 +39,7 @@ fn distinct_boundary_counts_repeats_and_missing_exactly_but_rejects_partial_resu
     assert_eq!(
         result.rare,
         vec![ValueCount {
+            value_kind: None,
             value: "b".into(),
             count: 1
         }]

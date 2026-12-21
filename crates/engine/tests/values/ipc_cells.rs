@@ -89,11 +89,13 @@ fn ipc_cells_keep_exact_long_integers_and_distinguish_null_missing_and_empty() {
     // A JSON number and a JSON string with the same spelling keep distinct
     // kinds; the exact text is the same in both cases.
     assert_eq!(cell(0, "/num"), cell_json(Some("123"), "int"));
-    assert_eq!(cell(0, "/textnum"), cell_json(Some("123"), "string"));
+    let mut quoted = cell_json(Some("123"), "string");
+    quoted["quoted"] = json!(true);
+    assert_eq!(cell(0, "/textnum"), quoted);
     // A mixed column must keep the type of each record, not one inferred type
     // for the whole column.
     assert_eq!(cell(0, "/mixed"), cell_json(Some("123"), "int"));
-    assert_eq!(cell(1, "/mixed"), cell_json(Some("123"), "string"));
+    assert_eq!(cell(1, "/mixed"), quoted);
     assert_eq!(cell(2, "/mixed"), cell_json(None, "null"));
 
     // An absent JSON key is "missing", not null and not an empty string.

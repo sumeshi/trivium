@@ -1,12 +1,13 @@
 import { derived, get, writable } from "svelte/store";
 import type { Readable } from "svelte/store";
-import type { CompareOp, ConditionNode, GroupTreeNode } from "../types";
+import { isCellKind } from "../ipcValues.ts";
+import type { CellKind, CompareOp, ConditionNode, GroupTreeNode } from "../types";
 import { groupPathConditions, MAX_GROUP_LEVELS } from "../analysis/grouping.ts";
 import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../analysis/grouping.ts";
 import type { FormatDefinition } from "../patterns/formats";
 import { isFormatDefinition, formatDefinitionKey } from "../patterns/formats.ts";
 import {
-  appendFilterCondition, appendConditionsAnd,
+  appendFilterCondition, appendConditionsAnd, literalRules,
   type FilterConditionOp,
 } from "../filters/conditionFilters.ts";
 
@@ -269,15 +270,12 @@ export function createConditionState(scope: {
   }
 
   /** Drilldowns narrow the current expression while keeping literal values whole. */
-  function filterByValue(column: string, value: string): void {
-    filterByValues([{ column, value }]);
+  function filterByValue(column: string, value: string, kind?: CellKind): void {
+    filterByValues([{ column, value, kind }]);
   }
 
-  function filterByValues(filters: Array<{ column: string; value: string }>): void {
-    const children: EditorCondition[] = filters.map(({ column, value }) => ({
-      type: "condition", id: crypto.randomUUID(), column, op: "in", value,
-      exact: true, negated: false,
-    }));
+  function filterByValues(filters: Array<{ column: string; value: string; kind?: CellKind }>): void {
+    const children = filters.flatMap(({ column, value, kind }) => literalRules(column, value, "in", kind));
     narrow(children);
   }
 
@@ -377,9 +375,10 @@ export function createConditionState(scope: {
   function addFilterCondition(
     column: string,
     op: FilterConditionOp,
-    value: string
+    value: string,
+    kind?: CellKind
   ): void {
-    conditionTree.update((root) => appendFilterCondition(root, column, op, value));
+    conditionTree.update((root) => appendFilterCondition(root, column, op, value, kind));
   }
 
   /** Add a range; subsequent adjustments replace only this control's own range. */
@@ -513,9 +512,12 @@ export function createConditionState(scope: {
   function patchCondition(id: string, patch: Partial<EditorCondition>): void {
     edit((root) => mapNode(root, (node) => {
       if (node.type === "condition" && node.id === id) {
+        if (patch.op === "kind" && node.op !== "kind") {
+          const value = patch.value ?? node.value;
+          patch = { ...patch, value: isCellKind(value) ? value : "string", searchScope: undefined };
+        }
         return {
           ...node, ...patch,
-          // Operator, column and NOT edits keep the same literal values.
           ...(Object.hasOwn(patch, "value") ? { sourceValues: undefined } : {}),
           id: node.id, type: "condition",
         };

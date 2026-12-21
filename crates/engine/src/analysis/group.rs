@@ -1,5 +1,6 @@
 use std::collections::{hash_map::Entry, HashMap};
 
+use crate::models::CellKind;
 use serde_json::Value;
 
 use super::group_time::GroupTimeRange;
@@ -9,11 +10,11 @@ pub(crate) struct GroupValue {
     pub label: String,
     pub value: Value,
     pub range: Option<GroupTimeRange>,
-    pub kind: &'static str,
+    pub kind: CellKind,
     pub tag: u8,
 }
 
-type Children = HashMap<(String, &'static str), PartialNode>;
+type Children = HashMap<(String, CellKind), PartialNode>;
 
 pub const MAX_GROUP_LEVELS: usize = 8;
 pub const MAX_GROUP_NODES: usize = 10_000;
@@ -65,7 +66,7 @@ pub struct GroupNode {
     pub range: Option<GroupTimeRange>,
     pub observed: Option<ObservedBounds>,
     pub(crate) tag: u8,
-    pub(crate) kind: &'static str,
+    pub(crate) kind: CellKind,
 }
 
 /// Bounded aggregation. Exceeding a limit rejects the entire result rather
@@ -186,7 +187,11 @@ mod tests {
                 .map(|(label, value)| GroupValue {
                     label: label.clone(),
                     value: value.clone(),
-                    kind: if value.is_null() { "null" } else { "string" },
+                    kind: if value.is_null() {
+                        CellKind::Null
+                    } else {
+                        CellKind::String
+                    },
                     range: None,
                     tag: json_kind::CSV,
                 })
@@ -261,7 +266,7 @@ mod tests {
                     label: "slot".into(),
                     value,
                     range: Some(range),
-                    kind: "string",
+                    kind: CellKind::String,
                     tag: json_kind::CSV,
                 }],
                 None,

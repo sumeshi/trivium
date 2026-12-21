@@ -19,7 +19,7 @@ use crate::{
     },
     project_io::INTERNAL_ROW_ID,
     store::ProjectsStore,
-    value_utils::anyvalue_text,
+    value_utils::{anyvalue_text, json_kind},
 };
 use anyhow::Context;
 use polars::prelude::{CsvWriter, DataFrame, IdxCa, IdxSize, SerWriter};
@@ -184,7 +184,7 @@ pub fn export_project_with_job(
             "{error} Select fewer columns or keep existing leading Trivium annotation blocks intact."
         ))
     })?;
-    let projection = if columns.is_empty() {
+    let mut projection = if columns.is_empty() {
         vec![source
             .meta
             .columns
@@ -194,10 +194,20 @@ pub fn export_project_with_job(
     } else {
         columns.clone()
     };
+    let typed = !source.meta.is_json()
+        && !columns.is_empty()
+        && json_kind::typed_width(&source.meta).is_some();
+    if typed {
+        projection.push(crate::project_io::INTERNAL_JSON_TYPES.to_owned());
+    }
     let reader = source.selected_reader(&projection)?;
     let flags = include_annotations
         .then(|| source.take_annotations(store, job))
         .transpose()?;
+    let fields = columns
+        .iter()
+        .map(|id| source.meta.require_column(id))
+        .collect::<Result<Vec<_>, _>>()?;
     let source_order = source.ids.windows(2).all(|ids| ids[0] < ids[1]);
     let preserve_missing = source.meta.source_format.as_deref() == Some("csv");
     let mut missing = MissingFields::default();
@@ -263,12 +273,13 @@ pub fn export_project_with_job(
             } else {
                 Vec::new()
             };
-            output.extend(columns.iter().map(|name| {
-                selected
-                    .column(name)
-                    .expect("projected export column")
-                    .clone()
-            }));
+            for field in &fields {
+                output.push(super::csv_fields::export_column(
+                    &selected,
+                    field,
+                    typed.then_some(source.meta.columns.len()),
+                )?);
+            }
             let mut frame =
                 DataFrame::new_infer_height(output).context("failed to build export batch")?;
             let missing = preserve_missing.then_some(&mut missing);

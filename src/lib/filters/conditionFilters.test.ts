@@ -34,7 +34,7 @@ test("an AND root receives the condition and keeps its existing children", () =>
     negated: false,
   });
 
-  const next = appendFilterCondition(root, "path", "eq", "C:\\logs\\a.txt", idFactory());
+  const next = appendFilterCondition(root, "path", "eq", "C:\\logs\\a.txt", undefined, idFactory());
 
   assert.equal(next.kind, "and");
   assert.equal(next.id, "root");
@@ -65,7 +65,7 @@ test("an OR root is wrapped in AND so the existing tree keeps its meaning", () =
     negated: false,
   });
 
-  const next = appendFilterCondition(root, "user", "ne", "service:worker", idFactory());
+  const next = appendFilterCondition(root, "user", "ne", "service:worker", undefined, idFactory());
 
   assert.equal(next.kind, "and");
   assert.equal(next.id, "root");
@@ -92,7 +92,7 @@ test("an OR root is wrapped in AND so the existing tree keeps its meaning", () =
 
 test("quotes, colons and backslashes stay in the value field", () => {
   const value = 'cmd: "C:\\Program Files\\tool.exe" --flag=\'a:b\'';
-  const next = appendFilterCondition(group("and"), "command_line", "eq", value, idFactory());
+  const next = appendFilterCondition(group("and"), "command_line", "eq", value, undefined, idFactory());
   const leaf = next.children[0];
 
   assert.equal(leaf.type, "condition");

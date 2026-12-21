@@ -10,8 +10,8 @@
   export let column: string;
   export let items: ValueCount[] = [];
 
-  const selectValue = (value: string) => {
-    workspace.filterByValue(column, value);
+  const selectValue = (item: ValueCount) => {
+    workspace.filterByValue(column, item.value, item.valueKind);
     dispatch("submit");
   };
 
@@ -22,14 +22,14 @@
   <p class="empty-values">No values in this result.</p>
 {:else}
   <ul class="value-count-list">
-    {#each items as item (item.value)}
-      {@const label = exactValueLabel(item.value, "(empty string)")}
+    {#each items as item (item)}
+      {@const label = exactValueLabel(item.value, "(empty string)", undefined, item.valueKind)}
       <li>
         <button
           type="button"
           class="value-count-row"
           title={`Filter by ${label} (${formatCount(item.count, 'row')})`}
-          on:click={() => selectValue(item.value)}
+          on:click={() => selectValue(item)}
         >
           <span class="count-bar" style={`width: ${(item.count / maximum) * 100}%`} aria-hidden="true"></span>
           <span class="value-label">{label}</span>

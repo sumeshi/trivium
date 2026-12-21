@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use polars::prelude::{DataFrame, DataType, IntoSeries, Series};
+use polars::prelude::{DataFrame, DataType, Series};
 use uuid::Uuid;
 
 use crate::{
@@ -27,26 +27,14 @@ use super::{
     query::{self, QueryScope, QuerySpec},
 };
 
-/// Group markers stay literal for display and drill-down. Only analysis sees them as nulls.
 pub(super) fn analysis_values<'a>(
     frame: &'a DataFrame,
     field: &ColumnMeta,
-) -> Result<Cow<'a, Series>, AppError> {
-    let series = frame
+) -> Result<&'a Series, AppError> {
+    Ok(frame
         .column(&field.id)
         .map_err(anyhow::Error::from)?
-        .as_materialized_series();
-    let Some(marker) = field.group_missing_label() else {
-        return Ok(Cow::Borrowed(series));
-    };
-    let strings = series.str().map_err(anyhow::Error::from)?;
-    let valid = strings
-        .iter()
-        .map(|v| v.is_some_and(|s| s != marker))
-        .collect();
-    Ok(Cow::Owned(
-        strings.clone().with_validity(Some(valid)).into_series(),
-    ))
+        .as_materialized_series())
 }
 
 pub(crate) struct AnalysisSource {
@@ -203,7 +191,7 @@ impl AnalysisSource {
             };
             (frame, Cow::Owned((0..ids.len()).collect()), Some(ids))
         };
-        let series = analysis_values(&frame?, self.meta.require_column(column)?)?.into_owned();
+        let series = analysis_values(&frame?, self.meta.require_column(column)?)?.clone();
         job.check_cancelled()?;
         Ok(AnalysisColumn {
             series,

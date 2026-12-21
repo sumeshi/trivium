@@ -26,7 +26,7 @@ for(const [kind,value] of [['string',''],['string','  -x:y|z "quoted" C:\\Temp\\
  dialog.$on('iocRule',event=>{assert.equal(get(expandedCell),null,'close before dispatch');events.push(event.detail);});
  dialog.$capture_state().createIocField('c1');
  assert.equal(dialog.$capture_state().$expandedCell,null,'close row details before creating the IOC draft');
- assert.deepEqual(events,[{projectId:'case',columnId:'c1',value}]);dialog.$destroy();
+ assert.deepEqual(events,[{projectId:'case',columnId:'c1',value,...(kind==='string'?{}:{kind})}]);dialog.$destroy();
 }
 for(const kind of ['null','missing']){
  const source=target(null);source.row.cells.c1=full(null,kind);expandedCell.set(source);

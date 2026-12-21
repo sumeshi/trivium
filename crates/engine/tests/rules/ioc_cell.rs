@@ -36,6 +36,7 @@ fn cell_rule(tag: &str, column: &str, value: &str) -> IocEntry {
         query: String::new(),
         pending_apply: false,
         cell: Some(IocCellMatch {
+            kind: None,
             column: column.into(),
             value: value.into(),
         }),

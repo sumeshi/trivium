@@ -9,7 +9,7 @@
   import type { RenderSlot } from '../../table/renderSlots';
   import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
   import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
-  import { copyText } from '../../ipcValues';
+  import { copyText, type CellLiteral } from '../../ipcValues';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
   import { visibleColumnWidth } from '../../columns/columnAutoFit';
@@ -69,7 +69,7 @@
     columnFormat: { columnId: string; format: 'original' | ColumnDisplayFormat };
     retry: void;
     cancelSearch: void;
-    iocRule: { projectId: string; columnId: string; value: string };
+    iocRule: CellLiteral;
     nearby: NearbyIntent;
   }>();
 
@@ -80,6 +80,7 @@
     preview: string;
     truncated: boolean;
     kind: CellKind;
+    quoted?: boolean;
     timeColumns: string[];
     validTimeColumns: string[];
     unloadedTimeColumns: string[];
@@ -325,6 +326,7 @@
       preview: copyText(cell),
       truncated: cell?.truncated ?? false,
       kind: cell?.kind ?? 'missing',
+      quoted: cell?.quoted,
       timeColumns,
       validTimeColumns: timeColumns.filter(candidate => row.cells[candidate]?.datetime_nanos != null),
       unloadedTimeColumns: timeColumns.filter(candidate => !Object.hasOwn(row.cells, candidate)),

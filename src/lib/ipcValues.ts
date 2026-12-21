@@ -1,7 +1,23 @@
+import { CELL_KINDS, type CellKind } from "./generated/engine.ts";
 import type { Cell } from "./types";
 
+export function isCellKind(value: unknown): value is CellKind {
+  return CELL_KINDS.some(kind => kind === value);
+}
+
+export function exactKind(cell: Pick<Cell, "kind" | "quoted"> | undefined): CellKind | undefined {
+  return cell?.kind === "string" && !cell.quoted ? undefined : cell?.kind;
+}
+
+export type CellLiteral = { projectId: string; columnId: string; value: string; kind?: CellKind };
+
+export function cellLiteral(projectId: string, columnId: string, value: string, kind?: CellKind): CellLiteral {
+  return { projectId, columnId, value, ...(kind && { kind }) };
+}
+
 /** Render exact-value labels without hiding whitespace or colliding with placeholders. */
-export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string): string {
+export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string, kind?: CellKind): string {
+  if (kind) return kind === "string" ? JSON.stringify(value) : value;
   if (value === "") return emptyLabel;
   const trimmed = value.trim();
   if (trimmed !== value || trimmed === emptyLabel || trimmed === reservedLabel || trimmed.startsWith('"')
@@ -21,6 +37,7 @@ export function displayText(cell: Cell | null | undefined): string {
   if (!cell) return "";
   if (cell.kind === "null") return "null";
   if (cell.kind === "missing") return "—";
+  if (cell.quoted) return JSON.stringify(cell.text);
   return cell.text ?? "";
 }
 

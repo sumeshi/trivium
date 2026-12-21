@@ -9,9 +9,9 @@ export type TextEncoding = Wire.TextEncoding;
 export type ProjectListing = Wire.ProjectListing;
 export type ProjectSummary = Wire.ProjectSummary;
 export type FlagSymbol = "safe" | "suspicious" | "critical";
-export type CellKind = "string" | "int" | "float" | "bool" | "array" | "object" | "null" | "missing" | "mixed";
+export type CellKind = Wire.CellKind;
 /** Source integers and timestamps stay in text, never JavaScript Number. */
-export type Cell = Omit<Wire.Cell, "kind"> & { kind: CellKind };
+export type Cell = Wire.Cell;
 export type ProjectRow = Omit<Wire.ProjectRow, "cells"> & { cells: Record<string, Cell> };
 export type FlagEntry = Wire.FlagEntry;
 export type FlagFilterSelection = FlagSymbol | "none";

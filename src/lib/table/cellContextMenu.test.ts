@@ -144,7 +144,7 @@ for(const [kind,preview,expected] of [['missing','',null],['string','',''],['nul
 test('keyboard copy restores the cell when no other control took focus', () => runSvelteTest(String.raw`
 const button={},body={},outside={};
 globalThis.document={dispatchEvent:()=>true,activeElement:button,body};
-globalThis.__workspace={createReadScope:()=>({dispose(){}})};
+globalThis.__workspace={projectDetail:writable({project:{meta:{id:'case'}}}),createReadScope:()=>({dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
 for(const [detail,destination,restoreFocus] of [[0,button,true],[0,body,true],[0,outside,false],[1,body,false]]){
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async()=>{
@@ -173,9 +173,10 @@ for(const [kind,value] of [['string',''],['string','  -literal:a|b "quoted" C:\\
  ['array','["a|b", "C:\\Temp"]'],['object','{"name":"quoted value"}']]){
  read=()=>{throw Error('complete cells must not be fetched');};
  const menu=await mountHeadless(Menu,{...props,kind,preview:value});const events=[];
- menu.$on('close',()=>events.push('close'));menu.$on('iocRule',event=>events.push(event.detail));
+ menu.$on('close',()=>{events.push('close');menu.$set({projectId:'',columnId:''});});
+ menu.$on('iocRule',event=>events.push(event.detail));
  await menu.$capture_state().createIocRule();
- assert.deepEqual(events,['close',{projectId:'case',columnId:'c000002',value}]);
+ assert.deepEqual(events,['close',{projectId:'case',columnId:'c000002',value,...(kind==='string'?{}:{kind})}]);
  menu.$destroy();
 }
 for(const kind of ['null','missing']){
@@ -216,6 +217,12 @@ globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
  createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
 const props={projectId:'case',rowIndex:91,columnId:'c000002',kind:'string',x:0,y:0};
+const typed=await mountHeadless(Menu,{...props,preview:'1',quoted:true,truncated:false});
+typed.$on('close',()=>typed.$set({columnId:''}));
+await typed.$capture_state().applyFilter('eq');
+assert.deepEqual(get(conditions.conditionPayload),{kind:'and',children:[
+ {column:'c000002',op:'eq',values:['1'],negated:false},{column:'c000002',op:'kind',values:['string'],negated:false}]});
+typed.$destroy();conditions.conditionTree.set(rootGroup());
 for(const raw of ['https://example.com/path','-test','alpha|beta','@tag:review','  padded  ',
  'x'.repeat(256)+'evidence:alpha | "keep\r\nvalue"\n-exclude']) {
  read=async args=>{

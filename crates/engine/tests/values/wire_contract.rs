@@ -52,7 +52,8 @@ fn counters_are_json_numbers_and_evidence_values_remain_exact_strings() {
     for text in ["18446744073709551615", "2026-11-11T00:00:00.123456789Z"] {
         let cell = Cell {
             text: Some(text.into()),
-            kind: "string".into(),
+            kind: trivium_engine::models::CellKind::String,
+            quoted: false,
             truncated: false,
             length: Some(text.chars().count()),
             datetime_nanos: None,

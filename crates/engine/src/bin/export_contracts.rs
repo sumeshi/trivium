@@ -50,6 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         models::ProjectWarning,
         models::ProjectListing,
         models::ViewState,
+        models::CellKind,
         models::Cell,
         models::ProjectRow,
         models::IocCellMatch,
@@ -109,6 +110,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         jobs::JobInfo,
         jobs::JobProgress,
     );
+    out.push_str(&format!(
+        "\nexport const CELL_KINDS = {} as const;\n",
+        serde_json::to_string(models::CellKind::ALL)?
+    ));
     // Use the same omitted-field defaults as native and CLI requests.
     let input = serde_json::json!({"projectId": uuid::Uuid::nil(), "column": ""});
     let time: ops::time::TimeAnalysisPayload = serde_json::from_value(input.clone())?;

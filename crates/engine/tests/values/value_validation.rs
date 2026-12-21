@@ -20,6 +20,22 @@ fn validate(kind: &str, op: Op, values: &[&str]) -> ConditionValuesValidation {
     .unwrap()
 }
 
+#[test]
+fn source_type_conditions_only_accept_cell_kinds() {
+    let kinds: Vec<_> = trivium_engine::models::CellKind::ALL
+        .iter()
+        .map(|k| k.as_str())
+        .collect();
+    assert!(validate("string", Op::Kind, &kinds).valid);
+    assert!(!validate("string", Op::Kind, &[]).valid);
+    let result = validate("int", Op::Kind, &["int", "integer", "datetime", ""]);
+    assert!(!result.valid);
+    assert_eq!(
+        result.values.iter().map(|v| v.valid).collect::<Vec<_>>(),
+        [true, false, false, false]
+    );
+}
+
 fn evaluated(
     cell: &str,
     op: Op,

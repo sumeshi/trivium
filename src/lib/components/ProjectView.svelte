@@ -679,7 +679,7 @@
     void forceRefreshFilteredRows(true);
   };
 
-  const addCellIoc = async (event: CustomEvent<{ projectId: string; columnId: string; value: string }>) => {
+  const addCellIoc = async (event: CustomEvent<import('../ipcValues').CellLiteral>) => {
     const { projectId, columnId, value } = event.detail;
     if (destroyed || closing || projectId !== $currentProjectId || !projectDetail.columns.includes(columnId)) return;
     if (workspace.iocEditor.isBusy()) {
@@ -688,7 +688,7 @@
     }
     try {
       const existingDraft = get(workspace.iocEditor.state).draftId;
-      const id = workspace.iocEditor.addCell(columnId, value);
+      const id = workspace.iocEditor.addCell(columnId, value, event.detail.kind);
       if (id) await filterControls?.openIocEditor(id);
       if (existingDraft) {
         dispatch('notify', { message: 'Save or discard the open IOC rule before adding another.', tone: 'error' });

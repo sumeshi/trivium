@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{decode_json_path, original_json_field, original_record_at};
 use crate::{
-    models::{ColumnMeta, ProjectMeta},
+    models::{CellKind, ColumnMeta, ProjectMeta},
     project_io::{INTERNAL_JSON_TYPES, INTERNAL_ORIGINAL, JSON_TYPES_VERSION},
 };
 
@@ -14,11 +14,9 @@ pub const CSV: u8 = 1;
 pub const LITERAL: u8 = 2;
 pub const STRING: u8 = 3;
 pub const PARENT: u8 = 4;
-pub const MIXED: u8 = 5;
-pub const MIXED_PARENT: u8 = 6;
 
 pub fn has_children(kind: u8) -> bool {
-    matches!(kind, PARENT | MIXED_PARENT)
+    kind == PARENT
 }
 
 pub fn of(value: &Value) -> u8 {
@@ -36,6 +34,14 @@ pub fn looks_like_literal(text: &str) -> bool {
             && text.parse::<serde_json::Number>().is_ok())
 }
 
+pub fn quote_string(text: &str) -> bool {
+    text.starts_with('"') || text == "—" || looks_like_literal(text)
+}
+
+pub fn value_kind(kind: Option<CellKind>, text: &str) -> Option<CellKind> {
+    kind.filter(|kind| *kind != CellKind::String || quote_string(text))
+}
+
 pub fn column(meta: &ProjectMeta) -> Option<&'static str> {
     if meta.storage_version >= JSON_TYPES_VERSION {
         Some(INTERNAL_JSON_TYPES)
@@ -48,27 +54,26 @@ pub fn typed_width(meta: &ProjectMeta) -> Option<usize> {
     (column(meta) == Some(INTERNAL_JSON_TYPES)).then_some(meta.columns.len())
 }
 
-pub(super) fn number_kind(text: &str) -> &'static str {
+pub(super) fn number_kind(text: &str) -> CellKind {
     if text.contains(['.', 'e', 'E']) {
-        "float"
+        CellKind::Float
     } else {
-        "int"
+        CellKind::Int
     }
 }
 
-pub(crate) fn cell_kind(tag: u8, value: &AnyValue) -> Result<&'static str> {
+pub(crate) fn cell_kind(tag: u8, value: &AnyValue) -> Result<CellKind> {
     Ok(match tag {
         CSV => super::anyvalue_kind(value),
-        MISSING => "missing",
-        STRING => "string",
-        PARENT => "object",
-        MIXED | MIXED_PARENT => "mixed",
+        MISSING => CellKind::Missing,
+        STRING => CellKind::String,
+        PARENT => CellKind::Object,
         // Only a known JSON literal can be classified by its spelling.
         LITERAL => match super::anyvalue_text(value).as_deref() {
-            None => "null",
-            Some("true" | "false") => "bool",
-            Some(text) if text.starts_with('[') => "array",
-            Some(text) if text.starts_with('{') => "object",
+            None => CellKind::Null,
+            Some("true" | "false") => CellKind::Bool,
+            Some(text) if text.starts_with('[') => CellKind::Array,
+            Some(text) if text.starts_with('{') => CellKind::Object,
             Some(text) => number_kind(text),
         },
         _ => anyhow::bail!("Invalid JSON type information"),

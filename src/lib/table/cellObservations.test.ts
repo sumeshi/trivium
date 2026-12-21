@@ -20,6 +20,13 @@ try{
  pending[1].resolve({nodes:[{count:2}]});await flush();
  pending[0].resolve({nodes:[{count:9}]});await flush();
  assert.equal(panel.$capture_state().result.count,2);
+ panel.$set({value:'1',kind:'string'});await flush();
+ assert.deepEqual(pending[2].args.condition.children[1],{kind:'and',children:[
+  {column:'ip',op:'eq',values:['1'],negated:false},{column:'ip',op:'kind',values:['string'],negated:false}]});
+ panel.$set({kind:'int'});await flush();
+ assert.deepEqual(pending[3].args.condition.children[1].children[1].values,['int']);
+ pending[3].resolve({nodes:[{count:1}]});pending[2].resolve({nodes:[{count:8}]});await flush();
+ assert.equal(panel.$capture_state().result.count,1);
  panel.$set({timeColumn:null});await flush();
  assert.equal(panel.$capture_state().result,undefined);
 }finally{panel.$destroy();}

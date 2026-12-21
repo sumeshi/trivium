@@ -5,6 +5,7 @@ use crate::analysis::stats::{ColumnStats, StatsAccumulator, StatsLimits};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::store::ProjectsStore;
+use crate::value_utils::{json_kind, CellColumns};
 
 use super::analysis_data::{analysis_values, AnalysisSource, SelectedRows};
 use super::query::QuerySpec;
@@ -51,7 +52,7 @@ fn column_stats_with_limits(
 ) -> Result<ColumnStats, AppError> {
     let source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
     let field = source.meta.require_column(&payload.column)?;
-    let mut reader = source.selected_reader(std::slice::from_ref(&field.id))?;
+    let mut reader = source.selected_reader(&CellColumns::projection(&source.meta, [field]))?;
     let empty = reader.empty_frame().map_err(AppError::from)?;
     let dtype = empty
         .column(&field.id)
@@ -62,10 +63,11 @@ fn column_stats_with_limits(
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = analysis_values(&batch.frame, field)?;
-        stats.observe(
-            &series,
+        stats.observe_tagged(
+            series,
             (0..batch.frame.height()).filter(|row| selected.contains(batch.offset + row)),
             job,
+            |row| Ok(json_kind::Row::read(&source.meta, &batch.frame, row)?.get(field)),
         )?;
     }
     let mut result = stats.finish(payload.rare_max, job)?;

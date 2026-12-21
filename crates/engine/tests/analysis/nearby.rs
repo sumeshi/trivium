@@ -63,6 +63,7 @@ fn nearby_csv_keeps_unnamed_headers_null_fields_and_existing_ioc_bindings() {
                 query: String::new(),
                 pending_apply: false,
                 cell: Some(IocCellMatch {
+                    kind: None,
                     column: project.columns[2].id.clone(),
                     value: "right".into(),
                 }),

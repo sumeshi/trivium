@@ -1,6 +1,22 @@
 [
   {
     "valid": true,
+    "children": [{"type":"condition","id":"x","column":"c000001","op":"kind","value":"int,float","sourceValues":["int","float"],"negated":true}]
+  },
+  {
+    "valid": false,
+    "children": [{"type":"condition","id":"x","column":"c000001","op":"kind","value":"integer","negated":true}]
+  },
+  {
+    "valid": false,
+    "children": [{"type":"condition","id":"x","column":"c000001","op":"kind","value":"","sourceValues":[],"negated":false}]
+  },
+  {
+    "valid": false,
+    "children": [{"type":"condition","id":"x","column":"","searchScope":true,"op":"kind","value":"string","negated":false}]
+  },
+  {
+    "valid": true,
     "children": [
       {"type":"condition","id":"x","column":"c000001","op":"eq","value":"a,b,c","sourceValues":["a,b","c"],"negated":false},
       {"type":"group","id":"nested","kind":"or","collapsed":true,"children":[{"type":"tag","id":"tag1","tag":"seen","negated":true}]}

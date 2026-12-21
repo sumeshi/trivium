@@ -115,10 +115,6 @@ impl Cells<'_> {
             let value = match kind {
                 json_kind::STRING => event_text(text, true),
                 json_kind::CSV => event_text(text, false),
-                json_kind::MIXED | json_kind::MIXED_PARENT => Cow::Owned(format!(
-                    "{} (mixed types)",
-                    serde_json::to_string(text).unwrap()
-                )),
                 json_kind::LITERAL | json_kind::PARENT => Cow::Borrowed(text),
                 _ => return Err(AppError::Message("Invalid JSON type information.".into())),
             };

@@ -7,7 +7,10 @@ use uuid::Uuid;
 
 use crate::{analysis::datetime::DateTimeFormat, error::AppError};
 
+mod cell_kind;
 mod columns;
+
+pub use cell_kind::CellKind;
 
 pub(crate) use columns::SourceKey;
 pub use columns::{ColumnMeta, ColumnOrigin, JsonParent, JsonParents};
@@ -219,8 +222,11 @@ pub struct Cell {
     /// Preview text for list responses; full text from `get_cell`. `None` for
     /// null/missing.
     pub text: Option<String>,
-    /// "string" | "int" | "float" | "bool" | "array" | "object" | "null" | "missing" | "mixed"
-    pub kind: String,
+    pub kind: CellKind,
+    /// A string that could be mistaken for a JSON literal or display marker.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub quoted: bool,
     /// True when `text` is a prefix of the original value.
     #[serde(default)]
     pub truncated: bool,
@@ -253,6 +259,9 @@ pub struct ProjectRow {
 /// A literal source-cell match, separate from the text-search language.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
 pub struct IocCellMatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<CellKind>,
     pub column: String,
     pub value: String,
 }

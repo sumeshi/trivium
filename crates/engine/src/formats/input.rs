@@ -15,7 +15,7 @@ use crate::{
 #[derive(Default, Debug)]
 pub(crate) struct FormatInput {
     original: Option<JsonSelection>,
-    fields: Vec<(usize, Option<String>)>,
+    fields: Vec<usize>,
 }
 
 impl FormatInput {
@@ -48,11 +48,7 @@ impl FormatInput {
             }));
         }
         for id in columns {
-            let column = meta.require_column(id)?;
-            input.fields.push((
-                column.order,
-                column.group_missing_label().map(str::to_owned),
-            ));
+            input.fields.push(meta.require_column(id)?.order);
         }
         Ok(input)
     }
@@ -81,19 +77,14 @@ impl FormatInput {
         row: FormatRow<'_>,
         sink: &mut impl PrimitiveSink,
     ) -> Result<bool, AppError> {
-        if let Some((order, missing)) = self.fields.get(index) {
-            if missing.as_deref() == Some(text) {
-                return Ok(false);
-            }
-            if let FormatRow::Types(types, index) = row {
-                let kind = *types
-                    .get(*order)
-                    .ok_or_else(|| AppError::Message("Invalid JSON type information.".into()))?;
-                if json_kind::has_children(kind)
-                    || (kind == json_kind::LITERAL && text.starts_with(['[', '{']))
-                {
-                    return JsonSelection::WHOLE.scan(text, index, sink);
-                }
+        if let (Some(order), FormatRow::Types(types, index)) = (self.fields.get(index), row) {
+            let kind = *types
+                .get(*order)
+                .ok_or_else(|| AppError::Message("Invalid JSON type information.".into()))?;
+            if json_kind::has_children(kind)
+                || (kind == json_kind::LITERAL && text.starts_with(['[', '{']))
+            {
+                return JsonSelection::WHOLE.scan(text, index, sink);
             }
         }
         sink.visit(text, transient)

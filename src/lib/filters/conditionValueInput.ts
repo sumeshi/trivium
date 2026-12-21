@@ -16,7 +16,7 @@ export function isOrderedCondition(op: CompareOp): boolean {
 export function conditionValueHelp(kind: ColumnKind, op: CompareOp, exact = false) {
   if (op === "kind") return {
     placeholder: "Source type",
-    hint: "string, int, float, bool, array, object, null or missing",
+    hint: "Matches the source type of each cell.",
   };
   if (op === "regex") return {
     placeholder: "e.g. (?i)error|failed",
