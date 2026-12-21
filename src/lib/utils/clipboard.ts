@@ -1,5 +1,34 @@
 import { showToast } from './toast.ts';
 
+const rawTextMime = 'application/x-trivium-raw-text';
+
+export const needsRawText = (text: string) => /[\r\0]/.test(text);
+export const textForTextarea = (text: string) => plainText(text).replace(/\r\n?/g, '\n');
+
+// Use a single visible character for NUL so native paste keeps the same selection offsets.
+function plainText(text: string) {
+  return text.replaceAll('\0', '␀');
+}
+
+export function setClipboardText(event: ClipboardEvent, text: string): void {
+  if (!event.clipboardData) return;
+  event.clipboardData.setData('text/plain', plainText(text));
+  if (needsRawText(text)) event.clipboardData.setData(rawTextMime, JSON.stringify(text));
+  event.preventDefault();
+}
+
+export function readClipboardText(clipboard: DataTransfer): string {
+  const plain = clipboard.getData('text/plain');
+  const exact = clipboard.getData(rawTextMime);
+  if (exact) {
+    try {
+      const raw: unknown = JSON.parse(exact);
+      if (typeof raw === 'string' && textForTextarea(raw) === textForTextarea(plain)) return raw;
+    } catch { /* Fall back to the native clipboard text. */ }
+  }
+  return plain;
+}
+
 export async function copyWithFeedback(value: string, label: string) {
   try {
     await writeClipboard(value);
@@ -12,7 +41,7 @@ export async function copyWithFeedback(value: string, label: string) {
 /** Copy exact field text, falling back for WebViews that deny Clipboard API access. */
 export async function writeClipboard(text: string): Promise<void> {
   try {
-    if (navigator.clipboard?.writeText) {
+    if (!needsRawText(text) && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       return;
     }
@@ -20,16 +49,11 @@ export async function writeClipboard(text: string): Promise<void> {
 
   const textarea = document.createElement('textarea');
   const focused = document.activeElement;
-  textarea.value = text;
+  textarea.value = plainText(text);
   textarea.readOnly = true;
   textarea.style.position = 'fixed';
   textarea.style.opacity = '0';
-  // Selecting a textarea normalizes CR and CRLF to LF before copying.
-  textarea.oncopy = (event) => {
-    if (!event.clipboardData) return;
-    event.clipboardData.setData('text/plain', text);
-    event.preventDefault();
-  };
+  textarea.oncopy = event => setClipboardText(event, text);
   document.body.append(textarea);
   try {
     textarea.select();

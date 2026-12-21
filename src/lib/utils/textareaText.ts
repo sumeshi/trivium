@@ -1,4 +1,7 @@
 import { on } from "svelte/events";
+import { needsRawText, readClipboardText, setClipboardText, textForTextarea } from "./clipboard.ts";
+
+export { textForTextarea };
 
 function rawOffset(value: string, offset: number): number {
   let raw = 0;
@@ -6,10 +9,6 @@ function rawOffset(value: string, offset: number): number {
     raw += value[raw] === "\r" && value[raw + 1] === "\n" ? 2 : 1;
   }
   return raw;
-}
-
-export function textForTextarea(value: string): string {
-  return value.replace(/\r\n?/g, "\n");
 }
 
 function joinTextareaText(left: string, right: string): string {
@@ -25,7 +24,6 @@ export function replaceTextareaRange(value: string, start: number, end: number, 
 
 type TextareaSelection = Pick<HTMLTextAreaElement, "value" | "selectionStart" | "selectionEnd">;
 type TextareaRange = Omit<TextareaSelection, "value">;
-const rawTextareaMime = "application/x-trivium-raw-text";
 
 function rawSelection(value: string, { selectionStart, selectionEnd }: TextareaRange): string {
   return value.slice(rawOffset(value, selectionStart), rawOffset(value, selectionEnd));
@@ -33,7 +31,7 @@ function rawSelection(value: string, { selectionStart, selectionEnd }: TextareaR
 
 /** Textarea offsets count CR and CRLF as LF. Keep raw line endings outside the edit. */
 export function editedTextareaText(value: string, edited: string, caret = edited.length, insertion?: TextareaSelection): string {
-  if (!value.includes("\r")) return edited;
+  if (!needsRawText(value)) return edited;
   const displayed = textForTextarea(value);
   if (insertion?.value === displayed) {
     const { selectionStart, selectionEnd } = insertion;
@@ -55,78 +53,87 @@ export function editedTextareaText(value: string, edited: string, caret = edited
   return replaceTextareaRange(value, start, end, edited.slice(start, after));
 }
 
-/** Remember the native selection before insertion, without handling the edit ourselves. */
-function createTextareaTextEditor() {
-  let insertion: (TextareaSelection & { input: HTMLTextAreaElement }) | undefined;
-  return {
-    beforeInput(event: InputEvent & { currentTarget: HTMLTextAreaElement }) {
-      const input = event.currentTarget;
-      const { value, selectionStart, selectionEnd } = input;
-      insertion = event.inputType.startsWith("insert") ? { input, value, selectionStart, selectionEnd } : undefined;
-    },
-    edit(value: string, input: HTMLTextAreaElement): string {
-      const selection = insertion?.input === input ? insertion : undefined;
-      insertion = undefined;
-      return editedTextareaText(value, input.value, input.selectionStart, selection);
-    },
-  };
-}
-
-/** Copy the original selection where the textarea's displayed text differs. */
 export function copyTextareaText(value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }): void {
-  if (!event.clipboardData || !value.includes("\r")) return;
-  const text = rawSelection(value, event.currentTarget);
-  if (!text.includes("\r")) return;
-  event.clipboardData.setData("text/plain", text);
-  event.preventDefault();
-  // Some WebViews normalize carriage returns when reading plain clipboard text.
-  event.clipboardData.setData(rawTextareaMime, JSON.stringify(text));
+  if (!needsRawText(value)) return;
+  const selected = rawSelection(value, event.currentTarget);
+  if (needsRawText(selected)) setClipboardText(event, selected);
 }
 
-/** Keep native paste history unless the displayed text cannot identify the raw change. */
-function pastedTextareaText(
-  value: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement },
-): string | undefined {
-  const clipboard = event.clipboardData;
-  if (!clipboard) return;
-  let pasted = clipboard.getData("text/plain");
-  if (!pasted) return;
-  const exact = clipboard.getData(rawTextareaMime);
-  if (exact) {
-    try {
-      const raw: unknown = JSON.parse(exact);
-      if (typeof raw === "string" && textForTextarea(raw) === textForTextarea(pasted)) pasted = raw;
-    } catch { /* Use the plain representation if the exact text is malformed. */ }
+function remember(history: string[], value: string) {
+  history.push(value);
+  let size = value.length;
+  for (let i = history.length - 2; i >= 0; i--) {
+    size += history[i].length;
+    if (size > 1024 * 1024 || history.length - i > 100) {
+      history.splice(0, i + 1);
+      break;
+    }
   }
-  if (!pasted.includes("\r")) {
-    if (!value.includes("\r")) return;
-    const selected = rawSelection(value, event.currentTarget);
-    if (selected === pasted || textForTextarea(selected) !== pasted) return;
-  }
-  event.preventDefault();
-  const { selectionStart, selectionEnd } = event.currentTarget;
-  event.currentTarget.setRangeText(textForTextarea(pasted), selectionStart, selectionEnd, "end");
-  return replaceTextareaRange(value, selectionStart, selectionEnd, pasted);
 }
 
 type TextBinding = { value: string; edit: (value: string) => void };
 
-/** Bind a textarea without letting the WebView normalize stored line endings. */
+/** The WebView owns undo grouping. Remember the raw text behind its normalized states. */
 export function rawText(input: HTMLTextAreaElement, binding: TextBinding) {
-  const editor = createTextareaTextEditor();
+  let selection: TextareaSelection | undefined;
+  let paste: string | undefined;
+  const undo: string[] = [], redo: string[] = [];
+
   function update(next: TextBinding) {
+    if (binding.value !== next.value) {
+      undo.length = redo.length = 0;
+      paste = undefined;
+    }
     binding = next;
     const displayed = textForTextarea(next.value);
     if (input.value !== displayed) input.value = displayed;
   }
+
+  function commit(next: string, type?: string) {
+    const previous = binding.value;
+    if (type === "historyUndo" || type === "historyRedo") {
+      const from = type === "historyUndo" ? undo : redo;
+      const index = from.findLastIndex(raw => textForTextarea(raw) === input.value);
+      if (index >= 0) {
+        next = from[index];
+        from.length = index;
+      }
+    } else redo.length = 0;
+    // Plain edits can look identical to earlier CRLF or NUL values.
+    if (undo.length || redo.length || needsRawText(previous) || needsRawText(next)) {
+      remember(type === "historyUndo" ? redo : undo, previous);
+    }
+    binding = { ...binding, value: next };
+    binding.edit(next);
+  }
+
   update(binding);
   const listeners = [
-    on(input, "beforeinput", editor.beforeInput),
-    on(input, "input", () => binding.edit(editor.edit(binding.value, input))),
+    on(input, "beforeinput", event => {
+      const { value, selectionStart, selectionEnd } = input;
+      selection = event.inputType.startsWith("insert") ? { value, selectionStart, selectionEnd } : undefined;
+    }),
+    on(input, "input", (event: Event & { inputType?: string }) => {
+      const next = paste !== undefined && textForTextarea(paste) === input.value
+        ? paste : editedTextareaText(binding.value, input.value, input.selectionStart, selection);
+      selection = undefined;
+      paste = undefined;
+      commit(next, event.inputType);
+    }),
     on(input, "copy", event => copyTextareaText(binding.value, event)),
+    on(input, "cut", event => {
+      if (input.readOnly || input.disabled || event.defaultPrevented || input.ownerDocument.activeElement !== input) return;
+      copyTextareaText(binding.value, event);
+      if (event.defaultPrevented) input.ownerDocument.execCommand("delete");
+    }),
     on(input, "paste", event => {
-      const value = pastedTextareaText(binding.value, event);
-      if (value !== undefined) binding.edit(value);
+      paste = undefined;
+      if (!event.clipboardData || input.readOnly || input.disabled || event.defaultPrevented) return;
+      const text = readClipboardText(event.clipboardData);
+      if (text && (needsRawText(text) || needsRawText(binding.value))) {
+        paste = replaceTextareaRange(binding.value, input.selectionStart, input.selectionEnd, text);
+        setTimeout(() => { paste = undefined; }, 0);
+      }
     }),
   ];
   return { update, destroy: () => listeners.forEach(remove => remove()) };

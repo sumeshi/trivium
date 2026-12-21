@@ -119,6 +119,7 @@
     {#if activeEntry}
       {@const entry = activeEntry}
       {@const id = entry.id ?? ''}
+      {#key id}
       <div class="ioc-editor" aria-label="Edit selected IOC rule">
         <div class="ioc-labels">
           <span class="condition-count">Rule {activeIndex + 1}</span>
@@ -163,6 +164,7 @@
           {/if}
         </div>
       </div>
+      {/key}
     {/if}
     <div class="ioc-table" role="list" aria-label="Registered IOC rules">
       {#if $editorState.entries.length === 0}<p class="condition-count ioc-empty">No rules</p>{/if}

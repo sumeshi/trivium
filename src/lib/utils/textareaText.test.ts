@@ -39,12 +39,7 @@ test("copy writes original carriage returns only when they are within the select
 });
 
 test("bound fields preserve raw edits, distinguish identical-looking pastes and release listeners", () => {
-  const input = Object.assign(new EventTarget(), {
-    value: "", selectionStart: 5, selectionEnd: 5,
-    setRangeText(text: string, start: number, end: number) {
-      this.value = this.value.slice(0, start) + text + this.value.slice(end);
-    },
-  });
+  const input = Object.assign(new EventTarget(), { value: "", selectionStart: 5, selectionEnd: 5 });
   let value = "first\r\nsecond";
   const edit = (next: string) => { value = next; field.update({ value, edit }); };
   const field = rawText(input as unknown as HTMLTextAreaElement, { value, edit });
@@ -58,16 +53,48 @@ test("bound fields preserve raw edits, distinguish identical-looking pastes and 
   const paste = (text: string, exact?: string) => {
     input.selectionStart = 0;
     input.selectionEnd = input.value.length;
-    return input.dispatchEvent(Object.assign(new Event("paste", { cancelable: true }), {
+    const native = input.dispatchEvent(Object.assign(new Event("paste", { cancelable: true }), {
       clipboardData: { getData: (format: string) => format === "text/plain" ? text : JSON.stringify(exact) },
     }));
+    assert.equal(native, true, "the WebView owns the paste undo step");
+    input.value = textForTextarea(text);
+    input.selectionStart = input.selectionEnd = input.value.length;
+    input.dispatchEvent(Object.assign(new Event("input"), { inputType: "insertFromPaste" }));
   };
-  assert.equal(paste(input.value), false);
+  paste(input.value);
   assert.equal(value, "first\n\nsecond");
-  assert.equal(paste("first\nsecond", "first\r\nsecond"), false);
+  paste("first\nsecond", "first\r\nsecond");
   assert.equal(value, "first\r\nsecond");
-  assert.equal(paste("ordinary"), true, "native paste keeps its undo history");
+  paste("first␀second", "first\0second");
+  assert.equal(value, "first\0second");
+  paste("first␀second");
+  assert.equal(value, "first␀second");
+  paste("ordinary", "different\r\ntext");
+  assert.equal(value, "ordinary");
   field.destroy();
-  assert.equal(paste("ignored\r\n"), true);
-  assert.equal(value, "first\r\nsecond");
+  paste("ignored\r\n");
+  assert.equal(value, "ordinary");
+});
+
+test("native undo and redo recover exact line endings without leaking across drafts", () => {
+  const input = Object.assign(new EventTarget(), { value: "", selectionStart: 5, selectionEnd: 5 });
+  let value = "first\r\nsecond";
+  const edit = (next: string) => { value = next; field.update({ value, edit }); };
+  const field = rawText(input as unknown as HTMLTextAreaElement, { value, edit });
+  const change = (inputType: string, text: string) => {
+    input.value = text;
+    input.dispatchEvent(Object.assign(new Event("input"), { inputType }));
+    return value;
+  };
+  assert.equal(change("deleteContentBackward", "firstsecond"), "firstsecond");
+  assert.equal(change("historyUndo", "first\nsecond"), "first\r\nsecond");
+  assert.equal(change("historyRedo", "firstsecond"), "firstsecond");
+  change("insertFromPaste", "first\nsecond");
+  change("insertText", "first\nsecondx");
+  assert.equal(change("historyUndo", "first\nsecond"), "first\nsecond");
+  assert.equal(change("historyUndo", "firstsecond"), "firstsecond");
+  assert.equal(change("historyUndo", "first\nsecond"), "first\r\nsecond");
+  edit("another");
+  assert.equal(change("historyUndo", "first\nsecond"), "first\nsecond");
+  field.destroy();
 });

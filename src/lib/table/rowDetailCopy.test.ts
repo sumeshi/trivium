@@ -2,9 +2,17 @@ import { test } from 'node:test';
 import { runSvelteTest } from '../../../tests/ui/headlessSvelte.ts';
 
 const fixture = String.raw`
-globalThis.document={dispatchEvent:()=>true,activeElement:null};
-globalThis.HTMLElement=class {};
 const copied=[];
+const textarea={style:{},select(){},remove(){}};
+globalThis.document={
+  dispatchEvent:()=>true,activeElement:null,createElement:()=>textarea,body:{append(){}},
+  execCommand(command){
+    assert.equal(command,'copy');
+    textarea.oncopy({clipboardData:{setData(type,value){if(type==='text/plain')copied.push(value);}},preventDefault(){}});
+    return true;
+  },
+};
+globalThis.HTMLElement=class {};
 Object.defineProperty(globalThis,'navigator',{
   configurable:true,value:{clipboard:{writeText:async text=>{copied.push(text);}}}
 });
