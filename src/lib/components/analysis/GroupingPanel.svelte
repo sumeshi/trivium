@@ -11,10 +11,9 @@
   import type { GroupGranularity, GroupSortDirection, GroupSortKey } from "../../analysis/grouping";
   import type { Backend, GroupTreeArgs, OpenGroupCsvArgs } from "../../backend";
   import type { GroupTreeNode, GroupTreeResponse, QueryFilters } from "../../types";
-  import { annotationVersions } from "../../table/state";
   import { useWorkspace } from "../../workspace/context";
 
-  const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
+  const { backend, columnFormats, columnLabels, projectDetail, appliedFilters, resultAnnotationVersion, filterByGroupPath, clearGroupFilter, groupSelection, createReadScope, annotationResultPending } = useWorkspace();
   const reads = createReadScope();
   const requests = createPanelRequest((busy, message) => {
     loading = busy; error = message;
@@ -50,7 +49,6 @@
   $: effectiveTimeColumn = columns.includes(timeColumn) ? timeColumn : "";
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: availableColumns = columns.filter((name) => !groupColumns.includes(name));
-  $: annotationRevision = $annotationVersions[projectId] ?? 0;
   $: filterKey = JSON.stringify([
     $appliedFilters.search.trim(), $appliedFilters.searchColumns,
     $appliedFilters.flagFilter, $appliedFilters.bookmarkedOnly, $appliedFilters.condition,
@@ -71,7 +69,7 @@
     previousGranularities = [...selectedGranularities];
   }
   $: requestKey = JSON.stringify([
-    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, annotationRevision, filterKey, refreshRevision,
+    projectId, groupColumns, selectedGranularities, effectiveTimeColumn, $resultAnnotationVersion, filterKey, refreshRevision,
     $projectDetail?.project.meta.datetime_formats ?? {},
   ]);
   $: if (!open || !$backend || !projectId || groupColumns.length === 0) {

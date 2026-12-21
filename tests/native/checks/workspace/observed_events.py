@@ -97,8 +97,15 @@ def _cell_bounds(web, columns, project_id, evidence):
     wait_for(bounds, lambda values: values == [[FIRST_AUDIT_SECURITY, "10"], [ANCHOR, "8"]],
              "cell occurrences respect the search and break ties by source row")
     web.choose('[aria-label="Observation time column"]', columns["ReceivedAt"])
-    wait_for(bounds, lambda values: values == [[ANCHOR, "8"], ["2026-11-15T03:00:00Z", "3"]],
-             "cell occurrences follow the chosen time column")
+    received = [[ANCHOR, "8"], ["2026-11-15T03:00:00Z", "3"]]
+    wait_for(bounds, lambda values: values == received, "cell occurrences follow the chosen time column")
+    start = web.checkpoint()
+    for bookmarked in (True, False):
+        started = web.script("return performance.now()")
+        web.named("Bookmark row", ".row-detail-dialog")
+        web.wait_ipc("update_flag", started, {"projectId": project_id, "row_index": ANCHOR_ID, "bookmarked": bookmarked})
+    assert bounds() == received, "Bookmarking a row must preserve the chosen time column"
+    assert not any(item["name"] == "group_tree" for item in web.trace(after=start))
     web.screenshot(evidence / "first-last-seen.png")
     web.tap(web.node(".row-detail-dialog .bounds a"))
     wait_for(lambda: web.script("return document.querySelector('.row-detail-number')?.textContent.trim()"),

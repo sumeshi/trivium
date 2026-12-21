@@ -290,7 +290,8 @@ fn build_value_cell(
     let text = anyvalue_text(value);
     match text {
         Some(text) => {
-            let quoted = json && kind == CellKind::String && json_kind::quote_string(&text);
+            let json_string = json && kind == CellKind::String;
+            let quoted = json_string && json_kind::quote_string(&text);
             let length = text.chars().count();
             let datetime = match value {
                 AnyValue::Date(_)
@@ -314,6 +315,7 @@ fn build_value_cell(
             Cell {
                 text: Some(text),
                 kind,
+                json_string,
                 quoted,
                 truncated,
                 length: Some(length),
@@ -328,6 +330,7 @@ fn build_value_cell(
         None => Cell {
             text: None,
             kind,
+            json_string: false,
             quoted: false,
             truncated: false,
             length: None,

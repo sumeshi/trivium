@@ -183,6 +183,10 @@ export type Cell = {
  */
 text: string | null, kind: CellKind,
 /**
+ * A source JSON string, including in views that also contain generated CSV fields.
+ */
+jsonString?: boolean,
+/**
  * A string that could be mistaken for a JSON literal or display marker.
  */
 quoted?: boolean,
@@ -215,10 +219,6 @@ export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCel
  */
 pendingApply?: boolean, };
 export type LoadProjectResponse = { project: ProjectSummary,
-/**
- * JSON source types survive in some derived views, including grouped CSVs.
- */
-has_json_types?: boolean,
 /**
  * Data column ids in source order.
  */

@@ -349,7 +349,7 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
     source.write_text("".join(json.dumps({"message": text}) + "\n" for text in [expected, decoy, original]))
     owner = web.command("create_project", {"path": str(source)})["meta"]
     project_id, column = owner["id"], owner["columns"][0]["id"]
-    rule = {"flag": "critical", "tag": "review", "query": "", "cell": {"column": column, "value": original}}
+    rule = {"flag": "critical", "tag": original, "query": "", "cell": {"column": column, "value": original}}
     web.command("save_iocs", {"projectId": project_id, "entries": [{**rule, "pendingApply": True}], "expected": []})
     web.close_drawer()
     open_project(web, owner["name"])
@@ -357,17 +357,19 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
     try:
         _panel(web)
         _select_rule(web, 0)
-        field = web.node('textarea[aria-label="Rule value 1"]')
-        web.click(field)
-        web.script("const input=arguments[0];input.setSelectionRange(input.value.length,input.value.length);", field)
-        web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "x"})
+        for name in ("tag", "value"):
+            field = web.node(f'textarea[aria-label="Rule {name} 1"]')
+            web.click(field)
+            web.script("const input=arguments[0];input.setSelectionRange(input.value.length,input.value.length);", field)
+            web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "x"})
         _toggle_rule(web, 0)
         web.named("Save & apply", ".ioc-panel")
         _notice(web, "1 row annotated.", exact=False)
         saved = web.command("load_project", {"projectId": project_id}, request=True)["iocs"]
-        assert saved == [{**rule, "cell": {"column": column, "value": expected}}], saved
+        assert saved == [{**rule, "tag": expected, "cell": {"column": column, "value": expected}}], saved
         rows = web.command("query_project_rows", {"projectId": project_id, "limit": 10})["rows"]
         assert [row["flag"] for row in rows] == ["critical", "", ""], rows
+        assert rows[0]["tags"] == [expected], rows[0]
         report["ioc_line_endings"] = {"preserved_after_edit": True, "lf_control_unannotated": True}
     finally:
         discard = web.script("return [...document.querySelectorAll('.ioc-footer button')].some(e=>e.textContent.trim()==='Discard'&&!e.disabled);")

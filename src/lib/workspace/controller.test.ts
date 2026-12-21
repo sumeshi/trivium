@@ -493,9 +493,7 @@ test("restored annotation baselines cannot supersede a slow first query and disc
   let calls = 0;
   const { workspace, queries, cancelled } = setup({ queryProjectRows: () => { calls += 1; return gate.promise; } }, projectId);
   workspace.currentProjectId.set(null);
-  const observer = createWorkspaceAnnotationObserver(workspace, {
-    single: () => {}, bulk: () => { void queries.applyFilters(filters(), false, true); },
-  });
+  const observer = createWorkspaceAnnotationObserver(workspace, () => { void queries.applyFilters(filters(), false, true); });
   workspace.currentProjectId.set(projectId);
   workspace.scrollTop.set(6624);
   observer.initialize();

@@ -122,12 +122,12 @@ const Panel=await compileHeadless('annotations/IocRulesPanel');
 const panel=await mountHeadless(Panel);
 try{
  const id=get(editor.state).entries[0].id;
- const {editCellValue,pasteCellValue}=panel.$capture_state();
- editCellValue(id,get(editor.state).entries[0].cell,{value:'first\nsecondx',selectionStart:13});
+ const {editText,pasteText}=panel.$capture_state();
+ editText(id,'value',get(editor.state).entries[0].cell.value,{value:'first\nsecondx',selectionStart:13});
  assert.equal(get(editor.state).entries[0].cell.value,'first\r\nsecondx');
  let prevented=false;
  const ranges=[];
- pasteCellValue(id,get(editor.state).entries[0].cell,{
+ pasteText(id,'value',get(editor.state).entries[0].cell.value,{
   clipboardData:{getData:()=> '\rthird'},preventDefault:()=>{prevented=true;},
   currentTarget:{selectionStart:13,selectionEnd:13,setRangeText:(...range)=>ranges.push(range)},
  });
@@ -141,12 +141,12 @@ try{
 }finally{panel.$destroy();editor.dispose();}
 `));
 
-test('editing an imported multiline IOC query uses its original term and phrase boundaries', () => runSvelteTest(String.raw`
+test('editing imported IOC tags and queries preserves their line endings and phrase boundaries', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
 const {createIocEditor}=await import('./src/lib/annotations/iocEditor.ts');
 const {persistAndApplyIocRule}=await import('./src/lib/annotations/iocRules.ts');
 const raw='host:alpha\nmessage:"first\r\nsecond"';
-const rules=[{flag:'critical',tag:'review',query:raw,pendingApply:true}];
+const rules=[{flag:'critical',tag:'first\r\nsecond',query:raw,pendingApply:true}];
 const detail={project:{meta:{id:'case-a'}},columns:['host','message'],iocs:rules};
 const calls=[];
 const api={saveIocs:async args=>calls.push(['save',structuredClone(args)]),
@@ -159,7 +159,8 @@ const Panel=await compileHeadless('annotations/IocRulesPanel');
 const panel=await mountHeadless(Panel);
 try {
  const id=get(editor.state).entries[0].id;
- const {ruleText,editQuery,pasteQuery}=panel.$capture_state();
+ const {ruleText,editText,pasteText}=panel.$capture_state();
+ editText(id,'tag',rules[0].tag,{value:'first\nsecondx',selectionStart:13});
  const displayed='host:alpha\nmessage:"first\nsecond"';
  const at=displayed.lastIndexOf('\n');
  const input={value:displayed,selectionStart:at,selectionEnd:at};
@@ -167,11 +168,11 @@ try {
  const edited=displayed.slice(0,at)+'\n'+displayed.slice(at);
  input.value=edited;
  input.selectionStart=input.selectionEnd=at+1;
- editQuery(id,raw,input);
+ editText(id,'query',raw,input);
  const current=get(editor.state).entries[0].query;
  assert.equal(current,'host:alpha\nmessage:"first\n\r\nsecond"');
  const ranges=[];
- pasteQuery(id,current,{
+ pasteText(id,'query',current,{
   clipboardData:{getData:()=> '\r\nrefinement'},preventDefault(){},
   currentTarget:{selectionStart:edited.length,selectionEnd:edited.length,setRangeText:(...range)=>ranges.push(range)},
  });
@@ -181,5 +182,7 @@ try {
  const expected=current+'\r\nrefinement';
  assert.equal(calls[0][1].entries[0].query,expected);
  assert.equal(calls[1][1].search,expected);
+ assert.equal(calls[0][1].entries[0].tag,'first\r\nsecondx');
+ assert.deepEqual(calls[1][1].add_tags,['first\r\nsecondx']);
 }finally{panel.$destroy();editor.dispose();}
 `));

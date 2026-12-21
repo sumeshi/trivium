@@ -6,7 +6,7 @@ from pathlib import Path
 import statistics
 import uuid
 
-from checks.analysis.detail_timeline import _copy_audit, _copy_notice
+from checks.analysis.detail_timeline import _copy_audit, _copy_notice, _string_filter
 from checks.workspace.feedback import _clear, _settle
 from fixture_cleanup import delete_fixture_project
 from row_navigation import column_ids, open_project, wait_for
@@ -132,7 +132,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             lambda g: g["last"]["visible"] and g["last"]["clickable"], "last field actions remain reachable after copying")
         target = web.node('.row-detail-dialog [aria-label="Filter in last_field"]')
         web.tap(target)
-        web.applied(projectId=project_id, condition={"column": columns["last_field"], "op": "eq", "values": [last_value], "negated": False})
+        web.applied(projectId=project_id, condition=_string_filter(columns["last_field"], last_value))
         web.results(1)
         assert not web.script("return !!document.querySelector('.row-detail-dialog');")
         _clear(web, 2)

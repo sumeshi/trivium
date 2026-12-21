@@ -9,7 +9,7 @@
   import type { RenderSlot } from '../../table/renderSlots';
   import { trackColumnDrag, type ColumnDrop } from '../../columns/columnDrag';
   import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
-  import { copyText, type CellLiteral } from '../../ipcValues';
+  import type { CellLiteral } from '../../ipcValues';
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
   import { visibleColumnWidth } from '../../columns/columnAutoFit';
@@ -23,7 +23,7 @@
     MIN_MEMO_WIDTH, MIN_DATA_WIDTH, MAX_DATA_WIDTH, BUFFER,
   } from '../../table/state';
   import type { CachedRow, VirtualRow } from '../../table/state';
-  import type { CellKind, ColumnKind } from '../../types';
+  import type { Cell, ColumnKind } from '../../types';
   import type { SaveDateTimeFormat } from '../../backend';
   import { isRowSelected } from '../../table/selection';
   import CellContextMenu from './CellContextMenu.svelte';
@@ -77,9 +77,7 @@
     projectId: string;
     rowIndex: number;
     columnId: string;
-    preview: string;
-    truncated: boolean;
-    kind: CellKind;
+    preview: Cell | undefined;
     timeColumns: string[];
     validTimeColumns: string[];
     unloadedTimeColumns: string[];
@@ -322,9 +320,7 @@
       projectId,
       rowIndex: row.row_index,
       columnId: cell?.kind === 'missing' ? '' : column,
-      preview: copyText(cell),
-      truncated: cell?.truncated ?? false,
-      kind: cell?.kind ?? 'missing',
+      preview: cell,
       timeColumns,
       validTimeColumns: timeColumns.filter(candidate => row.cells[candidate]?.datetime_nanos != null),
       unloadedTimeColumns: timeColumns.filter(candidate => !Object.hasOwn(row.cells, candidate)),

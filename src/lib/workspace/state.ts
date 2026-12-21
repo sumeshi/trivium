@@ -1,5 +1,5 @@
 import { derived, get, writable } from "svelte/store";
-import type { ColumnMeta } from "../generated/engine";
+import type { AnnotationChange, ColumnMeta } from "../generated/engine";
 import type { AnnotationPatch, Backend } from "../backend";
 import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, QueryFilters } from "../types";
 import { createWorkspacePages } from "./pages.ts";
@@ -13,7 +13,7 @@ import { virtualWindow } from "../table/virtualScroll.ts";
 import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { showToast } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
-import { invalidateAnnotationAnalyses } from "../annotations/annotationVersions.ts";
+import { annotationVersions, invalidateAnnotationAnalyses } from "../annotations/annotationVersions.ts";
 import { emptyFilters, effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "../filters/searchScope.ts";
 import { normalizeFlag, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
@@ -82,6 +82,14 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
    * waiting for the debounce.
    */
   const appliedFilters = writable<QueryFilters>(emptyFilters());
+  const resultAnnotationVersion = writable(0);
+
+  function observeResultChange(change?: AnnotationChange): boolean {
+    const id = get(currentProjectId);
+    if (!id || !annotationChangeAffectsResult(get(appliedFilters), change)) return false;
+    resultAnnotationVersion.set(get(annotationVersions)[id] ?? 0);
+    return true;
+  }
 
   const sortKey = writable<string | null>(null);
   const sortDirection = writable<"asc" | "desc">("asc");
@@ -103,6 +111,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     viewGeneration.update((value) => value + 1);
     pendingAnnotations.clear();
     lastAnnotationRevision = -1;
+    resultAnnotationVersion.set(0);
     needsAnnotationRefresh = false;
     annotationBlockedPages.clear();
   }
@@ -273,7 +282,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     const projectId = get(currentProjectId);
     if (projectId) invalidateAnnotationAnalyses(projectId, revision);
     if (unseenChange) {
-      if (get(selectedCount) > 0 && annotationChangeAffectsResult(get(appliedFilters))) {
+      if (observeResultChange() && get(selectedCount) > 0) {
         selectionNeedsValidation.set(true);
       }
       resetPageCache();
@@ -551,6 +560,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     annotationRevision: () => lastAnnotationRevision,
     isAnnotationRevisionCurrent,
     observeAnnotationRevision,
+    observeResultChange,
+    resultAnnotationVersion: { subscribe: resultAnnotationVersion.subscribe },
     annotationRefreshRequested,
     updateCachedRow,
     viewportHeight,

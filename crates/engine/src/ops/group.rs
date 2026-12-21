@@ -105,11 +105,6 @@ enum Output {
     Csv,
 }
 
-fn group_type_column(meta: &ProjectMeta, levels: &[GroupGranularity]) -> Option<&'static str> {
-    json_kind::column(meta)
-        .filter(|_| levels.is_empty() || levels.contains(&GroupGranularity::Exact))
-}
-
 fn build_tree(
     store: &ProjectsStore,
     request: ResultRequest<GroupTreePayload>,
@@ -193,8 +188,7 @@ fn build_tree(
     );
     let mut projected = resolved.clone();
     projected.extend(time_column.iter().cloned());
-    let type_column = group_type_column(&source.meta, &payload.group_granularities);
-    projected.extend(type_column.map(str::to_owned));
+    projected.extend(json_kind::column(&source.meta).map(str::to_owned));
     let total = source.ids.len();
     let selected = SelectedRows::new(source.meta.total_records, &source.ids);
     let mut reader = source.selected_reader(&projected)?;
@@ -225,11 +219,7 @@ fn build_tree(
             if !selected.contains(row_index) {
                 continue;
             }
-            let types = if type_column.is_some() {
-                json_kind::Row::read(&source.meta, &batch.frame, row_idx)?
-            } else {
-                json_kind::Row::Csv
-            };
+            let types = json_kind::Row::read(&source.meta, &batch.frame, row_idx)?;
             for (index, (series, (granularity, format, field))) in
                 group_series.iter().zip(&levels).enumerate()
             {
@@ -260,10 +250,10 @@ fn build_tree(
                         tag: json_kind::CSV,
                     }
                 } else {
-                    let tag = if *granularity == GroupGranularity::Exact && !original.is_null() {
-                        types.get(field)
-                    } else {
+                    let tag = if original.is_null() {
                         json_kind::CSV
+                    } else {
+                        types.get(field)
                     };
                     let kind = key_kind(json_kind::cell_kind(tag, &value)?);
                     GroupValue {

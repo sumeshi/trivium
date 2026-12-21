@@ -69,6 +69,9 @@ impl PreparedNode {
         meta: &ProjectMeta,
         kinds: &mut Vec<ColumnMeta>,
     ) -> Result<bool, AppError> {
+        if meta.is_json() && matches!(self, Self::Group(_)) {
+            self.simplify_json_string_match();
+        }
         match self {
             Self::Format(format) => {
                 format.input = FormatInput::prepare(meta, &mut format.columns)?;

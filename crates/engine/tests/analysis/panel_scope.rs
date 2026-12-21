@@ -548,10 +548,9 @@ fn grouped_csv_only_quotes_strings_that_can_be_mistaken_for_json_values() {
     .unwrap()
     .meta;
     for project_id in [id, grouped.id] {
-        let detail =
-            ops::projects::load_project(&store, ops::projects::ProjectRequest { project_id })
-                .unwrap();
-        assert!(detail.has_json_types);
+        assert!(common::rows(&store, project_id)
+            .iter()
+            .all(|row| row.cells[&msg].json_string));
     }
     let destination = root.path().join("grouped.csv");
     ops::export::export_project(&store, serde_json::from_value(serde_json::json!({
@@ -655,9 +654,15 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
         for row in &rows {
             assert_eq!(comparison[row.row_index].cells[status], row.cells[status]);
         }
-        assert!(rows
-            .iter()
-            .all(|r| !r.cells[&view.columns[offset + 2].id].quoted));
+        for row in &rows {
+            assert!(row.cells[key].json_string);
+            for field in &view.columns {
+                if field.id != *status && field.id != *key {
+                    let cell = &row.cells[&field.id];
+                    assert!(!cell.json_string && !cell.quoted, "{}", field.label);
+                }
+            }
+        }
         let stats = ops::stats::column_stats(
             &store,
             serde_json::from_value(serde_json::json!({

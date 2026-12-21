@@ -6,7 +6,7 @@ globalThis.window={innerWidth:480,innerHeight:320};
 globalThis.__workspace={createReadScope:()=>({dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
 for(const [x,y,expected] of [[-1258,-80,[8,8]], [12,15,[12,15]], [460,300,[280,100]], [800,600,[292,112]]]) {
- const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:'value',kind:'string',x,y});
+ const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:{text:'value',kind:'string'},x,y});
  menu.$inject_state({menuEl:{getBoundingClientRect:()=>({width:180,height:200})}});
  menu.$capture_state().placeMenu();
  const {left,top}=menu.$capture_state();
@@ -40,7 +40,7 @@ globalThis.Node = class {};
 globalThis.document = {dispatchEvent: () => true, activeElement: null};
 globalThis.__workspace = {createReadScope: () => ({dispose(){}})};
 const Menu = await compileHeadless('table/CellContextMenu');
-const props = {projectId: 'case', rowIndex: 1, columnId: 'c1', preview: 'null', kind: 'null', x: 0, y: 0};
+const props = {projectId: 'case', rowIndex: 1, columnId: 'c1', preview: {text: null, kind: 'null'}, x: 0, y: 0};
 const menu = await mountHeadless(Menu, props);
 const buttons = ['Copy value', 'Show nearby events…'].map(label => Object.assign(new Node(), {
   label, focus() { document.activeElement = this; },
@@ -107,7 +107,7 @@ globalThis.HTMLElement=class {};
 globalThis.__workspace={backend:writable(null),projectDetail:writable({project:{meta:{id:'case'}}}),
  addFilterCondition(){},createReadScope:()=>({dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
-const props={projectId:'case',rowIndex:1,columnId:'c1',preview:'exact old value',truncated:false,kind:'string',x:0,y:0};
+const props={projectId:'case',rowIndex:1,columnId:'c1',preview:{text:'exact old value',kind:'string'},x:0,y:0};
 console.error=()=>{};let copies=0;
 for(const destroyed of [false,true])for(const failed of [false,true]){
  let release,begin;
@@ -130,7 +130,7 @@ assert.equal(copies,4);
 for(const [kind,preview,expected] of [['missing','',null],['string','',''],['null','null','null']]){
  const written=[];
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async text=>written.push(text)}}});
- const menu=await mountHeadless(Menu,{...props,kind,preview});
+ const menu=await mountHeadless(Menu,{...props,preview:{kind,text:preview}});
  let closed=false;const notifications=[];
  menu.$on('close',()=>{closed=true;});menu.$on('notify',event=>notifications.push(event.detail.message));
  await menu.$capture_state().copyValue({detail:1});
@@ -150,7 +150,7 @@ for(const [detail,destination,restoreFocus] of [[0,button,true],[0,body,true],[0
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard:{writeText:async()=>{
   document.activeElement=destination;
  }}}});
- const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:'value',kind:'string',x:0,y:0});
+ const menu=await mountHeadless(Menu,{projectId:'case',rowIndex:1,columnId:'c1',preview:{text:'value',kind:'string'},x:0,y:0});
  menu.$inject_state({menuEl:{contains:element=>element===button}});
  const closings=[];menu.$on('close',event=>closings.push(event.detail));
  document.activeElement=button;
@@ -168,26 +168,25 @@ globalThis.__workspace={backend:writable({getCell:args=>read(args)}),projectDeta
  addFilterCondition(){throw Error('must not filter or annotate');},
  createReadScope:()=>({run:(_key,api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
-const props={projectId:'case',rowIndex:91,columnId:'c000002',preview:'preview only',truncated:false,kind:'string',x:0,y:0};
+const props={projectId:'case',rowIndex:91,columnId:'c000002',x:0,y:0};
 for(const [kind,value] of [['string',''],['string','  -literal:a|b "quoted" C:\\Temp\\  '],
  ['array','["a|b", "C:\\Temp"]'],['object','{"name":"quoted value"}']]){
  read=()=>{throw Error('complete cells must not be fetched');};
- const menu=await mountHeadless(Menu,{...props,kind,preview:value});const events=[];
+ const menu=await mountHeadless(Menu,{...props,preview:{kind,text:value}});const events=[];
  menu.$on('close',()=>{events.push('close');menu.$set({projectId:'',columnId:''});});
  menu.$on('iocRule',event=>events.push(event.detail));
  await menu.$capture_state().createIocRule();
  assert.deepEqual(events,['close',{projectId:'case',columnId:'c000002',value,...(kind==='string'?{}:{kind})}]);
  menu.$destroy();
 }
-projectDetail.update(detail=>({...detail,has_json_types:true}));
-const plain=await mountHeadless(Menu,{...props,preview:'alpha'});
+const plain=await mountHeadless(Menu,{...props,preview:{text:'alpha',kind:'string',jsonString:true}});
 let rule;
 plain.$on('iocRule',event=>rule=event.detail);
 await plain.$capture_state().createIocRule();
 assert.deepEqual(rule,{projectId:'case',columnId:'c000002',value:'alpha',kind:'string'});
 plain.$destroy();
 for(const kind of ['null','missing']){
- const menu=await mountHeadless(Menu,{...props,kind});const events=[];
+ const menu=await mountHeadless(Menu,{...props,preview:{kind,text:null}});const events=[];
  menu.$on('iocRule',event=>events.push(event.detail));await menu.$capture_state().createIocRule();
  assert.deepEqual(events,[]);menu.$destroy();
 }
@@ -195,7 +194,7 @@ for(const outcome of ['success','empty','failed','missing','null','truncated','c
  projectDetail.set({project:{meta:{id:'case'}}});let resolve,reject;
  const pending=new Promise((yes,no)=>{resolve=yes;reject=no;});let requests=0;
  read=args=>{requests++;assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});return pending;};
- const menu=await mountHeadless(Menu,{...props,truncated:true});const events=[],notices=[];
+ const menu=await mountHeadless(Menu,{...props,preview:{text:'preview only',kind:'string',truncated:true}});const events=[],notices=[];
  menu.$on('iocRule',event=>events.push(event.detail));menu.$on('notify',event=>notices.push(event.detail));
  const creating=menu.$capture_state().createIocRule();assert.equal(requests,1);
  if(outcome==='closed')menu.$capture_state().close();
@@ -220,11 +219,11 @@ const conditions=createConditionState();
 const search=writable('previous query');
 let read;
 globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
- projectDetail:writable({project:{meta:{id:'case'}},has_json_types:true}),search,...conditions,
+ projectDetail:writable({project:{meta:{id:'case'}}}),search,...conditions,
  createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
-const props={projectId:'case',rowIndex:91,columnId:'c000002',kind:'string',x:0,y:0};
-const typed=await mountHeadless(Menu,{...props,preview:'1',truncated:false});
+const props={projectId:'case',rowIndex:91,columnId:'c000002',x:0,y:0};
+const typed=await mountHeadless(Menu,{...props,preview:{text:'1',kind:'string',jsonString:true}});
 typed.$on('close',()=>typed.$set({columnId:''}));
 await typed.$capture_state().applyFilter('eq');
 assert.deepEqual(get(conditions.conditionPayload),{kind:'and',children:[
@@ -236,7 +235,7 @@ for(const raw of ['https://example.com/path','-test','alpha|beta','@tag:review',
   assert.deepEqual(args,{projectId:'case',rowIndex:91,columnId:'c000002',requestId:'owned-read'});
   return {kind:'string',text:raw,truncated:false,length:raw.length};
  };
- const menu=await mountHeadless(Menu,{...props,preview:raw.slice(0,256),truncated:raw.length>256});
+ const menu=await mountHeadless(Menu,{...props,preview:{text:raw.slice(0,256),kind:'string',truncated:raw.length>256}});
  await menu.$capture_state().searchValue();
  assert.deepEqual(get(conditions.conditionPayload),{column:'',op:'contains',values:[raw],negated:false});
  assert.equal(get(search),'previous query');
@@ -247,7 +246,7 @@ const notices=[];
 for(const [kind,text] of [['null','null'],['missing',''],['string',' \t\r\n '],['string',' '.repeat(600)],
  ['string','あ'.repeat(24000)],['string',' '.repeat(65536)+'needle']]) {
  read=async ()=>({kind,text,truncated:false,length:text.length});
- const menu=await mountHeadless(Menu,{...props,kind,preview:text.slice(0,256),truncated:text.length>256});
+ const menu=await mountHeadless(Menu,{...props,preview:{kind,text:text.slice(0,256),truncated:text.length>256}});
  menu.$on('notify',event=>notices.push(event.detail.message));
  await menu.$capture_state().searchValue();
  assert.equal(get(conditions.conditionPayload),null);

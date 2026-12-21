@@ -9,6 +9,7 @@
   import TimeColumnSelect from '../analysis/TimeColumnSelect.svelte';
 
   export let projectId: string;
+  export let resultKey: string;
   export let column: string;
   export let value: string;
   export let kind: CellKind | undefined = undefined;
@@ -44,7 +45,7 @@
     );
   }
 
-  $: lookup(timeColumn, projectId, column, exactMatch(column, value, kind));
+  $: if (resultKey) lookup(timeColumn, projectId, column, exactMatch(column, value, kind));
 </script>
 
 <div class="time-source">

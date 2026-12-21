@@ -113,7 +113,7 @@ pub fn open_group_csv(
         |csv| {
             csv.write_record(&headers)
                 .map_err(|error| AppError::Other(error.into()))?;
-            let mut types = super::group_type_column(&source, &granularities).map(|_| Vec::new());
+            let mut types = json_kind::column(&source).map(|_| Vec::new());
             write_leaves(
                 csv,
                 &result.nodes,

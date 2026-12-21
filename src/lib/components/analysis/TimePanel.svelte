@@ -7,9 +7,8 @@
   import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
   import TimeColumnSelect from "./TimeColumnSelect.svelte";
   import TimeSpanList from "./TimeSpanList.svelte";
-  import { annotationVersions } from '../../table/state';
   import { useWorkspace } from "../../workspace/context";
-  const { appliedFilters, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
+  const { appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 
   export let open = false;
@@ -33,8 +32,7 @@
   $: timeColumns = $projectDetail?.columns ?? [];
   $: column = inputs.column;
   $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: annotationRevision = $annotationVersions[projectId] ?? 0;
-  $: scope = { projectId, annotationRevision, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
+  $: scope = { projectId, annotationRevision: $resultAnnotationVersion, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
 
   const ready = (value: number | null): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;

@@ -31,12 +31,16 @@ fn query_json(store: &ProjectsStore, id: Uuid) -> serde_json::Value {
 /// The list Cell DTO also carries the preview metadata.
 fn cell_json(text: Option<&str>, kind: &str) -> serde_json::Value {
     let length = text.map(|value| value.chars().count());
-    json!({
+    let mut cell = json!({
         "text": text,
         "kind": kind,
         "truncated": false,
         "length": length,
-    })
+    });
+    if kind == "string" {
+        cell["jsonString"] = json!(true);
+    }
+    cell
 }
 
 #[test]

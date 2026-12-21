@@ -40,7 +40,7 @@
   import { createWorkspaceQuery } from "../workspace/query";
   import { createWorkspaceNavigation } from "../workspace/navigation";
   import { createWorkspaceView } from "../workspace/view";
-  import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "../workspace/annotations";
+  import { createWorkspaceAnnotationObserver } from "../workspace/annotations";
   import type { ColumnDisplayFormat } from "../analysis/dateDisplay";
   import { acceptSavePreparation } from '../workspace/saveDrain';
   import type { NearbyIntent } from '../analysis/nearbyEvents';
@@ -383,12 +383,7 @@
     }, 50);
   };
 
-  const annotationObserver = createWorkspaceAnnotationObserver(workspace, {
-    bulk: queueAnnotationRefresh,
-    single: (change) => {
-      if (annotationChangeAffectsResult(get(appliedFilters), change)) queueAnnotationRefresh();
-    },
-  });
+  const annotationObserver = createWorkspaceAnnotationObserver(workspace, queueAnnotationRefresh);
 
   $: if (closing !== persistenceWasClosing) {
     persistenceWasClosing = closing;

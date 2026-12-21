@@ -4,7 +4,7 @@ import type { DetailTarget } from "./rowDetails";
 import { errorMessage } from "../errors.ts";
 
 export interface DetailResultScope {
-  /** Includes project, result generation, filters, sort and annotation version. */
+  /** Includes result generation, filters, sort and relevant annotation changes. */
   key: string;
   projectId: string;
   query: QuerySpec;

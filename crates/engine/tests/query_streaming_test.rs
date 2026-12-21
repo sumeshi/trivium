@@ -84,6 +84,41 @@ fn unscoped() -> Node {
 }
 
 #[test]
+fn only_ambiguous_json_strings_need_a_type_read_for_exact_matches() {
+    let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
+    let fixture = Fixture::new(
+        "jsonl",
+        r#"{"v":"alice"}
+{"v":"1"}
+{"v":1}
+{"v":null}
+{}"#,
+    );
+    let column = &fixture.columns["/v"];
+    for (value, exclude, expected) in [
+        ("alice", false, vec![0]),
+        ("alice", true, vec![1, 2, 3, 4]),
+        ("1", false, vec![1]),
+    ] {
+        let spec = serde_json::from_value(serde_json::json!({
+            "condition": {
+                "kind": if exclude { "or" } else { "and" },
+                "children": [
+                    {"column":column, "op":"kind", "values":["string"], "negated":exclude},
+                    {"column":column, "op":"eq", "values":[value], "negated":exclude}
+                ]
+            }
+        }))
+        .unwrap();
+        assert_eq!(fixture.query(spec, 0, 10), expected);
+        assert_eq!(
+            last_column_read_projection().len(),
+            if value == "1" { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
 fn persisted_unscoped_conditions_share_projection_for_query_export_bulk_and_locate() {
     let _serial = SERIAL.lock().unwrap_or_else(|error| error.into_inner());
     for (extension, contents, id_name, command_name, host_name) in [

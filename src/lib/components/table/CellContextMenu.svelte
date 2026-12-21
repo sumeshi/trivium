@@ -1,8 +1,8 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import type { CellKind } from '../../types';
+  import type { Cell } from '../../types';
 
-  import { cellLiteral, exactKind, type CellLiteral } from '../../ipcValues';
+  import { cellLiteral, copyText, exactKind, type CellLiteral } from '../../ipcValues';
   import { writeClipboard } from '../../utils/clipboard';
   import { fitsSearchLimit, normalizeSearchText } from '../../filters/searchScope';
   import { useWorkspace } from "../../workspace/context";
@@ -14,9 +14,7 @@
   export let projectId: string;
   export let rowIndex: number;
   export let columnId: string;
-  export let preview: string;
-  export let truncated: boolean;
-  export let kind: CellKind;
+  export let preview: Cell | undefined;
   export let x: number;
   export let y: number;
   export let timeColumns: readonly string[] = [];
@@ -38,8 +36,9 @@
   // A null/missing cell has no string value for an eq/ne condition, and the
   // evaluator intentionally treats null as non-matching. Do not offer a filter
   // that would silently match a literal "null" or empty string instead.
+  $: kind = preview?.kind ?? 'missing';
   $: filterable = kind !== 'null' && kind !== 'missing';
-  $: searchable = filterable && (truncated || Boolean(normalizeSearchText(preview)));
+  $: searchable = filterable && (preview?.truncated || Boolean(normalizeSearchText(copyText(preview))));
 
   onDestroy(() => {
     alive = false;
@@ -115,7 +114,7 @@
     if (busy || !current()) return;
     busy = true;
     try {
-      if (!truncated) return { value: preview, kind, current };
+      if (!preview?.truncated) return { value: copyText(preview), kind: exactKind(preview), current };
       const api = $backend;
       if (!api) throw new Error('The full cell value is unavailable.');
       const full = await reads.run('cell', api, requestId => api.getCell({ ...owner, requestId }));
@@ -123,7 +122,7 @@
       if (full.truncated || full.kind === 'null' || full.kind === 'missing' || typeof full.text !== 'string') {
         throw new Error('The full cell value is unavailable.');
       }
-      return { value: full.text, kind: full.kind, current };
+      return { value: full.text, kind: exactKind(full), current };
     } catch (error) {
       if (!current()) return;
       console.error(error);
@@ -154,7 +153,7 @@
     if (!filterable) return;
     const cell = await readValue();
     if (!cell?.current()) return;
-    const literal = cellLiteral(projectId, columnId, cell.value, exactKind(cell, !!$projectDetail?.has_json_types));
+    const literal = cellLiteral(projectId, columnId, cell.value, cell.kind);
     close();
     use(literal);
   };

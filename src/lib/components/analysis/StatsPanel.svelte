@@ -7,9 +7,8 @@
   import { createPanelRequest, shouldRequestPanel } from "../../panelRequest";
   import { shortTimelineLabel } from "../../analysis/timelineRange";
   import ValueCountList from "./ValueCountList.svelte";
-  import { annotationVersions } from '../../table/state';
   import { useWorkspace } from "../../workspace/context";
-  const { appliedFilters, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
+  const { appliedFilters, resultAnnotationVersion, backend, columnLabels, projectDetail, createReadScope } = useWorkspace();
   const reads = createReadScope();
 
   export let open = false;
@@ -42,8 +41,7 @@
 
   $: columns = $projectDetail?.columns ?? [];
   $: projectId = $projectDetail?.project.meta.id ?? "";
-  $: annotationRevision = $annotationVersions[projectId] ?? 0;
-  $: scope = { projectId, annotationRevision, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
+  $: scope = { projectId, annotationRevision: $resultAnnotationVersion, datetimeFormats: $projectDetail?.project.meta.datetime_formats ?? {} };
   $: kind = statsKey === lastStatsKey && stats?.column === column && stats.kind !== "null"
     ? stats.kind
     : $projectDetail?.column_kinds?.[column] ?? "";

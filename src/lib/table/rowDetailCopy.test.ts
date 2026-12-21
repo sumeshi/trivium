@@ -8,7 +8,6 @@ const copied=[];
 Object.defineProperty(globalThis,'navigator',{
   configurable:true,value:{clipboard:{writeText:async text=>{copied.push(text);}}}
 });
-globalThis.__annotations=writable({});
 const columns=['focus','hidden','empty','nullable','absent'];
 const projectDetail=writable({project:{meta:{id:'case-a'}},columns});
 const expandedCell=writable(null);
@@ -35,7 +34,7 @@ globalThis.__workspace={backend:writable({
   columnLabels:writable(new Map([['focus','Message'],['hidden','Hidden'],['empty','Empty'],['nullable','Nullable'],['absent','Absent']])),
   createReadScope:()=>({run:(_key,_api,request)=>request('detail-copy-owner'),cancelAll(){},dispose(){}}),
   appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
-  sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),totalFilteredRows:writable(2),
+  sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),resultAnnotationVersion:writable(0),totalFilteredRows:writable(2),
 };
 const Dialog=await compileHeadless('table/ExpandedCellDialog');
 async function open(rowIndex=91){

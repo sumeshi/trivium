@@ -55,7 +55,7 @@ for(const name of ['TimePanel','TimelinePanel']){
 }
 `));
 
-test('saving a datetime format renews analysis requests without replacing panel inputs', () => runSvelteTest(String.raw`
+test('analysis panels reload only for relevant format and annotation changes', () => runSvelteTest(String.raw`
 const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
 const {DEFAULT_TIME_ANALYSIS_INPUTS}=await import('./src/lib/analysis/analysisInputs.ts');
 const workspace=createWorkspaceController();
@@ -79,8 +79,12 @@ workspace.projectDetail.set({project:{meta:{id:'case'}},columns:['timestamp','ot
  column_kinds:{timestamp:'datetime',other:'string'}});
 const condition={column:'other',op:'ge',values:['2026-11-19T00:00:00Z'],negated:false};
 workspace.appliedFilters.set({search:'keep',searchColumns:['other'],flagFilter:'all',bookmarkedOnly:false,condition});
+workspace.currentProjectId.set('case');
 globalThis.__workspace=workspace;
-globalThis.__annotations=writable({});
+const {annotationVersions,markAnnotationsChanged}=await import('./src/lib/annotations/annotationVersions.ts');
+globalThis.__annotations=annotationVersions;
+const {createWorkspaceAnnotationObserver}=await import('./src/lib/workspace/annotations.ts');
+createWorkspaceAnnotationObserver(workspace,()=>{}).initialize();
 
 const names=['TimePanel','StatsPanel','TimelinePanel','GroupingPanel'];
 const timeInputs={...DEFAULT_TIME_ANALYSIS_INPUTS,column:'timestamp',gapSeconds:3};
@@ -132,6 +136,23 @@ try {
  workspace.projectDetail.update(detail=>({...detail,project:{meta:{...detail.project.meta,flagged_records:4}}}));
  await flush();await runTimers();
  assert.equal(reads.length,10,'unrelated metadata notification must not re-run analysis');
+ const finishReads=async()=>{
+  for(const request of reads.splice(0))request.resolve(result(request.kind,1));
+  await flush();
+ };
+ reads.length=0;
+ const bookmark={flag:'',previousFlag:'',bookmarked:true,bookmarkChanged:true,tagsChanged:false};
+ markAnnotationsChanged('case',bookmark,1);
+ await flush();await runTimers();
+ assert.deepEqual(reads.map(read=>read.kind),['timeline']);
+ await finishReads();
+ workspace.appliedFilters.update(filters=>({...filters,bookmarkedOnly:true}));
+ await flush();await runTimers();
+ await finishReads();
+ const unbookmark={...bookmark,bookmarked:false};
+ markAnnotationsChanged('case',unbookmark,2);
+ await flush();await runTimers();
+ assert.deepEqual(reads.map(read=>read.kind).sort(),['groups','histogram','stats','time','timeline']);
 } finally { for(const panel of panels)panel.$destroy();workspace.dispose(); }
 `));
 

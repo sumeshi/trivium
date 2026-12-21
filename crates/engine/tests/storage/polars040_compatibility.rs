@@ -75,8 +75,16 @@ fn polars040_projects_retain_exact_values_through_readers_and_queries() {
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/polars040/evidence.parquet");
     let original_bytes = fs::read(&fixture).unwrap();
-    let expected: Value =
+    let mut expected: Value =
         serde_json::from_str(include_str!("../fixtures/polars040/expected.json")).unwrap();
+    // The frozen JSONL fixture predates the per-cell string marker.
+    for row in expected["rows"].as_array_mut().unwrap() {
+        for cell in row["cells"].as_object_mut().unwrap().values_mut() {
+            if cell["kind"] == "string" {
+                cell["jsonString"] = Value::Bool(true);
+            }
+        }
+    }
     let columns: Vec<ColumnMeta> = serde_json::from_value(expected["columns"].clone()).unwrap();
     let mut projection: Vec<_> = columns.iter().map(|column| column.id.clone()).collect();
     projection

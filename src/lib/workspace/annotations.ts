@@ -6,11 +6,6 @@ import { FLAG_FILTER_VALUES, parseFlagFilter } from "../filters/flagFilters.ts";
 import { normalizeFlag } from "../table/state.ts";
 import type { WorkspaceController } from "./controller";
 
-interface AnnotationCallbacks {
-  single: (change?: AnnotationChange) => void;
-  bulk: () => void;
-}
-
 function conditionReadsTags(node: ConditionNode | null): boolean {
   if (!node) return false;
   return "tag" in node || ("children" in node && node.children.some(conditionReadsTags));
@@ -30,13 +25,13 @@ export function annotationChangeAffectsResult(filters: QueryFilters, change?: An
 }
 
 /** Observe only the active case's commits after setup. */
-export function createWorkspaceAnnotationObserver(workspace: WorkspaceController, callbacks: AnnotationCallbacks) {
+export function createWorkspaceAnnotationObserver(workspace: WorkspaceController, refresh: () => void) {
   let active = false;
   let disposed = false;
   const unsubscribe = annotationChanges.subscribe(event => {
     if (!active || !event || event.projectId !== get(workspace.currentProjectId)) return;
-    if (event.kind === "bulk") callbacks.bulk();
-    else callbacks.single(event.change);
+    const resultChanged = workspace.observeResultChange(event.kind === "single" ? event.change : undefined);
+    if (resultChanged || event.kind === "bulk") refresh();
   });
   workspace.onDispose(() => {
     disposed = true;

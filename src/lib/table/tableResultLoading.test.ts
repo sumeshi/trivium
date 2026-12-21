@@ -38,8 +38,8 @@ const rightClick=Object.assign(new MouseEvent(),{
 state.openCellMenu(rightClick,state.virtualRows[0].row,'pending');
 assert.equal(table.$capture_state().cellMenu,null,'an unfetched value cannot create an empty-string filter or IOC rule');
 state.openCellMenu(rightClick,state.virtualRows[0].row,'blank');
-assert.equal(table.$capture_state().cellMenu?.kind,'string');
-assert.equal(table.$capture_state().cellMenu?.preview,'','a fetched empty value still supports exact matching');
+assert.equal(table.$capture_state().cellMenu?.preview.kind,'string');
+assert.equal(table.$capture_state().cellMenu?.preview.text,'','a fetched empty value still supports exact matching');
 workspace.queryCountKnown.set(false);workspace.rowsCache.set(new Map());workspace.positionToRowIndex.set(new Map());
 workspace.queryError.set({page:0,message:'Invalid query'});await tick();
 state=table.$capture_state();

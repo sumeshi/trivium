@@ -53,6 +53,7 @@ fn counters_are_json_numbers_and_evidence_values_remain_exact_strings() {
         let cell = Cell {
             text: Some(text.into()),
             kind: trivium_engine::models::CellKind::String,
+            json_string: false,
             quoted: false,
             truncated: false,
             length: Some(text.chars().count()),

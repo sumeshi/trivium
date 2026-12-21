@@ -13,7 +13,7 @@
   import { useWorkspace } from '../../workspace/context';
   import { FLAG_OPTIONS } from '../../table/state';
   import type { IocEntry } from '../../types';
-  import type { IocCellMatch } from '../../generated/engine';
+  import { tagLabel } from '../../filters/tagSearch';
   import FlagSelect from './FlagSelect.svelte';
 
   const { iocEditor, projectDetail, currentProjectId, columnLabels } = useWorkspace();
@@ -50,20 +50,16 @@
     const text = entry.cell?.kind === 'string' ? JSON.stringify(entry.cell.value.slice(0, 180)) : entry.cell?.value ?? entry.query;
     return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
   };
-  const editCellValue = (id: string, cell: IocCellMatch, textarea: HTMLTextAreaElement) => {
-    iocEditor.updateCell(id, { value: ruleText.edit(cell.value, textarea) });
+  type TextField = 'query' | 'tag' | 'value';
+  const updateText = (id: string, field: TextField, value: string | undefined) => {
+    if (value === undefined) return;
+    if (field === 'value') iocEditor.updateCell(id, { value });
+    else iocEditor.update(id, field, value);
   };
-  const pasteCellValue = (id: string, cell: IocCellMatch, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const value = pastedTextareaText(cell.value, event);
-    if (value !== undefined) iocEditor.updateCell(id, { value });
-  };
-  const editQuery = (id: string, query: string, input: HTMLTextAreaElement) => {
-    iocEditor.update(id, 'query', ruleText.edit(query, input));
-  };
-  const pasteQuery = (id: string, query: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const value = pastedTextareaText(query, event);
-    if (value !== undefined) iocEditor.update(id, 'query', value);
-  };
+  const editText = (id: string, field: TextField, text: string, input: HTMLTextAreaElement) =>
+    updateText(id, field, ruleText.edit(text, input));
+  const pasteText = (id: string, field: TextField, text: string, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) =>
+    updateText(id, field, pastedTextareaText(text, event));
 
   export async function focusRule(id: string): Promise<void> {
     const index = get(editorState).entries.findIndex(entry => entry.id === id);
@@ -139,8 +135,12 @@
         <div class="ioc-labels">
           <span class="condition-count">Rule {activeIndex + 1}</span>
           <FlagSelect value={entry.flag} disabled={busy} on:change={event => iocEditor.update(id, 'flag', event.detail)} />
-          <input value={entry.tag} placeholder="Tag" aria-label={`Rule tag ${activeIndex + 1}`}
-            on:input={event => iocEditor.update(id, 'tag', event.currentTarget.value)} disabled={busy} />
+          <textarea rows={/[\r\n]/.test(entry.tag) ? 2 : 1} wrap="off" value={textForTextarea(entry.tag)}
+            placeholder="Tag" aria-label={`Rule tag ${activeIndex + 1}`}
+            on:beforeinput={ruleText.beforeInput}
+            on:input={event => editText(id, 'tag', entry.tag, event.currentTarget)}
+            on:copy={event => copyTextareaText(entry.tag, event)}
+            on:paste={event => pasteText(id, 'tag', entry.tag, event)} disabled={busy}></textarea>
         </div>
         <div class="ioc-rule-body">
         {#if entry.cell}
@@ -162,17 +162,17 @@
             aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
             title="Exact source text. Null and missing fields are excluded."
             on:beforeinput={ruleText.beforeInput}
-            on:input={event => editCellValue(id, cell, event.currentTarget)}
+            on:input={event => editText(id, 'value', cell.value, event.currentTarget)}
             on:copy={event => copyTextareaText(cell.value, event)}
-            on:paste={event => pasteCellValue(id, cell, event)} disabled={busy}></textarea>
+            on:paste={event => pasteText(id, 'value', cell.value, event)} disabled={busy}></textarea>
         {:else}
           <div class="ioc-query">
             <textarea rows="1" wrap="off" value={textForTextarea(entry.query)} placeholder="Search query" aria-label={`Rule query ${activeIndex + 1}`} title={SEARCH_SYNTAX_HELP}
               aria-invalid={activeProblem ? 'true' : undefined} aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
               on:beforeinput={ruleText.beforeInput}
-              on:input={event => editQuery(id, entry.query, event.currentTarget)}
+              on:input={event => editText(id, 'query', entry.query, event.currentTarget)}
               on:copy={event => copyTextareaText(entry.query, event)}
-              on:paste={event => pasteQuery(id, entry.query, event)} disabled={busy}></textarea>
+              on:paste={event => pasteText(id, 'query', entry.query, event)} disabled={busy}></textarea>
           </div>
         {/if}
         </div>
@@ -201,7 +201,7 @@
             <span class={`ioc-list-flag flag-${entry.flag}`} data-flag={entry.flag} title={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`} aria-label={flag?.label ?? `Invalid flag: ${entry.flag || '(empty)'}`}>{flag?.hint ?? '!'}</span>
             <span class="ioc-summary">
               <span class="ioc-rule-text">{summary(entry)}</span>
-              <span class="ioc-rule-meta">{entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}{entry.tag ? ` (tag: ${entry.tag})` : ''}{problem ? ' (needs attention)' : ''}</span>
+              <span class="ioc-rule-meta">{entry.cell ? `${$columnLabels.get(entry.cell.column) ?? entry.cell.column} equals` : 'Query'}{entry.tag ? ` (tag: ${tagLabel(entry.tag)})` : ''}{problem ? ' (needs attention)' : ''}</span>
             </span>
           </button>
           <div class="ioc-rule-actions">
@@ -265,12 +265,11 @@
   .ioc-labels :global(.flag-label) { font-size: 10.5px; text-transform: none; letter-spacing: 0; }
   .ioc-labels :global(.flag-select-menu) { min-width: 132px; border-radius: 4px; padding: 3px; }
   .ioc-labels :global(.flag-option) { padding: 5px 7px; gap: 6px; }
-  .ioc-labels input { width: 100%; }
   .ioc-cell-label { display: grid; grid-template-columns: auto minmax(0, 1fr) 82px; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
-  .ioc-editor input, .ioc-editor textarea, .ioc-editor select { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
-  .ioc-editor input:focus-visible, .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
+  .ioc-editor textarea, .ioc-editor select { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
+  .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
   .ioc-query { display: flex; align-items: flex-start; flex: 1; min-width: 0; }
-  .ioc-query textarea { font-family: inherit; line-height: 14px; resize: none; scrollbar-width: none; }
+  .ioc-labels textarea, .ioc-query textarea { font-family: inherit; line-height: 14px; resize: none; scrollbar-width: none; }
   .ioc-cell-value { flex: 1; min-height: 40px; resize: none; font-family: var(--font-mono); }
   .ioc-rule-actions { flex: 0 0 auto; gap: 3px; padding-right: 3px; }
   .ioc-apply, .ioc-rule-status { flex: 0 0 58px; color: var(--muted); font-size: 11px; }

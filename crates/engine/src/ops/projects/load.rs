@@ -50,7 +50,6 @@ pub fn load_project_with_job(
     job.check_cancelled()?;
     let annotations = crate::annotation_columns::annotation_sources(&meta);
     Ok(LoadProjectResponse {
-        has_json_types: crate::value_utils::json_kind::column(&meta).is_some(),
         columns: meta.column_ids(),
         annotation_source_columns: annotations.known,
         possible_annotation_columns: annotations.possible,

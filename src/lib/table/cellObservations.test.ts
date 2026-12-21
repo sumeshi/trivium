@@ -9,7 +9,7 @@ const api={groupTree:args=>new Promise(resolve=>pending.push({args,resolve}))};
 globalThis.__workspace={backend:writable(api),appliedFilters:writable(filters),columnFormats:writable({}),
  createReadScope:()=>({run:(_key,api,work)=>work('read'),cancelAll(){},dispose(){}})};
 const Panel=await compileHeadless('table/CellObservations');
-const panel=await mountHeadless(Panel,{projectId:'p',column:'ip',value:' 10.1.2.3 '});
+const panel=await mountHeadless(Panel,{projectId:'p',resultKey:'first',column:'ip',value:' 10.1.2.3 '});
 const flush=async()=>{for(let i=0;i<5;i++)await tick();};
 try{
  assert.equal(pending.length,0);
@@ -27,6 +27,8 @@ try{
  assert.deepEqual(pending[3].args.condition.children[1].children[1].values,['int']);
  pending[3].resolve({nodes:[{count:1}]});pending[2].resolve({nodes:[{count:8}]});await flush();
  assert.equal(panel.$capture_state().result.count,1);
+ panel.$set({resultKey:'changed'});await flush();
+ assert.equal(pending[4].args.timeColumn,'received','refresh without resetting the selected time');
  panel.$set({timeColumn:null});await flush();
  assert.equal(panel.$capture_state().result,undefined);
 }finally{panel.$destroy();}

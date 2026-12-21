@@ -2,7 +2,7 @@
   import Icon from '../Icon.svelte';
   import PanelAction from '../PanelAction.svelte';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
-  import { get } from 'svelte/store';
+  import { derived, get } from 'svelte/store';
   import { errorMessage } from '../../errors';
   import { isHistoryShortcut, isTabKey } from '../../utils/keyboard';
   import { cellLiteral, displayText, exactKind, type CellLiteral } from '../../ipcValues';
@@ -18,12 +18,11 @@
   import BookmarkIcon from '../annotations/BookmarkIcon.svelte';
   import CellObservations from './CellObservations.svelte';
   import { normalizeRow } from '../../table/state';
-  import { annotationVersions } from '../../annotations/annotationVersions';
 
   const {
     backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
-    viewGeneration, totalFilteredRows, saveAnnotation,
+    viewGeneration, totalFilteredRows, resultAnnotationVersion, saveAnnotation,
   } = useWorkspace();
   export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
@@ -50,14 +49,14 @@
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
   let navigationScope: DetailResultScope | null = null;
   $: detailFileName = $projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details';
-  const resultScopeKey = (projectId: string) => JSON.stringify([
-    projectId, $viewGeneration, $appliedFilters, $sortKey, $sortDirection,
-    $annotationVersions[projectId] ?? 0,
-  ]);
+  const resultScopeKey = derived(
+    [viewGeneration, appliedFilters, sortKey, sortDirection, resultAnnotationVersion],
+    values => JSON.stringify(values),
+  );
 
   const navigation = createRowDetailsNavigation({
     current: () => $expandedCell && navigationScope ? {
-      scope: resultScopeKey($expandedCell.projectId), projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex,
+      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex,
     } : null,
     locate: (scope, rowIndex) => {
       const api = $backend;
@@ -232,8 +231,7 @@
     ? `${$expandedCell.projectId}\u0000${$expandedCell.rowIndex}\u0000${$expandedCell.columnId}` : '';
   $: navigationScope = $expandedCell && $projectDetail?.project.meta.id === $expandedCell.projectId ? {
     projectId: $expandedCell.projectId,
-    key: JSON.stringify([$expandedCell.projectId, $viewGeneration, $appliedFilters, $sortKey, $sortDirection,
-      $annotationVersions[$expandedCell.projectId] ?? 0]),
+    key: $resultScopeKey,
     total: $totalFilteredRows,
     query: { ...structuredClone($appliedFilters), sortKey: $sortKey, sortDirection: $sortDirection },
   } : null;
@@ -333,7 +331,7 @@
     const cell = loadedValue(column);
     const value = detailFilterValue(cell);
     if (!target || value === null || target.projectId !== $projectDetail?.project.meta.id) return;
-    addFilterCondition(column, 'eq', value, exactKind(cell, !!$projectDetail?.has_json_types));
+    addFilterCondition(column, 'eq', value, exactKind(cell));
     closeCell();
   };
   const createIocField = (column: string) => {
@@ -342,7 +340,7 @@
     const value = detailFilterValue(cell);
     if (!alive || !target || value === null || target.projectId !== $projectDetail?.project.meta.id
       || loadedKey !== `${target.projectId}\u0000${target.rowIndex}\u0000${target.columnId}`) return;
-    const payload = cellLiteral(target.projectId, column, value, exactKind(cell, !!$projectDetail?.has_json_types));
+    const payload = cellLiteral(target.projectId, column, value, exactKind(cell));
     closeCell();
     dispatch('iocRule', payload);
   };
@@ -456,10 +454,9 @@
                 {@const text = detailFilterValue(value)}
                 {#if text !== null}
                   <dd class="observations">
-                    {#key sourceKey + navigationScope.key}
-                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value, !!$projectDetail?.has_json_types)}
-                        on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail }); }} />
-                    {/key}
+                    <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
+                      resultKey={navigationScope.key}
+                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail }); }} />
                   </dd>
                 {/if}
               {/if}

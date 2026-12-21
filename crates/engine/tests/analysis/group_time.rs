@@ -116,6 +116,18 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
     let (root, store, id, ids) = setup(&rows);
     let parent = common::id(&ids, "/parent");
     let timestamp = common::id(&ids, "/ts");
+    let days = ops::group::group_tree(
+        &store,
+        payload(id, vec![timestamp.clone()], vec![GroupGranularity::Day]),
+    )
+    .unwrap();
+    for node in &days.nodes {
+        let raw_string = node.range.is_none() && !node.value.is_null();
+        assert_eq!(
+            node.value_kind,
+            raw_string.then_some(trivium_engine::models::CellKind::String)
+        );
+    }
     let response = ops::group::group_tree(
         &store,
         payload(

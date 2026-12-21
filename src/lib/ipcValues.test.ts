@@ -11,13 +11,13 @@ import {
 import type { Cell, ProjectRow } from "./types";
 
 test("typed string decoration never becomes source text", () => {
-  const cell: Cell = { text: "1", kind: "string", quoted: true, truncated: false, length: 1 };
+  const cell: Cell = { text: "1", kind: "string", jsonString: true, quoted: true, truncated: false, length: 1 };
   assert.equal(buildCellCaches({ code: cell }).displayCache.code, '"1"');
   assert.equal(copyText(cell), "1");
-  assert.equal(exactKind(cell, true), "string");
+  assert.equal(exactKind(cell), "string");
   const plain = { ...cell, quoted: false, text: "alpha" };
-  assert.equal(exactKind(plain, true), "string");
-  assert.equal(exactKind(plain, false), undefined);
+  assert.equal(exactKind(plain), "string");
+  assert.equal(exactKind({ ...plain, jsonString: false }), undefined);
   assert.equal(displayText({ ...cell, quoted: false }), "1");
 });
 

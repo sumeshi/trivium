@@ -15,6 +15,13 @@ from runtime import context_click
 CELL_SEARCH_QUERY = 'evidence-alpha | "evidence\nkeep"'
 
 
+def _string_filter(column: str, value: str, *, exclude: bool = False) -> dict:
+    return {"kind": "or" if exclude else "and", "children": [
+        {"column": column, "op": "ne" if exclude else "eq", "values": [value], "negated": False},
+        {"column": column, "op": "kind", "values": ["string"], "negated": exclude},
+    ]}
+
+
 def _field(web, column_id: str):
     return web.node(f'.row-detail-field[data-column-id="{column_id}"]')
 
@@ -253,7 +260,7 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     web.named("Previous row", ".row-detail-navigation")
     _detail_position(web, filename, 1, total, 1)
     web.named("Filter in message", ".row-detail-dialog")
-    web.applied(projectId=project_id, condition={"column": columns["message"], "op": "eq", "values": [message], "negated": False})
+    web.applied(projectId=project_id, condition=_string_filter(columns["message"], message))
     web.results(1)
     assert not web.script("return !!document.querySelector('.row-detail-dialog');")
     _clear(web, total)
@@ -263,7 +270,7 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
         lambda value: value == message, "visible long field finishes laying out before clicking another field")
     _settle(web)
     web.named("Filter in empty", ".row-detail-dialog")
-    web.applied(projectId=project_id, condition={"column": columns["empty"], "op": "eq", "values": [""], "negated": False})
+    web.applied(projectId=project_id, condition=_string_filter(columns["empty"], ""))
     web.results(1)
     _clear(web, total)
     _scope(web, "nullable")
@@ -275,7 +282,7 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     assert not web.script("return !!document.querySelector('.row-detail-dialog');"), "A context click must not open row details"
     labels = web.script("return [...document.querySelectorAll('.cell-context-menu [role=menuitem]')].map(e=>e.textContent.trim());")
     assert "Search" in labels and "View details" not in labels, labels
-    filter_out = {"column": columns["message"], "op": "ne", "values": [message], "negated": False}
+    filter_out = _string_filter(columns["message"], message, exclude=True)
     web.named("Filter out", '[aria-label="Cell actions"]')
     web.applied(projectId=project_id, condition=filter_out)
     web.results(total - 1)

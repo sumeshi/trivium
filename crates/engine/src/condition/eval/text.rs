@@ -7,6 +7,30 @@ pub(crate) struct ExactText<'a> {
 }
 
 impl PreparedNode {
+    /// Only a JSON string can have text such as "alice". Keep the editable
+    /// rule intact and drop the redundant type read from the execution plan.
+    pub(super) fn simplify_json_string_match(&mut self) {
+        let Some(ExactText {
+            values,
+            kinds: Some(kinds),
+            ..
+        }) = self.exact_text_comparison()
+        else {
+            return;
+        };
+        if !kinds.iter().any(|kind| kind == "string")
+            || values
+                .iter()
+                .any(|text| crate::value_utils::json_kind::literal_kind(text).is_some())
+        {
+            return;
+        }
+        if let Self::Group(group) = self {
+            let kind_first = matches!(&group.children[0], Self::Condition(c) if c.op == Op::Kind);
+            *self = group.children.swap_remove(usize::from(kind_first));
+        }
+    }
+
     pub(crate) fn contains_text_group(&self) -> Option<(GroupKind, &[PreparedNode])> {
         match self {
             Self::Condition(condition) if condition.op == Op::Contains => {

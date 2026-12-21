@@ -80,7 +80,7 @@ def _invalid_ioc_flags(web, data, case: dict, source: Path, root: Path, original
     _assert_rule_switch(web, 0, False)
     _assert_rule_saved(web, 1)
     _select_rule(web, 1)
-    web.write('input[aria-label="Rule tag 2"]', "needs correction")
+    web.write('[aria-label="Rule tag 2"]', "needs correction")
     web.named("Save rules", ".ioc-panel")
     wait_for(lambda: web.script("return document.querySelector('.ioc-panel [role=alert]')?.textContent??'';"),
              lambda text: "rule 2" in text and "critcal" in text, "invalid stored flags require an explicit correction before saving")
@@ -238,7 +238,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         assert [row["flag"] for row in original] == ["safe", "", ""], original
         _open_iocs(web)
         web.named("Add rule", ".ioc-panel")
-        web.write('input[aria-label="Rule tag 1"]', "IOC")
+        web.write('[aria-label="Rule tag 1"]', "IOC")
         web.write('[aria-label="Rule query 1"]', "message:beacon")
         assert _rule_selected(web, 0), "A new rule is selected for application on save"
         _assert_rule_switch(web, 0, True)
