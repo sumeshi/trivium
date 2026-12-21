@@ -36,7 +36,7 @@ test("group ordering sorts siblings by name or count without flattening or chang
 });
 
 test("equal text with different JSON types has distinct paths and restores the selected type", () => {
-  const values = (["string", "int"] as const).map(valueKind => ({ ...node("9007199254740993"), valueKind }));
+  const values = (["string", "int"] as const).map(valueKind => ({ ...node("9007199254740993"), valueKind, ...(valueKind === "string" && { quoted: true }) }));
   assert.notEqual(groupPathKey([values[0]]), groupPathKey([values[1]]));
   assert.deepEqual(sortGroupTree(values, "name", "asc").map(groupDisplayValue), ["9007199254740993", '"9007199254740993"']);
   const state = createConditionState();
@@ -334,13 +334,13 @@ test("statistics keep the entire typed match when a saved group is shortened or 
     state.filterByValue("id", "1", "int");
     if (!groupFirst) group();
     state.filterByValue("id", "1", "int");
-    assert.equal(get(state.conditionTree).children.length, 4);
+    assert.equal(get(state.conditionTree).children.length, 3);
     const restored = createConditionState();
     restored.restoreViewConditions(structuredClone(get(state.conditionTree)));
     restored.restoreGroupFilter(state.snapshotGroupFilter());
     assert.ok(restored.snapshotGroupFilter());
     const typed = [
-      { column: "id", op: "in", values: ["1"], negated: false },
+      { column: "id", op: "eq", values: ["1"], negated: false },
       { column: "id", op: "kind", values: ["int"], negated: false },
     ];
     restored.filterByGroupPath(["host"], [node("a")]);

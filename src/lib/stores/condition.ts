@@ -7,7 +7,7 @@ import type { GroupFilterSnapshot, GroupSelection, SavedGroupFilter } from "../a
 import type { FormatDefinition } from "../patterns/formats";
 import { isFormatDefinition, formatDefinitionKey } from "../patterns/formats.ts";
 import {
-  appendFilterCondition, appendConditionsAnd, literalRules,
+  appendConditionsAnd, literalRules,
   type FilterConditionOp,
 } from "../filters/conditionFilters.ts";
 
@@ -288,7 +288,7 @@ export function createConditionState(scope: {
 
   /** Drilldowns narrow the current expression while keeping literal values whole. */
   function filterByValue(column: string, value: string, kind?: CellKind): void {
-    narrow(literalRules(column, value, "in", kind));
+    addFilterCondition(column, "eq", value, kind);
   }
 
   /** Tags are literal annotation values, independent of the text search scope. */
@@ -315,6 +315,7 @@ export function createConditionState(scope: {
       path: path.map(node => ({
         label: node.label, value: node.value === null ? null : node.label, count: node.count, children: [],
         ...(node.valueKind ? { valueKind: node.valueKind } : {}),
+        ...(node.quoted ? { quoted: true } : {}),
         ...(node.range ? { range: { ...node.range } } : {}),
       })),
     };
@@ -379,7 +380,11 @@ export function createConditionState(scope: {
     value: string,
     kind?: CellKind
   ): void {
-    conditionTree.update((root) => appendFilterCondition(root, column, op, value, kind));
+    const rules = literalRules(column, value, op, kind);
+    // Exclude the pair only when both the text and the type match.
+    narrow(op === "ne" && rules.length > 1
+      ? [{ ...groupNode(), kind: "or", children: rules }]
+      : rules);
   }
 
   /** Add a range; subsequent adjustments replace only this control's own range. */

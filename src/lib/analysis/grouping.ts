@@ -65,7 +65,7 @@ export function groupPathKey(path: GroupTreeNode[]): string {
 export function groupDisplayValue(node: GroupTreeNode): string {
   const missing = "(missing / null)";
   if (isMissingGroup(node)) return missing;
-  return exactValueLabel(node.label, "(empty string)", missing, node.valueKind);
+  return exactValueLabel(node.label, "(empty string)", missing, node);
 }
 
 /** Sort siblings before paging, retaining original values and path identities. */

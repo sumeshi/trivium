@@ -6,7 +6,68 @@ use crate::{
     jobs::JobContext,
 };
 
-use super::EVAL_BATCH_ROWS;
+use super::{formats::SourceInputs, EVAL_BATCH_ROWS};
+
+/// A single exact comparison binds one column. Only matching text needs
+/// a type check, and nulls become false before negating the predicate.
+pub(super) fn evaluate_exact(
+    node: &PreparedNode,
+    required: &[(&str, &Series)],
+    df: &DataFrame,
+    inputs: &SourceInputs,
+    row_offset: usize,
+    eligible: Option<&[bool]>,
+    job: &JobContext,
+) -> Result<Option<Vec<bool>>, AppError> {
+    let ([(_name, series)], Some(exact)) = (required, node.exact_text_comparison()) else {
+        return Ok(None);
+    };
+    let Ok(strings) = series.str() else {
+        return Ok(None);
+    };
+    job.check_cancelled()?;
+    let mut mask = vec![false; df.height()];
+    for value in exact.values {
+        job.check_cancelled()?;
+        let equal = strings.equal(value.as_str());
+        for (index, matches) in equal.iter().enumerate() {
+            mask[index] |= matches.unwrap_or(false);
+        }
+    }
+    if let Some(kinds) = exact.kinds {
+        let mut inputs = inputs.bind(df)?;
+        for (index, matched) in mask.iter_mut().enumerate() {
+            if index.is_multiple_of(EVAL_BATCH_ROWS) {
+                job.check_cancelled()?;
+            }
+            if *matched && eligible.is_none_or(|rows| rows[index]) {
+                let source = inputs.row(index, row_offset + index)?;
+                let kind = source
+                    .kinds
+                    .first()
+                    .ok_or_else(|| AppError::Message("Missing column type information.".into()))?;
+                *matched = kinds.iter().any(|value| value == kind);
+            }
+        }
+    }
+    if exact.inverted {
+        for matched in &mut mask {
+            *matched = !*matched;
+        }
+    }
+    if let Some(eligible) = eligible {
+        for (matched, eligible) in mask.iter_mut().zip(eligible) {
+            *matched &= *eligible;
+        }
+    }
+    #[cfg(feature = "test-support")]
+    crate::value_utils::record_stringified_column_count(
+        _name,
+        (series.len() - series.null_count()) as u64,
+    );
+    job.check_cancelled()?;
+    Ok(Some(mask))
+}
 
 /// Reuse the same string scan for a literal and a flat AND/OR of literals.
 /// Other predicates and mixed/nested groups stay with the general evaluator.

@@ -140,8 +140,8 @@ def _condition(columns: dict[str, str], path, base=None):
     children = [] if base is None else [base]
     for name, value in path:
         children.append({"column": columns[name], "op": "eq", "values": [value], "negated": False})
-        if name == "large":
-            children.append({"column": columns[name], "op": "kind", "values": ["int"], "negated": False})
+        kind = "int" if name == "large" else "string"
+        children.append({"column": columns[name], "op": "kind", "values": [kind], "negated": False})
     return None if not children else children[0] if len(children) == 1 else {"kind": "and", "children": children}
 
 
@@ -487,7 +487,7 @@ def verify_grouping(web, data, root: Path, evidence: Path, report: dict) -> None
                  lambda value: value == "true", "the selected Groups path opens its Filter Rules")
         assert web.query()["condition"] == _condition(columns, path[:1], original_or)
         managed = web.script("return [...document.querySelectorAll('.managed-rule')].map(e=>({text:e.textContent,controls:e.querySelectorAll('input,select,button').length}));")
-        assert len(managed) == 1 and managed[0]["controls"] == 0, "Group predicates are identified and read-only until converted"
+        assert len(managed) == 2 and all(rule["controls"] == 0 for rule in managed), "Group predicates are identified and read-only until converted"
         assert "Group" in managed[0]["text"] and "alpha" in managed[0]["text"], managed
         web.screenshot(evidence / "group-managed-rules.png")
         connectors = web.script("const control=document.querySelector('.condition-row .condition-value[aria-label=\"Value\"]');return [...document.querySelectorAll('.condition-connector')].map(e=>({font:parseFloat(getComputedStyle(e).fontSize),control:parseFloat(getComputedStyle(control).fontSize),weight:Number(getComputedStyle(e).fontWeight)}));")

@@ -122,6 +122,18 @@ export function iocEntryError(entry: IocEntry, columns?: ReadonlySet<string>): s
   } catch (error) { return error instanceof Error ? error.message.replace(/^IOC rule 1: /, "") : "Invalid IOC rule."; }
 }
 
+/** Editor updates replace the edited entry. Changing projects replaces the validator. */
+export function createIocValidator(columns: ReadonlySet<string>) {
+  const errors = new WeakMap<IocEntry, string | null>();
+  return (entry: IocEntry) => {
+    const previous = errors.get(entry);
+    if (previous !== undefined) return previous;
+    const error = iocEntryError(entry, columns);
+    errors.set(entry, error);
+    return error;
+  };
+}
+
 /** IOC rules use the normal bulk preview/apply transaction, never a live overlay. */
 export function iocBulkArgs(projectId: string, entry: IocEntry): BulkAnnotateArgs {
   const rule = prepareIocEntry(entry);

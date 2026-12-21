@@ -1,108 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { get } from "svelte/store";
+import { createConditionState, presetCondition } from "../stores/condition.ts";
+import { exactMatch } from "./conditionFilters.ts";
 
-import { appendFilterCondition } from "./conditionFilters.ts";
-import type { EditorGroup } from "../stores/condition.ts";
-
-const group = (
-  kind: "and" | "or",
-  children: EditorGroup["children"] = []
-): EditorGroup => ({
-  type: "group",
-  id: "root",
-  kind,
-  collapsed: false,
-  children,
+test("cell and statistics filters share one literal even after editing its value", () => {
+  const column = "message";
+  const value = 'cmd: "C:\\Program Files\\tool.exe", --flag=\'a:b\'';
+  for (const first of ["cell", "stats"]) {
+    const state = createConditionState();
+    const cell = () => state.addFilterCondition(column, "eq", value, "string");
+    const stats = () => state.filterByValue(column, value, "string");
+    (first === "cell" ? cell : stats)();
+    const tree = get(state.conditionTree);
+    cell();
+    stats();
+    assert.equal(get(state.conditionTree), tree);
+    assert.deepEqual(get(state.conditionPayload), exactMatch(column, value, "string"));
+    state.patchCondition(tree.children[0].id, { value: "1", exact: false });
+    assert.deepEqual(get(state.conditionPayload), exactMatch(column, "1", "string"));
+  }
 });
 
-const idFactory = () => {
-  let next = 0;
-  return () => {
-    next += 1;
-    return `generated-${next}`;
-  };
-};
-
-test("an AND root receives the condition and keeps its existing children", () => {
-  const root = group("and");
-  root.children.push({
-    type: "condition",
-    id: "existing",
-    column: "message",
-    op: "contains",
-    value: "error",
-    negated: false,
-  });
-
-  const next = appendFilterCondition(root, "path", "eq", "C:\\logs\\a.txt", undefined, idFactory());
-
-  assert.equal(next.kind, "and");
-  assert.equal(next.id, "root");
-  assert.equal(next.children.length, 2);
-  assert.deepEqual(next.children[0], root.children[0]);
-  assert.deepEqual(next.children[1], {
-    type: "condition",
-    id: "generated-1",
-    column: "path",
-    op: "eq",
-    value: "C:\\logs\\a.txt",
-    exact: true,
-    negated: false,
-  });
-  // The stored editor tree is not mutated in place.
-  assert.equal(root.children.length, 1);
-});
-
-test("an OR root is wrapped in AND so the existing tree keeps its meaning", () => {
-  const root = group("or");
-  root.children.push({
-    type: "condition",
-    id: "existing",
-    column: "status",
-    op: "eq",
-    value: "failed",
-    exact: true,
-    negated: false,
-  });
-
-  const next = appendFilterCondition(root, "user", "ne", "service:worker", undefined, idFactory());
-
-  assert.equal(next.kind, "and");
-  assert.equal(next.id, "root");
-  assert.equal(next.children.length, 2);
-
-  const wrapped = next.children[0];
-  assert.equal(wrapped.type, "group");
-  assert.equal(wrapped.type === "group" ? wrapped.kind : null, "or");
-  assert.deepEqual(
-    wrapped.type === "group" ? wrapped.children : [],
-    root.children
-  );
-
-  assert.deepEqual(next.children[1], {
-    type: "condition",
-    id: "generated-1",
-    column: "user",
-    op: "ne",
-    value: "service:worker",
-    exact: true,
-    negated: false,
-  });
-});
-
-test("quotes, colons and backslashes stay in the value field", () => {
-  const value = 'cmd: "C:\\Program Files\\tool.exe" --flag=\'a:b\'';
-  const next = appendFilterCondition(group("and"), "command_line", "eq", value, undefined, idFactory());
-  const leaf = next.children[0];
-
-  assert.equal(leaf.type, "condition");
-  if (leaf.type !== "condition") return;
-  assert.equal(leaf.column, "command_line");
-  assert.equal(leaf.value, value);
-  assert.equal(leaf.op, "eq");
-  assert.equal(leaf.exact, true);
-  // The value is not escaped, split or joined with a column/operator string.
-  assert.equal(leaf.value.includes(": "), true);
-  assert.equal(leaf.value.includes("\\"), true);
-  assert.equal(leaf.value.includes('"'), true);
+test("repeating Filter out keeps one exclusion outside the original OR", () => {
+  const state = createConditionState();
+  const original = { kind: "or" as const, children: [exactMatch("host", "a"), exactMatch("host", "b")] };
+  state.conditionTree.set(presetCondition(original)!);
+  const exclude = () => state.addFilterCondition("code", "ne", "1", "int");
+  exclude();
+  const tree = get(state.conditionTree);
+  exclude();
+  assert.equal(get(state.conditionTree), tree);
+  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [
+    original, { kind: "or", children: [
+      { column: "code", op: "ne", values: ["1"], negated: false },
+      { column: "code", op: "kind", values: ["int"], negated: true },
+    ] },
+  ] });
 });

@@ -16,8 +16,10 @@ export function cellLiteral(projectId: string, columnId: string, value: string, 
 }
 
 /** Render exact-value labels without hiding whitespace or colliding with placeholders. */
-export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string, kind?: CellKind): string {
-  if (kind) return kind === "string" ? JSON.stringify(value) : value;
+export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string,
+  source?: { valueKind?: CellKind; quoted?: boolean }): string {
+  if (source?.quoted) return JSON.stringify(value);
+  if (source?.valueKind && source.valueKind !== "string") return value;
   if (value === "") return emptyLabel;
   const trimmed = value.trim();
   if (trimmed !== value || trimmed === emptyLabel || trimmed === reservedLabel || trimmed.startsWith('"')

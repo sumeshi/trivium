@@ -120,6 +120,18 @@ test('Save normalizes existing definitions without reapplying them', async () =>
   f.editor.dispose();
 });
 
+test('saving padding-only changes clears the draft without rewriting or applying the rule', async () => {
+  const f = fixture();
+  const id = get(f.editor.state).entries[0].id!;
+  f.editor.update(id, 'tag', stored.tag + ' ');
+  f.editor.update(id, 'query', ' ' + stored.query);
+  assert.equal(await f.editor.save(), true);
+  assert.equal(f.editor.hasUnsavedChanges(), false);
+  assert.deepEqual(get(f.editor.state).entries, [{ ...stored, id }]);
+  assert.deepEqual(f.calls, []);
+  f.editor.dispose();
+});
+
 test('blanking a saved untagged rule cannot delete it during Save or omit it from Export', async () => {
   const untagged = { ...stored, tag: '' };
   const f = fixture({}, [untagged]);
@@ -332,7 +344,15 @@ test('saving with the new rule unchecked retains a pending rule without annotati
   f.editor.selectForApply(newId, false);
   assert.equal(await f.editor.save(), true);
   assert.deepEqual(f.calls.map(call => call.name), ['save']);
+  const pending = get(f.editor.state).entries.at(-1)!;
+  assert.equal(pending.pendingApply, true);
+  f.editor.remove(pending.id!);
+  const restored = f.editor.addCell('c000001', 'literal');
+  f.editor.selectForApply(restored, false);
+  assert.equal(await f.editor.save(), true);
+  assert.equal(f.editor.hasUnsavedChanges(), false);
   assert.equal(get(f.editor.state).entries.at(-1)?.pendingApply, true);
+  assert.equal(f.calls.length, 1);
   f.editor.dispose();
 });
 

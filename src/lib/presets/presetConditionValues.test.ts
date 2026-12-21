@@ -28,9 +28,7 @@ test("literal empty groups preserve their boolean identities in presets and save
   state.addCondition("root", "c1");
   assert.deepEqual(get(state.conditionPayload), falseRule, "an unfinished draft does not change an explicit condition");
   state.filterByValue("c1", "needle");
-  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [falseRule,
-    { ...rule, op: "in" },
-  ] });
+  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [falseRule, rule] });
 });
 
 test("preset conditions preserve every operator's literal value array, including empty arrays and text", () => {

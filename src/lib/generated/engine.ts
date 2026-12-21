@@ -311,7 +311,7 @@ position: number | null,
  * Same ordered result identifier as the corresponding page.
  */
 result_token?: string, total_rows: number, total_filtered_rows: number, };
-export type ValueCount = { valueKind?: CellKind, value: string, count: number, };
+export type ValueCount = { valueKind?: CellKind, quoted?: boolean, value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
 export type ColumnStatsPayload = { projectId: string, column: string, rareMax?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };
 export type HistogramPayload = { projectId: string, column: string,
@@ -378,7 +378,7 @@ export type TimeAnalysis = { column: string, missing: number, invalid: number, g
 export type GroupGranularity = "exact" | "year" | "month" | "day" | "hour" | "minute";
 export type GroupTimeRange = { start: string, end: string, };
 export type GroupOccurrence = { timestamp: string, rowIndex: number, };
-export type GroupTreeNode = { valueKind?: CellKind, value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
+export type GroupTreeNode = { valueKind?: CellKind, quoted?: boolean, value: JsonValue, label: string, count: number, children: Array<GroupTreeNode>, range?: GroupTimeRange, first?: GroupOccurrence, last?: GroupOccurrence, };
 export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, resultToken?: string, datetimeFormats?: { [key in string]?: string | null }, };
 export type BulkCount = { count: number,
 /**

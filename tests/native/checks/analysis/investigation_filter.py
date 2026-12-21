@@ -172,8 +172,9 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
             value = wait_for(lambda: web.script("return [...document.querySelectorAll('.value-count-row')].find(e=>e.querySelector('.value-label')?.textContent==='WS01')??null;"),
                              bool, "scoped Host stats value")
             web.click(value)
-            after_stats = _query_condition(web, project_id, lambda node: len(_leaves(node)) == 5,
-                                          "column stats appends to both manual and timeline Rules")
+            expected_leaves = 4 if kind == "and" else 5
+            after_stats = _query_condition(web, project_id, lambda node: len(_leaves(node)) == expected_leaves,
+                                          "column stats reuses an AND predicate and narrows an OR")
             web.results(1)
             assert all(rule in _leaves(after_stats) for rule in rules), after_stats
             assert all(rule in _leaves(after_stats) for rule in _leaves(condition)), after_stats
@@ -184,12 +185,11 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
             # Show all resets only the timeline range, keeping manual AND/OR
             # and statistics drilldowns. Reopening also exercises the former
             # disabled-button bug for a one-event/full-filtered histogram.
-            host_stat = {"column": ids["Host"], "op": "in", "values": ["WS01"], "negated": False}
-            without_time = {"kind": "and", "children": [*(rules if kind == "and" else [original_rules]), host_stat]}
+            without_time = original_rules if kind == "and" else {"kind": "and", "children": [original_rules, rules[0]]}
             web.close_drawer()
             web.drawer("Timeline")
             _show_full_period(web, project_id, timestamp, without_time, 3)
-            condition = _range_from_first_bucket(web, project_id, timestamp, 5)
+            condition = _range_from_first_bucket(web, project_id, timestamp, expected_leaves)
 
             # Tab restoration recreates the editor from its saved snapshot;
             # time-range reset must also work when in-memory ownership is gone.
@@ -202,7 +202,7 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
             web.drawer("Timeline")
             web.choose('select[aria-label="Timeline column"]', timestamp)
             _show_full_period(web, project_id, timestamp, without_time, 3)
-            _range_from_first_bucket(web, project_id, timestamp, 5)
+            _range_from_first_bucket(web, project_id, timestamp, expected_leaves)
             checked.append({"root": kind, "manual_rules_preserved": True, "range_rules": 2,
                             "repeated_range_does_not_accumulate": True, "stats_preserves_rules": True, "source_rows": [0],
                             "show_all_removes_only_time_range": True, "full_period_request_survives_filter_update": True,

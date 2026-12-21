@@ -84,7 +84,7 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
     sortBy: "name", sortDirection: "asc", filter: source.workspace.snapshotGroupFilter() }));
   source.workspace.filterByValue("c1", "independent");
   const manual = get(source.workspace.conditionPayload);
-  source.workspace.filterByGroupPath(["c1"], [{ label: "1", value: "1", valueKind: "int", count: 1, children: [] }]);
+  source.workspace.filterByGroupPath(["c1"], [{ label: "1", value: "1", valueKind: "string", quoted: true, count: 1, children: [] }]);
   const ownership = source.workspace.snapshotGroupFilter()!;
   const grouped = get(source.workspace.conditionPayload);
   const session = source.view.snapshotSession()!;
@@ -102,7 +102,8 @@ test("closed-tab group settings and exact ownership round-trip with the saved vi
   reopened.workspace.restoreGroupFilter(restored.groupPanel.filter);
   assert.deepEqual(get(reopened.workspace.conditionPayload), grouped);
   assert.deepEqual(get(reopened.workspace.groupRuleIds), ownership.ids);
-  assert.equal(get(reopened.workspace.groupSelection)?.path[0].valueKind, "int");
+  assert.equal(get(reopened.workspace.groupSelection)?.path[0].valueKind, "string");
+  assert.equal(get(reopened.workspace.groupSelection)?.path[0].quoted, true);
   reopened.workspace.clearGroupFilter();
   assert.deepEqual(get(reopened.workspace.conditionPayload), manual);
   reopened.workspace.dispose();

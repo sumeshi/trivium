@@ -74,7 +74,8 @@ def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) 
             "nested day/host counts respect normalized offset instants")
         web.click(web.script("return arguments[0].querySelector('.group-value');", _row(web, 1, "alpha")))
         expected = {"kind": "and", "children": time_conditions + [
-            {"column": columns["host"], "op": "eq", "values": ["alpha"], "negated": False}]}
+            {"column": columns["host"], "op": "eq", "values": ["alpha"], "negated": False},
+            {"column": columns["host"], "op": "kind", "values": ["string"], "negated": False}]}
         web.applied(projectId=project_id, condition=expected)
         web.results(2)
         nested = web.command("query_project_rows", {**web.query(), "offset": 0, "limit": 20})

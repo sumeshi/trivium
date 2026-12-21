@@ -253,7 +253,6 @@ fn prepare_ioc_iter(
             push_ioc_entry(&mut prepared, entry)?;
         }
     }
-    prepared.sort_by(|a, b| a.tag.cmp(&b.tag));
     Ok(prepared)
 }
 

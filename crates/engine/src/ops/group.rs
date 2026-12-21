@@ -53,6 +53,9 @@ pub struct GroupTreeNode {
     #[serde(rename = "valueKind", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value_kind: Option<CellKind>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub quoted: bool,
     pub value: serde_json::Value,
     pub label: String,
     pub count: usize,
@@ -316,10 +319,8 @@ fn build_tree(
 fn to_response(node: GroupNode, observation_format: SecondsFormat) -> GroupTreeNode {
     GroupTreeNode {
         tag: node.tag,
-        value_kind: json_kind::value_kind(
-            (node.tag != json_kind::CSV).then_some(node.kind),
-            &node.label,
-        ),
+        value_kind: (node.tag != json_kind::CSV).then_some(node.kind),
+        quoted: node.tag == json_kind::STRING && json_kind::quote_string(&node.label),
         value: node.value,
         label: node.label,
         count: node.count,

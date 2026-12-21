@@ -104,6 +104,7 @@ function savedGroupFilter(value: unknown, known: Set<string>): SavedGroupFilter 
   for (const node of path) {
     if (!isRecord(node) || typeof node.label !== "string" || (node.value !== null && node.value !== node.label)
       || (node.valueKind !== undefined && !isCellKind(node.valueKind))
+      || (node.quoted !== undefined && (typeof node.quoted !== "boolean" || node.quoted && node.valueKind !== "string"))
       || typeof node.count !== "number" || !Number.isSafeInteger(node.count) || node.count < 1
       || !Array.isArray(node.children) || node.children.length !== 0) return null;
     labelLength += node.label.length;
@@ -116,7 +117,8 @@ function savedGroupFilter(value: unknown, known: Set<string>): SavedGroupFilter 
       range = { start: bounds.start, end: bounds.end };
     }
     selected.push({ label: node.label, value: node.value, count: node.count, children: [],
-      ...(node.valueKind ? { valueKind: node.valueKind } : {}), ...(range ? { range } : {}) });
+      ...(node.valueKind ? { valueKind: node.valueKind } : {}), ...(node.quoted === true ? { quoted: true } : {}),
+      ...(range ? { range } : {}) });
   }
   return { ids: [...value.ids], selection: { columns: [...columns], path: selected } };
 }

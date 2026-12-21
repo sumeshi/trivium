@@ -53,10 +53,6 @@ pub fn quote_string(text: &str) -> bool {
     text.starts_with('"') || text == "—" || literal_kind(text).is_some()
 }
 
-pub fn value_kind(kind: Option<CellKind>, text: &str) -> Option<CellKind> {
-    kind.filter(|kind| *kind != CellKind::String || quote_string(text))
-}
-
 pub fn column(meta: &ProjectMeta) -> Option<&'static str> {
     if meta.storage_version >= JSON_TYPES_VERSION {
         Some(INTERNAL_JSON_TYPES)

@@ -190,47 +190,16 @@ impl PreparedQuery {
             return Ok(None);
         };
         let required_series = self.series(df, &self.required_columns)?;
-        // Exact equality on source strings has identical Polars semantics
-        // once null is mapped to false before applying Ne/negation. More
-        // complex predicates retain the borrowed evaluator below.
-        if let Some((column, values, inverted)) = node.exact_text_comparison() {
-            let (_name, series) = required_series
-                .iter()
-                .find(|(name, _)| *name == column)
-                .or_else(|| {
-                    required_series
-                        .iter()
-                        .find(|(name, _)| name.eq_ignore_ascii_case(column))
-                })
-                .expect("validated exact comparison column");
-            if let Ok(strings) = series.str() {
-                job.check_cancelled()?;
-                let mut mask = vec![false; df.height()];
-                for value in values {
-                    job.check_cancelled()?;
-                    let equal = strings.equal(value.as_str());
-                    for (index, matches) in equal.iter().enumerate() {
-                        mask[index] |= matches.unwrap_or(false);
-                    }
-                }
-                if inverted {
-                    for matched in &mut mask {
-                        *matched = !*matched;
-                    }
-                }
-                if let Some(eligible) = eligible {
-                    for (matched, eligible) in mask.iter_mut().zip(eligible) {
-                        *matched &= *eligible;
-                    }
-                }
-                #[cfg(feature = "test-support")]
-                crate::value_utils::record_stringified_column_count(
-                    _name,
-                    (series.len() - series.null_count()) as u64,
-                );
-                job.check_cancelled()?;
-                return Ok(Some(mask));
-            }
+        if let Some(mask) = text::evaluate_exact(
+            node,
+            &required_series,
+            df,
+            &self.inputs,
+            row_offset,
+            eligible,
+            job,
+        )? {
+            return Ok(Some(mask));
         }
         let join_series = self.series(df, &self.join_columns)?;
         if let Some(mask) = text::evaluate(

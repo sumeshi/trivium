@@ -597,6 +597,14 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
     let payload = serde_json::from_value(serde_json::json!({
         "projectId": project_id, "groupColumns": [ids["/status"], ids["/key"]], "timeColumn": ids["/t"]
     })).unwrap();
+    let groups = ops::group::group_tree(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectId":project_id, "groupColumns":[ids["/status"]]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
     let grouped = ops::group::open_group_csv(&store, payload, &job)
         .unwrap()
         .meta;
@@ -665,15 +673,14 @@ fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
                 .iter()
                 .filter(|r| {
                     let cell = &r.cells[status];
-                    cell.text.as_ref() == Some(&item.value)
-                        && item.value_kind.is_none_or(|k| k == cell.kind)
+                    cell.text.as_ref() == Some(&item.value) && item.value_kind == Some(cell.kind)
                 })
                 .collect::<Vec<_>>();
             assert_eq!(matched.len(), 1);
-            assert_eq!(
-                matched[0].cells[status].quoted,
-                item.value_kind.is_some_and(|k| k == "string")
-            );
+            assert_eq!(matched[0].cells[status].quoted, item.quoted);
+            assert!(groups.nodes.iter().any(|node| node.label == item.value
+                && node.value_kind == item.value_kind
+                && node.quoted == item.quoted));
         }
         let destination = root.path().join(format!("export-{offset}.csv"));
         ops::export::export_project(&store, serde_json::from_value(serde_json::json!({

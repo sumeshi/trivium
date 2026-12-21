@@ -23,7 +23,7 @@
 {:else}
   <ul class="value-count-list">
     {#each items as item (item)}
-      {@const label = exactValueLabel(item.value, "(empty string)", undefined, item.valueKind)}
+      {@const label = exactValueLabel(item.value, "(empty string)", undefined, item)}
       <li>
         <button
           type="button"

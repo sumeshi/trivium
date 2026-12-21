@@ -9,7 +9,7 @@ import type { ConditionNode } from "../types";
 
 const host: ConditionNode = { column: "Host", op: "eq", values: ["WS01"], negated: false };
 const event: ConditionNode = { column: "EventID", op: "eq", values: ["4624"], negated: false };
-const match = (column: string, value: string): ConditionNode => ({ column, op: "in", values: [value], negated: false });
+const match = (column: string, value: string): ConditionNode => ({ column, op: "eq", values: [value], negated: false });
 const range = (column: string, start: string, end: string): ConditionNode => ({ kind: "and", children: [
   { column, op: "ge", values: [start], negated: false },
   { column, op: "le", values: [end], negated: false },

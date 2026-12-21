@@ -15,6 +15,7 @@ mod bound;
 mod budget;
 mod formats;
 mod ordered;
+mod text;
 pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
 pub use formats::PreparedFormat;
@@ -100,46 +101,6 @@ pub struct PreparedGroup {
 }
 
 impl PreparedNode {
-    pub(crate) fn contains_text_group(&self) -> Option<(GroupKind, &[PreparedNode])> {
-        match self {
-            Self::Condition(condition) if condition.op == Op::Contains => {
-                Some((GroupKind::And, std::slice::from_ref(self)))
-            }
-            Self::Group(group)
-                if group
-                    .children
-                    .iter()
-                    .all(|child| child.contains_text_comparison().is_some()) =>
-            {
-                Some((group.kind, &group.children))
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn contains_text_comparison(&self) -> Option<(&str, &PreparedCondition, bool)> {
-        match self {
-            Self::Condition(condition) if condition.op == Op::Contains => {
-                Some((&condition.column, condition, condition.negated))
-            }
-            _ => None,
-        }
-    }
-
-    /// A lone exact-text predicate can use a string column's equality kernel.
-    /// Ordered numeric/datetime operations deliberately keep the exact scalar
-    /// evaluator; parsing raw source text must never introduce float coercion.
-    pub fn exact_text_comparison(&self) -> Option<(&str, &[String], bool)> {
-        let Self::Condition(condition) = self else {
-            return None;
-        };
-        if condition.column.is_empty() || !matches!(condition.op, Op::Eq | Op::Ne | Op::In) {
-            return None;
-        }
-        let inverted = condition.negated ^ (condition.op == Op::Ne && !condition.values.is_empty());
-        Some((&condition.column, &condition.values, inverted))
-    }
-
     pub fn prepare(node: &Node) -> Result<Self, EvalError> {
         budget::validate(node)?;
         Self::prepare_inner(node, false)

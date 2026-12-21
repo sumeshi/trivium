@@ -68,10 +68,10 @@ test("tag conditions support the same negate, move, delete and clear operations 
   workspace.patchTagCondition(tag.id, { negated: true });
   workspace.moveNode(tag.id, -1);
   assert.deepEqual(get(workspace.conditionPayload), { kind: "and", children: [
-    tagNode("review", true), { column: "c1", op: "in", values: ["keep"], negated: false },
+    tagNode("review", true), { column: "c1", op: "eq", values: ["keep"], negated: false },
   ] });
   workspace.removeNode(tag.id);
-  assert.deepEqual(get(workspace.conditionPayload), { column: "c1", op: "in", values: ["keep"], negated: false });
+  assert.deepEqual(get(workspace.conditionPayload), { column: "c1", op: "eq", values: ["keep"], negated: false });
   workspace.addTagFilter("second");
   clearFilterInputs(workspace);
   assert.equal(get(workspace.conditionPayload), null);

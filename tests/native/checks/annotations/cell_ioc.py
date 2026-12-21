@@ -153,7 +153,7 @@ def _verify_severity_keyboard(web) -> None:
 def _verify_mixed_rule_roundtrip(web, owner: str, raw: str, ids: dict, original: list[dict],
                                 root: Path, picker) -> dict:
     query = "cohort:keep -source_id:r1"
-    cell_tag, query_tag = 'cell,"証拠"', 'query,"調査"'
+    cell_tag, query_tag = 'z-cell,"証拠"', 'query,"調査"'
     _select_rule(web, 0)
     web.write('[aria-label="Rule tag 1"]', cell_tag)
     web.click(web.node(".ioc-editor .flag-select-trigger"))

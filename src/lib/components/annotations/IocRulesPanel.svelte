@@ -4,7 +4,7 @@
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
-  import { IOC_CELL_TYPES, iocEntryError } from '../../annotations/iocRules';
+  import { IOC_CELL_TYPES, createIocValidator } from '../../annotations/iocRules';
   import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { errorMessage } from '../../errors';
@@ -38,7 +38,8 @@
   $: activeIndex = selectedIndex >= 0 ? selectedIndex
     : Math.min(selectedPosition, Math.max(0, $editorState.entries.length - 1));
   $: activeEntry = $editorState.entries[activeIndex] ?? null;
-  $: problems = $editorState.entries.map(entry => iocEntryError(entry, columnIds));
+  $: validate = createIocValidator(columnIds);
+  $: problems = $editorState.entries.map(validate);
   $: activeProblem = problems[activeIndex];
   $: draft = $editorState.draftId;
   $: applying = $editorState.applyId;
@@ -46,7 +47,7 @@
     && ($editorState.entries[i].id === draft || $editorState.entries[i].id === applying));
 
   const summary = (entry: IocEntry) => {
-    const text = entry.cell?.kind === 'string' ? JSON.stringify(entry.cell.value) : entry.cell?.value ?? entry.query;
+    const text = entry.cell?.kind === 'string' ? JSON.stringify(entry.cell.value.slice(0, 180)) : entry.cell?.value ?? entry.query;
     return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
   };
   const editCellValue = (id: string, cell: IocCellMatch, textarea: HTMLTextAreaElement) => {

@@ -52,17 +52,18 @@ export function createIocEditor(options: EditorOptions) {
     const { entries, applyId } = get(state);
     return !disposed && (applyId !== null || changedDefinitions(entries));
   };
-  const validated = (requireDraft = false): IocEntry[] | null => {
+  const validated = (saving = false): IocEntry[] | null => {
     if (!editable()) return null;
     try {
       const { entries, draftId } = get(state);
       const columns = new Set(options.project()?.columns);
       return entries.flatMap((entry, index) => {
         const prepared = prepareIocEntry(entry, index + 1, columns);
-        if (!prepared && (requireDraft || entry.id !== draftId)) {
+        if (!prepared && (saving || entry.id !== draftId)) {
           throw new Error(`IOC rule ${index + 1}: Enter a query first.`);
         }
         if (!prepared) return [];
+        if (saving && entry.id === draftId) prepared.pendingApply = true;
         return [{ ...prepared, id: entry.id }];
       });
     }
@@ -151,15 +152,19 @@ export function createIocEditor(options: EditorOptions) {
     save(): Promise<boolean> {
       const drafts = validated(true);
       if (!drafts) return Promise.resolve(false);
-      const { draftId, applyId } = get(state);
+      const { applyId } = get(state);
       const index = drafts.findIndex(entry => entry.id === applyId);
       if (applyId && index < 0) {
         report(new Error('Enter a query before applying the selected rule.'));
         return Promise.resolve(false);
       }
-      const entries = definitions(drafts.map(entry => entry.id === draftId ? { ...entry, pendingApply: true } : entry));
+      const entries = definitions(drafts);
       const saveDefinitions = changedDefinitions(entries);
-      if (!saveDefinitions && index < 0) return Promise.resolve(false);
+      if (!saveDefinitions && index < 0) {
+        publishEntries(drafts, null, null);
+        notice('Rules saved.');
+        return Promise.resolve(true);
+      }
       return run(async (api, projectId, current) => {
         if (index < 0) {
           await api.saveIocs({ projectId, entries, expected: baseline });

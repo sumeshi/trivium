@@ -338,3 +338,47 @@ fn annotation_prefilter_keeps_source_ids_and_tags_across_reader_batches() {
         }
     }
 }
+
+#[test]
+fn typed_equality_and_its_complement_keep_json_types_and_absent_fields_distinct() {
+    use serde_json::json;
+    use trivium_engine::ops::rows::query_project_rows;
+
+    let (root, store) = crate::common::workspace();
+    let path = root.path().join("values.jsonl");
+    std::fs::write(
+        &path,
+        r#"{"v":"1"}
+{"v":1}
+{"v":"alpha"}
+{"v":null}
+{}
+"#,
+    )
+    .unwrap();
+    let id = crate::common::import(&store, &path);
+    let column = &crate::common::column_ids(&store, id)["/v"];
+    let text = |op: &str| json!({"column":column, "op":op, "values":["1"]});
+    let kind =
+        |negated| json!({"column":column, "op":"kind", "values":["string"], "negated":negated});
+    for (join, children, expected) in [
+        ("and", [text("eq"), kind(false)], vec![0]),
+        ("and", [kind(false), text("in")], vec![0]),
+        ("or", [text("ne"), kind(true)], vec![1, 2, 3, 4]),
+        ("and", [text("eq"), kind(true)], vec![1]),
+        ("or", [text("eq"), kind(false)], vec![0, 1, 2]),
+    ] {
+        let payload = json!({
+            "projectId": id, "condition": {"kind": join, "children":children}
+        });
+        let result = query_project_rows(&store, serde_json::from_value(payload).unwrap()).unwrap();
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .map(|row| row.row_index)
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

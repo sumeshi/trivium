@@ -39,6 +39,9 @@ pub struct ValueCount {
     #[serde(rename = "valueKind", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value_kind: Option<CellKind>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub quoted: bool,
     pub value: String,
     #[ts(type = "number")]
     pub count: u64,
@@ -213,7 +216,8 @@ impl StatsAccumulator {
             }
             let count = count.get();
             let item = ValueCount {
-                value_kind: json_kind::value_kind(value_kind, &value),
+                value_kind,
+                quoted: false,
                 value: value.into_owned(),
                 count,
             };
@@ -231,6 +235,10 @@ impl StatsAccumulator {
                 }
                 top.insert(index, item);
             }
+        }
+        for item in top.iter_mut().chain(&mut rare) {
+            item.quoted =
+                item.value_kind == Some(CellKind::String) && json_kind::quote_string(&item.value);
         }
         job.check_cancelled()?;
         Ok(ColumnStats {

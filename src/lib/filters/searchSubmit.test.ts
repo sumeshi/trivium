@@ -182,10 +182,13 @@ for(const [search,sortKey] of [['alpha','c2'],['beta','c2']]){
 }
 requests.length=0;
 for(let i=0;i<2;i++){
- list.$capture_state().selectValue({value:'alpha',count:1});await settle();
+ list.$capture_state().selectValue({value:'alpha',valueKind:'string',count:1});await settle();
  assert.equal(pendingSearch().length,0);
  assert.equal(requests.length,1);
- assert.deepEqual(requests[0].condition,{column:'c1',op:'in',values:['alpha'],negated:false});
+ assert.deepEqual(requests[0].condition,{kind:'and',children:[
+  {column:'c1',op:'eq',values:['alpha'],negated:false},
+  {column:'c1',op:'kind',values:['string'],negated:false},
+ ]});
 }
 workspace.search.set('pending');await tick();
 state().openExportDialog();
