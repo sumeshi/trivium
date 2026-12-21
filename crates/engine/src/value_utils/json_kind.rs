@@ -27,15 +27,30 @@ pub fn of(value: &Value) -> u8 {
     }
 }
 
-pub fn looks_like_literal(text: &str) -> bool {
-    matches!(text, "true" | "false" | "null")
-        || text.starts_with(['[', '{'])
-        || (matches!(text.as_bytes().first(), Some(b'-' | b'0'..=b'9'))
-            && text.parse::<serde_json::Number>().is_ok())
+pub(crate) fn literal_kind(text: &str) -> Option<CellKind> {
+    match text {
+        "true" | "false" => Some(CellKind::Bool),
+        "null" => Some(CellKind::Null),
+        _ => match (text.as_bytes().first()?, text.as_bytes().last()?) {
+            (b'[', b']') | (b'{', b'}') => {
+                serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+                Some(if text.starts_with('[') {
+                    CellKind::Array
+                } else {
+                    CellKind::Object
+                })
+            }
+            (b'-' | b'0'..=b'9', b'0'..=b'9') => {
+                text.parse::<serde_json::Number>().ok()?;
+                Some(number_kind(text))
+            }
+            _ => None,
+        },
+    }
 }
 
 pub fn quote_string(text: &str) -> bool {
-    text.starts_with('"') || text == "—" || looks_like_literal(text)
+    text.starts_with('"') || text == "—" || literal_kind(text).is_some()
 }
 
 pub fn value_kind(kind: Option<CellKind>, text: &str) -> Option<CellKind> {

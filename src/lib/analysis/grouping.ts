@@ -131,12 +131,10 @@ export function groupPathConditions(
       type: "condition", id: createId(), column, op, value, exact: true, negated: false,
     });
     if (node.range) {
-      // Existing ordered comparisons reject blank source strings. Short-circuit
-      // them before the exact nanosecond comparisons; null also stays excluded.
-      children.push(condition("regex", "\\S"), condition("ge", node.range.start), condition("lt", node.range.end));
+      children.push(condition("ge", node.range.start), condition("lt", node.range.end));
     } else if (isMissingGroup(node)) {
-      // Every present string, including an empty one, has a start.
-      children.push({ ...condition("regex", "\\A"), negated: true });
+      const sourceValues = ["missing", "null"];
+      children.push({ ...condition("kind", sourceValues.join(",")), sourceValues });
     } else {
       // The original text is exact even for integers beyond JS Number precision.
       children.push(...literalRules(column, node.label, "eq", node.valueKind, createId));

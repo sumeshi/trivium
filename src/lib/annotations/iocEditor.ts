@@ -1,6 +1,7 @@
 import { formatCount } from '../utils/formatCount.ts';
 import { get, writable } from 'svelte/store';
 import type { Backend } from '../backend';
+import type { IocCellMatch } from '../generated/engine';
 import type { CellKind, IocEntry, LoadProjectResponse } from '../types';
 import { createCellIocEntry, iocEntryError, IocRuleSourceError, isIocRuleSourceError, prepareIocEntry } from './iocRules.ts';
 import { errorMessage, isBulkUndoRejected } from '../errors.ts';
@@ -55,15 +56,13 @@ export function createIocEditor(options: EditorOptions) {
     if (!editable()) return null;
     try {
       const { entries, draftId } = get(state);
-      const columns = options.project()?.columns ?? [];
+      const columns = new Set(options.project()?.columns);
       return entries.flatMap((entry, index) => {
-        const prepared = prepareIocEntry(entry, index + 1);
+        const prepared = prepareIocEntry(entry, index + 1, columns);
         if (!prepared && (requireDraft || entry.id !== draftId)) {
           throw new Error(`IOC rule ${index + 1}: Enter a query first.`);
         }
         if (!prepared) return [];
-        const error = iocEntryError(prepared, columns);
-        if (error) throw new Error(`IOC rule ${index + 1}: ${error}`);
         return [{ ...prepared, id: entry.id }];
       });
     }
@@ -126,7 +125,7 @@ export function createIocEditor(options: EditorOptions) {
         return;
       }
       const entry = entries.find(rule => rule.id === id);
-      if (!entry || iocEntryError(entry, options.project()?.columns ?? [])) return;
+      if (!entry || iocEntryError(entry, new Set(options.project()?.columns))) return;
       publishEntries(entries, draftId, id);
     },
     update(id: string, field: 'flag' | 'tag' | 'query', value: string) {
@@ -134,10 +133,10 @@ export function createIocEditor(options: EditorOptions) {
       publishEntries(get(state).entries.map(entry => entry.id !== id ? entry
         : { ...entry, [field]: value }));
     },
-    updateCell(id: string, column: string, value: string) {
+    updateCell(id: string, patch: Partial<IocCellMatch>) {
       if (!editable()) return;
-      publishEntries(get(state).entries.map(entry => entry.id !== id ? entry
-        : { ...entry, cell: { ...entry.cell, column, value } }));
+      publishEntries(get(state).entries.map(entry => entry.id !== id || !entry.cell ? entry
+        : { ...entry, cell: { ...entry.cell, ...patch } }));
     },
     remove(id: string) {
       if (!editable()) return;

@@ -287,6 +287,10 @@ pub struct IocEntry {
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct LoadProjectResponse {
     pub project: ProjectSummary,
+    /// JSON source types survive in some derived views, including grouped CSVs.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub has_json_types: bool,
     /// Data column ids in source order.
     pub columns: Vec<String>,
     /// Source columns containing annotations from a previous CSV export.

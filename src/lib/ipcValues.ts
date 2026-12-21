@@ -5,8 +5,8 @@ export function isCellKind(value: unknown): value is CellKind {
   return CELL_KINDS.some(kind => kind === value);
 }
 
-export function exactKind(cell: Pick<Cell, "kind" | "quoted"> | undefined): CellKind | undefined {
-  return cell?.kind === "string" && !cell.quoted ? undefined : cell?.kind;
+export function exactKind(cell: Pick<Cell, "kind"> | undefined, hasJsonTypes: boolean): CellKind | undefined {
+  return cell?.kind === "string" && !hasJsonTypes ? undefined : cell?.kind;
 }
 
 export type CellLiteral = { projectId: string; columnId: string; value: string; kind?: CellKind };

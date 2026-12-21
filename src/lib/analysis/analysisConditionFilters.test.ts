@@ -11,7 +11,6 @@ const host: ConditionNode = { column: "Host", op: "eq", values: ["WS01"], negate
 const event: ConditionNode = { column: "EventID", op: "eq", values: ["4624"], negated: false };
 const match = (column: string, value: string): ConditionNode => ({ column, op: "in", values: [value], negated: false });
 const range = (column: string, start: string, end: string): ConditionNode => ({ kind: "and", children: [
-  { column, op: "regex", values: ["\\S"], negated: false },
   { column, op: "ge", values: [start], negated: false },
   { column, op: "le", values: [end], negated: false },
 ] });
@@ -58,25 +57,15 @@ test("repeated statistics values narrow OR once and keep exact literals distinct
   const existing: ConditionNode = { kind: "or", children: [match("user", "a,b"), event] };
   state.conditionTree.set(presetCondition(existing)!);
   state.filterByValue("user", "a,b");
-  state.filterByValues([{ column: "user", value: "a,b" }, { column: "host", value: "" }, { column: "host", value: "" }]);
+  state.filterByValue("user", "a,b");
+  state.filterByValue("host", "");
   state.filterByValue("host", "");
   assert.deepEqual(get(state.conditionPayload), {
     kind: "and", children: [existing, match("user", "a,b"), match("host", "")],
   });
 });
 
-test("statistics drilldowns wrap a complete OR expression before narrowing", () => {
-  const state = createConditionState();
-  const existing: ConditionNode = { kind: "or", children: [host, event] };
-  state.conditionTree.set(presetCondition(existing)!);
-  state.filterByValues([{ column: "user", value: "" }, { column: "command", value: "a,b" }]);
-  assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [existing, match("user", ""), match("command", "a,b")] });
-  const tree = get(state.conditionTree);
-  state.filterByValues([]);
-  assert.equal(get(state.conditionTree), tree, "empty drilldowns do not change rules");
-});
-
-test("timeline ranges preserve prior AND/OR rules and include a blank-value guard", () => {
+test("timeline ranges preserve prior AND/OR rules and use only ordered comparisons", () => {
   for (const kind of ["and", "or"] as const) {
     const state = createConditionState();
     const existing: ConditionNode = { kind, children: [host, event] };
@@ -156,7 +145,7 @@ test("full timeline periods recover intact ranges from reopened views and preser
 test("Show all keeps a manual or portable preset range even when it has the same predicates as a timeline range", () => {
   const state = createConditionState();
   const bounds = range("Timestamp", "2026-01-01", "2026-01-31");
-  for (const [op, value] of [["regex", "\\S"], ["ge", "2026-01-01"], ["le", "2026-01-31"]] as const) {
+  for (const [op, value] of [["ge", "2026-01-01"], ["le", "2026-01-31"]] as const) {
     state.addCondition("root", "Timestamp");
     state.patchCondition(get(state.conditionTree).children.at(-1)!.id, { op, value });
   }
@@ -181,7 +170,7 @@ test("Show all clears an intact period after its Rules rows are reordered and sa
     state.moveNode(period.children[1].id, -1);
     if (restore) state.restoreViewConditions(structuredClone(get(state.conditionTree)));
     state.clearTimelineRange();
-    assert.deepEqual(get(state.conditionPayload), manual, "moving a bound above its guard must not make the period impossible to reset");
+    assert.deepEqual(get(state.conditionPayload), manual, "reordering the bounds must not make the period impossible to reset");
   }
 });
 
@@ -190,7 +179,7 @@ test("reordering a period's Rules rows does not make later timeline selections a
   state.conditionTree.set(presetCondition(host)!);
   state.filterByRange("Timestamp", "old-start", "old-end");
   const period = rangeGroup(state, 1);
-  state.moveNode(period.children[2].id, -1);
+  state.moveNode(period.children[1].id, -1);
   state.filterByRange("Timestamp", "new-start", "new-end");
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [host, range("Timestamp", "new-start", "new-end")] });
 });
@@ -262,7 +251,7 @@ test("saved periods retain their source when both analysis controls filter the s
 test("Show all preserves the user's edited timeline interval before and after restoring the view", () => {
   const state = createConditionState();
   state.filterByRange("Timestamp", "2026-01-01", "2026-01-31");
-  state.patchCondition(rangeGroup(state).children[1].id, { value: "2026-01-20" });
+  state.patchCondition(rangeGroup(state).children[0].id, { value: "2026-01-20" });
   const edited = structuredClone(get(state.conditionTree));
   for (const target of [state, createConditionState()]) {
     if (target !== state) target.conditionTree.set(structuredClone(edited));
@@ -292,10 +281,7 @@ test("full timeline periods do not prune manual OR expressions or partial edited
   const examples: ConditionNode[] = [
     { kind: "or", children: [host, range("Timestamp", "a", "b")] },
     { kind: "and", children: [host, { kind: "or", children: [range("Timestamp", "a", "b"), event] }] },
-    { kind: "and", children: [host, { kind: "and", children: [
-      { column: "Timestamp", op: "ge", values: ["a"], negated: false },
-      { column: "Timestamp", op: "le", values: ["b"], negated: false },
-    ] }] },
+    { kind: "and", children: [host, { column: "Timestamp", op: "ge", values: ["a"], negated: false }] },
   ];
   for (const example of examples) {
     const state = createConditionState();
@@ -307,8 +293,8 @@ test("full timeline periods do not prune manual OR expressions or partial edited
 
 test("editing a generated range turns it into a user rule that later selections preserve", () => {
   for (const edit of [
-    (state: ReturnType<typeof createConditionState>, group: EditorGroup) => state.patchCondition(group.children[1].id, { value: "user-start" }),
-    (state: ReturnType<typeof createConditionState>, group: EditorGroup) => state.patchCondition(group.children[1].id, { negated: true }),
+    (state: ReturnType<typeof createConditionState>, group: EditorGroup) => state.patchCondition(group.children[0].id, { value: "user-start" }),
+    (state: ReturnType<typeof createConditionState>, group: EditorGroup) => state.patchCondition(group.children[0].id, { negated: true }),
     (state: ReturnType<typeof createConditionState>, group: EditorGroup) => state.removeNode(group.children[0].id),
     (state: ReturnType<typeof createConditionState>, group: EditorGroup) => state.setGroupKind(group.id, "or"),
     (state: ReturnType<typeof createConditionState>, group: EditorGroup) => state.addCondition(group.id, "user-rule"),

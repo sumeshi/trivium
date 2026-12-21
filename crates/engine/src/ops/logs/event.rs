@@ -185,7 +185,7 @@ fn needs_quotes(text: &str) -> bool {
 fn event_text(text: &str, json: bool) -> Cow<'_, str> {
     if needs_quotes(text)
         || matches!(text, "null" | "missing")
-        || (json && json_kind::looks_like_literal(text))
+        || (json && json_kind::literal_kind(text).is_some())
     {
         Cow::Owned(serde_json::to_string(text).unwrap())
     } else {

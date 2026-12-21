@@ -141,8 +141,6 @@ fn nested_day_groups_share_offsets_and_drill_down_across_nanosecond_edges() {
                 kind: GroupKind::And,
                 children: vec![
                     predicate(&parent, Op::Eq, &node.label),
-                    // Blank/null source cells must short-circuit before comparisons.
-                    predicate(&timestamp, Op::Regex, "\\S"),
                     predicate(&timestamp, Op::Ge, &range.start),
                     predicate(&timestamp, Op::Lt, &range.end),
                 ],

@@ -44,7 +44,7 @@ function fixture(overrides: Partial<Backend> = {}, entries: IocEntry[] = [stored
 test('typed IOC drafts keep the type through edits, saving and bulk application', async () => {
   const f = fixture();
   const id = f.editor.addCell('c000001', '1', 'int');
-  f.editor.updateCell(id, 'c1', '2');
+  f.editor.updateCell(id, { column: 'c1', value: '2' });
   f.editor.selectForApply(id, true);
   await f.editor.save();
   assert.deepEqual(f.project.iocs.at(-1)?.cell, { column: 'c1', value: '2', kind: 'int' });
@@ -53,6 +53,30 @@ test('typed IOC drafts keep the type through edits, saving and bulk application'
     { column: 'c1', op: 'eq', values: ['2'], negated: false },
     { column: 'c1', op: 'kind', values: ['int'], negated: false },
   ] });
+});
+
+test('a typed IOC edit cannot broaden or empty the match implicitly', async () => {
+  const f = fixture();
+  const id = f.editor.addCell('c1', 'alpha', 'string');
+  f.editor.updateCell(id, { value: '1' });
+  assert.equal(await f.editor.save(), true);
+  const applied = f.calls.find(call => call.name === 'apply')!.args as BulkAnnotateArgs;
+  assert.deepEqual(applied.condition, { kind: 'and', children: [
+    { column: 'c1', op: 'eq', values: ['1'], negated: false },
+    { column: 'c1', op: 'kind', values: ['string'], negated: false },
+  ] });
+
+  const numeric = f.editor.addCell('c1', '1', 'int');
+  f.calls.length = 0;
+  for (const value of ['word', '']) {
+    f.editor.updateCell(numeric, { value });
+    assert.equal(await f.editor.save(), false);
+    assert.match(get(f.editor.state).error, /type int/);
+  }
+  assert.deepEqual(f.calls, []);
+  f.editor.updateCell(numeric, { kind: 'string' });
+  assert.equal(await f.editor.save(), true);
+  assert.deepEqual(f.project.iocs.at(-1)?.cell, { column: 'c1', value: '', kind: 'string' });
 });
 
 test('IOC drafts retain edits and exact cell values until explicit Save or Discard', () => {
@@ -69,7 +93,7 @@ test('IOC drafts retain edits and exact cell values until explicit Save or Disca
   const cellId = f.editor.addCell('source column:"', value);
   f.editor.update(cellId, 'tag', 'triage');
   assert.deepEqual(get(f.editor.state).entries.at(-1)?.cell, { column: 'source column:"', value });
-  f.editor.updateCell(cellId, '__proto__', '');
+  f.editor.updateCell(cellId, { column: '__proto__', value: '' });
   assert.deepEqual(get(f.editor.state).entries.at(-1)?.cell, { column: '__proto__', value: '' });
   assert.equal(f.editor.hasUnsavedChanges(), true);
   assert.deepEqual(f.calls, [], 'creating or changing a rule must never annotate or save implicitly');
@@ -156,7 +180,7 @@ test('Export includes unsaved definitions while Import replaces the saved baseli
   assert.equal(get(f.editor.state).applyId, null);
   assert.equal(f.editor.hasUnsavedChanges(), false);
   assert.deepEqual(f.saved[0], { projectId: 'case-a', entries: imported });
-  f.editor.updateCell(get(f.editor.state).entries[1].id!, 'c1', 'changed after restore');
+  f.editor.updateCell(get(f.editor.state).entries[1].id!, { column: 'c1', value: 'changed after restore' });
   f.editor.discard();
   assert.deepEqual(definitions(get(f.editor.state).entries), imported, 'Discard restores the imported mixed rule baseline and full exact text');
   assert.deepEqual(f.project.iocs, imported);
@@ -189,7 +213,7 @@ test('an accepted Save & apply freezes its case and full literal through panel t
   const applying = f.editor.save();
   assert.equal(f.editor.isBusy(), true);
   assert.equal(await f.editor.save(), false, 'a busy rule operation admits no second write');
-  f.editor.updateCell(id, 'different', 'changed');
+  f.editor.updateCell(id, { column: 'different', value: 'changed' });
   await started.promise;
   f.editor.dispose();
   assert.equal(permits?.(), true, 'an accepted Apply survives panel/case disposal');
@@ -251,7 +275,7 @@ test('unavailable cell columns cannot be saved, exported or applied until correc
   assert.equal(await f.editor.exportFile('/rules.csv'), false);
   assert.match(get(f.editor.state).error, /column is unavailable/);
   assert.deepEqual(f.calls, []);
-  f.editor.updateCell(id, 'c1', 'source value');
+  f.editor.updateCell(id, { column: 'c1', value: 'source value' });
   assert.equal(await f.editor.save(), true);
   assert.deepEqual(f.saved[0].entries[1].cell, { column: 'c1', value: 'source value' });
   f.editor.dispose();

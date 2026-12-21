@@ -152,7 +152,7 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         web.click(web.script("return document.querySelectorAll('.time-section:first-of-type .span-row')[1];"))
         expected_range = {"kind": "and", "children": [
             {"column": column, "op": op, "values": [value], "negated": False}
-            for op, value in [("regex", "\\S"), ("ge", "2026-11-14T03:05:05.123456790Z"),
+            for op, value in [("ge", "2026-11-14T03:05:05.123456790Z"),
                               ("le", "2026-11-14T03:15:05.123456791Z")]]}
         web.applied(condition=expected_range)
         web.results(2)
@@ -187,7 +187,7 @@ def verify_datetime_flex(web, data: dict, root: Path, evidence: Path, report: di
         instant = values[6][1].removesuffix("Z")
         web.applied(condition={"kind": "and", "children": [
             {"column": column, "op": op, "values": [value], "negated": False}
-            for op, value in [("regex", "\\S"), ("ge", instant), ("le", instant)]]})
+            for op, value in [("ge", instant), ("le", instant)]]})
         web.results(1)
         web.close_drawer()
         web.named("Clear all filters")

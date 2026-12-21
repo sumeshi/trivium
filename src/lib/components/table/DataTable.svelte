@@ -80,7 +80,6 @@
     preview: string;
     truncated: boolean;
     kind: CellKind;
-    quoted?: boolean;
     timeColumns: string[];
     validTimeColumns: string[];
     unloadedTimeColumns: string[];
@@ -326,7 +325,6 @@
       preview: copyText(cell),
       truncated: cell?.truncated ?? false,
       kind: cell?.kind ?? 'missing',
-      quoted: cell?.quoted,
       timeColumns,
       validTimeColumns: timeColumns.filter(candidate => row.cells[candidate]?.datetime_nanos != null),
       unloadedTimeColumns: timeColumns.filter(candidate => !Object.hasOwn(row.cells, candidate)),

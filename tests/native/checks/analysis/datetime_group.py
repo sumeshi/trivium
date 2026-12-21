@@ -51,7 +51,7 @@ def verify_datetime_groups(web, data, root: Path, evidence: Path, report: dict) 
         }, daily
         web.click(web.script("return arguments[0].querySelector('.group-value');", _row(web, 0, "2026-11-14")))
         time_conditions = [{"column": columns["timestamp"], "op": op, "values": [value], "negated": False}
-            for op, value in [("regex", "\\S"), ("ge", "2026-11-14T00:00:00Z"), ("lt", "2026-11-15T00:00:00Z")]]
+            for op, value in [("ge", "2026-11-14T00:00:00Z"), ("lt", "2026-11-15T00:00:00Z")]]
         web.applied(projectId=project_id, condition={"kind": "and", "children": time_conditions})
         web.results(3)
         selected = web.command("query_project_rows", {**web.query(), "offset": 0, "limit": 20})

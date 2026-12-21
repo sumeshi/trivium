@@ -33,7 +33,8 @@ picker.$destroy();panel.$destroy();workspace.dispose();
 test('Extract filters selected columns once across the whole expression without creating a tab', () => runSvelteTest(fixture + String.raw`
 const {get}=await import('svelte/store');
 const format={schemaVersion:1,id:'ipv4',name:'IPv4',pattern:'[0-9.]+'};
-workspace.filterByValues([{column:'first',value:'A'},{column:'first',value:'B'}]);
+workspace.filterByValue('first','A');
+workspace.filterByValue('first','B');
 workspace.conditionTree.update(root=>({...root,kind:'or'}));
 const before=get(workspace.conditionPayload);
 panel.$on('extract',()=>assert.fail('filtering opened a tab'));

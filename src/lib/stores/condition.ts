@@ -92,20 +92,6 @@ export function conditionValues(row: EditorCondition): string[] {
   return [row.value];
 }
 
-function periodBounds(node: EditorGroup, column: string): { start: string; end: string } | null {
-  if (node.kind !== "and" || node.children.length !== 3) return null;
-  let guarded = false, start: string | undefined, end: string | undefined;
-  for (const child of node.children) {
-    if (child.type !== "condition" || child.column !== column || child.negated) return null;
-    const values = conditionValues(child);
-    if (values.length !== 1) return null;
-    if (child.op === "regex" && values[0] === "\\S") guarded = true;
-    if (child.op === "ge") start = values[0];
-    if (child.op === "le") end = values[0];
-  }
-  return guarded && start !== undefined && end !== undefined ? { start, end } : null;
-}
-
 function normalizePeriods(root: EditorGroup, keepOwners: boolean): EditorGroup {
   const ranges = root.children.filter((node): node is EditorGroup => node.type === "group" && !!node.period);
   if (!ranges.length) return root;
@@ -114,8 +100,10 @@ function normalizePeriods(root: EditorGroup, keepOwners: boolean): EditorGroup {
     const { owner, column, start, end } = node.period;
     if (owner !== "timeline" && owner !== "time-analysis") return false;
     if (ranges.some(other => other !== node && other.period?.owner === owner)) return false;
-    const bounds = periodBounds(node, column);
-    return bounds !== null && bounds.start === start && bounds.end === end;
+    const hasBound = (op: "ge" | "le", value: string) => node.children.some(child =>
+      child.type === "condition" && child.column === column && child.op === op && !child.negated
+      && child.value === value && conditionValues(child).length === 1);
+    return node.kind === "and" && node.children.length === 2 && hasBound("ge", start) && hasBound("le", end);
   });
   if (active.length === ranges.length) return root;
   return { ...root, children: root.children.map(node =>
@@ -198,12 +186,41 @@ export function createConditionState(scope: {
       return true;
     });
   };
+  function withoutGroupRules(root: EditorGroup): EditorGroup {
+    if (!groupFilter) return root;
+    const ids = new Set(groupFilter.ids);
+    return { ...root, children: root.children.filter(node => !ids.has(node.id)) };
+  }
+
   function narrow(children: EditorNode[]): boolean {
-    const added = missingConditions(get(tree), children);
+    const added = missingConditions(withoutGroupRules(get(tree)), children);
     if (!added.length) return false;
-    conditionTree.update(root => appendConditionsAnd(root, added));
+    conditionTree.update(root => {
+      const next = appendConditionsAnd(root, added);
+      if (!groupFilter) return next;
+      const { ids, selection, path } = groupFilter;
+      const managed = root.children.filter(node => ids.includes(node.id));
+      return applyGroupRules(next, managed, selection, path);
+    });
     return true;
   }
+
+  function applyGroupRules(root: EditorGroup, rules: EditorNode[], selection: GroupSelection, path: string): EditorGroup {
+    const ordinary = withoutGroupRules(root);
+    const added = missingConditions(ordinary, rules);
+    const previous = groupFilter;
+    if (previous?.path === path && added.length === previous.ids.length) return root;
+    setGroupFilter(added.length ? {
+      selection, path, ids: added.map(node => node.id), signature: JSON.stringify(added),
+    } : null);
+    if (!added.length) return ordinary;
+    if (!previous) return appendConditionsAnd(root, added);
+    const owned = new Set(previous.ids);
+    const first = root.children.findIndex(node => owned.has(node.id));
+    return { ...root, children: root.children.flatMap((node, index) =>
+      index === first ? added : owned.has(node.id) ? [] : [node]) };
+  }
+
   const groupPathPresent = (root: EditorGroup, expected: EditorCondition[]) =>
     root.kind === "and" && missingConditions(root, expected).length === 0;
 
@@ -271,12 +288,7 @@ export function createConditionState(scope: {
 
   /** Drilldowns narrow the current expression while keeping literal values whole. */
   function filterByValue(column: string, value: string, kind?: CellKind): void {
-    filterByValues([{ column, value, kind }]);
-  }
-
-  function filterByValues(filters: Array<{ column: string; value: string; kind?: CellKind }>): void {
-    const children = filters.flatMap(({ column, value, kind }) => literalRules(column, value, "in", kind));
-    narrow(children);
+    narrow(literalRules(column, value, "in", kind));
   }
 
   /** Tags are literal annotation values, independent of the text search scope. */
@@ -298,36 +310,25 @@ export function createConditionState(scope: {
         makeGroupRulesEditable();
       }
     }
-    conditionTree.update(root => {
-      const ownedIds = new Set(groupFilter?.ids ?? []);
-      const ordinary = root.children.filter(node => !ownedIds.has(node.id));
-      const added = missingConditions({ ...root, children: ordinary }, children);
-      if (!added.length) {
-        setGroupFilter(null);
-        return ordinary.length === root.children.length ? root : { ...root, children: ordinary };
-      }
-      let next: EditorGroup;
-      if (groupFilter) {
-        const first = root.children.findIndex(node => ownedIds.has(node.id));
-        next = { ...root, children: root.children.flatMap((node, index) =>
-          index === first ? added : ownedIds.has(node.id) ? [] : [node]) };
-      } else next = appendConditionsAnd(root, added);
-      setGroupFilter({ ids: added.map(node => node.id), signature: JSON.stringify(added), path: key,
-        selection: { columns: columns.slice(0, path.length), path: path.map(node => ({
-          label: node.label, value: node.value === null ? null : node.label, count: node.count, children: [],
-          ...(node.valueKind ? { valueKind: node.valueKind } : {}),
-          ...(node.range ? { range: { ...node.range } } : {}),
-        })) } });
-      return next;
-    });
+    const selection = {
+      columns: columns.slice(0, path.length),
+      path: path.map(node => ({
+        label: node.label, value: node.value === null ? null : node.label, count: node.count, children: [],
+        ...(node.valueKind ? { valueKind: node.valueKind } : {}),
+        ...(node.range ? { range: { ...node.range } } : {}),
+      })),
+    };
+    conditionTree.update(root => applyGroupRules(root, children, selection, key));
   }
 
   /** Ungroup removes only this control's unchanged drilldown, never user Rules. */
   function clearGroupFilter(): void {
     if (!groupFilter) return;
-    const ids = new Set(groupFilter.ids);
-    setGroupFilter(null);
-    conditionTree.update(root => ({ ...root, children: root.children.filter(node => !ids.has(node.id)) }));
+    conditionTree.update(root => {
+      const ordinary = withoutGroupRules(root);
+      setGroupFilter(null);
+      return ordinary;
+    });
   }
 
   function snapshotGroupFilter(): GroupFilterSnapshot | null {
@@ -383,14 +384,14 @@ export function createConditionState(scope: {
 
   /** Add a range; subsequent adjustments replace only this control's own range. */
   function filterByRange(column: string, start: string, end: string, source = "timeline"): void {
-    const bound = (op: "regex" | "ge" | "le", value: string): EditorCondition => ({
+    const bound = (op: "ge" | "le", value: string): EditorCondition => ({
       type: "condition", id: crypto.randomUUID(), column, op, value,
       exact: true, negated: false,
     });
     const range: EditorGroup = {
       type: "group", id: crypto.randomUUID(), kind: "and", collapsed: false,
       period: { owner: source, column, start, end },
-      children: [bound("regex", "\\S"), bound("ge", start), bound("le", end)],
+      children: [bound("ge", start), bound("le", end)],
     };
     const owned = activePeriod(source);
     conditionTree.update(root => owned
@@ -533,7 +534,7 @@ export function createConditionState(scope: {
     groupSelection: { subscribe: groupSelectionState.subscribe },
     groupRuleIds: { subscribe: groupRuleIdsState.subscribe }, makeGroupRulesEditable,
     snapshotGroupFilter, restoreGroupFilter,
-    filterByValue, filterByValues, filterByGroupPath, clearGroupFilter, addFilterCondition,
+    filterByValue, filterByGroupPath, clearGroupFilter, addFilterCondition,
     filterByRange, activePeriod, clearTimelineRange, addCondition, addGroup,
     filterByFormat, patchFormatCondition, addTagFilter, patchTagCondition,
     patternSnippets, addPatternSnippet, removePatternSnippet,

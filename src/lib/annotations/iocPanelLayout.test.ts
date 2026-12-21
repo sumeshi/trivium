@@ -78,7 +78,7 @@ try{
  assert.equal(state().activeEntry.cell.value,raw);
  assert.ok(state().summary(state().activeEntry).length<190,'the list preview stays bounded while the editor retains full text');
  editor.selectForApply(state().activeEntry.id,true);await flush();
- assert.equal(state().applying.id,state().activeEntry.id);
+ assert.equal(state().applying,state().activeEntry.id);
  const applying=editor.save();await flush();assert.equal(state().busy,true);
  await panel.focusRule(get(editor.state).entries[45].id);
  editor.update(state().activeEntry.id,'tag','blocked');assert.equal(get(editor.state).entries[45].tag,'unsaved');
@@ -99,7 +99,7 @@ try{
  await panel.focusRule('no-longer-present');assert.equal(state().activeEntry.query,'host:imported');
  editor.selectForApply(state().activeEntry.id,true);
  editor.update(state().activeEntry.id,'query','|');await flush();assert.ok(state().activeProblem);
- assert.ok(state().applyProblem);
+ assert.equal(state().pendingProblem,state().activeProblem);
  assert.equal(await editor.save(),false,'invalid selected rules cannot apply');
 }finally{panel.$destroy();editor.dispose();}
 `));

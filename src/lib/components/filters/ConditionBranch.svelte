@@ -20,7 +20,6 @@
   export let siblingCount = 1;
   export let isRoot = false;
   $: managed = node.type === 'condition' && $groupRuleIds.includes(node.id);
-  $: managedMissing = managed && node.type === 'condition' && node.op === 'regex' && node.negated && node.value === '\\A';
 
   const setOp = (id: string, value: string) => {
     patchCondition(id, { op: value as CompareOp });
@@ -120,8 +119,8 @@
     <div class="managed-rule" role="group" aria-label="Rule from Groups" data-condition-id={node.id}>
       <span class="managed-source" title="Managed by Groups. Use Convert to Rules to edit.">Group</span>
       <span class="managed-column" title={$columnLabels.get(node.column) ?? node.column}>{$columnLabels.get(node.column) ?? node.column}</span>
-      <span class="managed-operator">{managedMissing ? 'is missing / null' : (COMPARE_OPS.find(op => op.value === node.op)?.label ?? node.op)}</span>
-      {#if !managedMissing}<span class="managed-value" title={node.value}>{node.value === '' ? '(empty string)' : node.value}</span>{/if}
+      <span class="managed-operator">{COMPARE_OPS.find(op => op.value === node.op)?.label ?? node.op}</span>
+      <span class="managed-value" title={node.value}>{node.sourceValues?.join(" / ") ?? (node.value === '' ? '(empty string)' : node.value)}</span>
     </div>
   {:else}
     <div class="condition-row">

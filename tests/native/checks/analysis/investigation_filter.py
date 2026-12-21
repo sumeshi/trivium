@@ -160,19 +160,19 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
             web.applied(projectId=project_id, condition=original_rules)
             web.results(3 if kind == "and" else 4)
             web.drawer("Timeline")
-            condition = _range_from_first_bucket(web, project_id, timestamp, 5)
+            condition = _range_from_first_bucket(web, project_id, timestamp, 4)
             assert all(rule in _leaves(condition) for rule in rules), condition
             if kind == "or":
                 assert _has_subtree(condition, original_rules), condition
-            assert any(leaf["column"] == timestamp and leaf["op"] == "regex" and leaf["values"] == [r"\S"] for leaf in _leaves(condition)), condition
+            assert [leaf["op"] for leaf in _leaves(condition) if leaf["column"] == timestamp] == ["ge", "le"], condition
             # Re-selecting a range updates that timeline's existing group.
-            condition = _range_from_first_bucket(web, project_id, timestamp, 5)
+            condition = _range_from_first_bucket(web, project_id, timestamp, 4)
             web.drawer("Column stats")
             web.choose('select[aria-label="Stats column"]', ids["Host"])
             value = wait_for(lambda: web.script("return [...document.querySelectorAll('.value-count-row')].find(e=>e.querySelector('.value-label')?.textContent==='WS01')??null;"),
                              bool, "scoped Host stats value")
             web.click(value)
-            after_stats = _query_condition(web, project_id, lambda node: len(_leaves(node)) == 6,
+            after_stats = _query_condition(web, project_id, lambda node: len(_leaves(node)) == 5,
                                           "column stats appends to both manual and timeline Rules")
             web.results(1)
             assert all(rule in _leaves(after_stats) for rule in rules), after_stats
@@ -189,7 +189,7 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
             web.close_drawer()
             web.drawer("Timeline")
             _show_full_period(web, project_id, timestamp, without_time, 3)
-            condition = _range_from_first_bucket(web, project_id, timestamp, 6)
+            condition = _range_from_first_bucket(web, project_id, timestamp, 5)
 
             # Tab restoration recreates the editor from its saved snapshot;
             # time-range reset must also work when in-memory ownership is gone.
@@ -202,8 +202,8 @@ def verify_investigation_filters(web, data: dict, root: Path, evidence: Path, re
             web.drawer("Timeline")
             web.choose('select[aria-label="Timeline column"]', timestamp)
             _show_full_period(web, project_id, timestamp, without_time, 3)
-            _range_from_first_bucket(web, project_id, timestamp, 6)
-            checked.append({"root": kind, "manual_rules_preserved": True, "range_rules": 3,
+            _range_from_first_bucket(web, project_id, timestamp, 5)
+            checked.append({"root": kind, "manual_rules_preserved": True, "range_rules": 2,
                             "repeated_range_does_not_accumulate": True, "stats_preserves_rules": True, "source_rows": [0],
                             "show_all_removes_only_time_range": True, "full_period_request_survives_filter_update": True,
                             "tab_restored_range_reset": True, "range_selection_after_reset": True})

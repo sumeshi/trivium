@@ -4,7 +4,7 @@
   import { onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import { confirm, open } from '@tauri-apps/plugin-dialog';
-  import { iocEntryError } from '../../annotations/iocRules';
+  import { IOC_CELL_TYPES, iocEntryError } from '../../annotations/iocRules';
   import { copyTextareaText, createTextareaTextEditor, pastedTextareaText, textForTextarea } from '../../utils/textareaText';
   import { SEARCH_SYNTAX_HELP } from '../../filters/searchHelp';
   import { errorMessage } from '../../errors';
@@ -33,26 +33,28 @@
   $: busy = picking || $editorState.busy;
   $: dirty = ($editorState.entries, $editorState.applyId, iocEditor.hasUnsavedChanges());
   $: columns = $projectDetail?.columns ?? [];
-  $: selectedIndex = Math.max(0, $editorState.entries.findIndex(entry => entry.id === selectedId));
-  $: activeIndex = $editorState.entries.some(entry => entry.id === selectedId) ? selectedIndex
+  $: columnIds = new Set(columns);
+  $: selectedIndex = $editorState.entries.findIndex(entry => entry.id === selectedId);
+  $: activeIndex = selectedIndex >= 0 ? selectedIndex
     : Math.min(selectedPosition, Math.max(0, $editorState.entries.length - 1));
   $: activeEntry = $editorState.entries[activeIndex] ?? null;
-  $: activeProblem = activeEntry ? iocEntryError(activeEntry, columns) : null;
-  $: draft = $editorState.draftId ? $editorState.entries.at(-1) : null;
-  $: draftProblem = draft ? iocEntryError(draft, columns) : null;
-  $: applying = $editorState.entries.find(entry => entry.id === $editorState.applyId);
-  $: applyProblem = applying ? iocEntryError(applying, columns) : null;
+  $: problems = $editorState.entries.map(entry => iocEntryError(entry, columnIds));
+  $: activeProblem = problems[activeIndex];
+  $: draft = $editorState.draftId;
+  $: applying = $editorState.applyId;
+  $: pendingProblem = problems.find((error, i) => error
+    && ($editorState.entries[i].id === draft || $editorState.entries[i].id === applying));
 
   const summary = (entry: IocEntry) => {
     const text = entry.cell?.kind === 'string' ? JSON.stringify(entry.cell.value) : entry.cell?.value ?? entry.query;
     return text === '' ? entry.cell ? 'Empty string' : 'New query rule' : text.slice(0, 180) + (text.length > 180 ? '…' : '');
   };
   const editCellValue = (id: string, cell: IocCellMatch, textarea: HTMLTextAreaElement) => {
-    iocEditor.updateCell(id, cell.column, ruleText.edit(cell.value, textarea));
+    iocEditor.updateCell(id, { value: ruleText.edit(cell.value, textarea) });
   };
   const pasteCellValue = (id: string, cell: IocCellMatch, event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
     const value = pastedTextareaText(cell.value, event);
-    if (value !== undefined) iocEditor.updateCell(id, cell.column, value);
+    if (value !== undefined) iocEditor.updateCell(id, { value });
   };
   const editQuery = (id: string, query: string, input: HTMLTextAreaElement) => {
     iocEditor.update(id, 'query', ruleText.edit(query, input));
@@ -142,17 +144,22 @@
         <div class="ioc-rule-body">
         {#if entry.cell}
           {@const cell = entry.cell}
-          <div class="ioc-cell-label"><span>Cell equals{#if cell.kind} ({cell.kind}){/if}</span>
+          <div class="ioc-cell-label"><span>Cell equals</span>
             <select aria-label={`Rule column ${activeIndex + 1}`} disabled={busy} value={cell.column}
-              on:change={event => iocEditor.updateCell(id, event.currentTarget.value, cell.value)}>
-              {#if !columns.includes(cell.column)}<option value={cell.column}>{cell.column} (unavailable)</option>{/if}
+              on:change={event => iocEditor.updateCell(id, { column: event.currentTarget.value })}>
+              {#if !columnIds.has(cell.column)}<option value={cell.column}>{cell.column} (unavailable)</option>{/if}
               {#each columns as column}<option value={column}>{$columnLabels.get(column) ?? column}</option>{/each}
+            </select>
+            <select aria-label="Cell type" disabled={busy} value={cell.kind ?? ''}
+              on:change={event => iocEditor.updateCell(id, { kind: IOC_CELL_TYPES.find(type => type === event.currentTarget.value) })}>
+              <option value="">Any type</option>
+              {#each IOC_CELL_TYPES as type}<option value={type}>{type}</option>{/each}
             </select>
           </div>
           <textarea class="ioc-cell-value" rows="2" value={textForTextarea(cell.value)} aria-label={`Rule value ${activeIndex + 1}`}
             placeholder="Empty string" aria-invalid={activeProblem ? 'true' : undefined}
             aria-describedby={activeProblem ? 'ioc-editor-error' : undefined}
-            title="Exact source text; an empty value matches empty strings. Null and missing fields are excluded."
+            title="Exact source text. Null and missing fields are excluded."
             on:beforeinput={ruleText.beforeInput}
             on:input={event => editCellValue(id, cell, event.currentTarget)}
             on:copy={event => copyTextareaText(cell.value, event)}
@@ -180,7 +187,7 @@
     <div class="ioc-table" role="list" aria-label="Registered IOC rules">
       {#if $editorState.entries.length === 0}<p class="condition-count ioc-empty">No rules</p>{/if}
       {#each $editorState.entries as entry, index (entry.id)}
-        {@const problem = iocEntryError(entry, columns)}
+        {@const problem = problems[index]}
         {@const flag = FLAG_OPTIONS.find(option => option.value === entry.flag)}
         {@const id = entry.id ?? ''}
         {@const checked = id === $editorState.applyId}
@@ -221,8 +228,8 @@
       title="Restore the last bulk operation in this case">Undo</button>
     <span class="ioc-spacer"></span>
     <button type="button" class="ghost compact-action" on:click={() => iocEditor.discard()} disabled={busy || !dirty}>Discard</button>
-    <button type="button" class="primary compact-action" title={draftProblem ?? applyProblem ?? (applying ? 'Save changes and annotate matching rows.' : undefined)}
-      on:click={() => void iocEditor.save()} disabled={busy || !dirty || Boolean(draftProblem || applyProblem)}>
+    <button type="button" class="primary compact-action" title={pendingProblem ?? (applying ? 'Save changes and annotate matching rows.' : undefined)}
+      on:click={() => void iocEditor.save()} disabled={busy || !dirty || Boolean(pendingProblem)}>
       {applying ? 'Save & apply' : 'Save rules'}
     </button>
   </div>
@@ -258,7 +265,7 @@
   .ioc-labels :global(.flag-select-menu) { min-width: 132px; border-radius: 4px; padding: 3px; }
   .ioc-labels :global(.flag-option) { padding: 5px 7px; gap: 6px; }
   .ioc-labels input { width: 100%; }
-  .ioc-cell-label { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
+  .ioc-cell-label { display: grid; grid-template-columns: auto minmax(0, 1fr) 82px; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
   .ioc-editor input, .ioc-editor textarea, .ioc-editor select { box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface); color: var(--fg); font-size: 11px; }
   .ioc-editor input:focus-visible, .ioc-editor textarea:focus-visible, .ioc-editor select:focus-visible, .ioc-select:focus-visible { outline: var(--focus-ring); outline-offset: -2px; }
   .ioc-query { display: flex; align-items: flex-start; flex: 1; min-width: 0; }

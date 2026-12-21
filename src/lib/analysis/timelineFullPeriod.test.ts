@@ -83,11 +83,11 @@ try{
  assert.equal(requests.at(-1).focus,false,'revisiting Timeline keeps Show all for the same project and datetime column');
  assert.equal(state().histogram.outside,0);
 
- // A second selection creates a new guarded range even after Show all.
+ // A second selection creates a new range even after Show all.
  state().selectBuckets(1,1);await flush();
  assert.ok(hasRange(get(workspace.conditionPayload)));
  const timeGroup=get(workspace.conditionPayload).children.at(-1);
- const limits=timeGroup.children.slice(1).map(part=>parseTimelineNanos(part.values[0]));
+ const limits=timeGroup.children.map(part=>parseTimelineNanos(part.values[0]));
  assert.deepEqual(limits,[parseTimelineNanos(start),parseTimelineNanos(end)],'nanosecond bounds remain exact');
  assert.equal(limits[1]-limits[0],8n);
  emptyNext=true;publish();await settle();
@@ -190,9 +190,8 @@ try{
  const checkExactBounds=condition=>{
   assert.ok(condition,'the selection applies the one instant as a range');
   const terms=condition.children;
-  assert.ok(terms.some(term=>term.op==='regex'&&term.values[0]==='\\S'));
-  const bounds=terms.filter(term=>term.op==='ge'||term.op==='le');
-  assert.deepEqual(bounds.map(term=>parseTimelineNanos(term.values[0])),[
+  assert.deepEqual(terms.map(term=>term.op),['ge','le']);
+  assert.deepEqual(terms.map(term=>parseTimelineNanos(term.values[0])),[
    parseTimelineNanos(timestamp),parseTimelineNanos(timestamp),
   ]);
  };
@@ -283,7 +282,7 @@ for(const source of ['timeline','time-analysis']){
  await state().selectColumn('Modified');
  assert.deepEqual(get(workspace.conditionPayload),before.condition,'history ranges are no longer live selections');
  workspace.filterByRange('Modified','2026-02-01','2026-02-02',source);
- workspace.patchCondition(get(workspace.conditionTree).children.at(-1).children[1].id,{value:'2026-02-02'});
+ workspace.patchCondition(get(workspace.conditionTree).children.at(-1).children[0].id,{value:'2026-02-02'});
  const edited=get(workspace.conditionPayload);
  await state().selectColumn('Created');
  assert.deepEqual(get(workspace.conditionPayload),edited,'a manually edited period remains a rule');

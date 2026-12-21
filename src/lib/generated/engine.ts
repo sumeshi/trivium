@@ -216,6 +216,10 @@ export type IocEntry = { flag: string, tag: string, query: string, cell?: IocCel
 pendingApply?: boolean, };
 export type LoadProjectResponse = { project: ProjectSummary,
 /**
+ * JSON source types survive in some derived views, including grouped CSVs.
+ */
+has_json_types?: boolean,
+/**
  * Data column ids in source order.
  */
 columns: Array<string>,

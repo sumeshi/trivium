@@ -179,6 +179,13 @@ for(const [kind,value] of [['string',''],['string','  -literal:a|b "quoted" C:\\
  assert.deepEqual(events,['close',{projectId:'case',columnId:'c000002',value,...(kind==='string'?{}:{kind})}]);
  menu.$destroy();
 }
+projectDetail.update(detail=>({...detail,has_json_types:true}));
+const plain=await mountHeadless(Menu,{...props,preview:'alpha'});
+let rule;
+plain.$on('iocRule',event=>rule=event.detail);
+await plain.$capture_state().createIocRule();
+assert.deepEqual(rule,{projectId:'case',columnId:'c000002',value:'alpha',kind:'string'});
+plain.$destroy();
 for(const kind of ['null','missing']){
  const menu=await mountHeadless(Menu,{...props,kind});const events=[];
  menu.$on('iocRule',event=>events.push(event.detail));await menu.$capture_state().createIocRule();
@@ -213,11 +220,11 @@ const conditions=createConditionState();
 const search=writable('previous query');
 let read;
 globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
- projectDetail:writable({project:{meta:{id:'case'}}}),search,...conditions,
+ projectDetail:writable({project:{meta:{id:'case'}},has_json_types:true}),search,...conditions,
  createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
 const props={projectId:'case',rowIndex:91,columnId:'c000002',kind:'string',x:0,y:0};
-const typed=await mountHeadless(Menu,{...props,preview:'1',quoted:true,truncated:false});
+const typed=await mountHeadless(Menu,{...props,preview:'1',truncated:false});
 typed.$on('close',()=>typed.$set({columnId:''}));
 await typed.$capture_state().applyFilter('eq');
 assert.deepEqual(get(conditions.conditionPayload),{kind:'and',children:[

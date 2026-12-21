@@ -5,7 +5,7 @@ test('row detail IOC actions use loaded raw fields, close first, and reject stal
 globalThis.document={dispatchEvent:()=>true,activeElement:null};globalThis.HTMLElement=class {};
 const {get}=await import('svelte/store');
 globalThis.__annotations=writable({});
-const projectDetail=writable({project:{meta:{id:'case'}},columns:['c1','c2']});
+const projectDetail=writable({project:{meta:{id:'case'}},has_json_types:true,columns:['c1','c2']});
 const expandedCell=writable(null);let reads=0;
 const full=(text,kind='string')=>({text,kind,truncated:false,length:text===null?null:text.length});
 const row=(value)=>({row_index:91,cells:{c1:full(value),c2:full('')},tags:[],flag:'',bookmarked:false});
@@ -26,7 +26,7 @@ for(const [kind,value] of [['string',''],['string','  -x:y|z "quoted" C:\\Temp\\
  dialog.$on('iocRule',event=>{assert.equal(get(expandedCell),null,'close before dispatch');events.push(event.detail);});
  dialog.$capture_state().createIocField('c1');
  assert.equal(dialog.$capture_state().$expandedCell,null,'close row details before creating the IOC draft');
- assert.deepEqual(events,[{projectId:'case',columnId:'c1',value,...(kind==='string'?{}:{kind})}]);dialog.$destroy();
+ assert.deepEqual(events,[{projectId:'case',columnId:'c1',value,kind}]);dialog.$destroy();
 }
 for(const kind of ['null','missing']){
  const source=target(null);source.row.cells.c1=full(null,kind);expandedCell.set(source);
@@ -46,7 +46,7 @@ for(const outcome of ['success','failed','missing','truncated']){
  if(outcome==='failed')reject(Error('read failed'));
  else resolve({...full(exact,outcome==='missing'?'missing':'string'),truncated:outcome==='truncated'});
  await new Promise(done=>setImmediate(done));await tick();dialog.$capture_state().createIocField('c1');
- assert.deepEqual(events,outcome==='success'?[{projectId:'case',columnId:'c1',value:exact}]:[],outcome);
+ assert.deepEqual(events,outcome==='success'?[{projectId:'case',columnId:'c1',value:exact,kind:'string'}]:[],outcome);
  dialog.$destroy();expandedCell.set(null);
 }
 for(const stale of ['closed','destroyed','project','row']){

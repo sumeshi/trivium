@@ -18,8 +18,19 @@ test("cell IOC rules preserve literal evidence and use a column-specific equalit
     assert.deepEqual(args.condition, { column: ' source:name " | ', op: 'eq', values: [value], negated: false });
     assert.equal(args.flagFilter, 'all');
     assert.equal(args.bookmarkedOnly, false);
-    assert.equal(iocEntryError(entry, [' source:name " | ']), null);
-    assert.match(iocEntryError(entry, ['other'])!, /unavailable/);
+    assert.equal(iocEntryError(entry, new Set([' source:name " | '])), null);
+    assert.match(iocEntryError(entry, new Set(['other']))!, /unavailable/);
+  }
+});
+
+test("typed cell values are checked without rewriting exact JSON text", () => {
+  for (const [kind, value, invalid] of [
+    ["int", "9007199254740993123456789", "1.0"], ["float", "-1.00e+3000", "1"],
+    ["bool", "false", "True"], ["array", "[1]", "[WARN]"], ["object", '{"x":1}', "[]"],
+  ] as const) {
+    const rule = createCellIocEntry("id", value, kind);
+    assert.equal(rule.cell?.value, value);
+    assert.throws(() => createCellIocEntry("id", invalid, kind), /does not match type/);
   }
 });
 

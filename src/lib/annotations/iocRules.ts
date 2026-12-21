@@ -1,6 +1,6 @@
 import type { Backend, BulkAnnotateArgs, SaveIocsArgs } from "../backend";
 import { exactMatch } from "../filters/conditionFilters.ts";
-import { isCellKind } from "../ipcValues.ts";
+import { CELL_KINDS } from "../generated/engine.ts";
 import type { CellKind, FlagSymbol, IocEntry } from "../types";
 import { errorMessage } from "../errors.ts";
 import { normalizeSearchText } from "../filters/searchScope.ts";
@@ -59,9 +59,28 @@ export function requireIocQuery(value: string, location = "IOC rule"): string {
 }
 
 const MAX_CELL_VALUE_BYTES = 64 * 1024;
+const encoder = new TextEncoder();
+export const IOC_CELL_TYPES = CELL_KINDS.filter(kind => kind !== "missing" && kind !== "null");
+
+function matchesCellType(value: string, kind: CellKind): boolean {
+  if (kind === "string") return true;
+  if (kind === "bool") return value === "true" || value === "false";
+  if (kind === "int" || kind === "float") {
+    return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)
+      && /[.eE]/.test(value) === (kind === "float");
+  }
+  if (value !== value.trim()) return false;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return kind === "array" ? Array.isArray(parsed)
+      : kind === "object" && parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+  } catch { return false; }
+}
 
 /** Saved cell rules use the same exact-value predicate as Filter in. */
-export function prepareIocEntry(entry: IocEntry, ruleNumber = 1): IocEntry | null {
+export function prepareIocEntry(
+  entry: IocEntry, ruleNumber = 1, columns?: ReadonlySet<string>,
+): (IocEntry & { flag: FlagSymbol }) | null {
   const location = `IOC rule ${ruleNumber}`;
   const flag = requireIocFlag(entry.flag, location), tag = normalizeSearchText(entry.tag);
   const query = normalizeSearchText(entry.query);
@@ -69,14 +88,20 @@ export function prepareIocEntry(entry: IocEntry, ruleNumber = 1): IocEntry | nul
   if (entry.cell) {
     if (query) throw new Error(`${location}: choose a query or a cell value, not both.`);
     const { column, value, kind } = entry.cell;
-    if (kind !== undefined && (!isCellKind(kind) || kind === "null" || kind === "missing")) {
+    if (kind !== undefined && !IOC_CELL_TYPES.some(type => type === kind)) {
       throw new Error(`${location}: invalid literal cell type.`);
     }
     if (typeof column !== "string" || !column.trim() || typeof value !== "string") {
       throw new Error(`${location}: choose a column and enter its exact value.`);
     }
-    if (new TextEncoder().encode(value).length > MAX_CELL_VALUE_BYTES) {
+    if (columns && !columns.has(column)) {
+      throw new Error(`${location}: This column is unavailable in the current project.`);
+    }
+    if (encoder.encode(value).length > MAX_CELL_VALUE_BYTES) {
       throw new Error(`${location}: cell values must be at most 64 KiB.`);
+    }
+    if (kind && !matchesCellType(value, kind)) {
+      throw new Error(`${location}: Value does not match type ${kind}. Change the value or type.`);
     }
     return { flag, tag, query: "", cell: { column, value, ...(kind ? { kind } : {}) }, ...pending };
   }
@@ -91,13 +116,9 @@ export function createCellIocEntry(column: string, value: string, kind?: CellKin
   return prepareIocEntry({ flag: "critical", tag: "", query: "", cell: { column, value, kind } })!;
 }
 
-export function iocEntryError(entry: IocEntry, columns?: readonly string[]): string | null {
+export function iocEntryError(entry: IocEntry, columns?: ReadonlySet<string>): string | null {
   try {
-    if (!prepareIocEntry(entry)) return "Enter a query first.";
-    if (entry.cell && columns && !columns.includes(entry.cell.column)) {
-      return "This column is unavailable in the current project.";
-    }
-    return null;
+    return prepareIocEntry(entry, 1, columns) ? null : "Enter a query first.";
   } catch (error) { return error instanceof Error ? error.message.replace(/^IOC rule 1: /, "") : "Invalid IOC rule."; }
 }
 
@@ -109,7 +130,7 @@ export function iocBulkArgs(projectId: string, entry: IocEntry): BulkAnnotateArg
     projectId, target: "filtered", search: rule.query, searchColumns: [],
     condition: rule.cell ? exactMatch(rule.cell.column, rule.cell.value, rule.cell.kind) : null,
     flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc",
-    flag: requireIocFlag(rule.flag),
+    flag: rule.flag,
     ...(rule.tag ? { add_tags: [rule.tag] } : {}),
   };
 }

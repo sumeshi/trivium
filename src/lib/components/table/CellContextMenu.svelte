@@ -17,7 +17,6 @@
   export let preview: string;
   export let truncated: boolean;
   export let kind: CellKind;
-  export let quoted = false;
   export let x: number;
   export let y: number;
   export let timeColumns: readonly string[] = [];
@@ -116,7 +115,7 @@
     if (busy || !current()) return;
     busy = true;
     try {
-      if (!truncated) return { value: preview, kind: exactKind({ kind, quoted }), current };
+      if (!truncated) return { value: preview, kind, current };
       const api = $backend;
       if (!api) throw new Error('The full cell value is unavailable.');
       const full = await reads.run('cell', api, requestId => api.getCell({ ...owner, requestId }));
@@ -124,7 +123,7 @@
       if (full.truncated || full.kind === 'null' || full.kind === 'missing' || typeof full.text !== 'string') {
         throw new Error('The full cell value is unavailable.');
       }
-      return { value: full.text, kind: exactKind(full), current };
+      return { value: full.text, kind: full.kind, current };
     } catch (error) {
       if (!current()) return;
       console.error(error);
@@ -155,7 +154,7 @@
     if (!filterable) return;
     const cell = await readValue();
     if (!cell?.current()) return;
-    const literal = cellLiteral(projectId, columnId, cell.value, cell.kind);
+    const literal = cellLiteral(projectId, columnId, cell.value, exactKind(cell, !!$projectDetail?.has_json_types));
     close();
     use(literal);
   };

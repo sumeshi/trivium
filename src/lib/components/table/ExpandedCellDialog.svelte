@@ -333,7 +333,7 @@
     const cell = loadedValue(column);
     const value = detailFilterValue(cell);
     if (!target || value === null || target.projectId !== $projectDetail?.project.meta.id) return;
-    addFilterCondition(column, 'eq', value, exactKind(cell));
+    addFilterCondition(column, 'eq', value, exactKind(cell, !!$projectDetail?.has_json_types));
     closeCell();
   };
   const createIocField = (column: string) => {
@@ -342,7 +342,7 @@
     const value = detailFilterValue(cell);
     if (!alive || !target || value === null || target.projectId !== $projectDetail?.project.meta.id
       || loadedKey !== `${target.projectId}\u0000${target.rowIndex}\u0000${target.columnId}`) return;
-    const payload = cellLiteral(target.projectId, column, value, exactKind(cell));
+    const payload = cellLiteral(target.projectId, column, value, exactKind(cell, !!$projectDetail?.has_json_types));
     closeCell();
     dispatch('iocRule', payload);
   };
@@ -457,7 +457,7 @@
                 {#if text !== null}
                   <dd class="observations">
                     {#key sourceKey + navigationScope.key}
-                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
+                      <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value, !!$projectDetail?.has_json_types)}
                         on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail }); }} />
                     {/key}
                   </dd>

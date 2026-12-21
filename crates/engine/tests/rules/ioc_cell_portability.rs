@@ -289,7 +289,9 @@ fn typed_cell_rules_survive_csv_and_settings_and_invalid_types_are_rejected() {
     let literal = imported[0].cell.as_ref().unwrap();
     assert_eq!(literal.column, column(&next, "/v"));
     assert_eq!(literal.kind, Some(CellKind::String));
-    for kind in ["integer", "null", "missing", "mixed"] {
+    for kind in [
+        "integer", "null", "missing", "mixed", "float", "bool", "object", "array",
+    ] {
         fs::write(
             &output,
             format!("flag,tag,query,column,value,kind\ncritical,test,,/v,1,{kind}\n"),

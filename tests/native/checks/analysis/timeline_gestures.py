@@ -76,9 +76,8 @@ def verify_timeline_gestures(web: WorkspaceView, data: dict[str, Any], report: d
     web.close_drawer()
     web.drawer("Conditions")
     clauses = web.script("return [...document.querySelectorAll('.condition-row')].map(e=>({op:e.querySelector('select[aria-label=\"Operator\"]').value,value:e.querySelector('.condition-value[aria-label=\"Value\"]').value}));")
-    assert [clause["op"] for clause in clauses] == ["regex", "ge", "le"], clauses
-    assert clauses[0]["value"] == r"\S", clauses
-    values = [clause["value"] for clause in clauses[1:]]
+    assert [clause["op"] for clause in clauses] == ["ge", "le"], clauses
+    values = [clause["value"] for clause in clauses]
     assert all("." in value and len(value.split(".")[-1].removesuffix("Z")) == 9 for value in values), values
     web.close_drawer()
     web.drawer("Timeline")

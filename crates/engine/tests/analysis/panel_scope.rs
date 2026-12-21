@@ -517,6 +517,66 @@ fn timeline_keeps_mixed_scalars_and_does_not_copy_hidden_fields_through_json_anc
 }
 
 #[test]
+fn grouped_csv_only_quotes_strings_that_can_be_mistaken_for_json_values() {
+    let (root, store) = common::workspace();
+    let path = root.path().join("messages.jsonl");
+    let messages = [
+        r"[INFO] prod C:\Windows\path",
+        "[WARN]",
+        "{x}",
+        "[warn] bad\ntrace",
+        "[1]",
+        r#"{"x":1}"#,
+    ];
+    fs::write(
+        &path,
+        messages
+            .map(|msg| serde_json::json!({"msg":msg}).to_string())
+            .join("\n"),
+    )
+    .unwrap();
+    let id = common::import(&store, &path);
+    let msg = common::column_ids(&store, id)["/msg"].clone();
+    let grouped = ops::group::open_group_csv(
+        &store,
+        serde_json::from_value(serde_json::json!({
+            "projectId":id, "groupColumns":[msg]
+        }))
+        .unwrap(),
+        &JobContext::none(),
+    )
+    .unwrap()
+    .meta;
+    for project_id in [id, grouped.id] {
+        let detail =
+            ops::projects::load_project(&store, ops::projects::ProjectRequest { project_id })
+                .unwrap();
+        assert!(detail.has_json_types);
+    }
+    let destination = root.path().join("grouped.csv");
+    ops::export::export_project(&store, serde_json::from_value(serde_json::json!({
+        "projectId":grouped.id, "destination":destination,"columns":[grouped.columns[0].id],"includeAnnotations":false
+    })).unwrap()).unwrap();
+    let mut fields: Vec<_> = csv::Reader::from_path(destination)
+        .unwrap()
+        .records()
+        .map(|row| row.unwrap()[0].to_owned())
+        .collect();
+    let mut expected = messages[..4]
+        .iter()
+        .map(|s| s.to_string())
+        .collect::<Vec<_>>();
+    expected.extend(
+        messages[4..]
+            .iter()
+            .map(|s| serde_json::to_string(s).unwrap()),
+    );
+    fields.sort();
+    expected.sort();
+    assert_eq!(fields, expected);
+}
+
+#[test]
 fn grouped_and_nearby_views_keep_json_types_for_comparisons_and_timelines() {
     use trivium_engine::ops::cell::{get_comparison_rows, ComparisonRows};
     let (root, store) = common::workspace();
@@ -746,7 +806,7 @@ fn grouped_and_nearby_timelines_only_suppress_nonempty_objects_with_hidden_child
             events,
             [
                 "",
-                r#"obj="{not an object}""#,
+                "obj={not an object}",
                 "obj={}",
                 r#"obj="{\"peer\":\"literal\"}""#
             ]

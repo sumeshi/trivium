@@ -273,6 +273,16 @@ fn prepare_ioc_entry(entry: IocEntry, location: &str) -> Result<Option<IocEntry>
         if cell.value.len() > MAX_IOC_CELL_VALUE_BYTES {
             bail!("{location}: literal cell value exceeds the 64 KiB limit.");
         }
+        if let Some(kind) = cell.kind {
+            if kind != CellKind::String
+                && crate::value_utils::json_kind::literal_kind(&cell.value) != Some(kind)
+            {
+                bail!(
+                    "{location}: cell value does not match type {}.",
+                    kind.as_str()
+                );
+            }
+        }
     } else if query.is_empty() {
         return Ok(None);
     } else {

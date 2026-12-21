@@ -150,7 +150,9 @@ test("nested drilldown narrows an existing OR without losing exact values", () =
   assert.equal(next.kind, "and");
   assert.equal(next.children[0].type === "group" && next.children[0].kind, "or");
   assert.deepEqual(next.children.slice(1).map((row) => row.type === "condition" ? [row.column, row.op, row.value, row.negated] : []),
-    [["parent", "eq", "a,b", false], ["child", "eq", "9007199254740993", false], ["absent", "regex", "\\A", true]]);
+    [["parent", "eq", "a,b", false], ["child", "eq", "9007199254740993", false], ["absent", "kind", "missing,null", false]]);
+  assert.deepEqual((get(state.conditionPayload) as { children: unknown[] }).children.at(-1),
+    { column: "absent", op: "kind", values: ["missing", "null"], negated: false });
   assert.equal(root.children.length, 1);
 });
 
@@ -169,14 +171,14 @@ test("empty group paths leave existing conditions untouched", () => {
   assert.equal(special.children[0].type === "condition" && special.children[0].value, "NaN");
 });
 
-test("calendar drilldown adds an exact half-open range after excluding blank timestamps", () => {
+test("calendar drilldown uses a half-open range without extra patterns", () => {
   const state = createConditionState();
   const root = get(state.conditionTree);
   const day = { ...node("2026-11-14"), range: { start: "2026-11-14T00:00:00Z", end: "2026-11-15T00:00:00Z" } };
   state.filterByGroupPath(["host", "timestamp"], [node("host-a"), day]);
   const next = get(state.conditionTree);
   assert.deepEqual(next.children.map((row) => row.type === "condition" ? [row.column, row.op, row.value] : []), [
-    ["host", "eq", "host-a"], ["timestamp", "regex", "\\S"],
+    ["host", "eq", "host-a"],
     ["timestamp", "ge", day.range.start], ["timestamp", "lt", day.range.end],
   ]);
   assert.equal(root.children.length, 0);
@@ -193,7 +195,7 @@ test("time ranges narrow an existing OR group without replacing its filters", ()
   const next = get(state.conditionTree);
   assert.equal(next.kind, "and");
   assert.equal(next.children[0].type === "group" && next.children[0].kind, "or");
-  assert.deepEqual(next.children.slice(1).map((row) => row.type === "condition" ? row.op : "group"), ["regex", "ge", "lt"]);
+  assert.deepEqual(next.children.slice(1).map((row) => row.type === "condition" ? row.op : "group"), ["ge", "lt"]);
   assert.equal(root.children.length, 1);
 });
 
@@ -324,6 +326,31 @@ test("a new group path replaces its own constraints and retains later manual fil
   ]);
 });
 
+test("statistics keep the entire typed match when a saved group is shortened or cleared", () => {
+  for (const groupFirst of [true, false]) {
+    const state = createConditionState();
+    const group = () => state.filterByGroupPath(["host", "id"], [node("a"), { ...node("1"), valueKind: "int" }]);
+    if (groupFirst) group();
+    state.filterByValue("id", "1", "int");
+    if (!groupFirst) group();
+    state.filterByValue("id", "1", "int");
+    assert.equal(get(state.conditionTree).children.length, 4);
+    const restored = createConditionState();
+    restored.restoreViewConditions(structuredClone(get(state.conditionTree)));
+    restored.restoreGroupFilter(state.snapshotGroupFilter());
+    assert.ok(restored.snapshotGroupFilter());
+    const typed = [
+      { column: "id", op: "in", values: ["1"], negated: false },
+      { column: "id", op: "kind", values: ["int"], negated: false },
+    ];
+    restored.filterByGroupPath(["host"], [node("a")]);
+    const rules = (get(restored.conditionPayload) as { children: { column: string }[] }).children;
+    assert.deepEqual(rules.filter(rule => rule.column === "id"), typed);
+    restored.clearGroupFilter();
+    assert.deepEqual(get(restored.conditionPayload), { kind: "and", children: typed });
+  }
+});
+
 test("group values keep restored constraints when the grouping column or UTC granularity differs", () => {
   const day = { ...node("2026-01-01"), range: { start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z" } };
   const month = { ...node("2026-01"), range: { start: day.range.start, end: "2026-02-01T00:00:00Z" } };
@@ -337,7 +364,7 @@ test("group values keep restored constraints when the grouping column or UTC gra
     state.filterByGroupPath([column], [selected], "narrow");
     assert.deepEqual(get(state.groupSelection)?.columns, [column]);
     const current = get(state.conditionTree).children as EditorCondition[];
-    assert.deepEqual(current.map(rule => rule.value), ["\\S", day.range.start, day.range.end,
+    assert.deepEqual(current.map(rule => rule.value), [day.range.start, day.range.end,
       column === "user" ? "alice" : month.range.end]);
     state.clearGroupFilter();
     assert.deepEqual(get(state.conditionPayload), prior);
