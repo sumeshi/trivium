@@ -20,10 +20,13 @@ interface QueryOptions {
 }
 
 type PageObserver = (response: QueryProjectRowsResponse) => void;
-type PageRequest = {
+type JumpRead = {
   key: string;
+  abandon?: () => void;
+};
+type PageRequest = JumpRead & {
   page: number;
-  explicit: boolean;
+  owner: "viewport" | "jump" | "explicit";
   running: boolean;
   cancelled: boolean;
   pageColumns: string[];
@@ -41,6 +44,15 @@ type PrefetchViewport = { first: number; last: number; start: number; end: numbe
 /** Paging, result generations and read-job ownership for one investigation. */
 export function createWorkspaceQuery(workspace: WorkspaceController, options: QueryOptions) {
   const reads = workspace.createReadScope();
+  const lookup: JumpRead = { key: "locate" };
+  // Native cancellation can finish well before the IPC reply reaches the WebView.
+  const waitForJump = <T>(request: JumpRead, read: Promise<T>) =>
+    Promise.race([read, new Promise<undefined>(resolve => { request.abandon = () => resolve(undefined); })]);
+  const cancelRead = (request: JumpRead) => {
+    reads.cancel(request.key);
+    request.abandon?.();
+    request.abandon = undefined;
+  };
   let disposed = false;
   // Membership changes invalidate navigation; presentation changes retire pages only.
   let revision = 0;
@@ -132,7 +144,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   });
   const retirePageReads = () => {
     pageEpoch += 1;
-    for (const request of pageRequests.values()) reads.cancel(request.key);
+    for (const request of pageRequests.values()) cancelRead(request);
     discardStaleWaiters();
     pageRequests.clear();
     wantedPages.clear();
@@ -145,7 +157,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   );
   const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
     revision += 1;
-    reads.cancelAll();
+    cancelRead(lookup);
     retirePageReads();
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
     projectionProject = get(workspace.currentProjectId);
@@ -169,7 +181,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (get(workspace.selectedCount) > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
   };
 
-  const loadPage = async (pageIndex: number, force = false, explicit = true, observe?: PageObserver): Promise<void> => {
+  const loadPage = async (
+    pageIndex: number, force = false, owner: PageRequest["owner"] = "explicit", observe?: PageObserver,
+  ): Promise<void> => {
     const detail = get(workspace.projectDetail);
     if (disposed || !detail || pageReadsPaused()) return;
     const page = Math.max(0, Math.floor(pageIndex));
@@ -181,19 +195,19 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       generation === get(workspace.viewGeneration) && projectId === get(workspace.currentProjectId);
     const existing = pageRequests.get(key);
     if (existing) {
-      existing.explicit ||= explicit;
-      existing.priority = existing.explicit ? 0 : Math.min(existing.priority, 1);
+      if (owner === "explicit" || existing.owner === "viewport") existing.owner = owner;
+      existing.priority = existing.owner === "viewport" ? 1 : 0;
       if (observe) (existing.observers ??= []).push(observe);
       return existing.promise;
     }
     if (!force && get(workspace.loadedPages).has(page)) return;
-    if (!explicit && failedPages.has(page)) return;
+    if (owner === "viewport" && failedPages.has(page)) return;
     failedPages.delete(page);
     publishError();
     if (!get(workspace.queryCountKnown)) workspace.appliedResultLoading.set(true);
     const pageColumns = [...get(workspace.pageColumns)];
-    const request: PageRequest = { key, page, explicit, running: false, cancelled: false, pageColumns,
-      priority: explicit ? 0 : 1, promise: Promise.resolve() };
+    const request: PageRequest = { key, page, owner, running: false, cancelled: false, pageColumns,
+      priority: owner === "viewport" ? 1 : 0, promise: Promise.resolve() };
     if (observe) request.observers = [observe];
     const limit = get(workspace.pageSize);
     const offset = page * limit;
@@ -211,21 +225,22 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
         for (let attempt = 0; attempt < 3; attempt += 1) {
           try {
             const published = await withSlot(() => isCurrent() && !request.cancelled &&
-              (request.explicit || wantedPages.has(page)), async () => {
+              (request.owner !== "viewport" || wantedPages.has(page)), async () => {
               request.running = true;
               const annotationsCurrent = workspace.beginAnnotationRead(projectId);
               const selectionToCheck = get(workspace.selectionNeedsValidation)
                 ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
               timing?.mark("dispatched");
-              const response = await reads.run(key, options.backend, (requestId) =>
+              const read = reads.run(key, options.backend, (requestId) =>
                 options.backend.queryProjectRows({
                   ...payload, requestId,
                   ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
                     ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
                 }));
+              const response = request.owner === "jump" ? await waitForJump(request, read) : await read;
+              if (!response || request.cancelled || !isCurrent()) return true;
               timing?.mark("responded");
-              const isFresh = () => isCurrent() && annotationsCurrent(response.annotation_revision);
-              if (!isCurrent()) return true;
+              const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(response.annotation_revision);
               if (!isFresh()) return false;
               workspace.observeAnnotationRevision(response.annotation_revision);
               workspace.recordTagUsage(filters, !!response.reads_tags);
@@ -294,7 +309,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
             if (published !== false) return;
             if (attempt === 2) throw new Error("Annotations keep changing while rows load. Refresh the project to retry.");
           } catch (error) {
-            if (attempt < 2 && isJobLimitError(error) && isCurrent()) {
+            if (attempt < 2 && isJobLimitError(error) && !request.cancelled && isCurrent()) {
               await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
             } else throw error;
           } finally {
@@ -323,7 +338,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     let epoch: number;
     do {
       epoch = pageEpoch;
-      await loadPage(workspace.pageAt(position), true, true, response => {
+      await loadPage(workspace.pageAt(position), true, "jump", response => {
         delivered = {
           rowIndex: response.rows[position - response.offset]?.row_index,
           annotationRevision: response.annotation_revision,
@@ -337,7 +352,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     // A new viewport outside the loaded or scheduled pages gets the slots
     // before speculative neighbors, both on open and after navigation.
     if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) deferredPrefetch = { page };
-    return requestPage(page);
+    return loadPage(page, false, get(workspace.queryCountKnown) ? "jump" : "explicit");
   };
 
   const ensureRangeLoaded = (start: number, end: number) => {
@@ -362,7 +377,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     // A fast jump must not queue every page crossed before the new viewport.
     // Running reads still have useful values for this query and may fill cache.
     for (const request of pageRequests.values()) {
-      if (!request.running && !request.explicit && !wantedPages.has(request.page)) {
+      if (!request.running && request.owner === "viewport" && !wantedPages.has(request.page)) {
         request.cancelled = true;
         forgetPageRequest(request);
       }
@@ -375,9 +390,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       const priority = visible.includes(page) ? 1 : 2 + prefetch.indexOf(page);
       const pending = pageRequests.get(key);
       if (pending) {
-        if (!pending.explicit) pending.priority = priority;
+        if (pending.owner === "viewport") pending.priority = priority;
       } else if (!failedPages.has(page) && !large.has(page) && !loaded.has(page)) {
-        void loadPage(page, false, false);
+        void loadPage(page, false, "viewport");
         const request = pageRequests.get(key);
         if (request) request.priority = priority;
       }
@@ -418,8 +433,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
 
   const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
-    const normalized = normalize(filters);
-    const sameScope = signatureFor(normalized) === signature;
+    const sameScope = signatureFor(filters) === signature;
     if (!force && sameScope) return Promise.resolve();
     if (sameScope) requireSelectionCheck();
     const body = get(workspace.bodyScrollEl);
@@ -430,7 +444,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     // Repeated row-to-pixel round trips can drift on compressed scroll ranges.
     const viewport = !resetScroll && restoredRow === undefined
       ? { top, height, totalRows, rowHeight } : undefined;
-    const canLoadRows = initialize(normalized);
+    const canLoadRows = initialize(filters);
     workspace.appliedResultLoading.set(canLoadRows);
     options.scopeChanged(row, viewport, resetScroll);
     if (resetScroll) {
@@ -480,11 +494,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   });
   const cancelResult = () => {
     if (disposed || get(workspace.queryCountKnown) || !get(workspace.appliedResultLoading)) return;
-    const first = [...pageRequests.values()].find(request => request.explicit);
+    const first = [...pageRequests.values()].find(request => request.owner !== "viewport");
     cancelledPage = first?.page ?? workspace.currentVisiblePage();
     revision += 1;
     retirePageReads();
-    reads.cancelAll();
+    cancelRead(lookup);
     resetCache();
     workspace.appliedResultLoading.set(false);
   };
@@ -505,7 +519,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   return {
     get revision() { return revision; },
     get signature() { return signature; },
-    signatureFor, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
+    signatureFor, normalize, initialize, invalidateSelection, requestPage, requestViewportPage, readRowAtPosition, ensureRangeLoaded, applyFilters,
     retryFailedPage: () => {
       const error = get(workspace.queryError);
       if (error?.cancelled) cancelledPage = null;
@@ -513,9 +527,18 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     },
     cancelResult,
     cancel: () => reads.cancelAll(),
-    cancelLookup: () => { reads.cancel("locate"); discardStaleWaiters(); },
+    cancelLookup: () => {
+      cancelRead(lookup);
+      for (const request of pageRequests.values()) {
+        if (request.owner !== "jump" || wantedPages.has(request.page)) continue;
+        request.cancelled = true;
+        cancelRead(request);
+        forgetPageRequest(request);
+      }
+      discardStaleWaiters();
+    },
     runLookup: <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>
-      withSlot(isCurrent, () => reads.run("locate", options.backend, run)),
+      withSlot(isCurrent, () => waitForJump(lookup, reads.run(lookup.key, options.backend, run))),
   };
 }
 

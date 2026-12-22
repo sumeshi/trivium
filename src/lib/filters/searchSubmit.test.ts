@@ -44,7 +44,7 @@ assert.deepEqual(log.filters.condition,get(workspace.conditionPayload));
 project.$destroy();
 `));
 
-test('a source link waits for pending filters but never follows a later edit', () => runSvelteTest(projectFixture + String.raw`
+test('source links and Go share the latest jump while filters settle, and stop on a later edit', () => runSvelteTest(projectFixture + String.raw`
 const lookups=[];
 backend.locateProjectRow=async ({rowIndex,search})=>{
  lookups.push([rowIndex,search]);
@@ -57,6 +57,13 @@ for(const search of ['first','second']){
  await project.$capture_state().submitSearch();await settle();
 }
 assert.deepEqual(lookups,[[42,'second']]);
+workspace.search.set('third');await settle();
+const {jumpToEnteredRow}=project.$capture_state();
+project.jumpFromLog(detail.project.meta.id,3);
+jumpToEnteredRow(8);await settle();
+assert.equal(lookups.length,1);
+expireSearch();await settle();
+assert.deepEqual(lookups,[[42,'second'],[7,'third']]);
 project.$destroy();
 `));
 

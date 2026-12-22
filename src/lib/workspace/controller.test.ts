@@ -353,6 +353,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
         return row(position === 267 ? 100 : position);
       }), total),
   }, "bookmark-context", total);
+  workspace.observeAnnotationRevision(0);
   workspace.totalFilteredRows.set(5);
   workspace.search.set(" needle ");
   workspace.searchColumns.set(["c1"]);
@@ -465,6 +466,47 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
   assert.equal(get(navigation.location), null);
   assert.match(notices[0], /not in the current filtered result/);
   workspace.dispose();
+});
+
+test("a changed annotation revision rechecks only the destination before leaving bookmarked rows", async () => {
+  for (const bookmarked of [true, false]) {
+    const id = "bookmark-updated";
+    const lookup = deferred<LocateProjectRowResponse>();
+    const { workspace, queries, backend, errors } = setup({
+      locateProjectRow: () => lookup.promise,
+      queryProjectRows: async ({ offset = 0, limit, pageColumns }) => {
+        if (limit === 1) {
+          assert.equal(offset, 500);
+          assert.deepEqual(pageColumns, []);
+        }
+        return { ...response(offset, [{ ...row(offset), bookmarked }]), annotation_revision: 2 };
+      },
+    }, id);
+    workspace.observeAnnotationRevision(1);
+    workspace.bookmarkedOnly.set(true);
+    queries.initialize({ ...filters(), bookmarkedOnly: true });
+    workspace.queryCountKnown.set(true);
+    workspace.totalFilteredRows.set(2);
+    const navigation = createWorkspaceNavigation(workspace, queries, {
+      backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => errors.push(message),
+    });
+    const moving = navigation.jumpToBookmark(500, top => {
+      workspace.bookmarkedOnly.set(false);
+      return queries.applyFilters(filters(), false, false, top);
+    });
+    await settle();
+    if (bookmarked) markAnnotationsChanged(id, { previousFlag: "", flag: "critical", bookmarked: false, bookmarkChanged: false, tagsChanged: false }, 2);
+    lookup.resolve({ position: 500, total_rows: 5199, total_filtered_rows: 5199, annotation_revision: 2 });
+    assert.equal(await moving, bookmarked ? true : undefined);
+    assert.equal(get(workspace.bookmarkedOnly), !bookmarked);
+    if (bookmarked) assert.deepEqual(errors, []);
+    else {
+      assert.match(errors[0], /no longer bookmarked/);
+      assert.equal(get(workspace.scrollTop), 0);
+    }
+    workspace.dispose();
+    forgetAnnotationVersion(id);
+  }
 });
 
 test("a bookmark lookup cannot move the view after the query scope changes", async () => {

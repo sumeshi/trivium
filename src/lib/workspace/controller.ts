@@ -5,6 +5,7 @@ import { createOwnedRequests } from "./requests.ts";
 import { derived, get } from "svelte/store";
 import { createIocEditor } from "../annotations/iocEditor.ts";
 import { hasPendingFilterWrites } from "../annotations/annotationWrites.ts";
+import { queryFilters } from "../filters/searchScope.ts";
 import type { IocEntry } from "../types";
 
 /** A mounted investigation owns data; inactive tabs retain only snapshots. */
@@ -37,6 +38,11 @@ export function createWorkspaceController(
     ...state,
     ...conditions,
     ...history,
+    filterInputs: derived(
+      [state.search, state.flagFilter, state.bookmarkedOnly, state.searchColumns, conditions.conditionPayload],
+      ([search, flagFilter, bookmarkedOnly, searchColumns, condition]) =>
+        queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }),
+    ),
     annotationResultPending() {
       const id = get(state.currentProjectId);
       return !!id && state.resultDependsOnAnnotations()

@@ -369,6 +369,30 @@ test("an explicit jump promotes an existing queued prefetch without duplicating 
   await finish();
 });
 
+test("replacing a jump frees its slot without dropping a page shared with another reader", async () => {
+  const { workspace, queries, calls, cancelled, finish } = setup();
+  workspace.queryCountKnown.set(true);
+  const old = queries.requestViewportPage(5);
+  const shared = queries.requestViewportPage(10);
+  const other = queries.requestPage(10);
+  await settle();
+  queries.cancelLookup();
+  let release!: () => void;
+  const replaced = queries.runLookup(() => true, () => new Promise<void>(resolve => { release = resolve; }));
+  await settle();
+  assert.deepEqual(cancelled, [calls[0].args.requestId]);
+  queries.cancelLookup();
+  let located = false;
+  const lookup = queries.runLookup(() => true, async () => { located = true; });
+  await settle();
+  assert.ok(located, "no wait for either old IPC reply");
+  release();
+  calls.forEach(call => call.resolve());
+  await Promise.all([old, shared, other, replaced, lookup]);
+  assert.deepEqual([...get(workspace.loadedPages)], [10]);
+  await finish();
+});
+
 test("original-row lookups take the next slot ahead of queued viewport pages", async () => {
   const { queries, show, calls, pages, finish } = setup();
   void queries.requestPage(0);

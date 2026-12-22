@@ -2,7 +2,7 @@
   import Icon from "./Icon.svelte";
   import { chooseSaveDestination } from '../saveDestination';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
-  import { derived, get } from 'svelte/store';
+  import { get } from 'svelte/store';
   import InvestigationDialog from './investigation/InvestigationDialog.svelte';
   import type { Investigation, LogOrigins, OpenLog, RowTarget } from '../analysis/logs';
   import DataTable from './table/DataTable.svelte';
@@ -14,7 +14,7 @@
   import FilterStatus from './filters/FilterStatus.svelte';
   import { isHistoryShortcut } from '../utils/keyboard';
   import { clearFilterInputs } from '../filters/appliedFilterSummary';
-  import { effectiveSearchScopeKey, queryFilters } from '../filters/searchScope';
+  import { effectiveSearchScopeKey } from '../filters/searchScope';
   import type { FlagFilterValue, LoadProjectResponse, QueryFilters, ViewState } from '../types';
   import type { Backend, ExportProjectArgs, OpenGroupCsvArgs, SaveDateTimeFormat } from '../backend';
   import type { ExtractIntent, ExtractPending } from '../patterns/extractTypes';
@@ -54,10 +54,15 @@
 
   export let jumpToSource: (target: RowTarget) => void = () => {};
   let investigation: Investigation | null = null;
-  let pendingJump: number | null = null;
+  let pendingJump: (() => void) | null = null;
 
   export function jumpFromLog(id: string, index: number) {
-    if (projectDetail.project.meta.id === id) pendingJump = index;
+    if (projectDetail.project.meta.id === id) queueJump(() => navigation.jumpToSourceRow(index));
+  }
+
+  function queueJump(jump: () => void) {
+    navigation.cancelLookup();
+    pendingJump = jump;
   }
 
   function cancelNavigation() {
@@ -66,9 +71,9 @@
   }
 
   $: if (initialized && !closing && $resultStatus !== 'pending' && annotationRefreshTimer === null && pendingJump !== null) {
-    const index = pendingJump;
+    const jump = pendingJump;
     pendingJump = null;
-    void navigation.jumpToSourceRow(index);
+    jump();
   }
 
   export let projectDetail: LoadProjectResponse;
@@ -98,12 +103,8 @@
     expandedCell, memoEditor, scrollLeft,
     bodyScrollEl, headerScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, rowSelection, selectedCount, selectionNeedsValidation, appliedFilters, sortRevision,
-    conditionPayload, conditionTree,
+    conditionPayload, conditionTree, filterInputs,
   } = workspace;
-
-  const filterInputs = derived([search, flagFilter, bookmarkedOnly, searchColumns, conditionPayload],
-    ([search, flagFilter, bookmarkedOnly, searchColumns, condition]) =>
-      queryFilters({ search, flagFilter, bookmarkedOnly, searchColumns, condition }));
 
   const dispatch = createEventDispatcher<{
     refresh: void;
@@ -372,7 +373,7 @@
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
   const { locatingRow, location: rowLocation, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
-  const jumpToEnteredRow = () => navigation.jumpToEnteredRow(gotoRowInput);
+  const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
   const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
   const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, top => {
     lastBookmarkedOnly = false;
@@ -877,13 +878,13 @@
         placeholder={`1–${$totalRows}`}
         aria-label="Original row number"
         title="Original row number (#); press Enter to jump"
-        aria-busy={$locatingRow}
+        aria-busy={pendingJump !== null || $locatingRow}
         bind:value={gotoRowInput}
-        disabled={!initialized || !$queryCountKnown || $totalRows === 0}
+        disabled={!initialized || $resultStatus === 'unavailable' || $totalRows === 0}
         on:keydown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
-            void jumpToEnteredRow();
+            jumpToEnteredRow(gotoRowInput);
           }
         }}
       />
@@ -891,7 +892,7 @@
     <button
       type="button"
       class="ghost"
-      on:click={jumpToFirstRow}
+      on:click={() => queueJump(jumpToFirstRow)}
       aria-label="First"
       title="First row in the current result"
       disabled={!initialized || $resultStatus !== 'ready' || $totalFilteredRows === 0}
@@ -901,7 +902,7 @@
     <button
       type="button"
       class="ghost"
-      on:click={jumpToLastRow}
+      on:click={() => queueJump(jumpToLastRow)}
       aria-label="Last"
       title="Last row in the current result"
       disabled={!initialized || $resultStatus !== 'ready' || $totalFilteredRows === 0}

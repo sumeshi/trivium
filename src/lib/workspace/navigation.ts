@@ -1,11 +1,10 @@
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import type { Backend } from "../backend";
 import type { WorkspaceController } from "./controller";
 import type { WorkspaceQuery } from "./query";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
-import { emptyFilters, effectiveSearchColumns, normalizeSearchText } from "../filters/searchScope.ts";
-import { annotationWriteVersion } from "../annotations/annotationVersions.ts";
+import { emptyFilters } from "../filters/searchScope.ts";
 import { waitForAnnotationWrites } from "../annotations/annotationWrites.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
 import { createLatestRequest } from "../utils/latestRequest.ts";
@@ -64,20 +63,9 @@ export function createWorkspaceNavigation(
     if (!pageReady) void queries.requestViewportPage(workspace.pageAt(target));
   };
 
-  const navigationQuery = () => {
-    const search = normalizeSearchText(get(workspace.search));
-    const condition = structuredClone(get(workspace.conditionPayload));
-    return {
-      projectId: get(workspace.currentProjectId),
-      search,
-      searchColumns: effectiveSearchColumns(search, get(workspace.searchColumns), condition),
-      condition,
-      flagFilter: get(workspace.flagFilter),
-      bookmarkedOnly: get(workspace.bookmarkedOnly),
-      sortKey: get(workspace.sortKey),
-      sortDirection: get(workspace.sortDirection),
-    };
-  };
+  // Inputs can change before the debounced query advances its revision.
+  const inputScope = derived([workspace.filterInputs, workspace.sortKey, workspace.sortDirection],
+    ([filters]) => queries.signatureFor(filters));
 
   const jumpToOriginalRow = async (number: number | undefined,
     { showContext, source }: { showContext?: (top: number) => Promise<void>; source?: boolean } = {}) => {
@@ -89,45 +77,64 @@ export function createWorkspaceNavigation(
       options.notify(`Enter an original row number from 1 to ${total.toLocaleString()}.`);
       return;
     }
-    const query = navigationQuery();
-    const projectId = query.projectId;
+    const projectId = get(workspace.currentProjectId);
     if (!projectId) return;
+    const query = {
+      ...queries.normalize(get(workspace.filterInputs)),
+      sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
+    };
     const rowIndex = number - 1;
     const contextQuery = showContext ? { ...query, bookmarkedOnly: false } : query;
     const readsAnnotations = showContext ? annotationChangeAffectsResult(contextQuery) : workspace.resultDependsOnAnnotations();
-    let signature = JSON.stringify(query);
+    let liveScope = "";
+    const unsubscribe = inputScope.subscribe(value => { liveScope = value; });
+    let signature = liveScope;
+    const bookmarkRevision = workspace.annotationRevision();
     const generation = get(workspace.viewGeneration);
     let revision = queries.revision;
     const ticket = requests.next();
     const isCurrent = () => requests.isCurrent(ticket) && options.isReady() &&
       generation === get(workspace.viewGeneration) && revision === queries.revision &&
       !options.isFilterPending() && get(workspace.resultStatus) === status &&
-      signature === JSON.stringify(navigationQuery());
+      projectId === get(workspace.currentProjectId) && signature === liveScope;
+    const readOriginal = (pageColumns: string[]) => queries.runLookup(isCurrent, requestId =>
+      options.backend.queryProjectRows({
+        ...emptyFilters(), projectId, requestId, sortKey: null, sortDirection: "asc",
+        offset: rowIndex, limit: 1, pageColumns,
+      }));
     location.set(null);
     locatingRow.set(true);
     try {
       if (showContext) await waitForAnnotationWrites(projectId);
-      const writeVersion = annotationWriteVersion(projectId);
-      const isFresh = () => isCurrent()
-        && (!(showContext || readsAnnotations) || writeVersion === annotationWriteVersion(projectId));
       let contextOpened = false;
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (!isFresh()) return;
+        if (!isCurrent()) return;
         // A cancelled or failed search has no positions. Read the source row directly.
-        const result = status === "unavailable" ? null : await queries.runLookup(isFresh, requestId =>
+        const result = status === "unavailable" ? null : await queries.runLookup(isCurrent, requestId =>
           options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
-        if (result === undefined || !isFresh()) return;
-        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(result?.annotation_revision)) continue;
+        if (result === undefined || !isCurrent()) return;
+        if ((showContext || readsAnnotations) && !workspace.isAnnotationRevisionCurrent(result?.annotation_revision)) continue;
         const position = result?.position ?? null;
         const openContext = showContext && query.bookmarkedOnly && !contextOpened;
-        // A context lookup uses a different filter until the bookmark is found.
+        // The context query omits the bookmark filter. Recheck only if the list may be stale.
+        if (showContext && result && position !== null && result.annotation_revision !== bookmarkRevision) {
+          const page = await readOriginal([]);
+          if (!page || !isCurrent()) return;
+          if (!workspace.isAnnotationRevisionCurrent(page.annotation_revision)) continue;
+          if (!page.rows[0]?.bookmarked) {
+            workspace.refreshAnnotations(page.annotation_revision);
+            options.notify(`Row ${number.toLocaleString()} is no longer bookmarked.`);
+            return;
+          }
+          if (page.annotation_revision !== result.annotation_revision) continue;
+        }
         if (result && (openContext ? position !== null : result.result_token !== get(workspace.resultToken))) {
           const top = position === null ? rowOffset() : centeredTop(position);
           const reload = openContext ? showContext(top) : queries.applyFilters(get(workspace.appliedFilters), false, true, top);
           revision = queries.revision;
-          signature = JSON.stringify(contextQuery);
+          signature = liveScope;
           await reload;
-          if (!isFresh() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
+          if (!isCurrent() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
           contextOpened = true;
           if (result.result_token !== get(workspace.resultToken)) continue;
         }
@@ -140,11 +147,8 @@ export function createWorkspaceNavigation(
           const column = get(workspace.visibleColumns)[0] ?? get(workspace.orderedColumns)[0];
           if (!column) throw new Error("Source row unavailable.");
           const detail = workspace.prepareDetailRead(projectId, column);
-          const page = await queries.runLookup(isFresh, requestId => options.backend.queryProjectRows({
-            ...emptyFilters(), projectId, requestId, sortKey: null, sortDirection: "asc", offset: rowIndex, limit: 1,
-            pageColumns: detail.pageColumns,
-          }));
-          if (!isFresh()) return;
+          const page = await readOriginal(detail.pageColumns);
+          if (!isCurrent()) return;
           if (page?.rows[0]?.row_index !== rowIndex) throw new Error("Source row unavailable.");
           if (!detail.open(page.rows[0], page.annotation_revision)) continue;
           return true;
@@ -157,7 +161,7 @@ export function createWorkspaceNavigation(
           // An in-flight page must meet the same revision as the lookup it serves.
           workspace.observeAnnotationRevision(result.annotation_revision);
           const delivered = await queries.readRowAtPosition(position);
-          if (!delivered || !isFresh()) return;
+          if (!delivered || !isCurrent()) return;
           if (delivered.rowIndex !== rowIndex || !workspace.isAnnotationRevisionCurrent(delivered.annotationRevision)) continue;
         }
         scrollToRow(position, true, needsPageCheck);
@@ -168,6 +172,7 @@ export function createWorkspaceNavigation(
     } catch (error) {
       if (isCurrent()) options.notify(errorMessage(error));
     } finally {
+      unsubscribe();
       if (requests.isCurrent(ticket)) locatingRow.set(false);
     }
   };

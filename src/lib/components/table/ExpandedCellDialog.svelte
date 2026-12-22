@@ -117,13 +117,10 @@
     let destination = { projectId: target.projectId, rowIndex: target.rowIndex };
     if (origins && $projectDetail) {
       const columns = $projectDetail.columns;
-      try {
-        destination = await reads.run('origin', api, id => readOrigin(api, origins, columns, target, id));
-        if (!isCurrentTarget(target)) return;
-      } catch (error) {
-        if (isCurrentTarget(target)) dispatch('notify', { message: errorMessage(error), tone: 'error' });
-        return;
-      }
+      const origin = await navigation.followOrigin(() =>
+        navigationReads.run('origin', api, id => readOrigin(api, origins, columns, target, id)));
+      if (!origin || !isCurrentTarget(target)) return;
+      destination = origin;
     }
     closeCell();
     dispatch('jump', destination);
