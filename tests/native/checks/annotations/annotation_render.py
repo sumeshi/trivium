@@ -106,7 +106,16 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
         assert any(entry["request"].get("bookmarkedOnly") and entry.get("result", {}).get("total_filtered_rows") == 1
                    for entry in queries_since(start)), "Removing a bookmark must refresh bookmarked results"
         assert web.script("return [...document.querySelectorAll('.data-row')].map(row=>row.dataset.rowIndex);") == ["2"]
-        report["annotation_rendering"] = {"in_place_edits": 5, "bookmarked_rows_after_removal": 1}
+        web.click(web.node('.data-row[data-row-index="2"] [data-column-id]'))
+        web.node('.row-detail-dialog [aria-label="Bookmark row"][aria-pressed="true"]')
+        web.command("update_flag", {"projectId": project_id, "row_index": 2, "bookmarked": False})
+        web.named("Close", ".row-detail-dialog")
+        web.click(web.node('.data-row[data-row-index="2"] [data-column-id]'))
+        web.node('.row-detail-dialog [aria-label="Bookmark row"][aria-pressed="false"]')
+        web.named("Close", ".row-detail-dialog")
+        web.results(0)
+        report["annotation_rendering"] = {"in_place_edits": 5, "bookmarked_rows_after_removal": 1,
+                                          "external_removal_refreshes_details": True}
     finally:
         web.script("delete window.__annotationRows;")
         web.tab(data["id"])

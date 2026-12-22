@@ -10,13 +10,13 @@ const result = (position: number, ids: number[], total = 3): QueryProjectRowsRes
   offset: position, rows: ids.map(row), total_rows: 100, total_filtered_rows: total,
   annotated_total: 0, annotated_filtered: 0, annotation_revision: 0,
 });
-const scope: DetailResultScope = { key: 'case-a:filtered-desc', projectId: 'case-a', total: 3, query: {
+const scope: DetailResultScope = { key: 'case-a:filtered-desc', projectId: 'case-a', query: {
   search: 'keep', searchColumns: ['message'], flagFilter: 'all', bookmarkedOnly: false,
   condition: null, sortKey: 'score', sortDirection: 'desc',
 } };
-function prepare(open: (row: ProjectRow) => void) {
+function prepare(open: (row: ProjectRow) => void, refresh: (revision: number, row?: ProjectRow) => void = () => {}) {
   return (_projectId: string, columnId: string) => ({
-    pageColumns: [columnId],
+    pageColumns: [columnId], refresh,
     open(row: ProjectRow) { open(row); return true; },
   });
 }
@@ -81,7 +81,7 @@ test('a stale annotation snapshot retries just the adjacent position without los
     },
     cancel() {}, changed(next) { state = next; },
     prepareDetailRead: () => ({
-      pageColumns: ['message'],
+      pageColumns: ['message'], refresh() {},
       open(next, revision) {
         if (revision < 1) return false;
         current = { ...current, rowIndex: next.row_index };
@@ -183,7 +183,7 @@ test('changed flag filters and annotation versions use fresh positions and row c
   });
   await navigation.load({ projectId: 'case-a', rowIndex: 41, columnId: 'message' }, scope);
   const changed: DetailResultScope = { ...scope, key: 'critical:new-annotation-version',
-    query: { ...scope.query, flagFilter: 'critical' }, total: 3 };
+    query: { ...scope.query, flagFilter: 'critical' } };
   current = { ...current, scope: changed.key };
   await navigation.load({ projectId: 'case-a', rowIndex: 41, columnId: 'message' }, changed);
   assert.equal(state?.position, 0);
@@ -198,7 +198,7 @@ test('changed flag filters and annotation versions use fresh positions and row c
 test('first open after an annotation change ignores stale table positions and later metadata updates', async () => {
   // The table still shows Critical [0,1,2] while its refresh is debounced.
   // Row 0 was just changed to Safe, so the current result is already [1,2].
-  const staleScope: DetailResultScope = { ...scope, key: 'critical:after-save', total: 3,
+  const staleScope: DetailResultScope = { ...scope, key: 'critical:after-save',
     query: { ...scope.query, flagFilter: 'critical' } };
   let current = { scope: staleScope.key, projectId: scope.projectId, rowIndex: 1 };
   let state: DetailNavigationState | undefined;
@@ -224,12 +224,12 @@ test('first open after an annotation change ignores stale table positions and la
   assert.equal(state?.total, 2);
   // A refreshed table count has the same semantic key and must not disturb the
   // already fresh location or fetch it again.
-  await navigation.load({ projectId: 'case-a', rowIndex: 1, columnId: 'message' }, { ...staleScope, total: 2 });
+  await navigation.load({ projectId: 'case-a', rowIndex: 1, columnId: 'message' }, { ...staleScope });
   await navigation.move(-1);
   assert.deepEqual(opened, [], 'Previous is a boundary, rather than reopening original row 1');
   assert.deepEqual(reads, []);
   await navigation.move(1);
-  await navigation.load({ projectId: 'case-a', rowIndex: 2, columnId: 'message' }, { ...staleScope, total: 2 });
+  await navigation.load({ projectId: 'case-a', rowIndex: 2, columnId: 'message' }, { ...staleScope });
   assert.deepEqual(opened, [2]);
   assert.deepEqual(reads, [1]);
   assert.equal(locates, 1, 'own Next response and table count updates do not relaunch locate');
@@ -247,9 +247,9 @@ for (const scenario of [
   test(`adjacent row remains relative to its original row after an external update: ${scenario.name}`, async () => {
     const sortKey = 'sort' in scenario ? scenario.sort : null;
     const activeScope = { ...scope, query: { ...scope.query, sortKey, bookmarkedOnly: !sortKey } };
-    let current = { scope: activeScope.key, projectId: scope.projectId, rowIndex: 7 };
     let order: readonly number[] = [4, 7, 8, 11];
-    const opened: number[] = [], offsets: number[] = [];
+    let current = { scope: activeScope.key, projectId: scope.projectId, rowIndex: 7, token: order.join() };
+    const opened: number[] = [], offsets: number[] = [], refreshed: number[] = [];
     let state: DetailNavigationState | undefined;
     let locates = 0;
     const navigation = createRowDetailsNavigation({
@@ -260,19 +260,28 @@ for (const scenario of [
         const position = order.indexOf(id);
         return { result_token: order.join(), position: position < 0 ? null : position, total_filtered_rows: order.length, total_rows: 100 };
       },
-      async read(_request, offset, limit) {
+      async read(request, offset, limit, columns) {
         assert.equal(limit, 1);
+        if (!columns.length) {
+          assert.equal(offset, 7);
+          assert.equal(request.query.bookmarkedOnly, false);
+          return { ...result(7, [7]), annotation_revision: 2 };
+        }
         offsets.push(offset);
         return { ...result(offset, order.slice(offset, offset + limit), order.length), result_token: order.join() };
       },
       cancel() {}, changed(next) { state = next; },
-      prepareDetailRead: prepare((next) => { opened.push(next.row_index); current = { ...current, rowIndex: next.row_index }; }),
+      prepareDetailRead: prepare(
+        next => { opened.push(next.row_index); current = { ...current, rowIndex: next.row_index }; },
+        (revision, row) => { assert.equal(revision, 2); refreshed.push(row!.row_index); },
+      ),
     });
     await navigation.load({ projectId: scope.projectId, rowIndex: 7, columnId: 'message' }, activeScope);
     order = scenario.after;
     await navigation.move(scenario.direction);
     assert.deepEqual(opened, scenario.opened);
     assert.deepEqual(offsets, scenario.offsets);
+    assert.deepEqual(refreshed, scenario.opened.length ? [] : [7]);
     assert.equal(locates, 2);
     assert.equal(state?.position, scenario.position);
     assert.equal(state?.total, order.length);

@@ -21,7 +21,7 @@
   const {
     backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
-    viewGeneration, totalFilteredRows, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
+    viewGeneration, resultToken, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
   export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
@@ -55,7 +55,7 @@
 
   const navigation = createRowDetailsNavigation({
     current: () => $expandedCell && navigationScope ? {
-      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex,
+      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex, token: get(resultToken),
     } : null,
     locate: (scope, rowIndex) => {
       const api = $backend;
@@ -228,7 +228,6 @@
   $: navigationScope = $expandedCell && $projectDetail?.project.meta.id === $expandedCell.projectId ? {
     projectId: $expandedCell.projectId,
     key: $resultScopeKey,
-    total: $totalFilteredRows,
     query: { ...structuredClone($appliedFilters), sortKey: $sortKey, sortDirection: $sortDirection },
   } : null;
   $: if ($expandedCell && navigationScope) void navigation.load($expandedCell, navigationScope);

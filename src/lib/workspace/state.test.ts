@@ -80,7 +80,7 @@ test("row details reconcile bookmarks outside the page cache without changing a 
   const state = setup("detail");
   const { workspace, gates, entries } = state;
   const target = normalizeRow(row(8));
-  workspace.openCell("detail", "c1", "8", target);
+  workspace.openCell("detail", "c1", target);
   const open = get(workspace.expandedCell)!;
   const failed = workspace.saveAnnotation("detail", target, { bookmarked: false });
   assert.equal(open.row.bookmarked, false);
@@ -93,7 +93,7 @@ test("row details reconcile bookmarks outside the page cache without changing a 
   const read = workspace.prepareDetailRead("detail", "c1");
   assert.equal(read.open(row(8), 0), true);
   assert.equal(get(workspace.expandedCell)?.row.bookmarked, false, "pending bookmark overrides the saved value");
-  workspace.openCell("detail", "c1", "2", normalizeRow(row()));
+  workspace.openCell("detail", "c1", normalizeRow(row()));
   const late = workspace.prepareDetailRead("detail", "c1");
   gates[1].resolve();
   await saving;
@@ -127,6 +127,12 @@ test("a newer detail invalidates old table pages and refreshes once, including r
   assert.equal(open.row.bookmarked, true);
   assert.equal(open.row.cells.c1.text, "2");
   assert.equal(get(workspace.annotationRefreshRequested), 1);
+  detail.refresh(4, { ...external, cells: {} });
+  detail.refresh(3, row());
+  assert.equal(get(workspace.expandedCell), open);
+  assert.equal(open.row.bookmarked, false);
+  assert.equal(open.row.cells.c1.text, "2");
+  assert.equal(get(workspace.annotationRefreshRequested), 2);
   workspace.dispose();
 });
 

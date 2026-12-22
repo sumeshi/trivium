@@ -26,7 +26,7 @@ const requests=[];
 const pending=[];
 const full=(text,kind='string')=>({text,kind,truncated:false,length:text===null?null:text.length});
 const makeTarget=(rowIndex,projectId='case-a')=>({
-  projectId,rowIndex,columnId:'focus',preview:'not the raw value',
+  projectId,rowIndex,columnId:'focus',
   row:{row_index:rowIndex,cells:{focus:full('complete table cell')},tags:[],flag:'',bookmarked:false},
 });
 const fullRow=(message,hidden='    first\r\nsecond\t日本語  '+'x'.repeat(4096))=>({
@@ -44,6 +44,7 @@ globalThis.__workspace={...workspace,backend:writable({
 };
 const Dialog=await compileHeadless('table/ExpandedCellDialog');
 async function open(rowIndex=91){
+  workspace.currentProjectId.set('case-a');
   projectDetail.set({project:{meta:{id:'case-a'}},columns});
   expandedCell.set(makeTarget(rowIndex));
   const dialog=await mountHeadless(Dialog);

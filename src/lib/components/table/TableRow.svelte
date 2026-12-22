@@ -11,7 +11,6 @@
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { formatIsoCell } from '../../analysis/dateDisplay';
   import { isVisibleNearbyTimestamp } from '../../analysis/nearbyEvents';
-  import { copyText } from '../../ipcValues';
   import RowTagsMenu from '../annotations/RowTagsMenu.svelte';
   import { useWorkspace } from '../../workspace/context';
 
@@ -253,7 +252,7 @@
         }
         on:click={() => {
           if (!row || !projectId || cellValue === null) return;
-          openCell(projectId, column.id, copyText(row.cells[column.id]), row);
+          openCell(projectId, column.id, row);
         }}
         on:contextmenu={(event) => {
           if (!row) return;
@@ -266,13 +265,7 @@
             openCellMenu(event, row, column.id);
             return;
           }
-          handleCellKeydown(
-            event,
-            projectId,
-            column.id,
-            copyText(row.cells[column.id]),
-            row
-          );
+          handleCellKeydown(event, projectId, column.id, row);
         }}
         disabled={!row} aria-disabled={cellValue === null}
       >

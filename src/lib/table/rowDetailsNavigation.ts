@@ -2,13 +2,13 @@ import type { LocateProjectRowResponse, QueryProjectRowsResponse } from "../back
 import type { ProjectRow, QuerySpec } from "../types";
 import type { DetailTarget } from "./rowDetails";
 import { errorMessage } from "../errors.ts";
+import { emptyFilters } from "../filters/searchScope.ts";
 
 export interface DetailResultScope {
   /** Includes result generation, filters, sort and relevant annotation changes. */
   key: string;
   projectId: string;
   query: QuerySpec;
-  total: number;
 }
 
 export interface DetailNavigationState {
@@ -19,11 +19,12 @@ export interface DetailNavigationState {
 }
 
 interface NavigationOptions {
-  current: () => { scope: string; projectId: string; rowIndex: number } | null;
+  current: () => { scope: string; projectId: string; rowIndex: number; token?: string } | null;
   locate: (scope: DetailResultScope, rowIndex: number) => Promise<LocateProjectRowResponse>;
   prepareDetailRead: (projectId: string, columnId: string) => {
     pageColumns: string[];
     open: (row: ProjectRow, revision: number) => boolean;
+    refresh: (revision: number, row?: ProjectRow) => void;
   };
   read: (scope: DetailResultScope, offset: number, limit: number, pageColumns: string[]) => Promise<QueryProjectRowsResponse>;
   cancel: () => void;
@@ -61,13 +62,32 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
     if (located.position === null) state.error = "This row is not in the current results.";
   };
 
+  // The row can have left the filter and no longer be present on any refreshed page.
+  async function refreshAnchor(ticket: number, result: DetailResultScope, anchor: DetailTarget, revision?: number) {
+    const detail = options.prepareDetailRead(anchor.projectId, anchor.columnId);
+    const query = { ...emptyFilters(), sortKey: null, sortDirection: "asc" as const };
+    try {
+      const page = await options.read({ ...result, query }, anchor.rowIndex, 1, []);
+      if (!isCurrent(ticket)) return;
+      const row = page.rows[0];
+      detail.refresh(page.annotation_revision, row?.row_index === anchor.rowIndex ? row : undefined);
+    } catch (error) {
+      if (!isCurrent(ticket)) return;
+      if (revision !== undefined) detail.refresh(revision);
+      state.error = errorMessage(error, "Failed to refresh this row.");
+    }
+  }
+
   return {
     async load(next: DetailTarget, result: DetailResultScope) {
       if (disposed) return;
-      if (target?.projectId === next.projectId && target.rowIndex === next.rowIndex
-        && target.columnId === next.columnId && scope?.key === result.key) return;
+      if (target?.projectId === next.projectId && target.rowIndex === next.rowIndex && scope?.key === result.key
+        && (!state.busy || target.columnId === next.columnId)) {
+        target.columnId = next.columnId;
+        return;
+      }
       clear();
-      target = { ...next };
+      target = { projectId: next.projectId, rowIndex: next.rowIndex, columnId: next.columnId };
       scope = result;
       const ticket = generation;
       // Table maps/counts can predate a just-saved annotation. Resolve the
@@ -78,6 +98,9 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         const located = await options.locate(result, next.rowIndex);
         if (!isCurrent(ticket)) return;
         setLocation(located);
+        if (located.result_token !== options.current()?.token) {
+          await refreshAnchor(ticket, result, next);
+        }
       } catch (error) {
         if (!isCurrent(ticket)) return;
         state.error = errorMessage(error, "Failed to locate this row in the current results.");
@@ -88,7 +111,8 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
     async move(direction: -1 | 1 | Pick<DetailTarget, "rowIndex" | "columnId">) {
       if (!scope || !target || state.busy || !isCurrent(generation)) return;
       if (typeof direction === "number" && state.position === null) return;
-      const anchorRow = target.rowIndex;
+      const anchor = target;
+      let stale: { revision?: number } | undefined;
       const columnId = typeof direction === "number" ? target.columnId : direction.columnId;
       const ticket = generation;
       const activeScope = scope;
@@ -101,15 +125,20 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
           if (!isCurrent(ticket)) return;
           const position = typeof direction === "number" && state.position !== null
             ? state.position + direction : destination?.position;
-          if (position == null) { state.error = "This row is not in the current results."; return; }
+          if (position == null) {
+            state.error = "This row is not in the current results.";
+            if (destination?.result_token !== resultToken) stale ??= {};
+            return;
+          }
           if (position < 0 || position >= (destination?.total_filtered_rows ?? state.total)) return;
           const detail = options.prepareDetailRead(activeScope.projectId, columnId);
           const response = await options.read(activeScope, position, 1, detail.pageColumns);
           if (!isCurrent(ticket)) return;
           if (response.result_token !== (destination ? destination.result_token : resultToken)) {
+            stale = { revision: response.annotation_revision };
             if (attempt > 0) break;
             if (destination) continue;
-            const located = await options.locate(activeScope, anchorRow);
+            const located = await options.locate(activeScope, anchor.rowIndex);
             if (!isCurrent(ticket)) return;
             setLocation(located);
             if (located.position === null) return;
@@ -119,6 +148,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
           const row = response.rows[0];
           if (typeof direction !== "number" && row.row_index !== direction.rowIndex) break;
           if (!detail.open(row, response.annotation_revision)) continue;
+          stale = undefined;
           resultToken = response.result_token;
           state.total = response.total_filtered_rows;
           target = { ...target, rowIndex: row.row_index, columnId };
@@ -132,6 +162,9 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         if (!isCurrent(ticket)) return;
         state.error = errorMessage(error, "Failed to load the requested row.");
       } finally {
+        if (stale && isCurrent(ticket)) {
+          await refreshAnchor(ticket, activeScope, anchor, stale.revision);
+        }
         if (isCurrent(ticket)) { state.busy = false; publish(); }
       }
     },

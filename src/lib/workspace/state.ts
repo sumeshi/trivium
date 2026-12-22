@@ -208,8 +208,6 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     /** Original row id, stable across page-cache eviction. */
     rowIndex: number;
     columnId: string;
-    /** List preview; never treated as the full value. */
-    preview: string;
     row: CachedRow;
   } | null>(null);
   const memoEditor = writable<MemoEditorTarget | null>(null);
@@ -501,31 +499,28 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     memoEditor.set({ projectId, rowIndex: row.row_index, row, trigger });
   };
 
-  const openCell = (
-    projectId: string,
-    columnId: string,
-    preview: string,
-    row: CachedRow
-  ) => {
-    expandedCell.set({
-      projectId,
-      rowIndex: row.row_index,
-      columnId,
-      preview,
-      row,
-    });
+  const openCell = (projectId: string, columnId: string, row: CachedRow) => {
+    expandedCell.set({ projectId, rowIndex: row.row_index, columnId, row });
   };
 
   function prepareDetailRead(projectId: string, columnId: string) {
     const isFresh = beginAnnotationRead(projectId);
     const columns = get(pageColumns);
+    function accept(revision: number, row?: ProjectRow) {
+      if (disposed || get(currentProjectId) !== projectId || !isFresh(revision)) return;
+      if (observeAnnotationRevision(revision)) requestAnnotationRefresh();
+      return row && reconcileRow(normalizeRow(row), revision, false);
+    }
     return {
       pageColumns: columns.includes(columnId) ? columns : [...columns, columnId],
+      refresh(revision: number, row?: ProjectRow) {
+        const current = accept(revision, row);
+        if (current) updateDetailAnnotation(current.row_index, annotationEntry(current));
+      },
       open(row: ProjectRow, revision: number) {
-        if (!isFresh(revision)) return false;
-        const refresh = observeAnnotationRevision(revision);
-        openCell(projectId, columnId, row.cells[columnId]?.text ?? "", reconcileRow(normalizeRow(row), revision, false));
-        if (refresh) requestAnnotationRefresh();
+        const current = accept(revision, row);
+        if (!current) return false;
+        openCell(projectId, columnId, current);
         return true;
       },
     };
@@ -535,12 +530,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     event: KeyboardEvent,
     projectId: string,
     columnId: string,
-    preview: string,
     row: CachedRow
   ) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      openCell(projectId, columnId, preview, row);
+      openCell(projectId, columnId, row);
     }
   };
 
