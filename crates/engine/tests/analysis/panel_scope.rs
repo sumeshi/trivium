@@ -78,7 +78,11 @@ fn comparison_resolves_selection_in_display_order_and_rejects_stale_results() {
     args["rowIndices"] = json!([2]);
     assert!(compare(args.clone()).is_err());
     args["scope"] = json!("filtered");
-    args["rowIndices"] = json!([]);
+    assert!(compare(args.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("rowIndices"));
+    args.as_object_mut().unwrap().remove("rowIndices");
     assert_eq!(compare(args.clone()).unwrap(), [4, 1, 0]);
     args["total"] = json!(4);
     assert!(compare(args.clone())

@@ -10,7 +10,7 @@ use std::{
 };
 
 use super::analysis_data::AnalysisSource;
-use super::query::{QuerySpec, SelectionMode};
+use super::query::{scope_rows, QuerySpec, SelectionMode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -129,8 +129,7 @@ pub fn get_row_cells_with_job(
 pub struct ComparisonRows {
     pub project_id: Uuid,
     pub scope: String,
-    #[serde(default)]
-    pub row_indices: Vec<usize>,
+    pub row_indices: Option<Vec<usize>>,
     #[serde(default)]
     pub ignored_columns: HashSet<String>,
     pub expected_result_token: Option<String>,
@@ -218,19 +217,20 @@ pub fn get_comparison_rows(
     let changed = || {
         AppError::Message("The current results changed. Refresh the table and try again.".into())
     };
+    let rows = scope_rows(&payload.scope, payload.row_indices)?;
     let (meta, order) = match payload.scope.as_str() {
         "selected" => {
             let meta = match AnalysisSource::validate_selection(
                 store,
                 payload.project_id,
                 payload.spec,
-                &payload.row_indices,
+                &rows,
                 job,
             )? {
                 Some(source) => source.meta,
                 None => project_meta(store, payload.project_id)?,
             };
-            (meta, Arc::new(payload.row_indices))
+            (meta, Arc::new(rows))
         }
         "filtered" | "filteredExcept" => {
             let mut source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
@@ -240,7 +240,7 @@ pub fn get_comparison_rows(
                 return Err(changed());
             }
             if payload.scope == "filteredExcept" {
-                source.select_rows(&payload.row_indices, SelectionMode::Exclude, job)?;
+                source.select_rows(&rows, SelectionMode::Exclude, job)?;
             }
             (source.meta, source.ids)
         }

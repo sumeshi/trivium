@@ -321,6 +321,26 @@ fn bulk_filter_matches_the_query_path() {
 }
 
 #[test]
+fn bulk_rejects_conflicting_row_ids_even_with_a_valid_preview_token() {
+    let (_root, store, id, _ids) = setup(false);
+    for scope in ["filtered", "all"] {
+        let mut request = previewed(&store, payload(id, scope, None, None, "safe", None));
+        for ids in [vec![1], vec![999], vec![]] {
+            request.row_indices = Some(ids);
+            assert!(bulk_preview(&store, request.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("rowIndices"));
+            assert!(bulk_update(&store, request.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("rowIndices"));
+        }
+    }
+    assert_eq!(flagged(&store, id), 0);
+}
+
+#[test]
 fn bulk_selection_dedupes_and_rejects_out_of_range() {
     let (_root, store, id, _ids) = setup(false);
 

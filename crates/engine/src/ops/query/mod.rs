@@ -345,6 +345,28 @@ fn page_row_ids(ids: &[usize], offset: usize, limit: usize) -> &[usize] {
     &ids[start..end]
 }
 
+/// Never discard an explicit selection and silently act on a wider result.
+pub(crate) fn scope_rows(scope: &str, rows: Option<Vec<usize>>) -> Result<Vec<usize>, AppError> {
+    if rows.is_some() && matches!(scope, "filtered" | "all") {
+        return Err(AppError::Message(
+            "rowIndices requires export scope 'selected', bulk target 'selection', or 'filteredExcept' for exclusions.".into(),
+        ));
+    }
+    let rows = rows.unwrap_or_default();
+    if rows.is_empty() {
+        match scope {
+            "selected" | "selection" => {
+                return Err(AppError::Message("Select at least one row.".into()))
+            }
+            "filteredExcept" => {
+                return Err(AppError::Message("Missing excluded row indices.".into()))
+            }
+            _ => {}
+        }
+    }
+    Ok(rows)
+}
+
 pub(crate) enum SelectionMode {
     Reconcile,
     Include,
@@ -359,13 +381,6 @@ pub(crate) fn select_result_rows(
     job: &JobContext,
 ) -> Result<Vec<usize>, AppError> {
     let exclude = matches!(mode, SelectionMode::Exclude);
-    if selected.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
-        return Err(AppError::Message(if exclude {
-            "Missing excluded row indices.".into()
-        } else {
-            "Select at least one row.".into()
-        }));
-    }
     let mut unchecked: std::collections::HashSet<_> = selected.iter().copied().collect();
     let count = if exclude {
         result.len().saturating_sub(unchecked.len())

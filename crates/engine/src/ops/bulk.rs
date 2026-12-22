@@ -14,7 +14,9 @@ use crate::{
 };
 
 use super::analysis_data::AnalysisSource;
-use super::query::{hash_row_ids, spec_token_json, QuerySpec, ResultRequest, SelectionMode};
+use super::query::{
+    hash_row_ids, scope_rows, spec_token_json, QuerySpec, ResultRequest, SelectionMode,
+};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BulkAnnotatePayload {
@@ -63,6 +65,7 @@ fn resolve_bulk_target(
     job.check_cancelled()?;
     let payload = &mut request.action;
     payload.patch.validate()?;
+    let mut ids = scope_rows(&payload.target, payload.row_indices.take())?;
     let (ids, version) = match payload.target.as_str() {
         "filtered" | "filteredExcept" => {
             let mut resolved = AnalysisSource::open_matching(
@@ -75,16 +78,11 @@ fn resolve_bulk_target(
             )?;
             resolved.check_result(request.expected_result_token.as_deref())?;
             if payload.target == "filteredExcept" {
-                resolved.select_rows(
-                    payload.row_indices.as_deref().unwrap_or_default(),
-                    SelectionMode::Exclude,
-                    job,
-                )?;
+                resolved.select_rows(&ids, SelectionMode::Exclude, job)?;
             }
             (resolved.ids, resolved.annotation_version)
         }
         "all" | "selection" => {
-            let mut ids = payload.row_indices.take().unwrap_or_default();
             let selection = if require_selection_in_result && payload.target == "selection" {
                 AnalysisSource::validate_selection(
                     store,

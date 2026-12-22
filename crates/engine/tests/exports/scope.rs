@@ -120,7 +120,7 @@ fn selected_scope_uses_query_order_and_drops_duplicates() {
 }
 
 #[test]
-fn omitted_scope_with_explicit_row_ids_cannot_widen_an_export() {
+fn explicit_row_ids_cannot_widen_an_export() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().into()).unwrap();
     let id = create(&store, root.path());
@@ -131,20 +131,26 @@ fn omitted_scope_with_explicit_row_ids_cannot_widen_an_export() {
         "search": "alpha", "rowIndices": [2]
     });
     let run = |params| export_project(&store, serde_json::from_value(params).unwrap());
-    let error = run(wire.clone()).unwrap_err().to_string();
-    assert!(
-        error.contains("scope") && error.contains("selected"),
-        "{error}"
-    );
-    assert_eq!(fs::read(&destination).unwrap(), b"previous export");
-    for (scope, expected) in [("filtered", 3), ("selected", 1), ("all", 5)] {
-        let mut explicit = wire.clone();
-        explicit["scope"] = scope.into();
-        assert_eq!(run(explicit).unwrap().rows, expected);
+    for scope in [None, Some("filtered"), Some("all")] {
+        for rows in [vec![2], vec![]] {
+            let mut params = wire.clone();
+            if let Some(scope) = scope {
+                params["scope"] = scope.into();
+            }
+            params["rowIndices"] = rows.into();
+            let error = run(params).unwrap_err().to_string();
+            assert!(
+                error.contains("scope") && error.contains("selected"),
+                "{error}"
+            );
+            assert_eq!(fs::read(&destination).unwrap(), b"previous export");
+        }
     }
-    let mut no_selection = wire;
-    no_selection["rowIndices"] = serde_json::json!([]);
-    assert_eq!(run(no_selection).unwrap().rows, 3);
+    for (scope, expected) in [("selected", 1), ("filteredExcept", 2)] {
+        let mut params = wire.clone();
+        params["scope"] = scope.into();
+        assert_eq!(run(params).unwrap().rows, expected);
+    }
 }
 
 #[test]

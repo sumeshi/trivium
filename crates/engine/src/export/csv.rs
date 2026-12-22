@@ -15,7 +15,7 @@ use crate::{
     jobs::JobContext,
     ops::{
         analysis_data::AnalysisSource,
-        query::{QuerySpec, ResultRequest, SelectionMode},
+        query::{scope_rows, QuerySpec, ResultRequest, SelectionMode},
     },
     project_io::INTERNAL_ROW_ID,
     store::ProjectsStore,
@@ -85,17 +85,8 @@ pub fn export_project_with_job(
     let request = request.into();
     let payload = request.action;
     payload.spec.validate_filter()?;
-    if payload.scope.is_none()
-        && payload
-            .row_indices
-            .as_ref()
-            .is_some_and(|ids| !ids.is_empty())
-    {
-        return Err(AppError::Message(
-            "Specify an export scope when providing rowIndices. Use 'selected' to export those rows.".into(),
-        ));
-    }
     let scope = payload.scope.as_deref().unwrap_or("filtered");
+    let rows = scope_rows(scope, payload.row_indices)?;
     let all_spec;
     let spec = if scope == "all" {
         all_spec = QuerySpec {
@@ -115,7 +106,6 @@ pub fn export_project_with_job(
     match scope {
         "all" | "filtered" => {}
         "selected" | "filteredExcept" => {
-            let rows = payload.row_indices.as_deref().unwrap_or_default();
             if let Some(invalid) = rows.iter().find(|id| **id >= source.meta.total_records) {
                 return Err(AppError::Message(format!(
                     "Selected row id {invalid} is out of range."
@@ -126,7 +116,7 @@ pub fn export_project_with_job(
             } else {
                 SelectionMode::Exclude
             };
-            source.select_rows(rows, mode, job)?;
+            source.select_rows(&rows, mode, job)?;
         }
         other => return Err(AppError::Message(format!("Unknown export scope: {other}."))),
     }

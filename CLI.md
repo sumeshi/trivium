@@ -142,8 +142,11 @@ Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negate
 | Intended rows | Export `scope` | Bulk `target` |
 | --- | --- | --- |
 | Specific imported IDs in `rowIndices` | `selected` | `selection` |
+| Matches excluding `rowIndices` | `filteredExcept` | `filteredExcept` |
 | Every match across all pages | `filtered` | `filtered` |
 | Entire case | `all` | `all` |
+
+Omit `rowIndices` for `filtered` and `all`. Other scopes require a nonempty list.
 
 #### CSV export
 

@@ -319,7 +319,7 @@ fn malformed_filters_are_rejected_before_query_export_analysis_or_bulk_can_expan
                     scope: Some(scope.into()),
                     spec: spec.clone(),
                     columns: None,
-                    row_indices: Some(vec![0]),
+                    row_indices: (scope == "selected").then(|| vec![0]),
                     include_annotations: Some(false),
                     allow_overwrite: false,
                 },
@@ -337,7 +337,7 @@ fn malformed_filters_are_rejected_before_query_export_analysis_or_bulk_can_expan
             let payload = BulkAnnotatePayload {
                 project_id: fixture.project,
                 target: target.into(),
-                row_indices: Some(vec![0]),
+                row_indices: (target == "selection").then(|| vec![0]),
                 spec: spec.clone(),
                 patch: AnnotationPatch {
                     flag: Some("safe".into()),
