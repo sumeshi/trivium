@@ -620,6 +620,26 @@ app.$destroy();
 clearMocks();
 `));
 
+test('late results stay in the background after new input or a round trip to another tab', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('a');
+for (const action of ['switch', 'edit']) {
+  const result=groups();
+  await new Promise(resolve=>setImmediate(resolve));
+  if(action==='switch') {
+    await state.handleSelectProject('b');
+    await state.handleSelectProject('a');
+  } else {
+    state.claimWorkspace();
+  }
+  groupJobs.at(-1).resolve(summary(action));
+  await result;
+  assert.equal(get(state.projectState).selectedProjectId,'a');
+  assert.ok(temporaryIds(get(state.projectState)).includes(action));
+  assert.ok(!loaded.includes(action));
+}
+app.$destroy();clearMocks();
+`));
+
 test('nearby results open a temporary tab with the selected source timestamp', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const request={projectId:'a',rowIndex:3,columnId:'c2',minutes:30};
@@ -763,8 +783,8 @@ const reloaded=new Promise(resolve=>{finishReload=resolve;});
 heldReads.set('a',()=>{ startReload();return reloaded; });
 const reloading=state.handleRefreshRequest();
 assert.equal(get(state.projectState).isLoadingDetail,true);
-nearbyJobs[0].resolve(summary('nearby-results'));
 await reloadStarted;
+nearbyJobs[0].resolve(summary('nearby-results'));
 await nearby;
 
 assert.deepEqual(cancelledRequests,[]);

@@ -8,6 +8,7 @@ import uuid
 from checks.table.column_pin import _saved
 from checks.analysis.extract import _close_generated
 from checks.workspace.feedback import _settle
+from checks.workspace.tab_menu import _active, _tabs
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from checks.analysis.refinement_grouping import _row, _rows
 from row_navigation import column_ids, open_project, wait_for
@@ -453,11 +454,22 @@ def _mixed_nearby_from_row(web, root: Path) -> None:
           return select?.value===arguments[0] && select.options.length===1;
         """, column)
         start = web.checkpoint()
-        web.named("Open new tab", dialog)
-        result_tab = wait_for(lambda: web.state()["active"],
-            lambda tab: tab.startswith("project-tab-") and tab != f"project-tab-{project_id}",
-            "the mixed row number opens a temporary Nearby results tab")
-        result_id = result_tab.removeprefix("project-tab-")
+        previous = set(_tabs(web))
+        web.script("window.__workspaceHold={name:'open_nearby_csv',projectId:arguments[0]}", project_id)
+        try:
+            web.named("Open new tab", dialog)
+            wait_for(lambda: web.script("return window.__workspaceHold.ready"), bool, "Nearby response held")
+            web.drawer("Bulk annotation")
+            web.write("#bulk-note", "Verify this event")
+            web.write("#bulk-tag", "review")
+        finally:
+            web.script("window.__workspaceHold.release?.();delete window.__workspaceHold;")
+        [result_id] = wait_for(lambda: [tab for tab in _tabs(web) if tab not in previous], bool, "Nearby tab opens in the background")
+        assert _active(web) == project_id
+        assert web.script("return ['#bulk-note','#bulk-tag'].map(id=>document.querySelector(id)?.value)") == [
+            "Verify this event", "review"]
+        web.close_drawer()
+        web.tab(result_id)
         result = web.command("load_project", {"projectId": result_id}, request=True)
         generated = {"id": result_id, "meta": result["project"]["meta"]}
         request = next(item["request"] for item in web.trace(after=start) if item["name"] == "open_nearby_csv")

@@ -16,7 +16,7 @@ const labels = {
   nearby: { failed: 'Could not open nearby events.', ready: 'Nearby events opened in a new tab.' },
 };
 
-type Pending = { requestId: string; projectId: string; kind: keyof typeof labels };
+type Pending = { requestId: string; projectId: string; kind: keyof typeof labels; canActivate: () => boolean };
 
 interface Navigation {
   editsBlocked(): boolean;
@@ -50,8 +50,8 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     await projects.adoptTemporaryProject(result, false);
     if (nav.closing() || !isOpen(id)) return;
     const selected = get(projects.state).selectedProjectId;
-    const activate = source ? selected === source.projectId : !selected;
-    if (activate && nav.canActivate()) {
+    const activate = source ? selected === source.projectId && source.canActivate() : !selected && nav.canActivate();
+    if (activate) {
       if (source) nav.captureActive();
       const failure = source ? labels[source.kind].failed : 'Failed to open the extracted CSV.';
       if (!await nav.readProject(() => projects.selectProject(id), failure)) return;
@@ -74,7 +74,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   async function open(projectId: string, kind: Pending['kind'], generate: (id: string) => Promise<ProjectSummary>) {
     if (nav.editsBlocked() || !isOpen(projectId)) return;
     if (get(pending)) return report('Wait for the current results tab to finish opening.');
-    const job = { projectId, kind, requestId: crypto.randomUUID() };
+    const job = { projectId, kind, requestId: crypto.randomUUID(), canActivate: projects.navigationGuard(nav.canActivate) };
     pending.set(job);
     try {
       await acceptSave(async () => {

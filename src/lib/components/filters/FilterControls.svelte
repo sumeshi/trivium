@@ -127,8 +127,8 @@
   export function snapshotAnalysisInputs(): AnalysisInputs {
     return structuredClone(analysisInputs);
   }
-  export function blocksToolNavigation(): boolean {
-    return presetControls?.blocksDrawerNavigation() === true || iocPanel?.blocksProjectNavigation() === true
+  export function blocksToolNavigation(protectOpenTools = false): boolean {
+    return (protectOpenTools && activeTool === 'bulk') || presetControls?.blocksDrawerNavigation() === true || iocPanel?.blocksProjectNavigation() === true
       || searchControls?.blocksPatternNavigation() === true;
   }
   export function snapshotGrouping(): GroupPanelState {

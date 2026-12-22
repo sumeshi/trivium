@@ -294,10 +294,11 @@
     return filterControls?.hasUnsavedPattern() ? 'Save or cancel your pattern before leaving this project.' : null;
   }
 
-  export function canAutoNavigate(): boolean {
+  export function canAutoNavigate(protectOpenTools = false): boolean {
+    if (protectOpenTools && ($expandedCell || $memoEditor)) return false;
     return !investigation && !memoDialog?.hasUncommittedChanges() && !workspace.iocEditor.hasUnsavedChanges()
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
-      && !filterControls?.blocksToolNavigation()
+      && !filterControls?.blocksToolNavigation(protectOpenTools)
       && !expandedCellDialog?.isCopyingAllFields()
       && !dataTable?.hasDateTimeFormatDialog()
       && !exportSnapshot && exportStage !== 'destination';

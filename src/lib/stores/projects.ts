@@ -75,6 +75,13 @@ export function createProjectController(
   const columnReads = createOwnedRequests();
   let detailGeneration = 0;
   let navigationRevision = 0;
+  function claimNavigation() { navigationRevision += 1; }
+
+  function navigationGuard(allowed = canAutoNavigate) {
+    const revision = navigationRevision;
+    return () => !disposed && revision === navigationRevision && allowed();
+  }
+
   let pendingListEdits: Map<string, MetadataPatch> | null = null;
   let importRequestId: string | null = null;
   let refreshDuringImport: (() => void) | null = null;
@@ -242,7 +249,7 @@ export function createProjectController(
     const selectedExists = nextId !== null && existing.has(nextId);
     if (nextId !== null && !selectedExists) nextId = openProjectIds[0] ?? null;
     if (nextId !== current.selectedProjectId) {
-      navigationRevision += 1;
+      claimNavigation();
       reads.cancelAll();
     }
     state.update((value) => ({
@@ -259,7 +266,7 @@ export function createProjectController(
 
   async function loadProjectDetail(projectId: string, retrySavedView = false): Promise<boolean> {
     if (disposed) return false;
-    navigationRevision += 1;
+    claimNavigation();
     const generation = ++detailGeneration;
     state.update((value) => ({
       ...value, selectedProjectId: projectId, projectDetail: null, isLoadingDetail: true, detailError: "", retrySavedView,
@@ -304,7 +311,7 @@ export function createProjectController(
     const current = get(state);
     if (current.selectedProjectId === projectId && (current.projectDetail || current.isLoadingDetail)) {
       // Reselecting a tab claims navigation without invalidating its pending read.
-      navigationRevision += 1;
+      claimNavigation();
       return current.projectDetail !== null;
     }
     return loadProjectDetail(projectId);
@@ -312,7 +319,7 @@ export function createProjectController(
 
   /** Only the first accepted tab needs a detail read. */
   async function selectProject(selection: string | readonly string[]): Promise<boolean> {
-    const revision = navigationRevision;
+    const canContinue = navigationGuard();
     const current = get(state);
     if (typeof selection === "string") {
       if (deletingProjects.has(selection)) throw new Error("This project is being deleted. Wait for it to finish.");
@@ -332,7 +339,7 @@ export function createProjectController(
         const prompt = duplicatePrompt(hashes, project);
         if (prompt) {
           const proceed = await prompt;
-          if (disposed || navigationRevision !== revision || !canAutoNavigate()) return false;
+          if (!canContinue()) return false;
           if (!proceed) continue;
         }
         rememberHash(hashes, project);
@@ -380,7 +387,7 @@ export function createProjectController(
       state.update((value) => ({ ...value, openProjectIds }));
       return;
     }
-    navigationRevision += 1;
+    claimNavigation();
     reads.cancelAll();
     const nextId = selectAdjacent ? openProjectIds[Math.min(index, openProjectIds.length - 1)] ?? null : null;
     state.update((value) => ({
@@ -414,7 +421,7 @@ export function createProjectController(
     if (!current.pendingFilePaths.length) throw new Error("Select a CSV, JSON, JSONL, or NDJSON file first.");
     if (!get(canCreateProject)) throw new Error("Select at least one column in each file.");
     if (current.creating) throw new Error("Files are already being imported.");
-    const navigationAtStart = navigationRevision;
+    const canActivate = navigationGuard();
     let indexedTabs = current.openProjectIds;
     let hashes = openHashes(current);
     let lastOpened: string | undefined;
@@ -521,7 +528,7 @@ export function createProjectController(
       // A user may navigate or start a note while importing. Keep the new tabs
       // available without replacing a newer choice or a view with an unsaved draft.
       if (result.imported.length || refreshRequested) {
-        if (lastOpened && navigationAtStart === navigationRevision && get(state).openProjectIds.includes(lastOpened) && canAutoNavigate()) {
+        if (lastOpened && get(state).openProjectIds.includes(lastOpened) && canActivate()) {
           try { await loadProjectDetail(lastOpened); }
           catch (error) { result.openError = errorMessage(error, "Could not open the imported project."); }
         }
@@ -595,11 +602,11 @@ export function createProjectController(
     const wasSelected = before.selectedProjectId === projectId;
     const removed = new Set<string>();
     beginDeletion([projectId]);
-    let closedRevision = navigationRevision;
+    let canRestore: (() => boolean) | undefined;
     let adjacentLoadFailed = false;
     try {
       const closing = closeProject(projectId, selectAdjacent);
-      closedRevision = navigationRevision;
+      canRestore = navigationGuard(beforeRestoreSelection);
       // closeProject has already removed this tab. A neighbor's failed read
       // must not prevent deleting the intended case; report it separately.
       try { await closing; }
@@ -618,7 +625,7 @@ export function createProjectController(
         });
         // A failed delete preserves its saved case. Restore focus only if this
         // operation still owns navigation; another selected tab stays selected.
-        if (wasSelected && navigationRevision === closedRevision && beforeRestoreSelection()) {
+        if (wasSelected && canRestore?.()) {
           try { await loadProjectDetail(projectId); }
           catch { /* Keep the original deletion error and the reopenable tab. */ }
         }
@@ -643,7 +650,7 @@ export function createProjectController(
       await backend.deleteProject(id);
       pendingTemporaryDiscards.delete(id);
       const wasSelected = get(state).selectedProjectId === id;
-      if (wasSelected) { navigationRevision += 1; reads.cancelAll(); }
+      if (wasSelected) { claimNavigation(); reads.cancelAll(); }
       state.update(value => ({ ...value,
         projects: value.projects.filter(project => project.meta.id !== id),
         openProjectIds: value.openProjectIds.filter(projectId => projectId !== id),
@@ -678,7 +685,7 @@ export function createProjectController(
     if (disposed) return;
     disposed = true;
     importRequestId = null;
-    navigationRevision += 1;
+    claimNavigation();
     pendingListEdits = null;
     reads.dispose();
     preview.dispose();
@@ -706,7 +713,7 @@ export function createProjectController(
   return {
     dispose, preview, importProgress: { subscribe: importProgress.subscribe },
     state: { subscribe: state.subscribe }, canCreateProject, loadProjects, updateIocs, saveDateTimeFormat,
-    loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
+    claimNavigation, navigationGuard, loadProjectDetail, selectProject, closeProject, refreshSelected, createProjects, cancelImport,
     deleteProject, deleteProjects, adoptTemporaryProject, discardTemporaryProject, cleanupTemporaryProjects,
     setPendingDescription, setPendingDelimiter, setPendingColumns, setPendingFiles, setPendingRestoreAnnotations, setPendingImportOptions,
     resetPending, updateSummary,

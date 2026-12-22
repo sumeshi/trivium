@@ -143,6 +143,7 @@ The project stays in Recent either way.`,
   });
   const fileDropState = fileDrop.state;
   const handleWindowKeydown = (event: KeyboardEvent) => {
+    claimWorkspace();
     // A base-select picker dispatches keys from its focused option.
     if (event.target instanceof HTMLOptionElement) {
       event.stopImmediatePropagation();
@@ -198,11 +199,11 @@ The project stays in Recent either way.`,
     showToast(event.detail.message, event.detail.tone);
   };
 
-  function canLeaveView() {
-    return header?.canAutoNavigate() !== false && activeView?.canAutoNavigate() !== false;
+  function canLeaveView(automatic = false) {
+    return header?.canAutoNavigate() !== false && activeView?.canAutoNavigate(automatic) !== false;
   }
   function canAutoNavigate() {
-    return !tabCloseBusy && canLeaveView();
+    return !tabCloseBusy && canLeaveView(true);
   }
   const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, openLogResults } =
     createResultTabs(backend, projectController, {
@@ -214,9 +215,13 @@ The project stays in Recent either way.`,
       readProject: (read, fallback) => readProject(read, fallback),
     });
   const extractState = extractions.state;
+  // Capture before the initiating action starts its job. Later input keeps the current view.
+  function claimWorkspace() {
+    if ($pendingAnalysisTab || ($projectState.creating && !sidebarOpen)) projectController.claimNavigation();
+  }
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
-    if (!message && canAutoNavigate()) return true;
+    if (!message && !tabCloseBusy && canLeaveView()) return true;
     showToast(message ?? 'Wait for the current edit to finish.', 'error');
     activeView?.focusUnsavedDraft();
     return false;
@@ -559,7 +564,8 @@ The project stays in Recent either way.`,
   });
 </script>
 
-<svelte:window on:blur={() => fileDrop.clear()} on:keydown|capture={handleWindowKeydown} />
+<svelte:window on:blur={() => fileDrop.clear()} on:keydown|capture={handleWindowKeydown}
+  on:pointerdown|capture={claimWorkspace} on:input|capture={claimWorkspace} on:wheel|passive|capture={claimWorkspace} />
 
 <div class="app-shell" inert={workspaceBlocked}>
   {#if sidebarOpen}
