@@ -1,3 +1,4 @@
+import type { BulkDraft } from "../annotations/bulkAnnotation";
 import { analysisDefaults } from "../generated/engine.ts";
 
 export interface TimeAnalysisInputs {
@@ -34,6 +35,7 @@ export interface TimelineInputs {
 }
 
 export interface AnalysisInputs {
+  bulk: BulkDraft | null;
   time: TimeAnalysisInputs;
   stats: ColumnStatsInputs;
   timeline: TimelineInputs;
@@ -41,6 +43,7 @@ export interface AnalysisInputs {
 
 export function initialAnalysisInputs(): AnalysisInputs {
   return {
+    bulk: null,
     time: { ...DEFAULT_TIME_ANALYSIS_INPUTS },
     stats: { ...DEFAULT_COLUMN_STATS_INPUTS },
     timeline: { column: null, view: "flags", fullPeriodScope: null },

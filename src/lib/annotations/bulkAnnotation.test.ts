@@ -228,6 +228,7 @@ for(const operation of ['undo','apply']){
   if(operation==='apply'){panel.$capture_state().chooseFlag('critical');await tick();}
   const running=panel.$capture_state().run(operation);
   assert.equal(panel.$capture_state().busy,true,'the accepted operation is pending');
+  assert.equal(panel.$capture_state().draft,null,'a submitted edit is no longer a draft');
   if(mode==='query-changed')workspace.search.set('different query');
   if(mode==='query-loading'){workspace.queryCountKnown.set(false);workspace.appliedResultLoading.set(true);}
   if(mode==='other-case')workspace.currentProjectId.set('other');
@@ -238,6 +239,7 @@ for(const operation of ['undo','apply']){
   const state=panel.$capture_state();
   const visible=['same','query-changed','query-loading'].includes(mode);
   assert.equal(state.error,visible?message:'',operation+'/'+mode);
+  if (operation==='apply' && visible) assert.equal(state.draft.flag,'critical','a failed edit can be retried');
   const action=operation==='undo'?'undo bulk annotation':'apply bulk annotation';
   assert.deepEqual(get(toast),visible?null:{message:'Could not '+action+' for origin.csv. '+message,tone:'error'});
   if(!['disposed','drawer-closed'].includes(mode))assert.equal(state.busy,false);

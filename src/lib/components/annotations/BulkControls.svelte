@@ -4,20 +4,16 @@
   import { rawText } from "../../utils/textareaText";
   import { get } from "svelte/store";
   import { errorMessage, isResultChanged } from "../../errors";
-  import { buildBulkAnnotateArgs, buildBulkPatch } from "../../annotations/bulkAnnotation";
-  import type { BulkFlag, BulkTagOperation, BulkTarget } from "../../annotations/bulkAnnotation";
+  import { buildBulkAnnotateArgs, buildBulkPatch, EMPTY_BULK_DRAFT } from "../../annotations/bulkAnnotation";
+  import type { BulkDraft, BulkFlag, BulkTarget } from "../../annotations/bulkAnnotation";
   import { showToast } from "../../utils/toast";
   import { FLAG_OPTIONS } from '../../table/state';
   import { useWorkspace } from "../../workspace/context";
 
   const workspace = useWorkspace();
   const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionReady, totalFilteredRows } = workspace;
-  let target: BulkTarget = "filtered";
-  let flag: BulkFlag = "keep";
-  let memo = "";
-  let clearMemo = false;
-  let tagInput = "";
-  let tagOperation: BulkTagOperation = "add";
+  export let draft: BulkDraft | null = null;
+  let { target, flag, memo, clearMemo, tag: tagInput, tagOperation } = draft ?? EMPTY_BULK_DRAFT;
   let count: number | null = null;
   let resultKind: "applied" | "restored" = "applied";
   let error = "";
@@ -56,8 +52,10 @@
   const targetReady = (scope: BulkTarget, filtered: boolean, selected: boolean) =>
     scope === "selection" ? selected : scope === "all" || filtered;
   $: targetEmpty = selectedTargetEmpty || (target === "filtered" && $totalFilteredRows === 0) || (target === "all" && allRowCount === 0);
-  $: patch = buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation });
+  $: edit = { flag, memo, clearMemo, tag: tagInput, tagOperation };
+  $: patch = buildBulkPatch(edit);
   $: hasPatch = Object.keys(patch).length > 0;
+  $: draft = hasPatch ? { target, ...edit } : null;
   $: cannotApply = !hasPatch || targetEmpty || !targetReady(target, $resultStatus === "ready", $selectionReady);
 
   const captureArgs = () => buildBulkAnnotateArgs({
@@ -66,7 +64,7 @@
     resultToken: get(workspace.resultToken),
     filters: get(workspace.appliedFilters), sortKey: get(workspace.sortKey),
     sortDirection: get(workspace.sortDirection),
-    patch: buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation }),
+    patch,
   });
 
   const chooseFlag = (value: BulkFlag) => {
@@ -88,6 +86,9 @@
     const ticket = generation;
     const owned = () => alive && get(workspace.currentProjectId) === owner;
     const current = () => owned() && targetReady(target, get(resultStatus) === "ready", get(selectionReady));
+    // A submitted edit can finish after its panel closes.
+    const submitted = draft;
+    if (operation === "apply") draft = null;
     busy = true; error = ""; count = null;
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect
@@ -96,10 +97,11 @@
         ? await api.bulkUndo({ projectId: owner })
         : await api.bulkApply(captureArgs(), () => generation === ticket && (!alive || current()));
       if (!owned()) return;
-      if (!result) { error = "Target changed. Apply again."; return; }
+      if (!result) { draft = submitted; error = "Target changed. Apply again."; return; }
       count = result.updated;
       resultKind = operation === "undo" ? "restored" : "applied";
     } catch (err) {
+      if (owned()) draft = submitted;
       const detail = errorMessage(err);
       if (owned() && !isResultChanged(err)) error = detail;
       else {

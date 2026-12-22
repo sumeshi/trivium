@@ -473,7 +473,7 @@
           <PresetControls bind:this={presetControls} ready={groupReady} {columnWidths} {defaultColumnWidths}
             on:submit on:columnWidths={(event) => dispatch('columnWidths', event.detail)} />
         {:else if activeTool === 'bulk'}
-          <BulkControls />
+          <BulkControls bind:draft={analysisInputs.bulk} />
         {:else if activeTool === 'tags'}
           <TagsPanel on:search={(event) => searchByTag(event.detail.query)}
             on:filter={(event) => filterByTag(event.detail.tag)} />

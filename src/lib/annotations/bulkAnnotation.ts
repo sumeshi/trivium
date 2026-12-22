@@ -7,14 +7,21 @@ export type BulkTarget = "selection" | "filtered" | "all";
 export type BulkFlag = "keep" | NonNullable<AnnotationPatch["flag"]>;
 export type BulkTagOperation = "add" | "remove" | "clear";
 
-/** Omitted fields stay unchanged; tag text is one exact label, including commas. */
-export function buildBulkPatch(input: {
+export interface BulkDraft {
+  target: BulkTarget;
   flag: BulkFlag;
   memo: string;
   clearMemo: boolean;
   tag: string;
   tagOperation: BulkTagOperation;
-}): AnnotationPatch {
+}
+
+export const EMPTY_BULK_DRAFT: Readonly<BulkDraft> = {
+  target: "filtered", flag: "keep", memo: "", clearMemo: false, tag: "", tagOperation: "add",
+};
+
+/** Omitted fields stay unchanged; tag text is one exact label, including commas. */
+export function buildBulkPatch(input: Omit<BulkDraft, "target">): AnnotationPatch {
   const patch: AnnotationPatch = {};
   if (input.flag !== "keep") patch.flag = input.flag;
   if (input.clearMemo) patch.memo = null;

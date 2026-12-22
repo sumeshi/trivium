@@ -161,6 +161,16 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.named("Set bulk flag Critical", ".bulk-form")
         web.write('textarea[aria-label="Bulk note"]', "combined note\ue007second line")
         web.write('[aria-label="Bulk tag"]', "combined tag")
+        web.drawer("Groups")
+        web.close_drawer()
+        web.tab(data["id"]); web.results(data["total"])
+        web.tab(project_id); web.results(2)
+        web.drawer("Bulk annotation")
+        assert web.script("""
+          return [document.querySelector('#bulk-note').value, document.querySelector('#bulk-tag').value,
+            document.querySelector('.bulk-flag[aria-pressed=true]')?.getAttribute('aria-label')];
+        """) == ["combined note\nsecond line", "combined tag", "Set bulk flag Critical"]
+        assert _rows(web, project_id) == original
         start = _bulk_action(web, "Apply", 2)
         updates = _calls(web, start, project_id, "bulk_update")
         assert len(updates) == 1 and updates[0]["request"]["flag"] == "critical" and updates[0]["request"]["memo"] == "combined note\nsecond line", updates
@@ -219,6 +229,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         assert after_close[1] == original[1], "Closing and changing the visible query cannot retarget a requested mutation"
         web.tab(project_id); web.applied(projectId=project_id, search="other"); web.results(1)
         web.drawer("Bulk annotation")
+        assert web.script("return document.querySelector('#bulk-tag').value;") == "", "A submitted edit is no longer a draft"
         _bulk_action(web, "Undo", 2)
         assert _rows(web, project_id) == original
 
@@ -238,6 +249,7 @@ def verify_bulk_form(web, data, root: Path, evidence: Path, report: dict) -> Non
         web.flags(["critical"])
         web.results(1)
         web.drawer("Bulk annotation")
+        assert web.script("return document.querySelector('#bulk-tag').value;") == "stale target"
         web.named("Set bulk flag Safe", ".bulk-form")
         web.script("document.querySelector('.bulk-actions .primary').focus();")
         _bulk_keyboard_action(web, project_id, "Apply", 1, enabled_after=False)
