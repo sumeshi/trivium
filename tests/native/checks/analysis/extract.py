@@ -61,6 +61,17 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
         assert labels('#visible-column-menu li label') == expected
         web.named("Close visible columns", "#visible-column-menu")
         _extract_panel(web)
+        search = web.node('[aria-label="Search rows"]')
+        pattern = web.node('[aria-label="Find an extraction pattern"]')
+        web.click(search)
+        web.press("x")
+        web.click(pattern)
+        web.press("i")
+        web.click(search)
+        assert web.script("return document.execCommand('undo')")
+        assert web.script("return [document.activeElement === arguments[0], arguments[0].value, arguments[1].value]",
+                          search, pattern) == [True, "alpha", "i"]
+        web.applied(search="alpha")
         web.named("Choose extraction columns", ".extract-panel")
         extract_choices = '#extraction-column-list li label'
         assert labels(extract_choices) == expected

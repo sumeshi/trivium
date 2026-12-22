@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { trackTextHistory } from "./textHistory.ts";
 import { copyTextareaText, editedTextareaText, rawText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
 
 test("edits and paste retain the original line endings around the changed exact value", () => {
@@ -203,25 +204,29 @@ test("history commands keep the original field and selection when the browser mo
   second.destroy();
 });
 
-test("undoing grouped browser edits never takes another field's native undo step", () => {
-  const input = textarea(0);
-  const commands: string[] = [];
-  Object.assign(input, { ownerDocument: { activeElement: input, execCommand(command: string) {
-    commands.push(command);
-    input.dispatchEvent(Object.assign(new Event("input"), { inputType: command === "undo" ? "historyUndo" : "historyRedo" }));
-    return true;
-  } } });
-  const field = rawText(input, { value: "a", edit() {} });
-  typeText(input, "b");
-  input.dispatchEvent(Object.assign(new Event("beforeinput"), { inputType: "deleteContentForward" }));
-  input.value = "b";
-  input.dispatchEvent(Object.assign(new Event("input"), { inputType: "deleteContentForward" }));
-  const press = (key: string) => {
-    input.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key, ctrlKey: true }));
-    return input.value;
-  };
-  assert.deepEqual(["z", "z", "y", "y"].map(press), ["ba", "a", "ba", "b"]);
-  assert.deepEqual(commands, ["undo", "redo"]);
+test("a native undo over a plain field only notifies the focused binding", () => {
+  const search = textarea(0), pattern = textarea(0);
+  const doc = { activeElement: search };
+  for (const input of [search, pattern]) {
+    Object.assign(input, { ownerDocument: doc, focus() { doc.activeElement = input; } });
+  }
+  let query = "";
+  const field = rawText(search, { value: query, edit: value => query = value });
+  const plain = trackTextHistory(pattern, { value: "" });
+  const changes: string[] = [];
+  pattern.addEventListener("input", () => changes.push(pattern.value));
+  typeText(search, "a");
+  doc.activeElement = pattern;
+  typeText(pattern, "b");
+  doc.activeElement = search;
+  menuUndo(pattern, () => { doc.activeElement = pattern; pattern.value = ""; });
+  assert.equal(doc.activeElement, search);
+  assert.deepEqual([query, pattern.value, changes], ["", "b", ["b"]]);
+  doc.activeElement = pattern;
+  menuUndo(search, () => { doc.activeElement = search; search.value = "obsolete"; });
+  assert.equal(doc.activeElement, pattern);
+  assert.deepEqual([query, search.value, pattern.value, changes], ["", "", "", ["b", ""]]);
+  plain.destroy();
   field.destroy();
 });
 
