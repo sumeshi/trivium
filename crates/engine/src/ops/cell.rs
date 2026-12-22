@@ -206,6 +206,8 @@ impl<'a> ComparisonMask<'a> {
     }
 }
 
+pub const MAX_COMPARE_ROWS: usize = 100;
+
 pub fn get_comparison_rows(
     store: &ProjectsStore,
     mut payload: ComparisonRows,
@@ -243,8 +245,10 @@ pub fn get_comparison_rows(
         }
         _ => return Err(AppError::Message("Unknown comparison scope.".into())),
     };
-    if order.is_empty() || order.len() > 100 {
-        return Err(AppError::Message("Choose 1 to 100 rows to compare.".into()));
+    if order.is_empty() || order.len() > MAX_COMPARE_ROWS {
+        return Err(AppError::Message(format!(
+            "Choose 1 to {MAX_COMPARE_ROWS} rows to compare."
+        )));
     }
     let mut ids = order.to_vec();
     ids.sort_unstable();

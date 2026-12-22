@@ -114,6 +114,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "\nexport const CELL_KINDS = {} as const;\n",
         serde_json::to_string(models::CellKind::ALL)?
     ));
+    out.push_str(&format!(
+        "\nexport const MAX_COMPARE_ROWS = {};\n",
+        ops::cell::MAX_COMPARE_ROWS
+    ));
     // Use the same omitted-field defaults as native and CLI requests.
     let input = serde_json::json!({"projectId": uuid::Uuid::nil(), "column": ""});
     let time: ops::time::TimeAnalysisPayload = serde_json::from_value(input.clone())?;

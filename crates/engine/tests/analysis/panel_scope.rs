@@ -106,12 +106,13 @@ fn comparison_resolves_selection_in_display_order_and_rejects_stale_results() {
         .unwrap_err()
         .to_string()
         .contains("results changed"));
+    let limit = ops::cell::MAX_COMPARE_ROWS;
     let too_many =
-        json!({"projectId":id, "scope":"selected", "rowIndices":(0..101).collect::<Vec<_>>()});
+        json!({"projectId":id, "scope":"selected", "rowIndices":(0..=limit).collect::<Vec<_>>()});
     assert!(compare(too_many)
         .unwrap_err()
         .to_string()
-        .contains("100 rows"));
+        .contains(&format!("{limit} rows")));
 }
 
 #[test]

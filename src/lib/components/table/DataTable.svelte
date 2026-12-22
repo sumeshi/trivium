@@ -13,7 +13,7 @@
   import { protectRecycledActivation } from '../../table/recycledActivation';
   import { moveDisplayColumn } from '../../columns/columnLayoutActions';
   import { visibleColumnWidth } from '../../columns/columnAutoFit';
-  import { MAX_COMPARE_ROWS } from '../../analysis/compare';
+  import { MAX_COMPARE_ROWS } from '../../generated/engine';
   import type { ColumnDisplayFormat } from '../../analysis/dateDisplay';
   import TableRow from './TableRow.svelte';
   import ColumnResizeHandle from './ColumnResizeHandle.svelte';

@@ -2,8 +2,6 @@ import { diffChars, diffWordsWithSpace } from "diff";
 import { exactValueLabel } from "../ipcValues.ts";
 import type { Cell } from "../types";
 
-export const MAX_COMPARE_ROWS = 100;
-
 export type ComparedRow = { index: number; cells: Record<string, Cell> };
 export type Pattern = { indices: number[]; cells: Record<string, Cell> };
 

@@ -407,6 +407,8 @@ export type JobProgress = { id: number, kind: JobKind, done: number, total: numb
 
 export const CELL_KINDS = ["array","bool","float","int","missing","null","object","string"] as const;
 
+export const MAX_COMPARE_ROWS = 100;
+
 export const analysisDefaults = {
   "time": {
     "gapSeconds": 60,
