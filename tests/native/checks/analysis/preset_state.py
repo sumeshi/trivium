@@ -173,7 +173,7 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         """, field)
         web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "ax"})
         web.applied(condition=changed)
-        assert web.script("return document.execCommand('undo');")
+        web.text_history()
         web.applied(condition=literal)
         web.results(2)
 

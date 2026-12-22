@@ -181,6 +181,14 @@ def emit_workspace_failure(stage: str, error: Exception) -> None:
 
 
 class WorkspaceView(WebView):
+    def text_history(self, *, redo: bool = False) -> None:
+        """Send the same command as the native Edit menu."""
+        assert self.async_script("""
+          const done=arguments[arguments.length-1];
+          window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {event:'trivium:text-history', payload:arguments[0]})
+            .then(()=>done(true),()=>done(false));
+        """, redo)
+
     def node(self, selector: str, index: int = 0) -> dict[str, str]:
         return wait_for(lambda: self.script(
             "return [...document.querySelectorAll(arguments[0])][arguments[1]]??null;", selector, index,

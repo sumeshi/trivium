@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { trackTextHistory } from "./textHistory.ts";
+import { applyTextHistory, trackTextHistory } from "./textHistory.ts";
 import { copyTextareaText, editedTextareaText, rawText, replaceTextareaRange, textForTextarea } from "./textareaText.ts";
 
 test("edits and paste retain the original line endings around the changed exact value", () => {
@@ -39,17 +39,16 @@ test("copy writes original carriage returns only when they are within the select
   assert.equal(prevented, 1);
 });
 
-function textarea(start: number, end = start) {
-  return Object.assign(new EventTarget(), {
+function textarea(start: number, end = start): HTMLTextAreaElement {
+  const input = Object.assign(new EventTarget(), {
     value: "", selectionStart: start, selectionEnd: end,
   }) as HTMLTextAreaElement;
+  return Object.assign(input, { ownerDocument: { activeElement: input } });
 }
 
-function menuUndo(input: HTMLTextAreaElement, apply: () => void) {
-  const inputType = "historyUndo";
-  assert.equal(input.dispatchEvent(Object.assign(new Event("beforeinput", { cancelable: true }), { inputType })), true);
-  apply();
-  input.dispatchEvent(Object.assign(new Event("input"), { inputType }));
+function menuUndo(input: HTMLTextAreaElement) {
+  const event = Object.assign(new Event("beforeinput", { cancelable: true }), { inputType: "historyUndo" });
+  assert.equal(input.dispatchEvent(event), false, "cancel the document-wide edit");
 }
 
 function typeText(input: HTMLTextAreaElement, text: string) {
@@ -175,7 +174,7 @@ test("undo restores the edit boundary even when typing passes through the same d
   assert.deepEqual([input.selectionStart, input.selectionEnd], [10, 11]);
   shortcut("Z", true);
   assert.deepEqual(saved, { value: "alpha,gammax", metadata: undefined });
-  menuUndo(input, () => { input.value = original.value; });
+  menuUndo(input);
   assert.deepEqual(saved, original);
   typeText(input, "b");
   shortcut("y");
@@ -183,7 +182,7 @@ test("undo restores the edit boundary even when typing passes through the same d
   field.destroy();
 });
 
-test("history commands keep the original field and selection when the browser moves focus", () => {
+test("history commands keep the original field and selection when the browser targets another field", () => {
   const a = textarea(1, 4), b = textarea(0);
   const doc = { activeElement: a };
   const bind = (input: HTMLTextAreaElement, value: string) =>
@@ -194,11 +193,10 @@ test("history commands keep the original field and selection when the browser mo
   doc.activeElement = b;
   typeText(b, "other");
   doc.activeElement = a;
-  menuUndo(b, () => { doc.activeElement = b; b.value = ""; });
+  menuUndo(b);
   assert.equal(doc.activeElement, a);
   assert.deepEqual([a.value, a.selectionStart, a.selectionEnd, b.value], ["first", 1, 4, "other"]);
-  a.selectionStart = a.selectionEnd = 0;
-  b.dispatchEvent(Object.assign(new Event("input"), { inputType: "historyRedo" }));
+  applyTextHistory(doc, true);
   assert.deepEqual([a.value, a.selectionStart, a.selectionEnd, b.value], ["fabcdt", 5, 5, "other"]);
   first.destroy();
   second.destroy();
@@ -219,13 +217,21 @@ test("a native undo over a plain field only notifies the focused binding", () =>
   doc.activeElement = pattern;
   typeText(pattern, "b");
   doc.activeElement = search;
-  menuUndo(pattern, () => { doc.activeElement = pattern; pattern.value = ""; });
+  menuUndo(pattern);
   assert.equal(doc.activeElement, search);
   assert.deepEqual([query, pattern.value, changes], ["", "b", ["b"]]);
   doc.activeElement = pattern;
-  menuUndo(search, () => { doc.activeElement = search; search.value = "obsolete"; });
+  menuUndo(search);
   assert.equal(doc.activeElement, pattern);
   assert.deepEqual([query, search.value, pattern.value, changes], ["", "", "", ["b", ""]]);
+  pattern.value = "reset";
+  doc.activeElement = search;
+  applyTextHistory(doc, true);
+  assert.equal(query, "a");
+  assert.equal(pattern.value, "reset", "a programmatic reset survives undo and redo in another field");
+  doc.activeElement = pattern;
+  applyTextHistory(doc, true);
+  assert.equal(pattern.value, "reset", "a reset discards the old field history");
   plain.destroy();
   field.destroy();
 });
@@ -237,8 +243,37 @@ test("a second long edit keeps the preceding exact value and its selection", () 
   typeText(input, "X");
   input.selectionStart = 12;
   typeText(input, "z".repeat(130));
-  menuUndo(input, () => { input.value = "first\nsecond\nthirdX"; });
+  menuUndo(input);
   assert.equal(value, "first\r\nsecond\r\nthirdX");
   assert.deepEqual([input.selectionStart, input.selectionEnd], [12, 19]);
   field.destroy();
+});
+
+test("an IME cancellation keeps undo and redo, and a committed conversion is one edit", () => {
+  const input = textarea(0);
+  const doc = { activeElement: input };
+  const history = trackTextHistory(input, { value: "" });
+  const compose = (...updates: string[]) => {
+    input.dispatchEvent(new Event("compositionstart"));
+    for (const value of updates) {
+      input.dispatchEvent(Object.assign(new Event("beforeinput"), { inputType: "insertCompositionText" }));
+      input.value = value;
+      input.selectionStart = input.selectionEnd = value.length;
+      input.dispatchEvent(Object.assign(new Event("input"), { inputType: "insertCompositionText" }));
+    }
+    input.dispatchEvent(new Event("compositionend"));
+  };
+  typeText(input, "X");
+  compose("Xに", "X");
+  applyTextHistory(doc, false);
+  assert.equal(input.value, "");
+  compose("か", "");
+  applyTextHistory(doc, true);
+  assert.equal(input.value, "X");
+  compose("Xに", "Xにほん", "X日本");
+  applyTextHistory(doc, false);
+  assert.equal(input.value, "X");
+  applyTextHistory(doc, true);
+  assert.equal(input.value, "X日本");
+  history.destroy();
 });

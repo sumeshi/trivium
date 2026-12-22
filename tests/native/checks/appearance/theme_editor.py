@@ -72,6 +72,10 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     assert [item["label"] for item in action_sizes] == ["Reset colors", "Cancel editing", "Save theme"], action_sizes
     assert all(abs(item["height"] - 30) < .5 for item in action_sizes), action_sizes
     assert len({(item["font"], item["lineHeight"]) for item in action_sizes}) == 1, action_sizes
+    name = web.node('[aria-label="Theme name"]')
+    initial_name = web.script("return arguments[0].value;", name)
+    web.click(name)
+    web.press("x")
     web.write('[aria-label="Accent color code"]', "#88bbcc")
     wait_for(lambda: _accent(web), lambda value: value == "#88bbcc", "valid hex previews on the real application")
     assert web.script("return getComputedStyle(document.documentElement).getPropertyValue('--accent-border').trim();") == "#88bbcc"
@@ -82,6 +86,10 @@ def verify_theme_editor(web, definition: dict, managed: Path, directory: Path,
     assert _accent(web) == "#88bbcc", "Partial hex input keeps the last valid preview"
     web.named("Reset colors", ".theme-editor")
     wait_for(lambda: _accent(web), lambda value: value == original["colors"]["accent"], "reset restores the initial draft palette")
+    web.click(name)
+    web.press("z", modifier="ctrl")
+    assert web.script("return arguments[0].value;", name) == initial_name
+    assert web.script("return arguments[0].value;", web.node('[aria-label="Accent color code"]')) == _accent(web)
     web.write('[aria-label="Accent color code"]', "#ddeeff")
     assert web.script("""
       const input=document.querySelector('[aria-label="Theme name"]');

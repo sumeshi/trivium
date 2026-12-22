@@ -5873,6 +5873,7 @@ dependencies = [
  "tauri-plugin-fs",
  "trivium-engine",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]

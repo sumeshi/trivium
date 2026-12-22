@@ -66,9 +66,11 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
         web.click(search)
         web.press("x")
         web.click(pattern)
+        web.text_history()
+        assert web.script("return arguments[0].value;", search) != "alpha"
         web.press("i")
         web.click(search)
-        assert web.script("return document.execCommand('undo')")
+        web.text_history()
         assert web.script("return [document.activeElement === arguments[0], arguments[0].value, arguments[1].value]",
                           search, pattern) == [True, "alpha", "i"]
         web.applied(search="alpha")

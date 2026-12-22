@@ -82,8 +82,6 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
       copyTextareaText(history.value, event);
       if (event.defaultPrevented) {
         input.ownerDocument.execCommand("delete");
-        // End WebKit's delete run as well as our own before the next backspace.
-        input.setSelectionRange(input.selectionStart, input.selectionStart);
         history.breakGroup();
       }
     }),

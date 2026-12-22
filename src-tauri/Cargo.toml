@@ -17,6 +17,9 @@ tauri-plugin-fs = "2"
 uuid.workspace = true
 trivium-engine = { path = "../crates/engine" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "2"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

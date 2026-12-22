@@ -4,6 +4,7 @@ mod commands;
 #[cfg(any(all(target_os = "windows", debug_assertions), test))]
 mod native_test;
 mod state;
+mod text_menu;
 
 // Re-exported command functions, used by `generate_handler!` via bare
 // identifiers: the v2 command macro emits its hidden `__cmd__*` /
@@ -27,6 +28,7 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macos_menu);
     builder
+        .on_menu_event(text_menu::handle)
         .manage(CloseState::default())
         .manage(DroppedSources::default())
         .plugin(tauri_plugin_fs::init())
@@ -57,6 +59,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            text_menu::show_text_menu,
             list_projects,
             import_wallpaper,
             load_wallpaper,
@@ -133,6 +136,7 @@ fn macos_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
 
     // AppKit's predefined Quit bypasses the window close and save checks.
     let menu = Menu::default(app)?;
+    text_menu::install_shortcuts(app, &menu)?;
     let title = PredefinedMenuItem::quit(app, None)?.text()?;
     if let Some(MenuItemKind::Submenu(application)) = menu.items()?.first() {
         for item in application.items()? {

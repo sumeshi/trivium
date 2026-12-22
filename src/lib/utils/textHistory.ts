@@ -12,20 +12,42 @@ interface ExactText<T> {
   commit: (state: TextState<T>) => void;
 }
 
-// A native command can edit the last field in the document and move focus to it.
-const historyFor = new WeakMap<Element, (forward: boolean) => void>();
-// Chromium can emit input before focusin, without a preceding beforeinput.
-const focused = new WeakMap<Document, Field>();
+type EditMenu = {
+  x: number;
+  y: number;
+  undo: boolean;
+  redo: boolean;
+};
 
-export function installTextHistory(doc: Document) {
-  return on(doc, "focusin", () => {
+const histories = new WeakMap<Element, {
+  restore: (forward: boolean) => void;
+  available: () => Pick<EditMenu, "undo" | "redo">;
+}>();
+
+export function applyTextHistory(doc: Pick<Document, "activeElement">, forward: boolean) {
+  if (doc.activeElement) histories.get(doc.activeElement)?.restore(forward);
+}
+
+export function installTextHistory(doc: Document, showMenu?: (menu: EditMenu) => void) {
+  const focus = on(doc, "focusin", () => {
     const input = doc.activeElement;
     if (input instanceof HTMLTextAreaElement || (input instanceof HTMLInputElement
       && ["text", "search", "number"].includes(input.type))) {
-      if (!historyFor.has(input)) trackTextHistory(input, { value: input.value });
-      focused.set(doc, input);
-    } else focused.delete(doc);
+      if (!histories.has(input)) trackTextHistory(input, { value: input.value });
+    }
   }, { capture: true });
+  const menu = on(doc, "contextmenu", event => {
+    if (!showMenu || event.defaultPrevented) return;
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)
+      || input.disabled || input.readOnly) return;
+    if (doc.activeElement !== input) input.focus({ preventScroll: true });
+    const history = histories.get(input);
+    if (!history || doc.activeElement !== input) return;
+    event.preventDefault();
+    showMenu({ x: event.clientX, y: event.clientY, ...history.available() });
+  });
+  return () => { focus(); menu(); };
 }
 
 function editGroup(type: string | undefined) {
@@ -33,7 +55,6 @@ function editGroup(type: string | undefined) {
     case "insertText":
     case "insertLineBreak":
     case "insertParagraph": return "typing";
-    case "insertCompositionText":
     case "deleteContentBackward":
     case "deleteContentForward": return type;
   }
@@ -45,8 +66,8 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
   const range = () => ({ selectionStart: input.selectionStart ?? 0, selectionEnd: input.selectionEnd ?? 0 });
   let lastRange = range();
   let selection: TextSelection | undefined;
+  let composition: Checkpoint<T> | undefined;
   let group: ReturnType<typeof editGroup>;
-  let menuTarget: Element | undefined;
   let notifying = false;
 
   function sync(next?: Range) {
@@ -56,8 +77,8 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
     if (next && input.selectionStart !== null) {
       input.selectionStart = next.selectionStart;
       input.selectionEnd = next.selectionEnd;
-      lastRange = range();
     }
+    lastRange = range();
   }
 
   function update(next: TextState<T>) {
@@ -65,18 +86,12 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
     state = next;
     if (!changed) return;
     undo.length = redo.length = 0;
-    menuTarget = undefined;
+    composition = undefined;
     sync();
-    lastRange = range();
   }
 
   function syncPlainValue() {
-    if (!exact && !menuTarget) update({ value: input.value });
-  }
-
-  function capture() {
-    syncPlainValue();
-    selection = { value: input.value, ...range() };
+    if (!exact) update({ value: input.value });
   }
 
   function snapshot({ selectionStart, selectionEnd }: Range): Checkpoint<T> {
@@ -84,33 +99,39 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
   }
 
   function restore(forward: boolean) {
-    if (input.disabled || input.readOnly) return;
-    if (input.ownerDocument && input.ownerDocument.activeElement !== input) input.focus({ preventScroll: true });
+    if (input.disabled || input.readOnly || composition) return;
+    syncPlainValue();
     const next = (forward ? redo : undo).pop();
-    if (!next) { sync(); return; }
-    (forward ? undo : redo).push(snapshot(selection ?? lastRange));
+    if (!next) return;
+    (forward ? undo : redo).push(snapshot(range()));
     state = next;
     sync(next);
     if (exact) exact.commit(next);
     else {
-      // Plain bindings listen for input on the focused control, even after a redirected command.
       notifying = true;
       try { input.dispatchEvent(new Event("input", { bubbles: true })); }
       finally { notifying = false; }
     }
   }
 
-  function record(type: string | undefined) {
-    const kind = editGroup(type);
-    const continues = kind && kind === group && (kind === "insertCompositionText"
-      || (selection?.selectionStart === lastRange.selectionStart && selection.selectionEnd === lastRange.selectionStart));
-    group = kind;
-    lastRange = range();
-    redo.length = 0;
-    if (continues) return;
+  function handleNativeHistory(event: Event & { inputType?: string }) {
+    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+    // A WebView may target the last edited field or skip cancelable beforeinput.
+    if (event.type === "beforeinput") {
+      if (!event.cancelable) return true;
+      event.preventDefault();
+    } else {
+      event.stopImmediatePropagation();
+      sync(lastRange);
+    }
+    applyTextHistory(input.ownerDocument, event.inputType === "historyRedo");
+    return true;
+  }
 
-    undo.push(snapshot(selection ?? lastRange));
-    let size = state.value.length;
+  function record(previous: Checkpoint<T>) {
+    redo.length = 0;
+    undo.push(previous);
+    let size = previous.value.length;
     for (let i = undo.length - 2; i >= 0; i--) {
       size += undo[i].value.length;
       if (size > 1024 * 1024 || undo.length - i > 100) {
@@ -120,50 +141,55 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
     }
   }
 
-  function history(event: Event & { inputType?: string }) {
-    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
-    const active = input.ownerDocument?.activeElement ?? input;
-    if (event.type === "beforeinput") {
-      if (historyFor.has(active)) menuTarget = active;
-      else event.preventDefault();
-    } else {
-      event.stopImmediatePropagation();
-      const target = menuTarget ?? focused.get(input.ownerDocument) ?? active;
-      menuTarget = undefined;
-      if (input !== target) sync(selection ?? lastRange);
-      historyFor.get(target)?.(event.inputType === "historyRedo");
+  function finishComposition() {
+    const previous = composition;
+    if (!previous) return;
+    composition = undefined;
+    if (previous.value !== state.value) record(previous);
+    else if (previous.metadata !== undefined) {
+      state = previous;
+      exact?.commit(state);
     }
-    return true;
   }
 
   sync();
-  historyFor.set(input, restore);
+  histories.set(input, {
+    restore,
+    available() {
+      syncPlainValue();
+      return { undo: !composition && !!undo.length, redo: !composition && !!redo.length };
+    },
+  });
   const listeners = [
     on(input, "focusin", syncPlainValue),
-    on(input, "blur", () => { group = selection = undefined; }),
-    on(input, "compositionstart", () => { group = undefined; }),
+    on(input, "blur", () => { finishComposition(); group = selection = undefined; }),
+    on(input, "compositionstart", () => {
+      syncPlainValue();
+      group = undefined;
+      composition = snapshot(range());
+    }),
+    on(input, "compositionend", finishComposition),
     on(input, "keydown", (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)
         || input.readOnly || input.disabled) return;
       const key = event.key.toLowerCase();
       if (key !== "z" && key !== "y") return;
       event.preventDefault();
-      capture();
-      const forward = key === "y" || event.shiftKey;
-      const stack = forward ? redo : undo;
-      const step = stack.at(-1);
-      if (!step) return;
-      // Advance the native menu for every command. Some engines merge multiple edits.
-      input.ownerDocument?.execCommand?.(forward ? "redo" : "undo");
-      if (stack.at(-1) === step) restore(forward);
+      restore(key === "y" || event.shiftKey);
     }),
     on(input, "beforeinput", event => {
-      capture();
-      history(event);
+      if (handleNativeHistory(event)) return;
+      syncPlainValue();
+      selection = { value: input.value, ...range() };
     }),
     on(input, "input", (event: Event & { inputType?: string }) => {
-      if (notifying || history(event)) return;
-      record(event.inputType);
+      if (notifying || handleNativeHistory(event)) return;
+      const kind = editGroup(event.inputType);
+      const continues = kind && kind === group && selection?.selectionStart === lastRange.selectionStart
+        && selection.selectionEnd === lastRange.selectionStart;
+      if (!composition && !continues) record(snapshot(selection ?? lastRange));
+      group = composition ? undefined : kind;
+      lastRange = range();
       state = { value: exact ? exact.read(state.value, selection) : input.value };
       selection = undefined;
       exact?.commit(state);
@@ -174,8 +200,7 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
     get value() { return state.value; },
     breakGroup() { group = undefined; },
     destroy() {
-      if (focused.get(input.ownerDocument) === input) focused.delete(input.ownerDocument);
-      historyFor.delete(input);
+      histories.delete(input);
       listeners.forEach(remove => remove());
     },
   };

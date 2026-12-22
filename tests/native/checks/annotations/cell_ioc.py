@@ -376,20 +376,20 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
                 web.press("z", count=2, modifier="ctrl")
                 assert web.script("return arguments[0].value;", field) == "first\nsecond"
                 for value in ("firstsecond", "firssecond"):
-                    assert web.script("return document.execCommand('redo');")
+                    web.text_history(redo=True)
                     assert web.script("return arguments[0].value;", field) == value
                 web.press("z", modifier="ctrl")
             else:
                 web.press("\ue003")
             assert web.script("return arguments[0].value;", field) == "firstsecond"
-            assert web.script("return document.execCommand('undo');")
+            web.text_history()
             web.script("const input=arguments[0];input.setSelectionRange(input.value.length,input.value.length);", field)
             web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "x"})
         tag = web.node('textarea[aria-label="Rule tag 1"]')
         web.click(tag)
         web.click(field)
         web.press("z", modifier="ctrl")
-        assert web.script("return document.execCommand('redo');")
+        web.text_history(redo=True)
         web.click(tag)
         web.press("z", modifier="ctrl")
         assert web.script("return [arguments[0].value, arguments[1].value];", tag, field) == [
