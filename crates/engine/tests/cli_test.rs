@@ -531,10 +531,36 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
     }
     for state in [
         json!({"version":1,"searchColumns":["unknown"]}),
+        json!({"version":1,"hiddenColumns":["c000003"]}),
+        json!({"version":1,"columnOrder":["c000003"]}),
+        json!({"version":1,"columnWidths":{"c000003":120}}),
+        json!({"version":1,"columnFormats":{"c000003":"iso"}}),
+        json!({"version":1,"frozenThrough":"c000003"}),
+        json!({"version":1,"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
+            "children":[{"type":"condition","id":"bad","column":"c000003","op":"eq","value":"x","negated":false}]}}),
         json!({"version":1,"condition":{"type":"group","kind":"and","id":"root","collapsed":false,
             "children":[{"type":"condition","id":"bad","column":"c000001","op":"unknown","value":"x","negated":false}]}}),
     ] {
         let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
+        assert_eq!(reply["ok"], false, "{reply}");
+    }
+    for (field, value) in [
+        ("columns", json!(["c000003"])),
+        ("timeColumn", json!("c000003")),
+        ("granularities", json!({"c000003":"exact"})),
+        (
+            "filter",
+            json!({"ids":["x"],"selection":{"columns":["c000003"],
+                "path":[{"value":"x","label":"x","count":1,"children":[]}]}}),
+        ),
+    ] {
+        let mut group = json!({"open":true,"columns":["c000001"],"granularities":{},
+            "sortBy":"count","sortDirection":"desc","filter":null});
+        group[field] = value;
+        let reply = cli.request(
+            "save_view",
+            json!({"projectId":id,"state":{"version":1,"groupPanel":group}}),
+        );
         assert_eq!(reply["ok"], false, "{reply}");
     }
     let invalid = cli.request(
@@ -1363,12 +1389,16 @@ fn editor_identity_and_display_values_are_checked_before_saving() {
     cli.call(
         "save_view",
         json!({"projectId":id,"state":{"version":1,"condition":group(json!([leaf])),
+        "groupPanel":{"open":true,"columns":["C000001"],"granularities":{"C000001":"exact"},
+            "sortBy":"name","sortDirection":"asc","filter":null},
         "hiddenColumns":["C000001"],"columnOrder":["C000001"],"frozenThrough":"C000001",
         "columnWidths":{"C000001":123},"columnFormats":{"C000001":"iso"}}}),
     );
     let saved = cli.call("load_view", json!({"projectId":id}));
     let state = &saved["state"];
     assert_eq!(state["condition"]["children"][0]["column"], "c000001");
+    assert_eq!(state["groupPanel"]["columns"][0], "c000001");
+    assert_eq!(state["groupPanel"]["granularities"]["c000001"], "exact");
     assert_eq!(state["hiddenColumns"][0], "c000001");
     assert_eq!(state["columnOrder"][0], "c000001");
     assert_eq!(state["frozenThrough"], "c000001");

@@ -96,7 +96,7 @@ fn sample_state() -> ViewState {
         bookmarked_only: true,
         sort_key: Some("c000001".to_string()),
         sort_direction: "desc".to_string(),
-        hidden_columns: vec!["c000004".to_string()],
+        hidden_columns: vec!["c000003".to_string()],
         column_widths: widths,
         note_column_width: Some(154.0),
         column_order: Some(vec![
@@ -209,6 +209,7 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
         json!({"version": VIEW_STATE_VERSION, "flagFilter": ""}),
         json!({"version": VIEW_STATE_VERSION, "flagFilter": "future"}),
         json!({"version": VIEW_STATE_VERSION, "searchColumns": ["unknown"]}),
+        json!({"version": VIEW_STATE_VERSION, "hiddenColumns": ["c000004"]}),
         json!({"version": VIEW_STATE_VERSION, "condition": {"type":"group", "id":"root", "kind":"and", "collapsed":false, "children":[{"type":"unknown","id":"bad"}]}}),
         json!([VIEW_STATE_VERSION]),
         json!({"version": VIEW_STATE_VERSION, "search": "keep", "offset": 42}),

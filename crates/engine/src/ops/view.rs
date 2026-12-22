@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+use crate::analysis::{group::MAX_GROUP_LEVELS, group_time::GroupGranularity};
 use crate::error::AppError;
 use crate::models::{ColumnMeta, ViewState, VIEW_STATE_VERSION};
 use crate::ops::query::{QueryFilters, QuerySpec};
@@ -131,12 +132,6 @@ fn valid_display_format(value: &str) -> bool {
     }
 }
 
-fn strings(value: &Value) -> bool {
-    value
-        .as_array()
-        .is_some_and(|items| items.iter().all(Value::is_string))
-}
-
 fn valid_format(value: &Value) -> bool {
     use crate::formats::FormatDefinition;
     value.is_object()
@@ -152,7 +147,10 @@ fn valid_format(value: &Value) -> bool {
         })
 }
 
-fn normalize_map<T>(values: &mut HashMap<String, T>) -> Result<(), AppError> {
+fn normalize_map<T>(
+    values: &mut HashMap<String, T>,
+    known: &HashSet<&str>,
+) -> Result<(), AppError> {
     if values
         .keys()
         .any(|id| id.bytes().any(|b| b.is_ascii_uppercase()))
@@ -164,19 +162,24 @@ fn normalize_map<T>(values: &mut HashMap<String, T>) -> Result<(), AppError> {
             }
         }
     }
+    if let Some(id) = values.keys().find(|id| !known.contains(id.as_str())) {
+        return Err(AppError::Message(format!("Unknown view column: {id:?}.")));
+    }
     Ok(())
 }
 
-fn normalize_column(value: &mut Value) {
-    if let Value::String(id) = value {
-        id.make_ascii_lowercase();
-    }
+fn normalize_column(value: &mut Value, known: &HashSet<&str>) -> bool {
+    let Value::String(id) = value else {
+        return false;
+    };
+    id.make_ascii_lowercase();
+    known.contains(id.as_str())
 }
 
-fn normalize_columns(value: &mut Value) {
-    if let Some(columns) = value.as_array_mut() {
-        columns.iter_mut().for_each(normalize_column);
-    }
+fn normalize_columns(value: &mut Value, known: &HashSet<&str>) -> bool {
+    value
+        .as_array_mut()
+        .is_some_and(|items| items.iter_mut().all(|id| normalize_column(id, known)))
 }
 
 fn unique_id(node: &Value, ids: &mut HashSet<String>) -> bool {
@@ -201,22 +204,23 @@ fn valid_cell_types(node: &Value) -> bool {
         }
 }
 
-fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
+fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>, known: &HashSet<&str>) -> bool {
     if !unique_id(node, ids) {
         return false;
     }
     let leaf = node["negated"].is_boolean();
     match node["type"].as_str() {
         Some("group") => {
-            if let Some(column) = node.pointer_mut("/period/column") {
-                normalize_column(column);
-            }
-            matches!(node["kind"].as_str(), Some("and" | "or"))
+            node.pointer_mut("/period/column")
+                .is_none_or(|column| normalize_column(column, known))
+                && matches!(node["kind"].as_str(), Some("and" | "or"))
                 && node["collapsed"].is_boolean()
                 && node.get("literalEmpty").is_none_or(|v| v == true)
-                && node["children"]
-                    .as_array_mut()
-                    .is_some_and(|items| items.iter_mut().all(|item| valid_editor_node(item, ids)))
+                && node["children"].as_array_mut().is_some_and(|items| {
+                    items
+                        .iter_mut()
+                        .all(|item| valid_editor_node(item, ids, known))
+                })
                 && node.get("snippets").is_none_or(|v| {
                     v.as_array().is_some_and(|items| {
                         (items.is_empty() || node["id"] == "root")
@@ -227,8 +231,7 @@ fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
                 })
         }
         Some("condition") => {
-            normalize_column(&mut node["column"]);
-            leaf && node["column"].is_string()
+            leaf && (node["column"] == "" || normalize_column(&mut node["column"], known))
                 && node["value"].is_string()
                 && node["op"].is_string()
                 && crate::condition::Op::deserialize(&node["op"]).is_ok()
@@ -241,8 +244,7 @@ fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
                 })
         }
         Some("format") => {
-            normalize_columns(&mut node["columns"]);
-            leaf && strings(&node["columns"])
+            leaf && normalize_columns(&mut node["columns"], known)
                 && valid_format(&node["format"])
                 && node.get("equals").is_none_or(Value::is_string)
         }
@@ -251,41 +253,64 @@ fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>) -> bool {
     }
 }
 
-fn normalize_view_columns(state: &mut ViewState) -> Result<(), AppError> {
-    for id in state
-        .hidden_columns
-        .iter_mut()
-        .chain(state.column_order.iter_mut().flatten())
-        .chain(state.frozen_through.iter_mut())
+fn normalize_group_columns(group: &mut Value, known: &HashSet<&str>) -> Option<usize> {
+    let ids = group.get_mut("columns")?.as_array_mut()?;
+    if ids.len() > MAX_GROUP_LEVELS || !ids.iter_mut().all(|id| normalize_column(id, known)) {
+        return None;
+    }
+    ids.iter()
+        .enumerate()
+        .all(|(i, id)| !ids[..i].contains(id))
+        .then_some(ids.len())
+}
+
+fn normalize_group_panel(panel: &mut Value, known: &HashSet<&str>) -> Option<()> {
+    normalize_group_columns(panel, known)?;
+    if !panel["open"].is_boolean()
+        || !matches!(panel["sortBy"].as_str(), Some("count" | "name"))
+        || !matches!(panel["sortDirection"].as_str(), Some("asc" | "desc"))
+        || panel
+            .get_mut("timeColumn")
+            .is_some_and(|v| !normalize_column(v, known))
     {
-        id.make_ascii_lowercase();
+        return None;
     }
-    normalize_map(&mut state.column_widths)?;
-    if let Some(formats) = &mut state.column_formats {
-        normalize_map(formats)?;
-    }
-    if let Some(panel) = &mut state.group_panel {
-        for path in ["/columns", "/filter/selection/columns"] {
-            if let Some(columns) = panel.pointer_mut(path) {
-                normalize_columns(columns);
-            }
-        }
-        if let Some(column) = panel.get_mut("timeColumn") {
-            normalize_column(column);
-        }
-        if let Some(map) = panel
-            .get_mut("granularities")
-            .and_then(Value::as_object_mut)
+
+    // A drilldown can outlive the hierarchy that produced it.
+    let filter = panel.get_mut("filter")?;
+    if !filter.is_null() {
+        let ids = filter["ids"].as_array()?;
+        if ids.is_empty()
+            || ids.len() > 3 * MAX_GROUP_LEVELS
+            || !ids.iter().enumerate().all(|(i, id)| {
+                id.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 128)
+                    && !ids[..i].contains(id)
+            })
         {
-            for (mut id, granularity) in std::mem::take(map) {
-                id.make_ascii_lowercase();
-                if map.insert(id, granularity).is_some() {
-                    return Err(AppError::Message("Duplicate grouping column.".into()));
-                }
-            }
+            return None;
+        }
+        let selection = filter.get_mut("selection")?;
+        let count = normalize_group_columns(selection, known)?;
+        if count == 0 || selection["path"].as_array()?.len() != count {
+            return None;
         }
     }
-    Ok(())
+
+    let mut levels = serde_json::Map::new();
+    for (mut id, granularity) in std::mem::take(panel.get_mut("granularities")?.as_object_mut()?) {
+        id.make_ascii_lowercase();
+        if !panel["columns"]
+            .as_array()?
+            .iter()
+            .any(|column| column == &id)
+            || GroupGranularity::deserialize(&granularity).is_err()
+            || levels.insert(id, granularity).is_some()
+        {
+            return None;
+        }
+    }
+    panel["granularities"] = Value::Object(levels);
+    Some(())
 }
 
 fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
@@ -316,21 +341,37 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
             "Invalid column format. Use iso or a UTC offset from -12:00 to +14:00.".into(),
         ));
     }
+    let known: HashSet<_> = columns.iter().map(|column| column.id.as_str()).collect();
     for key in state
         .search_columns
         .iter_mut()
         .chain(state.sort_key.iter_mut())
+        .chain(state.hidden_columns.iter_mut())
+        .chain(state.column_order.iter_mut().flatten())
+        .chain(state.frozen_through.iter_mut().filter(|id| !id.is_empty()))
     {
         key.make_ascii_lowercase();
-        if !columns.iter().any(|column| column.id == *key) {
+        if !known.contains(key.as_str()) {
             return Err(AppError::Message(format!("Unknown view column: {key:?}.")));
         }
     }
-    normalize_view_columns(state)?;
+    normalize_map(&mut state.column_widths, &known)?;
+    if let Some(formats) = &mut state.column_formats {
+        normalize_map(formats, &known)?;
+    }
+    if state
+        .group_panel
+        .as_mut()
+        .is_some_and(|panel| normalize_group_panel(panel, &known).is_none())
+    {
+        return Err(AppError::Message(
+            "Invalid grouping settings or unknown grouping column.".into(),
+        ));
+    }
     if state.condition.as_mut().is_some_and(|root| {
         root["type"] != "group"
             || root["id"] != "root"
-            || !valid_editor_node(root, &mut HashSet::new())
+            || !valid_editor_node(root, &mut HashSet::new(), &known)
     }) {
         return Err(AppError::Message(
             "View condition must be a GUI editor group or null.".into(),
@@ -407,7 +448,7 @@ mod tests {
                 .append(case.as_object_mut().unwrap());
             assert_eq!(
                 expected,
-                valid_editor_node(&mut root, &mut HashSet::new()),
+                valid_editor_node(&mut root, &mut HashSet::new(), &HashSet::from(["c000001"])),
                 "{root}"
             );
         }
