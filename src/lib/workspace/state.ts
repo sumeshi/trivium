@@ -167,16 +167,18 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const rowSelection = writable(emptySelection());
   const selectedCount = derived(rowSelection, selectionCount);
   const selectionNeedsValidation = writable(false);
+  const selectionReady = derived([resultStatus, selectionNeedsValidation],
+    ([status, validating]) => status === "ready" && !validating);
   let selectionScope: { projectId: string | null; specSignature: string } | null = null;
 
   function toggleRowSelection(rowIndex: number): void {
-    if (get(selectionNeedsValidation)) return;
+    if (!get(selectionReady)) return;
     rowSelection.update((selection) => toggleRowId(selection, rowIndex));
   }
 
   function selectAllRows(checked: boolean): void {
     const total = get(totalFilteredRows);
-    if (!get(queryCountKnown) || !total || get(selectionNeedsValidation)) return;
+    if (!get(selectionReady) || !total) return;
     rowSelection.set(checked ? { all: { total, token: get(resultToken) }, ids: new Set() } : emptySelection());
   }
 
@@ -611,6 +613,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     positionToRowIndex,
     rowSelection,
     selectedCount,
+    selectionReady,
     selectionNeedsValidation,
     reconcileSelection,
     toggleRowSelection,

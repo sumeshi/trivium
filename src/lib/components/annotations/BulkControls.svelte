@@ -11,7 +11,7 @@
   import { useWorkspace } from "../../workspace/context";
 
   const workspace = useWorkspace();
-  const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionNeedsValidation, totalFilteredRows } = workspace;
+  const { resultStatus, backend, projectDetail, rowSelection, selectedCount, selectionReady, totalFilteredRows } = workspace;
   let target: BulkTarget = "filtered";
   let flag: BulkFlag = "keep";
   let memo = "";
@@ -53,14 +53,12 @@
 
   $: allRowCount = $projectDetail?.project.meta.total_records ?? 0;
   $: selectedTargetEmpty = target === "selection" && $selectedCount === 0;
-  $: selectionUnavailable = target === "selection" && $selectionNeedsValidation;
-  $: usesResult = target === "filtered" || (target === "selection" && !!$rowSelection.all);
-  $: filteredResultUnavailable = usesResult && $resultStatus !== "ready";
+  const targetReady = (scope: BulkTarget, filtered: boolean, selected: boolean) =>
+    scope === "selection" ? selected : scope === "all" || filtered;
   $: targetEmpty = selectedTargetEmpty || (target === "filtered" && $totalFilteredRows === 0) || (target === "all" && allRowCount === 0);
   $: patch = buildBulkPatch({ flag, memo, clearMemo, tag: tagInput, tagOperation });
   $: hasPatch = Object.keys(patch).length > 0;
-  $: targetUnavailable = filteredResultUnavailable || selectionUnavailable;
-  $: cannotApply = !hasPatch || targetEmpty || targetUnavailable;
+  $: cannotApply = !hasPatch || targetEmpty || !targetReady(target, $resultStatus === "ready", $selectionReady);
 
   const captureArgs = () => buildBulkAnnotateArgs({
     projectId: get(workspace.currentProjectId) ?? "", target,
@@ -80,7 +78,7 @@
     const api = get(backend), owner = get(workspace.currentProjectId);
     if (!api || !owner || busy) return;
     if (operation === "apply" && cannotApply) return;
-    if (operation === "apply" && usesResult && workspace.annotationResultPending()) {
+    if (operation === "apply" && target !== "all" && workspace.annotationResultPending()) {
       count = null;
       error = "Wait for annotation changes to finish before applying to current results.";
       return;
@@ -89,9 +87,7 @@
     const sourceName = meta?.source_file_name || meta?.name;
     const ticket = generation;
     const owned = () => alive && get(workspace.currentProjectId) === owner;
-    const current = () => owned() && generation === ticket
-      && !(target === "selection" && get(selectionNeedsValidation))
-      && (!usesResult || get(resultStatus) === "ready");
+    const current = () => owned() && targetReady(target, get(resultStatus) === "ready", get(selectionReady));
     busy = true; error = ""; count = null;
     try {
       // Closing the panel preserves an accepted Apply. Changes that affect

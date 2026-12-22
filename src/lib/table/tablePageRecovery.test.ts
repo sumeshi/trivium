@@ -71,7 +71,7 @@ for (const hideWhileReading of [false, true]) {
  const queries = createWorkspaceQuery(workspace, {backend: api, isReady: () => true, restoreViewport: async () => {},
    scopeChanged() {}, summary() {}, notify() {}});
  queries.initialize({search: 'needle', searchColumns: [], flagFilter: 'critical', bookmarkedOnly: false, condition: null});
- workspace.toggleRowSelection(101);
+ workspace.rowSelection.set({ids:new Set([101])});
  const table = await mountHeadless(Table, {ensureRangeLoaded: queries.ensureRangeLoaded});
  const firstPage = queries.requestPage(0);
  await settle();

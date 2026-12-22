@@ -109,6 +109,7 @@ test("a newer detail invalidates old table pages and refreshes once, including r
   const { workspace } = setup("external");
   workspace.applyAnnotationCounts(0, 0, 1);
   workspace.appliedFilters.update(filters => ({ ...filters, bookmarkedOnly: true }));
+  workspace.queryCountKnown.set(true);
   workspace.toggleRowSelection(2);
   const detail = workspace.prepareDetailRead("external", "c1");
   const external = row(2, { ...baseline, bookmarked: false, memo: "changed" });

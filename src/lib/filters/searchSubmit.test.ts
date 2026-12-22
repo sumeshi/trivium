@@ -238,12 +238,18 @@ const runBoth=async()=>{
  extract.$capture_state().run({});
 };
 workspace.search.set('drop');await tick();expireSearch();await settle();
+workspace.toggleRowSelection(0);
 workspace.search.set('keep');await tick();
 assert.equal(get(workspace.appliedFilters).search,'drop');
 assert.equal(bulk.$capture_state().cannotApply,true);
 assert.equal(extract.$capture_state().cannotRun,true);
 await runBoth();
 assert.deepEqual([edits,scans],[[],[]]);
+bulk.$inject_state({target:'selection'});await tick();
+assert.equal(get(workspace.selectedCount),1);
+assert.equal(bulk.$capture_state().cannotApply,true);
+await bulk.$capture_state().run('apply');
+assert.deepEqual(edits,[],'manual selection must wait for the same result as Select all');
 
 bulk.$inject_state({target:'all'});extract.$set({scope:'all'});await tick();
 await runBoth();

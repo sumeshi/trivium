@@ -149,6 +149,7 @@ test("revealing a column rechecks selections when the result changed while the c
 
 test("annotation refresh keeps only current result selections, including other pages", async () => {
   const { workspace, queries, calls, finish } = setup();
+  workspace.queryCountKnown.set(true);
   const retained = PAGE_SIZE + 2;
   workspace.toggleRowSelection(12);
   workspace.toggleRowSelection(retained);
@@ -324,6 +325,7 @@ test("viewport page checks read each page-status store once", async () => {
 
 test("rapid jumps discard queued offscreen pages without resetting cached rows or selection", async () => {
   const { workspace, queries, show, calls, pages, finish } = setup();
+  workspace.queryCountKnown.set(true);
   const revision = queries.revision, signature = queries.signature;
   workspace.toggleRowSelection(7);
   show(5);

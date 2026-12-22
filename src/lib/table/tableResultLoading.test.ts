@@ -30,6 +30,18 @@ assert.equal(state.virtualRows.length,5);
 assert.equal(state.virtualRows[0].row.memo,memo);assert.equal(state.virtualRows[0].row.flag,'critical');
 assert.equal(state.virtualRows[0].row.bookmarked,true);
 assert.ok(state.virtualRows.slice(1).every(item=>item.row===null),'known results keep normal uncached-page slots');
+const comparisons=[];
+table.$on('investigate',event=>comparisons.push(event.detail.mode));
+workspace.selectAllRows(true);
+workspace.filtersPending.set(true);await tick();
+state.compareRows();
+workspace.selectAllRows(false);
+workspace.toggleRowSelection(0);
+assert.deepEqual(comparisons,[]);
+assert.equal(table.$capture_state().$selectedCount,5);
+workspace.filtersPending.set(false);await tick();
+state.compareRows();
+assert.deepEqual(comparisons,['compare']);
 globalThis.MouseEvent=class {};
 const rightClick=Object.assign(new MouseEvent(),{
  preventDefault(){},stopPropagation(){},clientX:12,clientY:20,

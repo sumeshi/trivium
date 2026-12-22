@@ -48,7 +48,7 @@
     orderedColumns, columnOrder, columnFormats, columnWindow, pageColumns,
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
-    positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionNeedsValidation,
+    positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, annotationResultPending,
     selectAllRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
@@ -524,6 +524,14 @@
     if (next !== rowSlots) rowSlots = next;
   }
   $: overComparisonLimit = $selectedCount > MAX_COMPARE_ROWS;
+  function compareRows() {
+    if (!$selectionReady || $selectedCount < 2 || overComparisonLimit) return;
+    if (annotationResultPending()) {
+      dispatch('notify', { message: 'Wait for annotation changes to finish before comparing rows.', tone: 'error' });
+      return;
+    }
+    dispatch('investigate', { mode: 'compare' });
+  }
   $: if (selectAllEl) {
     selectAllEl.indeterminate = $selectedCount > 0 && $selectedCount < $totalFilteredRows;
   }
@@ -828,10 +836,10 @@
       {#if $selectedCount > 0}
         <span>(<strong>{$selectedCount}</strong> selected)</span>
       {/if}
-      {#if $selectedCount >= 2 && !$selectionNeedsValidation && $queryCountKnown}
+      {#if $selectedCount >= 2 && $selectionReady}
         <a class="row-link" href="#investigation-title" aria-haspopup="dialog" aria-disabled={overComparisonLimit}
           title={`Compare up to ${MAX_COMPARE_ROWS} rows`}
-          on:click|preventDefault={() => !overComparisonLimit && dispatch('investigate', { mode: 'compare' })}>Compare rows…</a>
+          on:click|preventDefault={compareRows}>Compare rows…</a>
       {/if}
     </div>
     <span class="table-meta-right">Flagged {$queryCountKnown ? $filteredFlaggedCount.toLocaleString() : '—'}</span>
@@ -868,7 +876,7 @@
               type="checkbox"
               bind:this={selectAllEl}
               checked={$selectedCount > 0 && $selectedCount === $totalFilteredRows}
-              disabled={!$queryCountKnown || !$totalFilteredRows || $selectionNeedsValidation}
+              disabled={!$selectionReady || !$totalFilteredRows}
               on:change={event => selectAllRows(event.currentTarget.checked)}
               aria-label="Select all matching rows"
               title="Select or clear all matching rows"
@@ -976,7 +984,7 @@
                 jumpTarget={rowLocation !== null && item.row?.row_index === rowLocation.rowIndex && (!rowLocation.bookmark || item.row.bookmarked === true)}
                 {hasDatetimeColumn} hiddenColumns={$hiddenColumns}
                 selected={item.row ? isRowSelected($rowSelection, item.row.row_index) : false}
-                selectionDisabled={$selectionNeedsValidation}
+                selectionDisabled={!$selectionReady}
                 {largePage} showLargeNotice={largePage && (item.position === startIndex || item.position % $pageSize === 0)}
                 columns={renderedColumns} columnCount={$visibleColumns.length} {gridTemplate} {columnKinds}
                 pinControls={annotationLayout.pinControls} pinNote={annotationLayout.pinNote}

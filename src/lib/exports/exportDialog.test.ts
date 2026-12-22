@@ -204,8 +204,12 @@ for(const selected of [false,true]){
  assert.equal(state().exportSnapshot,null,'save still pending');
  await apply();
  assert.match(panel.$capture_state().error,/Wait for annotation changes/);
- await apply(selected?'selection':'all');
- assert.deepEqual(applied,[[selected?'selection':'all',undefined]],'explicit targets still work');
+ if(selected){
+  await apply('selection');
+  assert.match(panel.$capture_state().error,/Wait for annotation changes/);
+ }
+ await apply('all');
+ assert.deepEqual(applied,[['all',undefined]],'only All rows is independent of the pending result');
  applied.length=0;
  release();await saving;
  state().openExportDialog();
