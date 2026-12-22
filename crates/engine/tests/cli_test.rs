@@ -428,7 +428,10 @@ fn internal_tag_scopes_are_rejected_at_the_json_boundary_without_stale_cached_me
         for search in ["\0trivium-tag:triage", "\0trivium-any-tag:*"] {
             for (method, params) in [
                 ("query", json!({"projectId":id,"search":search})),
-                ("locate", json!({"projectId":id,"search":search,"rowIndex":0})),
+                (
+                    "locate",
+                    json!({"projectId":id,"search":search,"rowIndex":0}),
+                ),
             ] {
                 let mut request = serde_json::to_vec(&json!({
                     "id":"reserved-scope", "method":method, "params":params
@@ -851,9 +854,12 @@ fn csv_export_warns_when_json_types_and_absence_are_lost() {
         fs::write(&source, content).unwrap();
         let imported = cli.call("import", json!({"path":source}));
         let output = root.path().join(format!("{extension}.csv"));
-        let result = cli.call("export", json!({
-            "projectId":imported["meta"]["id"], "destination":output, "includeAnnotations":false
-        }));
+        let result = cli.call(
+            "export",
+            json!({
+                "projectId":imported["meta"]["id"], "destination":output, "includeAnnotations":false
+            }),
+        );
         assert_eq!(result["rows"], 3);
         if extension == "csv" {
             assert_eq!(result["warnings"], json!([]));
@@ -861,7 +867,12 @@ fn csv_export_warns_when_json_types_and_absence_are_lost() {
             let warning = result["warnings"][0].as_str().unwrap();
             assert!(warning.contains("JSON types") && warning.contains("missing fields"));
             let mut csv = csv::Reader::from_path(output).unwrap();
-            assert_eq!(csv.records().filter(|row| row.as_ref().unwrap()[0].is_empty()).count(), 3);
+            assert_eq!(
+                csv.records()
+                    .filter(|row| row.as_ref().unwrap()[0].is_empty())
+                    .count(),
+                3
+            );
         }
     }
     cli.finish();
@@ -890,7 +901,10 @@ fn diff_distinct_limit_applies_across_both_projects_before_publishing() {
     }});
     let rejected = cli.raw(format!("{request}\n").as_bytes());
     assert_eq!(rejected["error"]["code"], "operation_failed");
-    assert!(rejected["error"]["message"].as_str().unwrap().contains("distinct keys"));
+    assert!(rejected["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("distinct keys"));
     assert_eq!(fs::read_to_string(destination).unwrap(), "previous");
     cli.finish();
 }
@@ -919,10 +933,21 @@ fn listing_reports_each_unreadable_directory_alongside_healthy_projects() {
     assert_eq!(response["result"], json!([good]));
     let warnings = response["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 2);
-    for (directory, reason) in [(projects.join(id), "database"), (missing, "project.sqlite is required")] {
-        let warning = warnings.iter().find(|warning| warning["project_id"] == directory.file_name().unwrap().to_str().unwrap()).unwrap();
+    for (directory, reason) in [
+        (projects.join(id), "database"),
+        (missing, "project.sqlite is required"),
+    ] {
+        let warning = warnings
+            .iter()
+            .find(|warning| {
+                warning["project_id"] == directory.file_name().unwrap().to_str().unwrap()
+            })
+            .unwrap();
         let message = warning["message"].as_str().unwrap();
-        assert!(message.contains(directory.to_str().unwrap()) && message.contains(reason), "{message}");
+        assert!(
+            message.contains(directory.to_str().unwrap()) && message.contains(reason),
+            "{message}"
+        );
     }
     let rows = cli.call("query", json!({"projectId":good["meta"]["id"]}));
     assert_eq!(rows["total_rows"], 2);
@@ -1255,14 +1280,23 @@ fn editor_identity_and_display_values_are_checked_before_saving() {
     let group = |children: Value| json!({"id":"root","kind":"and","type":"group","collapsed":false,"children":children});
     let mut mismatched = leaf.clone();
     mismatched["sourceValues"] = json!(["world"]);
-    for children in [json!([leaf,leaf]), json!([mismatched])] {
-        let result = cli.request("save_view", json!({"projectId":id,"state":{"version":1,"condition":group(children)}}));
+    for children in [json!([leaf, leaf]), json!([mismatched])] {
+        let result = cli.request(
+            "save_view",
+            json!({"projectId":id,"state":{"version":1,"condition":group(children)}}),
+        );
         assert_eq!(result["ok"], false);
     }
-    assert_eq!(cli.call("load_view", json!({"projectId":id}))["status"], "missing");
-    cli.call("save_view", json!({"projectId":id,"state":{"version":1,"condition":group(json!([leaf])),
+    assert_eq!(
+        cli.call("load_view", json!({"projectId":id}))["status"],
+        "missing"
+    );
+    cli.call(
+        "save_view",
+        json!({"projectId":id,"state":{"version":1,"condition":group(json!([leaf])),
         "hiddenColumns":["C000001"],"columnOrder":["C000001"],"frozenThrough":"C000001",
-        "columnWidths":{"C000001":123},"columnFormats":{"C000001":"iso"}}}));
+        "columnWidths":{"C000001":123},"columnFormats":{"C000001":"iso"}}}),
+    );
     let saved = cli.call("load_view", json!({"projectId":id}));
     let state = &saved["state"];
     assert_eq!(state["condition"]["children"][0]["column"], "c000001");
@@ -1272,7 +1306,10 @@ fn editor_identity_and_display_values_are_checked_before_saving() {
     assert_eq!(state["columnWidths"]["c000001"].as_f64(), Some(123.0));
     assert_eq!(state["columnFormats"]["c000001"], "iso");
     let duplicate = json!({"version":1,"columnWidths":{"c000001":123,"C000001":456}});
-    assert_eq!(cli.request("save_view", json!({"projectId":id,"state":duplicate}))["ok"], false);
+    assert_eq!(
+        cli.request("save_view", json!({"projectId":id,"state":duplicate}))["ok"],
+        false
+    );
     assert_eq!(cli.call("load_view", json!({"projectId":id})), saved);
 }
 
@@ -1284,32 +1321,72 @@ fn analysis_and_csv_only_decode_annotations_they_need() {
     let mut cli = Session::start(root.path());
     let id = &cli.call("import", json!({"path":path}))["meta"]["id"];
     for index in 0..2 {
-        cli.call("update_flag", json!({"projectId":id,"row_index":index,"flag":"critical"}));
+        cli.call(
+            "update_flag",
+            json!({"projectId":id,"row_index":index,"flag":"critical"}),
+        );
     }
-    let db = root.path().join("projects").join(id.as_str().unwrap()).join("project.sqlite");
-    rusqlite::Connection::open(db).unwrap()
-        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=1", []).unwrap();
-    cli.call("cell", json!({"projectId":id,"columnId":"C000001","rowIndex":0}));
-    let page = cli.call("query", json!({"projectId":id,"pageColumns":["C000001"],"limit":1}));
+    let db = root
+        .path()
+        .join("projects")
+        .join(id.as_str().unwrap())
+        .join("project.sqlite");
+    rusqlite::Connection::open(db)
+        .unwrap()
+        .execute("UPDATE annotations SET entry='invalid' WHERE row_id=1", [])
+        .unwrap();
+    cli.call(
+        "cell",
+        json!({"projectId":id,"columnId":"C000001","rowIndex":0}),
+    );
+    let page = cli.call(
+        "query",
+        json!({"projectId":id,"pageColumns":["C000001"],"limit":1}),
+    );
     assert_eq!(page["rows"][0]["cells"]["c000001"]["text"], "1");
-    let duplicate = cli.request("query", json!({"projectId":id,"pageColumns":["C000001","c000001"],"limit":1}));
+    let duplicate = cli.request(
+        "query",
+        json!({"projectId":id,"pageColumns":["C000001","c000001"],"limit":1}),
+    );
     assert_eq!(duplicate["ok"], false);
-    let preview = cli.call("bulk_preview", json!({"projectId":id,"target":"filtered","search":"hello","flag":"safe"}));
+    let preview = cli.call(
+        "bulk_preview",
+        json!({"projectId":id,"target":"filtered","search":"hello","flag":"safe"}),
+    );
     assert_eq!(preview["count"], 1);
     cli.call("stats", json!({"projectId":id,"column":"C000001"}));
-    cli.call("group_tree", json!({"projectId":id,"groupColumns":["C000002"]}));
-    let hist = cli.call("histogram", json!({"projectId":id,"column":"C000001","search":"hello"}));
-    let flags: u64 = hist["buckets"].as_array().unwrap().iter()
-        .map(|b| b["flags"]["critical"].as_u64().unwrap()).sum();
+    cli.call(
+        "group_tree",
+        json!({"projectId":id,"groupColumns":["C000002"]}),
+    );
+    let hist = cli.call(
+        "histogram",
+        json!({"projectId":id,"column":"C000001","search":"hello"}),
+    );
+    let flags: u64 = hist["buckets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["flags"]["critical"].as_u64().unwrap())
+        .sum();
     assert_eq!(flags, 1);
-    let bare = cli.call("export", json!({"projectId":id,"columns":["C000001"],"includeAnnotations":false,
-        "destination":root.path().join("plain.csv")}));
+    let bare = cli.call(
+        "export",
+        json!({"projectId":id,"columns":["C000001"],"includeAnnotations":false,
+        "destination":root.path().join("plain.csv")}),
+    );
     assert_eq!(bare["rows"], 2);
-    let selected = cli.call("export", json!({"projectId":id,"scope":"selected","rowIndices":[0],
-        "destination":root.path().join("selected.csv")}));
+    let selected = cli.call(
+        "export",
+        json!({"projectId":id,"scope":"selected","rowIndices":[0],
+        "destination":root.path().join("selected.csv")}),
+    );
     assert_eq!(selected["rows"], 1);
     let all = root.path().join("all.csv");
-    assert_eq!(cli.request("export", json!({"projectId":id,"destination":all}))["ok"], false);
+    assert_eq!(
+        cli.request("export", json!({"projectId":id,"destination":all}))["ok"],
+        false
+    );
     assert!(!all.exists());
 }
 

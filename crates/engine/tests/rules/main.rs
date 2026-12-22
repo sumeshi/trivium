@@ -1,7 +1,7 @@
-#[path = "../common/mod.rs"]
-mod common;
 #[path = "../support/bound_eval.rs"]
 mod bound_eval;
+#[path = "../common/mod.rs"]
+mod common;
 
 mod condition_eval;
 mod condition_model;

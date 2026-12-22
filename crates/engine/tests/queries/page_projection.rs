@@ -66,7 +66,9 @@ fn query_projection_is_independent_of_saved_column_visibility() {
     }
     let saved = ops::view::load_view_state(
         &store,
-        ops::view::ViewStateRequest { project_id: meta.id },
+        ops::view::ViewStateRequest {
+            project_id: meta.id,
+        },
     )
     .unwrap()
     .state

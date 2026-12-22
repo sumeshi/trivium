@@ -16,10 +16,10 @@
 //! operations report p50/p95 over at least 20 samples. Import and small export
 //! report min/median/max only; p95 is not derived from 3 trials.
 
-use trivium_engine::annotation::AnnotationPatch;
 use std::fs;
 use std::process::Command;
 use std::time::Instant;
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use trivium_engine::error::AppError;

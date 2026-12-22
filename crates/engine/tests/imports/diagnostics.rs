@@ -231,9 +231,8 @@ fn only_finalized_diagnostics_can_be_exported_even_when_the_examples_are_complet
                 meta.import_report.as_mut().unwrap().full_diagnostics = finalized;
             })
             .unwrap();
-            let error =
-                export_import_report(&store, export(project.meta.id, &destination, true))
-                    .unwrap_err();
+            let error = export_import_report(&store, export(project.meta.id, &destination, true))
+                .unwrap_err();
             assert!(error.to_string().contains("incomplete or invalid"));
             assert_eq!(fs::read_to_string(&destination).unwrap(), "previous output");
         }

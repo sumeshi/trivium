@@ -13,12 +13,19 @@ fn annotation_revisions_read_the_sql_count_without_rewriting_metadata() {
     assert!(original.get("flagged_records").is_none());
 
     connection
-        .execute_batch("UPDATE project_state SET metadata=json_set(metadata,'$.flagged_records',99);
+        .execute_batch(
+            "UPDATE project_state SET metadata=json_set(metadata,'$.flagged_records',99);
             CREATE TRIGGER reject_metadata_rewrite BEFORE UPDATE OF metadata ON project_state
-            BEGIN SELECT RAISE(ABORT, 'unexpected metadata write'); END;")
+            BEGIN SELECT RAISE(ABORT, 'unexpected metadata write'); END;",
+        )
         .unwrap();
     let legacy = stored_metadata();
-    let count = || read_project_meta(fixture.path()).unwrap().unwrap().flagged_records;
+    let count = || {
+        read_project_meta(fixture.path())
+            .unwrap()
+            .unwrap()
+            .flagged_records
+    };
     assert_eq!(count(), 0);
     let result = patch_flag_atomic(&fixture.flags(), 0, &patch("critical")).unwrap();
     assert_eq!((result.flagged_records, result.revision), (1, 1));

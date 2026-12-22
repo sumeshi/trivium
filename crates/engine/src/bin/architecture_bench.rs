@@ -1,7 +1,7 @@
 //! Reproducible before/after engine benchmark. Output is JSONL; fixture bytes
 //! are shared between builds. Run each build serially after compilation.
-use trivium_engine::annotation::AnnotationPatch;
 use std::{fs, path::Path, process::Command, time::Instant};
+use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
 use anyhow::{Context, Result};
