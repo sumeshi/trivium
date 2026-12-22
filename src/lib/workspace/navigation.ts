@@ -150,6 +150,8 @@ export function createWorkspaceNavigation(
             || get(workspace.positionToRowIndex).get(position) !== rowIndex);
         const needsPageCheck = checkPosition || result.annotation_revision > workspace.annotationRevision();
         if (needsPageCheck) {
+          // An in-flight page must meet the same revision as the lookup it serves.
+          workspace.observeAnnotationRevision(result.annotation_revision);
           const delivered = await queries.readRowAtPosition(position);
           if (!delivered || !isFresh()) return;
           if (delivered.rowIndex !== rowIndex || !workspace.isAnnotationRevisionCurrent(delivered.annotationRevision)) continue;

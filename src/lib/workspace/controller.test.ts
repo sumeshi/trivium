@@ -221,11 +221,13 @@ test("real navigation controller resolves original IDs after sorting and never r
 
 test("Go reloads a cached row once when only its annotations changed externally", async () => {
   let revision = 0, reads = 0;
+  const hold = deferred<void>();
   const { workspace, queries, backend } = setup({
     locateProjectRow: async () => ({ position: 0, annotation_revision: revision, total_rows: 1, total_filtered_rows: 1 }),
     queryProjectRows: async () => {
-      reads++;
-      return { ...response(0, [{ ...row(0), bookmarked: revision > 0 }], 1), annotation_revision: revision };
+      const page = { ...response(0, [{ ...row(0), bookmarked: revision === 1 }], 1), annotation_revision: revision };
+      if (++reads === 3) await hold.promise;
+      return page;
     },
   }, "external-bookmark", 1);
   const navigation = createWorkspaceNavigation(workspace, queries, {
@@ -237,6 +239,17 @@ test("Go reloads a cached row once when only its annotations changed externally"
   assert.equal(get(workspace.rowsCache).get(0)?.bookmarked, true);
   assert.equal(await navigation.jumpToEnteredRow(1), true);
   assert.equal(reads, 2);
+  const pending = queries.requestPage(0, true);
+  await settle();
+  assert.equal(reads, 3);
+  revision++;
+  const jump = navigation.jumpToEnteredRow(1);
+  await settle();
+  hold.resolve();
+  await pending;
+  assert.equal(await jump, true);
+  assert.equal(get(workspace.rowsCache).get(0)?.bookmarked, false);
+  assert.equal(reads, 4, "retry the older in-flight page once");
   workspace.dispose();
 });
 

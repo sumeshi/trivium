@@ -21,7 +21,7 @@
   const {
     backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
-    viewGeneration, annotationRevision, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
+    viewGeneration, externalAnnotationRevision, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
   export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
@@ -50,13 +50,13 @@
   let navigationScope: DetailResultScope | null = null;
   $: detailFileName = $projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details';
   const resultScopeKey = derived(
-    [viewGeneration, appliedFilters, sortKey, sortDirection, resultAnnotationVersion],
+    [viewGeneration, appliedFilters, sortKey, sortDirection, resultAnnotationVersion, externalAnnotationRevision],
     values => JSON.stringify(values),
   );
 
   const navigation = createRowDetailsNavigation({
     current: () => $expandedCell && navigationScope ? {
-      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex, revision: annotationRevision(),
+      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex, revision: $expandedCell.annotationRevision,
     } : null,
     locate: (scope, rowIndex) => {
       const api = $backend;
@@ -251,10 +251,11 @@
   }
   $: sourceKey = $expandedCell
     ? `${$expandedCell.projectId}\u0000${$expandedCell.rowIndex}\u0000${$expandedCell.columnId}` : '';
-  $: navigationScope = $expandedCell && $projectDetail?.project.meta.id === $expandedCell.projectId ? {
-    projectId: $expandedCell.projectId,
+  $: detailProject = $expandedCell && $projectDetail?.project.meta.id === $expandedCell.projectId ? $expandedCell.projectId : null;
+  $: navigationScope = detailProject ? {
+    projectId: detailProject,
     key: $resultScopeKey,
-    query: { ...structuredClone($appliedFilters), sortKey: $sortKey, sortDirection: $sortDirection },
+    query: { ...$appliedFilters, sortKey: $sortKey, sortDirection: $sortDirection },
   } : null;
   $: if ($expandedCell && navigationScope) void navigation.load($expandedCell, navigationScope);
   else navigation.clear();

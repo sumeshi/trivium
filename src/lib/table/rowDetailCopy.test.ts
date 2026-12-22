@@ -26,7 +26,7 @@ const requests=[];
 const pending=[];
 const full=(text,kind='string')=>({text,kind,truncated:false,length:text===null?null:text.length});
 const makeTarget=(rowIndex,projectId='case-a')=>({
-  projectId,rowIndex,columnId:'focus',
+  projectId,rowIndex,columnId:'focus',annotationRevision:0,
   row:{row_index:rowIndex,cells:{focus:full('complete table cell')},tags:[],flag:'',bookmarked:false},
 });
 const fullRow=(message,hidden='    first\r\nsecond\t日本語  '+'x'.repeat(4096))=>({
@@ -108,6 +108,32 @@ for(const outcome of ['enabled','boundary','tabbed']){
 }
 `));
 
+test('a newer page cannot confirm the annotations of an absent detail row', () => runSvelteTest(fixture + String.raw`
+for (const filtered of [true,false]) {
+  workspace.invalidateViewRequests();
+  workspace.appliedFilters.update(f=>({...f,flagFilter:filtered?'none':'all'}));
+  let revision=0;
+  const reads=[];
+  globalThis.__workspace.backend.update(api=>({...api,
+    locateProjectRow:async()=>({position:filtered&&revision?null:0,annotation_revision:revision,total_filtered_rows:1}),
+    queryProjectRows:async({offset,flagFilter,pageColumns})=>{
+      reads.push([offset,flagFilter,pageColumns]);
+      return {offset,annotation_revision:revision,rows:[{...makeTarget(91).row,bookmarked:true,flag:'critical'}]};
+    },
+  }));
+  const dialog=await open();
+  try {
+    revision++;
+    workspace.registerLoadedPage(1,250,[],revision);
+    await new Promise(resolve=>setImmediate(resolve));
+    const {navigationState,$expandedCell}=dialog.$capture_state();
+    assert.equal(navigationState.position,filtered?null:0);
+    assert.equal($expandedCell.row.bookmarked,true);
+    assert.deepEqual(reads,[[91,'all',[]]]);
+  } finally { dialog.$destroy(); expandedCell.set(null); }
+}
+`));
+
 test('hiding the focused column keeps the row and moves through visible columns only', () => runSvelteTest(fixture + String.raw`
 let locates=0;
 globalThis.__workspace.backend.update(api=>({...api,
@@ -119,7 +145,7 @@ globalThis.__workspace.backend.update(api=>({...api,
 }));
 const dialog=await open();
 try {
-  const {toggleHiddenColumns,navigation,fields}=dialog.$capture_state();
+  const {toggleHiddenColumns,navigation,fields,navigationScope}=dialog.$capture_state();
   toggleHiddenColumns();
   expandedCell.set({...makeTarget(91),columnId:'hidden'});
   await tick();
@@ -129,6 +155,7 @@ try {
   assert.equal(dialog.$capture_state().fields,fields);
   assert.equal(locates,1);
   await navigation.move(1);
+  assert.equal(dialog.$capture_state().navigationScope,navigationScope);
   const next=dialog.$capture_state().$expandedCell;
   assert.deepEqual([next.rowIndex,next.columnId],[92,'empty']);
 } finally {dialog.$destroy();}
