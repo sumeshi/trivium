@@ -10,7 +10,7 @@ const full=(text,kind='string')=>({text,kind,jsonString:kind==='string',truncate
 const row=(value)=>({row_index:91,cells:{c1:full(value),c2:full('')},tags:[],flag:'',bookmarked:false});
 const target=(value)=>({projectId:'case',rowIndex:91,columnId:'c1',preview:'display is not a source',row:row(value)});
 globalThis.__workspace={backend:writable({
- getCell:()=>{reads++;throw Error('complete detail values must not be fetched');},
+ getRowCells:()=>{reads++;throw Error('complete detail values must not be fetched');},
  locateProjectRow:async()=>({position:0,total_filtered_rows:1,total_rows:1})}),
  projectDetail,expandedCell,columnLabels:writable(new Map([['c1','duplicate'],['c2','duplicate']])),hiddenColumns:writable(new Set()),
  orderedColumns:writable(['c1','c2']),visibleColumns:writable(['c1','c2']),
@@ -36,14 +36,15 @@ for(const kind of ['null','missing']){
 assert.equal(reads,0,'loaded field actions do not start additional reads');
 for(const outcome of ['success','failed','missing','truncated']){
  let resolve,reject;const pending=new Promise((yes,no)=>{resolve=yes;reject=no;});
- globalThis.__workspace.backend.update(api=>({...api,getCell:()=>{reads++;return pending;}}));
+ globalThis.__workspace.backend.update(api=>({...api,getRowCells:({columnIds})=>{assert.deepEqual(columnIds,["c1"]);reads++;return pending;}}));
  const source=target('preview only');source.row.cells.c1.truncated=true;expandedCell.set(source);
  const dialog=await mountHeadless(Dialog);await tick();const events=[];
+ dialog.$capture_state().details.setVisible(['c1','c2']);
  dialog.$on('iocRule',event=>events.push(event.detail));dialog.$capture_state().createIocField('c1');
  assert.deepEqual(events,[],'pending previews cannot become IOC values');
  const exact='  resolved "quotes" C:\\Temp\\ | -literal:field\n'+'x'.repeat(300);
  if(outcome==='failed')reject(Error('read failed'));
- else resolve({...full(exact,outcome==='missing'?'missing':'string'),truncated:outcome==='truncated'});
+ else resolve({c1:{...full(exact,outcome==='missing'?'missing':'string'),truncated:outcome==='truncated'}});
  await new Promise(done=>setImmediate(done));await tick();dialog.$capture_state().createIocField('c1');
  assert.deepEqual(events,outcome==='success'?[{projectId:'case',columnId:'c1',value:exact,kind:'string'}]:[],outcome);
  dialog.$destroy();expandedCell.set(null);

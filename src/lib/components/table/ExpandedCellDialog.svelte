@@ -76,14 +76,15 @@
     changed: (next) => { navigationState = next; },
   });
 
+  const readFields = ({ projectId, rowIndex }: DetailTarget, columnIds?: readonly string[]) => {
+    const api = get(backend);
+    if (!api) return Promise.reject(new Error('Field value is unavailable.'));
+    return reads.run(columnIds ? 'fields' : 'copy-row', api, requestId =>
+      api.getRowCells({ projectId, rowIndex, requestId, ...(columnIds && { columnIds }) }));
+  };
+
   const details = createRowDetails({
-    read: (target, columnId) => {
-      const api = $backend;
-      if (!api) return Promise.reject(new Error('Field value is unavailable.'));
-      return reads.run(`field:${columnId}`, api, (requestId) => api.getCell({
-        projectId: target.projectId, rowIndex: target.rowIndex, columnId, requestId,
-      }));
-    },
+    read: readFields,
     cancel: () => reads.cancelAll(),
     changed: (next) => { fields = next; },
   });
@@ -196,13 +197,12 @@
     fieldObserver?.disconnect();
     fieldObserver = null;
     if (!scrollEl) return;
-    // Seed the viewport after revealing the clicked field, avoiding IO for the
-    // top of a long record when a field near its bottom was clicked.
-    visibleFields();
-    if (typeof IntersectionObserver !== 'undefined') {
+    if (typeof IntersectionObserver === 'undefined') {
+      visibleFields();
+    } else {
       const visible = new Set<string>();
-      fieldObserver = new IntersectionObserver((entries) => {
-        if (key !== loadedKey) return;
+      fieldObserver = new IntersectionObserver((entries, observer) => {
+        if (key !== loadedKey || observer !== fieldObserver) return;
         for (const entry of entries) {
           const column = (entry.target as HTMLElement).dataset.columnId!;
           if (entry.isIntersecting) visible.add(column);
@@ -243,7 +243,7 @@
     }
     observationColumn = null;
     loadedKey = sourceKey;
-    details.load($expandedCell, $orderedColumns, $expandedCell.row.cells);
+    details.load($expandedCell, $expandedCell.row.cells);
     void revealFocus(sourceKey, $expandedCell.columnId, focusClose);
   } else if (!sourceKey && loadedKey) {
     showHiddenColumns = false;
@@ -295,17 +295,14 @@
   };
 
   const copyAllFields = async () => {
-    const api = get(backend);
     const target = get(expandedCell);
     const project = get(projectDetail);
-    if (!alive || !api || !target || copyingTarget === target || target.projectId !== project?.project.meta.id) return;
+    if (!alive || !target || copyingTarget === target || target.projectId !== project?.project.meta.id) return;
     const labels = get(columnLabels);
     const columns = get(orderedColumns);
     copyingTarget = target;
     try {
-      const cells = await reads.run('copy-row', api, requestId => api.getRowCells({
-        projectId: target.projectId, rowIndex: target.rowIndex, requestId,
-      }));
+      const cells = await readFields(target);
       if (!isCurrentTarget(target)) return;
       const text = detailCopyRow(columns, labels, cells);
       if (text === null) {
@@ -452,7 +449,7 @@
                   <dd class="observations">
                     <CellObservations projectId={$expandedCell.projectId} {column} value={text} kind={exactKind(value)}
                       resultKey={navigationScope.key}
-                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail }); }} />
+                      on:select={event => { scrollEl?.focus({ preventScroll: true }); void navigation.move({ rowIndex: event.detail, columnId: column }); }} />
                   </dd>
                 {/if}
               {/if}
@@ -492,7 +489,7 @@
   .row-field-actions button:hover:not(:disabled), .row-field-actions button:focus-visible:not(:disabled) { background: var(--surface-weak); }
   .row-field-actions button:disabled { opacity: .4; }
   .row-field-value { margin: 0; color: var(--fg); font: 11.5px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
-  .row-field-empty { color: var(--muted); font-size: 11.5px; line-height: 18px; }
+  .row-field-empty { display: block; color: var(--muted); font-size: 11.5px; line-height: 18px; }
   .memo-error { margin: 0 0 6px; }
   @media (hover: none), (pointer: coarse), (prefers-contrast: more), (forced-colors: active) {
     .row-field-actions button:not(:disabled) { color: var(--fg); opacity: 1; }

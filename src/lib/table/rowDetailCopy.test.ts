@@ -33,7 +33,6 @@ const fullRow=(message,hidden='    first\r\nsecond\t日本語  '+'x'.repeat(4096
   nullable:full(null,'null'), absent:full(null,'missing'), empty:full(''), hidden:full(hidden), focus:full(message),
 });
 globalThis.__workspace={...workspace,backend:writable({
-  getCell(){throw Error('The complete clicked cell needs no field request.');},
   getRowCells(args){
     requests.push(args);
     return new Promise((resolve,reject)=>pending.push({resolve,reject}));

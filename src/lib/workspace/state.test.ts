@@ -105,6 +105,31 @@ test("row details reconcile bookmarks outside the page cache without changing a 
   workspace.dispose();
 });
 
+test("a newer detail invalidates old table pages and refreshes once, including result membership", () => {
+  const { workspace } = setup("external");
+  workspace.applyAnnotationCounts(0, 0, 1);
+  workspace.appliedFilters.update(filters => ({ ...filters, bookmarkedOnly: true }));
+  workspace.toggleRowSelection(2);
+  const detail = workspace.prepareDetailRead("external", "c1");
+  const external = row(2, { ...baseline, bookmarked: false, memo: "changed" });
+  assert.ok(detail.open(external, 2));
+  assert.equal(get(workspace.expandedCell)?.row.memo, "changed");
+  assert.equal(workspace.annotationRevision(), 2);
+  assert.ok(get(workspace.selectionNeedsValidation));
+  assert.equal(get(workspace.rowsCache).size, 0);
+  workspace.registerLoadedPage(0, 0, [normalizeRow(row())], 1);
+  assert.equal(get(workspace.rowsCache).size, 0);
+  assert.equal(detail.open(row(), 1), false);
+  assert.ok(detail.open(external, 2));
+  const open = get(workspace.expandedCell)!;
+  workspace.registerLoadedPage(0, 0, [normalizeRow({ ...row(), cells: {} })], 3);
+  assert.equal(get(workspace.expandedCell), open);
+  assert.equal(open.row.bookmarked, true);
+  assert.equal(open.row.cells.c1.text, "2");
+  assert.equal(get(workspace.annotationRefreshRequested), 1);
+  workspace.dispose();
+});
+
 test("failed toggle-off restores a preceding successful flag, including counts", async () => {
   const state = setup("flag-toggle");
   const clicked = get(state.workspace.rowsCache).get(2)!;

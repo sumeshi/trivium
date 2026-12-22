@@ -153,7 +153,13 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   function registerLoadedPage(page: number, offset: number, rows: CachedRow[], annotationRevision?: number): void {
     if (!isAnnotationRevisionCurrent(annotationRevision)) return;
     observeAnnotationRevision(annotationRevision);
-    registerPage(page, offset, rows.map(row => reconcileRow(row, annotationRevision, true)));
+    const reconciled = rows.map(row => reconcileRow(row, annotationRevision, true));
+    registerPage(page, offset, reconciled);
+    const detail = get(expandedCell);
+    if (detail) {
+      const row = reconciled.find(row => row.row_index === detail.rowIndex);
+      if (row) updateDetailAnnotation(row.row_index, annotationEntry(row));
+    }
   }
 
   const rowSelection = writable(emptySelection());
@@ -220,6 +226,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   let annotationSequence = 0;
   let lastAnnotationRevision = -1;
   const annotationRefreshRequested = writable(0);
+  const requestAnnotationRefresh = () => annotationRefreshRequested.update(value => value + 1);
   let needsAnnotationRefresh = false;
   const annotationBlockedPages = new Set<number>();
 
@@ -314,6 +321,16 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     filteredFlaggedCount.set(Math.max(0, filtered + pendingFlagDelta(true, revision)));
   }
 
+  function updateDetailAnnotation(rowIndex: number, entry: FlagEntry) {
+    const detail = get(expandedCell);
+    if (detail?.rowIndex !== rowIndex || detail.projectId !== get(currentProjectId)) return;
+    const row = applyAnnotationEntry(detail.row, entry);
+    if (row === detail.row) return;
+    // Keep the open target stable for in-flight reads, even outside the page cache.
+    detail.row = row;
+    expandedCell.set(detail);
+  }
+
   function publishAnnotation(rowIndex: number, state: PendingAnnotation): void {
     const entry = pendingEntry(state);
     const flag = normalizeFlag(entry.flag);
@@ -321,12 +338,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     state.displayedFlag = flag;
     const previouslyBlocked = get(largePages);
     updateCachedRow(rowIndex, (cached) => applyAnnotationEntry(cached, entry));
-    const detail = get(expandedCell);
-    if (detail?.rowIndex === rowIndex && detail.projectId === get(projectDetail)?.project.meta.id) {
-      // Keep the open target stable for in-flight reads, even outside the page cache.
-      detail.row = applyAnnotationEntry(detail.row, entry);
-      expandedCell.set(detail);
-    }
+    updateDetailAnnotation(rowIndex, entry);
     const blocked = get(largePages);
     if (blocked !== previouslyBlocked) {
       for (const page of blocked) {
@@ -423,7 +435,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
             annotationBlockedPages.clear();
           }
           needsAnnotationRefresh = false;
-          annotationRefreshRequested.update((value) => value + 1);
+          requestAnnotationRefresh();
         }
       }
     }
@@ -511,7 +523,9 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       pageColumns: columns.includes(columnId) ? columns : [...columns, columnId],
       open(row: ProjectRow, revision: number) {
         if (!isFresh(revision)) return false;
+        const refresh = observeAnnotationRevision(revision);
         openCell(projectId, columnId, row.cells[columnId]?.text ?? "", reconcileRow(normalizeRow(row), revision, false));
+        if (refresh) requestAnnotationRefresh();
         return true;
       },
     };

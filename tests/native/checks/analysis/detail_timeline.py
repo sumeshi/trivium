@@ -326,7 +326,8 @@ def _details(web, project_id: str, filename: str, columns: dict[str, str], first
     _clear(web, total)
     requests = web.trace(after=checkpoint)
     assert not any(entry["name"] == "surrounding_rows" for entry in requests), requests
-    full_reads = [entry for entry in requests if entry["name"] == "get_cell" and entry["request"].get("columnId") == columns["message"]]
+    full_reads = [entry for entry in requests if entry["name"] == "get_row_cells"
+                  and columns["message"] in entry["request"].get("columnIds", [])]
     assert full_reads and all(entry["requestId"] for entry in full_reads), full_reads
     return {"fields_have_borders": True, "full_long_value_and_integer_copy": True,
         "full_row_copy_preserves_hidden_fields_null_empty_and_line_endings": True,

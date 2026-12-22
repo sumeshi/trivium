@@ -83,10 +83,10 @@ def _timestamp_cell(web, column, row_id):
 def _cell_bounds(web, columns, project_id, evidence):
     _jump(web, ANCHOR_ID)
     start = web.checkpoint()
-    web.click(web.node(f'.data-row[data-row-index="{ANCHOR_ID}"] [data-column-id="{columns["Channel"]}"]'))
+    web.click(web.node(f'.data-row[data-row-index="{ANCHOR_ID}"] [data-column-id="{columns["Provider"]}"]'))
     web.node('.row-detail-dialog [aria-label="First / Last Seen"]')
     assert not any(item["name"] == "group_tree" for item in web.trace(after=start))
-    web.named("First / Last Seen", ".row-detail-dialog")
+    web.named("First / Last Seen for Channel", ".row-detail-dialog")
 
     def bounds():
         return web.script("""
@@ -110,6 +110,7 @@ def _cell_bounds(web, columns, project_id, evidence):
     web.tap(web.node(".row-detail-dialog .bounds a"))
     wait_for(lambda: web.script("return document.querySelector('.row-detail-number')?.textContent.trim()"),
              lambda text: text == "#8", "First Seen opens the original row in the detail dialog")
+    web.node(f'.row-detail-field.is-focus[data-column-id="{columns["Channel"]}"]')
     for bookmarked in (True, False):
         started = web.script("return performance.now()")
         web.named("Bookmark row", ".row-detail-dialog")

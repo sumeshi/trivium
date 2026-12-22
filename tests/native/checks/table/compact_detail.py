@@ -64,9 +64,10 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
             web.click(web.script("return document.querySelector('.data-row .stickyData');"))
             wait_for(lambda: web.script("return document.querySelectorAll('.row-detail-field').length;"), lambda count: count == len(columns), "all67 detail fields render")
             _settle(web)
-            initial_reads = [entry for entry in web.trace(after=opened) if entry["name"] == "get_cell"]
-            assert not any(entry["request"].get("columnId") == columns["very_long"] for entry in initial_reads), "An offscreen truncated field waits until it is revealed"
-            assert not any(entry["request"].get("columnId") == clicked for entry in initial_reads), "The clicked complete cell reuses its exact cached value"
+            requested = {column for entry in web.trace(after=opened) if entry["name"] == "get_row_cells"
+                         for column in entry["request"]["columnIds"]}
+            assert columns["very_long"] not in requested, "An offscreen truncated field waits until it is revealed"
+            assert clicked not in requested, "The clicked complete cell reuses its exact cached value"
             before = _geometry(web, columns["last_field"])
             _wheel(web, 900)
             _settle(web)

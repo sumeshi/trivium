@@ -85,10 +85,11 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         if (isCurrent(ticket)) { state.busy = false; publish(); }
       }
     },
-    async move(direction: -1 | 1 | { rowIndex: number }) {
+    async move(direction: -1 | 1 | Pick<DetailTarget, "rowIndex" | "columnId">) {
       if (!scope || !target || state.busy || !isCurrent(generation)) return;
       if (typeof direction === "number" && state.position === null) return;
       const anchorRow = target.rowIndex;
+      const columnId = typeof direction === "number" ? target.columnId : direction.columnId;
       const ticket = generation;
       const activeScope = scope;
       state.busy = true;
@@ -102,7 +103,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
             ? state.position + direction : destination?.position;
           if (position == null) { state.error = "This row is not in the current results."; return; }
           if (position < 0 || position >= (destination?.total_filtered_rows ?? state.total)) return;
-          const detail = options.prepareDetailRead(activeScope.projectId, target.columnId);
+          const detail = options.prepareDetailRead(activeScope.projectId, columnId);
           const response = await options.read(activeScope, position, 1, detail.pageColumns);
           if (!isCurrent(ticket)) return;
           if (response.result_token !== (destination ? destination.result_token : resultToken)) {
@@ -120,7 +121,7 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
           if (!detail.open(row, response.annotation_revision)) continue;
           resultToken = response.result_token;
           state.total = response.total_filtered_rows;
-          target = { ...target, rowIndex: row.row_index };
+          target = { ...target, rowIndex: row.row_index, columnId };
           state.position = position;
           state.busy = false;
           publish();

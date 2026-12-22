@@ -290,15 +290,22 @@ test('a first or last sighting can open a fresh match from outside the filtered 
     locate: async (_, id) => id === 41
       ? { position: null, total_rows: 100, total_filtered_rows: 0 }
       : { position: 2, total_rows: 100, total_filtered_rows: 3 },
-    async read(_, offset) { reads.push(offset); return result(offset, [83]); },
+    async read(_, offset, _limit, columns) {
+      assert.deepEqual(columns, ['actor']);
+      reads.push(offset);
+      return result(offset, [offset === 2 ? 83 : 42]);
+    },
     cancel() {}, changed() {},
     prepareDetailRead: prepare((next) => { current = { ...current, rowIndex: next.row_index }; }),
   });
   await navigation.load({ projectId: 'case-a', rowIndex: 41, columnId: 'message' }, scope);
   await navigation.move(1);
   assert.deepEqual(reads, []);
-  await navigation.move({ rowIndex: 83 });
+  await navigation.move({ rowIndex: 83, columnId: 'actor' });
   assert.deepEqual(reads, [2]);
   assert.equal(current.rowIndex, 83);
+  await navigation.move(-1);
+  assert.deepEqual(reads, [2, 1]);
+  assert.equal(current.rowIndex, 42);
   navigation.dispose();
 });

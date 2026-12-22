@@ -55,6 +55,16 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
     try:
         open_project(web, case["name"])
         web.results(3)
+        web.click(web.node(f"{row} [data-column-id]"))
+        web.node('.row-detail-dialog')
+        web.command("update_flag", {"projectId": project_id, "row_index": 1, "memo": "External note"})
+        web.named("Next row", ".row-detail-dialog")
+        wait_for(lambda: web.script("return document.querySelector('.row-detail-number')?.textContent"),
+                 lambda text: text.strip() == "#2", "second row opens")
+        web.named("Close", ".row-detail-dialog")
+        wait_for(lambda: web.script("""return document.querySelector('.data-row[data-row-index="1"] .memo-text')?.textContent"""),
+                 lambda text: text == "External note", "detail navigation refreshes stale table annotations")
+
         web.write('[aria-label="Search rows"]', "event:first @tag:red|event:third @tag:blue|event:second @tag:green")
         web.results(1)
         for tag in ("blue", "green"):
