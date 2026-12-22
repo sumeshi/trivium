@@ -17,8 +17,11 @@ Object.defineProperty(globalThis,'navigator',{
   configurable:true,value:{clipboard:{writeText:async text=>{copied.push(text);}}}
 });
 const columns=['focus','hidden','empty','nullable','absent'];
-const projectDetail=writable({project:{meta:{id:'case-a'}},columns});
-const expandedCell=writable(null);
+const {createWorkspaceState}=await import('./src/lib/workspace/state.ts');
+const workspace=createWorkspaceState();
+const {projectDetail,expandedCell}=workspace;
+workspace.hiddenColumns.set(new Set(['hidden']));
+workspace.totalFilteredRows.set(2);
 const requests=[];
 const pending=[];
 const full=(text,kind='string')=>({text,kind,truncated:false,length:text===null?null:text.length});
@@ -29,7 +32,7 @@ const makeTarget=(rowIndex,projectId='case-a')=>({
 const fullRow=(message,hidden='    first\r\nsecond\t日本語  '+'x'.repeat(4096))=>({
   nullable:full(null,'null'), absent:full(null,'missing'), empty:full(''), hidden:full(hidden), focus:full(message),
 });
-globalThis.__workspace={backend:writable({
+globalThis.__workspace={...workspace,backend:writable({
   getCell(){throw Error('The complete clicked cell needs no field request.');},
   getRowCells(args){
     requests.push(args);
@@ -37,12 +40,8 @@ globalThis.__workspace={backend:writable({
   },
   locateProjectRow:async()=>({position:0,total_filtered_rows:2,total_rows:2}),
 }),
-  projectDetail,expandedCell,hiddenColumns:writable(new Set(['hidden'])),
-  orderedColumns:writable(columns),visibleColumns:writable(columns.filter(id=>id!=='hidden')),
   columnLabels:writable(new Map([['focus','Message'],['hidden','Hidden'],['empty','Empty'],['nullable','Nullable'],['absent','Absent']])),
   createReadScope:()=>({run:(_key,_api,request)=>request('detail-copy-owner'),cancelAll(){},dispose(){}}),
-  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
-  sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),resultAnnotationVersion:writable(0),totalFilteredRows:writable(2),
 };
 const Dialog=await compileHeadless('table/ExpandedCellDialog');
 async function open(rowIndex=91){
@@ -84,7 +83,10 @@ try {
 
 test('row navigation keeps focus in the dialog until its buttons are available', () => runSvelteTest(fixture + String.raw`
 let release;
-globalThis.__workspace.backend.update(api=>({...api,queryProjectRows:()=>new Promise(resolve=>{release=resolve;})}));
+globalThis.__workspace.backend.update(api=>({...api,queryProjectRows:({pageColumns})=>{
+  assert.deepEqual(pageColumns,columns.filter(id=>id!=='hidden'));
+  return new Promise(resolve=>{release=resolve;});
+}}));
 const makeButton=()=>({isConnected:true,disabled:false,focus(){document.activeElement=this;}});
 for(const outcome of ['enabled','boundary','tabbed']){
  const dialog=await open();
@@ -97,7 +99,7 @@ for(const outcome of ['enabled','boundary','tabbed']){
   assert.equal(document.activeElement,fields,'busy navigation retains modal focus');
   if(outcome==='boundary')next.disabled=true;
   if(outcome==='tabbed')other.focus();
-  release({offset:1,total_filtered_rows:2,rows:[makeTarget(92).row]});
+  release({offset:1,total_filtered_rows:2,annotation_revision:0,rows:[makeTarget(92).row]});
   await moving;
   assert.equal(dialog.$capture_state().$expandedCell.rowIndex,92);
   assert.equal(document.activeElement,outcome==='enabled'?next:outcome==='boundary'?fields:other);

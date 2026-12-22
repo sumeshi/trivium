@@ -21,10 +21,13 @@ export interface DetailNavigationState {
 interface NavigationOptions {
   current: () => { scope: string; projectId: string; rowIndex: number } | null;
   locate: (scope: DetailResultScope, rowIndex: number) => Promise<LocateProjectRowResponse>;
-  read: (scope: DetailResultScope, offset: number, limit: number) => Promise<QueryProjectRowsResponse>;
+  prepareDetailRead: (projectId: string, columnId: string) => {
+    pageColumns: string[];
+    open: (row: ProjectRow, revision: number) => boolean;
+  };
+  read: (scope: DetailResultScope, offset: number, limit: number, pageColumns: string[]) => Promise<QueryProjectRowsResponse>;
   cancel: () => void;
   changed: (state: DetailNavigationState) => void;
-  open: (row: ProjectRow) => void;
 }
 
 /** Result positions navigate; original row ids identify the displayed records. */
@@ -61,7 +64,8 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
   return {
     async load(next: DetailTarget, result: DetailResultScope) {
       if (disposed) return;
-      if (target?.projectId === next.projectId && target.rowIndex === next.rowIndex && scope?.key === result.key) return;
+      if (target?.projectId === next.projectId && target.rowIndex === next.rowIndex
+        && target.columnId === next.columnId && scope?.key === result.key) return;
       clear();
       target = { ...next };
       scope = result;
@@ -98,7 +102,8 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
             ? state.position + direction : destination?.position;
           if (position == null) { state.error = "This row is not in the current results."; return; }
           if (position < 0 || position >= (destination?.total_filtered_rows ?? state.total)) return;
-          const response = await options.read(activeScope, position, 1);
+          const detail = options.prepareDetailRead(activeScope.projectId, target.columnId);
+          const response = await options.read(activeScope, position, 1, detail.pageColumns);
           if (!isCurrent(ticket)) return;
           if (response.result_token !== (destination ? destination.result_token : resultToken)) {
             if (attempt > 0) break;
@@ -112,12 +117,12 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
           if (response.offset !== position || response.rows.length !== 1) break;
           const row = response.rows[0];
           if (typeof direction !== "number" && row.row_index !== direction.rowIndex) break;
+          if (!detail.open(row, response.annotation_revision)) continue;
           resultToken = response.result_token;
           state.total = response.total_filtered_rows;
           target = { ...target, rowIndex: row.row_index };
           state.position = position;
           state.busy = false;
-          options.open(row);
           publish();
           return;
         }

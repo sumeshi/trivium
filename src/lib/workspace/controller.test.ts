@@ -959,6 +959,7 @@ test("a source jump reads a hidden row without changing filters or applying a st
     queryProjectRows: async args => {
       assert.equal(args.offset, 42);
       assert.equal(args.limit, 1);
+      assert.deepEqual(args.pageColumns, ["c1", "c2"]);
       assert.equal(args.search, "");
       assert.equal(args.sortKey, null);
       return read.promise;

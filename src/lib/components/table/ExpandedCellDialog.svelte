@@ -17,12 +17,11 @@
   import { readOrigin, type LogOrigins } from '../../analysis/logs';
   import BookmarkIcon from '../annotations/BookmarkIcon.svelte';
   import CellObservations from './CellObservations.svelte';
-  import { normalizeRow } from '../../table/state';
 
   const {
     backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
-    viewGeneration, totalFilteredRows, resultAnnotationVersion, saveAnnotation,
+    viewGeneration, totalFilteredRows, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
   export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
@@ -65,19 +64,16 @@
         projectId: scope.projectId, ...scope.query, rowIndex, requestId,
       }));
     },
-    read: (scope, offset, limit) => {
+    prepareDetailRead,
+    read: (scope, offset, limit, pageColumns) => {
       const api = $backend;
       if (!api) return Promise.reject(new Error('Row is unavailable.'));
       return navigationReads.run('adjacent', api, (requestId) => api.queryProjectRows({
-        projectId: scope.projectId, ...scope.query, offset, limit, requestId,
+        projectId: scope.projectId, ...scope.query, offset, limit, pageColumns, requestId,
       }));
     },
     cancel: () => navigationReads.cancelAll(),
     changed: (next) => { navigationState = next; },
-    open: (row) => expandedCell.update((current) => current ? {
-      ...current, rowIndex: row.row_index, row: normalizeRow(row),
-      preview: row.cells[current.columnId]?.text ?? '',
-    } : current),
   });
 
   const details = createRowDetails({

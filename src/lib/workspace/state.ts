@@ -1,7 +1,7 @@
 import { derived, get, writable } from "svelte/store";
 import type { ColumnMeta } from "../generated/engine";
 import type { AnnotationPatch, Backend } from "../backend";
-import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, QueryFilters } from "../types";
+import type { FlagEntry, FlagFilterValue, FlagSymbol, LoadProjectResponse, ProjectRow, QueryFilters } from "../types";
 import { createWorkspacePages } from "./pages.ts";
 import { emptySelection, selectionCount, toggleRowId } from "../table/selection.ts";
 import { pageColumnWindow } from "../columns/columnWindow.ts";
@@ -13,9 +13,9 @@ import { virtualWindow } from "../table/virtualScroll.ts";
 import { tableRowHeight } from "../appearance/tableTextSize.ts";
 import { showToast } from "../utils/toast.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
-import { annotationVersions, invalidateAnnotationAnalyses, type RowChange } from "../annotations/annotationVersions.ts";
+import { annotationVersions, annotationWriteVersion, invalidateAnnotationAnalyses, type RowChange } from "../annotations/annotationVersions.ts";
 import { emptyFilters, effectiveSearchColumns, normalizeSearchText, orderSearchColumns } from "../filters/searchScope.ts";
-import { normalizeFlag, applyAnnotationEntry } from "../table/state.ts";
+import { normalizeFlag, normalizeRow, applyAnnotationEntry } from "../table/state.ts";
 import type { CachedRow, MemoEditorTarget } from "../table/state";
 
 /** Owns one active investigation's stores, bounded pages and row mutations. */
@@ -153,20 +153,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   function registerLoadedPage(page: number, offset: number, rows: CachedRow[], annotationRevision?: number): void {
     if (!isAnnotationRevisionCurrent(annotationRevision)) return;
     observeAnnotationRevision(annotationRevision);
-    registerPage(page, offset, rows.map((row) => {
-      const pending = pendingAnnotations.get(row.row_index);
-      if (!pending) return row;
-      // The query has already rejected stale annotation versions. This row is a
-      // newer committed baseline, including bulk edits made between local saves.
-      if (annotationRevision === undefined || annotationRevision >= pending.revision) {
-        pending.confirmed = annotationEntry(row);
-        if (annotationRevision !== undefined) pending.revision = annotationRevision;
-      }
-      pending.scopeKey = annotationScopeKey();
-      const entry = pendingEntry(pending);
-      pending.displayedFlag = normalizeFlag(entry.flag);
-      return applyAnnotationEntry(row, entry);
-    }));
+    registerPage(page, offset, rows.map(row => reconcileRow(row, annotationRevision, true)));
   }
 
   const rowSelection = writable(emptySelection());
@@ -265,6 +252,21 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     return entry;
   }
 
+  function reconcileRow(row: CachedRow, revision: number | undefined, inResult: boolean): CachedRow {
+    const pending = pendingAnnotations.get(row.row_index);
+    if (!pending) return row;
+    if (revision === undefined || revision >= pending.revision) {
+      pending.confirmed = annotationEntry(row);
+      if (revision !== undefined) pending.revision = revision;
+    }
+    const entry = pendingEntry(pending);
+    if (inResult) {
+      pending.scopeKey = annotationScopeKey();
+      pending.displayedFlag = normalizeFlag(entry.flag);
+    }
+    return applyAnnotationEntry(row, entry);
+  }
+
   function pendingFlagDelta(filtered = false, revision?: number): number {
     let delta = 0;
     const scopeKey = filtered ? annotationScopeKey() : null;
@@ -282,6 +284,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   function isAnnotationRevisionCurrent(revision?: number): boolean {
     return revision === undefined || revision >= lastAnnotationRevision;
+  }
+
+  function beginAnnotationRead(projectId: string) {
+    const version = annotationWriteVersion(projectId);
+    return (revision: number) => version === annotationWriteVersion(projectId) && isAnnotationRevisionCurrent(revision);
   }
 
   function observeAnnotationRevision(revision?: number, ownAdvance = 0): boolean {
@@ -497,6 +504,19 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     });
   };
 
+  function prepareDetailRead(projectId: string, columnId: string) {
+    const isFresh = beginAnnotationRead(projectId);
+    const columns = get(pageColumns);
+    return {
+      pageColumns: columns.includes(columnId) ? columns : [...columns, columnId],
+      open(row: ProjectRow, revision: number) {
+        if (!isFresh(revision)) return false;
+        openCell(projectId, columnId, row.cells[columnId]?.text ?? "", reconcileRow(normalizeRow(row), revision, false));
+        return true;
+      },
+    };
+  }
+
   const handleCellKeydown = (
     event: KeyboardEvent,
     projectId: string,
@@ -575,6 +595,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     applyAnnotationCounts,
     annotationRevision: () => lastAnnotationRevision,
     isAnnotationRevisionCurrent,
+    beginAnnotationRead,
+    prepareDetailRead,
     observeAnnotationRevision,
     recordTagUsage(filters: QueryFilters, readsTags: boolean) { tagUsage = { filters, readsTags }; },
     resultDependsOnAnnotations,

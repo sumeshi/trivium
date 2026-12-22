@@ -90,10 +90,16 @@ test("row details reconcile bookmarks outside the page cache without changing a 
   assert.deepEqual(open.row, target);
 
   const saving = workspace.saveAnnotation("detail", target, { bookmarked: false });
+  const read = workspace.prepareDetailRead("detail", "c1");
+  assert.equal(read.open(row(8), 0), true);
+  assert.equal(get(workspace.expandedCell)?.row.bookmarked, false, "pending bookmark overrides the saved value");
   workspace.openCell("detail", "c1", "2", normalizeRow(row()));
+  const late = workspace.prepareDetailRead("detail", "c1");
   gates[1].resolve();
   await saving;
   assert.deepEqual(entries.get(8), { ...baseline, bookmarked: false });
+  assert.equal(late.open(row(8), 0), false);
+  assert.equal(get(workspace.expandedCell)?.rowIndex, 2);
   assert.equal(get(workspace.expandedCell)?.row.bookmarked, true);
   assertAnnotation(state, "", 0);
   workspace.dispose();

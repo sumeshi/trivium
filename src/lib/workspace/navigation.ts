@@ -4,7 +4,6 @@ import type { WorkspaceController } from "./controller";
 import type { WorkspaceQuery } from "./query";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
-import { normalizeRow } from "../table/state.ts";
 import { emptyFilters, effectiveSearchColumns, normalizeSearchText } from "../filters/searchScope.ts";
 import { annotationWriteVersion } from "../annotations/annotationVersions.ts";
 import { waitForAnnotationWrites } from "../annotations/annotationWrites.ts";
@@ -131,14 +130,16 @@ export function createWorkspaceNavigation(
           if (result.result_token !== get(workspace.resultToken)) continue;
         }
         if (position === null && source) {
+          const column = get(workspace.visibleColumns)[0] ?? get(workspace.orderedColumns)[0];
+          if (!column) throw new Error("Source row unavailable.");
+          const detail = workspace.prepareDetailRead(projectId, column);
           const page = await queries.runLookup(isFresh, requestId => options.backend.queryProjectRows({
             ...emptyFilters(), projectId, requestId, sortKey: null, sortDirection: "asc", offset: rowIndex, limit: 1,
+            pageColumns: detail.pageColumns,
           }));
           if (!isFresh()) return;
-          const row = page?.rows[0];
-          const column = get(workspace.visibleColumns)[0] ?? get(workspace.orderedColumns)[0];
-          if (!column || row?.row_index !== rowIndex) throw new Error("Source row unavailable.");
-          workspace.openCell(projectId, column, row.cells[column]?.text ?? "", normalizeRow(row));
+          if (page?.rows[0]?.row_index !== rowIndex) throw new Error("Source row unavailable.");
+          if (!detail.open(page.rows[0], page.annotation_revision)) continue;
           return true;
         }
         if (position === null) {
