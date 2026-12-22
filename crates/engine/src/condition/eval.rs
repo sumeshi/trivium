@@ -52,13 +52,13 @@ pub enum PreparedNode {
     Group(PreparedGroup),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PreparedTag {
     matcher: TagMatch,
     negated: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum TagMatch {
     Any,
     CaseInsensitive(String),
@@ -66,6 +66,17 @@ enum TagMatch {
 }
 
 impl PreparedTag {
+    pub(crate) fn affected(&self, before: &[String], after: &[String]) -> bool {
+        self.eval(before) != self.eval(after)
+    }
+
+    pub(crate) fn heap_bytes(&self) -> usize {
+        match &self.matcher {
+            TagMatch::Any => 0,
+            TagMatch::Exact(text) | TagMatch::CaseInsensitive(text) => text.capacity(),
+        }
+    }
+
     fn eval(&self, tags: &[String]) -> bool {
         let matched = match &self.matcher {
             TagMatch::Any => !tags.is_empty(),
@@ -105,7 +116,11 @@ impl TagFilter {
             return true;
         };
         match PreparedNode::prepare_search(&node) {
-            Ok(query) => query.any_tag(&|tag| tag.eval(before) != tag.eval(after)),
+            Ok(query) => {
+                let mut changed = false;
+                query.visit_tags(&mut |tag| changed = changed || tag.affected(before, after));
+                changed
+            }
             Err(_) => true,
         }
     }

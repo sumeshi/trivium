@@ -111,7 +111,7 @@ pub(super) fn apply_bulk_patch_with_limit(
         changed += 1;
     }
     let revision = if changed > 0 {
-        let (revision, _) = advance_revision(&tx, delta)?;
+        let revision = advance_revision(&tx, delta)?.version.revision;
         tx.execute(
             "INSERT INTO bulk_undo_state(singleton,revision) VALUES(1,?1)",
             [i64::try_from(revision)?],
@@ -167,7 +167,7 @@ pub fn undo_bulk_patch(path: &Path, job: &JobContext) -> Result<BulkApplied> {
     }
     drop(entries);
     drop(statement);
-    let (revision, _) = advance_revision(&tx, delta)?;
+    let revision = advance_revision(&tx, delta)?.version.revision;
     tx.execute("DELETE FROM bulk_undo", [])?;
     tx.execute("DELETE FROM bulk_undo_state", [])?;
     job.check_cancelled().map_err(anyhow::Error::new)?;

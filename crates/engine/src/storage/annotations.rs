@@ -227,7 +227,23 @@ pub fn patch_flag_atomic(
     index: usize,
     patch: &AnnotationPatch,
 ) -> Result<UpdateFlagResponse> {
-    Ok(patch_flag_if_current(path, index, patch, None, None)?)
+    Ok(patch_flag_if_current(path, index, patch, None)?.response)
+}
+
+pub(crate) struct CommittedAnnotation {
+    pub previous: AnnotationVersion,
+    pub current: AnnotationVersion,
+    pub previous_tags: Vec<String>,
+    pub response: UpdateFlagResponse,
+}
+
+impl CommittedAnnotation {
+    pub fn tags(&self) -> &[String] {
+        self.response
+            .entry
+            .as_ref()
+            .map_or(&[], |entry| &entry.tags)
+    }
 }
 
 pub(crate) fn patch_flag_if_current(
@@ -235,8 +251,7 @@ pub(crate) fn patch_flag_if_current(
     index: usize,
     patch: &AnnotationPatch,
     expected_memo: Option<&str>,
-    tag_filter: Option<&crate::condition::eval::TagFilter>,
-) -> Result<UpdateFlagResponse, AppError> {
+) -> Result<CommittedAnnotation, AppError> {
     let mut db = connection(path)?;
     let (tx, state) = annotation_write(&mut db)?;
     let previous = read_entry(&tx, index)?;
@@ -261,20 +276,25 @@ pub(crate) fn patch_flag_if_current(
             tags_changed: before_tags != after_tags,
         }
     });
-    let (revision, flagged_records) = if change.is_some() {
+    let previous_version = state.version;
+    let current = if change.is_some() {
         let delta = flagged_count_delta(previous.as_ref(), entry.as_ref());
         write_entry(&tx, index, entry.as_ref())?;
         advance_revision(&tx, delta)?
     } else {
-        (state.version.revision, state.flagged_count)
+        state
     };
     tx.commit().map_err(anyhow::Error::from)?;
-    Ok(UpdateFlagResponse {
-        tag_match_changed: tag_filter
-            .map(|filter| before_tags != after_tags && filter.affected(before_tags, after_tags)),
-        entry,
-        revision,
-        flagged_records,
-        change,
+    Ok(CommittedAnnotation {
+        previous: previous_version,
+        current: current.version,
+        previous_tags: previous.map(|entry| entry.tags).unwrap_or_default(),
+        response: UpdateFlagResponse {
+            tag_match_changed: None,
+            entry,
+            revision: current.version.revision,
+            flagged_records: current.flagged_count,
+            change,
+        },
     })
 }

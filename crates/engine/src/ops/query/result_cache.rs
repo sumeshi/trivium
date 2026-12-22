@@ -1,16 +1,23 @@
 //! Process-local cache of resolved row ids for repeated page requests.
 //!
-//! Only query keys, original row ids and annotation counts are kept; page data,
+//! Only query keys, row ids, annotation predicates and counts are kept. Page data,
 //! output columns, and cell values never enter this cache. The key omits
 //! offset/limit so moving between pages of the same result is a hit.
 
 use std::{collections::BTreeMap, fs, mem::size_of, path::Path, sync::OnceLock, time::UNIX_EPOCH};
 
-use crate::storage::AnnotationVersion;
+use crate::{
+    condition::eval::PreparedTag,
+    models::AnnotationChange,
+    storage::{AnnotationVersion, CommittedAnnotation},
+};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
-use super::{page::is_unrestricted_flag_filter, target::QuerySpec};
+use super::{
+    page::{flag_population, is_unrestricted_flag_filter, FlagFilterMask},
+    target::QuerySpec,
+};
 
 mod refinement;
 pub(crate) use refinement::CachedRefinement;
@@ -24,7 +31,35 @@ const ENTRY_OVERHEAD_BYTES: usize =
     size_of::<(QueryCacheKey, CachedResult)>() + size_of::<Vec<usize>>() + 2 * size_of::<usize>();
 
 #[derive(Debug, Clone)]
+pub(super) struct Membership {
+    pub flags: FlagFilterMask,
+    pub bookmarks: bool,
+    pub tags: std::sync::Arc<[PreparedTag]>,
+}
+
+impl Membership {
+    fn affected(&self, edit: &CommittedAnnotation, change: &AnnotationChange) -> bool {
+        let matches = |flag, bookmarked| {
+            (!self.bookmarks || bookmarked) && self.flags.matches_population(flag_population(flag))
+        };
+        let before = matches(
+            &change.previous_flag,
+            change.bookmarked ^ change.bookmark_changed,
+        );
+        let after = matches(&change.flag, change.bookmarked);
+        before != after
+            || (after
+                && change.tags_changed
+                && self
+                    .tags
+                    .iter()
+                    .any(|tag| tag.affected(&edit.previous_tags, edit.tags())))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct CachedResult {
+    pub(super) membership: Option<Membership>,
     pub ids: std::sync::Arc<Vec<usize>>,
     pub annotated_filtered: usize,
     pub result_token: Option<String>,
@@ -43,6 +78,7 @@ impl CachedResult {
     ) -> Self {
         let estimated_bytes = ids.capacity() * size_of::<usize>() + ENTRY_OVERHEAD_BYTES;
         Self {
+            membership: None,
             ids: std::sync::Arc::new(ids),
             annotated_filtered,
             result_token: None,
@@ -85,8 +121,18 @@ impl CachedResult {
 }
 
 fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
+    let tag_bytes = result.membership.as_ref().map_or(0, |filter| {
+        2 * size_of::<usize>()
+            + std::mem::size_of_val(&*filter.tags)
+            + filter
+                .tags
+                .iter()
+                .map(PreparedTag::heap_bytes)
+                .sum::<usize>()
+    });
     result
         .estimated_bytes
+        .saturating_add(tag_bytes)
         .saturating_add(key.data_revision.path.as_os_str().len())
         .saturating_add(key.spec.capacity())
         .saturating_add(key.within.as_ref().map_or(0, String::capacity))
@@ -391,6 +437,41 @@ pub(crate) fn cache_peek(key: &QueryCacheKey) -> Option<CachedResult> {
 
 pub(crate) fn cache_store(key: QueryCacheKey, result: CachedResult) {
     global_cache().lock().insert(key, result);
+}
+
+/// Only a committed, single-row edit proves which previous snapshot can be reused.
+pub(crate) fn cache_after_edit(path: &Path, edit: &CommittedAnnotation) {
+    let Some(change) = &edit.response.change else {
+        return;
+    };
+    let mut cache = global_cache().lock();
+    // A concurrent reader may already have published the new generation.
+    if cache
+        .entries
+        .iter()
+        .any(|(key, _)| key.annotation_token == Some(edit.current))
+    {
+        return;
+    }
+    for (key, result) in &mut cache.entries {
+        if key.data_revision.path.as_ref() != path {
+            continue;
+        }
+        if let Some(token) = key.annotation_token {
+            if token != edit.previous
+                || result
+                    .membership
+                    .as_ref()
+                    .is_none_or(|filter| filter.affected(edit, change))
+            {
+                continue;
+            }
+            key.annotation_token = Some(edit.current);
+        }
+        if change.previous_flag == change.flag && result.annotation_version == Some(edit.previous) {
+            result.annotation_version = Some(edit.current);
+        }
+    }
 }
 
 pub(crate) fn cache_remove_project(project_id: &Uuid) {

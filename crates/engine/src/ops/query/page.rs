@@ -9,6 +9,7 @@ use crate::value_utils::CellColumns;
 
 /// Parse once per query population, rather than splitting a combination for
 /// every row. Unknown options must never expand a filtered operation to all rows.
+#[derive(Clone, Copy, Debug)]
 pub(super) struct FlagFilterMask(u8);
 
 impl FlagFilterMask {

@@ -60,7 +60,7 @@ pub fn update_annotation_checked(
         return Err(AppError::Message("Row index out of range.".into()));
     }
 
-    patch_flag_if_current(
+    let mut saved = patch_flag_if_current(
         &store.database_path(&payload.project_id),
         payload.row_index,
         &payload.patch,
@@ -68,6 +68,13 @@ pub fn update_annotation_checked(
             .expected_memo
             .as_ref()
             .map(|memo| memo.as_deref().unwrap_or_default()),
-        request.tag_filter.as_ref(),
-    )
+    )?;
+    super::query::cache_after_edit(
+        &store.project_dir(&payload.project_id).join("data.parquet"),
+        &saved,
+    );
+    saved.response.tag_match_changed = request.tag_filter.as_ref().map(|filter| {
+        saved.previous_tags != saved.tags() && filter.affected(&saved.previous_tags, saved.tags())
+    });
+    Ok(saved.response)
 }

@@ -19,7 +19,7 @@ pub(crate) use page::{materialize_row, page_projection};
 pub(super) use project_target::{hash_row_ids, ordered_rows, resolve_population, QueryScope};
 #[cfg(feature = "test-support")]
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
-pub(crate) use result_cache::cache_remove_project;
+pub(crate) use result_cache::{cache_after_edit, cache_remove_project};
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
 pub(crate) use sort::cancellable_order;
 pub use target::{spec_token_json, QueryFilters, QuerySpec};

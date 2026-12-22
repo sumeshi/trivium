@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{
     labels::unknown_sort_column,
-    page::is_unconditional_page,
+    page::{is_unconditional_page, FlagFilterMask},
     result_cache::{self, CachedResult},
     search::PreparedQuery,
     singleflight,
@@ -237,6 +237,16 @@ pub(super) fn resolve_ordered(
             spec.filters.search.as_deref(),
             spec.filters.condition.as_ref(),
         )?;
+        // Refinement can remove predicates that still govern the final result.
+        let membership = if result_cache::spec_depends_on_annotations(spec) {
+            Some(result_cache::Membership {
+                flags: FlagFilterMask::parse(spec.filters.flag_filter.as_deref())?,
+                bookmarks: spec.filters.bookmarked_only == Some(true),
+                tags: prepared.tag_predicates(),
+            })
+        } else {
+            None
+        };
         // Validate the complete new query before reusing a narrower cached
         // population. Even an empty cached result must not hide invalid rules.
         let refinement = key
@@ -301,10 +311,11 @@ pub(super) fn resolve_ordered(
             return Err(AppError::Message("Project not found.".into()));
         }
         let mut result = CachedResult::new(filtered, annotated_filtered, version);
+        result.membership = membership;
         // Saved datetime formats can change condition matches and sort order.
         // Hash IDs once per resolved result so unrelated edits remain harmless.
         if scope.within.is_some()
-            || result_cache::spec_depends_on_annotations(spec)
+            || result.membership.is_some()
             || spec.filters.condition.is_some()
             || spec.sort_key.as_deref().is_some_and(|key| !key.is_empty())
         {

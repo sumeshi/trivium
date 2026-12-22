@@ -156,7 +156,10 @@ pub(super) fn annotation_write(
     Ok((tx, state))
 }
 
-pub(super) fn advance_revision(db: &rusqlite::Transaction<'_>, delta: i64) -> Result<(u64, usize)> {
+pub(super) fn advance_revision(
+    db: &rusqlite::Transaction<'_>,
+    delta: i64,
+) -> Result<AnnotationState> {
     let (revision, count): (i64, i64) = db.query_row(
         "UPDATE project_state SET flagged_count=MAX(0,flagged_count+?1), revision=revision+1
          WHERE singleton=1 RETURNING revision, flagged_count",
@@ -171,5 +174,8 @@ pub(super) fn advance_revision(db: &rusqlite::Transaction<'_>, delta: i64) -> Re
         "INSERT OR REPLACE INTO settings(key,value) VALUES('annotation_version', ?1)",
         [version.to_bytes()],
     )?;
-    Ok((version.revision, usize::try_from(count)?))
+    Ok(AnnotationState {
+        version,
+        flagged_count: usize::try_from(count)?,
+    })
 }

@@ -187,6 +187,69 @@ fn changed_condition_returns_new_ids_without_mixing() {
 }
 
 #[test]
+fn edits_preserve_only_results_whose_annotation_predicates_still_match() {
+    let _guard = cache_test_guard();
+    let (_root, store, id) = setup_project();
+    let search = |text: &str| QuerySpec {
+        filters: QueryFilters {
+            search: Some(text.into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let read = |spec: &QuerySpec| query(&store, id, spec.clone(), 0, PAGE);
+    let tag = |value: &str| {
+        ops::flags::update_annotation(
+            &store,
+            UpdateAnnotationPayload {
+                project_id: id,
+                row_index: 3,
+                patch: AnnotationPatch {
+                    add_tags: vec![value.into()],
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    };
+    let base = search("-@tag:review");
+    let refined = search("-@tag:review special");
+    let any = search("@tag:*");
+    let mut exact = search("special");
+    exact.filters.condition = Some(serde_json::from_str(r#"{"tag":"review"}"#).unwrap());
+
+    read(&base);
+    let original = read(&refined);
+    assert_eq!(row_ids(&original), [3, 50]);
+    assert!(read(&any).rows.is_empty());
+    assert!(read(&exact).rows.is_empty());
+    let cold = resolve_count();
+
+    tag("other");
+    update(&store, id, 3, Some("critical"), Some("note"), Some(true));
+    let page = read(&refined);
+    assert_eq!(page.result_token, original.result_token);
+    assert_eq!(page.rows[0].memo.as_deref(), Some("note"));
+    assert_eq!(page.annotated_filtered, 1);
+    assert!(read(&exact).rows.is_empty());
+    assert_eq!(resolve_count(), cold);
+    assert_eq!(row_ids(&read(&any)), [3]);
+    assert_eq!(resolve_count(), cold + 1);
+
+    tag("Review");
+    assert_eq!(row_ids(&read(&any)), [3]);
+    assert!(read(&exact).rows.is_empty());
+    assert_eq!(resolve_count(), cold + 1);
+    let narrowed = read(&refined);
+    assert_eq!(row_ids(&narrowed), [50]);
+    assert_eq!(narrowed.annotated_filtered, 0);
+    assert_eq!(read(&base).total_filtered_rows, ROWS - 1);
+
+    tag("review");
+    assert_eq!(row_ids(&read(&exact)), [3]);
+}
+
+#[test]
 fn annotation_filters_miss_after_an_annotation_update() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
@@ -203,8 +266,13 @@ fn annotation_filters_miss_after_an_annotation_update() {
     assert_eq!(resolve_count(), 1);
 
     update(&store, id, 1, Some("critical"), None, None);
-    let after = query(&store, id, priority, 0, PAGE);
+    let after = query(&store, id, priority.clone(), 0, PAGE);
     assert_eq!(row_ids(&after), vec![1]);
+    assert_eq!(resolve_count(), 2);
+
+    update(&store, id, 1, Some("suspicious"), Some("kept"), None);
+    let kept = query(&store, id, priority, 0, PAGE);
+    assert_eq!(kept.rows[0].flag, "suspicious");
     assert_eq!(resolve_count(), 2);
 
     let bookmarked = QuerySpec {
