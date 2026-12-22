@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatCount } from "../../utils/formatCount";
   import Icon from "../Icon.svelte";
+  import TimeColumnOptions from "./TimeColumnOptions.svelte";
   import { createPanelRequest } from "../../panelRequest";
   import { createEventDispatcher, onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
@@ -326,17 +327,7 @@
     <label class="group-time-column" title="Missing and invalid timestamps are excluded from the first and last times. All matching rows count.">
       Time column
       <select aria-label="Group time column" bind:value={timeColumn}>
-        <option value="">No time range</option>
-        {#if timeChoices.inferred.length}
-          <optgroup label="Datetime columns">
-            {#each timeChoices.inferred as name}<option value={name}>{$columnLabels.get(name) ?? name}</option>{/each}
-          </optgroup>
-        {/if}
-        {#if timeChoices.other.length}
-          <optgroup label="Other columns — interpret as datetime">
-            {#each timeChoices.other as name}<option value={name}>{$columnLabels.get(name) ?? name}</option>{/each}
-          </optgroup>
-        {/if}
+        <TimeColumnOptions choices={timeChoices} labels={$columnLabels} empty="No time range" />
       </select>
     </label>
   {/if}

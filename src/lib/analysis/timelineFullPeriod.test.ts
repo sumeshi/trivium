@@ -278,9 +278,9 @@ for(const source of ['timeline','time-analysis']){
  assert.equal(project.$capture_state().pendingFilters,null);
  workspace.goBack();await submitSearch();
  assert.deepEqual(get(workspace.appliedFilters),before);
- await state().selectColumn('Created');
+ assert.equal(state().column,'Created','Back follows the restored interval');
  await state().selectColumn('Modified');
- assert.deepEqual(get(workspace.conditionPayload),before.condition,'history ranges are no longer live selections');
+ assert.deepEqual(get(workspace.conditionPayload),independent,'switching replaces only this panel’s restored interval');
  workspace.filterByRange('Modified','2026-02-01','2026-02-02',source);
  workspace.patchCondition(get(workspace.conditionTree).children.at(-1).children[0].id,{value:'2026-02-02'});
  const edited=get(workspace.conditionPayload);

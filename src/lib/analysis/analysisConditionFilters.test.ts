@@ -324,7 +324,7 @@ test("removing an owned range or changing the surrounding OR expression retires 
   assert.deepEqual(get(state.conditionPayload), { kind: "and", children: [userExpression, range("Timestamp", "e", "f")] });
 });
 
-test("history and preset restoration reset range ownership even when restored node IDs match", () => {
+test("presets reset range ownership even when restored node IDs match", () => {
   const state = createConditionState();
   state.filterByRange("Timestamp", "a", "b");
   const saved = structuredClone(get(state.conditionTree));

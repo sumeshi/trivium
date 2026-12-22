@@ -231,7 +231,7 @@ export function createConditionState(scope: {
 
   const conditionTree = {
     subscribe: tree.subscribe,
-    // History and presets restore predicates without giving panels permission to replace them.
+    // Presets supply rules. Only workspace snapshots can restore panel selections.
     set: (root: EditorGroup) => setTree(root, false),
     update(update: (root: EditorGroup) => EditorGroup): void {
       tree.update((root) => {
@@ -245,8 +245,8 @@ export function createConditionState(scope: {
     },
   };
 
-  function activePeriod(source: string): { id: string; column: string } | null {
-    const node = get(tree).children.find(child => child.type === "group" && child.period?.owner === source);
+  function activePeriod(source: string, root = get(tree)): { id: string; column: string } | null {
+    const node = root.children.find(child => child.type === "group" && child.period?.owner === source);
     return node?.type === "group" && node.period ? { id: node.id, column: node.period.column } : null;
   }
 

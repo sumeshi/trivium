@@ -34,7 +34,7 @@ def verify_investigation(web, data, root, evidence):
         cases.append(web.command("create_project", {"path": str(path)})["meta"])
     first, second = cases
     undated = root / f"vpn-{uuid.uuid4().hex}.csv"
-    undated.write_text("account,ip\ntoken-x7,192.0.2.1\nother,192.0.2.2\n", encoding="utf-8")
+    undated.write_text("account,ip,mixed\ntoken-x7,192.0.2.1,2026-01-02T00:00:00Z\nother,192.0.2.2,invalid\n", encoding="utf-8")
     vpn = web.command("create_project", {"path": str(undated)})["meta"]
     cases.append(vpn)
     open_project(web, vpn["name"])
@@ -194,9 +194,17 @@ def verify_investigation(web, data, root, evidence):
     web.tap(web.node(".investigation .controls label input"))
     count(5)
     preview(second, 2, "999/1000", "", "2")
+    assert web.script("""
+      return [...document.querySelectorAll('.investigation select option')].filter(o=>o.value).map(o=>o.textContent).sort()
+    """) == ["time", "when"], "Only inferred columns are populated before choosing a log"
+    mixed = f'.investigation select[aria-label="Time column for {undated.name}"]'
+    web.script("arguments[0].focus()", web.node(mixed))
+    web.choose(mixed, vpn["columns"][2]["id"])
+    count(6)
+    web.choose(mixed, "")
+    count(5)
     web.tap(web.node(".investigation .controls label input"))
     count(4)
-    assert web.script("return [...document.querySelectorAll('.investigation select option')].map(o=>o.textContent).sort()") == ["time", "when"]
     picker = f'#event-columns-{second["id"]}'
     trigger = f'[aria-controls="event-columns-{second["id"]}"]'
     assert web.script("return document.querySelector(arguments[0]).textContent.trim()", trigger) == "999/1000"

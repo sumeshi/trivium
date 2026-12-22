@@ -12,7 +12,6 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
-    analysis::{datetime::DateTimeFormat, temporal::datetime_value_nanos},
     error::AppError,
     export::headers::GeneratedHeaders,
     jobs::JobContext,
@@ -24,7 +23,10 @@ use crate::{
     value_utils::{anyvalue_text, json_kind},
 };
 
-use super::{cell::get_cell_with_meta, derived_csv, query::cancellable_order};
+use super::{
+    derived_csv,
+    surround::{surrounding_indices, SurroundMode},
+};
 
 const CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
     bytes: 64 * 1024 * 1024,
@@ -61,23 +63,13 @@ pub fn open_nearby_csv(
     let (source, _) = store.project_data(&payload.project_id)?;
     derived_csv::check_datetime_formats(&source, &payload.expected_datetime_formats)?;
     let column = source.require_column(&payload.column_id)?;
-    let datetime_format = source.datetime_format(&column.id)?;
-    let anchor = get_cell_with_meta(store, &source, payload.row_index, &column.id, job)?
-        .datetime_nanos
-        .and_then(|value| value.parse::<i64>().ok())
-        .ok_or_else(|| {
-            AppError::Message("This row has no valid datetime in the chosen column.".into())
-        })?;
-    let radius = i128::from(payload.minutes) * 60_000_000_000;
-    let lower = (i128::from(anchor) - radius).max(i128::from(i64::MIN)) as i64;
-    let upper = (i128::from(anchor) + radius).min(i128::from(i64::MAX)) as i64;
-    let path = store.project_dir(&source.id).join("data.parquet");
-    let rows = nearby_rows(
-        &path,
-        &column.id,
-        datetime_format.as_ref(),
-        lower,
-        upper,
+    let rows = surrounding_indices(
+        store,
+        &source,
+        column,
+        payload.row_index,
+        SurroundMode::Window,
+        u64::from(payload.minutes) * 60,
         job,
     )?;
     let source_row = payload.row_index + 1;
@@ -186,51 +178,6 @@ pub(super) fn open_source_rows(
     };
     store.attach_origins(&result.meta.id, origins)?;
     Ok(result)
-}
-
-fn nearby_rows(
-    path: &Path,
-    column: &str,
-    datetime_format: Option<&DateTimeFormat>,
-    lower: i64,
-    upper: i64,
-    job: &JobContext,
-) -> Result<Vec<usize>, AppError> {
-    let mut reader =
-        ProjectBatchReader::open(path, &[column.to_owned()]).map_err(AppError::from)?;
-    let total = reader.total_rows();
-    let mut matches = Vec::new();
-    while let Some(batch) = reader.next_with_job(job) {
-        let batch = batch.map_err(AppError::from)?;
-        let series = batch
-            .frame
-            .column(column)
-            .context("failed to read nearby datetime column")?;
-        for index in 0..batch.frame.height() {
-            if index.is_multiple_of(1024) {
-                job.check_cancelled()?;
-            }
-            let value = series
-                .get(index)
-                .context("failed to read nearby datetime value")?;
-            if let Some(nanos) = datetime_value_nanos(&value, datetime_format)
-                .filter(|n| (lower..=upper).contains(n))
-            {
-                matches.push((nanos, batch.offset + index));
-            }
-        }
-        job.report_progress(
-            (batch.offset + batch.frame.height()) as u64,
-            Some(total as u64),
-            Some("Finding nearby events".into()),
-        );
-    }
-    let order = cancellable_order(
-        matches.len(),
-        |a, b| matches[a].cmp(&matches[b]),
-        || job.check_cancelled(),
-    )?;
-    Ok(order.into_iter().map(|index| matches[index].1).collect())
 }
 
 fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {

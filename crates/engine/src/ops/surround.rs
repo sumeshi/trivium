@@ -1,17 +1,19 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::analysis::{
-    infer::{dtype_kind, ColumnKind, KindFlags},
-    temporal::datetime_value_nanos,
-};
+use crate::analysis::temporal::datetime_value_nanos;
 use crate::error::AppError;
 use crate::jobs::JobContext;
+use crate::models::{ColumnMeta, ProjectMeta};
 use crate::project_io::ProjectBatchReader;
 use crate::store::ProjectsStore;
+use anyhow::Context;
 
 pub use super::rows::AnalysisRowsResponse as SurroundingRowsResponse;
-use super::{analysis_data::analysis_values, rows::AnalysisRequest};
+use super::{
+    analysis_data::analysis_values, cell::get_cell_with_meta, query::cancellable_order,
+    rows::AnalysisRequest,
+};
 
 /// `neighbors` takes `count` parsed rows before and after the anchor in time order.
 /// `window` takes parsed rows within `count` seconds of the anchor, inclusive.
@@ -31,11 +33,6 @@ pub struct SurroundingRowsPayload {
     pub column: String,
     pub mode: SurroundMode,
     pub count: u64,
-}
-
-struct TimedRow {
-    index: usize,
-    nanos: i64,
 }
 
 /// Full rows around one anchor, including hidden columns, ordered by `column`.
@@ -65,81 +62,84 @@ pub fn surrounding_rows_page(
     } = request;
     job.check_cancelled()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
-    let parquet_path = store.project_dir(&meta.id).join("data.parquet");
     let field = meta.require_column(&payload.column)?;
-    let column = &field.id;
-    let datetime_format = meta.datetime_format(column)?;
-    let mut reader = ProjectBatchReader::open(&parquet_path, std::slice::from_ref(column))
-        .map_err(AppError::from)?;
-    if payload.row_index >= reader.total_rows() {
+    let rows = surrounding_indices(
+        store,
+        &meta,
+        field,
+        payload.row_index,
+        payload.mode,
+        payload.count,
+        job,
+    )?;
+    page.read(store, &meta, rows.len(), rows.into_iter(), job)
+}
+
+pub(super) fn surrounding_indices(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    field: &ColumnMeta,
+    row_index: usize,
+    mode: SurroundMode,
+    count: u64,
+    job: &JobContext,
+) -> Result<Vec<usize>, AppError> {
+    if row_index >= meta.total_records {
         return Err(AppError::Message("Row not found.".into()));
     }
-    let mut timed = Vec::new();
-    let mut kind = None;
-    let mut inferred = KindFlags::default();
+    let invalid_anchor =
+        || AppError::Message("This row has no valid datetime in the chosen column.".into());
+    let format = meta.datetime_format(&field.id)?;
+    let window = match mode {
+        SurroundMode::Neighbors => None,
+        SurroundMode::Window => {
+            let anchor = get_cell_with_meta(store, meta, row_index, &field.id, job)?
+                .datetime_nanos
+                .and_then(|value| value.parse::<i64>().ok())
+                .ok_or_else(invalid_anchor)?;
+            Some((anchor, count.saturating_mul(1_000_000_000)))
+        }
+    };
+    let path = store.project_dir(&meta.id).join("data.parquet");
+    let mut reader =
+        ProjectBatchReader::open(&path, std::slice::from_ref(&field.id)).map_err(AppError::from)?;
+    let mut matches = Vec::new();
     while let Some(batch) = reader.next_with_job(job) {
         let batch = batch.map_err(AppError::from)?;
         let series = analysis_values(&batch.frame, field)?;
-        kind = datetime_format
-            .as_ref()
-            .map(|_| ColumnKind::Datetime)
-            .or_else(|| dtype_kind(series.dtype()));
         for index in 0..series.len() {
-            if index % 1024 == 0 {
+            if index.is_multiple_of(1024) {
                 job.check_cancelled()?;
             }
-            if let Ok(value) = series.get(index) {
-                if kind.is_none() {
-                    inferred.observe(&value);
-                }
-                if let Some(nanos) = datetime_value_nanos(&value, datetime_format.as_ref()) {
-                    timed.push(TimedRow {
-                        index: batch.offset + index,
-                        nanos,
-                    });
+            let value = series.get(index).context("failed to read timestamp")?;
+            if let Some(time) = datetime_value_nanos(&value, format.as_ref()) {
+                if window.is_none_or(|(anchor, radius)| time.abs_diff(anchor) <= radius) {
+                    matches.push((time, batch.offset + index));
                 }
             }
         }
         job.report_progress(
             (batch.offset + batch.frame.height()) as u64,
             Some(reader.total_rows() as u64),
-            Some("Reading surrounding timestamps".into()),
+            Some("Finding nearby events".into()),
         );
     }
-    if kind.unwrap_or_else(|| inferred.finish()) != ColumnKind::Datetime {
-        return Err(AppError::Message("Column is not datetime.".into()));
+    let mut order = cancellable_order(
+        matches.len(),
+        |a, b| matches[a].cmp(&matches[b]),
+        || job.check_cancelled(),
+    )?;
+    if let SurroundMode::Neighbors = mode {
+        let anchor = order
+            .iter()
+            .position(|&i| matches[i].1 == row_index)
+            .ok_or_else(invalid_anchor)?;
+        let count = usize::try_from(count).unwrap_or(usize::MAX);
+        order.truncate(anchor.saturating_add(count).saturating_add(1));
+        order.drain(..anchor.saturating_sub(count));
     }
-    job.check_cancelled()?;
-    timed.sort_unstable_by(|left, right| {
-        left.nanos
-            .cmp(&right.nanos)
-            .then(left.index.cmp(&right.index))
-    });
-    job.check_cancelled()?;
-    let anchor_at = timed
-        .iter()
-        .position(|row| row.index == payload.row_index)
-        .ok_or_else(|| AppError::Message("Anchor row has no datetime.".into()))?;
-    let selected = match payload.mode {
-        SurroundMode::Neighbors => {
-            let count = usize::try_from(payload.count).unwrap_or(usize::MAX);
-            let start = anchor_at.saturating_sub(count);
-            let end = anchor_at.saturating_add(count).min(timed.len() - 1);
-            &timed[start..=end]
-        }
-        SurroundMode::Window => {
-            let anchor = i128::from(timed[anchor_at].nanos);
-            let window = i128::from(payload.count) * 1_000_000_000;
-            let start = timed.partition_point(|row| i128::from(row.nanos) < anchor - window);
-            let end = timed.partition_point(|row| i128::from(row.nanos) <= anchor + window);
-            &timed[start..end]
-        }
-    };
-    page.read(
-        store,
-        &meta,
-        selected.len(),
-        selected.iter().map(|row| row.index),
-        job,
-    )
+    for i in &mut order {
+        *i = matches[*i].1;
+    }
+    Ok(order)
 }

@@ -12,6 +12,7 @@ use trivium_engine::{
         nearby::{open_nearby_csv, OpenNearbyCsvPayload},
         projects::{create_project, is_temporary_project, list_projects, CreateProjectPayload},
         rows::QuerySpec,
+        surround::{surrounding_rows, SurroundMode, SurroundingRowsPayload},
     },
     storage::{load_flags, save_flags},
     store::ProjectsStore,
@@ -234,6 +235,35 @@ impl Case {
         );
         assert_eq!(self.store.staging_root().read_dir().unwrap().count(), 0);
     }
+}
+
+#[test]
+fn surround_uses_parseable_values_in_mixed_columns_and_breaks_ties_by_row() {
+    let case = Case::new();
+    let around = |mode, count| {
+        surrounding_rows(
+            &case.store,
+            SurroundingRowsPayload {
+                project_id: case.id,
+                column: case.columns["time"].clone(),
+                row_index: 0,
+                mode,
+                count,
+            },
+        )
+        .unwrap()
+        .rows
+        .into_iter()
+        .map(|row| row.row_index)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(around(SurroundMode::Window, 300), [1, 9, 0, 8, 3, 4]);
+    assert_eq!(around(SurroundMode::Window, 0), [0, 8]);
+    assert_eq!(around(SurroundMode::Neighbors, 1), [9, 0, 8]);
+    assert_eq!(
+        around(SurroundMode::Window, u64::MAX),
+        [2, 1, 9, 0, 8, 3, 4, 5]
+    );
 }
 
 #[test]

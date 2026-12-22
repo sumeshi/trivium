@@ -1462,7 +1462,10 @@ ts,note,secret
             count: 1,
         },
     );
-    assert!(not_time.unwrap_err().to_string().contains("not datetime"));
+    assert!(not_time
+        .unwrap_err()
+        .to_string()
+        .contains("no valid datetime"));
     let missing = ops::surround::surrounding_rows(
         &store,
         SurroundingRowsPayload {

@@ -49,13 +49,17 @@ test("timeline prefers a visible timestamp and leaves logs with only hidden time
   const log = await configureLog(api, tab, kinds);
   assert.equal(log.time, "received");
   assert.equal(log.enabled, true);
-  assert.deepEqual(log.times, ["sent", "received"]);
+  assert.deepEqual(log.times, { inferred: ["sent", "received"], other: ["message"] });
   log.hidden.clear();
   assert.deepEqual(tab.view.hiddenColumns, ["sent"]);
   tab.view.hiddenColumns.push("received");
   const hidden = await configureLog(api, tab, kinds);
   assert.equal(hidden.enabled, false);
   assert.equal(hidden.time, "sent");
+  const mixed = await configureLog(api, tab, { sent: "string" });
+  assert.equal(mixed.enabled, false);
+  assert.equal(mixed.time, "");
+  assert.deepEqual(mixed.times.other, ["sent", "received", "message"]);
 });
 
 test("bulk event field changes preserve the excluded time column's visibility", () => runSvelteTest(String.raw`
@@ -198,7 +202,7 @@ try {
   const {get}=await import('svelte/store');
   assert.equal(get(state().preview.get('retry')).error,'read failed');
   assert.deepEqual(reads,['first','retry','last']);
-  assert.deepEqual(state().sources[0].times,['t','u']);
+  assert.deepEqual(state().sources[0].times.inferred,['t','u']);
   state().submit();assert.equal(submitted,undefined);
   panel.$set({sources:state().sources.map(s=>s.id==='retry'?{...s,time:'u'}:s)});
   await tick();await timer();await tick();

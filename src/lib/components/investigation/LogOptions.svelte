@@ -9,6 +9,7 @@
   import { createLatestRequest } from '../../utils/latestRequest';
   import Icon from '../Icon.svelte';
   import TemporaryIcon from '../TemporaryIcon.svelte';
+  import TimeColumnOptions from '../analysis/TimeColumnOptions.svelte';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
   import { useWorkspace } from '../../workspace/context';
 
@@ -21,6 +22,7 @@
   const request = createLatestRequest();
   let loading = true, within = true;
   let sources: LogSource[] = [];
+  let choosingTime = '';
   let unavailable: { name: string; error: string }[] = [];
   let preview = logResults([]);
   let countFailed = false;
@@ -124,13 +126,16 @@
               </label>
             </td>
             <td>
-              {#if log.times.length}
-                <select aria-label={`Time column for ${log.name}`} bind:value={log.time} title={log.labels.get(log.time)}>
-                  {#each log.times as id}<option value={id}>{log.labels.get(id)}</option>{/each}
-                </select>
-              {:else}
-                <span class="no-time" title="Set a datetime format in the source tab to include this log.">No datetime column</span>
-              {/if}
+              <select aria-label={`Time column for ${log.name}`} value={log.time} title={log.labels.get(log.time)}
+                on:pointerdown={() => choosingTime = log.id} on:focus={() => choosingTime = log.id}
+                on:change={event => {
+                  const next = event.currentTarget.value;
+                  if (!next || !log.time) log.enabled = !!next;
+                  log.time = next;
+                }}>
+                <TimeColumnOptions choices={log.times} labels={log.labels}
+                  showOther={choosingTime === log.id || (!!log.time && !log.times.inferred.includes(log.time))} />
+              </select>
             </td>
             {#if literal}<td class="count">{log.matchCount?.toLocaleString() ?? '—'}</td>{/if}
             <td class="count events">{input?.expectedCount.toLocaleString() ?? '—'}</td>
@@ -170,7 +175,6 @@
   th:last-child { width: 126px; }
   td label, select { max-width: 100%; }
   select { width: 100%; height: 28px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); color: var(--fg); padding: 0 5px; }
-  .no-time { color: var(--muted); }
   label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .applied { display: inline-flex; flex: none; color: var(--accent); }
   .primary { margin-left: auto; }

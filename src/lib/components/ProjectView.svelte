@@ -550,7 +550,7 @@
     // A restore recorded for another project must not rewrite this project's view.
     if ($historyRestore.projectId === $currentProjectId) {
       const previous = JSON.stringify(get(conditionPayload));
-      conditionTree.set(cloneTree($historyRestore.tree));
+      workspace.restoreViewConditions(cloneTree($historyRestore.tree));
       workspace.restoreGroupFilter($historyRestore.groupFilter);
       if (previous === JSON.stringify(get(conditionPayload))) {
         applyingHistory = null;

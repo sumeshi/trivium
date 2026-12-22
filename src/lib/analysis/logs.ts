@@ -92,10 +92,10 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
   const labels = columnPickerLabels(log.columnsMeta);
   const columns = displayColumnOrder(ids, view?.columnOrder ?? []);
   const hidden = new Set(view?.hiddenColumns);
-  const times = datetimeAnalysisColumns(columns, kinds).inferred;
-  const visibleTime = times.find(id => !hidden.has(id));
+  const times = datetimeAnalysisColumns(columns, kinds);
+  const visibleTime = times.inferred.find(id => !hidden.has(id));
   return {
-    ...log, filters, columns, labels, hidden, times, time: visibleTime ?? times[0] ?? "",
+    ...log, filters, columns, labels, hidden, times, time: visibleTime ?? times.inferred[0] ?? "",
     enabled: !!visibleTime && isSourceLog(log),
     filterSummary: describeAppliedFilters(filters, labels),
   };
