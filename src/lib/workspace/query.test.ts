@@ -395,6 +395,27 @@ test("replacing a jump frees its slot without dropping a page shared with anothe
   await finish();
 });
 
+test("replacing a jump that reused a running prefetch releases its slot before the old reply", async () => {
+  const { workspace, queries, show, calls, cancelled, pages, finish } = setup();
+  workspace.queryCountKnown.set(true);
+  show(5);
+  await settle();
+  const old = queries.requestViewportPage(6);
+  assert.deepEqual(pages(), [5, 6]);
+  show(25);
+  queries.cancelLookup();
+  let release: (() => void) | undefined;
+  const next = queries.runLookup(() => true, () => new Promise<void>(resolve => { release = resolve; }));
+  await settle();
+  assert.deepEqual(cancelled, [calls[1].args.requestId]);
+  assert.ok(release, "the new lookup starts before either page replies");
+  calls[1].resolve();
+  release();
+  await Promise.all([old, next]);
+  assert.ok(!get(workspace.loadedPages).has(6));
+  await finish();
+});
+
 test("original-row lookups take the next slot ahead of queued viewport pages", async () => {
   const { queries, show, calls, pages, finish } = setup();
   void queries.requestPage(0);

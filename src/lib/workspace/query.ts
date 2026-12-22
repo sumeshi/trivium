@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
 import type { Backend, QueryProjectRowsResponse } from "../backend";
-import type { QueryFilters } from "../types";
+import type { QueryFilters, QuerySpec } from "../types";
 import { fittedPageSize, projectedPageSize } from "../table/pageCache.ts";
 import { PREFETCH_PAGES, normalizeRow } from "../table/state.ts";
 import { errorMessage, isJobLimitError } from "../errors.ts";
@@ -181,9 +181,9 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (get(workspace.selectedCount) > 0 && !get(workspace.selectionNeedsValidation)) invalidateSelection();
   };
 
-  const loadPage = async (
-    pageIndex: number, force = false, owner: PageRequest["owner"] = "explicit", observe?: PageObserver,
-  ): Promise<void> => {
+  const loadPage = async (pageIndex: number, {
+    force = false, owner = "explicit", observe, initial,
+  }: { force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver; initial?: QueryProjectRowsResponse } = {}): Promise<void> => {
     const detail = get(workspace.projectDetail);
     if (disposed || !detail || pageReadsPaused()) return;
     const page = Math.max(0, Math.floor(pageIndex));
@@ -231,13 +231,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               const selectionToCheck = get(workspace.selectionNeedsValidation)
                 ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
               timing?.mark("dispatched");
-              const read = reads.run(key, options.backend, (requestId) =>
+              const read = initial && !attempt ? Promise.resolve(initial) : reads.run(key, options.backend, (requestId) =>
                 options.backend.queryProjectRows({
                   ...payload, requestId,
                   ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
                     ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
                 }));
-              const response = request.owner === "jump" ? await waitForJump(request, read) : await read;
+              // A running prefetch can become a jump before the reply arrives.
+              const response = request.owner === "explicit" ? await read : await waitForJump(request, read);
               if (!response || request.cancelled || !isCurrent()) return true;
               timing?.mark("responded");
               const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(response.annotation_revision);
@@ -331,18 +332,30 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     workspace.pendingPages.update((pending) => new Set([...pending, key]));
     return request.promise;
   };
-  const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, force);
+  const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, { force });
+  const runLookup = <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>
+    withSlot(isCurrent, () => waitForJump(lookup, reads.run(lookup.key, options.backend, run)));
+  const readContextPage = async (projectId: string, query: QuerySpec, position: number, isCurrent: () => boolean) => {
+    const pageColumns = get(workspace.pageColumns);
+    const limit = sizeForProjection();
+    const offset = Math.floor(position / limit) * limit;
+    const fresh = workspace.beginAnnotationRead(projectId);
+    const page = await runLookup(isCurrent, requestId => options.backend.queryProjectRows({
+      ...query, projectId, requestId, offset, limit, pageColumns,
+    }));
+    return page && { page, current: () => fresh(page.annotation_revision) && pageColumns === get(workspace.pageColumns) };
+  };
   const readRowAtPosition = async (position: number) => {
-    let delivered: { rowIndex: number | undefined; annotationRevision: number } | undefined;
+    let delivered: { rowIndex: number | undefined; bookmarked: boolean; annotationRevision: number } | undefined;
     const query = revision;
     let epoch: number;
     do {
       epoch = pageEpoch;
-      await loadPage(workspace.pageAt(position), true, "jump", response => {
-        delivered = {
-          rowIndex: response.rows[position - response.offset]?.row_index,
-          annotationRevision: response.annotation_revision,
-        };
+      await loadPage(workspace.pageAt(position), {
+        force: true, owner: "jump", observe: response => {
+          const row = response.rows[position - response.offset];
+          delivered = { rowIndex: row?.row_index, bookmarked: !!row?.bookmarked, annotationRevision: response.annotation_revision };
+        },
       });
       // Resizing pages and scrolling horizontally preserve result membership.
     } while (!delivered && query === revision && pageEpoch !== epoch);
@@ -352,7 +365,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     // A new viewport outside the loaded or scheduled pages gets the slots
     // before speculative neighbors, both on open and after navigation.
     if (!wantedPages.has(page) && !get(workspace.loadedPages).has(page)) deferredPrefetch = { page };
-    return loadPage(page, false, get(workspace.queryCountKnown) ? "jump" : "explicit");
+    return loadPage(page, { owner: get(workspace.queryCountKnown) ? "jump" : "explicit" });
   };
 
   const ensureRangeLoaded = (start: number, end: number) => {
@@ -392,7 +405,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       if (pending) {
         if (pending.owner === "viewport") pending.priority = priority;
       } else if (!failedPages.has(page) && !large.has(page) && !loaded.has(page)) {
-        void loadPage(page, false, "viewport");
+        void loadPage(page, { owner: "viewport" });
         const request = pageRequests.get(key);
         if (request) request.priority = priority;
       }
@@ -431,7 +444,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     }
   };
 
-  const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number): Promise<void> => {
+  const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number,
+    initial?: QueryProjectRowsResponse): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
     const sameScope = signatureFor(filters) === signature;
     if (!force && sameScope) return Promise.resolve();
@@ -454,7 +468,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       if (body) { body.scrollTop = 0; body.scrollLeft = 0; }
       if (header) header.scrollLeft = 0;
     }
-    return requestPage(workspace.pageAt(row), true);
+    return loadPage(workspace.pageAt(initial?.offset ?? row), { force: true, initial });
   };
 
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {
@@ -537,8 +551,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       }
       discardStaleWaiters();
     },
-    runLookup: <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>
-      withSlot(isCurrent, () => waitForJump(lookup, reads.run(lookup.key, options.backend, run))),
+    runLookup, readContextPage,
   };
 }
 

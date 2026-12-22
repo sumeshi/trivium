@@ -1,15 +1,15 @@
 import { derived, get, writable } from "svelte/store";
-import type { Backend } from "../backend";
+import type { Backend, QueryProjectRowsResponse } from "../backend";
 import type { WorkspaceController } from "./controller";
 import type { WorkspaceQuery } from "./query";
 import { clampRow, logicalRowAt, scrollTopForRow } from "../table/virtualScroll.ts";
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
 import { waitForAnnotationWrites } from "../annotations/annotationWrites.ts";
-import { annotationChangeAffectsResult } from "./annotations.ts";
 import { createLatestRequest } from "../utils/latestRequest.ts";
 
 export type RowLocation = { rowIndex: number; bookmark: boolean };
+type ShowContext = (top: number, page: QueryProjectRowsResponse) => Promise<void>;
 
 interface NavigationOptions {
   backend: Backend;
@@ -68,7 +68,7 @@ export function createWorkspaceNavigation(
     ([filters]) => queries.signatureFor(filters));
 
   const jumpToOriginalRow = async (number: number | undefined,
-    { showContext, source }: { showContext?: (top: number) => Promise<void>; source?: boolean } = {}) => {
+    { showContext, source }: { showContext?: ShowContext; source?: boolean } = {}) => {
     if (disposed || !options.isReady() || options.isFilterPending()) return;
     const status = get(workspace.resultStatus);
     if (status === "pending" || (status === "unavailable" && !source)) return;
@@ -84,12 +84,12 @@ export function createWorkspaceNavigation(
       sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
     };
     const rowIndex = number - 1;
+    const missingBookmark = () => options.notify(`Row ${number.toLocaleString()} is no longer bookmarked.`);
     const contextQuery = showContext ? { ...query, bookmarkedOnly: false } : query;
-    const readsAnnotations = showContext ? annotationChangeAffectsResult(contextQuery) : workspace.resultDependsOnAnnotations();
+    const readsAnnotations = !!showContext || workspace.resultDependsOnAnnotations();
     let liveScope = "";
     const unsubscribe = inputScope.subscribe(value => { liveScope = value; });
     let signature = liveScope;
-    const bookmarkRevision = workspace.annotationRevision();
     const generation = get(workspace.viewGeneration);
     let revision = queries.revision;
     const ticket = requests.next();
@@ -106,36 +106,39 @@ export function createWorkspaceNavigation(
     locatingRow.set(true);
     try {
       if (showContext) await waitForAnnotationWrites(projectId);
-      let contextOpened = false;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!isCurrent()) return;
         // A cancelled or failed search has no positions. Read the source row directly.
         const result = status === "unavailable" ? null : await queries.runLookup(isCurrent, requestId =>
           options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
         if (result === undefined || !isCurrent()) return;
-        if ((showContext || readsAnnotations) && !workspace.isAnnotationRevisionCurrent(result?.annotation_revision)) continue;
+        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(result?.annotation_revision)) continue;
         const position = result?.position ?? null;
-        const openContext = showContext && query.bookmarkedOnly && !contextOpened;
-        // The context query omits the bookmark filter. Recheck only if the list may be stale.
-        if (showContext && result && position !== null && result.annotation_revision !== bookmarkRevision) {
-          const page = await readOriginal([]);
-          if (!page || !isCurrent()) return;
-          if (!workspace.isAnnotationRevisionCurrent(page.annotation_revision)) continue;
-          if (!page.rows[0]?.bookmarked) {
+        const openContext = showContext && get(workspace.bookmarkedOnly);
+        let reload: Promise<void> | undefined;
+        if (openContext && result && position !== null) {
+          // Verify the actual destination before changing the filter or clearing selection.
+          const context = await queries.readContextPage(projectId, contextQuery, position, isCurrent);
+          if (!context || !isCurrent()) return;
+          const { page } = context;
+          const row = page.rows[position - page.offset];
+          if (!context.current() || page.annotation_revision < result.annotation_revision ||
+              row?.row_index !== rowIndex || page.result_token !== result.result_token) continue;
+          if (!row.bookmarked) {
             workspace.refreshAnnotations(page.annotation_revision);
-            options.notify(`Row ${number.toLocaleString()} is no longer bookmarked.`);
+            missingBookmark();
             return;
           }
-          if (page.annotation_revision !== result.annotation_revision) continue;
-        }
-        if (result && (openContext ? position !== null : result.result_token !== get(workspace.resultToken))) {
+          reload = showContext(centeredTop(position), page);
+        } else if (!openContext && result && result.result_token !== get(workspace.resultToken)) {
           const top = position === null ? rowOffset() : centeredTop(position);
-          const reload = openContext ? showContext(top) : queries.applyFilters(get(workspace.appliedFilters), false, true, top);
+          reload = queries.applyFilters(get(workspace.appliedFilters), false, true, top);
+        }
+        if (reload && result) {
           revision = queries.revision;
           signature = liveScope;
           await reload;
           if (!isCurrent() || !get(workspace.queryCountKnown) || get(workspace.queryError)) return;
-          contextOpened = true;
           if (result.result_token !== get(workspace.resultToken)) continue;
         }
         if (!result || position === null) {
@@ -157,12 +160,18 @@ export function createWorkspaceNavigation(
           && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
             || get(workspace.positionToRowIndex).get(position) !== rowIndex);
         const needsPageCheck = checkPosition || result.annotation_revision > workspace.annotationRevision();
+        let bookmarked = get(workspace.rowsCache).get(rowIndex)?.bookmarked;
         if (needsPageCheck) {
           // An in-flight page must meet the same revision as the lookup it serves.
           workspace.observeAnnotationRevision(result.annotation_revision);
           const delivered = await queries.readRowAtPosition(position);
           if (!delivered || !isCurrent()) return;
           if (delivered.rowIndex !== rowIndex || !workspace.isAnnotationRevisionCurrent(delivered.annotationRevision)) continue;
+          bookmarked = delivered.bookmarked;
+        }
+        if (showContext && !bookmarked) {
+          missingBookmark();
+          return;
         }
         scrollToRow(position, true, needsPageCheck);
         if (showContext || source) location.set({ rowIndex, bookmark: !!showContext });
@@ -191,7 +200,7 @@ export function createWorkspaceNavigation(
     locatingRow, location, rowOffset, applyScrollOffset, cancelLookup,
     jumpToEnteredRow: (number: number | undefined) => jumpToOriginalRow(number),
     jumpToSourceRow: (rowIndex: number) => jumpToOriginalRow(rowIndex + 1, { source: true }),
-    jumpToBookmark: (rowIndex: number, showContext: (top: number) => Promise<void>) => jumpToOriginalRow(rowIndex + 1, { showContext }),
+    jumpToBookmark: (rowIndex: number, showContext: ShowContext) => jumpToOriginalRow(rowIndex + 1, { showContext }),
     jumpToFirstRow: () => jumpToBoundary(false),
     jumpToLastRow: () => jumpToBoundary(true),
   };

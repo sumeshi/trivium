@@ -350,7 +350,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
     queryProjectRows: async ({ offset = 0 }) => response(offset,
       Array.from({ length: Math.min(PAGE_SIZE, total - offset) }, (_, index) => {
         const position = offset + index;
-        return row(position === 267 ? 100 : position);
+        return position === 267 ? { ...row(100), bookmarked: true } : row(position);
       }), total),
   }, "bookmark-context", total);
   workspace.observeAnnotationRevision(0);
@@ -368,12 +368,12 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   });
 
   let restoredTop = -1;
-  await navigation.jumpToBookmark(100, top => {
+  await navigation.jumpToBookmark(100, (top, page) => {
     restoredTop = top;
     workspace.bookmarkedOnly.set(false);
     return queries.applyFilters({
       ...filters("needle"), flagFilter: "critical", searchColumns: ["c1"], condition: get(workspace.conditionPayload),
-    }, false, false, top);
+    }, false, false, top, page);
   });
 
   const [{ requestId, ...lookup }] = lookups;
@@ -468,17 +468,15 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
   workspace.dispose();
 });
 
-test("a changed annotation revision rechecks only the destination before leaving bookmarked rows", async () => {
-  for (const bookmarked of [true, false]) {
+test("the destination page confirms a bookmark before leaving bookmarked rows, even after a matching lookup", async () => {
+  for (const [bookmarked, revision] of [[true, 2], [false, 2], [false, 1]] as const) {
     const id = "bookmark-updated";
     const lookup = deferred<LocateProjectRowResponse>();
+    const reads: number[] = [];
     const { workspace, queries, backend, errors } = setup({
       locateProjectRow: () => lookup.promise,
-      queryProjectRows: async ({ offset = 0, limit, pageColumns }) => {
-        if (limit === 1) {
-          assert.equal(offset, 500);
-          assert.deepEqual(pageColumns, []);
-        }
+      queryProjectRows: async ({ offset = 0, bookmarkedOnly }) => {
+        if (!bookmarkedOnly) reads.push(offset);
         return { ...response(offset, [{ ...row(offset), bookmarked }]), annotation_revision: 2 };
       },
     }, id);
@@ -490,14 +488,15 @@ test("a changed annotation revision rechecks only the destination before leaving
     const navigation = createWorkspaceNavigation(workspace, queries, {
       backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => errors.push(message),
     });
-    const moving = navigation.jumpToBookmark(500, top => {
+    const moving = navigation.jumpToBookmark(500, (top, page) => {
       workspace.bookmarkedOnly.set(false);
-      return queries.applyFilters(filters(), false, false, top);
+      return queries.applyFilters(filters(), false, false, top, page);
     });
     await settle();
     if (bookmarked) markAnnotationsChanged(id, { previousFlag: "", flag: "critical", bookmarked: false, bookmarkChanged: false, tagsChanged: false }, 2);
-    lookup.resolve({ position: 500, total_rows: 5199, total_filtered_rows: 5199, annotation_revision: 2 });
+    lookup.resolve({ position: 500, total_rows: 5199, total_filtered_rows: 5199, annotation_revision: revision });
     assert.equal(await moving, bookmarked ? true : undefined);
+    assert.deepEqual(reads, [500], "the verified context page is reused");
     assert.equal(get(workspace.bookmarkedOnly), !bookmarked);
     if (bookmarked) assert.deepEqual(errors, []);
     else {

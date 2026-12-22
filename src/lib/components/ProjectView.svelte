@@ -375,10 +375,10 @@
   const { locatingRow, location: rowLocation, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
   const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
   const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
-  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, top => {
+  const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, page) => {
     lastBookmarkedOnly = false;
     bookmarkedOnly.set(false);
-    return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top);
+    return applyFilters({ ...get(appliedFilters), bookmarkedOnly: false }, false, false, top, page);
   });
 
   const queueAnnotationRefresh = () => {
