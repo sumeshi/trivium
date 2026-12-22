@@ -268,7 +268,7 @@ try{
  pending=false;
  panel.$capture_state().jumpOccurrence(42);
  assert.deepEqual(jumps,[42]);
- panel.$set({openingResults:true,jumpReady:false});
+ panel.$set({analysisBusy:true,jumpReady:false});
  await flush();
  panel.$capture_state().openResults();
  panel.$capture_state().jumpOccurrence(42);

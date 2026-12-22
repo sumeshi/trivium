@@ -26,7 +26,7 @@
   export let sortBy: GroupSortKey = "count";
   export let sortDirection: GroupSortDirection = "desc";
   export let timeColumn = "";
-  export let openingResults = false;
+  export let analysisBusy = false;
   export let jumpReady = true;
   let panel: HTMLElement | null = null;
   let nextLevelSelect: HTMLSelectElement | undefined;
@@ -208,7 +208,7 @@
   }
 
   function openResults() {
-    if (treeScope && tree?.nodes.length && !openingResults && lastKey === requestKey) {
+    if (treeScope && tree?.nodes.length && !analysisBusy && lastKey === requestKey) {
       if (annotationResultPending()) {
         showToast("Wait for annotation changes to finish before opening groups.", "error");
         return;
@@ -267,8 +267,8 @@
         <Icon name="reload" size={14} />
       </button>
       <button type="button" class="icon-button" on:click={openResults}
-        disabled={openingResults || !tree?.nodes.length} aria-busy={openingResults}
-        aria-label="Open group results in a new tab" title={openingResults ? "Opening group results…" : "Open group results in a new tab"}>
+        disabled={analysisBusy || !tree?.nodes.length} aria-busy={analysisBusy}
+        aria-label="Open group results in a new tab" title={analysisBusy ? "Opening a results tab…" : "Open group results in a new tab"}>
         <Icon name="open" size={14} />
       </button>
     </div>

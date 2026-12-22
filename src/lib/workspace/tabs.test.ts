@@ -98,7 +98,7 @@ test("Recent appends unique tabs, checks duplicates within the batch and loads o
   const loaded: string[] = [], prompts: string[][] = [];
   const { backend, projects } = fixture({ loadProject: async id => { loaded.push(id); return detail(id); } });
   projects[0].meta.source_sha256 = projects[1].meta.source_sha256 = "a".repeat(64);
-  const controller = createProjectController(backend, undefined, async (...names) => {
+  const controller = createProjectController(backend, mode => mode === "explicit", async (...names) => {
     prompts.push(names);
     return prompts.length > 1;
   });

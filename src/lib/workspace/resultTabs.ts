@@ -10,13 +10,12 @@ import type { ProjectSummary } from '../types';
 import { showToast } from '../utils/toast.ts';
 import { acceptSave } from './saveDrain.ts';
 
-const labels = {
-  group: { failed: 'Could not open group results.', ready: 'Group results opened in a new tab.' },
-  logs: { failed: 'Could not open log results.', ready: 'Log results opened in a new tab.' },
-  nearby: { failed: 'Could not open nearby events.', ready: 'Nearby events opened in a new tab.' },
+type Pending = {
+  requestId: string;
+  projectId: string;
+  label: 'group results' | 'log results' | 'nearby events';
+  canActivate: () => boolean;
 };
-
-type Pending = { requestId: string; projectId: string; kind: keyof typeof labels; canActivate: () => boolean };
 
 interface Navigation {
   editsBlocked(): boolean;
@@ -53,10 +52,10 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     const activate = source ? selected === source.projectId && source.canActivate() : !selected && nav.canActivate();
     if (activate) {
       if (source) nav.captureActive();
-      const failure = source ? labels[source.kind].failed : 'Failed to open the extracted CSV.';
+      const failure = source ? `Could not open ${source.label}.` : 'Failed to open the extracted CSV.';
       if (!await nav.readProject(() => projects.selectProject(id), failure)) return;
     } else if (source) {
-      showToast(labels[source.kind].ready);
+      showToast(`Opened ${source.label} in a new tab.`);
     }
     if (!source) showToast(`Extracted CSV ready: ${result.meta.source_file_name || result.meta.name}`);
   }
@@ -71,21 +70,22 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     } catch (error) { report(errorMessage(error, 'Could not start extraction.')); }
   }
 
-  async function open(projectId: string, kind: Pending['kind'], generate: (id: string) => Promise<ProjectSummary>) {
+  async function open(projectId: string, label: Pending['label'], generate: (id: string) => Promise<ProjectSummary>) {
     if (nav.editsBlocked() || !isOpen(projectId)) return;
     if (get(pending)) return report('Wait for the current results tab to finish opening.');
-    const job = { projectId, kind, requestId: crypto.randomUUID(), canActivate: projects.navigationGuard(nav.canActivate) };
+    const failure = `Could not open ${label}.`;
+    const job = { projectId, label, requestId: crypto.randomUUID(), canActivate: projects.navigationGuard(nav.canActivate) };
     pending.set(job);
     try {
       await acceptSave(async () => {
         const result = await generate(job.requestId).catch(error => {
-          if (get(pending) === job) report(errorMessage(error, labels[kind].failed));
+          if (get(pending) === job) report(errorMessage(error, failure));
           return null;
         });
         if (result) await publish(result, job);
       });
     } catch (error) {
-      report(errorMessage(error, labels[kind].failed));
+      report(errorMessage(error, failure));
     } finally {
       if (get(pending) === job) pending.set(null);
     }
@@ -94,10 +94,10 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   return {
     extractions, pendingAnalysisTab: { subscribe: pending.subscribe }, cancelAnalysisTab, startExtraction,
     startGroupResults: (args: OpenGroupCsvArgs) =>
-      open(args.projectId, 'group', requestId => backend.openGroupCsv({ ...args, requestId })),
+      open(args.projectId, 'group results', requestId => backend.openGroupCsv({ ...args, requestId })),
     openLogResults: (args: OpenLogsPayload) =>
-      open(args.projectId, 'logs', requestId => backend.openLogsCsv({ ...args, requestId })),
+      open(args.projectId, 'log results', requestId => backend.openLogsCsv({ ...args, requestId })),
     startNearbyResults: (args: NearbyIntent) =>
-      open(args.projectId, 'nearby', requestId => backend.openNearbyCsv({ ...args, requestId })),
+      open(args.projectId, 'nearby events', requestId => backend.openNearbyCsv({ ...args, requestId })),
   };
 }

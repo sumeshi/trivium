@@ -42,7 +42,7 @@
   export let analysisSession: AnalysisInputs | null = null;
   export let groupSession: GroupPanelSettings | null = null;
   export let groupReady = true;
-  export let openingGroupResults = false;
+  export let analysisBusy = false;
   export let bookmarkJumpReady = true;
   export let jumpToGroupOccurrence: (rowIndex: number) => Promise<boolean | undefined> = async () => undefined;
 
@@ -463,7 +463,7 @@
         {:else if activeTool === 'groups'}
           <GroupingPanel open={groupReady} bind:this={groupingPanel} bind:groupColumns bind:granularities={groupGranularities}
             bind:sortBy={groupSortBy} bind:sortDirection={groupSortDirection} bind:timeColumn={groupTimeColumn}
-            openingResults={openingGroupResults} jumpReady={bookmarkJumpReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
+            {analysisBusy} jumpReady={bookmarkJumpReady} on:submit on:openResults on:jumpOccurrence={handleGroupJump} />
         {:else if activeTool === 'time'}
           <TimePanel open={true} bind:inputs={analysisInputs.time} on:submit />
         {:else if activeTool === 'timeline'}

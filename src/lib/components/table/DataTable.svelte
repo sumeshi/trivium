@@ -54,6 +54,7 @@
   } = useWorkspace();
 
   export let canSearchLogs = true;
+  export let analysisBusy = false;
   export let closing = false;
   export let columnWidths: Map<string, number> = new Map();
   export let noteColumnWidth = MEMO_COL_WIDTH;
@@ -1026,7 +1027,7 @@
 
 {#if cellMenu}
   {#key cellMenu}
-    <CellContextMenu {canSearchLogs} on:investigate
+    <CellContextMenu {analysisBusy} {canSearchLogs} on:investigate
       projectId={cellMenu.projectId} rowIndex={cellMenu.rowIndex} columnId={cellMenu.columnId}
       preview={cellMenu.preview} timeColumns={cellMenu.timeColumns} x={cellMenu.x} y={cellMenu.y}
       on:close={(event) => closeCellMenu(event.detail.restoreFocus)}

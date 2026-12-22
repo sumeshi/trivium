@@ -49,7 +49,7 @@
   export let getOpenLogs: () => OpenLog[] = () => [];
 
   export function openTimeline() {
-    if (!closing && !openingGroupResults && canAutoNavigate()) investigation = { mode: 'timeline' };
+    if (!closing && !analysisBusy && canAutoNavigate()) investigation = { mode: 'timeline' };
   }
 
   export let jumpToSource: (target: RowTarget) => void = () => {};
@@ -67,7 +67,7 @@
   export let temporary = false;
   export let extractPending: ExtractPending | null = null;
   export let extractError: string | null = null;
-  export let openingGroupResults = false;
+  export let analysisBusy = false;
   export let exportPending = false;
   export let runProjectExport: (args: ExportProjectArgs, sourceName: string) => Promise<void>;
   export let saveDateTimeFormat: SaveDateTimeFormat;
@@ -839,7 +839,7 @@
 <section class="project-view" inert={!initialized} aria-busy={!initialized}
   style={`--filter-status-height: ${Math.max(26, filterStatusHeight)}px;`}>
   <FilterControls bind:this={filterControls} {columnWidths} {defaultColumnWidths}
-    {extractPending} {extractError} {openingGroupResults}
+    {extractPending} {extractError} {analysisBusy}
     extractSession={session?.projectId === projectDetail.project.meta.id ? session.extractPanel ?? null : null}
     analysisSession={session?.projectId === projectDetail.project.meta.id ? session.analysisInputs ?? null : null}
     groupSession={groupRestore}
@@ -921,7 +921,7 @@
       on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
       on:jump={event => { investigation = null; jumpToSource(event.detail); }} />
   {/if}
-  <DataTable {canSearchLogs} bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
+  <DataTable {analysisBusy} {canSearchLogs} bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}

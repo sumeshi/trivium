@@ -672,6 +672,7 @@ for(const [kind,start,jobs] of [['group',groups,groupJobs],['nearby',nearby,near
  await new Promise(resolve=>setImmediate(resolve));
  const generation=jobs.at(-1);
  assert.equal(get(state.pendingAnalysisTab)?.requestId,generation.requestId);
+ assert.equal(get(state.pendingAnalysisTab).label,kind==='group'?'group results':'nearby events');
  generation.resolve(summary(result));
  await requested;
  const opening=get(state.projectState);
@@ -1117,8 +1118,8 @@ await started;
 assert.equal(get(state.projectState).selectedProjectId,'b');
 let snapshots=0;
 app.$inject_state({activeView:{
- unsavedDraftMessage:()=> 'Save or cancel your note.',
- canAutoNavigate:()=>false, snapshotSession:()=>{snapshots++;return null;},
+ unsavedDraftMessage:()=>null,
+ canAutoNavigate:protectTools=>!protectTools, snapshotSession:()=>{snapshots++;return null;},
 }});
 rejectDelete({deleteError:'could not remove A'});
 await deleting;

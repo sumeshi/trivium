@@ -12,6 +12,7 @@
   const NO_SEARCH_TEXT = 'This cell has no text to search.';
 
   export let canSearchLogs = true;
+  export let analysisBusy = false;
   export let projectId: string;
   export let rowIndex: number;
   export let columnId: string;
@@ -165,7 +166,7 @@
   const searchValue = (across = false) => {
     if (!searchable) return;
     return withFullValue(({ value }) => {
-      if (across && !canSearchLogs) return;
+      if (across && (analysisBusy || !canSearchLogs)) return;
       if (!normalizeSearchText(value)) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
         return;
@@ -206,7 +207,7 @@
       title={searchable ? 'Add a contains rule for this literal value in the search columns' : NO_SEARCH_TEXT} on:click={() => searchValue()}>
       Search
     </button>
-    <button type="button" role="menuitem" aria-haspopup="dialog" disabled={busy || !searchable || !canSearchLogs}
+    <button type="button" role="menuitem" aria-haspopup="dialog" disabled={busy || analysisBusy || !searchable || !canSearchLogs}
       title={canSearchLogs ? '' : 'No source logs are open.'} on:click={() => searchValue(true)}>Search across logs…</button>
     <div class="context-menu-separator" role="separator"></div>
     <button type="button" role="menuitem" disabled={busy || !filterable}
@@ -225,7 +226,7 @@
     </button>
   {/if}
   {#if timeColumns.length}
-    <button type="button" role="menuitem" aria-haspopup="dialog" disabled={busy} on:click={() => dispatch('nearby')}>
+    <button type="button" role="menuitem" aria-haspopup="dialog" disabled={busy || analysisBusy} on:click={() => dispatch('nearby')}>
       Show nearby events…
     </button>
   {/if}

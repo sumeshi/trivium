@@ -10,6 +10,7 @@
   export let projects: WorkspaceProject[] = [];
   export let selectedProjectId: string | null = null;
   export let busy = false;
+  export let analysisBusy = false;
   const dispatch = createEventDispatcher<{
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
@@ -210,7 +211,7 @@
 
 {#if menuState && contextProject}
   {#key menuState}
-    <ProjectTabContextMenu label={label(contextProject)}
+    <ProjectTabContextMenu {analysisBusy} label={label(contextProject)}
       sourcePath={contextProject.temporary ? null : contextProject.meta.source_path}
       x={menuState.x} y={menuState.y} canCloseOthers={projects.length > 1}
       canCloseRight={contextIndex < projects.length - 1} disabled={busy}

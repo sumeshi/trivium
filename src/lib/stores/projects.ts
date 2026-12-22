@@ -63,9 +63,11 @@ function retainFiles<T>(settings: ReadonlyMap<string, T>, paths: readonly string
   return retained;
 }
 
+export type NavigationMode = "automatic" | "explicit";
+
 export function createProjectController(
   backend: Backend,
-  canAutoNavigate = () => true,
+  canNavigate: (mode: NavigationMode) => boolean = () => true,
   confirmDuplicate?: (name: string, existing: string) => Promise<boolean>,
 ) {
   // Only the active detail is retained; inactive tabs have IDs and UI snapshots.
@@ -77,7 +79,7 @@ export function createProjectController(
   let navigationRevision = 0;
   function claimNavigation() { navigationRevision += 1; }
 
-  function navigationGuard(allowed = canAutoNavigate) {
+  function navigationGuard(allowed = () => canNavigate("automatic")) {
     const revision = navigationRevision;
     return () => !disposed && revision === navigationRevision && allowed();
   }
@@ -235,7 +237,7 @@ export function createProjectController(
     ];
     const discovered = new Set(projects.map(project => project.meta.id));
     // A draft may have been started while Recent was reading the directory.
-    if (current.selectedProjectId && !discovered.has(current.selectedProjectId) && !canAutoNavigate()) {
+    if (current.selectedProjectId && !discovered.has(current.selectedProjectId) && !canNavigate("automatic")) {
       retained.add(current.selectedProjectId);
     }
     current.projects.forEach((project, index) => {
@@ -319,7 +321,7 @@ export function createProjectController(
 
   /** Only the first accepted tab needs a detail read. */
   async function selectProject(selection: string | readonly string[]): Promise<boolean> {
-    const canContinue = navigationGuard();
+    const canContinue = navigationGuard(() => canNavigate("explicit"));
     const current = get(state);
     if (typeof selection === "string") {
       if (deletingProjects.has(selection)) throw new Error("This project is being deleted. Wait for it to finish.");

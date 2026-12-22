@@ -30,7 +30,7 @@
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
   import { isSourceLog, logLabels } from './lib/analysis/logs';
-  import { createProjectController } from './lib/stores/projects';
+  import { createProjectController, type NavigationMode } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
   import { copyWorkspaceSession, reportViewConflict, saveWorkspaceView, tabViewSaves } from './lib/workspace/session';
@@ -39,7 +39,7 @@
   // The window's native close guard is installed before any editable UI opens.
   sealSaveAdmission();
   const backend: Backend = createBackend();
-  const projectController = createProjectController(backend, canAutoNavigate, (name, existing) =>
+  const projectController = createProjectController(backend, mode => !tabCloseBusy && canLeaveView(mode), (name, existing) =>
     confirm(`“${name}” has the same SHA-256 as “${existing}”. Open it in a separate tab?
 
 The project stays in Recent either way.`,
@@ -199,29 +199,27 @@ The project stays in Recent either way.`,
     showToast(event.detail.message, event.detail.tone);
   };
 
-  function canLeaveView(automatic = false) {
-    return header?.canAutoNavigate() !== false && activeView?.canAutoNavigate(automatic) !== false;
-  }
-  function canAutoNavigate() {
-    return !tabCloseBusy && canLeaveView(true);
+  function canLeaveView(mode: NavigationMode) {
+    return header?.canAutoNavigate() !== false && activeView?.canAutoNavigate(mode === 'automatic') !== false;
   }
   const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, openLogResults } =
     createResultTabs(backend, projectController, {
       editsBlocked,
       closing: () => appDestroyed || !closeReady || close.isBlocked(),
       canActivate: () => !$projectState.creating && !$projectState.isLoadingDetail
-        && !activeView?.unsavedDraftMessage() && canAutoNavigate(),
+        && !tabCloseBusy && !activeView?.unsavedDraftMessage() && canLeaveView('automatic'),
       captureActive,
       readProject: (read, fallback) => readProject(read, fallback),
     });
   const extractState = extractions.state;
+  $: analysisBusy = $pendingAnalysisTab !== null;
   // Capture before the initiating action starts its job. Later input keeps the current view.
   function claimWorkspace() {
-    if ($pendingAnalysisTab || ($projectState.creating && !sidebarOpen)) projectController.claimNavigation();
+    if ($pendingAnalysisTab || (!sidebarOpen && !tabCloseBusy)) projectController.claimNavigation();
   }
   const canLeaveProject = () => {
     const message = activeView?.unsavedDraftMessage();
-    if (!message && !tabCloseBusy && canLeaveView()) return true;
+    if (!message && !tabCloseBusy && canLeaveView('explicit')) return true;
     showToast(message ?? 'Wait for the current edit to finish.', 'error');
     activeView?.focusUnsavedDraft();
     return false;
@@ -312,7 +310,7 @@ The project stays in Recent either way.`,
         if ($extractState.pending && ids.includes($extractState.pending.request.projectId)) extractions.cancel();
         if ($pendingAnalysisTab && ids.includes($pendingAnalysisTab.projectId)) cancelAnalysisTab();
         const { failures, adjacentLoadFailed } = await projectController.deleteProjects(ids, tick, () => {
-          if (close.isBlocked() || deleteCandidates || activeView?.unsavedDraftMessage() || !canLeaveView()) return false;
+          if (close.isBlocked() || deleteCandidates || activeView?.unsavedDraftMessage() || !canLeaveView('automatic')) return false;
           captureActive();
           return true;
         });
@@ -610,7 +608,7 @@ The project stays in Recent either way.`,
       on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest}
       on:descriptionSaved={event => projectController.updateSummary(event.detail)} />
     <ProjectTabs bind:this={projectTabs} projects={openProjects} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
-      busy={tabCloseBusy}
+      busy={tabCloseBusy} {analysisBusy}
       on:timeline={() => activeView?.openTimeline()}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
       on:keyboardClose={(event) => handleCloseTab(event.detail, true)}
@@ -657,7 +655,7 @@ The project stays in Recent either way.`,
               projectDetail={$projectState.projectDetail}
               session={$projectState.retrySavedView ? null : sessions.get($projectState.selectedProjectId) ?? null}
               extractPending={$extractState.pending}
-              openingGroupResults={$pendingAnalysisTab !== null}
+              {analysisBusy}
               exportPending={$pendingExports.some(task => task.projectId === $projectState.selectedProjectId)}
               runProjectExport={projectExports.start}
               saveDateTimeFormat={projectController.saveDateTimeFormat}
@@ -698,10 +696,10 @@ The project stays in Recent either way.`,
   {/if}
   <div class="background-notices">
     <ExtractionProgress pending={$extractState.pending} on:cancel={() => extractions.cancel()} />
-    {#if $pendingAnalysisTab?.kind === 'nearby' || $pendingAnalysisTab?.kind === 'logs'}
+    {#if $pendingAnalysisTab}
       <div class="background-progress">
-        <span role="status">Opening {$pendingAnalysisTab.kind === 'logs' ? 'log results' : 'nearby events'}…</span>
-        <button type="button" aria-label={$pendingAnalysisTab.kind === 'logs' ? 'Cancel opening log results' : 'Cancel opening nearby events'} on:click={cancelAnalysisTab}>Cancel</button>
+        <span role="status">Opening {$pendingAnalysisTab.label}…</span>
+        <button type="button" aria-label={`Cancel opening ${$pendingAnalysisTab.label}`} on:click={cancelAnalysisTab}>Cancel</button>
       </div>
     {/if}
     {#each $pendingExports as task (task.requestId)}
