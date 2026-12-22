@@ -503,16 +503,17 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     expandedCell.set({ projectId, rowIndex: row.row_index, columnId, row });
   };
 
-  function prepareDetailRead(projectId: string, columnId: string) {
+  function prepareDetailRead(projectId: string, columnId: string, resolveColumn = (id: string) => id) {
     const isFresh = beginAnnotationRead(projectId);
     const columns = get(pageColumns);
+    const focus = resolveColumn(columnId);
     function accept(revision: number, row?: ProjectRow) {
       if (disposed || get(currentProjectId) !== projectId || !isFresh(revision)) return;
       if (observeAnnotationRevision(revision)) requestAnnotationRefresh();
       return row && reconcileRow(normalizeRow(row), revision, false);
     }
     return {
-      pageColumns: columns.includes(columnId) ? columns : [...columns, columnId],
+      pageColumns: columns.includes(focus) ? columns : [...columns, focus],
       refresh(revision: number, row?: ProjectRow) {
         const current = accept(revision, row);
         if (current) updateDetailAnnotation(current.row_index, annotationEntry(current));
@@ -520,7 +521,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       open(row: ProjectRow, revision: number) {
         const current = accept(revision, row);
         if (!current) return false;
-        openCell(projectId, columnId, current);
+        openCell(projectId, resolveColumn(columnId), current);
         return true;
       },
     };

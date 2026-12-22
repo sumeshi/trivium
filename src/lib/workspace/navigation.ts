@@ -111,11 +111,10 @@ export function createWorkspaceNavigation(
       let contextOpened = false;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!isFresh()) return;
-        const annotationRevision = workspace.annotationRevision();
         const result = await queries.runLookup(isFresh, requestId =>
           options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
         if (!result || !isFresh()) return;
-        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(annotationRevision)) continue;
+        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(result.annotation_revision)) continue;
         const position = result.position;
         const openContext = showContext && query.bookmarkedOnly && !contextOpened;
         // A context lookup uses a different filter until the bookmark is found.
@@ -146,8 +145,10 @@ export function createWorkspaceNavigation(
           options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
           return;
         }
-        const needsPageCheck = (readsAnnotations || !!result.result_token) && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
-          || get(workspace.positionToRowIndex).get(position) !== rowIndex);
+        const checkPosition = (readsAnnotations || !!result.result_token)
+          && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
+            || get(workspace.positionToRowIndex).get(position) !== rowIndex);
+        const needsPageCheck = checkPosition || result.annotation_revision > workspace.annotationRevision();
         if (needsPageCheck) {
           const delivered = await queries.readRowAtPosition(position);
           if (!delivered || !isFresh()) return;

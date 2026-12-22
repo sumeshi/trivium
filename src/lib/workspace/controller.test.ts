@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import type { Backend, QueryProjectRowsArgs, QueryProjectRowsResponse, UpdateFlagResult } from "../backend.ts";
+import type { Backend, LocateProjectRowResponse, QueryProjectRowsArgs, QueryProjectRowsResponse, UpdateFlagResult } from "../backend.ts";
 import type { LoadProjectResponse, ProjectRow, QueryFilters } from "../types.ts";
 import { normalizeRow, PAGE_SIZE } from "../table/state.ts";
 import { createWorkspaceController } from "./controller.ts";
@@ -184,7 +184,7 @@ test("real navigation controller resolves original IDs after sorting and never r
     const { workspace, queries, backend } = setup({
       locateProjectRow: async (args) => {
         lookups.push(args);
-        return { position: args.rowIndex === 10 ? null : total - 100, total_rows: total, total_filtered_rows: total };
+        return { position: args.rowIndex === 10 ? null : total - 100, annotation_revision: 0, total_rows: total, total_filtered_rows: total };
       },
       queryProjectRows: async ({ offset = 0 }) => response(offset,
         Array.from({ length: Math.min(PAGE_SIZE, total - offset) }, (_, index) => {
@@ -219,6 +219,27 @@ test("real navigation controller resolves original IDs after sorting and never r
   }
 });
 
+test("Go reloads a cached row once when only its annotations changed externally", async () => {
+  let revision = 0, reads = 0;
+  const { workspace, queries, backend } = setup({
+    locateProjectRow: async () => ({ position: 0, annotation_revision: revision, total_rows: 1, total_filtered_rows: 1 }),
+    queryProjectRows: async () => {
+      reads++;
+      return { ...response(0, [{ ...row(0), bookmarked: revision > 0 }], 1), annotation_revision: revision };
+    },
+  }, "external-bookmark", 1);
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: assert.fail,
+  });
+  await queries.requestPage(0);
+  revision++;
+  assert.equal(await navigation.jumpToEnteredRow(1), true);
+  assert.equal(get(workspace.rowsCache).get(0)?.bookmarked, true);
+  assert.equal(await navigation.jumpToEnteredRow(1), true);
+  assert.equal(reads, 2);
+  workspace.dispose();
+});
+
 for (const scenario of ["growing result", "same size", "move after lookup", "oversized page"] as const) {
   test(`Go checks bookmark membership in the delivered page after an external update: ${scenario}`, async () => {
     const total = 900, rowId = 450;
@@ -245,7 +266,7 @@ for (const scenario of ["growing result", "same size", "move after lookup", "ove
       },
       locateProjectRow: async args => {
         const position = bookmarked.indexOf(args.rowIndex);
-        const result = { position: position < 0 ? null : position, total_rows: total, total_filtered_rows: bookmarked.length };
+        const result = { position: position < 0 ? null : position, annotation_revision: revision, total_rows: total, total_filtered_rows: bookmarked.length };
         if (++lookups === 1 && racing) changeMembership();
         return result;
       },
@@ -283,7 +304,7 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   const { workspace, queries, backend } = setup({
     locateProjectRow: async (args) => {
       lookups.push(args);
-      return { position: 267, total_rows: total, total_filtered_rows: total };
+      return { position: 267, annotation_revision: 0, total_rows: total, total_filtered_rows: total };
     },
     queryProjectRows: async ({ offset = 0 }) => response(offset,
       Array.from({ length: Math.min(PAGE_SIZE, total - offset) }, (_, index) => {
@@ -334,7 +355,7 @@ test("original-row jumps replace cached pages when an external datetime setting 
   let reads = 0;
   const { workspace, queries, backend } = setup({
     locateProjectRow: async ({ rowIndex }) => ({
-      position: order.indexOf(rowIndex), total_rows: 3, total_filtered_rows: 3, result_token: order.join(),
+      position: order.indexOf(rowIndex), annotation_revision: 0, total_rows: 3, total_filtered_rows: 3, result_token: order.join(),
     }),
     queryProjectRows: async () => {
       reads += 1;
@@ -359,7 +380,7 @@ test("a jump to a removed bookmark refreshes the filtered result before reportin
   let ids = [0, 1];
   const { workspace, queries, backend } = setup({
     locateProjectRow: async () => ({
-      position: null, total_rows: 2, total_filtered_rows: ids.length, result_token: ids.join(),
+      position: null, annotation_revision: 0, total_rows: 2, total_filtered_rows: ids.length, result_token: ids.join(),
     }),
     queryProjectRows: async ({ selectedRowIds }) => ({
       ...response(0, ids.map(id => row(id)), 2), total_filtered_rows: ids.length, result_token: ids.join(),
@@ -386,7 +407,7 @@ test("a jump to a removed bookmark refreshes the filtered result before reportin
 
 test("a missing bookmark leaves bookmarked-only filtering and the viewport intact", async () => {
   const { workspace, queries, backend } = setup({
-    locateProjectRow: async () => ({ position: null, total_rows: 5199, total_filtered_rows: 100, result_token: "context" }),
+    locateProjectRow: async () => ({ position: null, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 100, result_token: "context" }),
   }, "missing-bookmark");
   workspace.totalFilteredRows.set(30);
   workspace.resultToken.set("bookmarks");
@@ -406,7 +427,7 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
 });
 
 test("a bookmark lookup cannot move the view after the query scope changes", async () => {
-  const lookup = deferred<{ position: number; total_rows: number; total_filtered_rows: number }>();
+  const lookup = deferred<LocateProjectRowResponse>();
   const { workspace, queries, backend, cancelled } = setup({
     locateProjectRow: () => lookup.promise,
   }, "stale-bookmark-navigation");
@@ -422,7 +443,7 @@ test("a bookmark lookup cannot move the view after the query scope changes", asy
   assert.equal(get(navigation.locatingRow), true);
   workspace.search.set("replacement");
   const updating = queries.applyFilters(filters("replacement"), false, false);
-  lookup.resolve({ position: 5000, total_rows: 5199, total_filtered_rows: 5199 });
+  lookup.resolve({ position: 5000, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
   await Promise.all([moving, updating]);
   assert.equal(get(workspace.scrollTop), 0);
   assert.equal(get(navigation.locatingRow), false);
@@ -433,7 +454,7 @@ test("a bookmark lookup cannot move the view after the query scope changes", asy
 
 test("First/Last cancel their replaced Go request without cancelling independent page reads", async () => {
   for (const last of [false, true]) {
-    const locating = deferred<{ position: number; total_rows: number; total_filtered_rows: number }>();
+    const locating = deferred<LocateProjectRowResponse>();
     const page = deferred<QueryProjectRowsResponse>();
     let lookupId = "", pageId = "";
     const { workspace, queries, backend, cancelled } = setup({
@@ -453,7 +474,7 @@ test("First/Last cancel their replaced Go request without cancelling independent
     assert.deepEqual(cancelled, [lookupId]);
     assert.equal(get(navigation.locatingRow), false);
     const boundary = get(workspace.scrollTop);
-    locating.resolve({ position: 3999, total_rows: 5199, total_filtered_rows: 5199 });
+    locating.resolve({ position: 3999, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
     page.resolve(response(PAGE_SIZE));
     await Promise.all([go, loading]);
     assert.equal(get(workspace.scrollTop), boundary, "a cancelled Go must not move away from the boundary");
@@ -569,7 +590,7 @@ test("the first real query uses the chosen scope and a scope change during text 
 });
 
 test("an unused search-column change cannot supersede an in-flight original-row Go", async () => {
-  const located = deferred<{ position: number; total_rows: number; total_filtered_rows: number }>();
+  const located = deferred<LocateProjectRowResponse>();
   const lookups: QueryProjectRowsArgs[] = [];
   let queryCalls = 0;
   const { workspace, queries, backend, cancelled, errors } = setup({
@@ -586,7 +607,7 @@ test("an unused search-column change cannot supersede an in-flight original-row 
   workspace.search.set(" "); workspace.searchColumns.set(["c1"]);
   await queries.applyFilters({ ...filters(" "), searchColumns: ["c1"] }, false, false);
   assert.equal(queryCalls, 1); assert.deepEqual(cancelled, []); assert.equal(get(navigation.locatingRow), true);
-  located.resolve({ position: 42, total_rows: 5199, total_filtered_rows: 5199 });
+  located.resolve({ position: 42, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
   await moving;
   assert.ok(get(workspace.scrollTop) > 0, "the original Go still scrolls to its requested row");
   assert.equal(get(navigation.locatingRow), false); assert.deepEqual(errors, []);
@@ -955,7 +976,7 @@ test("an unsampled dense page resizes a concurrent row lookup without publishing
 test("a source jump reads a hidden row without changing filters or applying a stale response", async () => {
   const read = deferred<QueryProjectRowsResponse>();
   const { workspace, queries, backend } = setup({
-    locateProjectRow: async () => ({ position: null, total_rows: 5199, total_filtered_rows: 0 }),
+    locateProjectRow: async () => ({ position: null, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 0 }),
     queryProjectRows: async args => {
       assert.equal(args.offset, 42);
       assert.equal(args.limit, 1);

@@ -21,7 +21,7 @@
   const {
     backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
     addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
-    viewGeneration, resultToken, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
+    viewGeneration, annotationRevision, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
   export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
@@ -56,7 +56,7 @@
 
   const navigation = createRowDetailsNavigation({
     current: () => $expandedCell && navigationScope ? {
-      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex, token: get(resultToken),
+      scope: $resultScopeKey, projectId: $expandedCell.projectId, rowIndex: $expandedCell.rowIndex, revision: annotationRevision(),
     } : null,
     locate: (scope, rowIndex) => {
       const api = $backend;
@@ -65,7 +65,7 @@
         projectId: scope.projectId, ...scope.query, rowIndex, requestId,
       }));
     },
-    prepareDetailRead,
+    prepareDetailRead: (projectId, columnId) => prepareDetailRead(projectId, columnId, visibleFocus),
     read: (scope, offset, limit, pageColumns) => {
       const api = $backend;
       if (!api) return Promise.reject(new Error('Row is unavailable.'));
@@ -233,16 +233,19 @@
 
   $: shownColumns = showHiddenColumns ? $orderedColumns : $visibleColumns;
   $: visibilityLabel = showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns';
+  function visibleFocus(column: string) {
+    if (showHiddenColumns || !$hiddenColumns.has(column)) return column;
+    const index = $orderedColumns.indexOf(column);
+    return $orderedColumns.find((id, i) => i > index && !$hiddenColumns.has(id)) ?? $visibleColumns.at(-1) ?? column;
+  }
+
   function toggleHiddenColumns() {
     showHiddenColumns = !showHiddenColumns;
     if (observationColumn && $hiddenColumns.has(observationColumn)) observationColumn = null;
-    if (!showHiddenColumns && $expandedCell && $hiddenColumns.has($expandedCell.columnId)) {
-      const index = $orderedColumns.indexOf($expandedCell.columnId);
-      const next = $orderedColumns.slice(index + 1).find(id => !$hiddenColumns.has(id)) ?? $visibleColumns.at(-1);
-      if (next) {
-        $expandedCell.columnId = next;
-        return;
-      }
+    const next = $expandedCell && visibleFocus($expandedCell.columnId);
+    if ($expandedCell && next && next !== $expandedCell.columnId) {
+      $expandedCell.columnId = next;
+      return;
     }
     void revealFocus(loadedKey, 'toggle');
   }

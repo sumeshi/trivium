@@ -104,6 +104,10 @@ fn lookup_5199_source_rows_and_bounds_needs_no_frame_page_or_resolution() {
     for row in [5199, usize::MAX] {
         assert_eq!(locate(&store, id, row, QuerySpec::default()).position, None);
     }
+    update(&store, id, 0, None, Some(true));
+    let changed = locate(&store, id, 0, QuerySpec::default());
+    assert!(changed.result_token.is_none());
+    assert_eq!(changed.annotation_revision, 1);
     assert_eq!(project_full_reads(), 0);
     assert_eq!(project_page_reads(), 0);
     assert_eq!(resolve_count(), 0);
@@ -172,6 +176,10 @@ fn filtered_descending_lookup_matches_actual_pages_and_reuses_their_ids() {
         assert_eq!(found.total_filtered_rows, page.total_filtered_rows);
         assert_eq!(found.result_token, page.result_token);
     }
+    update(&store, id, 0, None, Some(true));
+    let changed = locate(&store, id, 0, spec);
+    assert_eq!(changed.result_token, first.result_token);
+    assert_eq!(changed.annotation_revision, first.annotation_revision + 1);
     assert_eq!(
         resolve_count(),
         1,

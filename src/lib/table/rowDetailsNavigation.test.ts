@@ -14,6 +14,13 @@ const scope: DetailResultScope = { key: 'case-a:filtered-desc', projectId: 'case
   search: 'keep', searchColumns: ['message'], flagFilter: 'all', bookmarkedOnly: false,
   condition: null, sortKey: 'score', sortDirection: 'desc',
 } };
+const currentRow = (rowIndex = 41, result = scope) => ({
+  scope: result.key, projectId: result.projectId, rowIndex, revision: 0,
+});
+const location = (position: number | null, total = 3): LocateProjectRowResponse => ({
+  position, total_filtered_rows: total, total_rows: 100, annotation_revision: 0,
+});
+
 function prepare(open: (row: ProjectRow) => void, refresh: (revision: number, row?: ProjectRow) => void = () => {}) {
   return (_projectId: string, columnId: string) => ({
     pageColumns: [columnId], refresh,
@@ -29,7 +36,7 @@ function deferred<T>() {
 
 test('previous and next follow fresh filtered descending result positions and stop at boundaries', async () => {
   const order = [98, 41, 6];
-  let current = { scope: scope.key, projectId: scope.projectId, rowIndex: 41 };
+  let current = currentRow();
   let state: DetailNavigationState | undefined;
   const opened: number[] = [];
   const reads: number[] = [];
@@ -38,7 +45,7 @@ test('previous and next follow fresh filtered descending result positions and st
     current: () => current,
     async locate(_request, id) {
       locates += 1;
-      return { position: order.indexOf(id), total_rows: 100, total_filtered_rows: order.length };
+      return location(order.indexOf(id), order.length);
     },
     async read(request, position, limit, columns) {
       assert.deepEqual(columns, ["message"]);
@@ -66,14 +73,14 @@ test('previous and next follow fresh filtered descending result positions and st
 });
 
 test('a stale annotation snapshot retries just the adjacent position without losing the anchor', async () => {
-  let current = { scope: scope.key, projectId: scope.projectId, rowIndex: 41 };
+  let current = currentRow();
   let state: DetailNavigationState | undefined;
   let locates = 0, reads = 0;
   const navigation = createRowDetailsNavigation({
     current: () => current,
     async locate(request, id) {
       assert.equal(id, 41); assert.equal(request.query.sortDirection, 'desc'); locates += 1;
-      return { position: 1, total_rows: 100, total_filtered_rows: 3 };
+      return location(1);
     },
     async read(_request, position) {
       assert.equal(position, 2);
@@ -101,9 +108,7 @@ test('a stale annotation snapshot retries just the adjacent position without los
 });
 
 test('late locate and page responses cannot change a closed dialog, new tab or new filter result', async () => {
-  let current: { scope: string; projectId: string; rowIndex: number } | null = {
-    scope: scope.key, projectId: scope.projectId, rowIndex: 41,
-  };
+  let current: ReturnType<typeof currentRow> | null = currentRow();
   const located = deferred<LocateProjectRowResponse>();
   const page = deferred<QueryProjectRowsResponse>();
   let state: DetailNavigationState | undefined;
@@ -116,12 +121,12 @@ test('late locate and page responses cannot change a closed dialog, new tab or n
     prepareDetailRead: prepare((next) => { opened.push(next.row_index); }),
   });
   const oldLocate = navigation.load({ projectId: 'case-a', rowIndex: 41, columnId: 'message' }, scope);
-  current = { scope: 'case-b:new', projectId: 'case-b', rowIndex: 2 };
+  current = { scope: 'case-b:new', projectId: 'case-b', rowIndex: 2, revision: 0 };
   navigation.clear();
-  located.resolve({ position: 1, total_rows: 100, total_filtered_rows: 3 });
+  located.resolve(location(1));
   await oldLocate;
   assert.equal(state?.position, null);
-  current = { scope: scope.key, projectId: scope.projectId, rowIndex: 41 };
+  current = currentRow();
   await navigation.load({ projectId: 'case-a', rowIndex: 41, columnId: 'message' }, scope);
   const oldPage = navigation.move(1);
   current = { ...current, scope: 'different-filter' };
@@ -135,12 +140,12 @@ test('late locate and page responses cannot change a closed dialog, new tab or n
 });
 
 test('missing rows and failed adjacent reads keep the original row and filters', async () => {
-  const current = { scope: scope.key, projectId: scope.projectId, rowIndex: 41 };
+  const current = currentRow();
   let state: DetailNavigationState | undefined;
   let matching = false;
   const navigation = createRowDetailsNavigation({
     current: () => current,
-    async locate() { return { position: matching ? 1 : null, total_rows: 100, total_filtered_rows: 3 }; },
+    async locate() { return location(matching ? 1 : null); },
     async read() { throw new Error('read failed'); },
     cancel() {}, changed(next) { state = next; },
     prepareDetailRead: prepare(() => { throw new Error('Failed navigation must not open another row.'); }),
@@ -158,8 +163,34 @@ test('missing rows and failed adjacent reads keep the original row and filters',
   navigation.dispose();
 });
 
+test('an external bookmark edit refreshes the original row even when result order is unchanged', async () => {
+  const current = { ...currentRow(), revision: 1 };
+  let reads = 0;
+  const navigation = createRowDetailsNavigation({
+    current: () => current,
+    locate: async () => ({ ...location(1), annotation_revision: 2 }),
+    async read(request, offset, limit, columns) {
+      reads++;
+      assert.deepEqual([request.query.search, request.query.sortKey, offset, limit, columns], ['', null, 41, 1, []]);
+      return { ...result(offset, [41]), annotation_revision: 2, rows: [{ ...row(41), bookmarked: true }] };
+    },
+    cancel() {}, changed() {},
+    prepareDetailRead: prepare(() => assert.fail('stay on the same row'), (revision, row) => {
+      assert.equal(row?.bookmarked, true);
+      current.revision = revision;
+    }),
+  });
+  for (let i = 0; i < 2; i++) {
+    await navigation.load({ projectId: scope.projectId, rowIndex: 41, columnId: 'message' }, scope);
+    navigation.clear();
+  }
+  assert.equal(current.revision, 2);
+  assert.equal(reads, 1);
+  navigation.dispose();
+});
+
 test('changed flag filters and annotation versions use fresh positions and row counts', async () => {
-  let current = { scope: scope.key, projectId: scope.projectId, rowIndex: 41 };
+  let current = currentRow();
   let state: DetailNavigationState | undefined;
   let locates = 0;
   let reads = 0;
@@ -168,9 +199,7 @@ test('changed flag filters and annotation versions use fresh positions and row c
     current: () => current,
     async locate(request, id) {
       assert.equal(id, 41); locates += 1;
-      return request.query.flagFilter === 'critical'
-        ? { position: 0, total_rows: 100, total_filtered_rows: 2 }
-        : { position: 1, total_rows: 100, total_filtered_rows: 3 };
+      return request.query.flagFilter === 'critical' ? location(0, 2) : location(1);
     },
     async read(_request, offset, limit) {
       assert.equal(offset, 1);
@@ -200,7 +229,7 @@ test('first open after an annotation change ignores stale table positions and la
   // Row 0 was just changed to Safe, so the current result is already [1,2].
   const staleScope: DetailResultScope = { ...scope, key: 'critical:after-save',
     query: { ...scope.query, flagFilter: 'critical' } };
-  let current = { scope: staleScope.key, projectId: scope.projectId, rowIndex: 1 };
+  let current = currentRow(1, staleScope);
   let state: DetailNavigationState | undefined;
   let locates = 0;
   const reads: number[] = [];
@@ -209,7 +238,7 @@ test('first open after an annotation change ignores stale table positions and la
     current: () => current,
     async locate(_request, id) {
       assert.equal(id, 1); locates += 1;
-      return { position: 0, total_rows: 3, total_filtered_rows: 2 };
+      return { annotation_revision: 0, position: 0, total_rows: 3, total_filtered_rows: 2 };
     },
     async read(_request, offset, limit) {
       assert.equal(limit, 1);
@@ -248,7 +277,7 @@ for (const scenario of [
     const sortKey = 'sort' in scenario ? scenario.sort : null;
     const activeScope = { ...scope, query: { ...scope.query, sortKey, bookmarkedOnly: !sortKey } };
     let order: readonly number[] = [4, 7, 8, 11];
-    let current = { scope: activeScope.key, projectId: scope.projectId, rowIndex: 7, token: order.join() };
+    let current = currentRow(7, activeScope);
     const opened: number[] = [], offsets: number[] = [], refreshed: number[] = [];
     let state: DetailNavigationState | undefined;
     let locates = 0;
@@ -258,7 +287,8 @@ for (const scenario of [
         locates += 1;
         assert.equal(id, 7);
         const position = order.indexOf(id);
-        return { result_token: order.join(), position: position < 0 ? null : position, total_filtered_rows: order.length, total_rows: 100 };
+        return { ...location(position < 0 ? null : position, order.length),
+          result_token: order.join(), annotation_revision: order === scenario.after ? 2 : 0 };
       },
       async read(request, offset, limit, columns) {
         assert.equal(limit, 1);
@@ -268,17 +298,23 @@ for (const scenario of [
           return { ...result(7, [7]), annotation_revision: 2 };
         }
         offsets.push(offset);
-        return { ...result(offset, order.slice(offset, offset + limit), order.length), result_token: order.join() };
+        return { ...result(offset, order.slice(offset, offset + limit), order.length), annotation_revision: 2, result_token: order.join() };
       },
       cancel() {}, changed(next) { state = next; },
       prepareDetailRead: prepare(
-        next => { opened.push(next.row_index); current = { ...current, rowIndex: next.row_index }; },
-        (revision, row) => { assert.equal(revision, 2); refreshed.push(row!.row_index); },
+        next => { opened.push(next.row_index); current = { ...current, rowIndex: next.row_index, revision: 2, scope: 'new' }; },
+        (revision, row) => {
+          assert.equal(revision, 2);
+          refreshed.push(row!.row_index);
+          current = { ...current, revision, scope: 'new' };
+        },
       ),
     });
     await navigation.load({ projectId: scope.projectId, rowIndex: 7, columnId: 'message' }, activeScope);
     order = scenario.after;
     await navigation.move(scenario.direction);
+    await navigation.load({ projectId: scope.projectId, rowIndex: current.rowIndex, columnId: 'message' },
+      { ...activeScope, key: current.scope });
     assert.deepEqual(opened, scenario.opened);
     assert.deepEqual(offsets, scenario.offsets);
     assert.deepEqual(refreshed, scenario.opened.length ? [] : [7]);
@@ -292,13 +328,11 @@ for (const scenario of [
 }
 
 test('a first or last sighting can open a fresh match from outside the filtered result', async () => {
-  let current = { scope: scope.key, projectId: scope.projectId, rowIndex: 41 };
+  let current = currentRow();
   const reads: number[] = [];
   const navigation = createRowDetailsNavigation({
     current: () => current,
-    locate: async (_, id) => id === 41
-      ? { position: null, total_rows: 100, total_filtered_rows: 0 }
-      : { position: 2, total_rows: 100, total_filtered_rows: 3 },
+    locate: async (_, id) => id === 41 ? location(null, 0) : location(2),
     async read(_, offset, _limit, columns) {
       assert.deepEqual(columns, ['actor']);
       reads.push(offset);

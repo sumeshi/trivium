@@ -11,13 +11,13 @@ const row=(value)=>({row_index:91,cells:{c1:full(value),c2:full('')},tags:[],fla
 const target=(value)=>({projectId:'case',rowIndex:91,columnId:'c1',row:row(value)});
 globalThis.__workspace={backend:writable({
  getRowCells:()=>{reads++;throw Error('complete detail values must not be fetched');},
- locateProjectRow:async()=>({position:0,total_filtered_rows:1,total_rows:1})}),
+ locateProjectRow:async()=>({position:0,annotation_revision:0,total_filtered_rows:1,total_rows:1})}),
  projectDetail,expandedCell,columnLabels:writable(new Map([['c1','duplicate'],['c2','duplicate']])),hiddenColumns:writable(new Set()),
  orderedColumns:writable(['c1','c2']),visibleColumns:writable(['c1','c2']),
  addFilterCondition(){throw Error('IOC creation must not filter or annotate');},
  createReadScope:()=>({run:(_key,api,request)=>request('detail-read'),cancelAll(){},dispose(){}}),
  appliedFilters:writable({search:'',searchColumns:[],flagFilter:'all',bookmarkedOnly:false,condition:null}),
- sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),resultAnnotationVersion:writable(0),resultToken:writable(undefined)};
+ sortKey:writable(null),sortDirection:writable('asc'),viewGeneration:writable(0),resultAnnotationVersion:writable(0),annotationRevision:()=>0};
 const Dialog=await compileHeadless('table/ExpandedCellDialog');
 for(const [kind,value] of [['string',''],['string','  -x:y|z "quoted" C:\\Temp\\  '],['array','["quoted","array"]'],['object','{"object":"value"}']]){
  const source=target(value);source.row.cells.c1.kind=kind;expandedCell.set(source);

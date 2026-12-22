@@ -37,7 +37,7 @@ globalThis.__workspace={...workspace,backend:writable({
     requests.push(args);
     return new Promise((resolve,reject)=>pending.push({resolve,reject}));
   },
-  locateProjectRow:async()=>({position:0,total_filtered_rows:2,total_rows:2}),
+  locateProjectRow:async()=>({position:0,annotation_revision:0,total_filtered_rows:2,total_rows:2}),
 }),
   columnLabels:writable(new Map([['focus','Message'],['hidden','Hidden'],['empty','Empty'],['nullable','Nullable'],['absent','Absent']])),
   createReadScope:()=>({run:(_key,_api,request)=>request('detail-copy-owner'),cancelAll(){},dispose(){}}),
@@ -45,6 +45,7 @@ globalThis.__workspace={...workspace,backend:writable({
 const Dialog=await compileHeadless('table/ExpandedCellDialog');
 async function open(rowIndex=91){
   workspace.currentProjectId.set('case-a');
+  workspace.applyAnnotationCounts(0,0,0);
   projectDetail.set({project:{meta:{id:'case-a'}},columns});
   expandedCell.set(makeTarget(rowIndex));
   const dialog=await mountHeadless(Dialog);
@@ -131,6 +132,39 @@ try {
   const next=dialog.$capture_state().$expandedCell;
   assert.deepEqual([next.rowIndex,next.columnId],[92,'empty']);
 } finally {dialog.$destroy();}
+`));
+
+test('a pending sighting jump follows the visible columns at projection and display time', () => runSvelteTest(fixture + String.raw`
+for(const during of ['locate','read']){
+  const projections=[];
+  const started=Promise.withResolvers(),delayed=Promise.withResolvers();
+  globalThis.__workspace.backend.update(api=>({...api,
+    async locateProjectRow({rowIndex}){
+      if(rowIndex===90&&during==='locate'){started.resolve();await delayed.promise;}
+      return {position:rowIndex-90,annotation_revision:0,total_rows:2,total_filtered_rows:2};
+    },
+    async queryProjectRows({offset,pageColumns}){
+      projections.push(pageColumns.includes('hidden'));
+      if(offset===0&&during==='read'){started.resolve();await delayed.promise;}
+      return {offset,total_filtered_rows:2,annotation_revision:0,rows:[makeTarget(90+offset).row]};
+    },
+  }));
+  const dialog=await open();
+  try {
+    const {toggleHiddenColumns,navigation}=dialog.$capture_state();
+    toggleHiddenColumns();
+    const jumping=navigation.move({rowIndex:90,columnId:'hidden'});
+    await started.promise;
+    toggleHiddenColumns();
+    delayed.resolve();
+    await jumping;
+    await tick();
+    const next=dialog.$capture_state().$expandedCell;
+    assert.deepEqual([next.rowIndex,next.columnId],[90,'empty']);
+    await navigation.move(1);
+    assert.deepEqual(projections,[during==='read',false]);
+  } finally {dialog.$destroy();}
+}
 `));
 
 test('Copy all fields uses one owned read and copies full values in field order', () => runSvelteTest(fixture + String.raw`

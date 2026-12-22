@@ -314,7 +314,7 @@ position: number | null,
 /**
  * Same ordered result identifier as the corresponding page.
  */
-result_token?: string, total_rows: number, total_filtered_rows: number, };
+result_token?: string, annotation_revision: number, total_rows: number, total_filtered_rows: number, };
 export type ValueCount = { valueKind?: CellKind, quoted?: boolean, value: string, count: number, };
 export type ColumnStats = { column: string, kind: string, missing: number, unique: number, top: Array<ValueCount>, rare: Array<ValueCount>, };
 export type ColumnStatsPayload = { projectId: string, column: string, rareMax?: number, sortKey?: string | null, sortDirection?: string | null, search?: string | null, searchColumns?: Array<string> | null, condition?: Node | null, flagFilter?: string | null, bookmarkedOnly?: boolean | null, };

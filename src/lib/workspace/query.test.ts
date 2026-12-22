@@ -918,7 +918,7 @@ for (const queued of [false, true]) {
       assert.ok(lookupId, "the preserved Go waiter takes the next released slot");
     }
     assert.ok(!cancelled.includes(lookupId), "only obsolete page read IDs are cancelled");
-    resolveLocate({ position, total_rows: TOTAL, total_filtered_rows: TOTAL });
+    resolveLocate({ position, annotation_revision: 0, total_rows: TOTAL, total_filtered_rows: TOTAL });
     await moving;
     assert.ok(navigation.rowOffset() > 0 && navigation.rowOffset() <= position, "the original Go scrolls to the located evidence");
     assert.equal(get(navigation.locatingRow), false);

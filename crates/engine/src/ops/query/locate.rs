@@ -26,6 +26,8 @@ pub struct LocateRowResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub result_token: Option<String>,
+    #[ts(type = "number")]
+    pub annotation_revision: u64,
     pub total_rows: usize,
     pub total_filtered_rows: usize,
 }
@@ -37,7 +39,7 @@ pub fn locate_project_row(
     locate_project_row_with_job(store, payload, &JobContext::none())
 }
 
-/// Lookup transfers only a position/counts, never page data or all resolved ids.
+/// Resolve a position and snapshot without materializing a page.
 pub fn locate_project_row_with_job(
     store: &ProjectsStore,
     mut payload: LocateRowPayload,
@@ -54,14 +56,14 @@ pub fn locate_project_row_with_job(
         return Ok(LocateRowResponse {
             position: (payload.row_index < total_rows).then_some(payload.row_index),
             result_token: None,
+            annotation_revision: crate::storage::annotation_state(&db)?.version.revision,
             total_rows,
             total_filtered_rows: total_rows,
         });
     }
 
-    let result = ordered_rows(store, &meta, &payload.spec, db, None, job)?.result;
-    let ids = result.ids;
-    let result_token = result.result_token;
+    let ordered = ordered_rows(store, &meta, &payload.spec, db, None, job)?;
+    let ids = ordered.result.ids;
 
     job.check_cancelled()?;
     job.report_progress(2, Some(3), Some("Finding original row in result".into()));
@@ -90,7 +92,8 @@ pub fn locate_project_row_with_job(
     job.report_progress(3, Some(3), Some("Row location ready".into()));
     Ok(LocateRowResponse {
         position,
-        result_token,
+        result_token: ordered.result.result_token,
+        annotation_revision: ordered.version.revision,
         total_rows,
         total_filtered_rows: ids.len(),
     })
