@@ -2,6 +2,59 @@ use std::collections::HashSet;
 
 use super::{GroupKind, Op, PreparedCondition, PreparedNode};
 
+#[derive(Debug)]
+pub(super) enum ExactValues {
+    Small(Vec<String>),
+    Many {
+        values: HashSet<String>,
+        max_len: usize,
+    },
+}
+
+impl ExactValues {
+    pub(super) fn new(op: Op, values: &[String]) -> Self {
+        if !matches!(op, Op::Eq | Op::Ne | Op::In | Op::Kind) {
+            return Self::Small(Vec::new());
+        }
+        if values.len() <= 1 {
+            return Self::Small(values.to_vec());
+        }
+        let mut unique = HashSet::new();
+        for value in values {
+            if !unique.contains(value) {
+                unique.insert(value.clone());
+            }
+        }
+        if unique.len() <= 4 {
+            return Self::Small(unique.into_iter().collect());
+        }
+        Self::Many {
+            max_len: unique.iter().map(String::len).max().unwrap(),
+            values: unique,
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        matches!(self, Self::Small(values) if values.is_empty())
+    }
+
+    fn contains(&self, cell: &str) -> bool {
+        match self {
+            Self::Small(values) => values.iter().any(|value| value == cell),
+            // Avoid hashing a long payload that cannot equal any candidate.
+            Self::Many { values, max_len } => cell.len() <= *max_len && values.contains(cell),
+        }
+    }
+
+    fn only_strings(&self) -> bool {
+        let is_string = |v: &String| crate::value_utils::json_kind::literal_kind(v).is_none();
+        match self {
+            Self::Small(values) => values.iter().all(is_string),
+            Self::Many { values, .. } => values.iter().all(is_string),
+        }
+    }
+}
+
 pub(crate) struct ExactText<'a> {
     pub condition: &'a PreparedCondition,
     pub kinds: Option<&'a PreparedCondition>,
@@ -10,14 +63,14 @@ pub(crate) struct ExactText<'a> {
 
 impl PreparedCondition {
     pub(crate) fn single_value(&self) -> Option<&str> {
-        (self.values.len() == 1).then(|| self.values.iter().next().unwrap().as_str())
+        match &self.values {
+            ExactValues::Small(values) if values.len() == 1 => Some(&values[0]),
+            _ => None,
+        }
     }
 
     pub(crate) fn matches_exact(&self, cell: Option<&str>) -> bool {
-        match self.single_value() {
-            Some(value) => cell == Some(value),
-            None => cell.is_some_and(|value| self.values.contains(value)),
-        }
+        cell.is_some_and(|value| self.values.contains(value))
     }
 
     fn exact_inverted(&self) -> Option<bool> {
@@ -48,11 +101,8 @@ impl PreparedNode {
                 let Self::Condition(c) = node else {
                     return None;
                 };
-                (c.exact_inverted() == Some(inverted)
-                    && c.values
-                        .iter()
-                        .all(|v| crate::value_utils::json_kind::literal_kind(v).is_none()))
-                .then(|| c.column.clone())
+                (c.exact_inverted() == Some(inverted) && c.values.only_strings())
+                    .then(|| c.column.clone())
             })
             .collect();
         group.children.retain(|node| {

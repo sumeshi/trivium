@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
 use std::fmt;
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
@@ -21,6 +20,7 @@ pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
+use text::ExactValues;
 
 #[cfg(feature = "test-support")]
 /// Test instrumentation: regex compilations in this process.
@@ -116,7 +116,7 @@ pub struct PreparedCondition {
     column: String,
     op: Op,
     kind_slot: Option<usize>,
-    values: HashSet<String>,
+    values: ExactValues,
     folded_values: Vec<String>,
     regexes: Vec<Regex>,
     ordered_values: Vec<OrderedBound>,
@@ -232,11 +232,7 @@ impl PreparedNode {
                     column: condition.column.clone(),
                     op: condition.op,
                     kind_slot: None,
-                    values: if matches!(condition.op, Op::Eq | Op::Ne | Op::In | Op::Kind) {
-                        condition.values.iter().cloned().collect()
-                    } else {
-                        HashSet::new()
-                    },
+                    values: ExactValues::new(condition.op, &condition.values),
                     folded_values,
                     regexes,
                     ordered_values,

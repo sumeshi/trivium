@@ -212,6 +212,8 @@ fn strings_null_unicode_negation_groups_and_typed_values_match_scalar_evaluator(
                 &[""][..],
                 &["ος", "i̇stan"][..],
                 &["0007", "Alpha beta"][..],
+                &["0007", "0007", "0007", "0007", "0007"][..],
+                &["", "a", "ΟΣ", "İSTANBUL", "0007", "İSTANBUL"][..],
                 &["^$", "β"][..],
                 &[][..],
             ] {
