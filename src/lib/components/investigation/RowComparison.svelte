@@ -67,6 +67,8 @@
   }
   function observeScroll(scroll: HTMLElement) {
     return new IntersectionObserver(async entries => {
+      if (observer?.root !== scroll || !scroll.isConnected) return;
+      const atEnd = scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1;
       const viewport = scroll.getBoundingClientRect();
       const anchor = document.elementFromPoint(viewport.left + 8, viewport.top + (scroll.querySelector('thead')?.offsetHeight ?? 0) + 1)
         ?.closest('tbody tr');
@@ -84,10 +86,9 @@
         }
       }
       inView = inView;
-      if (anchor && top !== undefined) {
-        await tick();
-        if (scroll.contains(anchor)) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
-      }
+      await tick();
+      if (atEnd) scroll.scrollTop = scroll.scrollHeight;
+      else if (anchor && top !== undefined && scroll.contains(anchor)) scroll.scrollTop += anchor.getBoundingClientRect().top - top;
     }, { root: scroll, rootMargin: '120px 0px' });
   }
   onDestroy(() => { observer?.disconnect(); request.dispose(); reads.dispose(); });

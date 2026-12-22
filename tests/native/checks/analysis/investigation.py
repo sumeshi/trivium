@@ -27,8 +27,9 @@ def verify_investigation(web, data, root, evidence):
     ]:
         path = root / f"events-{uuid.uuid4().hex[:8]}.csv"
         header += "".join(f",field_{i}" for i in range(extra))
+        tail = ",value" * (extra - 1) + "," + "long field " * 25 + "end" if extra else ""
         path.write_text(header + "\n" + "".join(
-            f"2026-01-01T00:00:00.00000000{n}Z,{user},{agent}" + ",value" * extra + "\n" for n, user, agent in records
+            f"2026-01-01T00:00:00.00000000{n}Z,{user},{agent}{tail}\n" for n, user, agent in records
         ), encoding="utf-8")
         cases.append(web.command("create_project", {"path": str(path)})["meta"])
     first, second = cases
@@ -42,6 +43,17 @@ def verify_investigation(web, data, root, evidence):
     web.results(1)
     open_project(web, second["name"])
     web.results(3)
+    web.tap(web.node('[aria-label="Select all matching rows"]'))
+    web.tap(web.node(".table-meta-left a"))
+    web.tap(web.node('.investigation .controls input[type="checkbox"]'))
+    web.script("const s=document.querySelector('.investigation .scroll');s.scrollTop=s.scrollHeight")
+    wait_for(lambda: web.script("""
+        const s=document.querySelector('.investigation .scroll');
+        if (s.scrollTop>0 && s.querySelector('tbody tr:last-child td.value')?.textContent.includes('long field'))
+            return s.scrollHeight-s.clientHeight-s.scrollTop;
+    """), lambda gap: gap is not None and abs(gap) <= 1, "comparison stays at the bottom as the final field wraps")
+    _dismiss_on_backdrop(web, dialog)
+    web.tap(web.node('[aria-label="Select all matching rows"]'))
     web.named("Actions for column client")
     web.named("Search this column", ".column-context-menu")
     web.write('[aria-label="Search rows"]', "xyz")
