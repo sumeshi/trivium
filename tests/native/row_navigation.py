@@ -139,13 +139,10 @@ class WebView:
                 if not 200 <= response.status < 300:
                     detail = response.read(65536).decode("utf-8", errors="replace")
                     raise AssertionError(f"WebDriver {method} {path}: {detail}")
-                value = json.load(response).get("value")
+                return json.load(response).get("value")
         except Exception:
             connection.close()
             raise
-        if isinstance(value, dict) and value.get("error"):
-            raise AssertionError(f"WebDriver error: {value}")
-        return value
 
     def route(self, suffix: str) -> str:
         assert self.session is not None

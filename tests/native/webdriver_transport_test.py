@@ -27,7 +27,8 @@ class WebDriverTransportTests(unittest.TestCase):
                 self.send_response(500 if self.path == "/error" else 200)
                 if self.path == "/close":
                     self.send_header("Connection", "close")
-                body = json.dumps({"value": self.path}).encode()
+                value = {"error": "No matching rows"} if self.path == "/result" else self.path
+                body = json.dumps({"value": value}).encode()
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -68,8 +69,8 @@ class WebDriverTransportTests(unittest.TestCase):
             web.request("POST", "/drop-response", {"action": "click"})
         with self.assertRaisesRegex(AssertionError, 'WebDriver POST /error: .*"value"'):
             web.request("POST", "/error", {})
-        self.assertEqual(web.request("POST", "/observe", {}), "/observe")
-        self.assertEqual(server.calls, ["/drop-response", "/error", "/observe"])
+        self.assertEqual(web.request("POST", "/result", {}), {"error": "No matching rows"})
+        self.assertEqual(server.calls, ["/drop-response", "/error", "/result"])
 
     def test_retries_only_windows_address_in_use_before_sending(self):
         server = self.driver()
