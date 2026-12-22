@@ -250,6 +250,55 @@ fn edits_preserve_only_results_whose_annotation_predicates_still_match() {
 }
 
 #[test]
+fn mixed_tag_alternatives_keep_matching_rows_but_recheck_unknown_source_terms() {
+    let _guard = cache_test_guard();
+    let (_root, store, id) = setup_project();
+    let read = || {
+        query(
+            &store,
+            id,
+            QuerySpec {
+                filters: QueryFilters {
+                    search: Some("special @tag:red|@tag:blue".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            0,
+            PAGE,
+        )
+    };
+    let set = |row_index, tags: &[&str]| {
+        ops::flags::update_annotation(
+            &store,
+            UpdateAnnotationPayload {
+                project_id: id,
+                row_index,
+                patch: AnnotationPatch {
+                    tags: Some(tags.iter().map(|s| s.to_string()).collect()),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+    };
+    set(3, &["red"]);
+    set(0, &["red"]);
+    let original = read();
+    assert_eq!(row_ids(&original), [3]);
+    let cold = resolve_count();
+    set(3, &["red", "blue"]);
+    set(3, &["blue"]);
+    assert_eq!(read().result_token, original.result_token);
+    assert_eq!(resolve_count(), cold);
+
+    set(0, &["red", "blue"]);
+    assert_eq!(row_ids(&read()), [0, 3]);
+    set(0, &["red"]);
+    assert_eq!(row_ids(&read()), [3]);
+}
+
+#[test]
 fn annotation_filters_miss_after_an_annotation_update() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();

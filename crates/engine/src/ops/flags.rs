@@ -71,9 +71,10 @@ pub fn update_annotation_checked(
     )?;
     super::query::cache_after_edit(
         &store.project_dir(&payload.project_id).join("data.parquet"),
+        payload.row_index,
         &saved,
     );
-    saved.response.tag_match_changed = request.tag_filter.as_ref().map(|filter| {
+    saved.response.tag_match_changed = request.tag_filter.map(|filter| {
         saved.previous_tags != saved.tags() && filter.affected(&saved.previous_tags, saved.tags())
     });
     Ok(saved.response)

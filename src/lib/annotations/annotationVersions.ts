@@ -1,13 +1,18 @@
 import { get, writable } from "svelte/store";
-import type { AnnotationChange } from "../generated/engine";
+import type { AnnotationChange, GroupKind, TagCondition } from "../generated/engine";
 import type { ConditionNode, QueryFilters } from "../types";
 
 export type RowChange = AnnotationChange & { unchangedTagsFor?: QueryFilters };
 
-export function conditionTags(node: ConditionNode | null): string[] {
-  if (!node) return [];
-  if ("tag" in node) return [node.tag];
-  return "children" in node ? node.children.flatMap(conditionTags) : [];
+type TagPredicate = TagCondition | { kind: GroupKind; children: TagPredicate[] } | null;
+
+// Preserve the operators without sending source values or patterns on every edit.
+export function conditionTags(node: ConditionNode | null): TagPredicate {
+  if (!node) return null;
+  if ("tag" in node) return node;
+  if (!("children" in node)) return null;
+  const children = node.children.map(conditionTags);
+  return children.some(Boolean) ? { kind: node.kind, children } : null;
 }
 
 type AnnotationEvent = { projectId: string } & (

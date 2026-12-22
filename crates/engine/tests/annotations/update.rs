@@ -137,7 +137,8 @@ fn edits_check_the_committed_tags_against_search_and_exact_rules() {
     let apply = |tags: &[&str], search: &str, exact: &[&str]| {
         let request = serde_json::from_value(serde_json::json!({
             "projectId":id, "row_index":0, "tags":tags,
-            "tagFilter":{"search":search, "tags":exact}
+            "tagFilter":{"search":search, "condition": { "kind": "and",
+                "children":exact.iter().map(|tag| serde_json::json!({"tag":tag})).collect::<Vec<_>>() }}
         }))
         .unwrap();
         let update =
@@ -156,6 +157,11 @@ fn edits_check_the_committed_tags_against_search_and_exact_rules() {
         &["y"]
     ));
     assert!(apply(&[], "@tag:*", &[]));
+    assert!(apply(&["red"], "@tag:red|@tag:blue", &[]));
+    assert!(!apply(&["blue"], "@tag:red|@tag:blue", &[]));
+    assert!(apply(&["red", "blue"], "@tag:red @tag:blue", &[]));
+    assert!(!apply(&["blue"], "@tag:other", &["red"]));
+    assert!(apply(&["red"], "a @tag:red|b @tag:blue", &[]));
 }
 
 #[test]

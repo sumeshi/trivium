@@ -15,12 +15,15 @@ mod bound;
 mod budget;
 mod formats;
 mod ordered;
+mod tags;
 mod text;
 pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
 pub(crate) use budget::validate as validate_budget;
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
+pub use tags::TagFilter;
+pub(crate) use tags::TagPredicate;
 use text::ExactValues;
 
 #[cfg(feature = "test-support")]
@@ -53,7 +56,8 @@ pub enum PreparedNode {
     Group(PreparedGroup),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(from = "super::TagCondition")]
 pub struct PreparedTag {
     matcher: TagMatch,
     negated: bool,
@@ -67,10 +71,6 @@ enum TagMatch {
 }
 
 impl PreparedTag {
-    pub(crate) fn affected(&self, before: &[String], after: &[String]) -> bool {
-        self.eval(before) != self.eval(after)
-    }
-
     pub(crate) fn heap_bytes(&self) -> usize {
         match &self.matcher {
             TagMatch::Any => 0,
@@ -94,35 +94,11 @@ impl PreparedTag {
     }
 }
 
-/// Only tag predicates can change when a row's tags are edited.
-#[derive(Debug, serde::Deserialize)]
-pub struct TagFilter {
-    search: String,
-    tags: Vec<String>,
-}
-
-impl TagFilter {
-    pub(crate) fn affected(&self, before: &[String], after: &[String]) -> bool {
-        if self
-            .tags
-            .iter()
-            .any(|tag| before.contains(tag) != after.contains(tag))
-        {
-            return true;
-        }
-        if !self.search.contains('@') {
-            return false;
-        }
-        let Ok(Some(node)) = super::parse_resolved_search_node(&self.search) else {
-            return true;
-        };
-        match PreparedNode::prepare_search(&node) {
-            Ok(query) => {
-                let mut changed = false;
-                query.visit_tags(&mut |tag| changed = changed || tag.affected(before, after));
-                changed
-            }
-            Err(_) => true,
+impl From<super::TagCondition> for PreparedTag {
+    fn from(tag: super::TagCondition) -> Self {
+        Self {
+            matcher: TagMatch::Exact(tag.tag),
+            negated: tag.negated,
         }
     }
 }
@@ -195,10 +171,7 @@ impl PreparedNode {
                     negated: condition.negated,
                 }))
             }
-            Node::Tag(condition) => Ok(Self::Tag(PreparedTag {
-                matcher: TagMatch::Exact(condition.tag.clone()),
-                negated: condition.negated,
-            })),
+            Node::Tag(condition) => Ok(Self::Tag(condition.clone().into())),
             Node::Condition(condition) => {
                 if condition.op == Op::Kind && condition.column.is_empty() {
                     return Err(EvalError {

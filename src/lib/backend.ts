@@ -708,7 +708,7 @@ class NativeBackend implements Backend {
     const { tagFilter, ...edit } = args;
     const snapshot = structuredClone(edit);
     const fields = annotationFields(snapshot);
-    const predicates = tagFilter && { search: tagFilter.search, tags: conditionTags(tagFilter.condition) };
+    const predicates = tagFilter && { search: tagFilter.search, condition: conditionTags(tagFilter.condition) };
     return queueAnnotationWrite(snapshot.projectId, async () => {
       const { change, tagMatchChanged, ...result } = await invoke<Wire.UpdateFlagResponse>("update_flag", {
         payload: {

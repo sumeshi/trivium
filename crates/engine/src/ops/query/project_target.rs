@@ -243,6 +243,8 @@ pub(super) fn resolve_ordered(
                 flags: FlagFilterMask::parse(spec.filters.flag_filter.as_deref())?,
                 bookmarks: spec.filters.bookmarked_only == Some(true),
                 tags: prepared.tag_predicates(),
+                source_order: scope.within.is_none()
+                    && spec.sort_key.as_deref().is_none_or(str::is_empty),
             })
         } else {
             None

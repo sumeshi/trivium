@@ -9,7 +9,7 @@ export function annotationChangeAffectsResult(
   filters: QueryFilters,
   change?: RowChange,
   // Until the first page arrives, conservatively cover possible tag operands.
-  readsTags = /@tag/i.test(filters.search) || conditionTags(filters.condition).length > 0,
+  readsTags = /@tag/i.test(filters.search) || conditionTags(filters.condition) !== null,
 ): boolean {
   const selected = parseFlagFilter(filters.flagFilter) ?? [];
   if (!selected.length) return false;

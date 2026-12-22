@@ -7,7 +7,7 @@
 use std::{collections::BTreeMap, fs, mem::size_of, path::Path, sync::OnceLock, time::UNIX_EPOCH};
 
 use crate::{
-    condition::eval::PreparedTag,
+    condition::eval::TagPredicate,
     models::AnnotationChange,
     storage::{AnnotationVersion, CommittedAnnotation},
 };
@@ -35,13 +35,27 @@ const ENTRY_OVERHEAD_BYTES: usize =
 pub(super) struct Membership {
     pub flags: FlagFilterMask,
     pub bookmarks: bool,
-    pub tags: std::sync::Arc<[PreparedTag]>,
+    pub tags: Option<std::sync::Arc<TagPredicate>>,
+    pub source_order: bool,
 }
 
 impl Membership {
-    fn affected(&self, edit: &CommittedAnnotation, change: &AnnotationChange) -> bool {
+    fn affected(
+        &self,
+        edit: &CommittedAnnotation,
+        change: &AnnotationChange,
+        row_index: usize,
+        ids: &[usize],
+    ) -> bool {
         let matches = |flag, bookmarked| {
             (!self.bookmarks || bookmarked) && self.flags.matches_population(flag_population(flag))
+        };
+        let previous = || {
+            Some(if self.source_order {
+                ids.binary_search(&row_index).is_ok()
+            } else {
+                ids.contains(&row_index)
+            })
         };
         let before = matches(
             &change.previous_flag,
@@ -53,8 +67,8 @@ impl Membership {
                 && change.tags_changed
                 && self
                     .tags
-                    .iter()
-                    .any(|tag| tag.affected(&edit.previous_tags, edit.tags())))
+                    .as_ref()
+                    .is_some_and(|tag| tag.affected(&edit.previous_tags, edit.tags(), &previous)))
     }
 }
 
@@ -122,15 +136,13 @@ impl CachedResult {
 }
 
 fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
-    let tag_bytes = result.membership.as_ref().map_or(0, |filter| {
-        2 * size_of::<usize>()
-            + std::mem::size_of_val(&*filter.tags)
-            + filter
-                .tags
-                .iter()
-                .map(PreparedTag::heap_bytes)
-                .sum::<usize>()
-    });
+    let tag_bytes = result
+        .membership
+        .as_ref()
+        .and_then(|filter| filter.tags.as_ref())
+        .map_or(0, |tags| {
+            2 * size_of::<usize>() + size_of::<TagPredicate>() + tags.heap_bytes()
+        });
     result
         .estimated_bytes
         .saturating_add(tag_bytes)
@@ -402,7 +414,7 @@ pub(crate) fn cache_store(key: QueryCacheKey, result: CachedResult) {
 }
 
 /// Only a committed, single-row edit proves which previous snapshot can be reused.
-pub(crate) fn cache_after_edit(path: &Path, edit: &CommittedAnnotation) {
+pub(crate) fn cache_after_edit(path: &Path, row_index: usize, edit: &CommittedAnnotation) {
     let Some(change) = &edit.response.change else {
         return;
     };
@@ -424,13 +436,13 @@ pub(crate) fn cache_after_edit(path: &Path, edit: &CommittedAnnotation) {
                 || result
                     .membership
                     .as_ref()
-                    .is_none_or(|filter| filter.affected(edit, change))
+                    .is_none_or(|filter| filter.affected(edit, change, row_index, &result.ids))
             {
                 continue;
             }
             key.annotation_token = Some(edit.current);
         }
-        if change.previous_flag == change.flag && result.annotation_version == Some(edit.previous) {
+        if !edit.flag_count_changed && result.annotation_version == Some(edit.previous) {
             result.annotation_version = Some(edit.current);
         }
     }

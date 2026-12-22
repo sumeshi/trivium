@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { get } from "svelte/store";
 import { createWorkspaceController } from "./controller.ts";
 import { annotationChangeAffectsResult, createWorkspaceAnnotationObserver } from "./annotations.ts";
-import { annotationVersions, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged } from "../annotations/annotationVersions.ts";
+import { annotationVersions, conditionTags, forgetAnnotationVersion, markAnnotationsChanged, markBulkAnnotationsChanged } from "../annotations/annotationVersions.ts";
 import type { QueryFilters } from "../types.ts";
 import type { AnnotationChange } from "../generated/engine.ts";
 
@@ -148,6 +148,7 @@ test("structured tag rules refresh for tag membership edits in nested and negate
     { column: "c1", op: "eq", values: ["WS01"], negated: false },
     { kind: "and", children: [{ tag: "review", negated: true }, { tag: 'quoted:"a|b"', negated: false }] },
   ] };
+  assert.deepEqual(conditionTags(condition), { kind: "or", children: [null, condition.children[1]] });
   const tagFilter = { ...filters, condition };
   const noteEdit = flagChange("safe", "safe");
   const tagEdit = { ...noteEdit, tagsChanged: true };

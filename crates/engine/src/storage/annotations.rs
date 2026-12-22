@@ -234,6 +234,7 @@ pub(crate) struct CommittedAnnotation {
     pub previous: AnnotationVersion,
     pub current: AnnotationVersion,
     pub previous_tags: Vec<String>,
+    pub flag_count_changed: bool,
     pub response: UpdateFlagResponse,
 }
 
@@ -277,8 +278,8 @@ pub(crate) fn patch_flag_if_current(
         }
     });
     let previous_version = state.version;
+    let delta = flagged_count_delta(previous.as_ref(), entry.as_ref());
     let current = if change.is_some() {
-        let delta = flagged_count_delta(previous.as_ref(), entry.as_ref());
         write_entry(&tx, index, entry.as_ref())?;
         advance_revision(&tx, delta)?
     } else {
@@ -287,6 +288,7 @@ pub(crate) fn patch_flag_if_current(
     tx.commit().map_err(anyhow::Error::from)?;
     Ok(CommittedAnnotation {
         previous: previous_version,
+        flag_count_changed: delta != 0,
         current: current.version,
         previous_tags: previous.map(|entry| entry.tags).unwrap_or_default(),
         response: UpdateFlagResponse {

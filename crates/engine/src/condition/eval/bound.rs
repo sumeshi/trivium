@@ -64,15 +64,11 @@ impl PreparedNode {
         }
     }
 
-    pub(crate) fn visit_tags(&self, visit: &mut impl FnMut(&PreparedTag)) {
+    pub(crate) fn reads_tags(&self) -> bool {
         match self {
-            Self::Tag(tag) => visit(tag),
-            Self::Group(group) => {
-                for node in &group.children {
-                    node.visit_tags(visit);
-                }
-            }
-            Self::Condition(_) | Self::Format(_) => {}
+            Self::Tag(_) => true,
+            Self::Group(group) => group.children.iter().any(Self::reads_tags),
+            _ => false,
         }
     }
 

@@ -6,7 +6,7 @@ mod text;
 
 use polars::prelude::*;
 
-use crate::condition::{eval::PreparedTag, parse_resolved_search_node, Node, PreparedNode};
+use crate::condition::{eval::TagPredicate, parse_resolved_search_node, Node, PreparedNode};
 use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::FlagEntry;
@@ -75,7 +75,7 @@ impl PreparedQuery {
         let mut reads_tags = false;
         for node in nodes {
             needs_joined_text |= node.needs_joined_text();
-            node.visit_tags(&mut |_| reads_tags = true);
+            reads_tags |= node.reads_tags();
             for column in node.columns() {
                 if column.is_empty() {
                     needs_unscoped_cells = true;
@@ -103,12 +103,11 @@ impl PreparedQuery {
         })
     }
 
-    pub(super) fn tag_predicates(&self) -> std::sync::Arc<[PreparedTag]> {
-        let mut tags = Vec::new();
-        if let Some(node) = &self.node {
-            node.visit_tags(&mut |tag| tags.push(tag.clone()));
-        }
-        tags.into()
+    pub(super) fn tag_predicates(&self) -> Option<std::sync::Arc<TagPredicate>> {
+        self.node
+            .as_ref()
+            .filter(|_| self.reads_tags)
+            .map(|node| TagPredicate::project(node).into())
     }
 
     /// Removes conjunction prefixes already satisfied by a cached result.
