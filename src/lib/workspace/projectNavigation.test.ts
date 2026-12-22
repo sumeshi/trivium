@@ -531,6 +531,26 @@ assert.deepEqual(writes,['held edits','held edits']);
 app.$destroy();clearMocks();
 `));
 
+test('retiring another input discards a late timeline without cancelling unrelated work', () => runSvelteTest(appFixture + String.raw`
+await state.handleSelectProject('b');
+await state.handleSelectProject('a');
+const opening=state.openLogResults({projectId:'a',logs:[{projectId:'a'},{projectId:'b'}]});
+await new Promise(resolve=>setImmediate(resolve));
+const request=get(state.pendingAnalysisTab).requestId;
+state.cancelAnalysisTab(['unrelated']);
+assert.equal(get(state.pendingAnalysisTab).requestId,request);
+state.requestDeleteProjects(['b']);
+const deleting=state.confirmDeleteProjects();
+await new Promise(resolve=>setImmediate(resolve));
+logJobs.shift()(summary('late'));
+await Promise.all([opening,deleting]);
+assert.ok(cancelledRequests.includes(request));
+assert.deepEqual(deleted.sort(),['b','late']);
+assert.deepEqual(get(state.projectState).openProjectIds,['a']);
+assert.equal(get(state.pendingAnalysisTab),null);
+app.$destroy();clearMocks();
+`));
+
 test('cancelled log results are discarded and a failed close keeps published results available', () => runSvelteTest(appFixture + String.raw`
 await state.handleSelectProject('a');
 const request={projectId:'a',logs:[{projectId:'a',name:'a.csv',time:'timestamp'}]};

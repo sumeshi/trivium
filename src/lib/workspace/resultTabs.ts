@@ -1,6 +1,6 @@
 import { get, writable } from 'svelte/store';
 import type { NearbyIntent } from '../analysis/nearbyEvents';
-import type { Backend, OpenGroupCsvArgs } from '../backend';
+import { analysisSourceIds, type Backend, type OpenGroupCsvArgs } from '../backend.ts';
 import { errorMessage } from '../errors.ts';
 import type { OpenLogsPayload } from '../generated/engine';
 import { createExtractScan } from '../patterns/extractScan.ts';
@@ -13,6 +13,7 @@ import { acceptSave } from './saveDrain.ts';
 type Pending = {
   requestId: string;
   projectId: string;
+  dependencies: ReadonlySet<string>;
   label: 'group results' | 'log results' | 'nearby events';
   canActivate: () => boolean;
 };
@@ -31,16 +32,22 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   const extractions = createExtractScan(backend, projects.discardTemporaryProject, report);
   const isOpen = (id: string) => get(projects.state).openProjectIds.includes(id);
 
-  function cancelAnalysisTab() {
+  function cancelAnalysisTab(retiring?: readonly string[]) {
     const job = get(pending);
-    if (!job) return;
+    if (!job || (retiring && !retiring.some(id => job.dependencies.has(id)))) return;
     pending.set(null);
     void backend.cancelRequest(job.requestId).catch(() => {});
   }
 
+  function allOpen(ids: ReadonlySet<string>) {
+    const open = new Set(get(projects.state).openProjectIds);
+    for (const id of ids) if (!open.has(id)) return false;
+    return true;
+  }
+
   async function publish(result: ProjectSummary, source: Pending | null) {
     const id = result.meta.id;
-    if (nav.closing() || (source && (get(pending) !== source || !isOpen(source.projectId)))) {
+    if (nav.closing() || (source && (get(pending) !== source || !allOpen(source.dependencies)))) {
       await projects.discardTemporaryProject(id);
       return;
     }
@@ -70,11 +77,13 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     } catch (error) { report(errorMessage(error, 'Could not start extraction.')); }
   }
 
-  async function open(projectId: string, label: Pending['label'], generate: (id: string) => Promise<ProjectSummary>) {
-    if (nav.editsBlocked() || !isOpen(projectId)) return;
+  async function open(args: OpenGroupCsvArgs | OpenLogsPayload | NearbyIntent, label: Pending['label'], generate: (id: string) => Promise<ProjectSummary>) {
+    const { projectId } = args;
+    const dependencies = new Set([projectId, ...analysisSourceIds(args)]);
+    if (nav.editsBlocked() || !allOpen(dependencies)) return;
     if (get(pending)) return report('Wait for the current results tab to finish opening.');
     const failure = `Could not open ${label}.`;
-    const job = { projectId, label, requestId: crypto.randomUUID(), canActivate: projects.navigationGuard(nav.canActivate) };
+    const job = { projectId, dependencies, label, requestId: crypto.randomUUID(), canActivate: projects.navigationGuard(nav.canActivate) };
     pending.set(job);
     try {
       await acceptSave(async () => {
@@ -94,10 +103,10 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   return {
     extractions, pendingAnalysisTab: { subscribe: pending.subscribe }, cancelAnalysisTab, startExtraction,
     startGroupResults: (args: OpenGroupCsvArgs) =>
-      open(args.projectId, 'group results', requestId => backend.openGroupCsv({ ...args, requestId })),
+      open(args, 'group results', requestId => backend.openGroupCsv({ ...args, requestId })),
     openLogResults: (args: OpenLogsPayload) =>
-      open(args.projectId, 'log results', requestId => backend.openLogsCsv({ ...args, requestId })),
+      open(args, 'log results', requestId => backend.openLogsCsv({ ...args, requestId })),
     startNearbyResults: (args: NearbyIntent) =>
-      open(args.projectId, 'nearby events', requestId => backend.openNearbyCsv({ ...args, requestId })),
+      open(args, 'nearby events', requestId => backend.openNearbyCsv({ ...args, requestId })),
   };
 }

@@ -370,6 +370,10 @@ function bulkFields(args: BulkAnnotateArgs) {
   };
 }
 
+export function analysisSourceIds(args: { projectId: string } | Wire.OpenLogsPayload): string[] {
+  return "logs" in args ? args.logs.map(log => log.projectId) : [args.projectId];
+}
+
 class PendingRequests {
   private readonly requests = new Map<string, AbortController>();
 
@@ -417,7 +421,7 @@ class NativeBackend implements Backend {
     label: AnnotationReadLabel,
   ): Promise<ProjectSummary> {
     const { requestId, ...payload } = structuredClone(args);
-    const sources = "logs" in payload ? payload.logs.map(log => log.projectId) : [payload.projectId];
+    const sources = analysisSourceIds(payload);
     return this.pendingAnalysisReads.run(requestId, signal => {
       const read = () => invokeOwned<ProjectSummary>(command, { payload }, { requestId })
         .catch(error => rethrowConflict(signal?.aborted ? [] : sources, error));

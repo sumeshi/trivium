@@ -308,7 +308,7 @@ The project stays in Recent either way.`,
         captureActive();
         const ids = targets.map(item => item.id);
         if ($extractState.pending && ids.includes($extractState.pending.request.projectId)) extractions.cancel();
-        if ($pendingAnalysisTab && ids.includes($pendingAnalysisTab.projectId)) cancelAnalysisTab();
+        cancelAnalysisTab(ids);
         const { failures, adjacentLoadFailed } = await projectController.deleteProjects(ids, tick, () => {
           if (close.isBlocked() || deleteCandidates || activeView?.unsavedDraftMessage() || !canLeaveView('automatic')) return false;
           captureActive();
@@ -440,7 +440,7 @@ The project stays in Recent either way.`,
   };
 
   const closeTab = async (projectId: string, selectAdjacent = true) => {
-    if ($pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
+    cancelAnalysisTab([projectId]);
     if (projectsById.get(projectId)?.temporary) {
       await projectController.deleteProject(projectId, tick, { selectAdjacent });
     } else {
@@ -483,7 +483,7 @@ The project stays in Recent either way.`,
     if ($projectState.creating) { showToast('Wait for the import to finish before closing multiple tabs.', 'error'); return; }
     tabCloseBusy = true;
     if (!keepProjectId || targets.includes($extractState.pending?.request.projectId ?? '')) extractions.cancel();
-    if (targets.includes($pendingAnalysisTab?.projectId ?? '')) cancelAnalysisTab();
+    cancelAnalysisTab(targets);
     try {
       await acceptSave(async () => {
         captureActive();
@@ -699,7 +699,7 @@ The project stays in Recent either way.`,
     {#if $pendingAnalysisTab}
       <div class="background-progress">
         <span role="status">Opening {$pendingAnalysisTab.label}…</span>
-        <button type="button" aria-label={`Cancel opening ${$pendingAnalysisTab.label}`} on:click={cancelAnalysisTab}>Cancel</button>
+        <button type="button" aria-label={`Cancel opening ${$pendingAnalysisTab.label}`} on:click={() => cancelAnalysisTab()}>Cancel</button>
       </div>
     {/if}
     {#each $pendingExports as task (task.requestId)}
