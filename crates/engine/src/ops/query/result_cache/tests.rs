@@ -4,7 +4,7 @@ use crate::ops::rows::QueryFilters;
 fn key(project_id: Uuid, spec: &str) -> QueryCacheKey {
     QueryCacheKey {
         project_id,
-        spec: spec.to_string(),
+        spec: Clauses::test_key(spec).into(),
         within: None,
         data_revision: DataRevision {
             path: Path::new("data.parquet").into(),
@@ -90,7 +90,11 @@ fn key_buffer_capacity_is_included_even_when_the_key_text_is_short() {
         let mut text = String::with_capacity(2048);
         text.push('a');
         match field {
-            "spec" => oversized.spec = text,
+            "spec" => {
+                std::sync::Arc::get_mut(&mut oversized.spec)
+                    .unwrap()
+                    .options = text
+            }
             "within" => oversized.within = Some(text),
             _ => oversized.datetime_formats = Some(text),
         }
@@ -148,7 +152,10 @@ fn replacing_a_key_releases_its_previous_buffers_and_clear_resets_the_budget() {
     let mut cache = ResultCache::new(MAX_RESULTS, MAX_RESULT_BYTES);
     let project = Uuid::new_v4();
     let mut oversized_capacity = key(project, "a");
-    oversized_capacity.spec.reserve(4096);
+    std::sync::Arc::get_mut(&mut oversized_capacity.spec)
+        .unwrap()
+        .options
+        .reserve(4096);
     cache.insert(oversized_capacity, result(8));
     let previous_bytes = cache.stats().total_bytes;
     let replacement = key(project, "a");
@@ -198,10 +205,7 @@ fn normalization_matches_equivalent_specs() {
         ..Default::default()
     };
     let omitted_scope = QuerySpec::default();
-    assert_eq!(
-        normalized_spec_json(&empty_scope),
-        normalized_spec_json(&omitted_scope)
-    );
+    assert_eq!(Clauses::new(&empty_scope), Clauses::new(&omitted_scope));
 
     let defaults_spelled_out = QuerySpec {
         filters: QueryFilters {
@@ -213,8 +217,8 @@ fn normalization_matches_equivalent_specs() {
         ..Default::default()
     };
     assert_eq!(
-        normalized_spec_json(&defaults_spelled_out),
-        normalized_spec_json(&omitted_scope)
+        Clauses::new(&defaults_spelled_out),
+        Clauses::new(&omitted_scope)
     );
     assert!(!spec_depends_on_annotations(&defaults_spelled_out));
     assert!(spec_depends_on_annotations(&QuerySpec {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::condition::{parse_resolved_search_node, GroupKind, Node};
 
-use super::{QueryCacheKey, QuerySpec, ResultCache};
+use super::{is_unrestricted_flag_filter, QueryCacheKey, QuerySpec, ResultCache};
 
 #[derive(Debug)]
 pub(crate) struct CachedRefinement {
@@ -16,19 +16,62 @@ pub(crate) struct CachedRefinement {
     pub condition_terms: usize,
 }
 
-struct Clauses {
-    search: Vec<Node>,
-    condition: Vec<Node>,
+/// One key for both equality and prefix lookup. Keep each AND term intact so
+/// refinement never has to deserialize old conditions under the cache lock.
+#[derive(Debug, Default, PartialEq, Eq, Hash)]
+pub(super) struct Clauses {
+    pub(super) options: String,
+    search: Vec<String>,
+    condition: Vec<String>,
+    // A condition, even a literal empty AND, requests a result token.
+    has_condition: bool,
 }
 
 impl Clauses {
-    fn parse(spec: &QuerySpec) -> Option<Self> {
+    #[cfg(test)]
+    pub(super) fn test_key(text: &str) -> Self {
+        Self {
+            options: text.into(),
+            ..Default::default()
+        }
+    }
+    pub(super) fn new(spec: &QuerySpec) -> Option<Self> {
+        let filters = &spec.filters;
         let search =
-            parse_resolved_search_node(spec.filters.search.as_deref().unwrap_or_default()).ok()?;
+            parse_resolved_search_node(filters.search.as_deref().unwrap_or_default()).ok()?;
+        let options = serde_json::to_string(&(
+            filters
+                .search_columns
+                .as_ref()
+                .filter(|ids| !ids.is_empty()),
+            filters
+                .flag_filter
+                .as_deref()
+                .filter(|flag| !is_unrestricted_flag_filter(Some(flag))),
+            filters.bookmarked_only.unwrap_or(false),
+            spec.sort_key.as_deref().filter(|key| !key.is_empty()),
+            spec.sort_direction.as_deref().unwrap_or("asc"),
+        ))
+        .ok()?;
         Some(Self {
-            search: conjunction(search),
-            condition: conjunction(spec.filters.condition.clone()),
+            options,
+            search: conjunction(search.as_ref())?,
+            condition: conjunction(filters.condition.as_ref())?,
+            has_condition: filters.condition.is_some(),
         })
+    }
+
+    pub(super) fn heap_bytes(&self) -> usize {
+        size_of::<Self>()
+            + 2 * size_of::<usize>()
+            + self.options.capacity()
+            + (self.search.capacity() + self.condition.capacity()) * size_of::<String>()
+            + self
+                .search
+                .iter()
+                .chain(&self.condition)
+                .map(String::capacity)
+                .sum::<usize>()
     }
 
     fn len(&self) -> usize {
@@ -37,32 +80,28 @@ impl Clauses {
 
     fn extends(&self, prefix: &Self) -> bool {
         self.len() > prefix.len()
+            && self.options == prefix.options
             && self.search.starts_with(&prefix.search)
             && self.condition.starts_with(&prefix.condition)
     }
 }
 
-/// Flatten only conjunctions at the root. An OR subtree is one opaque clause.
-fn conjunction(node: Option<Node>) -> Vec<Node> {
-    let mut pending: Vec<Node> = node.into_iter().collect();
+fn conjunction(node: Option<&Node>) -> Option<Vec<String>> {
     let mut clauses = Vec::new();
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Group(group) if group.kind == GroupKind::And => {
-                pending.extend(group.children.into_iter().rev());
+    if let Some(node) = node {
+        // A flattened cache hit must never bypass the original tree limits.
+        crate::condition::eval::validate_budget(node).ok()?;
+        let mut pending = vec![node];
+        while let Some(node) = pending.pop() {
+            match node {
+                Node::Group(group) if group.kind == GroupKind::And => {
+                    pending.extend(group.children.iter().rev());
+                }
+                node => clauses.push(serde_json::to_string(node).ok()?),
             }
-            node => clauses.push(node),
         }
     }
-    clauses
-}
-
-fn same_options(base: &QuerySpec, requested: &QuerySpec) -> bool {
-    base.filters.search_columns == requested.filters.search_columns
-        && base.filters.flag_filter == requested.filters.flag_filter
-        && base.filters.bookmarked_only == requested.filters.bookmarked_only
-        && base.sort_key == requested.sort_key
-        && base.sort_direction == requested.sort_direction
+    Some(clauses)
 }
 
 impl ResultCache {
@@ -71,8 +110,7 @@ impl ResultCache {
         key: &QueryCacheKey,
         total_rows: usize,
     ) -> Option<CachedRefinement> {
-        let requested: QuerySpec = serde_json::from_str(&key.spec).ok()?;
-        let requested_clauses = Clauses::parse(&requested)?;
+        let requested_clauses = &key.spec;
         let mut best: Option<(usize, CachedRefinement)> = None;
         for (position, (base_key, result)) in self.entries.iter().enumerate() {
             if base_key.project_id != key.project_id
@@ -84,16 +122,8 @@ impl ResultCache {
             {
                 continue;
             }
-            let Ok(base) = serde_json::from_str::<QuerySpec>(&base_key.spec) else {
-                continue;
-            };
-            if !same_options(&base, &requested) {
-                continue;
-            }
-            let Some(base_clauses) = Clauses::parse(&base) else {
-                continue;
-            };
-            if !requested_clauses.extends(&base_clauses)
+            let base_clauses = &base_key.spec;
+            if !requested_clauses.extends(base_clauses)
                 || (base_clauses.len() == 0 && result.ids.len() == total_rows)
             {
                 continue;

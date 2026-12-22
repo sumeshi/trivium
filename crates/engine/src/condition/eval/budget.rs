@@ -7,7 +7,7 @@ const MAX_NODES: usize = 1024;
 const MAX_DEPTH: usize = 64;
 const MAX_PATTERNS: usize = 32;
 
-pub(super) fn validate(root: &Node) -> Result<(), EvalError> {
+pub(crate) fn validate(root: &Node) -> Result<(), EvalError> {
     let mut pending = vec![(root, 1usize)];
     let mut nodes = 0usize;
     let mut patterns = 0usize;

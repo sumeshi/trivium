@@ -1,4 +1,4 @@
-use super::super::{normalized_spec_json, version, CachedResult, DataRevision, MAX_RESULT_BYTES};
+use super::super::{version, CachedResult, DataRevision, MAX_RESULT_BYTES};
 use super::*;
 use crate::condition::{Condition, Group, GroupKind, Node, Op};
 use crate::ops::rows::QueryFilters;
@@ -8,7 +8,7 @@ use uuid::Uuid;
 fn key(spec: &QuerySpec) -> QueryCacheKey {
     QueryCacheKey {
         project_id: Uuid::from_u128(42),
-        spec: normalized_spec_json(spec),
+        spec: Clauses::new(spec).unwrap().into(),
         within: None,
         data_revision: DataRevision {
             path: std::path::Path::new("data.parquet").into(),
@@ -377,4 +377,18 @@ fn refinement_hits_promote_the_base_before_lru_eviction() {
     );
     assert!(cache.get(&oldest).is_some());
     assert!(cache.get(&other).is_none());
+}
+
+#[test]
+fn flattened_keys_preserve_empty_condition_tokens_and_validate_the_original_depth() {
+    let mut spec = QuerySpec::default();
+    let plain = key(&spec);
+    spec.filters.condition = Some(group(GroupKind::And, vec![]));
+    assert_ne!(key(&spec), plain);
+    let mut node = condition("alpha");
+    for _ in 0..64 {
+        node = group(GroupKind::And, vec![node]);
+    }
+    spec.filters.condition = Some(node);
+    assert!(Clauses::new(&spec).is_none());
 }

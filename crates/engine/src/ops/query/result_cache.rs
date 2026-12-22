@@ -21,6 +21,7 @@ use super::{
 
 mod refinement;
 pub(crate) use refinement::CachedRefinement;
+use refinement::Clauses;
 
 const MAX_PER_PROJECT: usize = 8;
 pub(crate) const MAX_RESULTS: usize = 128;
@@ -134,7 +135,7 @@ fn entry_bytes(key: &QueryCacheKey, result: &CachedResult) -> usize {
         .estimated_bytes
         .saturating_add(tag_bytes)
         .saturating_add(key.data_revision.path.as_os_str().len())
-        .saturating_add(key.spec.capacity())
+        .saturating_add(key.spec.heap_bytes())
         .saturating_add(key.within.as_ref().map_or(0, String::capacity))
         .saturating_add(result.result_token.as_ref().map_or(0, String::capacity))
         .saturating_add(key.datetime_formats.as_ref().map_or(0, String::capacity))
@@ -166,7 +167,7 @@ struct DataRevision {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct QueryCacheKey {
     project_id: Uuid,
-    spec: String,
+    spec: std::sync::Arc<Clauses>,
     within: Option<String>,
     data_revision: DataRevision,
     datetime_formats: Option<String>,
@@ -336,45 +337,6 @@ fn data_revision(path: &Path) -> Option<DataRevision> {
     })
 }
 
-/// Normalizes spec fields whose different spellings mean the same query.
-///
-/// An empty `searchColumns` list is the same as omitting it (all data columns),
-/// and blank search/`all` flag filters/false bookmark/`asc` are the defaults.
-/// The serialized field order is fixed by `QuerySpec`, so equal specs produce
-/// equal strings.
-fn normalized_spec_json(spec: &QuerySpec) -> String {
-    let mut normalized = spec.clone();
-    if normalized
-        .filters
-        .search
-        .as_deref()
-        .is_some_and(|search| search.trim().is_empty())
-    {
-        normalized.filters.search = None;
-    }
-    if normalized
-        .filters
-        .search_columns
-        .as_ref()
-        .is_some_and(|columns| columns.is_empty())
-    {
-        normalized.filters.search_columns = None;
-    }
-    if is_unrestricted_flag_filter(normalized.filters.flag_filter.as_deref()) {
-        normalized.filters.flag_filter = None;
-    }
-    if normalized.filters.bookmarked_only == Some(false) {
-        normalized.filters.bookmarked_only = None;
-    }
-    if normalized.sort_key.as_deref().is_some_and(str::is_empty) {
-        normalized.sort_key = None;
-    }
-    if normalized.sort_direction.as_deref() == Some("asc") {
-        normalized.sort_direction = None;
-    }
-    serde_json::to_string(&normalized).unwrap_or_default()
-}
-
 /// True when the resolved ids depend on annotation state.
 ///
 /// Data-only searches retain their ids across annotation edits. Flag,
@@ -392,7 +354,7 @@ pub(crate) fn query_cache_key(
 ) -> Option<QueryCacheKey> {
     Some(QueryCacheKey {
         project_id,
-        spec: normalized_spec_json(spec),
+        spec: Clauses::new(spec)?.into(),
         within: None,
         data_revision: data_revision(parquet_path)?,
         datetime_formats: datetime_formats

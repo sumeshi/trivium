@@ -18,6 +18,7 @@ mod ordered;
 mod text;
 pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
+pub(crate) use budget::validate as validate_budget;
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
 use text::ExactValues;
