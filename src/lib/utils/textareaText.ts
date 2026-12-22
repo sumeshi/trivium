@@ -64,6 +64,9 @@ type TextBinding<T> = TextState<T> & { edit: (value: string, metadata?: T) => vo
 
 type Checkpoint<T> = TextState<T> & TextareaRange;
 
+// WebKit sends history commands to the last edited element, even after focus moves.
+const historyFor = new WeakMap<Element, (forward: boolean) => void>();
+
 function editGroup(type: string | undefined) {
   switch (type) {
     case "insertText":
@@ -80,18 +83,23 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
   let selection: TextareaSelection | undefined;
   let paste: string | undefined;
   let group: ReturnType<typeof editGroup>;
-  let caret = 0;
+  let lastRange: TextareaRange = input;
+  let nativeStep: Checkpoint<T> | undefined;
   const undo: Checkpoint<T>[] = [], redo: Checkpoint<T>[] = [];
 
   function update(next: TextBinding<T>) {
     if (binding.value !== next.value) {
       undo.length = redo.length = 0;
-      group = selection = paste = undefined;
+      lastRange = input;
+      nativeStep = group = selection = paste = undefined;
     }
     binding = next;
     const displayed = textForTextarea(next.value);
     if (input.value !== displayed) input.value = displayed;
   }
+
+  const range = () => ({ selectionStart: input.selectionStart, selectionEnd: input.selectionEnd });
+  const capture = () => { selection = { value: input.value, ...range() }; };
 
   function snapshot({ selectionStart, selectionEnd }: TextareaRange): Checkpoint<T> {
     return { value: binding.value, metadata: binding.metadata, selectionStart, selectionEnd };
@@ -103,9 +111,13 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
   }
 
   function restore(forward: boolean) {
+    if (input.disabled || input.readOnly) return;
     const next = (forward ? redo : undo).pop();
     if (next) {
-      (forward ? undo : redo).push(snapshot(selection ?? input));
+      // Some native commands fire only input, after moving the selection.
+      const reverse = snapshot(selection ?? lastRange);
+      (forward ? undo : redo).push(reverse);
+      if (nativeStep === next) nativeStep = reverse;
       commit(next);
     }
     group = selection = paste = undefined;
@@ -113,19 +125,21 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
     if (next) {
       input.selectionStart = next.selectionStart;
       input.selectionEnd = next.selectionEnd;
+      lastRange = range();
     }
   }
 
   function record(type: string | undefined) {
     const kind = editGroup(type);
     const continues = kind && kind === group && (kind === "insertCompositionText"
-      || (selection?.selectionStart === caret && selection.selectionEnd === caret));
+      || (selection?.selectionStart === lastRange.selectionStart && selection.selectionEnd === lastRange.selectionStart));
     group = kind;
-    caret = input.selectionStart;
+    lastRange = range();
     redo.length = 0;
     if (continues) return;
 
-    undo.push(snapshot(selection ?? input));
+    nativeStep = snapshot(selection ?? input);
+    undo.push(nativeStep);
     let size = binding.value.length;
     for (let i = undo.length - 2; i >= 0; i--) {
       size += undo[i].value.length;
@@ -140,13 +154,25 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
     if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
     if (event.type === "beforeinput" && !event.cancelable) return true;
     event.preventDefault();
-    restore(event.inputType === "historyRedo");
+    const active = input.ownerDocument?.activeElement ?? input;
+    if (active !== input) {
+      selection = paste = undefined;
+      update(binding);
+    }
+    historyFor.get(active)?.(event.inputType === "historyRedo");
     return true;
   }
 
   update(binding);
+  historyFor.set(input, restore);
+  const forgetNativeStep = () => { nativeStep = undefined; };
+  const stopWatching = () => input.ownerDocument?.removeEventListener?.("input", forgetNativeStep, true);
   const listeners = [
-    on(input, "blur", () => { group = undefined; }),
+    on(input, "blur", () => {
+      group = selection = paste = undefined;
+      if (nativeStep) input.ownerDocument?.addEventListener?.("input", forgetNativeStep, { capture: true, once: true });
+    }),
+    on(input, "focus", stopWatching),
     on(input, "compositionstart", () => { group = undefined; }),
     on(input, "keydown", event => {
       if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)
@@ -154,11 +180,22 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
       const key = event.key.toLowerCase();
       if (key !== "z" && key !== "y") return;
       event.preventDefault();
-      restore(key === "y" || event.shiftKey);
+      const forward = key === "y" || event.shiftKey;
+      const stack = forward ? redo : undo;
+      const step = stack.at(-1);
+      if (!step) return;
+      capture();
+      // Browser history can merge edits or switch fields. Only the latest
+      // native edit and its inverse are known to belong to this control.
+      if (step === nativeStep) {
+        input.ownerDocument?.execCommand?.(forward ? "redo" : "undo");
+        if (stack.at(-1) !== step) return;
+        nativeStep = undefined;
+      }
+      restore(forward);
     }),
     on(input, "beforeinput", event => {
-      const { value, selectionStart, selectionEnd } = input;
-      selection = { value, selectionStart, selectionEnd };
+      capture();
       history(event);
     }),
     on(input, "input", (event: Event & { inputType?: string }) => {
@@ -173,7 +210,12 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
     on(input, "cut", event => {
       if (input.readOnly || input.disabled || event.defaultPrevented || input.ownerDocument.activeElement !== input) return;
       copyTextareaText(binding.value, event);
-      if (event.defaultPrevented) input.ownerDocument.execCommand("delete");
+      if (event.defaultPrevented) {
+        input.ownerDocument.execCommand("delete");
+        // End WebKit's delete run as well as our own before the next backspace.
+        input.setSelectionRange(input.selectionStart, input.selectionStart);
+        group = undefined;
+      }
     }),
     on(input, "paste", event => {
       paste = undefined;
@@ -185,5 +227,12 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
       }
     }),
   ];
-  return { update, destroy: () => listeners.forEach(remove => remove()) };
+  return {
+    update,
+    destroy() {
+      stopWatching();
+      historyFor.delete(input);
+      listeners.forEach(remove => remove());
+    },
+  };
 }

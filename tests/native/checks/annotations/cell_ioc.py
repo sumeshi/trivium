@@ -369,11 +369,27 @@ def verify_ioc_line_endings(web, root: Path, return_to: str, report: dict) -> No
             field = web.node(f'textarea[aria-label="Rule {name} 1"]')
             web.click(field)
             web.script("arguments[0].setSelectionRange(5, 6);", field)
-            web.press("\ue003")
+            if name == "value":
+                web.press("x", modifier="ctrl")
+                web.press("\ue003")
+                assert web.script("return arguments[0].value;", field) == "firssecond"
+                web.press("z", modifier="ctrl")
+            else:
+                web.press("\ue003")
             assert web.script("return arguments[0].value;", field) == "firstsecond"
             assert web.script("return document.execCommand('undo');")
             web.script("const input=arguments[0];input.setSelectionRange(input.value.length,input.value.length);", field)
             web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "x"})
+        tag = web.node('textarea[aria-label="Rule tag 1"]')
+        web.click(tag)
+        web.click(field)
+        web.press("z", modifier="ctrl")
+        assert web.script("return document.execCommand('redo');")
+        web.click(tag)
+        web.press("z", modifier="ctrl")
+        assert web.script("return [arguments[0].value, arguments[1].value];", tag, field) == [
+            "first\nsecond", "first\nsecondx"]
+        web.press("y", modifier="ctrl")
         _toggle_rule(web, 0)
         web.named("Save & apply", ".ioc-panel")
         _notice(web, "1 row annotated.", exact=False)

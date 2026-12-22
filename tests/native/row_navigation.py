@@ -195,7 +195,7 @@ class WebView:
             return
         actions = [{"type": "keyDown", "value": key}, {"type": "keyUp", "value": key}] * count
         if modifier:
-            code = {"shift": "\ue008", "alt": "\ue00a"}[modifier]
+            code = {"shift": "\ue008", "ctrl": "\ue009", "alt": "\ue00a"}[modifier]
             actions = [{"type": "keyDown", "value": code}, *actions, {"type": "keyUp", "value": code}]
         self.request("POST", self.route("actions"), {"actions": [{"type": "key", "id": "keyboard", "actions": actions}]})
 

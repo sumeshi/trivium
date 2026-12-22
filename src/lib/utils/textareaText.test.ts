@@ -176,6 +176,49 @@ test("undo restores the edit boundary even when typing passes through the same d
   field.destroy();
 });
 
+test("history commands use the focused field and preserve selection even without beforeinput", () => {
+  const a = textarea(1, 4), b = textarea(0);
+  const doc = { activeElement: a };
+  const bind = (input: HTMLTextAreaElement, value: string) =>
+    rawText(Object.assign(input, { ownerDocument: doc }), { value, edit() {} });
+  const first = bind(a, "first"), second = bind(b, "");
+  const history = (type: string) => b.dispatchEvent(Object.assign(new Event("input"), { inputType: type }));
+  typeText(a, "abcd");
+  a.dispatchEvent(new Event("blur"));
+  doc.activeElement = b;
+  typeText(b, "other");
+  doc.activeElement = a;
+  history("historyUndo");
+  assert.deepEqual([a.value, a.selectionStart, a.selectionEnd, b.value], ["first", 1, 4, "other"]);
+  a.selectionStart = a.selectionEnd = 0;
+  history("historyRedo");
+  assert.deepEqual([a.value, a.selectionStart, a.selectionEnd, b.value], ["fabcdt", 5, 5, "other"]);
+  first.destroy();
+  second.destroy();
+});
+
+test("undoing grouped browser edits never takes another field's native undo step", () => {
+  const input = textarea(0);
+  const commands: string[] = [];
+  Object.assign(input, { ownerDocument: { activeElement: input, execCommand(command: string) {
+    commands.push(command);
+    input.dispatchEvent(Object.assign(new Event("input"), { inputType: command === "undo" ? "historyUndo" : "historyRedo" }));
+    return true;
+  } } });
+  const field = rawText(input, { value: "a", edit() {} });
+  typeText(input, "b");
+  input.dispatchEvent(Object.assign(new Event("beforeinput"), { inputType: "deleteContentForward" }));
+  input.value = "b";
+  input.dispatchEvent(Object.assign(new Event("input"), { inputType: "deleteContentForward" }));
+  const press = (key: string) => {
+    input.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key, ctrlKey: true }));
+    return input.value;
+  };
+  assert.deepEqual(["z", "z", "y", "y"].map(press), ["ba", "a", "ba", "b"]);
+  assert.deepEqual(commands, ["undo", "redo"]);
+  field.destroy();
+});
+
 test("a second long edit keeps the preceding exact value and its selection", () => {
   const input = textarea(18);
   let value = "first\r\nsecond\r\nthird";
