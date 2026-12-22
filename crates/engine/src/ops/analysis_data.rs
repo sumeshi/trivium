@@ -60,6 +60,23 @@ impl AnalysisColumn<'_> {
 }
 
 impl AnalysisSource {
+    // Explicit table selections keep their own order. Only filters affect membership.
+    pub(super) fn validate_selection(
+        store: &ProjectsStore,
+        project_id: Uuid,
+        mut spec: QuerySpec,
+        rows: &[usize],
+        job: &JobContext,
+    ) -> Result<Option<Self>, AppError> {
+        spec.sort_key = None;
+        if rows.is_empty() || query::is_unconditional_page(&spec) {
+            return Ok(None);
+        }
+        let source = Self::open_matching(store, project_id, spec, "", None, job)?;
+        query::select_result_rows(rows, &source.ids, query::SelectionMode::Include, job)?;
+        Ok(Some(source))
+    }
+
     pub fn open(
         store: &ProjectsStore,
         project_id: Uuid,

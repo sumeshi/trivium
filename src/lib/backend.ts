@@ -208,7 +208,7 @@ export interface GetCellArgs extends ProjectRowId, RequestOwned {
 /** Full cell value from `getCell`; `text` is never a list preview. */
 export type GetCellResult = Wire.Cell;
 export type GetRowCellsArgs = Omit<GetCellArgs, "columnId"> & { columnIds?: readonly string[] };
-type ComparisonRows = RequestOwned & Partial<QuerySpec> & {
+type ComparisonRows = RequestOwned & QuerySpec & {
   projectId: string;
   ignoredColumns?: string[];
   scope: ExportScope;
@@ -351,7 +351,7 @@ function rethrowConflict(projectId: string, error: unknown): never {
 }
 
 function invokeResult<T>(
-  command: string, payload: Record<string, unknown>, args: BulkAnnotateArgs | ExportProjectArgs,
+  command: string, payload: Record<string, unknown>, args: BulkAnnotateArgs | ExportProjectArgs | ComparisonRows,
 ): Promise<T> {
   if (args.expectedResultToken) payload.expectedResultToken = args.expectedResultToken;
   return invokeOwned<T>(command, { payload }, args).catch(error => rethrowConflict(args.projectId, error));
@@ -558,7 +558,8 @@ class NativeBackend implements Backend {
   }
 
   getComparisonRows(args: ComparisonRows): Promise<ComparedRow[]> {
-    return invokePayload("get_comparison_rows", args);
+    const { requestId, ...payload } = args;
+    return invokeResult("get_comparison_rows", payload, args);
   }
 
   getRowCells(args: GetRowCellsArgs): Promise<GetRowCellsResult> {

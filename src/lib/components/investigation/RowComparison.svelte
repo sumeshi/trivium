@@ -17,6 +17,10 @@
   const workspace = useWorkspace();
   const reads = workspace.createReadScope();
   const selection = get(workspace.rowSelection);
+  const target = {
+    ...selectionTarget('selected', selection), total: selection.all?.total,
+    ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
+  };
   const total = selectionCount(selection);
   const dispatch = createEventDispatcher<{ jump: RowTarget }>();
   const { columns, project } = projectDetail;
@@ -32,11 +36,6 @@
   let baselineRow = 0, offset = 0;
   const request = createPanelRequest((busy, message) => { loading = busy; error = message; });
   function loadRows() {
-    const target = rows.length
-      ? { scope: 'selected' as const, rowIndices: rows.map(row => row.index) }
-      : { ...selectionTarget('selected', selection),
-          ...(selection.all && { total: selection.all.total, ...get(workspace.appliedFilters),
-            sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection) }) };
     void request.run(() => reads.run('rows', backend, requestId => backend.getComparisonRows({
       projectId, requestId, ...target, ignoredColumns: [...ignored],
     })), result => {

@@ -9,7 +9,8 @@ use std::{
     sync::Arc,
 };
 
-use super::query::{ordered_rows, select_result_rows, QuerySpec, SelectionMode};
+use super::analysis_data::AnalysisSource;
+use super::query::{QuerySpec, SelectionMode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -210,7 +211,7 @@ pub const MAX_COMPARE_ROWS: usize = 100;
 
 pub fn get_comparison_rows(
     store: &ProjectsStore,
-    mut payload: ComparisonRows,
+    payload: ComparisonRows,
     job: &JobContext,
 ) -> Result<Vec<ComparedRow>, AppError> {
     job.check_cancelled()?;
@@ -218,30 +219,30 @@ pub fn get_comparison_rows(
         AppError::Message("The current results changed. Refresh the table and try again.".into())
     };
     let (meta, order) = match payload.scope.as_str() {
-        "selected" => (
-            project_meta(store, payload.project_id)?,
-            Arc::new(payload.row_indices),
-        ),
+        "selected" => {
+            let meta = match AnalysisSource::validate_selection(
+                store,
+                payload.project_id,
+                payload.spec,
+                &payload.row_indices,
+                job,
+            )? {
+                Some(source) => source.meta,
+                None => project_meta(store, payload.project_id)?,
+            };
+            (meta, Arc::new(payload.row_indices))
+        }
         "filtered" | "filteredExcept" => {
-            let (meta, _, db) = store.open_project_data(&payload.project_id)?;
-            payload.spec.resolve_search_labels(&meta.columns)?;
-            let result = ordered_rows(store, &meta, &payload.spec, db, None, job)?.result;
-            if Some(result.ids.len()) != payload.total
-                || result.result_token != payload.expected_result_token
+            let mut source = AnalysisSource::open(store, payload.project_id, &payload.spec, job)?;
+            if Some(source.ids.len()) != payload.total
+                || source.result_token != payload.expected_result_token
             {
                 return Err(changed());
             }
-            let ids = if payload.scope == "filteredExcept" {
-                Arc::new(select_result_rows(
-                    &payload.row_indices,
-                    &result.ids,
-                    SelectionMode::Exclude,
-                    job,
-                )?)
-            } else {
-                result.ids
-            };
-            (meta, ids)
+            if payload.scope == "filteredExcept" {
+                source.select_rows(&payload.row_indices, SelectionMode::Exclude, job)?;
+            }
+            (source.meta, source.ids)
         }
         _ => return Err(AppError::Message("Unknown comparison scope.".into())),
     };

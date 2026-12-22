@@ -14,10 +14,7 @@ use crate::{
 };
 
 use super::analysis_data::AnalysisSource;
-use super::query::{
-    hash_row_ids, is_unconditional_page, select_result_rows, spec_token_json, QuerySpec,
-    ResultRequest, SelectionMode,
-};
+use super::query::{hash_row_ids, spec_token_json, QuerySpec, ResultRequest, SelectionMode};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BulkAnnotatePayload {
@@ -98,19 +95,19 @@ fn resolve_bulk_target(
                 }
                 ids
             };
-            // A table selection still has to belong to the investigation.
-            // Its membership is independent of display order. The CLI's
-            // explicit row IDs retain their separate source-row semantics.
-            let mut membership = spec.clone();
-            membership.sort_key = None;
-            let version = if require_selection_in_result
-                && payload.target == "selection"
-                && !ids.is_empty()
-                && !is_unconditional_page(&membership)
-            {
-                let resolved = AnalysisSource::open(store, payload.project_id, &membership, job)?;
-                select_result_rows(&ids, &resolved.ids, SelectionMode::Include, job)?;
-                resolved.annotation_version
+            let selection = if require_selection_in_result && payload.target == "selection" {
+                AnalysisSource::validate_selection(
+                    store,
+                    payload.project_id,
+                    spec.clone(),
+                    &ids,
+                    job,
+                )?
+            } else {
+                None
+            };
+            let version = if let Some(source) = selection {
+                source.annotation_version
             } else {
                 annotation_version(&store.project_dir(&payload.project_id))
                     .map_err(AppError::from)?

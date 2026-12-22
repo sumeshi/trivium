@@ -101,7 +101,16 @@ fn comparison_resolves_selection_in_display_order_and_rejects_stale_results() {
         ops::rows::query_project_rows(&store, from_value(filtered.clone()).unwrap()).unwrap();
     filtered["expectedResultToken"] = json!(page.result_token);
     assert_eq!(compare(filtered.clone()).unwrap(), [1]);
+    let mut selected = json!({"projectId":id, "bookmarkedOnly":true, "scope":"selected",
+        "rowIndices":[4,1], "sortKey":"c000001", "sortDirection":"asc"});
+    assert!(compare(selected.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("no longer in the current result"));
     bookmark(&store, id, 4);
+    assert_eq!(compare(selected.clone()).unwrap(), [4, 1]);
+    selected["search"] = json!("does not match");
+    assert!(compare(selected).is_err());
     assert!(compare(filtered)
         .unwrap_err()
         .to_string()
