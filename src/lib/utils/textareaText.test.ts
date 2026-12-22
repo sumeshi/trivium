@@ -189,6 +189,7 @@ test("history commands keep the original field and selection when the browser ta
     rawText(Object.assign(input, { ownerDocument: doc, focus() { doc.activeElement = input; } }), { value, edit() {} });
   const first = bind(a, "first"), second = bind(b, "");
   typeText(a, "abcd");
+  a.selectionStart = a.selectionEnd = a.value.length;
   a.dispatchEvent(new Event("blur"));
   doc.activeElement = b;
   typeText(b, "other");
@@ -196,8 +197,12 @@ test("history commands keep the original field and selection when the browser ta
   menuUndo(b);
   assert.equal(doc.activeElement, a);
   assert.deepEqual([a.value, a.selectionStart, a.selectionEnd, b.value], ["first", 1, 4, "other"]);
+  a.selectionStart = a.selectionEnd = 0;
   applyTextHistory(doc, true);
   assert.deepEqual([a.value, a.selectionStart, a.selectionEnd, b.value], ["fabcdt", 5, 5, "other"]);
+  menuUndo(a);
+  typeText(a, "X");
+  assert.equal(a.value, "fXt");
   first.destroy();
   second.destroy();
 });

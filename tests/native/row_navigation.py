@@ -32,7 +32,7 @@ from urllib.error import URLError
 import uuid
 
 
-from runtime import ApplicationSession, IPC_COMMAND_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_escape, start_driver, stop_driver
+from runtime import ApplicationSession, IPC_COMMAND_JS, PickerStep, PickerTimeout, emit_failure_annotation, isolated_environment, native_driver_default, native_workspace, press_x11_keys, start_driver, stop_driver
 
 
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
@@ -191,7 +191,7 @@ class WebView:
             return
         if os.name != "nt" and key == "\ue00c" and not modifier:
             # WebKit can drop Escape keydown from WebDriver actions.
-            press_x11_escape(count)
+            press_x11_keys([0xFF1B] * count)
             return
         actions = [{"type": "keyDown", "value": key}, {"type": "keyUp", "value": key}] * count
         if modifier:

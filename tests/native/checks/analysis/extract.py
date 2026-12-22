@@ -15,7 +15,7 @@ from checks.table.column_presentation import _action
 from checks.workspace.feedback import _settle
 from fixture_cleanup import delete_fixture_project, wait_for_tab_closed
 from row_navigation import column_ids, open_project, wait_for
-from runtime import IPC_COMMAND_JS, NormalWindowClose
+from runtime import IPC_COMMAND_JS, NormalWindowClose, context_click, press_x11_keys
 
 
 def _extract_panel(web):
@@ -64,15 +64,37 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
         search = web.node('[aria-label="Search rows"]')
         pattern = web.node('[aria-label="Find an extraction pattern"]')
         web.click(search)
+        web.script("arguments[0].setSelectionRange(1,4);", search)
         web.press("x")
         web.click(pattern)
         web.text_history()
         assert web.script("return arguments[0].value;", search) != "alpha"
         web.press("i")
         web.click(search)
-        web.text_history()
-        assert web.script("return [document.activeElement === arguments[0], arguments[0].value, arguments[1].value]",
-                          search, pattern) == [True, "alpha", "i"]
+        if sys.platform == "linux":
+            checkpoint = web.checkpoint()
+            context_click(web, web.script("""
+              const r=arguments[0].getBoundingClientRect();
+              return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};
+            """, search))
+            wait_for(lambda: web.trace(after=checkpoint), lambda entries: any(
+                entry["name"] == "show_text_menu" for entry in entries), "native text menu opens")
+            press_x11_keys([0xFF54, 0xFF0D])  # Down, Return on Undo
+        else:
+            web.text_history()
+
+        def editor():
+            return web.script("""
+              const [s,p]=arguments;
+              return [document.activeElement===s,s.value,s.selectionStart,s.selectionEnd,p.value];
+            """, search, pattern)
+
+        wait_for(editor, lambda state: state == [True, "alpha", 1, 4, "i"], "Undo restores the replaced selection")
+        web.press("\ue011")
+        web.press("y", modifier="ctrl")
+        assert editor() == [True, "axa", 2, 2, "i"]
+        web.press("z", modifier="ctrl")
+        assert editor() == [True, "alpha", 1, 4, "i"]
         web.applied(search="alpha")
         web.named("Choose extraction columns", ".extract-panel")
         extract_choices = '#extraction-column-list li label'

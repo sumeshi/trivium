@@ -24,7 +24,14 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         web.results(5199)
         detail = web.command("load_project", {"projectId": owner}, request=True)
         cohort = column_ids(detail)["cohort"]
-        web.write('input[aria-label="Original row number"]', "4001")
+        number = web.node('input[aria-label="Original row number"]')
+        web.click(number)
+        web.press("1")
+        web.press("e")
+        web.press("z", modifier="ctrl")
+        for key in "4001":
+            web.press(key)
+        assert web.script("return arguments[0].value;", number) == "4001"
         web.press("\ue007")
         web.result(5199, 4001)
         web.drawer("Conditions")

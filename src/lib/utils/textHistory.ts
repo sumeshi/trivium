@@ -5,6 +5,7 @@ type Range = { selectionStart: number; selectionEnd: number };
 export type TextSelection = Range & { value: string };
 export type TextState<T> = { value: string; metadata?: T };
 type Checkpoint<T> = TextState<T> & Range;
+type Edit<T> = { before: Checkpoint<T>; after: Checkpoint<T> };
 
 interface ExactText<T> {
   display: (value: string) => string;
@@ -62,7 +63,7 @@ function editGroup(type: string | undefined) {
 
 /** Each field owns its edits, including values with identical display text. */
 export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: ExactText<T>) {
-  const undo: Checkpoint<T>[] = [], redo: Checkpoint<T>[] = [];
+  const undo: Edit<T>[] = [], redo: Edit<T>[] = [];
   const range = () => ({ selectionStart: input.selectionStart ?? 0, selectionEnd: input.selectionEnd ?? 0 });
   let lastRange = range();
   let selection: TextSelection | undefined;
@@ -73,7 +74,8 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
   function sync(next?: Range) {
     group = selection = undefined;
     const displayed = exact ? exact.display(state.value) : state.value;
-    if (input.value !== displayed) input.value = displayed;
+    // An incomplete number such as "1e" has an empty value but still contains text.
+    if (input.value !== displayed || input.validity?.badInput) input.value = displayed;
     if (next && input.selectionStart !== null) {
       input.selectionStart = next.selectionStart;
       input.selectionEnd = next.selectionEnd;
@@ -101,9 +103,10 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
   function restore(forward: boolean) {
     if (input.disabled || input.readOnly || composition) return;
     syncPlainValue();
-    const next = (forward ? redo : undo).pop();
-    if (!next) return;
-    (forward ? undo : redo).push(snapshot(range()));
+    const edit = (forward ? redo : undo).pop();
+    if (!edit) return;
+    if (!input.validity?.badInput) (forward ? undo : redo).push(edit);
+    const next = forward ? edit.after : edit.before;
     state = next;
     sync(next);
     if (exact) exact.commit(next);
@@ -130,10 +133,10 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
 
   function record(previous: Checkpoint<T>) {
     redo.length = 0;
-    undo.push(previous);
+    undo.push({ before: previous, after: snapshot(lastRange) });
     let size = previous.value.length;
     for (let i = undo.length - 2; i >= 0; i--) {
-      size += undo[i].value.length;
+      size += undo[i].before.value.length;
       if (size > 1024 * 1024 || undo.length - i > 100) {
         undo.splice(0, i + 1);
         break;
@@ -187,11 +190,13 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
       const kind = editGroup(event.inputType);
       const continues = kind && kind === group && selection?.selectionStart === lastRange.selectionStart
         && selection.selectionEnd === lastRange.selectionStart;
-      if (!composition && !continues) record(snapshot(selection ?? lastRange));
+      const previous = !composition && !continues ? snapshot(selection ?? lastRange) : undefined;
       group = composition ? undefined : kind;
       lastRange = range();
       state = { value: exact ? exact.read(state.value, selection) : input.value };
       selection = undefined;
+      if (previous) record(previous);
+      else if (continues) undo[undo.length - 1].after = snapshot(lastRange);
       exact?.commit(state);
     }, { capture: true }),
   ];
