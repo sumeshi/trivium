@@ -20,11 +20,8 @@ interface QueryOptions {
 }
 
 type PageObserver = (response: QueryProjectRowsResponse) => void;
-type JumpRead = {
+type PageRequest = {
   key: string;
-  abandon?: () => void;
-};
-type PageRequest = JumpRead & {
   page: number;
   owner: "viewport" | "jump" | "explicit";
   running: boolean;
@@ -44,15 +41,6 @@ type PrefetchViewport = { first: number; last: number; start: number; end: numbe
 /** Paging, result generations and read-job ownership for one investigation. */
 export function createWorkspaceQuery(workspace: WorkspaceController, options: QueryOptions) {
   const reads = workspace.createReadScope();
-  const lookup: JumpRead = { key: "locate" };
-  // Native cancellation can finish well before the IPC reply reaches the WebView.
-  const waitForJump = <T>(request: JumpRead, read: Promise<T>) =>
-    Promise.race([read, new Promise<undefined>(resolve => { request.abandon = () => resolve(undefined); })]);
-  const cancelRead = (request: JumpRead) => {
-    reads.cancel(request.key);
-    request.abandon?.();
-    request.abandon = undefined;
-  };
   let disposed = false;
   // Membership changes invalidate navigation; presentation changes retire pages only.
   let revision = 0;
@@ -123,7 +111,6 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       searchScope(filters),
       get(workspace.sortKey), get(workspace.sortDirection), filters.condition]);
   const clearPages = (keepRows = false) => {
-    workspace.pendingPages.set(new Set());
     workspace.resetPageCache(keepRows);
     failedPages.clear();
     publishError();
@@ -144,9 +131,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   });
   const retirePageReads = () => {
     pageEpoch += 1;
-    for (const request of pageRequests.values()) cancelRead(request);
+    for (const request of pageRequests.values()) reads.cancel(request.key);
     discardStaleWaiters();
     pageRequests.clear();
+    workspace.pendingPages.set(new Set());
     wantedPages.clear();
     deferredPrefetch = null;
     previousStart = null;
@@ -155,11 +143,14 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   const sizeForProjection = () => projectedPageSize(
     get(workspace.pageColumns), get(workspace.projectDetail)?.column_max_chars ?? {},
   );
-  const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
+  const cancel = () => {
     revision += 1;
-    cancelRead(lookup);
+    reads.cancel("locate");
     retirePageReads();
     for (const waiter of waiters.splice(0)) waiter.resolve(false);
+  };
+  const initialize = (filters: QueryFilters, cancelledSearchPage?: number) => {
+    cancel();
     projectionProject = get(workspace.currentProjectId);
     projectedColumns = new Set(get(workspace.pageColumns));
     workspace.pageSize.set(sizeForProjection());
@@ -231,14 +222,12 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               const selectionToCheck = get(workspace.selectionNeedsValidation)
                 ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
               timing?.mark("dispatched");
-              const read = initial && !attempt ? Promise.resolve(initial) : reads.run(key, options.backend, (requestId) =>
+              const response = initial && !attempt ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
                 options.backend.queryProjectRows({
                   ...payload, requestId,
                   ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
                     ? { selectedRowIds: [...selectionToCheck.selected.ids] } : {}),
                 }));
-              // A running prefetch can become a jump before the reply arrives.
-              const response = request.owner === "explicit" ? await read : await waitForJump(request, read);
               if (!response || request.cancelled || !isCurrent()) return true;
               timing?.mark("responded");
               const isFresh = () => !request.cancelled && isCurrent() && annotationsCurrent(response.annotation_revision);
@@ -334,7 +323,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
   const requestPage = (pageIndex: number, force = false) => loadPage(pageIndex, { force });
   const runLookup = <T>(isCurrent: () => boolean, run: (requestId: string) => Promise<T>) =>
-    withSlot(isCurrent, () => waitForJump(lookup, reads.run(lookup.key, options.backend, run)));
+    withSlot(isCurrent, () => reads.runUntilCancelled("locate", options.backend, run));
   const readContextPage = async (projectId: string, query: QuerySpec, position: number, isCurrent: () => boolean) => {
     const pageColumns = get(workspace.pageColumns);
     const limit = sizeForProjection();
@@ -510,9 +499,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     if (disposed || get(workspace.queryCountKnown) || !get(workspace.appliedResultLoading)) return;
     const first = [...pageRequests.values()].find(request => request.owner !== "viewport");
     cancelledPage = first?.page ?? workspace.currentVisiblePage();
-    revision += 1;
-    retirePageReads();
-    cancelRead(lookup);
+    cancel();
     resetCache();
     workspace.appliedResultLoading.set(false);
   };
@@ -521,12 +508,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     stopAnnotationRefresh();
     stopProjectionRefresh();
     disposed = true;
-    revision += 1;
+    cancel();
     reads.dispose();
-    for (const waiter of waiters.splice(0)) waiter.resolve(false);
-    pageRequests.clear();
-    wantedPages.clear();
-    deferredPrefetch = null;
     failedPages.clear();
   };
   workspace.onDispose(dispose);
@@ -540,13 +523,13 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       return error ? requestPage(error.page, true) : Promise.resolve();
     },
     cancelResult,
-    cancel: () => reads.cancelAll(),
+    cancel,
     cancelLookup: () => {
-      cancelRead(lookup);
+      reads.cancel("locate");
       for (const request of pageRequests.values()) {
         if (request.owner !== "jump" || wantedPages.has(request.page)) continue;
         request.cancelled = true;
-        cancelRead(request);
+        reads.cancel(request.key);
         forgetPageRequest(request);
       }
       discardStaleWaiters();

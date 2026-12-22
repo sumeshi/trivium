@@ -2,7 +2,7 @@
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   import type { Backend } from '../../backend';
   import type { OpenLogsPayload } from '../../generated/engine';
-  import { countLog, logResults, scanLogs, type LogResult, type OpenLog } from '../../analysis/logs';
+  import { countLog, isSourceLog, logResults, scanLogs, type LogResult, type OpenLog } from '../../analysis/logs';
   import { useWorkspace } from '../../workspace/context';
   import LogResultRow from './LogResultRow.svelte';
   import PanelAction from '../PanelAction.svelte';
@@ -14,7 +14,7 @@
   const dispatch = createEventDispatcher<{ submit: OpenLogsPayload; merge: OpenLog[] }>();
   const reads = useWorkspace().createReadScope();
   let alive = true;
-  const targets = logs.filter(log => !log.temporary);
+  const targets = logs.filter(isSourceLog);
   const results = logResults(targets);
   const matched: OpenLog[] = [], failed: OpenLog[] = [], empty: OpenLog[] = [];
   let ordered = targets;

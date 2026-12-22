@@ -132,17 +132,17 @@ test("query generations drain stale queued pages and ignore out-of-order success
   await settle();
   assert.equal(calls.length, 2);
   const fresh = queries.applyFilters(filters("new result"), true, true);
-  await oldQueued; // Does not wait for the two blocked native requests.
-  assert.equal(calls.length, 2);
+  await Promise.all([oldFirst, oldSecond, oldQueued]);
+  await settle();
   assert.equal(cancelled.length, 2);
-  calls[1].gate.reject(new Error("stale failure"));
-  calls[0].gate.resolve(response(0, [row(0, "stale")], 2));
-  await Promise.all([oldFirst, oldSecond]); await settle();
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 3, "cancelled reads release both slots before their IPC replies");
   assert.equal(calls[2].args.search, "new result");
   assert.equal(get(workspace.appliedResultLoading), true);
   calls[2].gate.resolve(response(0, [row(77, "fresh")], 1));
   await fresh;
+  calls[1].gate.reject(new Error("stale failure"));
+  calls[0].gate.resolve(response(0, [row(0, "stale")], 2));
+  await settle();
   assert.deepEqual([...get(workspace.rowsCache).keys()], [77]);
   assert.deepEqual([...get(workspace.positionToRowIndex)], [[0, 77]]);
   assert.equal(get(workspace.totalFilteredRows), 1);
@@ -159,10 +159,10 @@ test("disposing a workspace settles queued reads, cancels active jobs, and canno
   const first = queries.requestPage(0), second = queries.requestPage(1), queued = queries.requestPage(2);
   await settle();
   workspace.dispose();
-  await queued;
+  await Promise.all([first, second, queued]);
   assert.equal(cancelled.length, 2);
   gates.forEach((gate) => gate.resolve(response()));
-  await Promise.all([first, second]);
+  await settle();
   assert.equal(get(workspace.rowsCache).size, 0);
   assert.equal(get(workspace.pendingPages).size, 0);
 });
@@ -508,6 +508,50 @@ test("the destination page confirms a bookmark before leaving bookmarked rows, e
   }
 });
 
+test("new row actions supersede both stages of a bookmark jump without leaving the filtered view", async () => {
+  for (const action of ["select", "select all", "open detail"] as const) {
+    const lookup = deferred<LocateProjectRowResponse>();
+    const context = deferred<QueryProjectRowsResponse>();
+    let activeId: string | undefined;
+    const { workspace, queries, backend, cancelled, errors } = setup({
+      locateProjectRow: args => { activeId = args.requestId; return lookup.promise; },
+      queryProjectRows: args => { activeId = args.requestId; return context.promise; },
+    });
+    workspace.bookmarkedOnly.set(true);
+    queries.initialize({ ...filters(), bookmarkedOnly: true });
+    workspace.queryCountKnown.set(true);
+    workspace.totalFilteredRows.set(2);
+    const navigation = createWorkspaceNavigation(workspace, queries, {
+      backend, isReady: () => true, isFilterPending: () => false,
+      beforeScroll: () => assert.fail("the newer action owns the viewport"), notify: message => errors.push(message),
+    });
+    const jump = navigation.jumpToBookmark(500, async () => assert.fail("must keep the bookmark filter"));
+    const result = { position: 500, total_rows: 5199, total_filtered_rows: 5199, annotation_revision: 0 };
+    await settle();
+    const lookupId = activeId;
+    assert.ok(lookupId);
+    if (action !== "select") {
+      lookup.resolve(result);
+      await settle();
+      assert.notEqual(activeId, lookupId);
+    }
+    if (action === "select") workspace.toggleRowSelection(3);
+    else if (action === "select all") workspace.selectAllRows(true);
+    else workspace.openCell("a", "c1", normalizeRow(row(3)));
+    assert.deepEqual(cancelled, [activeId]);
+    await jump;
+    lookup.resolve(result);
+    context.resolve(response(500, [{ ...row(500), bookmarked: true }]));
+    await settle();
+    assert.equal(get(workspace.bookmarkedOnly), true);
+    assert.equal(get(workspace.totalFilteredRows), 2);
+    if (action === "open detail") assert.equal(get(workspace.expandedCell)?.rowIndex, 3);
+    else assert.equal(get(workspace.selectedCount), action === "select" ? 1 : 2);
+    assert.deepEqual(errors, []);
+    workspace.dispose();
+  }
+});
+
 test("a bookmark lookup cannot move the view after the query scope changes", async () => {
   const lookup = deferred<LocateProjectRowResponse>();
   const { workspace, queries, backend, cancelled } = setup({
@@ -522,13 +566,13 @@ test("a bookmark lookup cannot move the view after the query scope changes", asy
 
   const moving = navigation.jumpToBookmark(100, async () => assert.fail("stale context must not open"));
   await settle();
-  assert.equal(get(navigation.locatingRow), true);
+  assert.equal(!!get(workspace.pendingJump), true);
   workspace.search.set("replacement");
   const updating = queries.applyFilters(filters("replacement"), false, false);
   lookup.resolve({ position: 5000, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
   await Promise.all([moving, updating]);
   assert.equal(get(workspace.scrollTop), 0);
-  assert.equal(get(navigation.locatingRow), false);
+  assert.equal(!!get(workspace.pendingJump), false);
   assert.equal(cancelled.length, 1);
   assert.deepEqual(notices, []);
   workspace.dispose();
@@ -554,7 +598,7 @@ test("First/Last cancel their replaced Go request without cancelling independent
     if (last) navigation.jumpToLastRow();
     else navigation.jumpToFirstRow();
     assert.deepEqual(cancelled, [lookupId]);
-    assert.equal(get(navigation.locatingRow), false);
+    assert.equal(!!get(workspace.pendingJump), false);
     const boundary = get(workspace.scrollTop);
     locating.resolve({ position: 3999, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
     page.resolve(response(PAGE_SIZE));
@@ -688,11 +732,11 @@ test("an unused search-column change cannot supersede an in-flight original-row 
   assert.equal(lookups.length, 1); assert.deepEqual(lookups[0].searchColumns, []);
   workspace.search.set(" "); workspace.searchColumns.set(["c1"]);
   await queries.applyFilters({ ...filters(" "), searchColumns: ["c1"] }, false, false);
-  assert.equal(queryCalls, 1); assert.deepEqual(cancelled, []); assert.equal(get(navigation.locatingRow), true);
+  assert.equal(queryCalls, 1); assert.deepEqual(cancelled, []); assert.equal(!!get(workspace.pendingJump), true);
   located.resolve({ position: 42, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
   await moving;
   assert.ok(get(workspace.scrollTop) > 0, "the original Go still scrolls to its requested row");
-  assert.equal(get(navigation.locatingRow), false); assert.deepEqual(errors, []);
+  assert.equal(!!get(workspace.pendingJump), false); assert.deepEqual(errors, []);
   assert.equal(queryCalls, 1, "the target's already cached page stays available");
   workspace.dispose();
 });

@@ -121,22 +121,6 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
       await resolveAnchor(ticket, result, next);
       if (isCurrent(ticket)) { state.busy = false; publish(); }
     },
-    async followOrigin<T>(read: () => Promise<T>) {
-      if (disposed) return;
-      const ticket = requests.next();
-      state.busy = false;
-      publish();
-      try {
-        const destination = await read();
-        if (requests.isCurrent(ticket)) return destination;
-      } catch (error) {
-        if (!location && scope && target && isCurrent(ticket)) await resolveAnchor(ticket, scope, target);
-        if (requests.isCurrent(ticket)) {
-          state.error = errorMessage(error);
-          publish();
-        }
-      }
-    },
     async move(direction: -1 | 1 | Pick<DetailTarget, "rowIndex" | "columnId">) {
       if (!scope || !target || !isCurrent()) return;
       // Only relative moves need the previous lookup's position.

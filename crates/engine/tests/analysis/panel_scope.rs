@@ -325,6 +325,59 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
 }
 
 #[test]
+fn nearby_rows_keep_original_targets_after_closing_the_filtered_timeline() {
+    use ops::nearby::{open_nearby_csv, OpenNearbyCsvPayload};
+    use ops::projects::{delete_project, ProjectRequest};
+    use ops::rows::{query_project_rows_with_projection, QueryRowsPayload};
+    use trivium_engine::models::RowTarget;
+
+    let (_root, store, project_id, ids) = setup();
+    let job = JobContext::none();
+    let query = || LogQuery {
+        project_id,
+        time: Some(ids["ts"].clone()),
+        literal: "beta".into(),
+        filters: QueryFilters::default(),
+    };
+    let count = count_log(&store, query(), &job).unwrap();
+    let timeline = open_logs_csv(&store, timeline_input(query(), count, vec![]), &job).unwrap();
+    let source = timeline.meta.id;
+    let nearby = open_nearby_csv(
+        &store,
+        OpenNearbyCsvPayload {
+            project_id: source,
+            row_index: 1,
+            column_id: common::column_ids(&store, source)["Timestamp"].clone(),
+            minutes: 1,
+            expected_datetime_formats: Default::default(),
+        },
+        &job,
+    )
+    .unwrap();
+    delete_project(&store, ProjectRequest { project_id: source }).unwrap();
+
+    let page = query_project_rows_with_projection(
+        &store,
+        QueryRowsPayload {
+            project_id: nearby.meta.id,
+            spec: QuerySpec::default(),
+            offset: Some(1),
+            limit: None,
+        },
+        Some(&[]),
+        &job,
+    )
+    .unwrap();
+    assert_eq!(
+        page.rows.iter().map(|row| row.origin).collect::<Vec<_>>(),
+        [3, 5].map(|row_index| Some(RowTarget {
+            project_id,
+            row_index
+        }))
+    );
+}
+
+#[test]
 fn timeline_reuses_bookmarked_matches_only_for_the_same_literal_and_revision() {
     let (_root, store, project_id, ids) = setup();
     let query = |literal: &str| LogQuery {

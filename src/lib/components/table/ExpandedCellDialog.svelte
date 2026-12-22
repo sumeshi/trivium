@@ -14,7 +14,6 @@
   import type { DetailField, DetailTarget } from '../../table/rowDetails';
   import type { GetCellResult } from '../../backend';
   import { useWorkspace } from '../../workspace/context';
-  import { readOrigin, type LogOrigins } from '../../analysis/logs';
   import BookmarkIcon from '../annotations/BookmarkIcon.svelte';
   import CellObservations from './CellObservations.svelte';
 
@@ -23,7 +22,6 @@
     addFilterCondition, createReadScope, appliedFilters, resultStatus, sortKey, sortDirection,
     viewGeneration, externalAnnotationRevision, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
-  export let logOrigins: LogOrigins | undefined = undefined;
   let observationColumn: string | null = null;
   let showHiddenColumns = false;
   const reads = createReadScope();
@@ -110,18 +108,10 @@
     focusRow = undefined;
     focusColumn = undefined;
   };
-  async function jumpToRow() {
+  function jumpToRow() {
     const target = $expandedCell;
-    if (!target || !$backend) return;
-    const api = $backend, origins = logOrigins;
-    let destination = { projectId: target.projectId, rowIndex: target.rowIndex };
-    if (origins && $projectDetail) {
-      const columns = $projectDetail.columns;
-      const origin = await navigation.followOrigin(() =>
-        navigationReads.run('origin', api, id => readOrigin(api, origins, columns, target, id)));
-      if (!origin || !isCurrentTarget(target)) return;
-      destination = origin;
-    }
+    if (!target) return;
+    const destination = target.row.origin ?? { projectId: target.projectId, rowIndex: target.rowIndex };
     closeCell();
     dispatch('jump', destination);
   }
@@ -373,8 +363,8 @@
         <h3 id="row-detail-title" class="row-detail-title">
           <span class="row-detail-filename" title={detailFileName}>{detailFileName}</span>
           <span class="separator" aria-hidden="true">-</span>
-          {#if logOrigins || navigationState.position !== null}
-            <a class="row-detail-number row-link" href={`#project-panel-${$expandedCell.projectId}`}
+          {#if $expandedCell.row.origin || navigationState.position !== null}
+            <a class="row-detail-number row-link" href={`#project-panel-${$expandedCell.row.origin?.projectId ?? $expandedCell.projectId}`}
               title="Go to source row" on:click|preventDefault={jumpToRow}>#{$expandedCell.rowIndex + 1}</a>
           {:else}
             <span class="row-detail-number">#{$expandedCell.rowIndex + 1}</span>

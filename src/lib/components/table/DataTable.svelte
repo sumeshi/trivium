@@ -49,10 +49,11 @@
     sortKey, sortDirection, bodyScrollEl, headerScrollEl, viewportHeight, scrollTop, scrollLeft, rowHeight,
     tableWidth, projectDetail, columnLabels, toggleSort,
     positionToRowIndex, largePages, overflowPages, pageSize, rowSelection, selectedCount, selectionReady, annotationResultPending,
-    selectAllRows, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
+    selectAllRows, pendingJump, interruptJump, rememberOffset, searchColumns, hiddenColumns, frozenThrough,
     appliedResultLoading, appliedFilters, viewGeneration, queryCountKnown, queryError,
   } = useWorkspace();
 
+  export let canSearchLogs = true;
   export let closing = false;
   export let columnWidths: Map<string, number> = new Map();
   export let noteColumnWidth = MEMO_COL_WIDTH;
@@ -302,6 +303,7 @@
   };
 
   const openCellMenu = (event: MouseEvent | KeyboardEvent, row: CachedRow, column = '') => {
+    interruptJump();
     event.preventDefault();
     event.stopPropagation();
     if (!projectId) return;
@@ -571,6 +573,7 @@
     // Native scrolling has already moved the viewport. Let Svelte update its
     // rows in this event's microtask instead of waiting for another frame.
     if (!resizingRows && target.isConnected && $scrollTop !== target.scrollTop) {
+      if ($pendingJump && $queryCountKnown && Math.abs($scrollTop - target.scrollTop) > 1) interruptJump();
       scrollTop.set(target.scrollTop);
     }
     queueScroll(target);
@@ -729,6 +732,7 @@
     if (!body) return;
     const deltaX = event.deltaX || (event.shiftKey ? event.deltaY : 0);
     const deltaY = event.shiftKey && !event.deltaX ? 0 : event.deltaY;
+    if ($pendingJump && deltaY) interruptJump();
     if (event.currentTarget === body && !deltaX) return;
     let handled = false;
     if (deltaY !== 0) {
@@ -1022,9 +1026,9 @@
 
 {#if cellMenu}
   {#key cellMenu}
-    {@const { trigger, validTimeColumns, unloadedTimeColumns, ...menuProps } = cellMenu}
-    <CellContextMenu on:investigate
-      {...menuProps}
+    <CellContextMenu {canSearchLogs} on:investigate
+      projectId={cellMenu.projectId} rowIndex={cellMenu.rowIndex} columnId={cellMenu.columnId}
+      preview={cellMenu.preview} timeColumns={cellMenu.timeColumns} x={cellMenu.x} y={cellMenu.y}
       on:close={(event) => closeCellMenu(event.detail.restoreFocus)}
       on:notify={(event) => dispatch('notify', event.detail)}
       on:iocRule={(event) => dispatch('iocRule', event.detail)}

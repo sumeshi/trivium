@@ -247,9 +247,19 @@ pub struct Cell {
     pub datetime_fraction_digits: Option<u8>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RowTarget {
+    pub project_id: Uuid,
+    pub row_index: usize,
+}
+
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 pub struct ProjectRow {
     pub row_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<RowTarget>,
     /// Exact per-column cell DTOs. This is the only row-value map; display,
     /// copy and filter values all come from here.
     #[serde(default)]

@@ -15,7 +15,7 @@ import { datetimeAnalysisColumns } from "./analysisColumns.ts";
 export const temporaryHint = 'Closing this tab discards the temporary data and its annotations.';
 
 export type Investigation = { mode: "search" | "timeline" | "compare"; value?: string };
-export type RowTarget = { projectId: string; rowIndex: number };
+export type { RowTarget } from "../generated/engine";
 export interface OpenLog {
   id: string;
   name: string;
@@ -25,18 +25,7 @@ export interface OpenLog {
   temporary?: boolean;
 }
 
-export type LogOrigins = { source: string } | { timeline: ReadonlyMap<string, string> };
-
-export async function readOrigin(api: Backend, origins: LogOrigins, columns: readonly string[],
-  { projectId, rowIndex }: RowTarget, requestId: string): Promise<RowTarget> {
-  // Matches and nearby events prepend the source row. Timelines start with Timestamp, Source, Row.
-  const columnIds = "source" in origins ? columns.slice(0, 1) : columns.slice(1, 3);
-  const cells = await api.getRowCells({ projectId, rowIndex, columnIds, requestId });
-  const id = "source" in origins ? origins.source : origins.timeline.get(cells[columnIds[0]]?.text ?? "");
-  const number = Number(cells[columnIds[columnIds.length - 1]]?.text);
-  if (!id || !Number.isSafeInteger(number) || number < 1) throw new Error("Source row unavailable.");
-  return { projectId: id, rowIndex: number - 1 };
-}
+export const isSourceLog = (log: { temporary?: boolean }) => !log.temporary;
 
 export function logLabels(logs: Pick<OpenLog, "id" | "name">[]): Map<string, string> {
   const names = new Map<string, number>();
@@ -107,7 +96,7 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
   const visibleTime = times.find(id => !hidden.has(id));
   return {
     ...log, filters, columns, labels, hidden, times, time: visibleTime ?? times[0] ?? "",
-    enabled: !!visibleTime && !log.temporary,
+    enabled: !!visibleTime && isSourceLog(log),
     filterSummary: describeAppliedFilters(filters, labels),
   };
 }

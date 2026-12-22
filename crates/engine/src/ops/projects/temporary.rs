@@ -7,7 +7,10 @@ use std::{
 use anyhow::Context;
 use uuid::Uuid;
 
-use crate::{error::AppError, store::ProjectsStore};
+use crate::{
+    error::AppError,
+    store::{ProjectsStore, TemporaryLease},
+};
 
 use super::{delete_project, ProjectRequest};
 
@@ -90,7 +93,13 @@ pub(super) fn publish(
         remove_lease(&lease_path);
         return Err(error.into());
     }
-    store.temporary_leases.lock().insert(id, lease);
+    store.temporary_leases.lock().insert(
+        id,
+        TemporaryLease {
+            _file: lease,
+            origins: None,
+        },
+    );
     Ok(())
 }
 

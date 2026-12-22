@@ -3,6 +3,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     io::Write,
     path::Path,
+    sync::Arc,
 };
 
 use anyhow::Context;
@@ -19,7 +20,7 @@ use crate::{
     project_io::{
         read_page_rows_dataframe_with_job, ProjectBatch, ProjectBatchReader, INTERNAL_ORIGINAL,
     },
-    store::ProjectsStore,
+    store::{ProjectsStore, RowOrigins},
     value_utils::{anyvalue_text, json_kind},
 };
 
@@ -88,11 +89,12 @@ pub fn open_nearby_csv(
         timestamp_label,
         payload.minutes,
     );
+    let flags = super::analysis_data::selected_annotations(store, &source, &rows, None, job)?;
     open_source_rows(
         store,
         &source,
-        &rows,
-        super::analysis_data::selected_annotations(store, &source, &rows, None, job)?,
+        Arc::new(rows),
+        flags,
         &format!("nearby-{}m-{}", payload.minutes, source_row),
         description,
         job,
@@ -102,7 +104,7 @@ pub fn open_nearby_csv(
 pub(super) fn open_source_rows(
     store: &ProjectsStore,
     source: &ProjectMeta,
-    rows: &[usize],
+    rows: Arc<Vec<usize>>,
     mut flags: HashMap<usize, FlagEntry>,
     prefix: &str,
     description: String,
@@ -110,9 +112,14 @@ pub(super) fn open_source_rows(
 ) -> Result<ProjectSummary, AppError> {
     let path = store.project_dir(&source.id).join("data.parquet");
     let mut remapped = HashMap::new();
+    let input = store.row_origins(&source.id);
+    let mut origins = Vec::new();
     for (position, original) in rows.iter().enumerate() {
         if position.is_multiple_of(1024) {
             job.check_cancelled()?;
+        }
+        if let Some(parent) = &input {
+            origins.push(parent.get(*original)?);
         }
         if let Some(entry) = flags.remove(original) {
             remapped.insert(position, entry);
@@ -145,7 +152,7 @@ pub(super) fn open_source_rows(
                 for_nearby_rows(
                     &path,
                     &[INTERNAL_ORIGINAL.to_owned()],
-                    rows,
+                    &rows,
                     job,
                     "Preparing result JSONL",
                     |frame, index, original| {
@@ -167,10 +174,18 @@ pub(super) fn open_source_rows(
                 allow_short_rows: true,
                 ..Default::default()
             },
-            |csv| write_csv_rows(csv, source, &trace, &path, rows, job),
+            |csv| write_csv_rows(csv, source, &trace, &path, &rows, job),
         )?
     };
-    derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)
+    let result =
+        derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)?;
+    let origins = if input.is_some() {
+        RowOrigins::Timeline(origins)
+    } else {
+        RowOrigins::Selection(source.id, rows)
+    };
+    store.attach_origins(&result.meta.id, origins)?;
+    Ok(result)
 }
 
 fn nearby_rows(

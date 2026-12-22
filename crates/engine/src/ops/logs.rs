@@ -16,8 +16,8 @@ use crate::{
     condition::{Condition, Node, Op},
     error::AppError,
     jobs::JobContext,
-    models::{ColumnMeta, ProjectMeta, ProjectSummary},
-    store::ProjectsStore,
+    models::{ColumnMeta, ProjectMeta, ProjectSummary, RowTarget},
+    store::{ProjectsStore, RowOrigins},
 };
 
 #[derive(Deserialize, ts_rs::TS)]
@@ -116,6 +116,7 @@ pub fn open_logs_csv(
     let logs = payload.logs;
     let mut counts = Vec::new();
     let mut events = Vec::new();
+    let mut inputs = Vec::with_capacity(logs.len());
     let mut remaining = LIMIT.bytes;
     for (index, log) in logs.iter().enumerate() {
         let mut source = log.query.resolve(store, job)?;
@@ -141,16 +142,18 @@ pub fn open_logs_csv(
                 return Err(AppError::Message("Choose a timestamp for each log.".into()));
             }
             let flags = source.take_annotations(store, job)?;
+            let description = format!("{} matches in {}", source.ids.len(), log.name);
             return super::nearby::open_source_rows(
                 store,
                 &source.meta,
-                &source.ids,
+                source.ids,
                 flags,
                 "matches",
-                format!("{} matches in {}", source.ids.len(), log.name),
+                description,
                 job,
             );
         };
+        inputs.push(store.row_origins(&log.query.project_id));
         if source.ids.is_empty() {
             continue;
         }
@@ -178,7 +181,7 @@ pub fn open_logs_csv(
                 remaining = remaining
                     .checked_sub(event.len() + log.name.len() + 32)
                     .ok_or_else(|| AppError::Message(LIMIT.message.into()))?;
-                events.push((nanos, index, original + 1, event));
+                events.push((nanos, index, original, event));
             }
         }
         if events.len() - start != log.count.expected_count {
@@ -197,7 +200,8 @@ pub fn open_logs_csv(
         |a, b| events[a].0.cmp(&events[b].0).then(a.cmp(&b)),
         || job.check_cancelled(),
     )?;
-    open_csv(
+    let mut origins = Vec::with_capacity(events.len());
+    let result = open_csv(
         store,
         "Unified timeline.csv",
         counts.join(", "),
@@ -212,15 +216,24 @@ pub fn open_logs_csv(
             for position in order {
                 job.check_cancelled()?;
                 let (time, index, row, event) = &events[position];
+                origins.push(match &inputs[*index] {
+                    Some(parent) => parent.get(*row)?,
+                    None => RowTarget {
+                        project_id: logs[*index].query.project_id,
+                        row_index: *row,
+                    },
+                });
                 csv.write_record([
                     &format_datetime_with_precision(*time, 9),
                     &logs[*index].name,
-                    &row.to_string(),
+                    &(row + 1).to_string(),
                     event,
                 ])
                 .context("Cannot write event")?;
             }
             Ok(None)
         },
-    )
+    )?;
+    store.attach_origins(&result.meta.id, RowOrigins::Timeline(origins))?;
+    Ok(result)
 }

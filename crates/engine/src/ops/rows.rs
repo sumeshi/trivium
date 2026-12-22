@@ -115,6 +115,7 @@ impl AnalysisPage {
         }
         let path = store.project_dir(&meta.id).join("data.parquet");
         let mut reader = ProjectBatchReader::for_rows(&path, &projection, &ids)?;
+        let origins = store.row_origins(&meta.id);
         let mut rows = vec![None; count];
         let mut pending = positions.as_slice();
         while let Some(&first) = pending.first() {
@@ -127,8 +128,13 @@ impl AnalysisPage {
                     job.check_cancelled()?;
                 }
                 let id = ids[position];
-                let row =
-                    super::query::materialize_row(&columns, id - batch.offset, id, flags.get(&id))?;
+                let row = super::query::materialize_row(
+                    &columns,
+                    id - batch.offset,
+                    id,
+                    flags.get(&id),
+                    origins.as_deref(),
+                )?;
                 for cell in row.cells.values() {
                     if let Some(text) = &cell.text {
                         charge(text.len())?;

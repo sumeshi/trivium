@@ -72,24 +72,6 @@ test('previous and next follow fresh filtered descending result positions and st
   navigation.dispose();
 });
 
-test('a later move supersedes the origin link even before the new row arrives', async () => {
-  const origin = deferred<number>(), next = deferred<QueryProjectRowsResponse>();
-  let current = currentRow();
-  const navigation = createRowDetailsNavigation({
-    current: () => current, locate: async () => location(1), read: () => next.promise,
-    cancel() {}, changed() {}, prepareDetailRead: prepare(row => { current = currentRow(row.row_index); }),
-  });
-  await navigation.load({ projectId: scope.projectId, rowIndex: 41, columnId: 'message' }, scope);
-  const link = navigation.followOrigin(() => origin.promise);
-  const move = navigation.move(1);
-  origin.resolve(121);
-  assert.equal(await link, undefined);
-  next.resolve(result(2, [6]));
-  await move;
-  assert.equal(current.rowIndex, 6);
-  navigation.dispose();
-});
-
 for (const fails of [false, true]) {
   test('First/Last Seen replaces a pending lookup and keeps a usable position on ' + (fails ? 'failure' : 'success'), async () => {
     const old = deferred<LocateProjectRowResponse>();

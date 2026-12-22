@@ -11,10 +11,34 @@ use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::{
-    models::{ProjectMeta, ProjectWarning},
+    models::{ProjectMeta, ProjectWarning, RowTarget},
     project_io::project_data_schema,
     storage::{self, PROJECT_DATABASE},
 };
+
+pub(crate) struct TemporaryLease {
+    pub _file: File,
+    pub origins: Option<Arc<RowOrigins>>,
+}
+
+/// Index by import order, independent of displayed columns, sorting and tab names.
+pub(crate) enum RowOrigins {
+    Selection(Uuid, Arc<Vec<usize>>),
+    Timeline(Vec<RowTarget>),
+}
+
+impl RowOrigins {
+    pub fn get(&self, index: usize) -> Result<RowTarget> {
+        match self {
+            Self::Selection(project_id, rows) => rows.get(index).map(|&row_index| RowTarget {
+                project_id: *project_id,
+                row_index,
+            }),
+            Self::Timeline(rows) => rows.get(index).copied(),
+        }
+        .ok_or_else(|| anyhow!("Source row unavailable."))
+    }
+}
 
 /// A workspace contains portable project directories. The SQLite metadata in
 /// each directory is authoritative; there is no second mutable registry or
@@ -24,10 +48,23 @@ pub struct ProjectsStore {
     root_dir: PathBuf,
     preferences_root: Option<PathBuf>,
     pub(crate) selected_output: Option<Arc<crate::export::SelectedOutput>>,
-    pub(crate) temporary_leases: Arc<Mutex<HashMap<Uuid, File>>>,
+    pub(crate) temporary_leases: Arc<Mutex<HashMap<Uuid, TemporaryLease>>>,
 }
 
 impl ProjectsStore {
+    pub(crate) fn row_origins(&self, id: &Uuid) -> Option<Arc<RowOrigins>> {
+        self.temporary_leases.lock().get(id)?.origins.clone()
+    }
+
+    pub(crate) fn attach_origins(&self, id: &Uuid, origins: RowOrigins) -> Result<()> {
+        let mut leases = self.temporary_leases.lock();
+        let lease = leases
+            .get_mut(id)
+            .ok_or_else(|| anyhow!("Generated result is unavailable."))?;
+        lease.origins = Some(Arc::new(origins));
+        Ok(())
+    }
+
     pub fn new(root_dir: PathBuf) -> Result<Self> {
         fs::create_dir_all(root_dir.join("projects"))?;
         let store = Self {

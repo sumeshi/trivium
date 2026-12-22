@@ -223,6 +223,17 @@ globalThis.__workspace={backend:writable({getCell:args=>read(args)}),
  createReadScope:()=>({run:(_key,_api,request)=>request('owned-read'),dispose(){}})};
 const Menu=await compileHeadless('table/CellContextMenu');
 const props={projectId:'case',rowIndex:91,columnId:'c000002',x:0,y:0};
+const cellRead=Promise.withResolvers();
+read=()=>cellRead.promise;
+const across=await mountHeadless(Menu,{...props,preview:{text:'value',kind:'string',truncated:true}});
+const searches=[];
+across.$on('investigate',event=>searches.push(event.detail));
+const lookup=across.$capture_state().searchValue(true);
+across.$set({canSearchLogs:false});await tick();
+cellRead.resolve({kind:'string',text:'value',truncated:false,length:5});
+await lookup;
+assert.deepEqual(searches,[],'the last source tab closed during the cell read');
+across.$destroy();
 const typed=await mountHeadless(Menu,{...props,preview:{text:'1',kind:'string',jsonString:true}});
 typed.$on('close',()=>typed.$set({columnId:''}));
 await typed.$capture_state().applyFilter('eq');

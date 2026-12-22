@@ -4,7 +4,7 @@
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
   import { get } from 'svelte/store';
   import InvestigationDialog from './investigation/InvestigationDialog.svelte';
-  import type { Investigation, LogOrigins, OpenLog, RowTarget } from '../analysis/logs';
+  import type { Investigation, OpenLog, RowTarget } from '../analysis/logs';
   import DataTable from './table/DataTable.svelte';
   import MemoEditorDialog from './annotations/MemoEditorDialog.svelte';
   import ExpandedCellDialog from './table/ExpandedCellDialog.svelte';
@@ -45,8 +45,8 @@
   import { acceptSavePreparation } from '../workspace/saveDrain';
   import type { NearbyIntent } from '../analysis/nearbyEvents';
 
+  export let canSearchLogs = true;
   export let getOpenLogs: () => OpenLog[] = () => [];
-  export let logOrigins: LogOrigins | undefined = undefined;
 
   export function openTimeline() {
     if (!closing && !openingGroupResults && canAutoNavigate()) investigation = { mode: 'timeline' };
@@ -54,26 +54,9 @@
 
   export let jumpToSource: (target: RowTarget) => void = () => {};
   let investigation: Investigation | null = null;
-  let pendingJump: (() => void) | null = null;
 
   export function jumpFromLog(id: string, index: number) {
     if (projectDetail.project.meta.id === id) queueJump(() => navigation.jumpToSourceRow(index));
-  }
-
-  function queueJump(jump: () => void) {
-    navigation.cancelLookup();
-    pendingJump = jump;
-  }
-
-  function cancelNavigation() {
-    pendingJump = null;
-    navigation.cancelLookup();
-  }
-
-  $: if (initialized && !closing && $resultStatus !== 'pending' && annotationRefreshTimer === null && pendingJump !== null) {
-    const jump = pendingJump;
-    pendingJump = null;
-    jump();
   }
 
   export let projectDetail: LoadProjectResponse;
@@ -100,7 +83,7 @@
     visibleColumns, hiddenColumns, frozenThrough, columnOrder, columnFormats, columnLabels, search, searchColumns, flagFilter,
     bookmarkedOnly, sortKey, sortDirection, isExporting,
     totalRows, totalFilteredRows, appliedResultLoading, queryCountKnown, resultStatus, queryError, flaggedCount,
-    expandedCell, memoEditor, scrollLeft,
+    expandedCell, memoEditor, scrollLeft, pendingJump,
     bodyScrollEl, headerScrollEl, currentProjectId,
     viewGeneration, invalidateViewRequests, rowSelection, selectedCount, selectionNeedsValidation, appliedFilters, sortRevision,
     conditionPayload, conditionTree, filterInputs,
@@ -372,7 +355,10 @@
     beforeScroll: () => { pendingScrollRow = null; },
     notify: (message) => dispatch('notify', { message, tone: 'error' }),
   });
-  const { locatingRow, location: rowLocation, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow } = navigation;
+  const { location: rowLocation, rowOffset, applyScrollOffset, jumpToFirstRow, jumpToLastRow, queueJump, cancelNavigation } = navigation;
+  $: if (initialized && !closing && $resultStatus !== 'pending' && annotationRefreshTimer === null && $pendingJump) {
+    navigation.runQueuedJump();
+  }
   const jumpToEnteredRow = (number: number | undefined) => queueJump(() => navigation.jumpToEnteredRow(number));
   const jumpToGroupOccurrence = (rowIndex: number) => navigation.jumpToEnteredRow(rowIndex + 1);
   const jumpToBookmark = (event: CustomEvent<number>) => navigation.jumpToBookmark(event.detail, (top, page) => {
@@ -878,7 +864,7 @@
         placeholder={`1–${$totalRows}`}
         aria-label="Original row number"
         title="Original row number (#); press Enter to jump"
-        aria-busy={pendingJump !== null || $locatingRow}
+        aria-busy={$pendingJump !== null}
         bind:value={gotoRowInput}
         disabled={!initialized || $resultStatus === 'unavailable' || $totalRows === 0}
         on:keydown={(event) => {
@@ -913,7 +899,7 @@
   </div>
   </FilterControls>
 
-  <ExpandedCellDialog bind:this={expandedCellDialog} {logOrigins} on:jump={event => jumpToSource(event.detail)} on:notify={(e) => dispatch('notify', e.detail)}
+  <ExpandedCellDialog bind:this={expandedCellDialog} on:jump={event => jumpToSource(event.detail)} on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)} />
 
   <MemoEditorDialog bind:this={memoDialog} on:notify={(e) => dispatch('notify', e.detail)} />
@@ -934,7 +920,7 @@
       on:submit={event => { investigation = null; dispatch('openLogResults', event.detail); }}
       on:jump={event => { investigation = null; jumpToSource(event.detail); }} />
   {/if}
-  <DataTable bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
+  <DataTable {canSearchLogs} bind:this={dataTable} on:investigate={event => investigation = event.detail} {closing} {columnWidths} {noteColumnWidth} {ensureRangeLoaded} {saveDateTimeFormat} rowLocation={$rowLocation}
     on:nearby={(event) => dispatch('openNearbyResults', event.detail)}
     on:notify={(e) => dispatch('notify', e.detail)}
     on:iocRule={event => void addCellIoc(event)}

@@ -11,6 +11,7 @@
   const reads = createReadScope();
   const NO_SEARCH_TEXT = 'This cell has no text to search.';
 
+  export let canSearchLogs = true;
   export let projectId: string;
   export let rowIndex: number;
   export let columnId: string;
@@ -164,6 +165,7 @@
   const searchValue = (across = false) => {
     if (!searchable) return;
     return withFullValue(({ value }) => {
+      if (across && !canSearchLogs) return;
       if (!normalizeSearchText(value)) {
         dispatch('notify', { message: NO_SEARCH_TEXT, tone: 'error' });
         return;
@@ -204,8 +206,8 @@
       title={searchable ? 'Add a contains rule for this literal value in the search columns' : NO_SEARCH_TEXT} on:click={() => searchValue()}>
       Search
     </button>
-    <button type="button" role="menuitem" aria-haspopup="dialog" disabled={busy || !searchable}
-      on:click={() => searchValue(true)}>Search across logs…</button>
+    <button type="button" role="menuitem" aria-haspopup="dialog" disabled={busy || !searchable || !canSearchLogs}
+      title={canSearchLogs ? '' : 'No source logs are open.'} on:click={() => searchValue(true)}>Search across logs…</button>
     <div class="context-menu-separator" role="separator"></div>
     <button type="button" role="menuitem" disabled={busy || !filterable}
       title={filterable ? '' : 'Null and missing cells have no filter value.'} on:click={() => applyFilter('eq')}>

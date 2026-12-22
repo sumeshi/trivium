@@ -206,7 +206,8 @@ datetime_nanos?: string,
  * Source fractional digits for custom formats or truncated timestamps.
  */
 datetime_fraction_digits?: number, };
-export type ProjectRow = { row_index: number,
+export type RowTarget = { projectId: string, rowIndex: number, };
+export type ProjectRow = { row_index: number, origin?: RowTarget,
 /**
  * Exact per-column cell DTOs. This is the only row-value map; display,
  * copy and filter values all come from here.

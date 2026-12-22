@@ -959,7 +959,7 @@ for (const queued of [false, true]) {
     workspace.hiddenColumns.set(new Set());
     await settle();
     assert.equal(queries.revision, revision);
-    assert.equal(get(navigation.locatingRow), true, "presentation changes do not discard the requested navigation");
+    assert.equal(!!get(workspace.pendingJump), true, "presentation changes do not discard the requested navigation");
     if (queued) {
       calls[1].resolve(); await blocked[0]; await settle();
       assert.ok(lookupId, "the preserved Go waiter takes the next released slot");
@@ -968,7 +968,7 @@ for (const queued of [false, true]) {
     resolveLocate({ position, annotation_revision: 0, total_rows: TOTAL, total_filtered_rows: TOTAL });
     await moving;
     assert.ok(navigation.rowOffset() > 0 && navigation.rowOffset() <= position, "the original Go scrolls to the located evidence");
-    assert.equal(get(navigation.locatingRow), false);
+    assert.equal(!!get(workspace.pendingJump), false);
     assert.ok(!cancelled.includes(lookupId));
     assert.deepEqual(notices, []);
     workspace.dispose();

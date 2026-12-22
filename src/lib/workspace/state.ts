@@ -166,6 +166,14 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   const rowSelection = writable(emptySelection());
   const selectedCount = derived(rowSelection, selectionCount);
+  const pendingJump = writable<{ run: () => void } | { cancel: () => void } | null>(null);
+  function interruptJump() {
+    const jump = get(pendingJump);
+    if (!jump) return;
+    pendingJump.set(null);
+    if ("cancel" in jump) jump.cancel();
+  }
+
   const selectionNeedsValidation = writable(false);
   const selectionReady = derived([resultStatus, selectionNeedsValidation],
     ([status, validating]) => status === "ready" && !validating);
@@ -173,12 +181,14 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
 
   function toggleRowSelection(rowIndex: number): void {
     if (!get(selectionReady)) return;
+    interruptJump();
     rowSelection.update((selection) => toggleRowId(selection, rowIndex));
   }
 
   function selectAllRows(checked: boolean): void {
     const total = get(totalFilteredRows);
     if (!get(selectionReady) || !total) return;
+    interruptJump();
     rowSelection.set(checked ? { all: { total, token: get(resultToken) }, ids: new Set() } : emptySelection());
   }
 
@@ -505,6 +515,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     if (disposed) return;
     const meta = get(projectDetail)?.project.meta;
     if (!meta?.id) return;
+    interruptJump();
     const sourceName = meta.source_file_name || meta.name || meta.id;
     const currentRow = get(rowsCache).get(row.row_index) ?? row;
     const nextFlag = normalizeFlag(currentRow.flag) === flag ? "" : flag;
@@ -516,12 +527,18 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   };
 
   const editMemo = (row: CachedRow, projectId: string, trigger: HTMLButtonElement) => {
+    interruptJump();
     memoEditor.set({ projectId, rowIndex: row.row_index, row, trigger });
   };
 
-  const openCell = (projectId: string, columnId: string, row: CachedRow) => {
+  const showCell = (projectId: string, columnId: string, row: CachedRow) => {
     expandedCell.set({ projectId, rowIndex: row.row_index, columnId, row, annotationRevision: lastAnnotationRevision });
   };
+
+  function openCell(projectId: string, columnId: string, row: CachedRow) {
+    interruptJump();
+    showCell(projectId, columnId, row);
+  }
 
   function prepareDetailRead(projectId: string, columnId: string, resolveColumn = (id: string) => id) {
     const isFresh = beginAnnotationRead(projectId);
@@ -541,7 +558,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       open(row: ProjectRow, revision: number) {
         const current = accept(revision, row);
         if (!current) return false;
-        openCell(projectId, resolveColumn(columnId), current);
+        showCell(projectId, resolveColumn(columnId), current);
         return true;
       },
     };
@@ -613,6 +630,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     positionToRowIndex,
     rowSelection,
     selectedCount,
+    pendingJump, interruptJump,
     selectionReady,
     selectionNeedsValidation,
     reconcileSelection,

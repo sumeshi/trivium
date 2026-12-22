@@ -26,13 +26,15 @@ pub use target::{spec_token_json, QueryFilters, QuerySpec};
 #[cfg(feature = "test-support")]
 pub use test_support::{reset_resolve_count, resolve_count, resolve_target, ResolvedTarget};
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
     error::AppError,
     jobs::JobContext,
-    models::ProjectRow,
+    models::{FlagEntry, ProjectRow},
     project_io::{
         is_internal_column, read_page_dataframe_with_job, read_page_rows_dataframe_with_job,
         INTERNAL_ROW_ID,
@@ -167,6 +169,32 @@ pub fn query_project_rows_with_selection(
     let limit = payload.limit.unwrap_or(DEFAULT_PAGE_SIZE).max(1);
 
     let unconditional = is_unconditional_page(&payload.spec);
+    let read_page = |ids: &[usize], flags: &HashMap<usize, FlagEntry>| {
+        job.report_progress(1, Some(3), Some("Reading page".into()));
+        let frame = if unconditional {
+            read_page_dataframe_with_job(
+                &parquet_path,
+                &page_projection,
+                offset.min(total_rows),
+                limit,
+                job,
+            )?
+        } else {
+            read_page_rows_dataframe_with_job(&parquet_path, &page_projection, ids, job)?
+        };
+        job.check_cancelled()?;
+        if !store
+            .database_path(&meta.id)
+            .try_exists()
+            .map_err(anyhow::Error::from)?
+        {
+            return Err(AppError::Message("Project not found.".into()));
+        }
+        job.report_progress(2, Some(3), Some("Building page".into()));
+        let rows = page::materialize_page_rows(store, &frame, ids, &visible_columns, flags, &meta)?;
+        job.report_progress(3, Some(3), Some("Rows ready".into()));
+        Ok(rows)
+    };
     let cache_key = |version| {
         result_cache::query_cache_key(
             meta.id,
@@ -221,24 +249,7 @@ pub fn query_project_rows_with_selection(
         // concurrent case directory rename on Windows even after commit.
         drop(tx);
         drop(db);
-        job.report_progress(1, Some(3), Some("Reading page".into()));
-        let page_df =
-            read_page_dataframe_with_job(&parquet_path, &page_projection, start, limit, job)
-                .map_err(AppError::from)?;
-
-        job.check_cancelled()?;
-        if !store
-            .database_path(&meta.id)
-            .try_exists()
-            .map_err(anyhow::Error::from)?
-        {
-            return Err(AppError::Message("Project not found.".into()));
-        }
-        job.report_progress(2, Some(3), Some("Building page".into()));
-        let rows =
-            page::materialize_page_rows(&page_df, &row_ids, &visible_columns, &page_flags, &meta)?;
-
-        job.report_progress(3, Some(3), Some("Rows ready".into()));
+        let rows = read_page(&row_ids, &page_flags)?;
         return Ok(QueryRowsResponse {
             rows,
             reads_tags,
@@ -275,16 +286,7 @@ pub fn query_project_rows_with_selection(
         )?;
         tx.commit().map_err(anyhow::Error::from)?;
         drop(db);
-        job.report_progress(1, Some(3), Some("Reading page".into()));
-        let page_df =
-            read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
-                .map_err(AppError::from)?;
-        job.check_cancelled()?;
-        job.report_progress(2, Some(3), Some("Building page".into()));
-        let rows =
-            page::materialize_page_rows(&page_df, row_ids, &visible_columns, &page_flags, &meta)?;
-
-        job.report_progress(3, Some(3), Some("Rows ready".into()));
+        let rows = read_page(row_ids, &page_flags)?;
         return Ok(QueryRowsResponse {
             rows,
             reads_tags,
@@ -319,13 +321,7 @@ pub fn query_project_rows_with_selection(
     let annotated_total = target.annotated_total;
 
     let row_ids = page_row_ids(&filtered_ids, offset, limit);
-    job.report_progress(2, Some(3), Some("Building page".into()));
-    let page_df = read_page_rows_dataframe_with_job(&parquet_path, &page_projection, row_ids, job)
-        .map_err(AppError::from)?;
-    let rows =
-        page::materialize_page_rows(&page_df, row_ids, &visible_columns, &target.flags, &meta)?;
-
-    job.report_progress(3, Some(3), Some("Rows ready".into()));
+    let rows = read_page(row_ids, &target.flags)?;
 
     Ok(QueryRowsResponse {
         rows,

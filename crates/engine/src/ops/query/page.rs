@@ -5,6 +5,7 @@ use polars::prelude::*;
 use crate::error::AppError;
 use crate::flags::normalize_flag_value;
 use crate::models::{ColumnMeta, FlagEntry, ProjectMeta, ProjectRow};
+use crate::store::{ProjectsStore, RowOrigins};
 use crate::value_utils::CellColumns;
 
 /// Parse once per query population, rather than splitting a combination for
@@ -120,6 +121,7 @@ pub(crate) fn page_projection(
 ///
 /// `row_ids[position]` is the original row id for `df`'s row `position`.
 pub fn materialize_page_rows(
+    store: &ProjectsStore,
     df: &DataFrame,
     row_ids: &[usize],
     columns: &[ColumnMeta],
@@ -132,6 +134,7 @@ pub fn materialize_page_rows(
         ));
     }
     let cell_columns = CellColumns::for_project(df, columns, meta)?;
+    let origins = store.row_origins(&meta.id);
     let mut rows = Vec::with_capacity(row_ids.len());
     for (position, &row_idx) in row_ids.iter().enumerate() {
         rows.push(materialize_row(
@@ -139,6 +142,7 @@ pub fn materialize_page_rows(
             position,
             row_idx,
             flags.get(&row_idx),
+            origins.as_deref(),
         )?);
     }
     Ok(rows)
@@ -149,9 +153,11 @@ pub(crate) fn materialize_row(
     position: usize,
     row_idx: usize,
     entry: Option<&FlagEntry>,
+    origins: Option<&RowOrigins>,
 ) -> Result<ProjectRow, AppError> {
     Ok(ProjectRow {
         row_index: row_idx,
+        origin: origins.map(|input| input.get(row_idx)).transpose()?,
         cells: columns.build_row(position)?,
         flag: entry
             .map(|entry| normalize_flag_value(&entry.flag))

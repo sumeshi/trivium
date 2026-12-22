@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { Backend } from "../backend";
 import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
-import { configureLog, readOrigin, logLabels } from "./logs.ts";
+import { configureLog, logLabels } from "./logs.ts";
 import { incompleteParents } from "../columns/jsonParents.ts";
 import { difference, groupRows } from "./compare.ts";
 import type { Cell, ViewState, LoadViewStateResult } from "../types";
@@ -132,24 +131,6 @@ test("comparison retains the full text when an edit exceeds the detailed diff bu
   const payload = "a".repeat(300_000);
   assert.deepEqual(difference(cell("A0B"), cell("A" + payload + "B")),
     [{ text: "A", changed: false }, { text: payload, changed: true }, { text: "B", changed: false }]);
-});
-
-test("origin lookup reads only trace columns and rejects missing or invalid references", async () => {
-  const reads: string[][] = [];
-  const columns = ["time", "name", "num", "event"];
-  const target = { projectId: "result", rowIndex: 0 };
-  const api = {
-    getRowCells: async ({ columnIds }: { columnIds: string[] }) => {
-      reads.push(columnIds);
-      return { time: cell("7"), name: cell("b"), num: cell("9") };
-    },
-  } as unknown as Backend;
-  const timeline = new Map([["b", "second"]]);
-  assert.deepEqual(await readOrigin(api, { timeline }, columns, target, "id"), { projectId: "second", rowIndex: 8 });
-  assert.deepEqual(await readOrigin(api, { source: "first" }, columns, target, "id"), { projectId: "first", rowIndex: 6 });
-  assert.deepEqual(reads, [["name", "num"], ["time"]]);
-  await assert.rejects(readOrigin(api, { timeline: new Map() }, columns, target, "id"), /unavailable/);
-  await assert.rejects(readOrigin(api, { source: "first" }, ["name"], target, "id"), /unavailable/);
 });
 
 test("cross-log searches keep their initial scope and merge only hits even as tabs open", () => runSvelteTest(String.raw`

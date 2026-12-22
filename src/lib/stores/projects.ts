@@ -11,14 +11,14 @@ import {
 
 type MetadataPatch = Partial<Pick<ProjectSummary["meta"], "description" | "flagged_records" | "datetime_formats">>;
 
-function patchSummary(project: ProjectSummary, patch?: MetadataPatch): ProjectSummary {
-  return patch ? { meta: { ...project.meta, ...patch } } : project;
+export type WorkspaceProject = ProjectSummary & { temporary?: true };
+
+function patchSummary(project: WorkspaceProject, patch?: MetadataPatch): WorkspaceProject {
+  return patch ? { ...project, meta: { ...project.meta, ...patch } } : project;
 }
 
 export interface ProjectsState {
-  projects: ProjectSummary[];
-  /** Generated CSVs reuse the normal viewer but never enter Recent. */
-  temporaryProjectIds: string[];
+  projects: WorkspaceProject[];
   openProjectIds: string[];
   selectedProjectId: string | null;
   projectDetail: LoadProjectResponse | null;
@@ -79,11 +79,10 @@ export function createProjectController(
   let importRequestId: string | null = null;
   let refreshDuringImport: (() => void) | null = null;
   const deletingProjects = new Set<string>();
-  const temporaryProjects = new Map<string, ProjectSummary>();
   const pendingTemporaryDiscards = new Set<string>();
   const importProgress = writable<{ index: number; total: number; fileName: string } | null>(null);
   const state = writable<ProjectsState>({
-    projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
+    projects: [], openProjectIds: [], selectedProjectId: null, projectDetail: null,
     isLoadingProjects: false, deletingProjectIds: [], projectsError: "", isLoadingDetail: false, creating: false, cancellingImport: false,
     projectsLoaded: false, detailError: "", retrySavedView: false, pendingDescription: "", pendingFilePaths: [],
     pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
@@ -219,11 +218,13 @@ export function createProjectController(
     // During a batch, a directory scan can see a project before its import reply arrives.
     const known = refreshDuringImport && new Set(current.projects.map(project => project.meta.id));
     const retained = new Set(listing.warnings.map(warning => warning.project_id));
+    const temporary = current.projects.filter(project => project.temporary);
+    const temporaryIds = new Set(temporary.map(project => project.meta.id));
     // Keep edits committed after this read started without discarding other discoveries.
     const projects = [
-      ...listing.projects.filter(({ meta }) => !temporaryProjects.has(meta.id) && (!known || known.has(meta.id)))
+      ...listing.projects.filter(({ meta }) => !temporaryIds.has(meta.id) && (!known || known.has(meta.id)))
         .map(project => patchSummary(project, edits.get(project.meta.id))),
-      ...temporaryProjects.values(),
+      ...temporary,
     ];
     const discovered = new Set(projects.map(project => project.meta.id));
     // A draft may have been started while Recent was reading the directory.
@@ -267,8 +268,8 @@ export function createProjectController(
     }));
     const isCurrent = () => !disposed && generation === detailGeneration && get(state).selectedProjectId === projectId;
     try {
-      const loaded = await reads.run("detail", backend, (requestId) => backend.loadProject(projectId, requestId));
-      if (!isCurrent()) return false;
+      const loaded = await reads.runUntilCancelled("detail", backend, (requestId) => backend.loadProject(projectId, requestId));
+      if (!loaded || !isCurrent()) return false;
       state.update((value) => ({ ...value, projectDetail: loaded, isLoadingDetail: false, detailError: "" }));
       return true;
     } catch (error) {
@@ -288,7 +289,7 @@ export function createProjectController(
     const hashes = new Map<string, string>();
     for (const project of current.projects) {
       const { id } = project.meta;
-      if (open.has(id) && !temporaryProjects.has(id)) rememberHash(hashes, project);
+      if (open.has(id) && !project.temporary) rememberHash(hashes, project);
     }
     return hashes;
   }
@@ -326,7 +327,7 @@ export function createProjectController(
     const accepted: string[] = [];
     for (const id of new Set(ids)) {
       const project = projects.get(id);
-      if (!project || temporaryProjects.has(id) || deletingProjects.has(id)) continue;
+      if (!project || project.temporary || deletingProjects.has(id)) continue;
       if (!open.has(id)) {
         const prompt = duplicatePrompt(hashes, project);
         if (prompt) {
@@ -353,12 +354,11 @@ export function createProjectController(
   async function adoptTemporaryProject(summary: ProjectSummary, activate = true) {
     const id = summary.meta.id;
     if (disposed) { await backend.deleteProject(id); return; }
-    const snapshot = structuredClone(summary);
-    temporaryProjects.set(id, snapshot);
+    const snapshot = { ...structuredClone(summary), temporary: true as const };
     // A list read started before adoption must not prune the new tab.
     pendingListEdits = null;
     state.update(value => ({ ...value, projects: [snapshot, ...value.projects.filter(project => project.meta.id !== id)],
-      temporaryProjectIds: [...temporaryProjects.keys()], isLoadingProjects: false,
+      isLoadingProjects: false,
       openProjectIds: value.openProjectIds.includes(id) ? value.openProjectIds : [...value.openProjectIds, id] }));
     if (activate) await selectProject(id);
   }
@@ -369,12 +369,6 @@ export function createProjectController(
     await backend.deleteProject(id);
     pendingTemporaryDiscards.delete(id);
   }
-
-  const forgetTemporaryProject = (projectId: string) => {
-    if (!temporaryProjects.delete(projectId)) return;
-    state.update(value => ({ ...value, temporaryProjectIds: [...temporaryProjects.keys()],
-      projects: value.projects.filter(project => project.meta.id !== projectId) }));
-  };
 
   /** Closing a tab only changes this workspace; it never deletes a project. */
   async function closeProject(projectId: string, selectAdjacent = true) {
@@ -398,7 +392,7 @@ export function createProjectController(
 
   async function refreshSelected(retrySavedView = false) {
     const projectId = get(state).selectedProjectId;
-    if (projectId) await loadProjectDetail(projectId, retrySavedView);
+    if (projectId && !await loadProjectDetail(projectId, retrySavedView)) return;
     await loadProjects(true);
   }
 
@@ -614,7 +608,6 @@ export function createProjectController(
       await afterClose();
       await backend.deleteProject(projectId);
       removed.add(projectId);
-      forgetTemporaryProject(projectId);
     } catch (error) {
       if (!disposed && index >= 0) {
         state.update((value) => {
@@ -642,17 +635,16 @@ export function createProjectController(
    * A failed removal keeps that case and its tab available for an explicit retry.
    */
   async function cleanupTemporaryProjects(afterClose: () => Promise<void> = async () => {}) {
-    const active = get(state).selectedProjectId;
-    const ids = [...pendingTemporaryDiscards, ...temporaryProjects.keys()]
+    const { selectedProjectId: active, projects } = get(state);
+    const ids = [...pendingTemporaryDiscards, ...projects.filter(project => project.temporary).map(project => project.meta.id)]
       .sort((a, b) => Number(a === active) - Number(b === active));
     await afterClose();
     for (const id of ids) {
       await backend.deleteProject(id);
       pendingTemporaryDiscards.delete(id);
-      temporaryProjects.delete(id);
       const wasSelected = get(state).selectedProjectId === id;
       if (wasSelected) { navigationRevision += 1; reads.cancelAll(); }
-      state.update(value => ({ ...value, temporaryProjectIds: [...temporaryProjects.keys()],
+      state.update(value => ({ ...value,
         projects: value.projects.filter(project => project.meta.id !== id),
         openProjectIds: value.openProjectIds.filter(projectId => projectId !== id),
         ...(value.selectedProjectId === id ? {
@@ -668,8 +660,7 @@ export function createProjectController(
       const id = value.selectedProjectId;
       if (!detail || !id || (projectId && projectId !== id)) return value;
       const project = patchSummary(detail.project, patch);
-      if (temporaryProjects.has(id)) temporaryProjects.set(id, project);
-      else if (pendingListEdits) pendingListEdits.set(id, { ...pendingListEdits.get(id), ...patch });
+      if (pendingListEdits) pendingListEdits.set(id, { ...pendingListEdits.get(id), ...patch });
       return {
         ...value,
         projectDetail: { ...detail, project, column_kinds: kinds ?? detail.column_kinds },
@@ -692,10 +683,9 @@ export function createProjectController(
     reads.dispose();
     preview.dispose();
     columnReads.dispose();
-    temporaryProjects.clear();
     importProgress.set(null);
     state.update((value) => ({
-      ...value, projects: [], temporaryProjectIds: [], openProjectIds: [], selectedProjectId: null,
+      ...value, projects: [], openProjectIds: [], selectedProjectId: null,
       projectDetail: null, isLoadingProjects: false, deletingProjectIds: [], isLoadingDetail: false, detailError: "", retrySavedView: false,
       pendingFilePaths: [], pendingDelimiters: new Map(), pendingColumns: new Map(), pendingRestoreAnnotations: false,
       pendingImportOptions: defaultImportOptions(),

@@ -2,22 +2,20 @@
   import Icon from '../Icon.svelte';
   import { isHistoryShortcut } from '../../utils/keyboard';
   import { createEventDispatcher, onDestroy, tick } from 'svelte';
-  import type { ProjectSummary } from '../../types';
+  import type { WorkspaceProject } from '../../stores/projects';
   import { temporaryHint } from '../../analysis/logs';
   import TemporaryIcon from '../TemporaryIcon.svelte';
   import ProjectTabContextMenu from './ProjectTabContextMenu.svelte';
 
-  export let projects: ProjectSummary[] = [];
+  export let projects: WorkspaceProject[] = [];
   export let selectedProjectId: string | null = null;
-  export let temporaryProjectIds: string[] = [];
   export let busy = false;
   const dispatch = createEventDispatcher<{
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
   export let tabLabels = new Map<string, string>();
-  $: temporaryIds = new Set(temporaryProjectIds);
-  const filename = (project: ProjectSummary) => project.meta.source_file_name || project.meta.name;
-  $: label = (project: ProjectSummary) => tabLabels.get(project.meta.id) || filename(project);
+  const filename = (project: WorkspaceProject) => project.meta.source_file_name || project.meta.name;
+  $: label = (project: WorkspaceProject) => tabLabels.get(project.meta.id) || filename(project);
   let tabList: HTMLDivElement;
   let stripEl: HTMLDivElement;
   let hasOverflow = false;
@@ -112,7 +110,7 @@
 
   // Counts/annotations may replace summary objects without changing tab layout.
   // Those updates must not move a manually scrolled strip back to its selection.
-  $: layoutKey = JSON.stringify([selectedProjectId, temporaryProjectIds, projects.map((project) => [project.meta.id, label(project)])]);
+  $: layoutKey = JSON.stringify([selectedProjectId, projects.map((project) => [project.meta.id, label(project), project.temporary])]);
   $: void refreshLayout(layoutKey);
 
   const scrollTabs = (direction: -1 | 1) => {
@@ -162,7 +160,7 @@
   <div class="project-tabs" bind:this={tabList} role="tablist" aria-label="Open projects"
     on:wheel|nonpassive={handleWheel} on:scroll={updateScrollEdges}>
     {#each projects as project, index (project.meta.id)}
-      {@const temporary = temporaryIds.has(project.meta.id)}
+      {@const temporary = project.temporary}
       <div class="project-tab" class:active={selectedProjectId === project.meta.id} role="presentation">
         <button
           class="tab-label"
@@ -213,7 +211,7 @@
 {#if menuState && contextProject}
   {#key menuState}
     <ProjectTabContextMenu label={label(contextProject)}
-      sourcePath={temporaryIds.has(contextProject.meta.id) ? null : contextProject.meta.source_path}
+      sourcePath={contextProject.temporary ? null : contextProject.meta.source_path}
       x={menuState.x} y={menuState.y} canCloseOthers={projects.length > 1}
       canCloseRight={contextIndex < projects.length - 1} disabled={busy}
       on:close={event => closeMenu(event.detail.restoreFocus)} on:action={event => runMenuAction(event.detail)} />

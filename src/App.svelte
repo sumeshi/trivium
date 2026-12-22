@@ -29,7 +29,7 @@
   import { clearToasts, queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
-  import { logLabels } from './lib/analysis/logs';
+  import { isSourceLog, logLabels } from './lib/analysis/logs';
   import { createProjectController } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
@@ -60,7 +60,6 @@ The project stays in Recent either way.`,
     close.dispose();
     projectController.dispose();
     sessions.clear();
-    logOrigins.clear();
     clearToasts();
   });
 
@@ -161,21 +160,18 @@ The project stays in Recent either way.`,
   $: if (closing) deleteCandidates = null;
 
   const sessions = new Map<string, WorkspaceSession>();
-  $: activeTemporary = $projectState.selectedProjectId !== null && $projectState.temporaryProjectIds.includes($projectState.selectedProjectId);
+  $: activeTemporary = $projectState.selectedProjectId !== null && !!projectsById.get($projectState.selectedProjectId)?.temporary;
   $: projectsById = new Map($projectState.projects.map(project => [project.meta.id, project]));
   $: recentProjects = sidebarOpen
-    ? $projectState.projects.filter(project => !$projectState.temporaryProjectIds.includes(project.meta.id)) : [];
+    ? $projectState.projects.filter(isSourceLog) : [];
   $: recentLabels = logLabels(recentProjects.map(project => project.meta));
   $: openProjects = $projectState.openProjectIds.flatMap((id) => {
     const project = projectsById.get(id);
     return project ? [project] : [];
   });
   $: tabLabels = logLabels(openProjects.map(({ meta }) => ({ id: meta.id, name: meta.source_file_name || meta.name })));
-  // A failed deletion restores the tab, including its links to source rows.
   $: retainedTabs = new Set([...$projectState.openProjectIds, ...$projectState.deletingProjectIds]);
-  $: for (const cache of [sessions, logOrigins]) {
-    for (const id of cache.keys()) if (!retainedTabs.has(id)) cache.delete(id);
-  }
+  $: for (const id of sessions.keys()) if (!retainedTabs.has(id)) sessions.delete(id);
 
   const retainSession = (session: WorkspaceSession) => {
     if (retainedTabs.has(session.projectId)) {
@@ -208,7 +204,7 @@ The project stays in Recent either way.`,
   function canAutoNavigate() {
     return !tabCloseBusy && canLeaveView();
   }
-  const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, openLogResults, logOrigins } =
+  const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, openLogResults } =
     createResultTabs(backend, projectController, {
       editsBlocked,
       closing: () => appDestroyed || !closeReady || close.isBlocked(),
@@ -291,8 +287,7 @@ The project stays in Recent either way.`,
     if (editsBlocked() || deleteCandidates) return;
     const selected = new Set(ids);
     const targets = $projectState.projects
-      .filter(({ meta }) => selected.has(meta.id) && !$projectState.deletingProjectIds.includes(meta.id)
-        && !$projectState.temporaryProjectIds.includes(meta.id))
+      .filter(({ meta, temporary }) => !temporary && selected.has(meta.id) && !$projectState.deletingProjectIds.includes(meta.id))
       .map(({ meta }) => ({ id: meta.id, name: recentLabels.get(meta.id) || meta.source_file_name || meta.name }));
     if (!targets.length || (targets.some(item => item.id === $projectState.selectedProjectId) && !canLeaveProject())) return;
     deleteCandidates = targets;
@@ -336,8 +331,8 @@ The project stays in Recent either way.`,
     }
   };
 
-  const readProject = async (read: () => Promise<unknown>, fallback: string) => {
-    try { await read(); return true; }
+  const readProject = async (read: () => Promise<void | boolean>, fallback: string) => {
+    try { return (await read()) !== false; }
     catch (error) {
       // Navigation still drains before close; a recoverable read is not a failed save.
       console.error(error);
@@ -383,7 +378,7 @@ The project stays in Recent either way.`,
       showToast('The source project is no longer available.', 'error');
       return;
     }
-    if (projectId !== $projectState.selectedProjectId) await handleSelectProject(projectId);
+    if (projectId !== $projectState.selectedProjectId && !await handleSelectProject(projectId)) return;
     if (projectId === $projectState.selectedProjectId) activeView?.jumpFromLog(projectId, rowIndex);
   }
 
@@ -392,13 +387,12 @@ The project stays in Recent either way.`,
     if (editsBlocked() || (projectId !== $projectState.selectedProjectId && !canLeaveProject())) return;
     const owner = sidebarOpen ? claimSidebar(projectId) : null;
     try {
-      await acceptSave(async () => {
+      return await acceptSave(async () => {
         captureActive();
-        await readProject(async () => {
-          const ready = await projectController.selectProject(selection);
-          if (ready && owner !== null) closeSidebar(owner);
-        }, 'Failed to load project data.');
+        const ready = await readProject(() => projectController.selectProject(selection), 'Failed to load project data.');
+        if (ready && owner !== null) closeSidebar(owner);
         await tick();
+        return ready;
       });
     } catch (error) {
       console.error(error);
@@ -417,11 +411,11 @@ The project stays in Recent either way.`,
   };
 
   const retryUnmountedTabViews = async () => {
-    const { openProjectIds, selectedProjectId, temporaryProjectIds } = $projectState;
+    const { openProjectIds, selectedProjectId } = $projectState;
     const activeProjectId = activeView ? selectedProjectId : null;
     const saves: Promise<void>[] = [];
     for (const id of openProjectIds) {
-      if (id === activeProjectId || temporaryProjectIds.includes(id)) continue;
+      if (id === activeProjectId || projectsById.get(id)?.temporary) continue;
       const session = sessions.get(id);
       if (session && tabViewSaves.has(session)) saves.push(saveInactiveTabView(session));
     }
@@ -429,7 +423,7 @@ The project stays in Recent either way.`,
   };
 
   const saveTabView = async (projectId: string) => {
-    if ($projectState.temporaryProjectIds.includes(projectId)) return;
+    if (projectsById.get(projectId)?.temporary) return;
     try {
       if ($projectState.selectedProjectId === projectId && activeView) await activeView.saveBeforeTabClose();
       else {
@@ -444,7 +438,7 @@ The project stays in Recent either way.`,
 
   const closeTab = async (projectId: string, selectAdjacent = true) => {
     if ($pendingAnalysisTab?.projectId === projectId) cancelAnalysisTab();
-    if ($projectState.temporaryProjectIds.includes(projectId)) {
+    if (projectsById.get(projectId)?.temporary) {
       await projectController.deleteProject(projectId, tick, { selectAdjacent });
     } else {
       const outgoing = $projectState.selectedProjectId === projectId ? activeView : null;
@@ -610,7 +604,7 @@ The project stays in Recent either way.`,
       on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest}
       on:descriptionSaved={event => projectController.updateSummary(event.detail)} />
     <ProjectTabs bind:this={projectTabs} projects={openProjects} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
-      temporaryProjectIds={$projectState.temporaryProjectIds} busy={tabCloseBusy}
+      busy={tabCloseBusy}
       on:timeline={() => activeView?.openTimeline()}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
       on:keyboardClose={(event) => handleCloseTab(event.detail, true)}
@@ -642,14 +636,13 @@ The project stays in Recent either way.`,
             <ProjectView
               bind:this={activeView}
               {jumpToSource}
-              logOrigins={logOrigins.get($projectState.selectedProjectId)}
               on:openLogResults={event => openLogResults(event.detail)}
-              getOpenLogs={() => openProjects.map(({ meta }) => {
+              canSearchLogs={openProjects.some(isSourceLog)}
+              getOpenLogs={() => openProjects.map(({ meta, temporary }) => {
                 const tab = sessions.get(meta.id);
                 return {
                   id: meta.id, name: tabLabels.get(meta.id) || meta.source_file_name || meta.name,
-                  columnsMeta: meta.columns, view: tab?.view,
-                  temporary: $projectState.temporaryProjectIds.includes(meta.id),
+                  columnsMeta: meta.columns, view: tab?.view, temporary,
                 };
               })}
               {backend}

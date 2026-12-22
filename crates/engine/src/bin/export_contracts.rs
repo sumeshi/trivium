@@ -52,6 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         models::ViewState,
         models::CellKind,
         models::Cell,
+        models::RowTarget,
         models::ProjectRow,
         models::IocCellMatch,
         models::IocEntry,
