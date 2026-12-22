@@ -59,29 +59,37 @@ export function copyTextareaText(value: string, event: ClipboardEvent & { curren
   if (needsRawText(selected)) setClipboardText(event, selected);
 }
 
-function remember(history: string[], value: string) {
-  history.push(value);
+type TextState<T> = { value: string; metadata?: T };
+type TextBinding<T> = TextState<T> & { edit: (value: string, metadata?: T) => void };
+
+type Checkpoint<T> = TextState<T> & { displayed: string };
+
+function remember<T>(history: Checkpoint<T>[], { value, metadata }: TextState<T>, next: TextState<T>) {
+  // Plain text needs a checkpoint only at a transition or when it looks like a saved literal.
+  if (metadata === undefined && next.metadata === undefined && !needsRawText(value)
+    && !needsRawText(next.value) && !history.some(state => state.displayed === value)) return;
+  history.push({ value, metadata, displayed: textForTextarea(value) });
   let size = value.length;
   for (let i = history.length - 2; i >= 0; i--) {
-    size += history[i].length;
+    size += history[i].value.length;
     if (size > 1024 * 1024 || history.length - i > 100) {
-      history.splice(0, i + 1);
+      // Keep the draft's starting state even when native undo outlives recent edits.
+      history.splice(1, i);
       break;
     }
   }
 }
 
-type TextBinding = { value: string; edit: (value: string) => void };
-
-/** The WebView owns undo grouping. Remember the raw text behind its normalized states. */
-export function rawText(input: HTMLTextAreaElement, binding: TextBinding) {
+/** Keep the information a native textarea cannot restore from its displayed text. */
+export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) {
   let selection: TextareaSelection | undefined;
   let paste: string | undefined;
-  const undo: string[] = [], redo: string[] = [];
+  const undo: Checkpoint<T>[] = [], redo: Checkpoint<T>[] = [];
 
-  function update(next: TextBinding) {
+  function update(next: TextBinding<T>) {
     if (binding.value !== next.value) {
       undo.length = redo.length = 0;
+      selection = undefined;
       paste = undefined;
     }
     binding = next;
@@ -89,22 +97,20 @@ export function rawText(input: HTMLTextAreaElement, binding: TextBinding) {
     if (input.value !== displayed) input.value = displayed;
   }
 
-  function commit(next: string, type?: string) {
-    const previous = binding.value;
+  function commit(value: string, type?: string) {
+    const previous = binding;
+    let next: TextState<T> = { value };
     if (type === "historyUndo" || type === "historyRedo") {
       const from = type === "historyUndo" ? undo : redo;
-      const index = from.findLastIndex(raw => textForTextarea(raw) === input.value);
+      const index = from.findLastIndex(state => state.displayed === input.value);
       if (index >= 0) {
         next = from[index];
         from.length = index;
       }
     } else redo.length = 0;
-    // Plain edits can look identical to earlier CRLF or NUL values.
-    if (undo.length || redo.length || needsRawText(previous) || needsRawText(next)) {
-      remember(type === "historyUndo" ? redo : undo, previous);
-    }
-    binding = { ...binding, value: next };
-    binding.edit(next);
+    remember(type === "historyUndo" ? redo : undo, previous, next);
+    binding = { value: next.value, metadata: next.metadata, edit: previous.edit };
+    binding.edit(next.value, next.metadata);
   }
 
   update(binding);

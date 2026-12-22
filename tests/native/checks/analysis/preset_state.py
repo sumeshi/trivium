@@ -164,6 +164,19 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         web.drawer("Conditions")
         assert web.script("return document.querySelector('.condition-value').title;").startswith('Saved values: ["alpha","gamma"]')
         changed = copy.deepcopy(literal)
+        changed["children"][0]["values"] = ["alpha,gammax"]
+        assert web.script("""
+            const input = document.querySelector('.condition-value');
+            input.focus();
+            input.setSelectionRange(input.value.length, input.value.length);
+            return document.execCommand('insertText', false, 'x');
+        """)
+        web.applied(condition=changed)
+        assert web.script("return document.execCommand('undo');")
+        web.applied(condition=literal)
+        web.results(2)
+
+        changed = copy.deepcopy(literal)
         changed["children"][0]["op"] = "in"
         web.choose('select[aria-label="Operator"]', "in")
         _end_native_select(web)

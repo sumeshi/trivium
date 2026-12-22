@@ -524,7 +524,7 @@ export function createConditionState(scope: {
         }
         return {
           ...node, ...patch,
-          ...(Object.hasOwn(patch, "value") ? { sourceValues: undefined } : {}),
+          ...(Object.hasOwn(patch, "value") ? { sourceValues: patch.sourceValues } : {}),
           id: node.id, type: "condition",
         };
       }

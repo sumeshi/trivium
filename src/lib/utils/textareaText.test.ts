@@ -98,3 +98,33 @@ test("native undo and redo recover exact line endings without leaking across dra
   assert.equal(change("historyUndo", "first\nsecond"), "first\nsecond");
   field.destroy();
 });
+
+test("native undo restores exact values across long runs of typing and deletion", () => {
+  const input = Object.assign(new EventTarget(), { value: "", selectionStart: 0, selectionEnd: 0 });
+  const original = "a".repeat(130) + "\r\nsecond\0";
+  let value = original;
+  const field = rawText(input as unknown as HTMLTextAreaElement, { value, edit: next => value = next });
+  const change = (inputType: string, text: string) => {
+    input.dispatchEvent(Object.assign(new Event("beforeinput"), { inputType }));
+    input.value = text;
+    input.selectionStart = input.selectionEnd = text.length;
+    input.dispatchEvent(Object.assign(new Event("input"), { inputType }));
+  };
+  input.selectionEnd = input.value.length;
+  const typed = "z".repeat(256);
+  for (let i = 1; i <= typed.length; i++) change("insertText", typed.slice(0, i));
+  change("historyUndo", textForTextarea(original));
+  assert.equal(value, original);
+  change("historyRedo", typed);
+  assert.equal(value, typed);
+  change("historyUndo", textForTextarea(original));
+  assert.equal(value, original);
+
+  for (let i = input.value.length - 1; i > 0; i--) change("deleteContentBackward", input.value.slice(0, i));
+  const partial = original.slice(0, -7);
+  change("historyUndo", textForTextarea(partial));
+  assert.equal(value, partial);
+  change("historyUndo", textForTextarea(original));
+  assert.equal(value, original);
+  field.destroy();
+});

@@ -51,7 +51,9 @@
     .filter(Boolean).join("\n");
   $: checkMessage = invalid ? errors.join(" ") || validationHint || "This value is not valid for the comparison." : "";
 
-  const setValue = (value: string) => patchCondition(node.id, { value, exact: false });
+  type Literal = Pick<EditorCondition, "exact" | "sourceValues">;
+  $: literal = node.sourceValues || node.exact ? { sourceValues: node.sourceValues, exact: node.exact } : undefined;
+  const setValue = (value: string, saved?: Literal) => patchCondition(node.id, { value, exact: false, ...saved });
 </script>
 
 <div class="condition-value-input">
@@ -68,7 +70,7 @@
       inputmode={kind === "int" && ordered ? "numeric" : undefined}
       placeholder={help.placeholder}
       title={inputHint}
-      use:rawText={{ value: node.value, edit: setValue }}
+      use:rawText={{ value: node.value, metadata: literal, edit: setValue }}
       aria-label="Value"
       aria-describedby={`condition-help-${node.id} condition-check-${node.id}`}
       aria-invalid={invalid ? "true" : undefined}
