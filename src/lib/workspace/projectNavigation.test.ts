@@ -614,6 +614,7 @@ await operation;
 assert.deepEqual(get(state.projectState).openProjectIds,['a','nearby-results']);
 assert.deepEqual(get(state.projectState).temporaryProjectIds,['nearby-results']);
 assert.equal(get(state.projectState).selectedProjectId,'nearby-results');
+assert.deepEqual(state.logOrigins.get('nearby-results'),{source:'a'});
 await state.handleSelectProject('a');
 assert.equal(get(state.projectState).projectDetail.project.meta.id,'a');
 app.$destroy();

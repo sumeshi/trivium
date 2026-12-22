@@ -29,7 +29,7 @@ export type LogOrigins = { source: string } | { timeline: ReadonlyMap<string, st
 
 export async function readOrigin(api: Backend, origins: LogOrigins, columns: readonly string[],
   { projectId, rowIndex }: RowTarget, requestId: string): Promise<RowTarget> {
-  // Matches prepend the source row. Timelines start with Timestamp, Source, Row.
+  // Matches and nearby events prepend the source row. Timelines start with Timestamp, Source, Row.
   const columnIds = "source" in origins ? columns.slice(0, 1) : columns.slice(1, 3);
   const cells = await api.getRowCells({ projectId, rowIndex, columnIds, requestId });
   const id = "source" in origins ? origins.source : origins.timeline.get(cells[columnIds[0]]?.text ?? "");

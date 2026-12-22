@@ -29,7 +29,7 @@
   import { clearToasts, queueToast, showToast } from './lib/utils/toast';
   import { initTheme } from './lib/appearance/theme';
   import { initTableTextSize } from './lib/appearance/tableTextSize';
-  import { logLabels, type LogOrigins } from './lib/analysis/logs';
+  import { logLabels } from './lib/analysis/logs';
   import { createProjectController } from './lib/stores/projects';
   import { formatCount } from './lib/utils/formatCount';
   import { errorMessage } from './lib/errors';
@@ -159,13 +159,6 @@ The project stays in Recent either way.`,
   };
   $: if (closing) fileDrop.clear();
   $: if (closing) deleteCandidates = null;
-  const logOrigins = new Map<string, LogOrigins>();
-
-  function openLogResults(args: import('./lib/generated/engine').OpenLogsPayload) {
-    return startLogResults(args, id => logOrigins.set(id, args.logs[0].time
-      ? { timeline: new Map(args.logs.map(log => [log.name, log.projectId])) }
-      : { source: args.logs[0].projectId }));
-  }
 
   const sessions = new Map<string, WorkspaceSession>();
   $: activeTemporary = $projectState.selectedProjectId !== null && $projectState.temporaryProjectIds.includes($projectState.selectedProjectId);
@@ -215,7 +208,7 @@ The project stays in Recent either way.`,
   function canAutoNavigate() {
     return !tabCloseBusy && canLeaveView();
   }
-  const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, startLogResults } =
+  const { extractions, pendingAnalysisTab, cancelAnalysisTab, startExtraction, startGroupResults, startNearbyResults, openLogResults, logOrigins } =
     createResultTabs(backend, projectController, {
       editsBlocked,
       closing: () => appDestroyed || !closeReady || close.isBlocked(),

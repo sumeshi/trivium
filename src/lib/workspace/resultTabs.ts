@@ -1,7 +1,9 @@
 import { get, writable } from 'svelte/store';
+import type { LogOrigins } from '../analysis/logs';
 import type { NearbyIntent } from '../analysis/nearbyEvents';
 import type { Backend, OpenGroupCsvArgs } from '../backend';
 import { errorMessage } from '../errors.ts';
+import type { OpenLogsPayload } from '../generated/engine';
 import { createExtractScan } from '../patterns/extractScan.ts';
 import type { ExtractIntent } from '../patterns/extractTypes';
 import type { createProjectController } from '../stores/projects';
@@ -27,6 +29,7 @@ interface Navigation {
 
 export function createResultTabs(backend: Backend, projects: ReturnType<typeof createProjectController>, nav: Navigation) {
   const pending = writable<Pending | null>(null);
+  const logOrigins = new Map<string, LogOrigins>();
   const report = (message: string) => showToast(message, 'error');
   const extractions = createExtractScan(backend, projects.discardTemporaryProject, report);
   const isOpen = (id: string) => get(projects.state).openProjectIds.includes(id);
@@ -38,7 +41,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     void backend.cancelRequest(job.requestId).catch(() => {});
   }
 
-  async function publish(result: ProjectSummary, source: Pending | null, onAdopt?: (id: string) => void) {
+  async function publish(result: ProjectSummary, source: Pending | null, origin?: LogOrigins) {
     const id = result.meta.id;
     if (nav.closing() || (source && (get(pending) !== source || !isOpen(source.projectId)))) {
       await projects.discardTemporaryProject(id);
@@ -48,7 +51,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
     if (source) pending.set(null);
     await projects.adoptTemporaryProject(result, false);
     if (nav.closing() || !isOpen(id)) return;
-    onAdopt?.(id);
+    if (origin) logOrigins.set(id, origin);
     const selected = get(projects.state).selectedProjectId;
     const activate = source ? selected === source.projectId : !selected;
     if (activate && nav.canActivate()) {
@@ -72,7 +75,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   }
 
   async function open(projectId: string, kind: Pending['kind'], generate: (id: string) => Promise<ProjectSummary>,
-    onAdopt?: (id: string) => void) {
+    origin?: LogOrigins) {
     if (nav.editsBlocked() || !isOpen(projectId)) return;
     if (get(pending)) return report('Wait for the current results tab to finish opening.');
     const job = { projectId, kind, requestId: crypto.randomUUID() };
@@ -83,7 +86,7 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
           if (get(pending) === job) report(errorMessage(error, labels[kind].failed));
           return null;
         });
-        if (result) await publish(result, job, onAdopt);
+        if (result) await publish(result, job, origin);
       });
     } catch (error) {
       report(errorMessage(error, labels[kind].failed));
@@ -93,12 +96,14 @@ export function createResultTabs(backend: Backend, projects: ReturnType<typeof c
   }
 
   return {
-    extractions, pendingAnalysisTab: { subscribe: pending.subscribe }, cancelAnalysisTab, startExtraction,
+    extractions, logOrigins, pendingAnalysisTab: { subscribe: pending.subscribe }, cancelAnalysisTab, startExtraction,
     startGroupResults: (args: OpenGroupCsvArgs) =>
       open(args.projectId, 'group', requestId => backend.openGroupCsv({ ...args, requestId })),
-    startLogResults: (args: import('../generated/engine').OpenLogsPayload, onAdopt: (id: string) => void) =>
-      open(args.projectId, 'logs', requestId => backend.openLogsCsv({ ...args, requestId }), onAdopt),
+    openLogResults: (args: OpenLogsPayload) =>
+      open(args.projectId, 'logs', requestId => backend.openLogsCsv({ ...args, requestId }), args.logs[0].time
+        ? { timeline: new Map(args.logs.map(log => [log.name, log.projectId])) }
+        : { source: args.logs[0].projectId }),
     startNearbyResults: (args: NearbyIntent) =>
-      open(args.projectId, 'nearby', requestId => backend.openNearbyCsv({ ...args, requestId })),
+      open(args.projectId, 'nearby', requestId => backend.openNearbyCsv({ ...args, requestId }), { source: args.projectId }),
   };
 }
