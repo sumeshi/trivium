@@ -375,6 +375,41 @@ fn nearby_rows_keep_original_targets_after_closing_the_filtered_timeline() {
             row_index
         }))
     );
+
+    let query = || LogQuery {
+        project_id: nearby.meta.id,
+        time: Some(common::column_ids(&store, nearby.meta.id)["Timestamp"].clone()),
+        literal: String::new(),
+        filters: QueryFilters::default(),
+    };
+    let count = count_log(&store, query(), &job).unwrap();
+    let mut input = timeline_input(query(), count, vec![]);
+    input.logs[0].name = "nearby.csv".into();
+    let merged = open_logs_csv(&store, input, &job).unwrap();
+    delete_project(
+        &store,
+        ProjectRequest {
+            project_id: nearby.meta.id,
+        },
+    )
+    .unwrap();
+    let columns = common::column_ids(&store, merged.meta.id);
+    let rows = common::rows(&store, merged.meta.id);
+    assert_eq!(rows.len(), 3);
+    for (row, row_index) in rows.iter().zip([2, 3, 5]) {
+        assert_eq!(
+            row.origin,
+            Some(RowTarget {
+                project_id,
+                row_index
+            })
+        );
+        assert_eq!(common::cell_text(row, &columns["Source"]), Some("events"));
+        assert_eq!(
+            common::cell_text(row, &columns["Row"]),
+            Some((row_index + 1).to_string().as_str())
+        );
+    }
 }
 
 #[test]

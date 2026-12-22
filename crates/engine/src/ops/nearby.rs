@@ -179,10 +179,10 @@ pub(super) fn open_source_rows(
     };
     let result =
         derived_csv::finish_result(store, source, result, source_columns, Some(&remapped), job)?;
-    let origins = if input.is_some() {
-        RowOrigins::Timeline(origins)
+    let origins = if let Some(parent) = input {
+        RowOrigins::mapped(origins, parent.names.clone())
     } else {
-        RowOrigins::Selection(source.id, rows)
+        RowOrigins::selection(source, rows)
     };
     store.attach_origins(&result.meta.id, origins)?;
     Ok(result)

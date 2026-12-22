@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod event;
 
@@ -116,9 +116,9 @@ pub fn open_logs_csv(
     let logs = payload.logs;
     let mut counts = Vec::new();
     let mut events = Vec::new();
-    let mut inputs = Vec::with_capacity(logs.len());
+    let mut names = HashMap::new();
     let mut remaining = LIMIT.bytes;
-    for (index, log) in logs.iter().enumerate() {
+    for log in &logs {
         let mut source = log.query.resolve(store, job)?;
         let time = log.query.time_column(&source.meta)?;
         if time
@@ -153,9 +153,12 @@ pub fn open_logs_csv(
                 job,
             );
         };
-        inputs.push(store.row_origins(&log.query.project_id));
         if source.ids.is_empty() {
             continue;
+        }
+        let parent = store.row_origins(&log.query.project_id);
+        if parent.is_none() {
+            names.insert(log.query.project_id, log.name.clone());
         }
         let format = source.meta.datetime_format(&time.id)?;
         let fields = event::Fields::new(&source.meta, time, &log.fields)?;
@@ -178,10 +181,22 @@ pub fn open_logs_csv(
                     continue;
                 };
                 let event = cells.render(row, remaining)?;
+                let target = if let Some(parent) = &parent {
+                    let target = parent.get(original)?;
+                    names
+                        .entry(target.project_id)
+                        .or_insert_with(|| parent.names[&target.project_id].clone());
+                    target
+                } else {
+                    RowTarget {
+                        project_id: log.query.project_id,
+                        row_index: original,
+                    }
+                };
                 remaining = remaining
-                    .checked_sub(event.len() + log.name.len() + 32)
+                    .checked_sub(event.len() + names[&target.project_id].len() + 32)
                     .ok_or_else(|| AppError::Message(LIMIT.message.into()))?;
-                events.push((nanos, index, original, event));
+                events.push((nanos, target, event));
             }
         }
         if events.len() - start != log.count.expected_count {
@@ -195,6 +210,7 @@ pub fn open_logs_csv(
     if events.is_empty() {
         return Err(AppError::Message("No matching events.".into()));
     }
+    distinguish_sources(&mut names);
     let order = cancellable_order(
         events.len(),
         |a, b| events[a].0.cmp(&events[b].0).then(a.cmp(&b)),
@@ -215,18 +231,12 @@ pub fn open_logs_csv(
                 .context("Cannot write log headers")?;
             for position in order {
                 job.check_cancelled()?;
-                let (time, index, row, event) = &events[position];
-                origins.push(match &inputs[*index] {
-                    Some(parent) => parent.get(*row)?,
-                    None => RowTarget {
-                        project_id: logs[*index].query.project_id,
-                        row_index: *row,
-                    },
-                });
+                let (time, target, event) = &events[position];
+                origins.push(*target);
                 csv.write_record([
                     &format_datetime_with_precision(*time, 9),
-                    &logs[*index].name,
-                    &(row + 1).to_string(),
+                    &names[&target.project_id],
+                    &(target.row_index + 1).to_string(),
                     event,
                 ])
                 .context("Cannot write event")?;
@@ -234,6 +244,26 @@ pub fn open_logs_csv(
             Ok(None)
         },
     )?;
-    store.attach_origins(&result.meta.id, RowOrigins::Timeline(origins))?;
+    store.attach_origins(&result.meta.id, RowOrigins::mapped(origins, names))?;
     Ok(result)
+}
+
+// Independent views can contain different projects with identical file names.
+fn distinguish_sources(names: &mut HashMap<Uuid, String>) {
+    let mut used = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for name in names.values() {
+        if !used.insert(name.clone()) {
+            duplicates.insert(name.clone());
+        }
+    }
+    for (id, name) in names {
+        if duplicates.contains(name) {
+            let suffix = format!(" [{id}]");
+            name.push_str(&suffix);
+            while !used.insert(name.clone()) {
+                name.push_str(&suffix);
+            }
+        }
+    }
 }

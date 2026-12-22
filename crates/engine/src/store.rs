@@ -22,19 +22,41 @@ pub(crate) struct TemporaryLease {
 }
 
 /// Index by import order, independent of displayed columns, sorting and tab names.
-pub(crate) enum RowOrigins {
+pub(crate) struct RowOrigins {
+    pub names: HashMap<Uuid, String>,
+    rows: OriginRows,
+}
+
+enum OriginRows {
     Selection(Uuid, Arc<Vec<usize>>),
-    Timeline(Vec<RowTarget>),
+    Mapped(Vec<RowTarget>),
 }
 
 impl RowOrigins {
+    pub fn selection(source: &ProjectMeta, rows: Arc<Vec<usize>>) -> Self {
+        let name = source.source_file_name.as_ref().unwrap_or(&source.name);
+        Self {
+            names: HashMap::from([(source.id, name.clone())]),
+            rows: OriginRows::Selection(source.id, rows),
+        }
+    }
+
+    pub fn mapped(rows: Vec<RowTarget>, names: HashMap<Uuid, String>) -> Self {
+        Self {
+            rows: OriginRows::Mapped(rows),
+            names,
+        }
+    }
+
     pub fn get(&self, index: usize) -> Result<RowTarget> {
-        match self {
-            Self::Selection(project_id, rows) => rows.get(index).map(|&row_index| RowTarget {
-                project_id: *project_id,
-                row_index,
-            }),
-            Self::Timeline(rows) => rows.get(index).copied(),
+        match &self.rows {
+            OriginRows::Selection(project_id, rows) => {
+                rows.get(index).map(|&row_index| RowTarget {
+                    project_id: *project_id,
+                    row_index,
+                })
+            }
+            OriginRows::Mapped(rows) => rows.get(index).copied(),
         }
         .ok_or_else(|| anyhow!("Source row unavailable."))
     }
