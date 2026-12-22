@@ -165,6 +165,30 @@ fn edits_check_the_committed_tags_against_search_and_exact_rules() {
 }
 
 #[test]
+fn mixed_tag_search_uses_only_a_current_match() {
+    let (_root, store, id) = setup(1);
+    let edit = |tags: &[&str], revision: Option<u64>| {
+        let request = serde_json::from_value(serde_json::json!({
+            "projectId":id, "row_index":0, "tags":tags,
+            "tagFilter":{"search":"actor:a @tag:red|actor:b @tag:blue", "matchedRevision":revision}
+        }))
+        .unwrap();
+        trivium_engine::ops::flags::update_annotation_checked(&store, request).unwrap()
+    };
+    let red = edit(&["red"], None);
+    let both = edit(&["red", "blue"], Some(red.revision));
+    assert_eq!(both.tag_match_changed, Some(false));
+    assert_eq!(
+        edit(&["red"], Some(both.revision)).tag_match_changed,
+        Some(true)
+    );
+    assert_eq!(
+        edit(&["red", "blue"], Some(red.revision)).tag_match_changed,
+        Some(true)
+    );
+}
+
+#[test]
 fn updating_one_row_does_not_touch_other_annotations() {
     let (_root, store, id) = setup(20);
     let path = database_path(&store, id);

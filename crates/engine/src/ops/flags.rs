@@ -75,7 +75,8 @@ pub fn update_annotation_checked(
         &saved,
     );
     saved.response.tag_match_changed = request.tag_filter.map(|filter| {
-        saved.previous_tags != saved.tags() && filter.affected(&saved.previous_tags, saved.tags())
+        saved.previous_tags != saved.tags()
+            && filter.affected(&saved.previous_tags, saved.tags(), saved.previous.revision)
     });
     Ok(saved.response)
 }

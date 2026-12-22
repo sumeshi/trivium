@@ -229,8 +229,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
                 && workspace.isAnnotationRevisionCurrent(response.annotation_revision);
               if (!isCurrent()) return true;
               if (!isFresh()) return false;
-              workspace.recordTagUsage(filters, !!response.reads_tags);
               workspace.observeAnnotationRevision(response.annotation_revision);
+              workspace.recordTagUsage(filters, !!response.reads_tags);
               if (get(workspace.resultToken) !== response.result_token && get(workspace.queryCountKnown)) {
                 if (get(workspace.rowsCache).size > 0) {
                   void applyFilters(filters, false, true);

@@ -68,7 +68,7 @@ impl Membership {
                 && self
                     .tags
                     .as_ref()
-                    .is_some_and(|tag| tag.affected(&edit.previous_tags, edit.tags(), &previous)))
+                    .is_some_and(|tag| tag.affected(&edit.previous_tags, edit.tags(), previous)))
     }
 }
 

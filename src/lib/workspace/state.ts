@@ -93,6 +93,8 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   function observeResultChange(change?: RowChange): boolean {
     const id = get(currentProjectId);
     if (!id || !resultDependsOnAnnotations(change)) return false;
+    // Cached rows may stay visible until the refresh, but no longer prove a match.
+    tagUsage = undefined;
     resultAnnotationVersion.set(get(annotationVersions)[id]?.all ?? 0);
     return true;
   }
@@ -369,7 +371,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
       const filters = get(appliedFilters);
       const updated = await api.updateFlag({
         projectId, rowIndex, ...snapshot,
-        ...(editsTags && tagUsage?.filters === filters && tagUsage.readsTags ? { tagFilter: filters } : {}),
+        ...(editsTags && tagUsage?.filters === filters && tagUsage.readsTags ? {
+          tagFilter: {
+            filters, matchedRevision: lastAnnotationRevision >= 0 && get(rowsCache).has(rowIndex) ? lastAnnotationRevision : undefined,
+          },
+        } : {}),
         ...(snapshot.memo !== undefined ? { expectedMemo: row.memo ?? null } : {}),
       });
       if (!isCurrent()) return false;

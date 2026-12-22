@@ -13,7 +13,7 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
     updates = [("safe", False), ("critical", False), ("suspicious", True)]
     for row, (flag, bookmarked) in enumerate(updates):
         web.command("update_flag", {"projectId": project_id, "row_index": row,
-                                   "flag": flag, "bookmarked": bookmarked})
+                                   "flag": flag, "bookmarked": bookmarked, "tags": ["red"]})
 
     def start_edit() -> int:
         web.script("""
@@ -55,6 +55,16 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
     try:
         open_project(web, case["name"])
         web.results(3)
+        web.write('[aria-label="Search rows"]', "event:first @tag:red|event:third @tag:blue|event:second @tag:green")
+        web.results(1)
+        for tag in ("blue", "green"):
+            start = start_edit()
+            web.tap(web.node(f"{row} .memo-button"))
+            web.write('textarea[aria-label="Add tags"]', tag)
+            web.named("Save", ".memo-dialog")
+            verify_in_place(start, 1)
+        web.write('[aria-label="Search rows"]', "")
+        web.results(3)
         web.flags(["safe", "suspicious"])
         web.results(2)
 
@@ -86,7 +96,7 @@ def verify_annotation_rendering(web, data: dict, root: Path, report: dict) -> No
         assert any(entry["request"].get("bookmarkedOnly") and entry.get("result", {}).get("total_filtered_rows") == 1
                    for entry in queries_since(start)), "Removing a bookmark must refresh bookmarked results"
         assert web.script("return [...document.querySelectorAll('.data-row')].map(row=>row.dataset.rowIndex);") == ["2"]
-        report["annotation_rendering"] = {"in_place_edits": 3, "bookmarked_rows_after_removal": 1}
+        report["annotation_rendering"] = {"in_place_edits": 5, "bookmarked_rows_after_removal": 1}
     finally:
         web.script("delete window.__annotationRows;")
         web.tab(data["id"])

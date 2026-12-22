@@ -253,13 +253,13 @@ fn edits_preserve_only_results_whose_annotation_predicates_still_match() {
 fn mixed_tag_alternatives_keep_matching_rows_but_recheck_unknown_source_terms() {
     let _guard = cache_test_guard();
     let (_root, store, id) = setup_project();
-    let read = || {
+    let read = |search: &str| {
         query(
             &store,
             id,
             QuerySpec {
                 filters: QueryFilters {
-                    search: Some("special @tag:red|@tag:blue".into()),
+                    search: Some(search.into()),
                     ..Default::default()
                 },
                 ..Default::default()
@@ -282,20 +282,32 @@ fn mixed_tag_alternatives_keep_matching_rows_but_recheck_unknown_source_terms() 
         )
         .unwrap();
     };
+    let simple = "special @tag:red|@tag:blue";
+    let mixed = "special @tag:red|msg:value @tag:blue";
     set(3, &["red"]);
     set(0, &["red"]);
-    let original = read();
+    let original = read(simple);
     assert_eq!(row_ids(&original), [3]);
+    assert_eq!(row_ids(&read(mixed)), [3]);
     let cold = resolve_count();
     set(3, &["red", "blue"]);
+    set(0, &[]);
+    assert_eq!(read(mixed).result_token, original.result_token);
+    assert_eq!(
+        resolve_count(),
+        cold,
+        "the match can only enter, the non-match can only leave"
+    );
+
     set(3, &["blue"]);
-    assert_eq!(read().result_token, original.result_token);
+    assert_eq!(read(simple).result_token, original.result_token);
     assert_eq!(resolve_count(), cold);
+    assert!(read(mixed).rows.is_empty());
 
     set(0, &["red", "blue"]);
-    assert_eq!(row_ids(&read()), [0, 3]);
+    assert_eq!(row_ids(&read(mixed)), [0]);
     set(0, &["red"]);
-    assert_eq!(row_ids(&read()), [3]);
+    assert!(read(mixed).rows.is_empty());
 }
 
 #[test]

@@ -5,6 +5,8 @@ use serde::Deserialize;
 pub struct TagFilter {
     search: String,
     condition: Option<TagPredicate>,
+    #[serde(rename = "matchedRevision")]
+    matched_revision: Option<u64>,
 }
 
 /// An opaque leaf stands for an unchanged source predicate, not a known match.
@@ -42,21 +44,47 @@ impl TagPredicate {
         }
     }
 
-    fn result(&self, tags: &[String]) -> Option<bool> {
+    fn changes(&self, before: &[String], after: &[String]) -> Changes {
         match self {
-            Self::Source => None,
-            Self::Tag(tag) => Some(tag.eval(tags)),
+            Self::Source => Changes::default(),
+            Self::Tag(tag) => {
+                let old = tag.eval(before);
+                let new = tag.eval(after);
+                Changes {
+                    before: Some(old),
+                    after: Some(new),
+                    enter: !old && new,
+                    leave: old && !new,
+                }
+            }
             Self::Group { kind, children } => {
                 let decisive = *kind == GroupKind::Or;
-                let mut result = Some(!decisive);
-                for child in children {
-                    match child.result(tags) {
-                        Some(value) if value == decisive => return Some(value),
-                        None => result = None,
-                        _ => {}
+                let combine = |a: Option<bool>, b: Option<bool>| {
+                    if a == Some(decisive) || b == Some(decisive) {
+                        Some(decisive)
+                    } else {
+                        a.and(b)
                     }
+                };
+                let mut group = Changes {
+                    before: Some(!decisive),
+                    after: Some(!decisive),
+                    ..Default::default()
+                };
+                for child in children {
+                    let change = child.changes(before, after);
+                    group.before = combine(group.before, change.before);
+                    group.after = combine(group.after, change.after);
+                    if group.before == Some(decisive) && group.after == Some(decisive) {
+                        break;
+                    }
+                    // An AND or OR can only flip in the same direction as a child.
+                    group.enter |= change.enter;
+                    group.leave |= change.leave;
                 }
-                result
+                group.enter &= group.before != Some(true) && group.after != Some(false);
+                group.leave &= group.before != Some(false) && group.after != Some(true);
+                group
             }
         }
     }
@@ -65,20 +93,30 @@ impl TagPredicate {
         &self,
         before: &[String],
         after: &[String],
-        previous: &dyn Fn() -> Option<bool>,
+        previous: impl FnOnce() -> Option<bool>,
     ) -> bool {
-        match (self.result(before), self.result(after)) {
-            // Unknown on both sides can still depend on different source fields.
-            (None, None) => matches!(self, Self::Group { children, .. }
-                if children.iter().any(|child| child.affected(before, after, &|| None))),
-            (None, Some(now)) => previous() != Some(now),
-            (old, new) => old != new,
+        let change = self.changes(before, after);
+        if change.enter == change.leave {
+            return change.enter;
+        }
+        match change.before.or_else(previous) {
+            Some(true) => change.leave,
+            Some(false) => change.enter,
+            None => true,
         }
     }
 }
 
+#[derive(Default)]
+struct Changes {
+    before: Option<bool>,
+    after: Option<bool>,
+    enter: bool,
+    leave: bool,
+}
+
 impl TagFilter {
-    pub(crate) fn affected(self, before: &[String], after: &[String]) -> bool {
+    pub(crate) fn affected(self, before: &[String], after: &[String], revision: u64) -> bool {
         let search = if self.search.contains('@') {
             let Ok(Some(node)) = crate::condition::parse_resolved_search_node(&self.search) else {
                 return true;
@@ -95,6 +133,8 @@ impl TagFilter {
             kind: GroupKind::And,
             children,
         }
-        .affected(before, after, &|| None)
+        .affected(before, after, || {
+            (self.matched_revision == Some(revision)).then_some(true)
+        })
     }
 }

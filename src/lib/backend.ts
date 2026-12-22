@@ -96,7 +96,7 @@ export type AnnotationPatch = Partial<Omit<Wire.AnnotationPatch, "flag" | "tags"
 
 export interface UpdateFlagArgs extends AnnotationPatch, ProjectRowId {
   expectedMemo?: string | null;
-  tagFilter?: QueryFilters;
+  tagFilter?: { filters: QueryFilters; matchedRevision?: number };
 }
 
 export type UpdateFlagResult = Omit<Wire.UpdateFlagResponse, "change" | "tagMatchChanged"> & { changed: boolean };
@@ -708,7 +708,10 @@ class NativeBackend implements Backend {
     const { tagFilter, ...edit } = args;
     const snapshot = structuredClone(edit);
     const fields = annotationFields(snapshot);
-    const predicates = tagFilter && { search: tagFilter.search, condition: conditionTags(tagFilter.condition) };
+    const predicates = tagFilter && {
+      search: tagFilter.filters.search, condition: conditionTags(tagFilter.filters.condition),
+      matchedRevision: tagFilter.matchedRevision,
+    };
     return queueAnnotationWrite(snapshot.projectId, async () => {
       const { change, tagMatchChanged, ...result } = await invoke<Wire.UpdateFlagResponse>("update_flag", {
         payload: {
@@ -721,7 +724,7 @@ class NativeBackend implements Backend {
       }).catch(error => rethrowConflict(snapshot.projectId, error));
       if (change) {
         // A queued edit may complete after the user has applied a different filter.
-        const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter } : change;
+        const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
         markAnnotationsChanged(snapshot.projectId, event, result.revision);
       }
       return { ...result, changed: Boolean(change) };
