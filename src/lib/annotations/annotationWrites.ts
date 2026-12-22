@@ -2,40 +2,38 @@ import { acceptSave } from "../workspace/saveDrain.ts";
 import { isJobCancelled, isResultChanged } from "../errors.ts";
 
 interface AnnotationQueue {
-  tail: Promise<unknown>;
+  tail: Promise<void>;
+  lastWrite?: Promise<void>;
   filterWrites: number;
   failures: number;
   acknowledgedFailures: number;
 }
 
-/** Pending annotations outlive a tab; failed saves remain visible to an export. */
-const pendingWrites = new Map<string, AnnotationQueue>();
+const queues = new Map<string, AnnotationQueue>();
 
 function queueFor(projectId: string): AnnotationQueue {
-  let queue = pendingWrites.get(projectId);
+  let queue = queues.get(projectId);
   if (!queue) {
     queue = { tail: Promise.resolve(), filterWrites: 0, failures: 0, acknowledgedFailures: 0 };
-    pendingWrites.set(projectId, queue);
+    queues.set(projectId, queue);
   }
   return queue;
 }
 
-function enqueue<T>(projectId: string, queue: AnnotationQueue, operation: () => Promise<T>): Promise<T> {
-  const next = queue.tail.catch(() => {}).then(operation);
-  queue.tail = next;
-  void next.finally(() => {
-    if (queue.tail !== next || pendingWrites.get(projectId) !== queue) return;
-    if (queue.failures === queue.acknowledgedFailures) pendingWrites.delete(projectId);
-    else queue.tail = Promise.resolve(); // Keep only the failure counters, not its error/stack.
-  }).catch(() => {});
-  return next;
+function reserve(projectId: string, queue: AnnotationQueue, done: Promise<void>) {
+  queue.tail = done;
+  void done.then(() => {
+    if (queue.lastWrite === done) queue.lastWrite = undefined;
+    if (queue.tail === done && queues.get(projectId) === queue && queue.failures === queue.acknowledgedFailures) {
+      queues.delete(projectId);
+    }
+  });
 }
 
 export function hasPendingFilterWrites(projectId: string): boolean {
-  return (pendingWrites.get(projectId)?.filterWrites ?? 0) > 0;
+  return (queues.get(projectId)?.filterWrites ?? 0) > 0;
 }
 
-/** Preserve mutation order within a case without blocking another case. */
 export function queueAnnotationWrite<T>(
   projectId: string, write: () => Promise<T>,
   { expectedFailure, affectsFilters = true }: {
@@ -46,7 +44,7 @@ export function queueAnnotationWrite<T>(
   return acceptSave(() => {
     const queue = queueFor(projectId);
     if (affectsFilters) queue.filterWrites++;
-    return enqueue(projectId, queue, async () => {
+    const result = queue.tail.then(async () => {
       try {
         return await write();
       } catch (error) {
@@ -56,51 +54,60 @@ export function queueAnnotationWrite<T>(
         if (affectsFilters) queue.filterWrites--;
       }
     });
+    queue.lastWrite = result.then(() => {}, () => {});
+    reserve(projectId, queue, queue.lastWrite);
+    return result;
   }, expectedFailure);
 }
 
-/** A strict snapshot runs after earlier saves and before later ones. */
-export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, cancelled?: () => boolean): Promise<T> {
-  return acceptSave(() => queueSnapshot(projectId, read, "Export", cancelled),
+export function queueAfterAnnotationWrites<T>(projectId: string, read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return acceptSave(() => queueAnnotationRead([projectId], read, "Export", signal),
     error => isJobCancelled(error) || isResultChanged(error));
 }
 
-/** A cancellable analysis shares the snapshot order without becoming a save. */
-export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events";
+export type AnnotationReadLabel = "Extraction" | "Grouping" | "Nearby events" | "Log results";
 
-export function queueAnnotationRead<T>(
-  projectId: string, read: () => Promise<T>, cancelled: () => boolean, label: AnnotationReadLabel = "Extraction",
+/** Reserve all sources together, after earlier saves and before later edits. */
+export async function queueAnnotationRead<T>(
+  projectIds: readonly string[], read: () => Promise<T>, label: AnnotationReadLabel | "Export", signal?: AbortSignal,
 ): Promise<T> {
-  return queueSnapshot(projectId, read, label, cancelled);
-}
-
-function queueSnapshot<T>(projectId: string, read: () => Promise<T>, label: "Export" | AnnotationReadLabel, cancelled?: () => boolean): Promise<T> {
-  const queue = queueFor(projectId);
-  const acknowledgedAtRequest = queue.acknowledgedFailures;
-  return enqueue(projectId, queue, async () => {
-    // A dismissed scan cannot show a warning or acknowledge a failed write.
-    if (cancelled?.()) throw new Error("Cancelled.");
-    if (queue.failures > acknowledgedAtRequest) {
-      // Every snapshot requested before this warning must stop. A fresh explicit
-      // retry may use the confirmed state after the user has checked it.
-      queue.acknowledgedFailures = queue.failures;
+  let release!: () => void;
+  const done = new Promise<void>(resolve => { release = () => resolve(); });
+  const sources = [...new Set(projectIds)].map(id => {
+    const queue = queueFor(id);
+    const { tail, acknowledgedFailures } = queue;
+    reserve(id, queue, tail.then(() => done));
+    return { queue, tail, acknowledgedFailures };
+  });
+  // A cancelled analysis may still return a temporary file for its owner to discard.
+  // Only exports must keep their reservation through the actual file write.
+  if (label !== "Export") signal?.addEventListener("abort", release, { once: true });
+  try {
+    await Promise.all(sources.map(source => source.tail));
+    if (signal?.aborted) throw new Error("Cancelled.");
+    const failed = sources.filter(({ queue, acknowledgedFailures }) => queue.failures > acknowledgedFailures);
+    if (failed.length) {
+      for (const { queue } of failed) queue.acknowledgedFailures = queue.failures;
       throw new Error(`${label} stopped because an annotation could not be saved. Check the annotations before retrying the ${label.toLowerCase()}.`);
     }
-    return read();
-  });
+    return await read();
+  } finally {
+    signal?.removeEventListener("abort", release);
+    release();
+  }
 }
 
-/** A successfully deleted case no longer needs its remembered save failures. */
 export function forgetAnnotationWrites(projectId: string): void {
-  pendingWrites.delete(projectId);
+  queues.delete(projectId);
 }
 
-/** A newly mounted case must not query a snapshot older than its pending edits. */
-export async function waitForAnnotationWrites(projectId: string): Promise<void> {
-  let pending = pendingWrites.get(projectId)?.tail;
+/** Reopening needs committed edits. Deleting also waits for active snapshots. */
+export async function waitForAnnotationWrites(projectId: string, { includeReads = false } = {}): Promise<void> {
+  const key = includeReads ? "tail" : "lastWrite";
+  let pending = queues.get(projectId)?.[key];
   while (pending) {
-    await pending.catch(() => {});
-    const latest = pendingWrites.get(projectId)?.tail;
+    await pending;
+    const latest = queues.get(projectId)?.[key];
     if (latest === pending) return;
     pending = latest;
   }

@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { get } from "svelte/store";
+import { annotationWriteVersion } from "./annotations/annotationVersions.ts";
 import { hasPendingFilterWrites } from "./annotations/annotationWrites.ts";
 import { createBackend } from "./backend.ts";
 import type { Backend } from "./backend";
-import type { IocEntry, LoadProjectResponse, ViewState } from "./types";
+import type { FlagSymbol, IocEntry, LoadProjectResponse, ViewState } from "./types";
 import type { FormatDefinition } from "./patterns/formats.ts";
 import { createIocEditor } from "./annotations/iocEditor.ts";
 import { saveCustomFormat } from "./patterns/patternCatalog.ts";
@@ -505,4 +506,74 @@ test("analysis payloads omit request ownership and leave missing options to the 
       projectId: "case", column: "c1", focus: false, tagBreakdown: true, bookmarkedOnly: false,
     } }],
   ]);
+});
+
+const logSource = (projectId: string) => ({
+  projectId, literal: "alice", filters: {}, time: null, fields: [], name: projectId,
+  expectedCount: 2, expectedResultToken: null, expectedDatetimeFormats: {},
+});
+
+test("matched logs copy edits in request order on the source, independently of the launching tab", async () => {
+  const scan = deferred(), order: string[] = [];
+  await withBackend(async (command, args) => {
+    if (command === "open_logs_csv") {
+      order.push("matches");
+      await scan.promise;
+      return;
+    }
+    assert.equal(command, "update_flag");
+    const { flag } = (args as { payload: { flag: string } }).payload;
+    order.push(flag);
+    if (flag === "suspicious") throw new Error("storage failed");
+    return { entry: { flag }, revision: 1, flaggedRecords: 1 };
+  }, async backend => {
+    const edit = (flag: FlagSymbol) => backend.updateFlag({ projectId: "source", rowIndex: 0, flag });
+    const open = () => backend.openLogsCsv({ projectId: "launcher", logs: [logSource("source")], requestId: "read" });
+    await assert.rejects(edit("suspicious"), /storage failed/);
+    await assert.rejects(open(), /Log results stopped/);
+    const earlier = edit("safe"), result = open(), later = edit("critical");
+    try {
+      await turn();
+      assert.deepEqual(order, ["suspicious", "safe", "matches"]);
+    } finally { scan.resolve(); }
+    await Promise.all([earlier, result, later]);
+    assert.equal(order.at(-1), "critical");
+  });
+});
+
+test("cancelling a result frees writes on every input and still returns late files for cleanup", async () => {
+  const scan = deferred(), order: string[] = [];
+  await withBackend(async command => {
+    order.push(command);
+    if (command === "open_logs_csv") { await scan.promise; return { meta: { id: "discard" } }; }
+    if (command === "update_flag") return { entry: { flag: "safe" }, revision: 1, flaggedRecords: 1 };
+    if (command === "cancel_request_jobs") return 0;
+    assert.equal(command, "load_project");
+  }, async backend => {
+    const ids = ["first", "second"];
+    const result = backend.openLogsCsv({ projectId: "first", requestId: "merge",
+      logs: ids.map(id => ({ ...logSource(id), time: "ts" })) });
+    await turn();
+    const reopen = backend.loadProject("first");
+    const edits = ids.map(projectId => backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" }));
+    try {
+      await turn();
+      assert.deepEqual(order, ["open_logs_csv", "load_project"]);
+      await backend.cancelRequest("merge");
+      await turn();
+      assert.deepEqual(order.slice(2), ["cancel_request_jobs", "update_flag", "update_flag"]);
+    } finally { scan.resolve(); }
+    await Promise.all([reopen, ...edits]);
+    assert.equal((await result).meta.id, "discard");
+  });
+});
+
+test("a stale match invalidates the searched log and leaves the launching tab alone", async () => {
+  const launcher = "search-start", source = "search-target";
+  await withBackend(() => { throw new Error("The current results changed. Refresh the table and try again."); },
+    async backend => {
+      await assert.rejects(backend.openLogsCsv({ projectId: launcher, logs: [logSource(source)] }), /results changed/);
+      assert.equal(annotationWriteVersion(source), 1);
+      assert.equal(annotationWriteVersion(launcher), 0);
+    });
 });

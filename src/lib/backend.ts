@@ -345,8 +345,10 @@ function invokePayload<T>(command: string, { requestId, ...payload }: RequestOwn
   return invoke<T>(command, { payload, requestId });
 }
 
-function rethrowConflict(projectId: string, error: unknown): never {
-  if (isResultChanged(error) || isMemoConflict(error)) markBulkAnnotationsChanged(projectId);
+function rethrowConflict(projectIds: readonly string[], error: unknown): never {
+  if (isResultChanged(error) || isMemoConflict(error)) {
+    for (const id of projectIds) markBulkAnnotationsChanged(id);
+  }
   throw error;
 }
 
@@ -354,7 +356,7 @@ function invokeResult<T>(
   command: string, payload: Record<string, unknown>, args: BulkAnnotateArgs | ExportProjectArgs | ComparisonRows,
 ): Promise<T> {
   if (args.expectedResultToken) payload.expectedResultToken = args.expectedResultToken;
-  return invokeOwned<T>(command, { payload }, args).catch(error => rethrowConflict(args.projectId, error));
+  return invokeOwned<T>(command, { payload }, args).catch(error => rethrowConflict([args.projectId], error));
 }
 
 function bulkFields(args: BulkAnnotateArgs) {
@@ -371,12 +373,12 @@ function bulkFields(args: BulkAnnotateArgs) {
 class PendingRequests {
   private readonly requests = new Map<string, AbortController>();
 
-  async run<T>(id: string | undefined, start: (cancelled: () => boolean) => Promise<T>): Promise<T> {
-    if (!id) return start(() => false);
+  async run<T>(id: string | undefined, start: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+    if (!id) return start();
     const controller = new AbortController();
     this.requests.set(id, controller);
     try {
-      return await start(() => controller.signal.aborted);
+      return await start(controller.signal);
     } finally {
       if (this.requests.get(id) === controller) this.requests.delete(id);
     }
@@ -410,17 +412,19 @@ class NativeBackend implements Backend {
   }
 
   private openAnalysisCsv(
-    command: "extract_values" | "open_group_csv" | "open_nearby_csv",
-    args: (ExtractPayload & RequestOwned) | OpenGroupCsvArgs | (NearbyIntent & RequestOwned),
+    command: "extract_values" | "open_group_csv" | "open_nearby_csv" | "open_logs_csv",
+    args: (ExtractPayload | OpenGroupCsvArgs | NearbyIntent | Wire.OpenLogsPayload) & RequestOwned,
     label: AnnotationReadLabel,
   ): Promise<ProjectSummary> {
     const { requestId, ...payload } = structuredClone(args);
-    return this.pendingAnalysisReads.run(requestId, cancelled =>
-      queueAnnotationRead(payload.projectId,
-        () => invokeOwned<ProjectSummary>(command, { payload }, { requestId })
-          .catch(error => rethrowConflict(payload.projectId, error)), cancelled, label),
-    );
+    const sources = "logs" in payload ? payload.logs.map(log => log.projectId) : [payload.projectId];
+    return this.pendingAnalysisReads.run(requestId, signal => {
+      const read = () => invokeOwned<ProjectSummary>(command, { payload }, { requestId })
+        .catch(error => rethrowConflict(signal?.aborted ? [] : sources, error));
+      return queueAnnotationRead(sources, read, label, signal);
+    });
   }
+
   listProjects(): Promise<Wire.ProjectListing> {
     return invoke("list_projects");
   }
@@ -469,7 +473,7 @@ class NativeBackend implements Backend {
   deleteProject(projectId: string): Promise<void> {
     return acceptSave(async () => {
       // A closed tab can still own accepted writes, including its teardown view.
-      await Promise.all([waitForWorkspaceSave(projectId), waitForAnnotationWrites(projectId)]);
+      await Promise.all([waitForWorkspaceSave(projectId), waitForAnnotationWrites(projectId, { includeReads: true })]);
       const request = { projectId };
       try {
         await invoke("delete_project", { request });
@@ -575,20 +579,15 @@ class NativeBackend implements Backend {
   }
 
   countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount> {
-    return this.pendingAnalysisReads.run(args.requestId, async cancelled => {
+    return this.pendingAnalysisReads.run(args.requestId, async signal => {
       await waitForAnnotationWrites(args.projectId);
-      if (cancelled()) throw new Error("Cancelled.");
+      if (signal?.aborted) throw new Error("Cancelled.");
       return invokePayload<Wire.LogCount>("count_log", args);
     });
   }
 
   openLogsCsv(args: Wire.OpenLogsPayload & RequestOwned): Promise<ProjectSummary> {
-    const { requestId, ...payload } = structuredClone(args);
-    return this.pendingAnalysisReads.run(requestId, async cancelled => {
-      await Promise.all(payload.logs.map(log => waitForAnnotationWrites(log.projectId)));
-      if (cancelled()) throw new Error("Cancelled.");
-      return invokeOwned<ProjectSummary>("open_logs_csv", { payload }, { requestId });
-    });
+    return this.openAnalysisCsv("open_logs_csv", args, "Log results");
   }
 
   openNearbyCsv(args: NearbyIntent & RequestOwned): Promise<ProjectSummary> {
@@ -722,7 +721,7 @@ class NativeBackend implements Backend {
           ...(snapshot.expectedMemo !== undefined ? { expectedMemo: snapshot.expectedMemo } : {}),
           ...fields,
         },
-      }).catch(error => rethrowConflict(snapshot.projectId, error));
+      }).catch(error => rethrowConflict([snapshot.projectId], error));
       if (change) {
         // A queued edit may complete after the user has applied a different filter.
         const event = tagMatchChanged === false ? { ...change, unchangedTagsFor: tagFilter?.filters } : change;
@@ -752,7 +751,7 @@ class NativeBackend implements Backend {
     // Waiting must not change the selected destination or investigation scope.
     const snapshot = structuredClone(args);
     const { requestId } = snapshot;
-    return this.pendingExports.run(requestId, cancelled =>
+    return this.pendingExports.run(requestId, signal =>
       queueAfterAnnotationWrites(snapshot.projectId, () => invokeResult<ExportResult>("export_project", {
         projectId: snapshot.projectId,
         destination: snapshot.destination,
@@ -762,7 +761,7 @@ class NativeBackend implements Backend {
         columns: snapshot.columns ?? null,
         rowIndices: snapshot.rowIndices ?? null,
         includeAnnotations: snapshot.includeAnnotations ?? true,
-      }, snapshot), cancelled),
+      }, snapshot), signal),
     );
   }
 
