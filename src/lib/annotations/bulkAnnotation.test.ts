@@ -253,7 +253,10 @@ import { createBackend } from './src/lib/backend.ts';
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 globalThis.window={};
 const Panel=await compileHeadless('annotations/BulkControls');
-for(const [target,changeProject] of [['all',false],['all',true],['filtered',false],['selection',false]]){
+for(const [target,changeProject,selectionOnly] of [
+ ['all',false],['all',true],['filtered',false],['selection',false],
+ ['filtered',false,true],['selection',false,true],
+]){
  const workspace=createWorkspaceController();globalThis.__workspace=workspace;
  const owner='origin-'+target;
  workspace.currentProjectId.set(owner);
@@ -278,6 +281,7 @@ for(const [target,changeProject] of [['all',false],['all',true],['filtered',fals
  const running=panel.$capture_state().run('apply');
  await started;
  if(changeProject) workspace.currentProjectId.set('other');
+ else if(selectionOnly) workspace.rowSelection.set({ ids: new Set([1]) });
  else {
   workspace.search.set('new search');workspace.searchColumns.set([]);
   workspace.flagFilter.set('critical');workspace.bookmarkedOnly.set(true);
@@ -293,7 +297,7 @@ for(const [target,changeProject] of [['all',false],['all',true],['filtered',fals
   assert.equal(requests[0].search,'old search');
   assert.deepEqual(requests[0].rowIndices,target==='selection'?[0]:null);
  }
- if(target==='all'&&!changeProject){
+ if((target==='all'&&!changeProject)||(target==='filtered'&&selectionOnly)){
   assert.deepEqual(calls,['bulk_preview','bulk_update']);
   assert.deepEqual(requests[1],{...requests[0],previewToken:'token-for-captured-scope'});
   assert.equal(panel.$capture_state().count,2);

@@ -38,6 +38,7 @@
     let initial = true;
     return store.subscribe(() => {
       if (initial) { initial = false; return; }
+      if (store === rowSelection && target !== "selection") return;
       if (store === workspace.currentProjectId || target !== "all") invalidate();
     });
   });
