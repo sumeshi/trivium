@@ -172,7 +172,13 @@ export function trackTextHistory<T>(input: Field, state: TextState<T>, exact?: E
       composition = snapshot(range());
     }),
     on(input, "compositionend", finishComposition),
+    on(input, "pointerdown", () => { group = undefined; }),
     on(input, "keydown", (event: KeyboardEvent) => {
+      // Number fields don't expose the selection, even after Select All.
+      if (input.selectionStart === null && (event.key.startsWith("Arrow") || event.key === "Home"
+        || event.key === "End" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a"))) {
+        group = undefined;
+      }
       if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)
         || input.readOnly || input.disabled) return;
       const key = event.key.toLowerCase();

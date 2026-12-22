@@ -31,6 +31,10 @@ def verify_history_scroll(web, data: dict, root: Path, report: dict) -> None:
         web.press("z", modifier="ctrl")
         for key in "4001":
             web.press(key)
+        web.press("a", modifier="ctrl")
+        web.press("9")
+        assert web.script("return arguments[0].value;", number) == "9"
+        web.press("z", modifier="ctrl")
         assert web.script("return arguments[0].value;", number) == "4001"
         web.press("\ue007")
         web.result(5199, 4001)
