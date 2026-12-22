@@ -718,6 +718,11 @@ fn invalid_annotation_and_query_options_fail_without_changing_the_saved_investig
             "Unknown sort column: \"c000777\"",
         ),
         (
+            "bulk_preview",
+            json!({"projectId":id,"target":"all","flag":"safe","expectedResultToken":"stale"}),
+            "expectedResultToken",
+        ),
+        (
             "update_flag",
             json!({"projectId":id,"row_index":0,"flag":"critcal","memo":"wrong"}),
             "Invalid flag value",
@@ -1093,6 +1098,43 @@ fn restored_copies_with_the_same_revision_cannot_reuse_membership_counts_or_bulk
 }
 
 #[test]
+fn bulk_preview_binds_each_edit_including_an_explicit_note_clear() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cli = Session::start(root.path());
+    let path = root.path().join("input.csv");
+    fs::write(&path, "event\nalpha\n").unwrap();
+    let id = &cli.call("import", json!({"path":path}))["meta"]["id"];
+    cli.call(
+        "update_flag",
+        json!({"projectId":id,"row_index":0,"memo":"keep me"}),
+    );
+    let mut bulk = json!({"projectId":id,"target":"selection","rowIndices":[0],"flag":"safe"});
+    bulk["previewToken"] = cli.call("bulk_preview", bulk.clone())["previewToken"].clone();
+    for (field, value) in [
+        ("flag", json!("critical")),
+        ("memo", Value::Null),
+        ("tags", json!([])),
+        ("add_tags", json!(["a"])),
+        ("remove_tags", json!(["b"])),
+        ("bookmarked", json!(true)),
+    ] {
+        let mut changed = bulk.clone();
+        changed[field] = value;
+        let reply = cli.request("bulk_apply", changed);
+        assert!(
+            reply.to_string().contains("preview again"),
+            "{field}: {reply}"
+        );
+    }
+    assert_eq!(cli.call("bulk_apply", bulk)["updated"], 1);
+    assert_eq!(
+        cli.call("query", json!({"projectId":id}))["rows"][0]["memo"],
+        "keep me"
+    );
+    cli.finish();
+}
+
+#[test]
 fn displayed_results_guard_bulk_and_export_across_processes() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
@@ -1103,7 +1145,7 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
     let imported = reader.call("import", json!({"path":source}));
     let id = &imported["meta"]["id"];
     let mut writer = Session::start(&workspace);
-    let query = json!({"projectId":id,"flagFilter":"critical","limit":1});
+    let query = json!({"projectId":id,"flagFilter":"critical","sortKey":"c000001","sortDirection":"desc","limit":1});
     writer.call(
         "update_flag",
         json!({"projectId":id,"row_index":0,"flag":"critical"}),
@@ -1111,8 +1153,10 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
     let displayed = reader.call("query", query.clone());
     let token = displayed["result_token"].as_str().unwrap();
     let bulk = json!({"projectId":id,"flagFilter":"critical","target":"filtered",
+                      "sortKey":"c000001","sortDirection":"desc",
                       "expectedResultToken":token,"memo":"reviewed"});
     let export = json!({"projectId":id,"flagFilter":"critical","scope":"filtered",
+                        "sortKey":"c000001","sortDirection":"desc",
                         "expectedResultToken":token,"includeAnnotations":false,
                         "destination":destination,"allowOverwrite":true});
 
@@ -1124,6 +1168,26 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
     assert_eq!(reader.call("bulk_preview", bulk.clone())["count"], 1);
     assert_eq!(reader.call("export", export.clone())["rows"], 1);
     let original = fs::read(&destination).unwrap();
+    let mut selected = bulk.clone();
+    selected["target"] = json!("selection");
+    selected["rowIndices"] = json!([0]);
+    let mut selected_export = export.clone();
+    selected_export["scope"] = json!("selected");
+    selected_export["rowIndices"] = json!([0]);
+    let preview = reader.call("bulk_preview", selected.clone());
+    assert_eq!(preview["count"], 1);
+    assert_eq!(reader.call("export", selected_export.clone())["rows"], 1);
+    let mut outside = selected.clone();
+    outside["rowIndices"] = json!([1]);
+    assert_eq!(reader.request("bulk_preview", outside)["ok"], false);
+    let mut apply = selected.clone();
+    apply["previewToken"] = preview["previewToken"].clone();
+    let mut unguarded = apply.clone();
+    unguarded
+        .as_object_mut()
+        .unwrap()
+        .remove("expectedResultToken");
+    assert_eq!(reader.request("bulk_apply", unguarded)["ok"], false);
 
     writer.call(
         "update_flag",
@@ -1136,7 +1200,13 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
                 json!({"projectId":id,"row_index":0,"flag":"safe"}),
             );
         }
-        for (method, params) in [("bulk_preview", &bulk), ("export", &export)] {
+        for (method, params) in [
+            ("bulk_preview", &bulk),
+            ("export", &export),
+            ("bulk_preview", &selected),
+            ("bulk_apply", &apply),
+            ("export", &selected_export),
+        ] {
             let response = reader.request(method, params.clone());
             assert_eq!(response["ok"], false, "{response}");
             assert!(
@@ -1149,10 +1219,9 @@ fn displayed_results_guard_bulk_and_export_across_processes() {
         assert_eq!(current["total_filtered_rows"], count);
         assert_ne!(current["result_token"], token);
         if count == 2 {
-            let page = reader.call(
-                "query",
-                json!({"projectId":id,"flagFilter":"critical","offset":1}),
-            );
+            let mut next = query.clone();
+            next["offset"] = json!(1);
+            let page = reader.call("query", next);
             assert_eq!(page["result_token"], current["result_token"]);
         }
     }

@@ -146,7 +146,7 @@ Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negate
 | Every match across all pages | `filtered` | `filtered` |
 | Entire case | `all` | `all` |
 
-Omit `rowIndices` for `filtered` and `all`. Other scopes require a nonempty list.
+Omit `rowIndices` for `filtered` and `all`. Other scopes require a nonempty list. For a selection, `expectedResultToken` checks both the reviewed result and membership of every selected row. Omit it for `all`.
 
 #### CSV export
 
@@ -164,7 +164,7 @@ Use a new destination unless replacement is authorized (`allowOverwrite:true`). 
 
 **Single edit.** Only `update_flag` takes `row_index` instead of `rowIndex`. When editing a note, send its previous text as `expectedMemo` or `null` if absent.
 
-**Bulk edit.** Preview first. Check `count` against the intended scope. Apply only after review, repeating the same parameters with the returned `previewToken`. If the token is stale, preview again.
+**Bulk edit.** Preview first. Check `count` against the intended scope. Repeat the same parameters with the returned `previewToken` to apply. Preview again if the edit changes or the token is stale.
 
 ```jsonl
 {"version":1,"id":8,"method":"bulk_preview","params":{"projectId":"PROJECT_UUID","target":"selection","rowIndices":[0,2],"add_tags":["review"]}}

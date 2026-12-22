@@ -86,7 +86,8 @@ pub fn export_project_with_job(
     let payload = request.action;
     payload.spec.validate_filter()?;
     let scope = payload.scope.as_deref().unwrap_or("filtered");
-    let rows = scope_rows(scope, payload.row_indices)?;
+    let expected = request.expected_result_token.as_deref();
+    let rows = scope_rows(scope, payload.row_indices, expected)?;
     let all_spec;
     let spec = if scope == "all" {
         all_spec = QuerySpec {
@@ -100,9 +101,7 @@ pub fn export_project_with_job(
     };
     job.report_progress(0, Some(3), Some("Resolving export rows".into()));
     let mut source = AnalysisSource::open(store, payload.project_id, spec, job)?;
-    if matches!(scope, "filtered" | "filteredExcept") {
-        source.check_result(request.expected_result_token.as_deref())?;
-    }
+    source.check_result(expected)?;
     match scope {
         "all" | "filtered" => {}
         "selected" | "filteredExcept" => {

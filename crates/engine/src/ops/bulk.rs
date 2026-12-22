@@ -14,9 +14,7 @@ use crate::{
 };
 
 use super::analysis_data::AnalysisSource;
-use super::query::{
-    hash_row_ids, scope_rows, spec_token_json, QuerySpec, ResultRequest, SelectionMode,
-};
+use super::query::{hash_row_ids, scope_rows, QuerySpec, ResultRequest, SelectionMode};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BulkAnnotatePayload {
@@ -39,7 +37,7 @@ pub struct BulkAnnotatePayload {
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct BulkCount {
     pub count: usize,
-    /// Binds a later `bulk_update` to the same spec, row set, and annotation version.
+    /// Binds the edit, reviewed result, row set, and annotation version.
     #[serde(rename = "previewToken")]
     pub preview_token: String,
 }
@@ -65,7 +63,8 @@ fn resolve_bulk_target(
     job.check_cancelled()?;
     let payload = &mut request.action;
     payload.patch.validate()?;
-    let mut ids = scope_rows(&payload.target, payload.row_indices.take())?;
+    let expected = request.expected_result_token.as_deref();
+    let mut ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
     let (ids, version) = match payload.target.as_str() {
         "filtered" | "filteredExcept" => {
             let mut resolved = AnalysisSource::open_matching(
@@ -76,19 +75,22 @@ fn resolve_bulk_target(
                 None,
                 job,
             )?;
-            resolved.check_result(request.expected_result_token.as_deref())?;
+            resolved.check_result(expected)?;
             if payload.target == "filteredExcept" {
                 resolved.select_rows(&ids, SelectionMode::Exclude, job)?;
             }
             (resolved.ids, resolved.annotation_version)
         }
         "all" | "selection" => {
-            let selection = if require_selection_in_result && payload.target == "selection" {
+            let selection = if payload.target == "selection"
+                && (require_selection_in_result || expected.is_some())
+            {
                 AnalysisSource::validate_selection(
                     store,
                     payload.project_id,
                     payload.spec.clone(),
                     &ids,
+                    expected,
                     job,
                 )?
             } else {
@@ -118,8 +120,11 @@ fn resolve_bulk_target(
     };
     let mut hash = Sha256::new();
     hash.update(payload.project_id.as_bytes());
-    hash.update(payload.target.as_bytes());
-    hash.update(spec_token_json(&payload.spec).as_bytes());
+    serde_json::to_writer(
+        &mut hash,
+        &(&payload.target, &payload.spec, expected, &payload.patch),
+    )
+    .map_err(anyhow::Error::from)?;
     hash.update(version.to_bytes());
     let token = hash_row_ids(hash, &ids, job)?;
     Ok(BulkTarget {

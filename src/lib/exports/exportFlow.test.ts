@@ -49,7 +49,7 @@ test("selected export sends the frozen row ids and optional output columns", () 
     "/tmp/out.csv"
   );
   assert.deepEqual(args.rowIndices, [4, 2]);
-  assert.equal(args.expectedResultToken, undefined);
+  assert.equal(args.expectedResultToken, "captured");
   assert.deepEqual(args.columns, ["c000001", "c000002"]);
   assert.equal(args.includeAnnotations, false);
 });

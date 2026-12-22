@@ -168,9 +168,3 @@ pub(super) fn append_matching_rows(
     }
     Ok(annotated)
 }
-
-/// Stable JSON for the preview token. Field order is fixed by the struct
-/// definition, so the same spec always produces the same string.
-pub fn spec_token_json(spec: &QuerySpec) -> String {
-    serde_json::to_string(spec).unwrap_or_default()
-}

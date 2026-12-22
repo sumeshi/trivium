@@ -22,7 +22,7 @@ pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::{cache_after_edit, cache_remove_project};
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
 pub(crate) use sort::cancellable_order;
-pub use target::{spec_token_json, QueryFilters, QuerySpec};
+pub use target::{QueryFilters, QuerySpec};
 #[cfg(feature = "test-support")]
 pub use test_support::{reset_resolve_count, resolve_count, resolve_target, ResolvedTarget};
 
@@ -346,7 +346,16 @@ fn page_row_ids(ids: &[usize], offset: usize, limit: usize) -> &[usize] {
 }
 
 /// Never discard an explicit selection and silently act on a wider result.
-pub(crate) fn scope_rows(scope: &str, rows: Option<Vec<usize>>) -> Result<Vec<usize>, AppError> {
+pub(crate) fn scope_rows(
+    scope: &str,
+    rows: Option<Vec<usize>>,
+    expected: Option<&str>,
+) -> Result<Vec<usize>, AppError> {
+    if scope == "all" && expected.is_some() {
+        return Err(AppError::Message(
+            "expectedResultToken requires a result-based scope.".into(),
+        ));
+    }
     if rows.is_some() && matches!(scope, "filtered" | "all") {
         return Err(AppError::Message(
             "rowIndices requires export scope 'selected', bulk target 'selection', or 'filteredExcept' for exclusions.".into(),

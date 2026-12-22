@@ -18,7 +18,7 @@
   const reads = workspace.createReadScope();
   const selection = get(workspace.rowSelection);
   const target = {
-    ...selectionTarget('selected', selection), total: selection.all?.total,
+    ...selectionTarget('selected', selection, get(workspace.resultToken)), total: selection.all?.total,
     ...get(workspace.appliedFilters), sortKey: get(workspace.sortKey), sortDirection: get(workspace.sortDirection),
   };
   const total = selectionCount(selection);

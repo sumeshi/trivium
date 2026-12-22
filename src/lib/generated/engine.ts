@@ -387,7 +387,7 @@ export type GroupTreeNode = { valueKind?: CellKind, quoted?: boolean, value: Jso
 export type GroupTreeResponse = { columns: Array<string>, nodes: Array<GroupTreeNode>, total: number, resultToken?: string, datetimeFormats?: { [key in string]?: string | null }, };
 export type BulkCount = { count: number,
 /**
- * Binds a later `bulk_update` to the same spec, row set, and annotation version.
+ * Binds the edit, reviewed result, row set, and annotation version.
  */
 previewToken: string, };
 export type BulkApplied = { updated: number, revision: number, };

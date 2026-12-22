@@ -217,7 +217,8 @@ pub fn get_comparison_rows(
     let changed = || {
         AppError::Message("The current results changed. Refresh the table and try again.".into())
     };
-    let rows = scope_rows(&payload.scope, payload.row_indices)?;
+    let expected = payload.expected_result_token.as_deref();
+    let rows = scope_rows(&payload.scope, payload.row_indices, expected)?;
     let (meta, order) = match payload.scope.as_str() {
         "selected" => {
             let meta = match AnalysisSource::validate_selection(
@@ -225,6 +226,7 @@ pub fn get_comparison_rows(
                 payload.project_id,
                 payload.spec,
                 &rows,
+                expected,
                 job,
             )? {
                 Some(source) => source.meta,

@@ -1,4 +1,4 @@
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::models::FlagEntry;
 
@@ -8,14 +8,18 @@ use crate::models::FlagEntry;
 /// `Some("")` for the flag, `Some(None)` or an empty string for the memo,
 /// `Some(vec![])` for tags, and `Some(false)` for the bookmark. Tags can also be
 /// changed one-directionally with `add_tags` and `remove_tags`.
-#[derive(Debug, Clone, Default, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, ts_rs::TS)]
 #[ts(optional_fields = nullable)]
 pub struct AnnotationPatch {
     /// `None` keeps the stored flag; `Some("")` clears it.
     #[serde(default)]
     pub flag: Option<String>,
     /// `None` keeps the stored memo; `Some(None)` or an empty string clears it.
-    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub memo: Option<Option<String>>,
     /// `None` keeps the stored tags; `Some(vec![])` clears them.
     #[serde(default)]

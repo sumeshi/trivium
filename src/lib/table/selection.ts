@@ -27,9 +27,9 @@ export function selectionTarget<T extends "selection" | "selected">(
   scope: T | "all" | "filtered", selection: RowSelection, resultToken?: string,
 ): { scope: T | "all" | "filtered" | "filteredExcept"; rowIndices?: number[]; expectedResultToken?: string } {
   if (scope === "all") return { scope };
-  if (scope !== "filtered" && !selection.all) return { scope, rowIndices: [...selection.ids] };
-  const token = scope === "filtered" ? resultToken : selection.all?.token;
+  const token = scope === "filtered" || !selection.all ? resultToken : selection.all.token;
   const check = token ? { expectedResultToken: token } : {};
+  if (scope !== "filtered" && !selection.all) return { scope, rowIndices: [...selection.ids], ...check };
   return scope !== "filtered" && selection.ids.size
     ? { scope: "filteredExcept", rowIndices: [...selection.ids], ...check }
     : { scope: "filtered", ...check };
