@@ -72,7 +72,7 @@ impl AnalysisSource {
         if rows.is_empty() || query::is_unconditional_page(&spec) {
             return Ok(None);
         }
-        let source = Self::open_matching(store, project_id, spec, "", None, job)?;
+        let source = Self::open_matching(store, project_id, &mut spec, "", None, job)?;
         query::select_result_rows(rows, &source.ids, query::SelectionMode::Include, job)?;
         Ok(Some(source))
     }
@@ -83,13 +83,13 @@ impl AnalysisSource {
         spec: &QuerySpec,
         job: &JobContext,
     ) -> Result<Self, AppError> {
-        Self::open_matching(store, project_id, spec.clone(), "", None, job)
+        Self::open_matching(store, project_id, &mut spec.clone(), "", None, job)
     }
 
     pub(super) fn open_matching(
         store: &ProjectsStore,
         project_id: Uuid,
-        mut spec: QuerySpec,
+        spec: &mut QuerySpec,
         literal: &str,
         extra: Option<crate::condition::Node>,
         job: &JobContext,
@@ -124,7 +124,7 @@ impl AnalysisSource {
         let matches = (!literal.is_empty())
             .then(|| filter(QuerySpec::literal(literal), None))
             .transpose()?;
-        let ordered = query::ordered_rows(store, &meta, &spec, db, matches.as_ref(), job)?;
+        let ordered = query::ordered_rows(store, &meta, spec, db, matches.as_ref(), job)?;
         let result = match extra {
             Some(node) => filter(QuerySpec::condition(node), Some(&ordered.result))?,
             None => ordered.result,

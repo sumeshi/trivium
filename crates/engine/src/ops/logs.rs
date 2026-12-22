@@ -68,7 +68,7 @@ impl LogQuery {
     }
 
     fn resolve(&self, store: &ProjectsStore, job: &JobContext) -> Result<AnalysisSource, AppError> {
-        let spec = QuerySpec {
+        let mut spec = QuerySpec {
             filters: self.filters.clone(),
             ..Default::default()
         };
@@ -81,7 +81,14 @@ impl LogQuery {
                 negated: false,
             })
         });
-        AnalysisSource::open_matching(store, self.project_id, spec, &self.literal, valid_time, job)
+        AnalysisSource::open_matching(
+            store,
+            self.project_id,
+            &mut spec,
+            &self.literal,
+            valid_time,
+            job,
+        )
     }
 }
 
