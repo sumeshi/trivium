@@ -64,7 +64,7 @@ type TextBinding<T> = TextState<T> & { edit: (value: string, metadata?: T) => vo
 
 type Checkpoint<T> = TextState<T> & TextareaRange;
 
-// WebKit sends history commands to the last edited element, even after focus moves.
+// Native history can target the last edit even when focus has moved.
 const historyFor = new WeakMap<Element, (forward: boolean) => void>();
 
 function editGroup(type: string | undefined) {
@@ -85,13 +85,14 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
   let group: ReturnType<typeof editGroup>;
   let lastRange: TextareaRange = input;
   let nativeStep: Checkpoint<T> | undefined;
+  let historyTarget: Element | undefined;
   const undo: Checkpoint<T>[] = [], redo: Checkpoint<T>[] = [];
 
   function update(next: TextBinding<T>) {
     if (binding.value !== next.value) {
       undo.length = redo.length = 0;
       lastRange = input;
-      nativeStep = group = selection = paste = undefined;
+      historyTarget = nativeStep = group = selection = paste = undefined;
     }
     binding = next;
     const displayed = textForTextarea(next.value);
@@ -110,16 +111,7 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
     binding.edit(value, metadata);
   }
 
-  function restore(forward: boolean) {
-    if (input.disabled || input.readOnly) return;
-    const next = (forward ? redo : undo).pop();
-    if (next) {
-      // Some native commands fire only input, after moving the selection.
-      const reverse = snapshot(selection ?? lastRange);
-      (forward ? undo : redo).push(reverse);
-      if (nativeStep === next) nativeStep = reverse;
-      commit(next);
-    }
+  function syncInput(next?: TextareaRange) {
     group = selection = paste = undefined;
     update(binding);
     if (next) {
@@ -127,6 +119,18 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
       input.selectionEnd = next.selectionEnd;
       lastRange = range();
     }
+  }
+
+  function restore(forward: boolean) {
+    if (input.disabled || input.readOnly) return;
+    if (input.ownerDocument && input.ownerDocument.activeElement !== input) input.focus({ preventScroll: true });
+    const next = (forward ? redo : undo).pop();
+    if (next) {
+      // Some native commands fire only input, after moving the selection.
+      (forward ? undo : redo).push(snapshot(selection ?? lastRange));
+      commit(next);
+    }
+    syncInput(next);
   }
 
   function record(type: string | undefined) {
@@ -138,8 +142,7 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
     redo.length = 0;
     if (continues) return;
 
-    nativeStep = snapshot(selection ?? input);
-    undo.push(nativeStep);
+    undo.push(snapshot(selection ?? input));
     let size = binding.value.length;
     for (let i = undo.length - 2; i >= 0; i--) {
       size += undo[i].value.length;
@@ -151,28 +154,26 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
   }
 
   function history(event: Event & { inputType?: string }) {
-    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
-    if (event.type === "beforeinput" && !event.cancelable) return true;
-    event.preventDefault();
     const active = input.ownerDocument?.activeElement ?? input;
-    if (active !== input) {
-      selection = paste = undefined;
-      update(binding);
+    const target = historyTarget ?? active;
+    historyTarget = undefined;
+    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+    if (event.type === "beforeinput") {
+      // Let the browser advance its menu history. It may move focus before input.
+      if (historyFor.has(active)) historyTarget = active;
+      else event.preventDefault();
+      return true;
     }
-    historyFor.get(active)?.(event.inputType === "historyRedo");
+    if (target !== input) syncInput(selection ?? lastRange);
+    historyFor.get(target)?.(event.inputType === "historyRedo");
     return true;
   }
 
   update(binding);
   historyFor.set(input, restore);
   const forgetNativeStep = () => { nativeStep = undefined; };
-  const stopWatching = () => input.ownerDocument?.removeEventListener?.("input", forgetNativeStep, true);
   const listeners = [
-    on(input, "blur", () => {
-      group = selection = paste = undefined;
-      if (nativeStep) input.ownerDocument?.addEventListener?.("input", forgetNativeStep, { capture: true, once: true });
-    }),
-    on(input, "focus", stopWatching),
+    on(input, "blur", () => { group = selection = paste = undefined; }),
     on(input, "compositionstart", () => { group = undefined; }),
     on(input, "keydown", event => {
       if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)
@@ -199,12 +200,15 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
       history(event);
     }),
     on(input, "input", (event: Event & { inputType?: string }) => {
-      if (history(event)) return;
-      const next = paste !== undefined && textForTextarea(paste) === input.value
-        ? paste : editedTextareaText(binding.value, input.value, input.selectionStart, selection);
-      record(event.inputType);
-      selection = paste = undefined;
-      commit({ value: next });
+      if (!history(event)) {
+        const next = paste !== undefined && textForTextarea(paste) === input.value
+          ? paste : editedTextareaText(binding.value, input.value, input.selectionStart, selection);
+        record(event.inputType);
+        selection = paste = undefined;
+        commit({ value: next });
+      }
+      nativeStep = (event.inputType === "historyUndo" ? redo : undo).at(-1);
+      input.ownerDocument?.addEventListener?.("input", forgetNativeStep, { capture: true, once: true });
     }),
     on(input, "copy", event => copyTextareaText(binding.value, event)),
     on(input, "cut", event => {
@@ -230,7 +234,7 @@ export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) 
   return {
     update,
     destroy() {
-      stopWatching();
+      input.ownerDocument?.removeEventListener?.("input", forgetNativeStep, true);
       historyFor.delete(input);
       listeners.forEach(remove => remove());
     },
