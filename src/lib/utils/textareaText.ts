@@ -62,69 +62,112 @@ export function copyTextareaText(value: string, event: ClipboardEvent & { curren
 type TextState<T> = { value: string; metadata?: T };
 type TextBinding<T> = TextState<T> & { edit: (value: string, metadata?: T) => void };
 
-type Checkpoint<T> = TextState<T> & { displayed: string };
+type Checkpoint<T> = TextState<T> & TextareaRange;
 
-function remember<T>(history: Checkpoint<T>[], { value, metadata }: TextState<T>, next: TextState<T>) {
-  // Plain text needs a checkpoint only at a transition or when it looks like a saved literal.
-  if (metadata === undefined && next.metadata === undefined && !needsRawText(value)
-    && !needsRawText(next.value) && !history.some(state => state.displayed === value)) return;
-  history.push({ value, metadata, displayed: textForTextarea(value) });
-  let size = value.length;
-  for (let i = history.length - 2; i >= 0; i--) {
-    size += history[i].value.length;
-    if (size > 1024 * 1024 || history.length - i > 100) {
-      // Keep the draft's starting state even when native undo outlives recent edits.
-      history.splice(1, i);
-      break;
-    }
+function editGroup(type: string | undefined) {
+  switch (type) {
+    case "insertText":
+    case "insertLineBreak":
+    case "insertParagraph": return "typing";
+    case "insertCompositionText":
+    case "deleteContentBackward":
+    case "deleteContentForward": return type;
   }
 }
 
-/** Keep the information a native textarea cannot restore from its displayed text. */
+/** Undo restores one complete edit. Different raw values can have identical textarea text. */
 export function rawText<T>(input: HTMLTextAreaElement, binding: TextBinding<T>) {
   let selection: TextareaSelection | undefined;
   let paste: string | undefined;
+  let group: ReturnType<typeof editGroup>;
+  let caret = 0;
   const undo: Checkpoint<T>[] = [], redo: Checkpoint<T>[] = [];
 
   function update(next: TextBinding<T>) {
     if (binding.value !== next.value) {
       undo.length = redo.length = 0;
-      selection = undefined;
-      paste = undefined;
+      group = selection = paste = undefined;
     }
     binding = next;
     const displayed = textForTextarea(next.value);
     if (input.value !== displayed) input.value = displayed;
   }
 
-  function commit(value: string, type?: string) {
-    const previous = binding;
-    let next: TextState<T> = { value };
-    if (type === "historyUndo" || type === "historyRedo") {
-      const from = type === "historyUndo" ? undo : redo;
-      const index = from.findLastIndex(state => state.displayed === input.value);
-      if (index >= 0) {
-        next = from[index];
-        from.length = index;
+  function snapshot({ selectionStart, selectionEnd }: TextareaRange): Checkpoint<T> {
+    return { value: binding.value, metadata: binding.metadata, selectionStart, selectionEnd };
+  }
+
+  function commit({ value, metadata }: TextState<T>) {
+    binding = { value, metadata, edit: binding.edit };
+    binding.edit(value, metadata);
+  }
+
+  function restore(forward: boolean) {
+    const next = (forward ? redo : undo).pop();
+    if (next) {
+      (forward ? undo : redo).push(snapshot(selection ?? input));
+      commit(next);
+    }
+    group = selection = paste = undefined;
+    update(binding);
+    if (next) {
+      input.selectionStart = next.selectionStart;
+      input.selectionEnd = next.selectionEnd;
+    }
+  }
+
+  function record(type: string | undefined) {
+    const kind = editGroup(type);
+    const continues = kind && kind === group && (kind === "insertCompositionText"
+      || (selection?.selectionStart === caret && selection.selectionEnd === caret));
+    group = kind;
+    caret = input.selectionStart;
+    redo.length = 0;
+    if (continues) return;
+
+    undo.push(snapshot(selection ?? input));
+    let size = binding.value.length;
+    for (let i = undo.length - 2; i >= 0; i--) {
+      size += undo[i].value.length;
+      if (size > 1024 * 1024 || undo.length - i > 100) {
+        undo.splice(0, i + 1);
+        break;
       }
-    } else redo.length = 0;
-    remember(type === "historyUndo" ? redo : undo, previous, next);
-    binding = { value: next.value, metadata: next.metadata, edit: previous.edit };
-    binding.edit(next.value, next.metadata);
+    }
+  }
+
+  function history(event: Event & { inputType?: string }) {
+    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+    if (event.type === "beforeinput" && !event.cancelable) return true;
+    event.preventDefault();
+    restore(event.inputType === "historyRedo");
+    return true;
   }
 
   update(binding);
   const listeners = [
+    on(input, "blur", () => { group = undefined; }),
+    on(input, "compositionstart", () => { group = undefined; }),
+    on(input, "keydown", event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)
+        || input.readOnly || input.disabled) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      event.preventDefault();
+      restore(key === "y" || event.shiftKey);
+    }),
     on(input, "beforeinput", event => {
       const { value, selectionStart, selectionEnd } = input;
-      selection = event.inputType.startsWith("insert") ? { value, selectionStart, selectionEnd } : undefined;
+      selection = { value, selectionStart, selectionEnd };
+      history(event);
     }),
     on(input, "input", (event: Event & { inputType?: string }) => {
+      if (history(event)) return;
       const next = paste !== undefined && textForTextarea(paste) === input.value
         ? paste : editedTextareaText(binding.value, input.value, input.selectionStart, selection);
-      selection = undefined;
-      paste = undefined;
-      commit(next, event.inputType);
+      record(event.inputType);
+      selection = paste = undefined;
+      commit({ value: next });
     }),
     on(input, "copy", event => copyTextareaText(binding.value, event)),
     on(input, "cut", event => {

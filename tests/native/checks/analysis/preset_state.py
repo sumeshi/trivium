@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from fixture_cleanup import wait_for_tab_closed
-from row_navigation import open_project, wait_for
+from row_navigation import ELEMENT, open_project, wait_for
 
 
 def _end_native_select(web) -> None:
@@ -165,12 +165,13 @@ def verify_preset_state(web, data: dict, case: dict, source: Path, ids: dict[str
         assert web.script("return document.querySelector('.condition-value').title;").startswith('Saved values: ["alpha","gamma"]')
         changed = copy.deepcopy(literal)
         changed["children"][0]["values"] = ["alpha,gammax"]
-        assert web.script("""
-            const input = document.querySelector('.condition-value');
+        field = web.node(".condition-value")
+        web.script("""
+            const input = arguments[0];
             input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
-            return document.execCommand('insertText', false, 'x');
-        """)
+            input.setSelectionRange(input.value.length - 1, input.value.length);
+        """, field)
+        web.request("POST", web.route(f"element/{field[ELEMENT]}/value"), {"text": "ax"})
         web.applied(condition=changed)
         assert web.script("return document.execCommand('undo');")
         web.applied(condition=literal)

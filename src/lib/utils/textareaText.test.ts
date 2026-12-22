@@ -38,11 +38,27 @@ test("copy writes original carriage returns only when they are within the select
   assert.equal(prevented, 1);
 });
 
+function textarea(start: number, end = start) {
+  return Object.assign(new EventTarget(), {
+    value: "", selectionStart: start, selectionEnd: end,
+  }) as HTMLTextAreaElement;
+}
+
+function typeText(input: HTMLTextAreaElement, text: string) {
+  for (const char of text) {
+    input.dispatchEvent(Object.assign(new Event("beforeinput"), { inputType: "insertText" }));
+    const start = input.selectionStart;
+    input.value = input.value.slice(0, start) + char + input.value.slice(input.selectionEnd);
+    input.selectionStart = input.selectionEnd = start + char.length;
+    input.dispatchEvent(Object.assign(new Event("input"), { inputType: "insertText" }));
+  }
+}
+
 test("bound fields preserve raw edits, distinguish identical-looking pastes and release listeners", () => {
-  const input = Object.assign(new EventTarget(), { value: "", selectionStart: 5, selectionEnd: 5 });
+  const input = textarea(5);
   let value = "first\r\nsecond";
   const edit = (next: string) => { value = next; field.update({ value, edit }); };
-  const field = rawText(input as unknown as HTMLTextAreaElement, { value, edit });
+  const field = rawText(input, { value, edit });
   assert.equal(input.value, "first\nsecond");
   input.dispatchEvent(Object.assign(new Event("beforeinput"), { inputType: "insertLineBreak" }));
   input.value = "first\n\nsecond";
@@ -56,7 +72,7 @@ test("bound fields preserve raw edits, distinguish identical-looking pastes and 
     const native = input.dispatchEvent(Object.assign(new Event("paste", { cancelable: true }), {
       clipboardData: { getData: (format: string) => format === "text/plain" ? text : JSON.stringify(exact) },
     }));
-    assert.equal(native, true, "the WebView owns the paste undo step");
+    assert.equal(native, true, "the WebView inserts the pasted text");
     input.value = textForTextarea(text);
     input.selectionStart = input.selectionEnd = input.value.length;
     input.dispatchEvent(Object.assign(new Event("input"), { inputType: "insertFromPaste" }));
@@ -77,10 +93,10 @@ test("bound fields preserve raw edits, distinguish identical-looking pastes and 
 });
 
 test("native undo and redo recover exact line endings without leaking across drafts", () => {
-  const input = Object.assign(new EventTarget(), { value: "", selectionStart: 5, selectionEnd: 5 });
+  const input = textarea(5);
   let value = "first\r\nsecond";
   const edit = (next: string) => { value = next; field.update({ value, edit }); };
-  const field = rawText(input as unknown as HTMLTextAreaElement, { value, edit });
+  const field = rawText(input, { value, edit });
   const change = (inputType: string, text: string) => {
     input.value = text;
     input.dispatchEvent(Object.assign(new Event("input"), { inputType }));
@@ -95,15 +111,16 @@ test("native undo and redo recover exact line endings without leaking across dra
   assert.equal(change("historyUndo", "firstsecond"), "firstsecond");
   assert.equal(change("historyUndo", "first\nsecond"), "first\r\nsecond");
   edit("another");
-  assert.equal(change("historyUndo", "first\nsecond"), "first\nsecond");
+  assert.equal(change("historyUndo", "first\nsecond"), "another");
+  assert.equal(input.value, "another");
   field.destroy();
 });
 
 test("native undo restores exact values across long runs of typing and deletion", () => {
-  const input = Object.assign(new EventTarget(), { value: "", selectionStart: 0, selectionEnd: 0 });
+  const input = textarea(0);
   const original = "a".repeat(130) + "\r\nsecond\0";
   let value = original;
-  const field = rawText(input as unknown as HTMLTextAreaElement, { value, edit: next => value = next });
+  const field = rawText(input, { value, edit: next => value = next });
   const change = (inputType: string, text: string) => {
     input.dispatchEvent(Object.assign(new Event("beforeinput"), { inputType }));
     input.value = text;
@@ -112,7 +129,7 @@ test("native undo restores exact values across long runs of typing and deletion"
   };
   input.selectionEnd = input.value.length;
   const typed = "z".repeat(256);
-  for (let i = 1; i <= typed.length; i++) change("insertText", typed.slice(0, i));
+  typeText(input, typed);
   change("historyUndo", textForTextarea(original));
   assert.equal(value, original);
   change("historyRedo", typed);
@@ -120,11 +137,54 @@ test("native undo restores exact values across long runs of typing and deletion"
   change("historyUndo", textForTextarea(original));
   assert.equal(value, original);
 
-  for (let i = input.value.length - 1; i > 0; i--) change("deleteContentBackward", input.value.slice(0, i));
   const partial = original.slice(0, -7);
+  input.selectionStart = input.selectionEnd = input.value.length;
+  for (let i = input.value.length - 1; i > 0; i--) {
+    if (input.value === textForTextarea(partial)) input.dispatchEvent(new Event("blur"));
+    change("deleteContentBackward", input.value.slice(0, i));
+  }
   change("historyUndo", textForTextarea(partial));
   assert.equal(value, partial);
   change("historyUndo", textForTextarea(original));
   assert.equal(value, original);
+  field.destroy();
+});
+
+test("undo restores the edit boundary even when typing passes through the same display text", () => {
+  const input = textarea(10, 11);
+  const original = { value: "alpha,gamma", metadata: ["alpha", "gamma"] };
+  let saved: { value: string; metadata?: string[] } = original;
+  const field = rawText(input, {
+    ...original, edit: (value, metadata) => { saved = { value, metadata }; },
+  });
+  const shortcut = (key: string, shiftKey = false) => {
+    assert.equal(input.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }),
+      { key, ctrlKey: true, shiftKey })), false);
+  };
+  typeText(input, "ax");
+  shortcut("z");
+  assert.deepEqual(saved, original);
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [10, 11]);
+  shortcut("Z", true);
+  assert.deepEqual(saved, { value: "alpha,gammax", metadata: undefined });
+  assert.equal(input.dispatchEvent(Object.assign(new Event("beforeinput", { cancelable: true }),
+    { inputType: "historyUndo" })), false);
+  assert.deepEqual(saved, original);
+  typeText(input, "b");
+  shortcut("y");
+  assert.deepEqual(saved, { value: "alpha,gammb", metadata: undefined });
+  field.destroy();
+});
+
+test("a second long edit keeps the preceding exact value and its selection", () => {
+  const input = textarea(18);
+  let value = "first\r\nsecond\r\nthird";
+  const field = rawText(input, { value, edit: text => value = text });
+  typeText(input, "X");
+  input.selectionStart = 12;
+  typeText(input, "z".repeat(130));
+  input.dispatchEvent(Object.assign(new Event("beforeinput", { cancelable: true }), { inputType: "historyUndo" }));
+  assert.equal(value, "first\r\nsecond\r\nthirdX");
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [12, 19]);
   field.destroy();
 });
