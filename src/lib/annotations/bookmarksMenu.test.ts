@@ -5,8 +5,10 @@ test('bookmark pagination returns to the last available page after external remo
 import { createWorkspaceController } from './src/lib/workspace/controller.ts';
 const workspace = createWorkspaceController();
 globalThis.__workspace = workspace;
-globalThis.__annotations = writable({});
+globalThis.__annotations = (await import('./src/lib/annotations/annotationVersions.ts')).annotationVersions;
 workspace.currentProjectId.set('case');
+workspace.observeAnnotationRevision(0);
+let revision = 0;
 let total = 101;
 const offsets = [];
 workspace.backend.set({
@@ -14,7 +16,7 @@ workspace.backend.set({
     assert.equal(bookmarkedOnly, true);
     offsets.push(offset);
     const rows = Array.from({ length: Math.min(total - offset, limit) }, (_, i) => ({ row_index: i + offset }));
-    return { rows, total_filtered_rows: total };
+    return { rows, total_filtered_rows: total, annotation_revision: revision };
   },
 });
 const menu = await mountHeadless(await compileHeadless('annotations/BookmarksMenu'));
@@ -28,8 +30,10 @@ await settle();
 view().movePage(1);
 await settle();
 total = 99;
+revision++;
 view().movePage(1);
 await settle();
+assert.equal(workspace.annotationRevision(), 1);
 assert.equal(view().pageStart, 50);
 assert.equal(view().bookmarks.length, 49);
 view().movePage(-1);

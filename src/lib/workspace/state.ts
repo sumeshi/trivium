@@ -316,6 +316,11 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     return unseenChange;
   }
 
+  // Auxiliary reads can discover changes without delivering a new table page.
+  function refreshAnnotations(revision: number) {
+    if (observeAnnotationRevision(revision)) requestAnnotationRefresh();
+  }
+
   /** Backend counts describe committed annotations; add only outstanding changes. */
   function applyAnnotationCounts(total: number, filtered: number, revision?: number): void {
     if (!isAnnotationRevisionCurrent(revision)) return;
@@ -522,7 +527,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     const focus = resolveColumn(columnId);
     function accept(revision: number, row?: ProjectRow) {
       if (disposed || get(currentProjectId) !== projectId || !isFresh(revision)) return;
-      if (observeAnnotationRevision(revision)) requestAnnotationRefresh();
+      refreshAnnotations(revision);
       return row && reconcileRow(normalizeRow(row), revision, false);
     }
     return {
@@ -620,6 +625,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     beginAnnotationRead,
     prepareDetailRead,
     observeAnnotationRevision,
+    refreshAnnotations,
     recordTagUsage(filters: QueryFilters, readsTags: boolean) { tagUsage = { filters, readsTags }; },
     resultDependsOnAnnotations,
     observeResultChange,

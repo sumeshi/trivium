@@ -16,8 +16,7 @@
   const dispatch = createEventDispatcher<{ close: void; jump: number }>();
   const pageSize = 50;
   let pageStart = 0;
-  let scope = '';
-  let ticket = 0;
+  let current: { query: QueryProjectRowsArgs; offset: number; version: number } | null = null;
   let pending = true;
   let error = '';
   let bookmarks: { rowIndex: number; note: string }[] = [];
@@ -32,18 +31,15 @@
     pageColumns: [],
   } satisfies QueryProjectRowsArgs : null;
   $: version = $currentProjectId ? $annotationVersions[$currentProjectId]?.all ?? 0 : 0;
-  $: nextScope = JSON.stringify([spec, version]);
-  $: if (nextScope !== scope) {
-    scope = nextScope;
-    pageStart = 0;
-  }
-  $: if ($backend && spec) void loadPage($backend, spec, pageStart, scope, version);
+  $: if (spec) pageStart = 0;
+  $: if ($backend && spec) void loadPage($backend, spec, pageStart, version);
 
-  async function loadPage(api: Backend, query: QueryProjectRowsArgs, offset: number, expectedScope: string, expectedVersion: number) {
-    const request = ++ticket;
-    const isCurrent = () => ticket === request && scope === expectedScope && pageStart === offset
-      && get(currentProjectId) === query.projectId
-      && (get(annotationVersions)[query.projectId]?.all ?? 0) === expectedVersion;
+  async function loadPage(api: Backend, query: QueryProjectRowsArgs, offset: number, version: number) {
+    if (!error && current?.query === query && current.offset === offset && current.version === version) return;
+    const request = current = { query, offset, version };
+    const latestVersion = () => get(annotationVersions)[query.projectId]?.all ?? 0;
+    const isCurrent = () => request === current && spec === query && pageStart === offset
+      && get(currentProjectId) === query.projectId && latestVersion() === request.version;
     reads.cancel('bookmarks');
     pending = true;
     error = '';
@@ -53,7 +49,10 @@
       const page = await reads.run('bookmarks', api, requestId => api.queryProjectRows({
         ...query, offset, limit: pageSize, requestId,
       }));
-      if (!isCurrent()) return;
+      if (!isCurrent() || !workspace.isAnnotationRevisionCurrent(page.annotation_revision)) return;
+      workspace.refreshAnnotations(page.annotation_revision);
+      // The page already includes any revision it just published.
+      request.version = latestVersion();
       if (offset > 0 && offset >= page.total_filtered_rows) {
         pageStart = Math.max(0, Math.ceil(page.total_filtered_rows / pageSize) - 1) * pageSize;
         return;
@@ -77,7 +76,7 @@
     if (!pending && offset >= 0 && offset < total) pageStart = offset;
   }
 
-  onDestroy(() => { ticket += 1; reads.dispose(); });
+  onDestroy(() => { current = null; reads.dispose(); });
 </script>
 
 <div class="popover bookmark-menu" id="bookmark-menu" role="group" aria-label="Bookmark options">
@@ -92,7 +91,7 @@
     {:else if error}
       <p role="alert">{error}</p>
       {#if $backend && spec}
-        <button type="button" on:click={() => $backend && spec && loadPage($backend, spec, pageStart, scope, version)}>Retry</button>
+        <button type="button" on:click={() => $backend && spec && loadPage($backend, spec, pageStart, version)}>Retry</button>
       {/if}
     {:else if bookmarks.length === 0}
       <p>No bookmarks in the current result.</p>
