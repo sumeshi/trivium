@@ -223,18 +223,21 @@ class WorkspaceView(WebView):
         assert option, (selector, value, index)
         self.click(option)
 
+    def fill(self, selector: str, value: str, index: int = 0) -> None:
+        # Send one input event so a slow driver cannot submit a partial query or format.
+        self.script("""
+          const [field, value] = arguments;
+          field.focus();
+          if (document.activeElement !== field || field.readOnly) throw Error("Field is not editable");
+          field.value = value;
+          field.dispatchEvent(new Event("input", {bubbles: true}));
+        """, self.node(selector, index), value)
+
     def write(self, selector: str, value: str, index: int = 0) -> None:
-        element = self.node(selector, index)
         if value and selector == '[aria-label="Search rows"]':
-            # Slow WebDriver keystrokes can outlast the debounce and submit a partial query.
-            self.script("""
-              const [field, query] = arguments;
-              field.focus();
-              if (document.activeElement !== field || field.readOnly) throw Error("Search is not editable");
-              field.value = query;
-              field.dispatchEvent(new Event("input", {bubbles: true}));
-            """, element, value)
-        elif value:
+            return self.fill(selector, value, index)
+        element = self.node(selector, index)
+        if value:
             self.request("POST", self.route(f"element/{element[ELEMENT]}/clear"), {})
             self.request("POST", self.route(f"element/{element[ELEMENT]}/value"), {"text": value})
         else:

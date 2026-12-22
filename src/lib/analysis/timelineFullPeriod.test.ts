@@ -270,6 +270,9 @@ for(const source of ['timeline','time-analysis']){
  const state=()=>selector.$capture_state();
  assert.equal(state().column,'Created','opening follows the saved range without clearing it');
  await state().selectColumn('');
+ const reopened=await mountHeadless(Select,{source,column:state().column});
+ assert.equal(reopened.$capture_state().column,'','an explicitly cleared column stays empty on reopen');
+ reopened.$destroy();
  await state().selectColumn('Created');
  assert.equal(get(workspace.appliedFilters),before);
  await state().selectColumn('Modified');

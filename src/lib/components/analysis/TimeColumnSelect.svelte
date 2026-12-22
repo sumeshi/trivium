@@ -16,9 +16,8 @@
   $: choices = datetimeAnalysisColumns(columns, kinds);
   $: projectId = $projectDetail?.project.meta.id ?? "";
   $: saved = source && activePeriod(source, $conditionTree)?.column;
-  $: if (saved && columns.includes(saved)) column = saved;
-  $: if (projectId && (column === null || (column && !columns.includes(column)))) {
-    column = initialDatetimeColumn(columns, kinds);
+  $: if (projectId && column !== "") {
+    column = initialDatetimeColumn(columns, kinds, saved ?? column ?? "");
   }
 
   const selectColumn = async (next: string) => {

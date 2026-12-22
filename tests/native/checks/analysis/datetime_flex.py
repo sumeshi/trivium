@@ -42,7 +42,7 @@ def _verify_custom_datetime_format(web, root: Path) -> None:
 
         _action(web, column, "Parse date/time…")
         web.choose(f"{popup} select", "custom")
-        web.write(f"{popup} input", pattern)
+        web.fill(f"{popup} input", pattern)
         wait_for(preview, lambda values: values == [first, second, "No match"], "custom format previews UTC results and unmatched source text")
         web.named("Apply", popup)
         wait_for(header_focus, bool, "applied format returns focus to the column header")
