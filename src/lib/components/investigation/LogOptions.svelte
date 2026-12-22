@@ -83,12 +83,15 @@
   }
 
   function submit() {
+    if (loading || countFailed || !total) return;
     const inputs = sources.flatMap(log => {
       const row = preview.get(log.id);
       const input = row && get(row).input;
-      return input?.expectedCount ? [{ ...input, fields: eventColumns(log).filter(id => !log.hidden.has(id)) }] : [];
+      if (!input) return [];
+      const fields = input.expectedCount ? eventColumns(log).filter(id => !log.hidden.has(id)) : [];
+      return [{ ...input, fields }];
     });
-    if (!loading && !countFailed && inputs.length) dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
+    dispatch('submit', { projectId: projectDetail.project.meta.id, logs: inputs });
   }
 </script>
 

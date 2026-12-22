@@ -191,7 +191,7 @@ const backend = {
   countLog: async ({projectId, time}) => {
     reads.push(projectId);
     if(projectId==='retry' && time==='t') throw Error('read failed');
-    return {expectedCount:2};
+    return {expectedCount:projectId==='last'?0:2};
   },
 };
 const logs=['first','broken','retry','last'].map(id=>({id,name:id,columnsMeta:detail(id).columns.map(id=>({id,label:id})),view:{
@@ -222,9 +222,11 @@ try {
   panel.$set({sources:state().sources.map(s=>s.id==='retry'?{...s,time:'u'}:s)});
   await tick();await timer();await tick();
   assert.deepEqual(reads,['first','retry','last','retry']);
-  assert.equal(state().total,6);
+  assert.equal(state().total,4);
   state().submit();
   assert.deepEqual(submitted.logs.map(log=>log.projectId),['first','retry','last']);
+  assert.equal(submitted.logs[2].expectedCount,0,'selected empty logs still require validation');
+  assert.deepEqual(submitted.logs[2].fields,[]);
   assert.equal(submitted.logs[0].filters.search,'vpn');
   assert.deepEqual(submitted.logs[0].filters.searchColumns,['ip']);
   assert.deepEqual(submitted.logs[2].filters.searchColumns,[]);

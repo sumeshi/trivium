@@ -144,6 +144,9 @@ pub fn open_logs_csv(
                 job,
             );
         };
+        if source.ids.is_empty() {
+            continue;
+        }
         let format = source.meta.datetime_format(&time.id)?;
         let fields = event::Fields::new(&source.meta, time, &log.fields)?;
         let mut reader = source.selected_reader(&fields.projection)?;

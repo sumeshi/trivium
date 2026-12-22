@@ -329,6 +329,8 @@ fn timeline_reuses_bookmarked_matches_only_for_the_same_literal_and_revision() {
     };
     let job = JobContext::none();
     let count = |text| count_log(&store, query(text), &job).unwrap();
+    let empty = count("alpha");
+    assert_eq!(empty.expected_count, 0);
     bookmark(&store, project_id, 0);
     let first = count("alpha");
     assert_eq!(first.expected_count, 1);
@@ -343,6 +345,7 @@ fn timeline_reuses_bookmarked_matches_only_for_the_same_literal_and_revision() {
             &job,
         )
     };
+    assert!(open(empty).unwrap_err().to_string().contains("changed"));
     assert!(open(first).is_err());
     // A cache hit must not decode notes again during either preview or merge.
     rusqlite::Connection::open(store.database_path(&project_id))
