@@ -219,19 +219,41 @@ test("real navigation controller resolves original IDs after sorting and never r
   }
 });
 
-test("Go reloads a cached row once when only its annotations changed externally", async () => {
+test("a source jump supersedes a pending Go even if its cancelled lookup completes", async () => {
+  const old = deferred<LocateProjectRowResponse>();
+  const located = (position: number) => ({ position, annotation_revision: 0, total_rows: 5199, total_filtered_rows: 5199 });
+  const { workspace, queries, backend, cancelled } = setup({
+    locateProjectRow: async ({ rowIndex }) => rowIndex === 120 ? old.promise : located(rowIndex),
+  });
+  const navigation = createWorkspaceNavigation(workspace, queries, {
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: assert.fail,
+  });
+  await queries.requestPage(0);
+  const pending = navigation.jumpToEnteredRow(121);
+  await settle();
+  assert.equal(await navigation.jumpToSourceRow(1), true);
+  assert.equal(cancelled.length, 1);
+  old.resolve(located(120));
+  await pending;
+  assert.equal(get(navigation.location)?.rowIndex, 1);
+  assert.equal(navigation.rowOffset(), 0);
+  workspace.dispose();
+});
+
+test("Go refreshes external annotations once even when the target is filtered out", async () => {
   let revision = 0, reads = 0;
   const hold = deferred<void>();
   const { workspace, queries, backend } = setup({
-    locateProjectRow: async () => ({ position: 0, annotation_revision: revision, total_rows: 1, total_filtered_rows: 1 }),
+    locateProjectRow: async ({ rowIndex }) => ({ position: rowIndex === 0 ? 0 : null, annotation_revision: revision, total_rows: 2, total_filtered_rows: 1 }),
     queryProjectRows: async () => {
-      const page = { ...response(0, [{ ...row(0), bookmarked: revision === 1 }], 1), annotation_revision: revision };
+      const page = { ...response(0, [{ ...row(0), bookmarked: revision % 2 === 1 }], 2), total_filtered_rows: 1, annotation_revision: revision };
       if (++reads === 3) await hold.promise;
       return page;
     },
-  }, "external-bookmark", 1);
+  }, "external-bookmark", 2);
+  const notices: string[] = [];
   const navigation = createWorkspaceNavigation(workspace, queries, {
-    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: assert.fail,
+    backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => notices.push(message),
   });
   await queries.requestPage(0);
   revision++;
@@ -250,6 +272,12 @@ test("Go reloads a cached row once when only its annotations changed externally"
   assert.equal(await jump, true);
   assert.equal(get(workspace.rowsCache).get(0)?.bookmarked, false);
   assert.equal(reads, 4, "retry the older in-flight page once");
+  revision++;
+  await navigation.jumpToEnteredRow(2);
+  await settle();
+  assert.match(notices[0], /not in the current filtered result/);
+  assert.equal(reads, 5);
+  assert.equal(get(workspace.rowsCache).get(0)?.bookmarked, true);
   workspace.dispose();
 });
 

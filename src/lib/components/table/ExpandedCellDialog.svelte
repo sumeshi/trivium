@@ -20,7 +20,7 @@
 
   const {
     backend, columnLabels, expandedCell, hiddenColumns, orderedColumns, visibleColumns, projectDetail,
-    addFilterCondition, createReadScope, appliedFilters, sortKey, sortDirection,
+    addFilterCondition, createReadScope, appliedFilters, resultStatus, sortKey, sortDirection,
     viewGeneration, externalAnnotationRevision, resultAnnotationVersion, saveAnnotation, prepareDetailRead,
   } = useWorkspace();
   export let logOrigins: LogOrigins | undefined = undefined;
@@ -252,7 +252,7 @@
   $: sourceKey = $expandedCell
     ? `${$expandedCell.projectId}\u0000${$expandedCell.rowIndex}\u0000${$expandedCell.columnId}` : '';
   $: detailProject = $expandedCell && $projectDetail?.project.meta.id === $expandedCell.projectId ? $expandedCell.projectId : null;
-  $: navigationScope = detailProject ? {
+  $: navigationScope = detailProject && $resultStatus === 'ready' ? {
     projectId: detailProject,
     key: $resultScopeKey,
     query: { ...$appliedFilters, sortKey: $sortKey, sortDirection: $sortDirection },
@@ -465,7 +465,7 @@
                 </button>
                 <button type="button" class="ghost" title="First / Last Seen"
                   aria-label={column === $expandedCell.columnId ? 'First / Last Seen' : `First / Last Seen for ${label}`}
-                  aria-expanded={observationColumn === column} disabled={detailFilterValue(value) === null}
+                  aria-expanded={observationColumn === column} disabled={!navigationScope || detailFilterValue(value) === null}
                   on:click={() => observationColumn = observationColumn === column ? null : column}>
                   <Icon name="clock" size={13} />
                 </button>

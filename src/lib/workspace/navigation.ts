@@ -8,6 +8,7 @@ import { emptyFilters, effectiveSearchColumns, normalizeSearchText } from "../fi
 import { annotationWriteVersion } from "../annotations/annotationVersions.ts";
 import { waitForAnnotationWrites } from "../annotations/annotationWrites.ts";
 import { annotationChangeAffectsResult } from "./annotations.ts";
+import { createLatestRequest } from "../utils/latestRequest.ts";
 
 export type RowLocation = { rowIndex: number; bookmark: boolean };
 
@@ -27,7 +28,7 @@ export function createWorkspaceNavigation(
 ) {
   const locatingRow = writable(false);
   const location = writable<RowLocation | null>(null);
-  let sequence = 0;
+  const requests = createLatestRequest(queries.cancelLookup);
   let disposed = false;
   const resetLocationOnQuery = workspace.appliedResultLoading.subscribe(loading => {
     if (loading) location.set(null);
@@ -80,8 +81,9 @@ export function createWorkspaceNavigation(
 
   const jumpToOriginalRow = async (number: number | undefined,
     { showContext, source }: { showContext?: (top: number) => Promise<void>; source?: boolean } = {}) => {
-    if (disposed || !options.isReady() || get(locatingRow) ||
-      get(workspace.appliedResultLoading) || options.isFilterPending()) return;
+    if (disposed || !options.isReady() || options.isFilterPending()) return;
+    const status = get(workspace.resultStatus);
+    if (status === "pending" || (status === "unavailable" && !source)) return;
     const total = get(workspace.totalRows);
     if (number === undefined || !Number.isSafeInteger(number) || number < 1 || number > total) {
       options.notify(`Enter an original row number from 1 to ${total.toLocaleString()}.`);
@@ -96,10 +98,10 @@ export function createWorkspaceNavigation(
     let signature = JSON.stringify(query);
     const generation = get(workspace.viewGeneration);
     let revision = queries.revision;
-    const ticket = ++sequence;
-    const isCurrent = () => !disposed && options.isReady() && ticket === sequence &&
+    const ticket = requests.next();
+    const isCurrent = () => requests.isCurrent(ticket) && options.isReady() &&
       generation === get(workspace.viewGeneration) && revision === queries.revision &&
-      !options.isFilterPending() && !get(workspace.appliedResultLoading) &&
+      !options.isFilterPending() && get(workspace.resultStatus) === status &&
       signature === JSON.stringify(navigationQuery());
     location.set(null);
     locatingRow.set(true);
@@ -111,14 +113,15 @@ export function createWorkspaceNavigation(
       let contextOpened = false;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (!isFresh()) return;
-        const result = await queries.runLookup(isFresh, requestId =>
+        // A cancelled or failed search has no positions. Read the source row directly.
+        const result = status === "unavailable" ? null : await queries.runLookup(isFresh, requestId =>
           options.backend.locateProjectRow({ ...contextQuery, projectId, rowIndex, requestId }));
-        if (!result || !isFresh()) return;
-        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(result.annotation_revision)) continue;
-        const position = result.position;
+        if (result === undefined || !isFresh()) return;
+        if (readsAnnotations && !workspace.isAnnotationRevisionCurrent(result?.annotation_revision)) continue;
+        const position = result?.position ?? null;
         const openContext = showContext && query.bookmarkedOnly && !contextOpened;
         // A context lookup uses a different filter until the bookmark is found.
-        if (openContext ? position !== null : result.result_token !== get(workspace.resultToken)) {
+        if (result && (openContext ? position !== null : result.result_token !== get(workspace.resultToken))) {
           const top = position === null ? rowOffset() : centeredTop(position);
           const reload = openContext ? showContext(top) : queries.applyFilters(get(workspace.appliedFilters), false, true, top);
           revision = queries.revision;
@@ -128,7 +131,12 @@ export function createWorkspaceNavigation(
           contextOpened = true;
           if (result.result_token !== get(workspace.resultToken)) continue;
         }
-        if (position === null && source) {
+        if (!result || position === null) {
+          if (result) workspace.refreshAnnotations(result.annotation_revision);
+          if (!source) {
+            options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
+            return;
+          }
           const column = get(workspace.visibleColumns)[0] ?? get(workspace.orderedColumns)[0];
           if (!column) throw new Error("Source row unavailable.");
           const detail = workspace.prepareDetailRead(projectId, column);
@@ -140,10 +148,6 @@ export function createWorkspaceNavigation(
           if (page?.rows[0]?.row_index !== rowIndex) throw new Error("Source row unavailable.");
           if (!detail.open(page.rows[0], page.annotation_revision)) continue;
           return true;
-        }
-        if (position === null) {
-          options.notify(`Row ${number.toLocaleString()} is not in the current filtered result.`);
-          return;
         }
         const checkPosition = (readsAnnotations || !!result.result_token)
           && (get(workspace.totalFilteredRows) !== result.total_filtered_rows
@@ -164,21 +168,20 @@ export function createWorkspaceNavigation(
     } catch (error) {
       if (isCurrent()) options.notify(errorMessage(error));
     } finally {
-      if (ticket === sequence) locatingRow.set(false);
+      if (requests.isCurrent(ticket)) locatingRow.set(false);
     }
   };
 
   const cancelLookup = () => {
     location.set(null);
-    sequence += 1;
+    requests.invalidate();
     locatingRow.set(false);
-    queries.cancelLookup();
   };
   const jumpToBoundary = (last: boolean) => {
     cancelLookup();
     scrollToRow(last ? Math.max(0, get(workspace.totalFilteredRows) - 1) : 0);
   };
-  workspace.onDispose(() => { disposed = true; sequence += 1; locatingRow.set(false); resetLocationOnQuery(); });
+  workspace.onDispose(() => { disposed = true; requests.dispose(); locatingRow.set(false); resetLocationOnQuery(); });
   return {
     locatingRow, location, rowOffset, applyScrollOffset, cancelLookup,
     jumpToEnteredRow: (number: number | undefined) => jumpToOriginalRow(number),

@@ -60,7 +60,12 @@
     if (projectDetail.project.meta.id === id) pendingJump = index;
   }
 
-  $: if (initialized && $queryCountKnown && !$appliedResultLoading && pendingJump !== null) {
+  function cancelNavigation() {
+    pendingJump = null;
+    navigation.cancelLookup();
+  }
+
+  $: if (initialized && !closing && $resultStatus !== 'pending' && annotationRefreshTimer === null && pendingJump !== null) {
     const index = pendingJump;
     pendingJump = null;
     void navigation.jumpToSourceRow(index);
@@ -193,7 +198,8 @@
       if (pendingScrollLeft === savedLeft) pendingScrollLeft = null;
       if (pendingViewport === savedViewport) pendingViewport = undefined;
     },
-    scopeChanged: (logicalRow, viewport) => {
+    scopeChanged: (logicalRow, viewport, resetScroll) => {
+      if (resetScroll) pendingScrollLeft = null;
       pendingScrollRow = logicalRow;
       pendingViewport = viewport;
       lastSummaryFlagged = -1;
@@ -325,6 +331,7 @@
     // before taking the final view snapshot. Inert alone cannot stop window listeners.
     window.dispatchEvent(new Event('trivium-pause-gestures'));
     view.suspendPersistence(true);
+    cancelNavigation();
     queries.cancel();
     annotationObserver.suspend();
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
@@ -545,7 +552,7 @@
     const formats = JSON.stringify(projectDetail.project.meta.datetime_formats ?? null);
     if (formats !== appliedDateTimeFormats) {
       appliedDateTimeFormats = formats;
-      navigation.cancelLookup();
+      cancelNavigation();
       void forceRefreshFilteredRows(false, true);
     }
   }
@@ -596,6 +603,7 @@
       lastConditionJson = conditionJson;
     }
     if ($sortRevision !== lastSortRevision) {
+      cancelNavigation();
       lastSortRevision = $sortRevision;
       if (pendingFilters) flushPendingFilters();
       else void applyFilters(filters, false, true);
@@ -609,7 +617,7 @@
   };
 
   const scheduleFilterRefresh = (filters: QueryFilters, restoredRow?: number) => {
-    navigation.cancelLookup();
+    cancelNavigation();
     const applied = get(appliedFilters);
     const resetScroll = restoredRow === undefined && (filters.flagFilter !== applied.flagFilter
       || filters.bookmarkedOnly !== applied.bookmarkedOnly || JSON.stringify(filters.condition) !== JSON.stringify(applied.condition));
@@ -670,7 +678,7 @@
     lastSearchColumnsSignature = '[]';
     lastConditionJson = nextCondition;
     applyingHistory = null;
-    navigation.cancelLookup();
+    cancelNavigation();
     void forceRefreshFilteredRows(true);
   };
 
@@ -848,7 +856,7 @@
     analysisSession={session?.projectId === projectDetail.project.meta.id ? session.analysisInputs ?? null : null}
     groupSession={groupRestore}
     groupReady={initialized}
-    bookmarkJumpReady={initialized && !$locatingRow && $resultStatus === 'ready' && annotationRefreshTimer === null}
+    bookmarkJumpReady={initialized && $resultStatus === 'ready' && annotationRefreshTimer === null}
     on:extract={(event) => dispatch('extract', event.detail)}
     on:openResults={(event) => dispatch('openGroupResults', event.detail)}
     {jumpToGroupOccurrence}

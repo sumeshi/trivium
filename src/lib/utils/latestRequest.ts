@@ -9,23 +9,23 @@ export type LatestRequest = {
   dispose(): void;
 };
 
-export function createLatestRequest(): LatestRequest {
+export function createLatestRequest(cancel?: () => void): LatestRequest {
   let ticket = 0;
   let alive = true;
+  const next = () => {
+    ticket += 1;
+    cancel?.();
+    return ticket;
+  };
   return {
-    next() {
-      ticket += 1;
-      return ticket;
-    },
+    next,
     isCurrent(candidate: number) {
       return alive && candidate === ticket;
     },
-    invalidate() {
-      ticket += 1;
-    },
+    invalidate: next,
     dispose() {
       alive = false;
-      ticket += 1;
+      next();
     },
   };
 }

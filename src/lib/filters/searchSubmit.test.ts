@@ -44,6 +44,73 @@ assert.deepEqual(log.filters.condition,get(workspace.conditionPayload));
 project.$destroy();
 `));
 
+test('a source link waits for pending filters but never follows a later edit', () => runSvelteTest(projectFixture + String.raw`
+const lookups=[];
+backend.locateProjectRow=async ({rowIndex,search})=>{
+ lookups.push([rowIndex,search]);
+ return {position:0,total_rows:100,total_filtered_rows:100,annotation_revision:0};
+};
+for(const search of ['first','second']){
+ workspace.search.set(search);await settle();
+ project.jumpFromLog(detail.project.meta.id,42);await settle();
+ if(search==='first')workspace.search.set('replacement');
+ await project.$capture_state().submitSearch();await settle();
+}
+assert.deepEqual(lookups,[[42,'second']]);
+project.$destroy();
+`));
+
+const restoreFixture = projectFixture + String.raw`
+workspace.search.set('alice');
+await project.$capture_state().submitSearch();
+await settle();
+const session=project.snapshotSession();
+project.$destroy();await settle();
+const read=backend.queryProjectRows;
+`;
+
+test('a source link opens once without retrying the cancelled search on a restored tab', () => runSvelteTest(restoreFixture + String.raw`
+session.cancelledSearchPage=0;
+requests.length=0;
+backend.queryProjectRows=async args=>{
+ const page=await read(args);
+ if(args.limit===1)page.rows=[{row_index:args.offset,cells:{},flag:'',memo:'',tags:[],bookmarked:false}];
+ return page;
+};
+const restored=await mountHeadless(Project,{projectDetail:detail,backend,session});
+restored.jumpFromLog(session.projectId,42);
+await settle();
+const {workspace:active,submitSearch}=restored.$capture_state();
+assert.equal(get(active.expandedCell)?.rowIndex,42);
+assert.equal(get(active.queryError)?.cancelled,true);
+assert.deepEqual(requests.map(r=>[r.offset,r.limit,r.search]),[[42,1,'']]);
+active.expandedCell.set(null);
+active.search.set('other');
+await submitSearch();await settle();
+assert.equal(get(active.expandedCell),null);
+restored.$destroy();
+`));
+
+test('clearing filters during tab restore discards the saved horizontal offset', () => runSvelteTest(restoreFixture + String.raw`
+session.scrollLeft=1000;
+let release;
+backend.queryProjectRows=async args=>{
+ if(args.search)await new Promise(resolve=>{release=resolve;});
+ return read(args);
+};
+const restored=await mountHeadless(Project,{projectDetail:detail,backend,session});
+await settle();
+const {workspace:active,clearAllFilters}=restored.$capture_state();
+const body={isConnected:true,scrollTop:0,scrollLeft:1000,clientHeight:777,clientWidth:900};
+active.bodyScrollEl.set(body);
+assert.equal(restored.snapshotSession().scrollLeft,1000);
+clearAllFilters();await settle();
+assert.equal(body.scrollLeft,0);
+release();await settle();
+assert.equal(restored.snapshotSession().scrollLeft,0);
+restored.$destroy();
+`));
+
 test('Enter flushes one pending search with the latest scope and rules without restarting unchanged results', () => runSvelteTest(projectFixture + String.raw`
 const Search=await compileHeadless('filters/SearchControls');
 const search=await mountHeadless(Search);

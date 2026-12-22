@@ -72,6 +72,38 @@ test('previous and next follow fresh filtered descending result positions and st
   navigation.dispose();
 });
 
+for (const fails of [false, true]) {
+  test('First/Last Seen replaces a pending lookup and keeps a usable position on ' + (fails ? 'failure' : 'success'), async () => {
+    const old = deferred<LocateProjectRowResponse>();
+    let anchorReads = 0;
+    let current = currentRow();
+    let state: DetailNavigationState | undefined;
+    const navigation = createRowDetailsNavigation({
+      current: () => current,
+      async locate(_, id) {
+        if (id !== 41) return location(0);
+        return ++anchorReads === 1 ? old.promise : location(1);
+      },
+      read: async (_, position) => {
+        if (fails) throw new Error('read failed');
+        return result(position, [98]);
+      },
+      cancel() {}, changed(next) { state = next; },
+      prepareDetailRead: prepare(next => { current = currentRow(next.row_index); }),
+    });
+    const pending = navigation.load({ projectId: scope.projectId, rowIndex: 41, columnId: 'message' }, scope);
+    await navigation.move({ rowIndex: 98, columnId: 'message' });
+    old.resolve(location(2));
+    await pending;
+    assert.equal(anchorReads, fails ? 2 : 1);
+    assert.equal(current.rowIndex, fails ? 41 : 98);
+    assert.equal(state?.position, fails ? 1 : 0);
+    assert.equal(state?.error, fails ? 'read failed' : '');
+    assert.equal(state?.busy, false);
+    navigation.dispose();
+  });
+}
+
 test('a stale annotation snapshot retries just the adjacent position without losing the anchor', async () => {
   let current = currentRow();
   let state: DetailNavigationState | undefined;

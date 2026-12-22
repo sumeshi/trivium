@@ -3,6 +3,7 @@ import type { ProjectRow, QuerySpec } from "../types";
 import type { DetailTarget } from "./rowDetails";
 import { errorMessage } from "../errors.ts";
 import { emptyFilters } from "../filters/searchScope.ts";
+import { createLatestRequest } from "../utils/latestRequest.ts";
 
 export interface DetailResultScope {
   /** Includes result generation, filters, sort and relevant annotation changes. */
@@ -33,22 +34,21 @@ interface NavigationOptions {
 
 /** Result positions navigate; original row ids identify the displayed records. */
 export function createRowDetailsNavigation(options: NavigationOptions) {
-  let generation = 0;
+  const requests = createLatestRequest(options.cancel);
   let disposed = false;
   let scope: DetailResultScope | null = null;
   let target: DetailTarget | null = null;
   let location: Pick<LocateProjectRowResponse, "result_token" | "annotation_revision"> | undefined;
   let state: DetailNavigationState = { busy: false, position: null, total: 0, error: "" };
   const publish = () => options.changed({ ...state });
-  const isCurrent = (ticket: number) => {
+  const isCurrent = (ticket?: number) => {
     const current = options.current();
-    return !disposed && ticket === generation && scope && target && current
+    return !disposed && (ticket === undefined || requests.isCurrent(ticket)) && scope && target && current
       && current.scope === scope.key && current.projectId === target.projectId
       && current.rowIndex === target.rowIndex;
   };
   const clear = () => {
-    generation += 1;
-    options.cancel();
+    requests.invalidate();
     scope = null;
     target = null;
     location = undefined;
@@ -92,6 +92,17 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
     }
   }
 
+  async function resolveAnchor(ticket: number, result: DetailResultScope, anchor: DetailTarget) {
+    try {
+      const located = await options.locate(result, anchor.rowIndex);
+      if (!isCurrent(ticket)) return;
+      setLocation(located);
+      await refreshAnchor(ticket, result, anchor, located.annotation_revision);
+    } catch (error) {
+      if (isCurrent(ticket)) state.error = errorMessage(error, "Failed to locate this row in the current results.");
+    }
+  }
+
   return {
     async load(next: DetailTarget, result: DetailResultScope) {
       if (disposed) return;
@@ -99,33 +110,25 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         target.columnId = next.columnId;
         return;
       }
-      clear();
+      const ticket = requests.next();
+      location = undefined;
       target = { projectId: next.projectId, rowIndex: next.rowIndex, columnId: next.columnId };
       scope = result;
-      const ticket = generation;
       // Table maps/counts can predate a just-saved annotation. Resolve the
       // original row against the current query once per opened row/scope.
       state = { busy: true, position: null, total: 0, error: "" };
       publish();
-      try {
-        const located = await options.locate(result, next.rowIndex);
-        if (!isCurrent(ticket)) return;
-        setLocation(located);
-        await refreshAnchor(ticket, result, next, located.annotation_revision);
-      } catch (error) {
-        if (!isCurrent(ticket)) return;
-        state.error = errorMessage(error, "Failed to locate this row in the current results.");
-      } finally {
-        if (isCurrent(ticket)) { state.busy = false; publish(); }
-      }
+      await resolveAnchor(ticket, result, next);
+      if (isCurrent(ticket)) { state.busy = false; publish(); }
     },
     async move(direction: -1 | 1 | Pick<DetailTarget, "rowIndex" | "columnId">) {
-      if (!scope || !target || state.busy || !isCurrent(generation)) return;
-      if (typeof direction === "number" && state.position === null) return;
+      if (!scope || !target || !isCurrent()) return;
+      // Only relative moves need the previous lookup's position.
+      if (typeof direction === "number" && (state.busy || state.position === null)) return;
       const anchor = target;
       let staleRevision: number | undefined;
       const columnId = typeof direction === "number" ? target.columnId : direction.columnId;
-      const ticket = generation;
+      const ticket = requests.next();
       const activeScope = scope;
       state.busy = true;
       state.error = "";
@@ -171,8 +174,10 @@ export function createRowDetailsNavigation(options: NavigationOptions) {
         if (!isCurrent(ticket)) return;
         state.error = errorMessage(error, "Failed to load the requested row.");
       } finally {
-        if (staleRevision !== undefined && isCurrent(ticket)) {
-          await refreshAnchor(ticket, activeScope, anchor, staleRevision);
+        if (isCurrent(ticket)) {
+          // A failed absolute move may have cancelled the initial position lookup.
+          if (!location) await resolveAnchor(ticket, activeScope, anchor);
+          else if (staleRevision !== undefined) await refreshAnchor(ticket, activeScope, anchor, staleRevision);
         }
         if (isCurrent(ticket)) { state.busy = false; publish(); }
       }

@@ -22,6 +22,7 @@ const workspace=createWorkspaceState();
 const {projectDetail,expandedCell}=workspace;
 workspace.hiddenColumns.set(new Set(['hidden']));
 workspace.totalFilteredRows.set(2);
+workspace.queryCountKnown.set(true);
 const requests=[];
 const pending=[];
 const full=(text,kind='string')=>({text,kind,truncated:false,length:text===null?null:text.length});

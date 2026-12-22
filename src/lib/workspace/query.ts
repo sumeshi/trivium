@@ -14,7 +14,7 @@ interface QueryOptions {
   backend: Backend;
   isReady: () => boolean;
   restoreViewport: (filteredRowCount: number, isCurrent: () => boolean) => Promise<void>;
-  scopeChanged: (logicalRow: number, viewport?: WorkspaceViewport) => void;
+  scopeChanged: (logicalRow: number, viewport: WorkspaceViewport | undefined, resetScroll: boolean) => void;
   summary: (committedFlagged: number) => void;
   notify: (message: string) => void;
 }
@@ -432,7 +432,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       ? { top, height, totalRows, rowHeight } : undefined;
     const canLoadRows = initialize(normalized);
     workspace.appliedResultLoading.set(canLoadRows);
-    options.scopeChanged(row, viewport);
+    options.scopeChanged(row, viewport, resetScroll);
     if (resetScroll) {
       workspace.scrollTop.set(0);
       workspace.scrollLeft.set(0);
