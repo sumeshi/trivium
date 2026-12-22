@@ -131,41 +131,43 @@
 {/if}
 {#if !loading && !error && base}
   {@const visible = [base, ...page]}
-  <div class="scroll">
-    <table>
-      <thead><tr><th>Field</th>
-        {#each visible as pattern}
-          <th>
-            {pattern === base ? 'Baseline' : 'Pattern'} ({formatCount(pattern.indices.length, 'row')})
-            <div class="indices">
-              {#each pattern.indices as index}
-                <button on:click={() => dispatch('jump', { projectId, rowIndex: index })}>#{index + 1}</button>
-              {/each}
-            </div>
-          </th>
-        {/each}
-      </tr></thead>
-      <tbody>
-        {#each shown as id (id)}
-          <tr data-column-id={id} use:observeField>
-            <td>{labels.get(id)}</td>
-            {#if inView.has(id) || typeof IntersectionObserver === 'undefined'}
-              {@const mixed = visible.some(p => p.cells[id]?.text != null && p.cells[id].kind !== 'string')}
-              {#each visible as pattern}
-                {@const cell = pattern.cells[id]}
-                <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell, mixed) as part}{#if part.changed}<mark
-                  class:removed={!part.text} title={part.text ? undefined : 'Text removed'}>{part.text}</mark>{:else}{part.text}{/if}{/each}</td>
-              {/each}
-            {:else}
-              <td colspan={visible.length} class:long={visible.some(p => (p.cells[id]?.text?.length ?? 0) > 4096)}></td>
-            {/if}
-          </tr>
-        {:else}
-          <tr><td colspan={visible.length + 1}>No differences in the included fields.</td></tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
+  {#key page}
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Field</th>
+          {#each visible as pattern}
+            <th>
+              {pattern === base ? 'Baseline' : 'Pattern'} ({formatCount(pattern.indices.length, 'row')})
+              <div class="indices">
+                {#each pattern.indices as index}
+                  <button on:click={() => dispatch('jump', { projectId, rowIndex: index })}>#{index + 1}</button>
+                {/each}
+              </div>
+            </th>
+          {/each}
+        </tr></thead>
+        <tbody>
+          {#each shown as id (id)}
+            <tr data-column-id={id} use:observeField>
+              <td>{labels.get(id)}</td>
+              {#if inView.has(id) || typeof IntersectionObserver === 'undefined'}
+                {@const mixed = visible.some(p => p.cells[id]?.text != null && p.cells[id].kind !== 'string')}
+                {#each visible as pattern}
+                  {@const cell = pattern.cells[id]}
+                  <td class="value" title={cell?.kind}>{#each difference(base.cells[id], cell, mixed) as part}{#if part.changed}<mark
+                    class:removed={!part.text} title={part.text ? undefined : 'Text removed'}>{part.text}</mark>{:else}{part.text}{/if}{/each}</td>
+                {/each}
+              {:else}
+                <td colspan={visible.length} class:long={visible.some(p => (p.cells[id]?.text?.length ?? 0) > 4096)}></td>
+              {/if}
+            </tr>
+          {:else}
+            <tr><td colspan={visible.length + 1}>No differences in the included fields.</td></tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/key}
 {/if}
 
 <style>

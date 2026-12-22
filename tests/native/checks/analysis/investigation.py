@@ -249,8 +249,15 @@ def verify_investigation(web, data, root, evidence):
     assert [e["name"] for e in web.trace(after=start) if e["name"] in {"get_comparison_rows", "get_row_cells", "query_project_rows"}] == ["get_comparison_rows"]
     status = "return [...document.querySelectorAll('.investigation tbody tr:last-child td.value')].slice(0,2).map(td=>td.textContent)"
     wait_for(lambda: web.script(status), lambda values: values == ["true", '"true"'], "typed and literal values have distinct text")
+    assert web.script("""
+        const list = document.querySelector('.investigation .scroll');
+        list.style.height = '80px';
+        list.scrollTop = list.scrollHeight;
+        return list.scrollTop > 0;
+    """)
     web.named("Next", dialog)
     wait_for(lambda: web.script(fields), lambda names: set(names) == {"value", "host/name", "host", "status"}, "additional differences on page two")
+    assert web.script("return document.querySelector('.investigation .scroll').scrollTop") == 0
     web.named("Choose fields to ignore", dialog)
     web.tap(web.node('#ignored-fields label[title="host/name"]'))
     web.named("Close fields to ignore", "#ignored-fields")
