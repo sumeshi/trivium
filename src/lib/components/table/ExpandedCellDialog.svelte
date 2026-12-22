@@ -45,6 +45,7 @@
   let focusRow: string | undefined;
   let focusColumn: string | undefined;
   let fieldObserver: IntersectionObserver | null = null;
+  let anchor: { field: HTMLElement; top: number } | null = null;
   let navigationState: DetailNavigationState = { busy: false, position: null, total: 0, error: '' };
   let navigationScope: DetailResultScope | null = null;
   $: detailFileName = $projectDetail?.project.meta.source_file_name || $projectDetail?.project.meta.name || 'Row details';
@@ -86,7 +87,10 @@
   const details = createRowDetails({
     read: readFields,
     cancel: () => reads.cancelAll(),
-    changed: (next) => { fields = next; },
+    changed: (next) => {
+      fields = next;
+      if (anchor) void tick().then(keepFocusVisible);
+    },
   });
 
   onDestroy(() => {
@@ -185,18 +189,26 @@
         return bounds.bottom >= box.top - 48 && bounds.top <= box.bottom + 48;
       }).map((field) => field.dataset.columnId!));
   };
-  const revealFocus = async (key: string, columnId?: string, focusClose = false) => {
+  // Late field values can move a jump target. Stop following it as soon as the user scrolls.
+  function keepFocusVisible() {
+    if (!anchor || !scrollEl || scrollEl.scrollTop !== anchor.top || !anchor.field.isConnected) return;
+    anchor.field.scrollIntoView({ block: 'nearest' });
+    anchor.top = scrollEl.scrollTop;
+  }
+  const revealFocus = async (key: string, mode: 'open' | 'jump' | 'toggle') => {
+    const follow = mode !== 'toggle' || !!anchor;
+    anchor = null;
     await tick();
     if (key !== loadedKey) return;
-    if (focusClose) closeButton?.focus({ preventScroll: true });
-    if (columnId) {
-      const field = [...(scrollEl?.querySelectorAll<HTMLElement>('[data-column-id]') ?? [])]
-        .find((item) => item.dataset.columnId === columnId);
-      field?.scrollIntoView({ block: 'nearest' });
-    }
+    if (mode === 'open') closeButton?.focus({ preventScroll: true });
     fieldObserver?.disconnect();
     fieldObserver = null;
     if (!scrollEl) return;
+    const field = scrollEl.querySelector<HTMLElement>('.row-detail-field.is-focus');
+    if (follow && field) {
+      anchor = { field, top: scrollEl.scrollTop };
+      keepFocusVisible();
+    }
     if (typeof IntersectionObserver === 'undefined') {
       visibleFields();
     } else {
@@ -214,14 +226,25 @@
     }
   };
 
-  const handleFieldScroll = () => { if (!fieldObserver) visibleFields(); };
+  const handleFieldScroll = () => {
+    if (anchor && scrollEl?.scrollTop !== anchor.top) anchor = null;
+    if (!fieldObserver) visibleFields();
+  };
 
   $: shownColumns = showHiddenColumns ? $orderedColumns : $visibleColumns;
   $: visibilityLabel = showHiddenColumns ? 'Show visible columns only' : 'Show hidden columns';
   function toggleHiddenColumns() {
     showHiddenColumns = !showHiddenColumns;
     if (observationColumn && $hiddenColumns.has(observationColumn)) observationColumn = null;
-    void revealFocus(loadedKey);
+    if (!showHiddenColumns && $expandedCell && $hiddenColumns.has($expandedCell.columnId)) {
+      const index = $orderedColumns.indexOf($expandedCell.columnId);
+      const next = $orderedColumns.slice(index + 1).find(id => !$hiddenColumns.has(id)) ?? $visibleColumns.at(-1);
+      if (next) {
+        $expandedCell.columnId = next;
+        return;
+      }
+    }
+    void revealFocus(loadedKey, 'toggle');
   }
   $: sourceKey = $expandedCell
     ? `${$expandedCell.projectId}\u0000${$expandedCell.rowIndex}\u0000${$expandedCell.columnId}` : '';
@@ -243,8 +266,9 @@
     observationColumn = null;
     loadedKey = sourceKey;
     details.load($expandedCell, $expandedCell.row.cells);
-    void revealFocus(sourceKey, $expandedCell.columnId, focusClose);
+    void revealFocus(sourceKey, focusClose ? 'open' : 'jump');
   } else if (!sourceKey && loadedKey) {
+    anchor = null;
     showHiddenColumns = false;
     fieldObserver?.disconnect();
     fieldObserver = null;

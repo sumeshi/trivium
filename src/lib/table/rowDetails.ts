@@ -83,7 +83,8 @@ export function createRowDetails(options: DetailOptions) {
 
   return {
     load({ projectId, rowIndex, columnId }: DetailTarget, cells: Record<string, Cell>) {
-      if (!disposed) reset({ projectId, rowIndex, columnId }, cells);
+      if (disposed || (target?.projectId === projectId && target.rowIndex === rowIndex)) return;
+      reset({ projectId, rowIndex, columnId }, cells);
     },
     setVisible(columns: readonly string[]) {
       if (!target) return;

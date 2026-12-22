@@ -41,7 +41,7 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
     last_value = "LAST-18446744073709551615"
     records = []
     for row in range(2):
-        record = {"id": f"dense-row-{row}"}
+        record = {"id": "dense-row-0" if row == 0 else long_value}
         record.update({f"field_{index:02d}": f"short-{index:02d}" for index in range(64)})
         record["very_long"] = long_value if row == 0 else "ordinary"
         record["last_field"] = last_value if row == 0 else "other-last"
@@ -57,6 +57,16 @@ def verify_compact_detail(web, data, root: Path, evidence: Path, report: dict) -
         web.results(2)
         detail = web.command("load_project", {"projectId": project_id}, request=True)
         columns = column_ids(detail)
+        cell = web.node(f'.data-row[data-row-index="1"] [data-column-id="{columns["field_00"]}"]')
+        web.script("arguments[0].focus({preventScroll:true});", cell)
+        web.press("\ue007")
+        wait_for(lambda: web.script("""
+          const focused=document.querySelector('.row-detail-field.is-focus'), pane=document.querySelector('.row-detail-scroll');
+          if (focused?.previousElementSibling?.querySelector('.row-field-value')?.textContent !== arguments[0]) return false;
+          const {top,bottom}=focused.getBoundingClientRect(), box=pane.getBoundingClientRect();
+          return top>=box.top-1 && bottom<=box.bottom+1;
+        """, long_value), bool, "the focused field stays visible after a large preceding value arrives")
+        web.named("Close", ".row-detail-dialog")
         for height in (827, 620):
             web.request("POST", web.route("window/rect"), {"width": 1280, "height": height})
             opened = web.checkpoint()

@@ -91,7 +91,7 @@ const makeButton=()=>({isConnected:true,disabled:false,focus(){document.activeEl
 for(const outcome of ['enabled','boundary','tabbed']){
  const dialog=await open();
  const next=makeButton(),other=makeButton();
- const fields={...makeButton(),querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0,bottom:100})};
+ const fields={...makeButton(),querySelector:()=>null,querySelectorAll:()=>[],getBoundingClientRect:()=>({top:0,bottom:100})};
  dialog.$inject_state({scrollEl:fields});
  next.focus();
  try {
@@ -105,6 +105,32 @@ for(const outcome of ['enabled','boundary','tabbed']){
   assert.equal(document.activeElement,outcome==='enabled'?next:outcome==='boundary'?fields:other);
  } finally {dialog.$destroy();}
 }
+`));
+
+test('hiding the focused column keeps the row and moves through visible columns only', () => runSvelteTest(fixture + String.raw`
+let locates=0;
+globalThis.__workspace.backend.update(api=>({...api,
+  locateProjectRow:async args=>{locates++;return api.locateProjectRow(args);},
+  queryProjectRows:async({pageColumns})=>{
+    assert.deepEqual(pageColumns,columns.filter(id=>id!=='hidden'));
+    return {offset:1,total_filtered_rows:2,annotation_revision:0,rows:[makeTarget(92).row]};
+  },
+}));
+const dialog=await open();
+try {
+  const {toggleHiddenColumns,navigation,fields}=dialog.$capture_state();
+  toggleHiddenColumns();
+  expandedCell.set({...makeTarget(91),columnId:'hidden'});
+  await tick();
+  toggleHiddenColumns();
+  await tick();
+  assert.equal(dialog.$capture_state().$expandedCell.columnId,'empty');
+  assert.equal(dialog.$capture_state().fields,fields);
+  assert.equal(locates,1);
+  await navigation.move(1);
+  const next=dialog.$capture_state().$expandedCell;
+  assert.deepEqual([next.rowIndex,next.columnId],[92,'empty']);
+} finally {dialog.$destroy();}
 `));
 
 test('Copy all fields uses one owned read and copies full values in field order', () => runSvelteTest(fixture + String.raw`
