@@ -11,6 +11,7 @@
   export let selectedProjectId: string | null = null;
   export let busy = false;
   export let analysisBusy = false;
+  export let canOpenTimeline: (projectId: string) => boolean = () => true;
   const dispatch = createEventDispatcher<{
     timeline: string; select: string; close: string; keyboardClose: string; closeOthers: string; closeRight: string; closeAll: void;
   }>();
@@ -50,7 +51,7 @@
     closeMenu();
     const index = projects.findIndex(project => project.meta.id === target);
     if (busy || !target || index < 0) return;
-    if (action === 'timeline') dispatch('timeline', target);
+    if (action === 'timeline') { if (!analysisBusy && canOpenTimeline(target)) dispatch('timeline', target); }
     else if (action === 'close') dispatch('close', target);
     else if (action === 'others' && projects.length > 1) dispatch('closeOthers', target);
     else if (action === 'right' && index < projects.length - 1) dispatch('closeRight', target);
@@ -215,6 +216,7 @@
       sourcePath={contextProject.temporary ? null : contextProject.meta.source_path}
       x={menuState.x} y={menuState.y} canCloseOthers={projects.length > 1}
       canCloseRight={contextIndex < projects.length - 1} disabled={busy}
+      timelineDisabled={!canOpenTimeline(contextProject.meta.id)}
       on:close={event => closeMenu(event.detail.restoreFocus)} on:action={event => runMenuAction(event.detail)} />
   {/key}
 {/if}

@@ -368,12 +368,12 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   });
 
   let restoredTop = -1;
-  await navigation.jumpToBookmark(100, (top, page) => {
+  await navigation.jumpToBookmark(100, (top, page, expected) => {
     restoredTop = top;
     workspace.bookmarkedOnly.set(false);
     return queries.applyFilters({
       ...filters("needle"), flagFilter: "critical", searchColumns: ["c1"], condition: get(workspace.conditionPayload),
-    }, false, false, top, page);
+    }, false, false, top, page, expected);
   });
 
   const [{ requestId, ...lookup }] = lookups;
@@ -468,6 +468,41 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
   workspace.dispose();
 });
 
+test("a supplied context page is reused only when it matches the applied request", async () => {
+  let calls = 0;
+  const { workspace, queries } = setup({
+    queryProjectRows: async ({ offset = 0 }) => {
+      calls += 1;
+      return { ...response(offset, [row(offset, "fresh")], 5199), result_token: "fresh" };
+    },
+  });
+  const fresh = () => ({ ...response(0, [row(0, "fresh")], 5199), result_token: "fresh" });
+  const expected = () => ({ querySignature: workspace.querySignature(filters()), resultToken: "fresh" });
+  const cases = [
+    ["offset", { ...fresh(), offset: 1 }, expected()],
+    ["limit", { ...fresh(), rows: Array.from({ length: PAGE_SIZE + 1 }, (_, index) => row(index)) }, expected()],
+    ["columns", { ...fresh(), rows: [{ ...row(0), cells: { ...row(0).cells, c2: row(0).cells.c1 } }] }, expected()],
+    ["result token", { ...fresh(), result_token: "stale" }, expected()],
+    ["query identity", fresh(), { querySignature: workspace.querySignature(filters("other")), resultToken: "fresh" }],
+  ] as const;
+  for (const [name, initial, expectation] of cases) {
+    calls = 0;
+    await queries.applyFilters(filters(), false, true, 0, initial as QueryProjectRowsResponse, expectation);
+    assert.equal(calls, 1, `${name} mismatch must fall back to a normal page read`);
+    assert.equal(get(workspace.rowsCache).get(0)?.cells.c1.text, "fresh");
+    assert.equal(get(workspace.resultToken), "fresh");
+  }
+  calls = 0;
+  await queries.applyFilters(filters(), false, true, 0, fresh(), undefined);
+  assert.equal(calls, 1, "a token-bearing page without matching context cannot be trusted");
+  calls = 0;
+  const reused = { ...response(0, [row(0, "reused")], 5199), result_token: "fresh" };
+  await queries.applyFilters(filters(), false, true, 0, reused, expected());
+  assert.equal(calls, 0, "a matching context page needs no second read");
+  assert.equal(get(workspace.rowsCache).get(0)?.cells.c1.text, "reused");
+  workspace.dispose();
+});
+
 test("the destination page confirms a bookmark before leaving bookmarked rows, even after a matching lookup", async () => {
   for (const [bookmarked, revision] of [[true, 2], [false, 2], [false, 1]] as const) {
     const id = "bookmark-updated";
@@ -488,9 +523,9 @@ test("the destination page confirms a bookmark before leaving bookmarked rows, e
     const navigation = createWorkspaceNavigation(workspace, queries, {
       backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => errors.push(message),
     });
-    const moving = navigation.jumpToBookmark(500, (top, page) => {
+    const moving = navigation.jumpToBookmark(500, (top, page, expected) => {
       workspace.bookmarkedOnly.set(false);
-      return queries.applyFilters(filters(), false, false, top, page);
+      return queries.applyFilters(filters(), false, false, top, page, expected);
     });
     await settle();
     if (bookmarked) markAnnotationsChanged(id, { previousFlag: "", flag: "critical", bookmarked: false, bookmarkChanged: false, tagsChanged: false }, 2);

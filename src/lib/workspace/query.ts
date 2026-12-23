@@ -19,6 +19,10 @@ interface QueryOptions {
 }
 
 type PageObserver = (response: QueryProjectRowsResponse) => void;
+export type InitialPageExpectation = {
+  querySignature?: string;
+  resultToken?: string;
+};
 type PageRequest = {
   key: string;
   page: number;
@@ -158,8 +162,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
 
   const loadPage = async (pageIndex: number, {
-    force = false, owner = "explicit", observe, initial,
-  }: { force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver; initial?: QueryProjectRowsResponse } = {}): Promise<void> => {
+    force = false, owner = "explicit", observe, initial, initialExpected,
+  }: {
+    force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver;
+    initial?: QueryProjectRowsResponse; initialExpected?: InitialPageExpectation;
+  } = {}): Promise<void> => {
     const detail = get(workspace.projectDetail);
     if (disposed || !detail || pageReadsPaused()) return;
     const page = Math.max(0, Math.floor(pageIndex));
@@ -207,7 +214,24 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               const selectionToCheck = get(workspace.selectionNeedsValidation)
                 ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
               timing?.mark("dispatched");
-              const response = initial && !attempt ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
+              const initialMatches = () => {
+                if (!initial || attempt !== 0 || initial.offset !== offset) return false;
+                if (!Array.isArray(initial.rows) || initial.rows.length > limit) return false;
+                if (initialExpected?.querySignature !== undefined && initialExpected.querySignature !== signature) return false;
+                if (initialExpected && "resultToken" in initialExpected) {
+                  if (initial.result_token !== initialExpected.resultToken) return false;
+                } else if (initial.result_token !== undefined) return false;
+                const requested = new Set(pageColumns);
+                if (requested.size !== pageColumns.length) return false;
+                return initial.rows.every(row => {
+                  const cells = row?.cells;
+                  if (!cells || typeof cells !== "object") return false;
+                  const keys = Object.keys(cells);
+                  return keys.length === requested.size && keys.every(column => requested.has(column));
+                });
+              };
+              const useInitial = initialMatches();
+              const response = useInitial ? initial! : await reads.runUntilCancelled(key, options.backend, (requestId) =>
                 options.backend.queryProjectRows({
                   ...payload, requestId,
                   ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
@@ -421,7 +445,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
 
   const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number,
-    initial?: QueryProjectRowsResponse): Promise<void> => {
+    initial?: QueryProjectRowsResponse, initialExpected?: InitialPageExpectation): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
     const sameScope = workspace.querySignature(filters) === signature;
     if (!force && sameScope) return Promise.resolve();
@@ -444,7 +468,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       if (body) { body.scrollTop = 0; body.scrollLeft = 0; }
       if (header) header.scrollLeft = 0;
     }
-    return loadPage(workspace.pageAt(initial?.offset ?? row), { force: true, initial });
+    return loadPage(workspace.pageAt(initial?.offset ?? row), { force: true, initial, initialExpected });
   };
 
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {
