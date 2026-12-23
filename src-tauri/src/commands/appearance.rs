@@ -386,11 +386,19 @@ fn validate_managed_directory(destination: &Path) -> Result<bool, String> {
 }
 
 fn ensure_managed_directory(destination: &Path) -> Result<(), String> {
-    if !validate_managed_directory(destination)? {
-        fs::create_dir_all(destination.parent().unwrap())
-            .map_err(|error| format!("Could not create background storage: {error}"))?;
+    if validate_managed_directory(destination)? {
+        return Ok(());
     }
-    Ok(())
+    let directory = destination
+        .parent()
+        .ok_or("Invalid background storage directory.")?;
+    trivium_engine::store::ensure_ordinary_directory(directory).map_err(|error| {
+        if error.kind() == io::ErrorKind::InvalidInput {
+            "Background storage must be a regular application directory.".into()
+        } else {
+            format!("Could not create background storage: {error}")
+        }
+    })
 }
 
 fn import_file(destination: &Path, source: &Path) -> Result<WallpaperImage, WallpaperImportError> {

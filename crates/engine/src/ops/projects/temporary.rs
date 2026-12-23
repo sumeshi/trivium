@@ -76,11 +76,8 @@ pub(super) fn publish(
     project_dir: &Path,
 ) -> anyhow::Result<()> {
     let directory = store.temporary_leases_dir();
-    fs::create_dir_all(&directory).context("failed to create temporary result leases")?;
-    anyhow::ensure!(
-        fs::symlink_metadata(&directory)?.file_type().is_dir(),
-        "temporary result lease directory is not a regular directory"
-    );
+    crate::store::ensure_ordinary_directory(&directory)
+        .context("failed to create temporary result leases")?;
     let lease_path = lease_path(store, &id);
     let lease = tempfile::NamedTempFile::new_in(&directory)?;
     lease

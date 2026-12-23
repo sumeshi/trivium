@@ -37,7 +37,12 @@ pub async fn create_project(
     let store = state.projects.clone();
     run_job_with_request(app.clone(), JobKind::Import, None, request_id, move |job| {
         let imported = super::source_access::data_path(&app, &payload.path).and_then(|source| {
-            ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job)
+            let result =
+                ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job);
+            if result.is_ok() {
+                super::source_access::consume_drop(&app, &source);
+            }
+            result
         });
         match imported {
             Err(AppError::InvalidImportSource(message)) => {

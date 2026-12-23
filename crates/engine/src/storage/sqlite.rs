@@ -1,5 +1,4 @@
 use std::{
-    fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -32,7 +31,7 @@ pub(super) fn open_for_registration(project_dir: &Path) -> Result<Connection> {
             }
         }
     }
-    fs::create_dir_all(project_dir)
+    crate::store::ensure_ordinary_directory(project_dir)
         .with_context(|| format!("failed to create project directory {project_dir:?}"))?;
     let db = Connection::open(&path)
         .with_context(|| format!("failed to open project database {path:?}"))?;

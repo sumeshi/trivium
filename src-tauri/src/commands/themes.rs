@@ -5,6 +5,7 @@ use tauri::Manager;
 use trivium_engine::{
     error::AppError,
     storage::{lock_catalog, write_file_atomic},
+    store::ensure_ordinary_directory,
 };
 
 use super::{
@@ -61,14 +62,13 @@ fn save_profile(
     expected: Option<&str>,
 ) -> Result<(), AppError> {
     validate_profile(id, text)?;
-    match fs::symlink_metadata(directory) {
-        Ok(metadata) if metadata.file_type().is_dir() => {}
-        Ok(_) => return Err(error("The theme folder must be an ordinary directory.")),
-        Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(directory).map_err(|error| AppError::Other(error.into()))?;
+    ensure_ordinary_directory(directory).map_err(|failure| {
+        if failure.kind() == std::io::ErrorKind::InvalidInput {
+            error("The theme folder must be an ordinary directory.")
+        } else {
+            AppError::Other(failure.into())
         }
-        Err(failure) => return Err(AppError::Other(failure.into())),
-    }
+    })?;
     let _lock = lock_catalog(directory)?;
     let destination = directory.join(format!("{id}.json"));
     let current = match fs::symlink_metadata(&destination) {
