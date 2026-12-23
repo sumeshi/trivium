@@ -21,7 +21,7 @@ pub(super) use project_target::{hash_row_ids, ordered_rows, resolve_population, 
 pub use project_target::{resolve_project_target, ResolvedProjectTarget};
 pub(crate) use result_cache::{cache_after_edit, cache_remove_project};
 pub use result_cache::{clear_result_cache, result_cache_stats, ResultCacheStats};
-pub(crate) use sort::cancellable_order;
+pub(crate) use sort::{apply_order, cancellable_order};
 pub use target::{QueryFilters, QuerySpec};
 #[cfg(feature = "test-support")]
 pub use test_support::{reset_resolve_count, resolve_count, resolve_target, ResolvedTarget};

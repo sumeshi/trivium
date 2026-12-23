@@ -109,7 +109,7 @@ struct ExactBins {
 }
 
 impl ExactBins {
-    fn new(min: Point, max: Point, buckets: usize) -> Result<Self, String> {
+    fn new(min: Point, max: Point, buckets: usize, job: &JobContext) -> Result<Self, String> {
         if min.exact.cmp(&max.exact).is_gt() {
             return Err("Invalid range: min is greater than max.".into());
         }
@@ -129,6 +129,7 @@ impl ExactBins {
         let mut edges = Vec::with_capacity(buckets + 1);
         let mut retained = fixed;
         for index in 0..=buckets {
+            job.check_cancelled().map_err(|error| error.to_string())?;
             let available = MAX_BOUNDARY_BYTES.saturating_sub(retained + bounds_bytes);
             let point = if index == 0 {
                 Point::parse(&min.label, available)?
@@ -221,7 +222,7 @@ pub(super) fn histogram<'a>(
         tags: None,
     };
     let bins = bounds
-        .map(|(min, max)| ExactBins::new(min, max, buckets))
+        .map(|(min, max)| ExactBins::new(min, max, buckets, job))
         .transpose()?;
     result.buckets = bins
         .as_ref()
@@ -267,6 +268,20 @@ mod tests {
         assert!(Point::parse(&text, MAX_BOUNDARY_BYTES).is_err());
         let text = format!("0.{}1", "0".repeat(4096));
         let point = || Point::parse(&text, MAX_BOUNDARY_BYTES).unwrap().unwrap();
-        assert!(ExactBins::new(point(), point(), 4096).is_err());
+        let job = JobContext::none();
+        assert!(ExactBins::new(point(), point(), 4096, &job).is_err());
+    }
+
+    #[test]
+    fn edge_generation_observes_job_cancellation() {
+        let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
+        crate::jobs::request_cancel(guard.id());
+        let job = JobContext::with_job(guard, None);
+        let min = Point::parse("0", MAX_BOUNDARY_BYTES).unwrap().unwrap();
+        let max = Point::parse("1", MAX_BOUNDARY_BYTES).unwrap().unwrap();
+        let error = ExactBins::new(min, max, 4096, &job)
+            .err()
+            .expect("cancelled edge generation");
+        assert_eq!(error, "Cancelled.");
     }
 }
