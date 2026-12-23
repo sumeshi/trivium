@@ -41,6 +41,14 @@
         "type": "downloadBootstrapper",
         "silent": true
       }
+    },
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/doc/trivium/copyright": "../THIRD_PARTY_LICENSES.txt",
+          "/usr/share/doc/trivium/LICENSE": "../LICENSE"
+        }
+      }
     }
   }
 }

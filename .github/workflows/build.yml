@@ -55,7 +55,7 @@ jobs:
         with:
           targets: ${{ matrix.platform }}
           toolchain: ${{ steps.rust.outputs.version }}
-          components: clippy,rustfmt
+          components: clippy,rust-docs,rustfmt
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -129,7 +129,7 @@ jobs:
 
       - name: Verify generated contracts
         shell: bash
-        run: cargo run --locked -p trivium-engine --bin export_contracts -- --check
+        run: npm run contracts:check
 
       - name: Check Svelte components
         shell: bash

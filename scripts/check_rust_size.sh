@@ -1,13 +1,31 @@
 #!/usr/bin/env bash
-set -u
+set -euo pipefail
+
+limit=500
+required_directories=(src-tauri/src crates/engine/src)
+
+for directory in "${required_directories[@]}"; do
+    if [[ ! -d "$directory" || ! -r "$directory" ]]; then
+        printf 'Required Rust source directory is missing or unreadable: %s\n' "$directory" >&2
+        exit 1
+    fi
+done
+
+file_list=$(mktemp "${TMPDIR:-/tmp}/trivium-rust-size.XXXXXX")
+trap 'rm -f -- "$file_list"' EXIT
+
+if ! find "${required_directories[@]}" -type f -name '*.rs' -print0 | sort -z > "$file_list"; then
+    printf 'Failed to enumerate Rust source files\n' >&2
+    exit 1
+fi
 
 status=0
 while IFS= read -r -d '' file; do
     lines=$(wc -l < "$file")
-    if [ "$lines" -gt 500 ]; then
-        printf '%s: %s (limit 500)\n' "$file" "$lines" >&2
+    if [ "$lines" -gt "$limit" ]; then
+        printf '%s: %s (limit %s)\n' "$file" "$lines" "$limit" >&2
         status=1
     fi
-done < <(find src-tauri/src crates/engine/src -type f -name '*.rs' -print0 2>/dev/null | sort -z)
+done < "$file_list"
 
 exit "$status"

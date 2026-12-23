@@ -25,6 +25,8 @@ npm run tauri dev
 
 After editing `definitions/themes/*.json`, run `npm run definitions:generate` and commit the generated catalog.
 
+After updating `Cargo.lock`, `package-lock.json`, a workspace `Cargo.toml`, `scripts/license_overrides.json`, or `rust-toolchain.toml`, refresh `THIRD_PARTY_LICENSES.txt` with `python3 scripts/third_party_licenses.py` and commit it. Run `npm ci` and `cargo fetch --locked` first so dependency license files are present. The pinned Rust toolchain includes the `rust-docs` component for the Rust standard library copyright notice.
+
 ## Before opening a pull request
 
 Use the [design principles](DESIGN.md) to review your change and run the relevant checks above.

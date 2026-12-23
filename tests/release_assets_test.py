@@ -1,8 +1,11 @@
 """Exercise the release workflow's artifact layout on disk."""
+import io
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -16,6 +19,40 @@ BINARIES = {
     'trivium-cli-macos-arm64': ('trivium-cli', 'cli-macos-arm64'),
     'trivium-cli-macos-x86_64': ('trivium-cli', 'cli-macos-x64'),
 }
+DEB_NOTICES = {
+    './usr/share/doc/trivium/copyright': 'trivium deb copyright',
+    './usr/share/doc/trivium/LICENSE': 'trivium license',
+    './usr/lib/Trivium/LICENSE': 'trivium license',
+    './usr/lib/Trivium/THIRD_PARTY_LICENSES.txt': 'trivium third party notices',
+}
+
+
+def write_zip_entry(archive, name, content, mode=0o100644):
+    info = zipfile.ZipInfo(name)
+    info.create_system = 3
+    info.external_attr = mode << 16
+    archive.writestr(info, content)
+
+
+def write_deb(path, entries=None):
+    entries = DEB_NOTICES if entries is None else entries
+    data_buffer = io.BytesIO()
+    with tarfile.open(fileobj=data_buffer, mode='w:gz') as archive:
+        for name, content in entries.items():
+            payload = content.encode()
+            info = tarfile.TarInfo(name)
+            info.size = len(payload)
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(payload))
+    members = [('debian-binary', b'2.0\n'), ('data.tar.gz', data_buffer.getvalue())]
+    package = bytearray(b'!<arch>\n')
+    for name, payload in members:
+        header = f'{name:<16}{0:<12}{0:<6}{0:<6}{"100644":<8}{len(payload):<10}`\n'.encode('ascii')
+        package.extend(header)
+        package.extend(payload)
+        if len(payload) % 2:
+            package.extend(b'\n')
+    path.write_bytes(bytes(package))
 
 
 class ReleaseAssets(unittest.TestCase):
@@ -31,6 +68,8 @@ class ReleaseAssets(unittest.TestCase):
             directory.mkdir(parents=True)
             for name in (binary, 'LICENSE', 'THIRD_PARTY_LICENSES.txt'):
                 (directory / name).write_text(artifact)
+            if artifact == 'trivium-deb':
+                write_deb(directory / binary)
         self.apps = {}
         for arch, label in [('arm64', 'arm64'), ('x86_64', 'x64')]:
             directory = self.artifacts / f'trivium-macos-{arch}'
@@ -38,12 +77,20 @@ class ReleaseAssets(unittest.TestCase):
             self.apps[label] = directory / f'trivium-macos-{arch}-v1.2.3.zip'
             self.write_app(label, '1.2.3')
 
-    def write_app(self, label, version):
+    def write_app(self, label, version, *, include_resources=True, include_signature=True,
+                  executable=True, binary=b'application', omit_resource=None):
         plist = {'CFBundleShortVersionString': version, 'CFBundleExecutable': 'Trivium'}
         with zipfile.ZipFile(self.apps[label], 'w') as archive:
-            archive.writestr('Trivium.app/Contents/Info.plist', plistlib.dumps(plist))
-            archive.writestr('Trivium.app/Contents/MacOS/Trivium', label)
-            archive.writestr('Trivium.app/Contents/_CodeSignature/CodeResources', 'signature')
+            write_zip_entry(archive, 'Trivium.app/Contents/Info.plist', plistlib.dumps(plist))
+            write_zip_entry(archive, 'Trivium.app/Contents/MacOS/Trivium', binary,
+                            0o100755 if executable else 0o100644)
+            if include_signature:
+                write_zip_entry(archive, 'Trivium.app/Contents/_CodeSignature/CodeResources', 'signature')
+            if include_resources:
+                if omit_resource != 'LICENSE':
+                    write_zip_entry(archive, 'Trivium.app/Contents/Resources/LICENSE', 'license')
+                if omit_resource != 'THIRD_PARTY_LICENSES.txt':
+                    write_zip_entry(archive, 'Trivium.app/Contents/Resources/THIRD_PARTY_LICENSES.txt', 'notices')
 
     def prepare(self):
         return subprocess.run([sys.executable, str(SCRIPT), '1.2.3'], cwd=self.root, capture_output=True, text=True)
@@ -53,7 +100,8 @@ class ReleaseAssets(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         output = self.root / 'release-assets'
         self.assertEqual(len(list(output.iterdir())), 9)
-        self.assertEqual((output / 'trivium-linux-x64-v1.2.3.deb').read_text(), 'trivium-deb')
+        deb_source = self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb'
+        self.assertEqual((output / 'trivium-linux-x64-v1.2.3.deb').read_bytes(), deb_source.read_bytes())
         for label, source in self.apps.items():
             self.assertEqual((output / f'trivium-macos-{label}-v1.2.3.zip').read_bytes(), source.read_bytes())
         for artifact, (binary, label) in BINARIES.items():
@@ -74,6 +122,50 @@ class ReleaseAssets(unittest.TestCase):
         result = self.prepare()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Missing binary or license', result.stderr)
+
+    def test_rejects_missing_macos_license_resources(self):
+        for missing in ('LICENSE', 'THIRD_PARTY_LICENSES.txt'):
+            with self.subTest(missing=missing):
+                shutil.rmtree(self.root / 'release-assets', ignore_errors=True)
+                for label in self.apps:
+                    self.write_app(label, '1.2.3', omit_resource=missing)
+                result = self.prepare()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'Resources/{missing}', result.stderr)
+
+    def test_rejects_non_executable_macos_binary(self):
+        self.write_app('arm64', '1.2.3', executable=False)
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('not executable', result.stderr)
+
+    def test_rejects_empty_macos_binary(self):
+        self.write_app('x64', '1.2.3', binary=b'')
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('application executable', result.stderr)
+
+    def test_rejects_missing_macos_code_signature(self):
+        self.write_app('arm64', '1.2.3', include_signature=False)
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('_CodeSignature/CodeResources', result.stderr)
+
+    def test_rejects_deb_missing_copyright_notice(self):
+        entries = dict(DEB_NOTICES)
+        del entries['./usr/share/doc/trivium/copyright']
+        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb', entries)
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('usr/share/doc/trivium/copyright', result.stderr)
+
+    def test_rejects_deb_missing_resource_notice(self):
+        entries = dict(DEB_NOTICES)
+        del entries['./usr/lib/Trivium/THIRD_PARTY_LICENSES.txt']
+        write_deb(self.artifacts / 'trivium-deb' / 'Trivium_1.2.3_amd64.deb', entries)
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('usr/lib/Trivium/THIRD_PARTY_LICENSES.txt', result.stderr)
 
 
 if __name__ == '__main__':

@@ -1,6 +1,22 @@
 name: Linux build
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/debian.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'LICENSE'
+      - 'THIRD_PARTY_LICENSES.txt'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'rust-toolchain.toml'
+      - 'scripts/**'
+      - 'src-tauri/Cargo.toml'
+      - 'src-tauri/build.rs'
+      - 'src-tauri/capabilities/**'
+      - 'src-tauri/icons/**'
+      - 'src-tauri/tauri*.conf.json'
   workflow_dispatch:
   workflow_call:
 
@@ -40,12 +56,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ steps.rust.outputs.version }}
-          components: clippy,rustfmt
+          components: clippy,rust-docs,rustfmt
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: 'src-tauri -> ../target'
+          workspaces: '. -> target'
           key: ubuntu-22.04
 
       - name: Install Tauri system dependencies
@@ -61,7 +77,7 @@ jobs:
           bash scripts/check_rust_size.sh
           cargo clippy --locked -p trivium-engine --all-targets -- -D warnings
           cargo test --locked -p trivium-engine
-          cargo run --locked -p trivium-engine --bin export_contracts -- --check
+          npm run contracts:check
           npm run lint
           npm run lint:test
           npm run test:ui
@@ -71,6 +87,25 @@ jobs:
 
       - name: Build deb and AppImage bundles
         run: npm run tauri build -- --bundles deb,appimage
+
+      - name: Verify Debian package license notices
+        run: |
+          app_version=$(node -p "require('./package.json').version")
+          shopt -s nullglob
+          debs=(target/release/bundle/deb/*_"$app_version"_*.deb)
+          test "${#debs[@]}" -eq 1
+          dpkg-deb -I "${debs[0]}"
+          contents=$(dpkg-deb -c "${debs[0]}")
+          for path in \
+            usr/share/doc/trivium/copyright \
+            usr/share/doc/trivium/LICENSE \
+            usr/lib/Trivium/LICENSE \
+            usr/lib/Trivium/THIRD_PARTY_LICENSES.txt; do
+            grep -Fq "./$path" <<< "$contents" || {
+              echo "::error::Debian package is missing $path"
+              exit 1
+            }
+          done
 
       - name: Build standalone CLI
         run: cargo build --locked --release -p trivium-engine --bin trivium-cli

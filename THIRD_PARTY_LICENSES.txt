@@ -1,8 +1,15 @@
 Trivium third-party copyright notices and license terms
 Cargo.lock SHA256: 9694625bf6e39687c48534d5d1d7bf3bdbe5639afbe6c24ef99f2256b86d2b76
+Cargo.toml SHA256: a8388510e66d6ad95e8af4d319fdf35dad8f6df0c2f1e1aa78dfb49a9ba04a57
+crates/engine/Cargo.toml SHA256: 6ee2f0179af947b67ae11ed84cb205183e82b58702e098915eb687e0cfd0c342
 package-lock.json SHA256: 2857e1f61e1013b408a2e835d06ebfad8b7004cf5a7ef0283f9c8a3d902209bb
-rust-toolchain.toml SHA256: f715f440167e20fd8ea9afa0498c3d1ab80174cfcb8cbc895f106a34d907a1e1
+package.json SHA256: aaa3f8ce6a3fac882391b9e8aca695d33bd2be38aaed16550c75567994f37d04
+rust-toolchain.toml SHA256: 07edf4c8bead04c6e46f3241bd1bfcf111a599e1000c1df3f75993944287aece
+scripts/license_overrides.json SHA256: 0696a94fdaaf75bdbbcb87927cab538cba628f372a3b86afece4c7a9dc88cbbf
+scripts/third_party_licenses.py SHA256: 18bf39c5d82f67b65f913cfc8082875389854acbeaca0bb6079d2e5ee980660b
+src-tauri/Cargo.toml SHA256: dc8db4954dbd3a7f8d9bed2218795e3b21521165733050d2ece9296314a5bdba
 Rust targets: x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, aarch64-apple-darwin, x86_64-apple-darwin
+Body SHA256: 051b61d532b5fc7dc0a8c31fa6aa696c005f8c3b18f1b25347ec223d93c7a9f1
 Includes Rust dependencies (including build tools) and npm production dependencies.
 License alternatives are reproduced as supplied; inclusion does not imply that every component is used on every platform.
 Source archives are available from https://crates.io/crates/<name>/<version> and https://www.npmjs.com/package/<name>/v/<version>.
