@@ -2,7 +2,7 @@
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 use tauri::{DragDropEvent, Emitter, Manager, Window};
@@ -19,55 +19,19 @@ pub enum ImportFailure {
     Other(String),
 }
 
-const MAX_DROPPED_SOURCES: usize = 256;
-
 #[derive(Default)]
-struct DroppedSourceGrants {
-    paths: HashSet<PathBuf>,
-    order: VecDeque<PathBuf>,
-}
-
-impl DroppedSourceGrants {
-    fn grant(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
-        for path in paths {
-            if self.paths.insert(path.clone()) {
-                self.order.push_back(path);
-                while self.paths.len() > MAX_DROPPED_SOURCES {
-                    let Some(oldest) = self.order.pop_front() else {
-                        break;
-                    };
-                    self.paths.remove(&oldest);
-                }
-            }
-        }
-    }
-
-    fn contains(&self, path: &Path) -> bool {
-        self.paths.contains(path)
-    }
-
-    fn consume(&mut self, path: &Path) {
-        if self.paths.remove(path) {
-            self.order.retain(|granted| granted != path);
-        }
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.paths.len()
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct DroppedSources(Mutex<DroppedSourceGrants>);
+pub(crate) struct DroppedSources(Mutex<HashMap<String, PathBuf>>);
 
 impl DroppedSources {
-    fn allows(&self, path: &Path) -> bool {
-        self.0.lock().contains(path)
+    fn allows(&self, original: &str, canonical: &Path) -> bool {
+        self.0
+            .lock()
+            .get(original)
+            .is_some_and(|path| path == canonical)
     }
 
-    fn consume(&self, path: &Path) {
-        self.0.lock().consume(path);
+    fn consume(&self, original: &str) {
+        self.0.lock().remove(original);
     }
 }
 
@@ -97,21 +61,12 @@ fn eligible_drop_file(path: &Path) -> Option<(String, PathBuf)> {
 
 fn classify_dragged_files(paths: &[PathBuf]) -> (Vec<(String, PathBuf)>, usize) {
     let mut seen = HashSet::new();
-    let mut files = Vec::new();
-    let mut ignored = 0;
-    for path in paths {
-        if !seen.insert(path.as_os_str()) {
-            continue;
-        }
-        if files.len() >= MAX_DROPPED_SOURCES {
-            ignored += 1;
-            continue;
-        }
-        match eligible_drop_file(path) {
-            Some(file) => files.push(file),
-            None => ignored += 1,
-        }
-    }
+    let files: Vec<_> = paths
+        .iter()
+        .filter(|path| seen.insert(path.as_os_str()))
+        .filter_map(|path| eligible_drop_file(path))
+        .collect();
+    let ignored = seen.len() - files.len();
     (files, ignored)
 }
 
@@ -127,8 +82,8 @@ impl DroppedSources {
             }
             DragDropEvent::Drop { paths, .. } => {
                 let (files, ignored) = classify_dragged_files(paths);
-                let (paths, canonical): (Vec<_>, Vec<_>) = files.into_iter().unzip();
-                self.0.lock().grant(canonical);
+                let paths = files.iter().map(|(path, _)| path.clone()).collect();
+                self.0.lock().extend(files);
                 FileDropEvent::Drop { paths, ignored }
             }
             DragDropEvent::Over { .. } => FileDropEvent::Over,
@@ -154,12 +109,12 @@ fn selected_input(path: &str, allowed: impl FnOnce(&Path) -> bool) -> Result<Pat
 
 pub(super) fn data_path(app: &tauri::AppHandle, path: &str) -> Result<PathBuf, AppError> {
     selected_input(path, |file| {
-        app.fs_scope().is_allowed(file) || app.state::<DroppedSources>().allows(file)
+        app.fs_scope().is_allowed(file) || app.state::<DroppedSources>().allows(path, file)
     })
     .map_err(AppError::InvalidImportSource)
 }
 
-pub(super) fn consume_drop(app: &tauri::AppHandle, path: &Path) {
+pub(super) fn consume_drop(app: &tauri::AppHandle, path: &str) {
     app.state::<DroppedSources>().consume(path);
 }
 
@@ -207,10 +162,7 @@ mod tests {
             serde_json::to_value(hover).unwrap(),
             serde_json::json!({ "type": "enter", "supported": 2, "ignored": 3 })
         );
-        assert!(
-            drops.0.lock().paths.is_empty(),
-            "Hover must not grant access"
-        );
+        assert!(drops.0.lock().is_empty(), "Hover must not grant access");
         std::fs::remove_file(&removed).unwrap();
         let drop = drops.event(&DragDropEvent::Drop { paths, position });
         assert_eq!(
@@ -225,31 +177,18 @@ mod tests {
             (&dotfile, false),
         ] {
             assert_eq!(
-                selected_input(path.to_str().unwrap(), |p| drops.allows(p)).is_ok(),
+                selected_input(path.to_str().unwrap(), |p| drops
+                    .allows(path.to_str().unwrap(), p))
+                .is_ok(),
                 allowed
             );
         }
         assert!(selected_input(directory.to_str().unwrap(), |_| true).is_err());
         let canonical = file.canonicalize().unwrap();
-        drops.consume(&canonical);
-        assert!(!drops.allows(&canonical));
+        let original = file.to_str().unwrap();
+        assert!(!drops.allows(original, &sibling.canonicalize().unwrap()));
+        drops.consume(original);
+        assert!(!drops.allows(original, &canonical));
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn grants_are_bounded_and_consumed_after_success() {
-        let mut grants = DroppedSourceGrants::default();
-        let paths: Vec<_> = (0..=MAX_DROPPED_SOURCES + 1)
-            .map(|index| PathBuf::from(format!("/synthetic/{index}.csv")))
-            .collect();
-        grants.grant(paths.clone());
-        assert_eq!(grants.len(), MAX_DROPPED_SOURCES);
-        assert!(!grants.contains(&paths[0]));
-        assert!(!grants.contains(&paths[1]));
-        assert!(grants.contains(&paths[2]));
-        assert!(grants.contains(paths.last().unwrap()));
-        grants.consume(paths.last().unwrap());
-        assert!(!grants.contains(paths.last().unwrap()));
-        assert_eq!(grants.len(), MAX_DROPPED_SOURCES - 1);
     }
 }

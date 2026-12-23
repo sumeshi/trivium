@@ -148,9 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn json_limits_are_fixed_and_unknown_kinds_are_rejected() {
-        assert_eq!(ImportTextKind::Theme.limit(), 64 * 1024);
-        assert_eq!(ImportTextKind::Pattern.limit(), 256 * 1024);
+    fn imports_use_the_engine_limits_and_reject_unknown_kinds() {
         assert_eq!(ImportTextKind::Theme.limit(), MAX_THEME_BYTES);
         assert_eq!(ImportTextKind::Pattern.limit(), MAX_FORMAT_BYTES);
         assert!(serde_json::from_str::<ImportTextKind>("\"other\"").is_err());

@@ -123,3 +123,33 @@ fn symlinked_trash_root_preserves_the_saved_case() {
     assert!(fs::read_dir(&outside).unwrap().next().is_none());
     assert_eq!(fs::read(&source).unwrap(), b"id,value\n1,keep\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn replacing_projects_root_after_startup_cannot_redirect_imports_or_deletions() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    let store = ProjectsStore::new(workspace.clone()).unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, b"id,value\n1,keep\n").unwrap();
+    let project = create_project(&store, crate::common::import_payload(&source)).unwrap();
+    let outside = root.path().join("outside");
+    let projects = workspace.join("projects");
+    fs::rename(&projects, &outside).unwrap();
+    symlink(&outside, &projects).unwrap();
+
+    assert!(create_project(&store, crate::common::import_payload(&source)).is_err());
+    assert!(delete_project(
+        &store,
+        ProjectRequest {
+            project_id: project.meta.id
+        }
+    )
+    .is_err());
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+    assert!(outside
+        .join(project.meta.id.to_string())
+        .join("data.parquet")
+        .is_file());
+}

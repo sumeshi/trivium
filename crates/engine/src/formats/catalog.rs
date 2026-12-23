@@ -91,25 +91,18 @@ fn builtins() -> Result<&'static [FormatDefinition], AppError> {
 }
 
 fn directory(root: &Path, create: bool) -> Result<bool, AppError> {
-    if create {
-        return crate::store::ensure_ordinary_directory(root)
-            .map(|()| true)
-            .map_err(|failure| {
-                if failure.kind() == std::io::ErrorKind::InvalidInput {
-                    error("The formats directory must be an ordinary directory.")
-                } else {
-                    AppError::Other(failure.into())
-                }
-            });
-    }
-    match fs::symlink_metadata(root) {
-        Ok(metadata) if metadata.file_type().is_dir() => Ok(true),
-        Ok(_) => Err(error(
-            "The formats directory must be an ordinary directory.",
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(AppError::Other(error.into())),
-    }
+    let result = if create {
+        crate::store::ensure_ordinary_directory(root).map(|()| true)
+    } else {
+        crate::store::ordinary_directory_exists(root)
+    };
+    result.map_err(|failure| {
+        if failure.kind() == std::io::ErrorKind::InvalidInput {
+            error("The formats directory must be an ordinary directory.")
+        } else {
+            AppError::Other(failure.into())
+        }
+    })
 }
 
 fn custom_paths(root: &Path) -> Result<Vec<PathBuf>, AppError> {

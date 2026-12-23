@@ -1,7 +1,5 @@
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 use anyhow::Context;
 use chrono::Utc;
@@ -16,26 +14,18 @@ use crate::{
     store::ProjectsStore,
 };
 
-use sha2::{Digest, Sha256};
-
 use super::{derived_csv::GeneratedColumns, query::cache_remove_project};
 pub mod datetime_format;
 mod load;
 mod parse;
 mod profile;
+mod source;
 mod temporary;
 
 pub use load::{load_column_kinds_with_job, load_project, load_project_with_job};
 pub(super) use profile::cached_column_kind;
 use profile::save_import_profile;
 pub use temporary::is_temporary_project;
-
-/// Fixed-size streaming buffer. The whole source is never held in memory just
-/// to compute the hash.
-const HASH_BUFFER_SIZE: usize = 64 * 1024;
-/// Name of the copied source inside the staging directory. The parsers read
-/// these bytes, so the hash and the parsed content are the same snapshot.
-const STAGED_SOURCE_FILE: &str = "source";
 
 /// Removes an in-progress staging directory on every exit path, including a
 /// panic. It is disarmed only after the completed directory has been renamed
@@ -67,149 +57,6 @@ impl Drop for StagingDir {
             let _ = fs::remove_dir_all(&self.path);
         }
     }
-}
-
-fn source_changed() -> AppError {
-    AppError::Message("Source file changed during import. Try again.".into())
-}
-
-fn source_identity(path: &Path) -> std::io::Result<same_file::Handle> {
-    same_file::Handle::from_file(crate::source_file::open_regular(path)?)
-}
-
-/// Canonical path and file identity captured from one opened source handle.
-/// Metadata always uses this snapshot instead of resolving the original path
-/// again after copying.
-struct SourceSnapshot {
-    canonical_path: PathBuf,
-    identity: same_file::Handle,
-    len: u64,
-    modified: Option<SystemTime>,
-    #[cfg(unix)]
-    ctime: (i64, i64),
-}
-
-impl SourceSnapshot {
-    fn capture(source: &Path) -> Result<(Self, File), AppError> {
-        let canonical_path = fs::canonicalize(source)
-            .map_err(|e| AppError::Message(format!("Failed to open file: {}", e)))?;
-        let input = crate::source_file::open_regular(&canonical_path)
-            .map_err(|e| AppError::Message(format!("Failed to open file: {}", e)))?;
-        let metadata = input
-            .metadata()
-            .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-        let identity = same_file::Handle::from_file(
-            input
-                .try_clone()
-                .map_err(|e| AppError::Message(format!("Failed to open file: {}", e)))?,
-        )
-        .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-        Ok((
-            Self {
-                canonical_path,
-                identity,
-                len: metadata.len(),
-                modified: metadata.modified().ok(),
-                #[cfg(unix)]
-                ctime: {
-                    use std::os::unix::fs::MetadataExt;
-                    (metadata.ctime(), metadata.ctime_nsec())
-                },
-            },
-            input,
-        ))
-    }
-
-    fn matches(&self, metadata: &fs::Metadata) -> bool {
-        if metadata.len() != self.len {
-            return false;
-        }
-        if let (Some(before), Ok(after)) = (self.modified, metadata.modified()) {
-            if before != after {
-                return false;
-            }
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            if (metadata.ctime(), metadata.ctime_nsec()) != self.ctime {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn verify(&self) -> Result<(), AppError> {
-        let current = self
-            .identity
-            .as_file()
-            .metadata()
-            .map_err(|e| AppError::Message(format!("Failed to read file metadata: {}", e)))?;
-        if !self.matches(&current) {
-            return Err(source_changed());
-        }
-        match source_identity(&self.canonical_path) {
-            Ok(identity) if identity == self.identity => Ok(()),
-            _ => Err(source_changed()),
-        }
-    }
-}
-
-struct CopiedSource {
-    path: PathBuf,
-    snapshot: SourceSnapshot,
-    sha256: String,
-    size: u64,
-}
-
-/// Copies the source into the staging directory while hashing the same bytes
-/// with a fixed-size buffer. The source itself is opened read-only and is
-/// never modified or moved.
-fn copy_source_and_hash(
-    source: &Path,
-    destination: &Path,
-    job: &JobContext,
-) -> Result<CopiedSource, AppError> {
-    job.check_cancelled()?;
-    let (snapshot, mut input) = SourceSnapshot::capture(source)?;
-
-    let mut output = File::create(destination)
-        .map_err(|e| AppError::Message(format!("Failed to create temporary import file: {}", e)))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; HASH_BUFFER_SIZE];
-    let mut size = 0u64;
-    loop {
-        job.check_cancelled()?;
-        let read = input
-            .read(&mut buffer)
-            .map_err(|e| AppError::Message(format!("Failed to read file: {}", e)))?;
-        if read == 0 {
-            break;
-        }
-        output.write_all(&buffer[..read]).map_err(|e| {
-            AppError::Message(format!("Failed to write temporary import file: {}", e))
-        })?;
-        hasher.update(&buffer[..read]);
-        size += read as u64;
-        job.report_progress(size, Some(snapshot.len), Some("Copying source".into()));
-    }
-    job.check_cancelled()?;
-    drop(output);
-
-    // Detect a source that changed between the copy start and end. The parser
-    // reads the copied bytes, so a changed source must not be recorded as the
-    // imported snapshot.
-    snapshot.verify()?;
-    if size != snapshot.len {
-        return Err(source_changed());
-    }
-
-    Ok(CopiedSource {
-        path: destination.to_path_buf(),
-        snapshot,
-        sha256: format!("{:x}", hasher.finalize()),
-        size,
-    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -334,7 +181,7 @@ fn create_project_impl(
         .context("failed to create import workspace")?;
     let mut staging = StagingDir::create(store.staging_dir(&project_id))?;
     job.report_progress(0, Some(4), Some("Copying source".into()));
-    let copied = copy_source_and_hash(source, &staging.path().join(STAGED_SOURCE_FILE), job)?;
+    let copied = source::copy(source, staging.path(), job)?;
     job.check_cancelled()?;
 
     // Parse the copied snapshot, not the source path, so the hash recorded in
@@ -406,8 +253,6 @@ fn create_project_impl(
     }
     job.check_cancelled()?;
 
-    // The source path and hash describe the same opened file snapshot.
-    copied.snapshot.verify()?;
     let mut metadata = ProjectMeta {
         id: project_id,
         name: source_path
@@ -469,6 +314,7 @@ fn create_project_impl(
     job.check_cancelled()?;
     copied.snapshot.verify()?;
 
+    store.checked_projects_root()?;
     let project_dir = store.project_dir(&project_id);
     if project_dir.exists() {
         return Err(AppError::Message(format!(
@@ -517,6 +363,7 @@ pub fn save_project_description(
 
 /// Removes a project directory and clears related caches.
 pub fn delete_project(store: &ProjectsStore, request: ProjectRequest) -> Result<(), AppError> {
+    store.checked_projects_root()?;
     let Some(meta) = store
         .try_find(&request.project_id)
         .map_err(AppError::from)?

@@ -93,6 +93,10 @@ fn damaged_or_missing_project_metadata_does_not_block_unrelated_outputs() {
         "{error}"
     );
     fs::remove_file(&source).unwrap();
+    assert_eq!(
+        validate_destination(&source, &fixture.store, true).unwrap(),
+        PublishMode::CreateNew
+    );
     assert!(validate_destination(&output, &fixture.store, true).is_ok());
     fs::remove_dir_all(fixture.store.project_dir(&project.meta.id)).unwrap();
     assert!(validate_destination(&output, &fixture.store, true).is_ok());

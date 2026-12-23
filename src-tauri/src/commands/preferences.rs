@@ -32,25 +32,28 @@ impl Preference {
     }
 }
 
-fn ordinary_path_exists(path: &Path, directory: bool) -> Result<bool, AppError> {
+fn preference_error(error: io::Error) -> AppError {
+    if error.kind() == io::ErrorKind::InvalidInput {
+        AppError::Message("Unexpected file type in application preferences.".into())
+    } else {
+        AppError::Other(error.into())
+    }
+}
+
+fn ordinary_file_exists(path: &Path) -> Result<bool, AppError> {
     match fs::symlink_metadata(path) {
-        Ok(metadata)
-            if (directory && metadata.file_type().is_dir())
-                || (!directory && metadata.file_type().is_file()) =>
-        {
-            Ok(true)
-        }
-        Ok(_) => Err(AppError::Message(
-            "Unexpected file type in application preferences.".into(),
-        )),
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Ok(_) => Err(preference_error(io::ErrorKind::InvalidInput.into())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(AppError::Other(error.into())),
+        Err(error) => Err(preference_error(error)),
     }
 }
 
 fn read(directory: &Path, key: Preference) -> Result<Option<String>, AppError> {
     let path = directory.join(key.filename());
-    if !ordinary_path_exists(directory, true)? || !ordinary_path_exists(&path, false)? {
+    if !trivium_engine::store::ordinary_directory_exists(directory).map_err(preference_error)?
+        || !ordinary_file_exists(&path)?
+    {
         return Ok(None);
     }
     let bytes = read_bounded(&path, MAX_PREFERENCE_BYTES).map_err(AppError::Message)?;
@@ -66,17 +69,9 @@ fn write(directory: &Path, key: Preference, text: &str) -> Result<(), AppError> 
             "Preferences must contain at most 4 KiB of valid JSON.".into(),
         ));
     }
-    if !ordinary_path_exists(directory, true)? {
-        trivium_engine::store::ensure_ordinary_directory(directory).map_err(|error| {
-            if error.kind() == io::ErrorKind::InvalidInput {
-                AppError::Message("Unexpected file type in application preferences.".into())
-            } else {
-                AppError::Other(error.into())
-            }
-        })?;
-    }
+    trivium_engine::store::ensure_ordinary_directory(directory).map_err(preference_error)?;
     let path = directory.join(key.filename());
-    ordinary_path_exists(&path, false)?;
+    ordinary_file_exists(&path)?;
     write_file_atomic(&path, text.as_bytes()).map_err(AppError::Other)
 }
 

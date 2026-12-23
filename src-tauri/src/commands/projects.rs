@@ -40,7 +40,7 @@ pub async fn create_project(
             let result =
                 ops::projects::create_project_from_path_with_job(&store, &payload, &source, &job);
             if result.is_ok() {
-                super::source_access::consume_drop(&app, &source);
+                super::source_access::consume_drop(&app, &payload.path);
             }
             result
         });
