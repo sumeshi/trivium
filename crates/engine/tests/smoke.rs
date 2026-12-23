@@ -1,11 +1,13 @@
 //! End-to-end smoke test over the engine ops, without any GUI:
 //! create -> query -> annotate -> IOC definitions -> export -> re-import -> delete.
 //!
-//! Most fixtures are inline. Gap and duplicate checks also call python3.
+//! Most fixtures are inline; duplicate and time-gap fixtures are generated
+//! deterministically in Rust.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
+
+use chrono::{Duration, NaiveDate};
 use trivium_engine::annotation::AnnotationPatch;
 use trivium_engine::ops::rows::QueryFilters;
 
@@ -349,34 +351,8 @@ fn nanosecond_integer_is_not_rounded() {
     assert_eq!(cell, exact, "value was rounded");
 }
 
-fn python_missing_unique(csv: &Path) -> serde_json::Value {
-    let script = r#"
-import csv, json, sys
-with open(sys.argv[1], newline="") as handle:
-    rows = list(csv.DictReader(handle))
-out = {}
-for column in rows[0].keys():
-    values = [row[column] for row in rows]
-    present = [value for value in values if value is not None]
-    out[column] = {"missing": values.count(None), "unique": len(set(present))}
-print(json.dumps(out))
-"#;
-    let output = Command::new("python3")
-        .arg("-c")
-        .arg(script)
-        .arg(csv)
-        .output()
-        .expect("python3");
-    assert!(
-        output.status.success(),
-        "python3 failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("python json")
-}
-
 #[test]
-fn column_stats_match_python_counts() {
+fn column_stats_match_expected_counts() {
     let (root, store) = common::workspace();
     let csv = root.path().join("stats.csv");
     let mut body = String::from("user,event,note,token\n");
@@ -402,7 +378,13 @@ fn column_stats_match_python_counts() {
         body.push_str(&format!("{user},{event},{note},{token}\n"));
     }
     fs::write(&csv, body).expect("failed to write stats csv");
-    let expected = python_missing_unique(&csv);
+    // Empty strings are present values, not missing ones.
+    let expected: [(&str, u64, u64); 4] = [
+        ("user", 0, 3),
+        ("event", 0, 3),
+        ("note", 0, 2),
+        ("token", 0, 29),
+    ];
 
     let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
@@ -433,17 +415,12 @@ fn column_stats_match_python_counts() {
             },
         )
         .expect("stats");
-        let want = &expected[*name];
-        assert_eq!(
-            stats.missing,
-            want["missing"].as_u64().expect("missing"),
-            "{name} missing"
-        );
-        assert_eq!(
-            stats.unique,
-            want["unique"].as_u64().expect("unique"),
-            "{name} unique"
-        );
+        let &(_, missing, unique) = expected
+            .iter()
+            .find(|(expected_name, _, _)| expected_name == name)
+            .expect("expected counts");
+        assert_eq!(stats.missing, missing, "{name} missing");
+        assert_eq!(stats.unique, unique, "{name} unique");
     }
 
     let user = ops::stats::column_stats(
@@ -579,55 +556,24 @@ fn duplicate_rows_keep_every_occurrence() {
     .is_err());
 }
 
-fn python_duplicate_counts(csv: &Path) -> serde_json::Value {
-    let script = r#"
-import csv, json, sys
-from collections import Counter
-with open(sys.argv[1], newline="") as handle:
-    rows = list(csv.DictReader(handle))
-keys = [(row["user"], row["proc"]) for row in rows]
-counts = Counter(keys)
-print(json.dumps({
-    "rows": len(rows),
-    "duplicates": sum(1 for key in keys if counts[key] > 1),
-    "unique": sum(1 for key in keys if counts[key] == 1),
-}))
-"#;
-    let output = Command::new("python3")
-        .arg("-c")
-        .arg(script)
-        .arg(csv)
-        .output()
-        .expect("python3");
-    assert!(
-        output.status.success(),
-        "python3 failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("python json")
-}
-
 #[test]
 fn duplicate_rows_match_fixture_duplicates() {
     let (root, store) = common::workspace();
     let csv = root.path().join("fixture.csv");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gen_fixture.py");
-    let status = Command::new("python3")
-        .arg(&script)
-        .args(["--rows", "1000", "--seed", "42", "--out"])
-        .arg(&csv)
-        .status()
-        .expect("python3");
-    assert!(status.success(), "gen_fixture failed");
-    let expected = python_duplicate_counts(&csv);
-    let expected_rows = expected["rows"].as_u64().expect("rows");
-    let expected_dupes = expected["duplicates"].as_u64().expect("duplicates");
-    let expected_unique = expected["unique"].as_u64().expect("unique");
-    assert_eq!(expected_rows, 1000);
-    assert!(
-        expected_dupes > 0,
-        "fixture produced no duplicate user/proc keys"
-    );
+    // 1000 rows: 200 user/proc keys repeated three times, then 400 unique keys.
+    let mut body = String::from("user,proc\n");
+    for key in 0..200 {
+        for _ in 0..3 {
+            body.push_str(&format!("user{key:03},proc{}\n", key % 4));
+        }
+    }
+    for index in 0..400 {
+        body.push_str(&format!("solo{index:03},proc{}\n", index % 4));
+    }
+    fs::write(&csv, body).expect("failed to write duplicate fixture");
+    let expected_rows: u64 = 1000;
+    let expected_dupes: u64 = 600;
+    let expected_unique: u64 = 400;
     assert_eq!(expected_dupes + expected_unique, expected_rows);
 
     let id = common::import(&store, &csv);
@@ -924,61 +870,33 @@ fn histogram_range_counts_outside_values() {
     assert!(reversed.is_err());
 }
 
-fn python_fixture_gaps(csv: &Path) -> serde_json::Value {
-    let script = r#"
-import csv, json, sys
-from datetime import datetime
-
-def parse(value):
-    # Python < 3.11 rejects fractional seconds longer than 6 digits, and the
-    # fixture alternates 3-digit (ms) and 9-digit (ns) fractions.
-    if "." in value:
-        head, fraction = value.split(".", 1)
-        value = head + "." + fraction[:6]
-    return datetime.fromisoformat(value)
-
-with open(sys.argv[1], newline="") as handle:
-    times = [parse(row["ts"]) for row in csv.DictReader(handle)]
-gaps = []
-sessions = 1 if times else 0
-for left, right in zip(times, times[1:]):
-    if (right - left).total_seconds() >= 60:
-        gaps.append((right - left).total_seconds())
-        sessions += 1
-print(json.dumps({
-    "rows": len(times),
-    "gaps": len(gaps),
-    "min_gap": min(gaps) if gaps else 0,
-    "sessions": sessions,
-}))
-"#;
-    let output = Command::new("python3")
-        .arg("-c")
-        .arg(script)
-        .arg(csv)
-        .output()
-        .expect("python3");
-    assert!(
-        output.status.success(),
-        "python3 failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("python json")
-}
-
 #[test]
 fn time_analysis_finds_fixture_gaps() {
     let (root, store) = common::workspace();
     let csv = root.path().join("fixture.csv");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/gen_fixture.py");
-    let status = Command::new("python3")
-        .arg(&script)
-        .args(["--rows", "300", "--seed", "42", "--out"])
-        .arg(&csv)
-        .status()
-        .expect("python3");
-    assert!(status.success(), "gen_fixture failed");
-    let expected = python_fixture_gaps(&csv);
+    let mut current = NaiveDate::from_ymd_opt(2024, 1, 1)
+        .expect("date")
+        .and_hms_opt(0, 0, 0)
+        .expect("midnight");
+    let mut body = String::from("ts\n");
+    for index in 0..300 {
+        if index == 100 || index == 200 {
+            current += Duration::minutes(37);
+        }
+        current += Duration::seconds(index % 10 + 1);
+        // Alternate millisecond and nanosecond (9-digit) fractional seconds.
+        let fraction = if index % 2 == 0 { "000" } else { "000000000" };
+        body.push_str(&format!(
+            "{}.{}\n",
+            current.format("%Y-%m-%dT%H:%M:%S"),
+            fraction
+        ));
+    }
+    fs::write(&csv, body).expect("failed to write gap fixture");
+    let expected_rows: u64 = 300;
+    let expected_gaps: u64 = 2;
+    let expected_sessions: u64 = 3;
+
     let id = common::import(&store, &csv);
     let ids = common::column_ids(&store, id);
     let ts_id = common::id(&ids, "ts");
@@ -996,19 +914,13 @@ fn time_analysis_finds_fixture_gaps() {
         },
     )
     .expect("time analysis");
-    assert_eq!(
-        analysis.gaps.len() as u64,
-        expected["gaps"].as_u64().expect("gaps")
-    );
+    assert_eq!(analysis.gaps.len() as u64, expected_gaps);
     assert!(analysis.gaps.len() >= 2);
     assert!(analysis.gaps.iter().all(|gap| gap.count >= 37 * 60));
-    assert_eq!(
-        analysis.sessions.len() as u64,
-        expected["sessions"].as_u64().expect("sessions")
-    );
+    assert_eq!(analysis.sessions.len() as u64, expected_sessions);
     assert_eq!(
         analysis.sessions.iter().map(|span| span.count).sum::<u64>(),
-        expected["rows"].as_u64().expect("rows")
+        expected_rows
     );
 }
 

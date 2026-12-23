@@ -1559,3 +1559,128 @@ fn compact_selection_checks_wide_json_schema_and_indices() {
     assert_eq!(cli.request("import", request(&[]))["ok"], false);
     cli.finish();
 }
+
+#[test]
+fn export_import_report_writes_complete_diagnostics_and_rejects_overwrite() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("damaged.jsonl");
+    fs::write(
+        &source,
+        format!("{}{{\"value\":\"kept\"}}\n", "not-json\n".repeat(3)),
+    )
+    .unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let imported = cli.call(
+        "import",
+        json!({"path": source, "importOptions": {"recover": true}}),
+    );
+    let id = imported["meta"]["id"].clone();
+    assert_eq!(imported["meta"]["import_report"]["issueCount"], 3);
+    assert_eq!(imported["meta"]["import_report"]["importedRecords"], 1);
+
+    let destination = root.path().join("import-report.jsonl");
+    let destination_text = destination.to_string_lossy().into_owned();
+    let result = cli.call(
+        "export_import_report",
+        json!({"projectId": id, "destination": destination_text}),
+    );
+    assert_eq!(
+        result,
+        json!({
+            "destination": destination_text,
+            "issuesWritten": 3,
+            "complete": true,
+        })
+    );
+    let report = fs::read_to_string(&destination).unwrap();
+    let entries: Vec<Value> = report
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("report line JSON"))
+        .collect();
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0]["type"], "summary");
+    assert_eq!(entries[0]["version"], 1);
+    assert_eq!(entries[0]["diagnosticsComplete"], true);
+    assert_eq!(entries[0]["project"]["id"], id);
+    assert_eq!(entries[0]["report"]["issues"], json!([]));
+    for (index, entry) in entries[1..].iter().enumerate() {
+        assert_eq!(entry["type"], "issue");
+        assert_eq!(entry["sourceRecord"], index + 1);
+        assert_eq!(entry["action"], "skipped");
+    }
+
+    let refused = cli.request(
+        "export_import_report",
+        json!({"projectId": id, "destination": destination_text, "allowOverwrite": false}),
+    );
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["error"]["code"], "operation_failed");
+    assert!(refused["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Overwrite confirmation required"));
+    assert_eq!(fs::read_to_string(&destination).unwrap(), report);
+
+    let missing_destination = root.path().join("missing-report.jsonl");
+    let missing = cli.request(
+        "export_import_report",
+        json!({
+            "projectId": Uuid::new_v4().to_string(),
+            "destination": missing_destination.to_string_lossy(),
+        }),
+    );
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["error"]["code"], "operation_failed");
+    assert!(missing["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Project not found"));
+    assert!(!missing_destination.exists());
+    cli.finish();
+}
+
+fn python_executable() -> std::ffi::OsString {
+    std::env::var_os("PYTHON").unwrap_or_else(|| {
+        if cfg!(windows) {
+            "python".into()
+        } else {
+            "python3".into()
+        }
+    })
+}
+
+#[test]
+fn automate_example_imports_and_searches_through_the_cli() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(
+        &source,
+        "user,event\nalice,login\nbob,logout\nalice,logout\n",
+    )
+    .unwrap();
+    let output = Command::new(python_executable())
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/automate.py"))
+        .arg("--cli")
+        .arg(env!("CARGO_BIN_EXE_trivium-cli"))
+        .arg("--workspace")
+        .arg(root.path().join("workspace"))
+        .arg("--source")
+        .arg(&source)
+        .arg("--search")
+        .arg("alice")
+        .output()
+        .expect("failed to run examples/automate.py");
+    assert!(
+        output.status.success(),
+        "examples/automate.py failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value =
+        serde_json::from_slice(&output.stdout).expect("automate.py emits query result JSON");
+    assert_eq!(result["total_filtered_rows"], 2);
+    let rows = result["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["row_index"], 0);
+    assert_eq!(rows[1]["row_index"], 2);
+    assert_eq!(rows[0]["cells"]["c000002"]["text"], "login");
+}
