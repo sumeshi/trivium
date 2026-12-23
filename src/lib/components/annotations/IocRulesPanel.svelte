@@ -85,9 +85,12 @@
         if (!path || !isCurrent()) return;
         const selected = Array.isArray(path) ? path[0] : path;
         if (operation === 'import') {
-          if (iocEditor.hasUnsavedChanges()) {
-            const replace = await confirm('Discard unsaved IOC rule changes and replace the saved rules with this CSV?', {
-              title: 'Replace IOC rules?', kind: 'warning', okLabel: 'Replace rules', cancelLabel: 'Keep changes',
+          const changed = iocEditor.hasUnsavedChanges();
+          if (changed || get(editorState).entries.length) {
+            const message = changed ? 'Discard unsaved IOC rule changes and replace the saved rules with this CSV?'
+              : 'Replace the saved IOC rules with this CSV?';
+            const replace = await confirm(message, {
+              title: 'Replace IOC rules?', kind: 'warning', okLabel: 'Replace rules', cancelLabel: changed ? 'Keep changes' : 'Keep rules',
             });
             if (!replace) return;
           }

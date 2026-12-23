@@ -3,6 +3,7 @@
 use std::{fs, path::Path};
 use trivium_engine::{
     error::AppError,
+    models::IocEntry,
     ops::{
         diff::{diff_projects, DiffProjectsPayload},
         export::{export_project, ExportProjectPayload},
@@ -47,7 +48,13 @@ fn output(
             store,
             ExportIocsPayload {
                 project_id: first,
-                entries: Some(Vec::new()),
+                entries: Some(vec![IocEntry {
+                    flag: "safe".into(),
+                    tag: "review".into(),
+                    query: "original".into(),
+                    cell: None,
+                    pending_apply: false,
+                }]),
                 destination,
                 allow_overwrite,
             },

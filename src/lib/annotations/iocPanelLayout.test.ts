@@ -30,6 +30,10 @@ for(const [action,chooser,command,path] of [
  mockIPC((name,args)=>{
   commands.push(name);
   if(name===chooser)return new Promise(resolve=>{resolvePicker=resolve;enterPicker();});
+  if(name==='plugin:dialog|message'){
+   assert.equal(args.title,'Replace IOC rules?');
+   return 'Replace rules';
+  }
   assert.equal(name,command);assert.equal(args.payload.projectId,owner);
   assert.equal(action==='export' ? args.payload.destination : args.payload.path,path);
   return new Promise(resolve=>{finishWork=()=>resolve(action==='import'?rules:undefined);enterWork();});
@@ -43,9 +47,18 @@ for(const [action,chooser,command,path] of [
  assert.equal(controls.blocksToolNavigation(),true);
  finishWork();await choosing;
  assert.equal(controls.blocksToolNavigation(),false);
- assert.deepEqual(commands,[chooser,command]);
+ assert.deepEqual(commands,action==='import'?[chooser,'plugin:dialog|message',command]:[chooser,command]);
 }
 const editor=workspace.iocEditor;
+const before=get(editor.state).entries;
+const declined=[];
+mockIPC(name=>{
+ declined.push(name);
+ return name==='plugin:dialog|open'?'/approved/import.csv':'Keep rules';
+});
+await panel.$capture_state().pick('import');
+assert.deepEqual(declined,['plugin:dialog|open','plugin:dialog|message']);
+assert.deepEqual(get(editor.state).entries,before);
 mockIPC(name=>{
  if(name==='plugin:dialog|open')throw new Error('Picker failed');
  assert.equal(name,'save_iocs');

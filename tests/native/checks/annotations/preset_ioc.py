@@ -19,15 +19,16 @@ from checks.annotations.cell_ioc import _assert_rule_saved, _assert_rule_switch,
 from checks.workspace.storage_responsiveness import _case_database
 
 
-def _picker(web, path: Path, *, output_kind: str | None = None, project_id: str | None = None) -> None:
+def _picker(web, path: Path, *, output_kind: str | None = None, project_id: str | None = None,
+            answer: str = "Replace rules") -> None:
     if output_kind:
         chosen = approve_test_output(web, path, output_kind, project_id)
         command = "choose_save_destination"
     else:
         chosen = approve_test_input(web, path)
         command = "plugin:dialog|open"
-    web.script("Object.assign(window.__presetIocPicker,{path:arguments[0],command:arguments[1]});",
-               str(chosen), command)
+    web.script("Object.assign(window.__presetIocPicker,{path:arguments[0],command:arguments[1],answer:arguments[2],messages:[]});",
+               str(chosen), command, answer)
 
 
 def _open_iocs(web) -> None:
@@ -167,14 +168,21 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
     web.results(3)
     assert web.script("""
       const previous=window.fetch;
-      window.__presetIocPicker={path:null,calls:[],restore:()=>{window.fetch=previous;}};
+      const picker=window.__presetIocPicker={path:null,calls:[],restore:()=>{window.fetch=previous;}};
+      const reply=value=>Promise.resolve(new Response(JSON.stringify(value),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
       window.fetch=function(input,options,...rest){
     """ + IPC_COMMAND_JS + """
-        if(name===window.__presetIocPicker.command&&window.__presetIocPicker.path!==null){
+        if(name==='plugin:dialog|message'||(name===picker.command&&picker.path!==null)){
           let args={};try{args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));}catch{}
-          window.__presetIocPicker.calls.push({name,args});
-          const path=window.__presetIocPicker.path;window.__presetIocPicker.path=null;
-          return Promise.resolve(new Response(JSON.stringify(path),{headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
+          if(name===picker.command){
+            picker.calls.push({name,args});
+            const path=picker.path;picker.path=null;
+            return reply(path);
+          }
+          if(args.title==='Replace IOC rules?'){
+            picker.messages.push(args.message);
+            return reply(picker.answer);
+          }
         }
         return previous.call(window,input,options,...rest);
       };return true;
@@ -293,6 +301,7 @@ def verify_presets_iocs(web, data, root: Path, evidence: Path, report: dict) -> 
         web.named("Import IOC rules", ".ioc-panel")
         wait_for(lambda: web.script("return document.querySelector('.ioc-panel [role=status]')?.textContent;"),
                  lambda text: text == "Rules imported.", "query CSV imports without changing annotations")
+        assert web.script("return window.__presetIocPicker.messages;") == ["Replace the saved IOC rules with this CSV?"]
         assert _rows(web, project_id) == original
         assert _rule_can_apply(web, 0) and not _rule_selected(web, 0), "Choose an imported rule before applying it"
         _assert_rule_switch(web, 0, False)

@@ -9,7 +9,7 @@ import uuid
 from fixture_cleanup import delete_fixture_project
 from checks.workspace.feedback import _settle
 from row_navigation import ELEMENT, open_project, wait_for
-from runtime import IPC_COMMAND_JS, context_click
+from runtime import context_click
 
 
 def _panel(web) -> None:
@@ -516,41 +516,22 @@ def verify_cell_iocs(web, data, root: Path, evidence: Path, report: dict, picker
             records = list(reader)
         assert len(records) == 1 and records[0]["value"] == raw and records[0]["column"] == "message" and records[0]["query"] == ""
         web.write('[aria-label="Rule value 1"]', "temporary unsaved edit")
-        web.script("""
-          const previous=window.fetch;
-          const state=window.__iocImportDecision={answer:'Keep changes',messages:[],restore:()=>{window.fetch=previous;}};
-          window.fetch=(input,options,...rest)=>{
-        """ + IPC_COMMAND_JS + """
-            if(name==='plugin:dialog|message'){
-              const args=JSON.parse(typeof options.body==='string'?options.body:new TextDecoder().decode(options.body));
-              if(args.title==='Replace IOC rules?'){
-                state.messages.push(args.message);
-                return Promise.resolve(new Response(JSON.stringify(state.answer),
-                  {headers:{'Tauri-Response':'ok','Content-Type':'application/json'}}));
-              }
-            }
-            return previous.call(window,input,options,...rest);
-          };
-        """)
-        try:
-            start = web.checkpoint()
-            picker(web, exported)
-            web.named("Import IOC rules", ".ioc-panel")
-            wait_for(lambda: web.script("""
-              const button=document.querySelector('[aria-label="Import IOC rules"]');
-              return window.__iocImportDecision.messages.length===1&&button&&!button.disabled;
-            """), bool, "keeping unsaved rules cancels the replacement")
-            assert not any(entry["name"] == "import_iocs" for entry in web.trace(after=start))
-            assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == "temporary unsaved edit"
-            assert saved_rules() == expected
-            web.script("window.__iocImportDecision.answer='Replace rules';")
-            picker(web, exported)
-            web.named("Import IOC rules", ".ioc-panel")
-            _notice(web, "Rules imported.")
-            messages = web.script("return window.__iocImportDecision.messages;")
-            assert len(messages) == 2 and all("unsaved IOC rule changes" in message for message in messages)
-        finally:
-            web.script("window.__iocImportDecision.restore();delete window.__iocImportDecision;")
+        start = web.checkpoint()
+        picker(web, exported, answer="Keep changes")
+        web.named("Import IOC rules", ".ioc-panel")
+        wait_for(lambda: web.script("""
+          const button=document.querySelector('[aria-label="Import IOC rules"]');
+          return window.__presetIocPicker.messages.length===1&&button&&!button.disabled;
+        """), bool, "keeping unsaved rules cancels the replacement")
+        assert not any(entry["name"] == "import_iocs" for entry in web.trace(after=start))
+        assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == "temporary unsaved edit"
+        assert saved_rules() == expected
+        assert "unsaved IOC rule changes" in web.script("return window.__presetIocPicker.messages[0];")
+        picker(web, exported)
+        web.named("Import IOC rules", ".ioc-panel")
+        _notice(web, "Rules imported.")
+        messages = web.script("return window.__presetIocPicker.messages;")
+        assert len(messages) == 1 and "unsaved IOC rule changes" in messages[0]
         pending = [{**expected[0], "pendingApply": True}]
         assert saved_rules() == pending and rows() == original
         assert web.script("return document.querySelector('[aria-label=\"Rule value 1\"]').value;") == raw

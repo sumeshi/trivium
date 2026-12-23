@@ -339,6 +339,27 @@ fn noncanonical_csv_headers_do_not_replace_saved_rules() {
 }
 
 #[test]
+fn empty_ioc_sets_require_explicit_deletion_and_cannot_replace_csv_files() {
+    let f = Fixture::new();
+    let path = f.root.path().join("rules.csv");
+    let before = f.rules_bytes();
+    fs::write(&path, "flag,tag,query,column,value\n").unwrap();
+    let error = f.import(&path).unwrap_err();
+    assert!(error.to_string().contains("no rules"), "{error}");
+    assert_eq!(f.rules_bytes(), before);
+
+    f.export(&path, None).unwrap();
+    let original = fs::read(&path).unwrap();
+    f.save(vec![]).unwrap();
+    assert!(load_ioc_entries(&f.store.project_dir(&f.id))
+        .unwrap()
+        .is_empty());
+    let error = f.export(&path, None).unwrap_err();
+    assert!(error.to_string().contains("no rules"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
 fn unrecognized_cell_headers_do_not_silently_erase_saved_rules() {
     let f = Fixture::new();
     let before = f.rules_bytes();

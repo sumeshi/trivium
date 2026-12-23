@@ -175,11 +175,14 @@ fn prepare_csv_entries(
     direction: CsvColumns,
 ) -> Result<Vec<IocEntry>, AppError> {
     let index = ColumnIndex::new(&meta.columns);
-    prepare_ioc_entries_checked(entries, |rule, entry| {
+    let entries = prepare_ioc_entries_checked(entries, |rule, entry| {
         prepare_csv_entry(entry, &index, &direction, rule)?;
         Ok(())
-    })
-    .map_err(AppError::from)
+    })?;
+    if entries.is_empty() {
+        return Err(AppError::Message("IOC CSV contains no rules.".into()));
+    }
+    Ok(entries)
 }
 
 fn prepare_csv_entry(
