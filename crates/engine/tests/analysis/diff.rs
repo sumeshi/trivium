@@ -238,7 +238,7 @@ fn recovered_short_csv_keys_are_distinct_from_empty_and_literal_null_on_disk() {
 }
 
 #[test]
-fn json_diff_and_its_csv_preserve_null_empty_literal_types_and_whitespace() {
+fn json_diff_and_its_csv_preserve_missing_null_empty_literal_types_and_whitespace() {
     let root = tempfile::tempdir().unwrap();
     let store = ProjectsStore::new(root.path().join("cases")).unwrap();
     let import = |name: &str, rows: &[&str]| {
@@ -256,6 +256,7 @@ fn json_diff_and_its_csv_preserve_null_empty_literal_types_and_whitespace() {
     let b = import(
         "b.jsonl",
         &[
+            r#"{}"#,
             null,
             literal,
             literal,
@@ -283,6 +284,13 @@ fn json_diff_and_its_csv_preserve_null_empty_literal_types_and_whitespace() {
         .map(|entry| (entry.status.as_str(), entry.key_kinds.get(&key).copied()))
         .collect::<Vec<_>>();
     assert_eq!(ones, [("only_a", Some("int")), ("only_b", None)]);
+    let absent = diff
+        .entries
+        .iter()
+        .filter(|entry| entry.key[&key].is_null())
+        .map(|entry| (entry.status.as_str(), entry.key_kinds[&key]))
+        .collect::<Vec<_>>();
+    assert_eq!(absent, [("only_b", "missing"), ("same", "null")]);
     let rows: Vec<(String, usize, usize, String)> = csv::Reader::from_path(destination)
         .unwrap()
         .deserialize()
@@ -296,47 +304,11 @@ fn json_diff_and_its_csv_preserve_null_empty_literal_types_and_whitespace() {
             ("only_a".into(), 1, 0, "1".into()),
             ("only_b".into(), 0, 1, r#""1""#.into()),
             ("only_b".into(), 0, 1, r#""alice""#.into()),
+            ("only_b".into(), 0, 1, String::new()),
             ("changed".into(), 1, 2, r#""null""#.into()),
             ("same".into(), 1, 1, "null".into()),
         ]
     );
-}
-
-#[test]
-fn diff_keeps_missing_distinct_from_null() {
-    let root = tempfile::tempdir().unwrap();
-    let store = ProjectsStore::new(root.path().join("cases")).unwrap();
-    let import = |name: &str, rows: &[&str]| {
-        let path = root.path().join(name);
-        fs::write(&path, rows.join("\n")).unwrap();
-        common::import(&store, &path)
-    };
-    let a = import("a.jsonl", &[r#"{"key":null}"#, r#"{"key":"x"}"#]);
-    let b = import("b.jsonl", &[r#"{"key":"x"}"#, r#"{}"#]);
-    let key = common::id(&common::column_ids(&store, a), "/key");
-    let result = diff_projects(
-        &store,
-        DiffProjectsPayload {
-            project_id_a: a,
-            project_id_b: b,
-            key_columns: vec![key.clone()],
-            destination: None,
-            allow_overwrite: false,
-        },
-    )
-    .unwrap();
-    assert_eq!(result.entries.len(), 3);
-    assert_eq!(result.status_counts["only_a"], 1);
-    assert_eq!(result.status_counts["only_b"], 1);
-    assert_eq!(result.status_counts["same"], 1);
-    assert_eq!(result.status_counts["changed"], 0);
-    let kinds: Vec<_> = result
-        .entries
-        .iter()
-        .map(|entry| (entry.status.as_str(), entry.key_kinds.get(&key).copied()))
-        .collect();
-    assert!(kinds.contains(&("only_a", Some("null"))), "{kinds:?}");
-    assert!(kinds.contains(&("only_b", Some("missing"))), "{kinds:?}");
 }
 
 #[test]

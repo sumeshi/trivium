@@ -299,6 +299,13 @@ fn write_diff_csv(
                 for name in key_names {
                     let value = &entry.key[name];
                     record.push(match value {
+                        // Typed keys use JSON literals, so a blank field is unambiguous.
+                        Value::Null
+                            if entry.key_kinds.get(name).copied()
+                                == Some(CellKind::Missing.as_str()) =>
+                        {
+                            String::new()
+                        }
                         Value::String(text) if !typed || entry.key_kinds.contains_key(name) => {
                             text.clone()
                         }
