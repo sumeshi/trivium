@@ -335,8 +335,8 @@ fn operation_respects_search_multiselect_and_bookmark_scope_in_one_source_read()
     );
     assert_eq!(
         project_read_stats().decoded_rows,
-        7,
-        "one query scan plus the timestamp window through the last selected row"
+        5,
+        "one query scan plus only the selected timestamp"
     );
     assert_counts(&result, 1);
     assert!(serde_json::to_value(&result).unwrap().get("tags").is_none());

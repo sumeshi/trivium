@@ -64,7 +64,7 @@ pub fn preview_datetime_format(
     // Probe at most three projected batches, even when the column is entirely empty.
     let rows = meta.total_records;
     let probes = [0, rows / 2, rows.saturating_sub(1)];
-    let mut reader = ProjectBatchReader::for_rows(&path, std::slice::from_ref(&field.id), &probes)?;
+    let mut reader = ProjectBatchReader::open(&path, std::slice::from_ref(&field.id))?;
     let mut checked = 0;
     for position in probes {
         if position < checked || position >= reader.total_rows() {

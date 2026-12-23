@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 use anyhow::{anyhow, Result};
 use polars::prelude::{DataFrame, IntoSeries, NewChunkedArray, StringChunked, UInt32Chunked};
@@ -80,40 +80,27 @@ pub fn read_page_rows_dataframe_with_job(
     }
     #[cfg(feature = "test-support")]
     super::read_stats::record_page_read(columns);
-    let mut reader = ProjectBatchReader::for_rows(path, columns, rows)?;
-    let mut output = reader.empty_frame()?;
-    if rows.iter().any(|row| *row >= reader.total_rows()) {
+    let (mut reader, sorted) = ProjectBatchReader::plan_rows(path, columns, rows)?;
+    if sorted.last().is_some_and(|&row| row >= reader.total_rows()) {
         return Err(anyhow!("Requested row is outside the Parquet file"));
     }
-    let mut sorted = rows.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    let mut next = 0;
-    while let Some(batch) = reader.next_with_job(job) {
-        let batch = batch?;
-        let end = batch.offset + batch.frame.height();
-        let last = next + sorted[next..].partition_point(|row| *row < end);
-        if last > next {
+    let mut output = reader.empty_frame()?;
+    if columns.is_empty() {
+        return Ok(output);
+    }
+    let mut pending = sorted.as_ref();
+    while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
+        if selected.len() == batch.frame.height() {
+            output.vstack_mut(&batch.frame)?;
+        } else {
             let indices = UInt32Chunked::from_iter_values(
                 "take".into(),
-                sorted[next..last]
-                    .iter()
-                    .map(|row| (row - batch.offset) as u32),
+                selected.iter().map(|row| (row - batch.offset) as u32),
             );
-            let selected = compact_page_strings(batch.frame.take(&indices)?)?;
-            output.vstack_mut(&selected)?;
-            next = last;
-        }
-        if next == sorted.len() {
-            break;
-        }
-        if sorted[next] >= reader.current_row_group_end() {
-            reader.skip_current_row_group();
+            output.vstack_mut(&compact_page_strings(batch.frame.take(&indices)?)?)?;
         }
     }
-    // The gathered frame is already in strictly increasing source order.
-    // Only duplicates or a different requested order need another take.
-    if rows.windows(2).all(|pair| pair[0] < pair[1]) {
+    if matches!(sorted, Cow::Borrowed(_)) {
         job.check_cancelled()?;
         return Ok(output);
     }

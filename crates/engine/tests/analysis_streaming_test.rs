@@ -102,9 +102,9 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     assert_eq!(stats.top[0].count, 6667);
     let selected_end = ((ROWS - 1) / 3 * 3 + 1) as u64;
     let stats_reads = project_read_stats();
-    assert_eq!(
-        stats_reads.decoded_rows, selected_end,
-        "cache hit scans only through the last matching source row"
+    assert!(
+        (stats.top[0].count..selected_end).contains(&stats_reads.decoded_rows),
+        "the cached selection skips unrelated rows between batches: {stats_reads:?}"
     );
     assert!(stats_reads.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
     assert_eq!(project_full_reads(), 0, "no all-column DataFrame reads");
@@ -128,8 +128,8 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
     assert_eq!(result.rows, 6667);
     let reads = project_read_stats();
     assert_eq!(
-        reads.decoded_rows, selected_end,
-        "arbitrary sorted export scans projected source once"
+        reads.decoded_rows, stats_reads.decoded_rows,
+        "sorted export must use the same source batches as statistics"
     );
     assert!(reads.max_batch_rows <= PROJECT_BATCH_ROWS as u64);
     let mut output = csv::Reader::from_path(&destination).unwrap();
@@ -175,4 +175,5 @@ fn analyses_and_sorted_export_share_cached_scope_and_decode_only_requested_colum
         result.rows, 1,
         "selection deduplicates source IDs and supports annotation-only output"
     );
+    assert_eq!(project_read_stats().decoded_rows, 1);
 }

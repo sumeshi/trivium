@@ -49,9 +49,42 @@ pub struct ProjectBatch {
 struct SelectedGroup {
     start: usize,
     end: usize,
-    // Half-open row bounds relative to the start of the physical row group.
-    decode: Range<usize>,
+    batches: Batches,
     metadata: RowGroupMetadata,
+}
+
+// Keep full scans lazy, even when a footer claims a very large row count.
+enum Batches {
+    Contiguous(Range<usize>),
+    Selected(Vec<Range<usize>>),
+}
+
+impl Batches {
+    fn len(&self) -> usize {
+        match self {
+            Self::Contiguous(range) => range.len().div_ceil(PROJECT_BATCH_ROWS),
+            Self::Selected(batches) => batches.len(),
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<Range<usize>> {
+        match self {
+            Self::Contiguous(range) => {
+                let start = range.clone().step_by(PROJECT_BATCH_ROWS).nth(index)?;
+                Some(start..start.saturating_add(PROJECT_BATCH_ROWS).min(range.end))
+            }
+            Self::Selected(batches) => batches.get(index).cloned(),
+        }
+    }
+
+    fn covering(&self, row: usize) -> Option<(usize, Range<usize>)> {
+        let index = match self {
+            Self::Contiguous(range) => row.checked_sub(range.start)? / PROJECT_BATCH_ROWS,
+            Self::Selected(batches) => batches.partition_point(|range| range.end <= row),
+        };
+        let range = self.get(index)?;
+        range.contains(&row).then_some((index, range))
+    }
 }
 
 struct CompressedColumn {
@@ -62,9 +95,7 @@ struct CompressedColumn {
 struct ActiveGroup {
     /// One entry per projected Arrow field, including all leaves of nested fields.
     columns: Vec<Vec<CompressedColumn>>,
-    next_row: usize,
-    decode_end: usize,
-    total_rows: usize,
+    next_batch: usize,
 }
 
 /// Projected, row-group-selective Parquet iteration, retaining one compressed
@@ -80,43 +111,60 @@ pub struct ProjectBatchReader {
     groups: Vec<SelectedGroup>,
     group_index: usize,
     active: Option<ActiveGroup>,
-    offset: usize,
     total_rows: usize,
     finished: bool,
 }
 
 impl ProjectBatchReader {
     pub fn open(path: &Path, columns: &[String]) -> Result<Self> {
-        Self::select(path, columns, 0..usize::MAX, |_| true)
+        Self::for_range(path, columns, 0, usize::MAX)
     }
 
     /// Decode only the overlap with the half-open original row range.
     pub fn for_range(path: &Path, columns: &[String], start: usize, end: usize) -> Result<Self> {
-        Self::select(path, columns, start..end, |_| true)
+        Self::select(path, columns, |group| {
+            Batches::Contiguous(group.start.max(start)..group.end.min(end))
+        })
     }
 
-    /// Select groups containing requested original IDs; ordering and duplicates
-    /// are intentionally left to the caller gathering its result. Decoding in
-    /// the final selected group stops after the highest requested ID.
+    /// Bound each batch by its first and last requested IDs. Nearby hits share
+    /// a decode, while empty batches and unrelated prefixes are skipped.
     pub fn for_rows(path: &Path, columns: &[String], rows: &[usize]) -> Result<Self> {
+        let (reader, _) = Self::plan_rows(path, columns, rows)?;
+        Ok(reader)
+    }
+
+    pub(super) fn plan_rows<'a>(
+        path: &Path,
+        columns: &[String],
+        rows: &'a [usize],
+    ) -> Result<(Self, Cow<'a, [usize]>)> {
         let mut sorted = Cow::Borrowed(rows);
-        if !rows.is_sorted() {
-            let sorted = sorted.to_mut();
-            sorted.sort_unstable();
-            sorted.dedup();
+        if !rows.is_sorted_by(|a, b| a < b) {
+            let ids = sorted.to_mut();
+            ids.sort_unstable();
+            ids.dedup();
         }
-        let end = sorted.last().map_or(0, |row| row.saturating_add(1));
-        Self::select(path, columns, 0..end, |range| {
-            let index = sorted.partition_point(|row| *row < range.0);
-            sorted.get(index).is_some_and(|row| *row < range.1)
-        })
+        let reader = Self::select(path, columns, |group| {
+            let first = sorted.partition_point(|&row| row < group.start);
+            let last = sorted.partition_point(|&row| row < group.end);
+            let mut pending = &sorted[first..last];
+            let mut batches = Vec::new();
+            while let Some(&start) = pending.first() {
+                let limit = start.saturating_add(PROJECT_BATCH_ROWS);
+                let count = pending.partition_point(|&row| row < limit);
+                batches.push(start..pending[count - 1] + 1);
+                pending = &pending[count..];
+            }
+            Batches::Selected(batches)
+        })?;
+        Ok((reader, sorted))
     }
 
     fn select(
         path: &Path,
         columns: &[String],
-        range: Range<usize>,
-        mut include: impl FnMut((usize, usize)) -> bool,
+        mut plan: impl FnMut(Range<usize>) -> Batches,
     ) -> Result<Self> {
         let mut file = TrackedFile(File::open(path)?);
         let metadata = read_metadata(&mut file).context("failed to read Parquet footer")?;
@@ -132,28 +180,30 @@ impl ProjectBatchReader {
             })
             .collect::<Result<ArrowSchema>>()?;
         let mut groups = Vec::new();
-        let mut offset = 0;
-        for group in &metadata.row_groups {
-            let end = offset + group.num_rows();
-            let decode_start = offset.max(range.start);
-            let decode_end = end.min(range.end);
-            if decode_start < decode_end && !schema.is_empty() && include((offset, end)) {
+        let mut offset = 0usize;
+        for group in metadata.row_groups {
+            let end = offset
+                .checked_add(group.num_rows())
+                .filter(|&end| end <= metadata.num_rows)
+                .context("Parquet row groups exceed the file row count")?;
+            let batches = plan(offset..end);
+            if !schema.is_empty() && batches.len() > 0 {
                 groups.push(SelectedGroup {
                     start: offset,
                     end,
-                    decode: decode_start - offset..decode_end - offset,
-                    metadata: group.clone(),
+                    batches,
+                    metadata: group,
                 });
             }
             offset = end;
         }
+        anyhow::ensure!(offset == metadata.num_rows, "Incomplete Parquet row groups");
         Ok(Self {
             file,
             schema,
             groups,
             group_index: 0,
             active: None,
-            offset: 0,
             total_rows: metadata.num_rows,
             finished: false,
         })
@@ -161,20 +211,6 @@ impl ProjectBatchReader {
 
     pub fn total_rows(&self) -> usize {
         self.total_rows
-    }
-
-    /// End offset of the row group that supplied the most recent batch.
-    pub fn current_row_group_end(&self) -> usize {
-        self.group_index
-            .checked_sub(1)
-            .map(|index| self.groups[index].end)
-            .unwrap_or(0)
-    }
-
-    /// Drop unread decoded batches when the caller has consumed every desired
-    /// ID from this group. The next call starts the next selected row group.
-    pub fn skip_current_row_group(&mut self) {
-        self.active = None;
     }
 
     /// An empty frame retaining the requested column order and logical dtypes.
@@ -206,12 +242,11 @@ impl ProjectBatchReader {
         Ok(Some((batch, selected)))
     }
 
-    /// Decode the aligned batch covering a selected row. Keep the projected
+    /// Decode the planned batch covering a selected row. Keep the projected
     /// compressed group when the caller moves between batches within it.
     pub(crate) fn batch_at_row(&mut self, row: usize, job: &JobContext) -> Result<ProjectBatch> {
         job.check_cancelled()?;
-        let (index, range) = self.batch_location(row)?;
-        let start = range.start - self.groups[index].start;
+        let (index, batch, _) = self.batch_location(row)?;
         if self.active.is_none() || self.group_index != index + 1 {
             self.active = None;
             self.group_index = index;
@@ -221,19 +256,14 @@ impl ProjectBatchReader {
             .active
             .as_mut()
             .context("Missing projected Parquet group")?;
-        active.next_row = start;
-        self.offset = range.start;
+        active.next_batch = batch;
         self.read_next(Some(job))?
             .context("Missing projected Parquet batch")
     }
 
     /// Allow boundary swaps and timestamp ties in otherwise ordered logs.
     pub(crate) fn can_stream_in_order(&self, rows: &[usize], job: &JobContext) -> Result<bool> {
-        let batches: usize = self
-            .groups
-            .iter()
-            .map(|group| group.decode.len().div_ceil(PROJECT_BATCH_ROWS))
-            .sum();
+        let batches: usize = self.groups.iter().map(|group| group.batches.len()).sum();
         let mut batch_budget = batches.saturating_mul(3);
         let mut group_budget = self.groups.len().saturating_mul(3);
         let mut active = None;
@@ -247,7 +277,7 @@ impl ProjectBatchReader {
                     return Ok(false);
                 }
                 batch_budget -= 1;
-                let (index, next) = self.batch_location(row)?;
+                let (index, _, next) = self.batch_location(row)?;
                 if active.replace(index) != Some(index) {
                     if group_budget == 0 {
                         return Ok(false);
@@ -260,21 +290,14 @@ impl ProjectBatchReader {
         Ok(true)
     }
 
-    fn batch_location(&self, row: usize) -> Result<(usize, Range<usize>)> {
+    fn batch_location(&self, row: usize) -> Result<(usize, usize, Range<usize>)> {
         let index = self.groups.partition_point(|group| group.end <= row);
-        let group = self
+        let (batch, range) = self
             .groups
             .get(index)
-            .filter(|group| {
-                (group.start + group.decode.start..group.start + group.decode.end).contains(&row)
-            })
+            .and_then(|group| group.batches.covering(row))
             .context("Requested row is outside the projected Parquet groups")?;
-        let relative_row = row - group.start - group.decode.start;
-        let start = group.decode.start + relative_row / PROJECT_BATCH_ROWS * PROJECT_BATCH_ROWS;
-        let end = start
-            .saturating_add(PROJECT_BATCH_ROWS)
-            .min(group.decode.end);
-        Ok((index, group.start + start..group.start + end))
+        Ok((index, batch, range))
     }
 
     /// Checks cancellation before every row-group I/O and decoded batch.
@@ -305,11 +328,10 @@ impl ProjectBatchReader {
                 job.check_cancelled()?;
             }
             if let Some(active) = &mut self.active {
-                if active.next_row < active.decode_end {
-                    let start = active.next_row;
-                    let end = start
-                        .saturating_add(PROJECT_BATCH_ROWS)
-                        .min(active.decode_end);
+                let group = &self.groups[self.group_index - 1];
+                if let Some(range) = group.batches.get(active.next_batch) {
+                    let start = range.start - group.start;
+                    let end = range.end - group.start;
                     let columns = self
                         .schema
                         .iter_values()
@@ -347,7 +369,7 @@ impl ProjectBatchReader {
                             // Partial StringView batches can retain the whole dictionary.
                             // Compact their buffers directly; full physical groups already
                             // fit the batch bound and need no second copy of their text.
-                            let series = if start != 0 || end != active.total_rows {
+                            let series = if start != 0 || range.end != group.end {
                                 if let Ok(strings) = series.str() {
                                     StringChunked::from_chunk_iter(
                                         field.name.clone(),
@@ -366,10 +388,11 @@ impl ProjectBatchReader {
                     let frame = DataFrame::new(end - start, columns)?;
                     #[cfg(feature = "test-support")]
                     record_batch(frame.height());
-                    active.next_row = end;
-                    let offset = self.offset;
-                    self.offset += frame.height();
-                    return Ok(Some(ProjectBatch { offset, frame }));
+                    active.next_batch += 1;
+                    return Ok(Some(ProjectBatch {
+                        offset: range.start,
+                        frame,
+                    }));
                 }
                 self.active = None;
             }
@@ -419,12 +442,9 @@ impl ProjectBatchReader {
         self.group_index += 1;
         #[cfg(feature = "test-support")]
         record_group(bytes_read);
-        self.offset = group.start + group.decode.start;
         self.active = Some(ActiveGroup {
             columns,
-            next_row: group.decode.start,
-            decode_end: group.decode.end,
-            total_rows: group.end - group.start,
+            next_batch: 0,
         });
         Ok(true)
     }

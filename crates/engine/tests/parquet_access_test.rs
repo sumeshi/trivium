@@ -429,14 +429,16 @@ fn contiguous_pages_decode_exactly_the_rows_requested_within_or_across_groups() 
 }
 
 #[test]
-fn sparse_requests_stop_decoding_at_the_last_requested_row() {
+fn sparse_requests_decode_only_batches_between_nearby_hits() {
     let _lock = guard();
     let fixture = Fixture::new(25_000, 12_500);
     for (expected, decoded_rows) in [
-        (vec![1, 1], 2),
-        (vec![12_501, 3, 3], PROJECT_BATCH_ROWS + 2),
-        (vec![12_502, 12_501, 12_502], 3),
-        (vec![12_500, 12_499, 12_500], 12_501),
+        (vec![1, 1], 1),
+        (vec![12_501, 3, 3], 2),
+        (vec![12_502, 12_501, 12_502], 2),
+        (vec![12_500, 12_499, 12_500], 2),
+        (vec![12_499, 3, 5], 4),
+        ((24_990..25_000).collect(), 10),
     ] {
         reset_project_read_counters();
         let page = read_page_rows_dataframe(&fixture.path, &columns(), &expected).unwrap();
