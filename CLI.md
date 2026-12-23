@@ -8,7 +8,13 @@ JSON Lines protocol 1 · [Python client](examples/automate.py)
 trivium-cli --workspace /path/to/investigation
 ```
 
-Use `trivium-cli.exe` on Windows. The workspace is the directory containing `projects/`. Use the desktop workspace to access existing cases.
+`--help` (or `-h`) prints usage and `--version` prints the version and protocol 1. Both exit without opening a workspace.
+
+Use `trivium-cli.exe` on Windows. To access desktop projects, pass the directory containing `projects/` to `--workspace`.
+
+- Linux: `$XDG_DATA_HOME/com.trivium.app/trivium` (or `~/.local/share/com.trivium.app/trivium`)
+- macOS: `~/Library/Application Support/com.trivium.app/trivium`
+- Windows: `%LOCALAPPDATA%\com.trivium.app\trivium`
 
 Keep the process open. Write one UTF-8 JSON object per line to stdin, flush, then read one JSON line from stdout. Close stdin when finished. Diagnostics go to stderr.
 
@@ -101,6 +107,18 @@ For grouped comparisons or regex, pass a `condition` like this. Comparison value
 
 Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negated":true` to a comparison or tag to invert it.
 
+A format condition checks each selected column. Use `equals` to require a specific extracted value and `negated` to invert the match.
+
+```json
+{
+  "columns": ["c000002"],
+  "format": {"schemaVersion": 1, "id": "error-code", "name": "Error code", "pattern": "ERR-[0-9]+"},
+  "equals": "ERR-42"
+}
+```
+
+Supply at least one column ID. The format may also specify `valueGroup`, `validation`, and `examples`.
+
 | Operators | Comparison |
 | --- | --- |
 | `eq`, `in`, `ne` | Exact, case-sensitive text. `ne` excludes all listed values. |
@@ -122,6 +140,7 @@ Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negate
 | `diff` | **`projectIdA`**, **`projectIdB`**, **`keyColumns`**, `destination`, `allowOverwrite` | `entries`, `status_counts`, optional CSV |
 
 - Use column IDs for `column` and arrays of IDs for plural fields. For groups, specify one granularity per column (`exact`, `year`, `month`, `day`, `hour`, `minute`) or omit the array for exact grouping. Calendar groups use UTC.
+- `rare` includes values that occur at most `rareMax` times in the current result (default `1`).
 - Histogram `range` takes string bounds, e.g. `{"min":"0","max":"100"}`. In time analysis, gap counts are seconds. Session and burst counts are events.
 - For `surround`, the anchor must have a valid timestamp. Rows with missing or invalid timestamps are skipped. `neighbors` counts events on each side and `window` counts seconds on each side. Both include the anchor.
 - Exact groups, `dupes` and `diff` preserve types and whitespace. Missing fields and nulls share a bucket. For groups or stats with `valueKind`, combine `eq` on the original text (`label` or `value`) with `kind` on `valueKind`.
@@ -158,7 +177,7 @@ This exports all matches from the failed-login search above, including matches b
 {"version":1,"id":7,"method":"export","params":{"projectId":"PROJECT_UUID","search":"\"failed login\"","scope":"filtered","destination":"/data/failed-logins.csv","includeAnnotations":false}}
 ```
 
-Use a new destination unless replacement is authorized (`allowOverwrite:true`). Set `columns` to an ordered array of IDs. Annotations are included by default. Even with `includeAnnotations:false`, original columns can contain earlier annotations and JSON parents can contain excluded fields. Review the output and `warnings` before sharing.
+Use a new destination unless replacement is authorized (`allowOverwrite:true`). This cannot override protection for source files recorded in the workspace. Set `columns` to an ordered array of IDs. Annotations are included by default. Even with `includeAnnotations:false`, original columns can contain earlier annotations and JSON parents can contain excluded fields. Review the output and `warnings` before sharing.
 
 #### Annotations
 

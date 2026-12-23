@@ -93,13 +93,13 @@ Right-click a tab and choose **Unified timeline** to combine logs in chronologic
 
 Trivium automatically saves imported logs, filters, and annotations in local projects. Select multiple projects in **Recent** to open or delete them together. Closing a temporary tab discards its results and annotations.
 
-Export all rows, filtered results, or a selection to CSV, with or without annotations. CSV export preserves source values and does not redact sensitive data.
+Export all rows, filtered results, or a selection to CSV, with or without annotations. Trivium protects the original log files in your workspace from being overwritten. Exported CSVs retain sensitive source values.
 
 ## Appearance
 
 ### Color themes
 
-Choose a built-in theme or create your own. You can also import and export custom themes as JSON.
+Choose **Trivium** for a dark workspace, try one of the themes below, or create your own. Import and export custom themes as JSON.
 
 | Light and Dark | Toki, Sakura, Kohaku, Yukari |
 | --- | --- |

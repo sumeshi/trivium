@@ -79,4 +79,4 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" release-assets/* \
             --verify-tag --title "Trivium $RELEASE_TAG" --generate-notes \
-            --notes 'The experimental macOS builds are ad-hoc signed and have not been notarized by Apple. macOS may block the first launch.'
+            --notes 'macOS 15+ builds are ad-hoc signed and have not been notarized by Apple. If macOS blocks the first launch, see https://support.apple.com/en-us/102445.'
