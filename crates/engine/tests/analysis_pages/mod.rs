@@ -62,6 +62,9 @@ fn analysis_pages_preserve_source_ids_annotations_and_projected_json_kinds() {
     surround["offset"] = json!(2);
     surround["limit"] = json!(0);
     surround["pageColumns"] = json!([]);
+    let empty = cli.call("surround", surround.clone());
+    assert_eq!(empty, json!({"rows":[],"offset":2,"total":4}));
+    surround["limit"] = json!(1);
     let page = cli.call("surround", surround.clone());
     assert_eq!(page["total"], 4);
     assert_eq!(ids(&page), [2]);

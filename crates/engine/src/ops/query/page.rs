@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use polars::prelude::*;
 
@@ -120,6 +120,12 @@ pub(crate) fn page_projection(
     Ok((visible, projection))
 }
 
+const ANALYSIS_COUNT_MISMATCH: &str = "Analysis page does not match the selected row count.";
+
+fn analysis_cacheable(total: usize) -> bool {
+    total < result_cache::MAX_RESULT_BYTES / size_of::<usize>()
+}
+
 pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
     store: &ProjectsStore,
     meta: &ProjectMeta,
@@ -137,11 +143,9 @@ pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
     let (total, selected) = resolve()?;
     job.check_cancelled()?;
     let range = page.range(total)?;
-    let mismatch =
-        || AppError::Message("Analysis page does not match the selected row count.".into());
+    let mismatch = || AppError::Message(ANALYSIS_COUNT_MISMATCH.into());
     // Keep oversized duplicate selections streaming from their compact bitmap.
-    let Some(key) = key.filter(|_| total < result_cache::MAX_RESULT_BYTES / size_of::<usize>())
-    else {
+    let Some(key) = key.filter(|_| analysis_cacheable(total)) else {
         let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
         job.check_cancelled()?;
         if ids.len() != range.len() {
@@ -158,6 +162,36 @@ pub(in crate::ops) fn analysis_page_ids<I: Iterator<Item = usize>>(
     let requested = ids[range].to_vec();
     result_cache::cache_store(key, result_cache::CachedResult::new(ids, 0, None));
     Ok((total, requested))
+}
+
+pub(in crate::ops) fn analysis_all_ids<I: Iterator<Item = usize>>(
+    store: &ProjectsStore,
+    meta: &ProjectMeta,
+    selection: &impl serde::Serialize,
+    job: &JobContext,
+    resolve: impl FnOnce() -> Result<(usize, I), AppError>,
+) -> Result<Arc<Vec<usize>>, AppError> {
+    let path = store.project_dir(&meta.id).join("data.parquet");
+    let key = result_cache::analysis_cache_key(meta, &path, selection);
+    if let Some(cached) = key.as_ref().and_then(result_cache::cache_lookup) {
+        return Ok(cached.ids);
+    }
+    let (total, selected) = resolve()?;
+    job.check_cancelled()?;
+    let ids: Vec<_> = selected.collect();
+    job.check_cancelled()?;
+    if ids.len() != total {
+        return Err(AppError::Message(ANALYSIS_COUNT_MISMATCH.into()));
+    }
+    let Some(key) = key.filter(|_| analysis_cacheable(total)) else {
+        return Ok(Arc::new(ids));
+    };
+    let mut ids = ids;
+    ids.shrink_to_fit();
+    let cached = result_cache::CachedResult::new(ids, 0, None);
+    let ids = Arc::clone(&cached.ids);
+    result_cache::cache_store(key, cached);
+    Ok(ids)
 }
 
 pub(super) fn fill_page_rows(
