@@ -166,14 +166,20 @@ fn export_preserves_managed_files_and_aliases_and_supports_annotation_only_outpu
             .contains("managed case storage")
     );
     assert_eq!(fs::read(&hardlink).unwrap(), data_before);
+    let source_bytes = fs::read(&source).unwrap();
     let evidence_alias = root.path().join("evidence-alias.csv");
     fs::hard_link(&source, &evidence_alias).unwrap();
-    assert!(
-        ops::export::export_project(&store, payload(evidence_alias, None))
-            .unwrap_err()
-            .to_string()
-            .contains("Overwrite confirmation required:")
-    );
+    for allow_overwrite in [false, true] {
+        let mut request = payload(evidence_alias.clone(), None);
+        request.allow_overwrite = allow_overwrite;
+        let error = ops::export::export_project(&store, request).unwrap_err();
+        assert!(
+            error.to_string().contains("original evidence file"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&source).unwrap(), source_bytes);
+        assert_eq!(fs::read(&evidence_alias).unwrap(), source_bytes);
+    }
     #[cfg(unix)]
     {
         let alias = root.path().join("case-alias");

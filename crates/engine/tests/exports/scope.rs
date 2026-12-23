@@ -411,38 +411,38 @@ fn data_column_with_trivium_name_renames_the_annotation_column() {
 }
 
 #[test]
-fn destination_equal_to_source_evidence_requires_confirmation() {
+fn destination_equal_to_source_evidence_is_always_rejected() {
     let (directory, store) = common::workspace();
     let root = directory.path();
     let path = root.join("events.csv");
     let id = create(&store, root);
     let before = fs::read_to_string(&path).expect("failed to read source");
 
-    let error = export_project(
-        &store,
-        ExportProjectPayload {
-            allow_overwrite: false,
-            project_id: id,
-            destination: path.to_string_lossy().to_string(),
-            scope: Some("all".to_string()),
-            spec: QuerySpec::default(),
-            columns: None,
-            row_indices: None,
-            include_annotations: None,
-        },
-    )
-    .expect_err("replacing the source requires explicit approval");
-    assert!(
-        error
-            .to_string()
-            .starts_with("Overwrite confirmation required:"),
-        "unexpected error: {error}"
-    );
-    assert_eq!(
-        fs::read_to_string(&path).expect("failed to read source"),
-        before,
-        "the evidence file must not be modified"
-    );
+    for allow_overwrite in [false, true] {
+        let error = export_project(
+            &store,
+            ExportProjectPayload {
+                allow_overwrite,
+                project_id: id,
+                destination: path.to_string_lossy().to_string(),
+                scope: Some("all".to_string()),
+                spec: QuerySpec::default(),
+                columns: None,
+                row_indices: None,
+                include_annotations: None,
+            },
+        )
+        .expect_err("replacing the source is never allowed");
+        assert!(
+            error.to_string().contains("original evidence file"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).expect("failed to read source"),
+            before,
+            "the evidence file must not be modified"
+        );
+    }
 }
 
 #[test]
