@@ -389,14 +389,24 @@ pub(crate) fn select_result_rows(
     mode: SelectionMode,
     job: &JobContext,
 ) -> Result<Vec<usize>, AppError> {
+    let count = match mode {
+        SelectionMode::Exclude => result.len().saturating_sub(selected.len()),
+        _ => selected.len().min(result.len()),
+    };
+    let mut rows = Vec::with_capacity(count);
+    visit_result_rows(selected, result, mode, job, |id| rows.push(id))?;
+    Ok(rows)
+}
+
+pub(super) fn visit_result_rows(
+    selected: &[usize],
+    result: &[usize],
+    mode: SelectionMode,
+    job: &JobContext,
+    mut visit: impl FnMut(usize),
+) -> Result<(), AppError> {
     let exclude = matches!(mode, SelectionMode::Exclude);
     let mut unchecked: std::collections::HashSet<_> = selected.iter().copied().collect();
-    let count = if exclude {
-        result.len().saturating_sub(unchecked.len())
-    } else {
-        unchecked.len().min(result.len())
-    };
-    let mut matching = Vec::with_capacity(count);
     for (position, &id) in result.iter().enumerate() {
         if !exclude && unchecked.is_empty() {
             break;
@@ -405,7 +415,7 @@ pub(crate) fn select_result_rows(
             job.check_cancelled()?;
         }
         if unchecked.remove(&id) != exclude {
-            matching.push(id);
+            visit(id);
         }
     }
     if !unchecked.is_empty() && !matches!(mode, SelectionMode::Reconcile) {
@@ -413,5 +423,5 @@ pub(crate) fn select_result_rows(
             "Selected rows are no longer in the current result. Select again.".into(),
         ));
     }
-    Ok(matching)
+    Ok(())
 }

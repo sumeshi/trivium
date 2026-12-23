@@ -24,7 +24,7 @@ use crate::{
 
 use super::{
     projects::{cached_column_kind, KindAccumulator},
-    query::{self, QueryScope, QuerySpec},
+    query::{self, QueryScope, QuerySpec, SelectionMode},
 };
 
 pub(super) fn analysis_values<'a>(
@@ -77,7 +77,7 @@ impl AnalysisSource {
         }
         let source = Self::open_matching(store, project_id, &mut spec, "", None, job)?;
         source.check_result(expected)?;
-        query::select_result_rows(rows, &source.ids, query::SelectionMode::Include, job)?;
+        query::visit_result_rows(rows, &source.ids, SelectionMode::Include, job, |_| {})?;
         Ok(Some(source))
     }
 
@@ -155,7 +155,7 @@ impl AnalysisSource {
     pub fn select_rows(
         &mut self,
         rows: &[usize],
-        mode: query::SelectionMode,
+        mode: SelectionMode,
         job: &JobContext,
     ) -> Result<(), AppError> {
         self.ids = Arc::new(query::select_result_rows(rows, &self.ids, mode, job)?);
