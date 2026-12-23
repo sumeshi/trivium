@@ -310,12 +310,13 @@
       && !workspace.iocEditor.isBusy() && !filterControls?.hasUnsavedPattern()
       && !filterControls?.blocksToolNavigation(protectOpenTools)
       && !expandedCellDialog?.isCopyingAllFields()
-      && !dataTable?.hasDateTimeFormatDialog()
+      && !dataTable?.hasUnsavedDateTimeFormat()
       && !exportSnapshot && exportStage !== 'destination';
   }
 
   export function focusUnsavedDraft(): void {
     if (memoDialog?.hasUncommittedChanges()) memoDialog.focusDraft();
+    else if (dataTable?.hasUnsavedDateTimeFormat()) dataTable.focusDateTimeFormat();
     else if (filterControls?.hasUnsavedPattern() &&
       !(workspace.iocEditor.hasUnsavedChanges() && !workspace.iocEditor.isBusy())) filterControls.focusUnsavedPattern();
     else if (workspace.iocEditor.hasUnsavedChanges() || workspace.iocEditor.isBusy()) void filterControls?.openIocEditor();

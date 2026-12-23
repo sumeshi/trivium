@@ -73,6 +73,46 @@ assert.equal(get(editor.state).notice,'Rules saved.');
 panel.$destroy();controls.$destroy();workspace.dispose();clearMocks();
 `));
 
+test('deleting IOC rules moves focus to a neighbor row or Add rule', () => runSvelteTest(String.raw`
+globalThis.document={activeElement:null,dispatchEvent(){},removeEventListener(){}};
+const {get}=await import('svelte/store');
+const {createIocEditor}=await import('./src/lib/annotations/iocEditor.ts');
+const detail=writable({project:{meta:{id:'case'}},columns:['c1'],iocs:[]});
+const editor=createIocEditor({backend:()=>null,project:()=>get(detail),saved(){}});
+editor.initialize('case',[{flag:'safe',tag:'a',query:'alpha'},{flag:'safe',tag:'b',query:'beta'}]);
+globalThis.__workspace={iocEditor:editor,projectDetail:detail,currentProjectId:writable('case'),columnLabels:writable(new Map([['c1','Host']]))};
+const Panel=await compileHeadless('annotations/IocRulesPanel');
+const panel=await mountHeadless(Panel);
+const flush=async()=>{for(let i=0;i<4;i++){await Promise.resolve();await tick();}};
+const entries=()=>get(editor.state).entries;
+const [a,b]=entries();
+const focused=[];
+const rowFocus={focus(){focused.push('row');}};
+let rows=[];
+const row=id=>({dataset:{ruleId:id},scrollIntoView(){},querySelector(selector){
+ assert.equal(selector,'.ioc-select, button:not(:disabled)');return rowFocus;
+}});
+const rowA=row(a.id),rowB=row(b.id);
+document.activeElement={closest(selector){assert.equal(selector,'[data-rule-id]');return rowB;}};
+rows=[rowA];
+panel.$inject_state({
+ panel:{querySelectorAll(selector){assert.equal(selector,'[data-rule-id]');return rows;}},
+ addButton:{focus(){focused.push('add');}},
+});
+const state=()=>panel.$capture_state();
+state().remove(b.id);
+await flush();
+assert.deepEqual(entries().map(entry=>entry.tag),['a']);
+assert.equal(focused.at(-1),'row','deleting a focused non-active row focuses its neighbor');
+document.activeElement={closest(selector){assert.equal(selector,'[data-rule-id]');return rowA;}};
+rows=[];
+state().remove(a.id);
+await flush();
+assert.equal(entries().length,0);
+assert.equal(focused.at(-1),'add','deleting the last rule focuses Add rule');
+panel.$destroy();editor.dispose();
+`));
+
 test('the compact IOC panel selects among many rules without losing drafts or changing accepted operations', () => runSvelteTest(String.raw`
 const {get}=await import('svelte/store');
 const {createIocEditor}=await import('./src/lib/annotations/iocEditor.ts');

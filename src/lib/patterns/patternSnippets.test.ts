@@ -133,6 +133,59 @@ for(const valid of [true,false]){
 }
 `));
 
+test("pattern deletion confirms by name and returns focus to the next pattern or New", () => runSvelteTest(String.raw`
+globalThis.window={};
+globalThis.document={body:{},activeElement:null,dispatchEvent(){},removeEventListener(){}};
+globalThis.CSS={escape:id=>id};
+const {mockIPC,clearMocks}=await import('@tauri-apps/api/mocks');
+const {get}=await import('svelte/store');
+const {createBackend}=await import('./src/lib/backend.ts');
+const {formats}=await import('./src/lib/patterns/patternCatalog.ts');
+const alpha={schemaVersion:1,id:'alpha',name:'Alpha rule',pattern:'alpha'};
+const beta={schemaVersion:1,id:'beta',name:'Beta rule',pattern:'beta'};
+let confirmReply='Delete pattern';
+const messages=[],deleted=[];
+mockIPC((command,args)=>{
+ if(command==='list_formats')return [{definition:alpha,builtin:false},{definition:beta,builtin:false}];
+ if(command==='plugin:dialog|message'){messages.push(args);return confirmReply;}
+ if(command==='delete_format'){deleted.push(args.payload.expected.id);return;}
+ throw Error('Unexpected IPC '+command);
+});
+globalThis.__workspace={backend:writable(createBackend())};
+const Picker=await compileHeadless('patterns/PatternPicker');
+const picker=await mountHeadless(Picker);
+await picker.$capture_state().reload();await tick();
+const focused=[];
+const source={focus(){}};
+const nextEdit={isConnected:true,focus(){focused.push('next');}};
+const newButton={isConnected:true,focus(){focused.push('new');}};
+picker.$inject_state({
+ newPatternButton:newButton,
+ pickerEl:{querySelector(selector){
+  if(selector==='[data-edit-pattern="beta"]')return nextEdit;
+  return null;
+ }},
+});
+function formatsEntry(id){return get(formats).find(entry=>entry.definition.id===id);}
+document.activeElement=source;
+confirmReply='Cancel';
+await picker.$capture_state().remove(formatsEntry('alpha'));
+assert.deepEqual(deleted,[],'cancel must not delete the pattern');
+assert.deepEqual(focused,[]);
+assert.equal(get(formats).length,2);
+assert.match(JSON.stringify(messages[0]),/Alpha rule/);
+confirmReply='Delete pattern';
+await picker.$capture_state().remove(formatsEntry('alpha'));
+assert.deepEqual(deleted,['alpha']);
+assert.deepEqual(get(formats).map(entry=>entry.definition.id),['beta']);
+assert.deepEqual(focused,['next']);
+await tick();
+await picker.$capture_state().remove(formatsEntry('beta'));
+assert.deepEqual(deleted,['alpha','beta']);
+assert.deepEqual(focused,['next','new']);
+picker.$destroy();clearMocks();
+`));
+
 test("pattern import and save hand off focus only when their button owned it", () => runSvelteTest(String.raw`
 import { mockIPC, clearMocks } from '@tauri-apps/api/mocks';
 import { createBackend } from './src/lib/backend.ts';

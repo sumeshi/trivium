@@ -146,6 +146,30 @@ assert.equal(get(workspace.search),'original search');
 panel.$destroy();workspace.dispose();clearMocks();
 `));
 
+test('applying or canceling a preset preview returns focus to Save or Load', () => runSvelteTest(String.raw`
+const {createWorkspaceController}=await import('./src/lib/workspace/controller.ts');
+const workspace=createWorkspaceController();globalThis.__workspace=workspace;
+workspace.currentProjectId.set('case');
+workspace.projectDetail.set({project:{meta:{id:'case',name:'case'}},columns:['a']});
+const Presets=await compileHeadless('filters/PresetControls');
+const panel=await mountHeadless(Presets);
+const focused=[];
+const loadButton={isConnected:true,focus(){focused.push('load');}};
+const saveButton={isConnected:true,focus(){focused.push('save');}};
+const preview={projectId:'case',name:'P',data:{version:'0.7.0',condition:null,hiddenColumns:[],
+ columnWidths:{},sortKey:null,sortDirection:'asc'}};
+panel.$inject_state({loadButton,saveButton,preview:structuredClone(preview)});
+const settle=async()=>{for(let i=0;i<3;i++){await tick();await Promise.resolve();}};
+panel.$capture_state().applyPreset();await settle();
+assert.equal(panel.$capture_state().preview,null);
+assert.deepEqual(focused,['save']);
+panel.$inject_state({preview:structuredClone(preview)});
+panel.$capture_state().cancelPreview();await settle();
+assert.equal(panel.$capture_state().preview,null);
+assert.deepEqual(focused,['save','load']);
+panel.$destroy();workspace.dispose();
+`));
+
 test('presets wait for saved-view restoration and retain the source through Load', () => runSvelteTest(String.raw`
 globalThis.window={dispatchEvent(){},getSelection(){return null;}};
 globalThis.document={dispatchEvent(){},removeEventListener(){},activeElement:null,documentElement:{style:{setProperty(){}}}};

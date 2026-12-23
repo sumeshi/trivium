@@ -84,6 +84,8 @@
   }
   $: fileName = importFileName(path ?? '');
   $: suggestion = $state.result?.suggestedDelimiter;
+  $: columnCountLabel = selection ? importColumnCount(selection) : null;
+  $: previewLabel = columnCountLabel ? `Preview import (${columnCountLabel})` : 'Preview import';
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };
   const delimiterName = (value: string) => delimiterNames[value] ?? value;
   const cellText = (value: string | null, column: number, missing?: number[], quoted?: number[]) => {
@@ -95,8 +97,8 @@
 </script>
 
 <details class="import-preview" bind:open={expanded}>
-  <summary aria-label="Preview import" aria-disabled={disabled || !path}
-    on:click={(event) => { if (disabled || !path) event.preventDefault(); }}>Preview{#if !expanded && selection}{` (${importColumnCount(selection)})`}{/if}</summary>
+  <summary aria-label={previewLabel} aria-disabled={disabled || !path}
+    on:click={(event) => { if (disabled || !path) event.preventDefault(); }}>Preview{#if !expanded && columnCountLabel}{` (${columnCountLabel})`}{/if}</summary>
   {#if expanded && path}
     <section aria-label="Import preview" aria-busy={$state.loading || matching}>
       <div class="preview-heading">
