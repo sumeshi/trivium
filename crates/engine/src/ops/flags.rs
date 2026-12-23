@@ -55,6 +55,10 @@ pub fn update_annotation_checked(
 ) -> Result<UpdateFlagResponse, AppError> {
     let payload = request.edit;
     payload.patch.validate()?;
+    let tag_filter = request
+        .tag_filter
+        .map(crate::condition::eval::TagFilter::prepare)
+        .transpose()?;
     let (meta, _) = store.project_data(&payload.project_id)?;
     if payload.row_index >= meta.total_records {
         return Err(AppError::Message("Row index out of range.".into()));
@@ -74,7 +78,7 @@ pub fn update_annotation_checked(
         payload.row_index,
         &saved,
     );
-    saved.response.tag_match_changed = request.tag_filter.map(|filter| {
+    saved.response.tag_match_changed = tag_filter.map(|filter| {
         saved.previous_tags != saved.tags()
             && filter.affected(&saved.previous_tags, saved.tags(), saved.previous.revision)
     });

@@ -82,6 +82,6 @@ pub fn duplicate_rows_page(
     }
     drop(keys);
     job.check_cancelled()?;
-    let (total, indices) = index.finish(payload.mode == DupeMode::Duplicates);
+    let (total, indices) = index.finish(payload.mode == DupeMode::Duplicates, job)?;
     page.read(store, &meta, total, indices, job)
 }

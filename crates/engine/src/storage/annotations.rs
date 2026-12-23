@@ -127,31 +127,32 @@ pub fn load_page_flag_snapshot(
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
     let mut db = connection(path)?;
     let tx = db.transaction()?;
-    load_page_flag_snapshot_on(&tx, rows, |_| Ok(()))
+    load_page_flag_snapshot_on(&tx, rows, |_, _| Ok(()))
 }
 
 pub(crate) fn load_page_flag_snapshot_on(
     tx: &rusqlite::Transaction<'_>,
     rows: &[usize],
-    check_entry: impl FnMut(usize) -> Result<()>,
+    check_entry: impl FnMut(usize, usize) -> Result<()>,
 ) -> Result<(HashMap<usize, FlagEntry>, usize, u64)> {
     let state = annotation_state(tx)?;
     let flags = load_page_flags_on(tx, rows, check_entry)?;
     Ok((flags, state.flagged_count, state.version.revision))
 }
 
+/// `check_row(position, text_bytes)` observes each row after its indexed lookup.
 pub(crate) fn load_page_flags_on(
     tx: &rusqlite::Transaction<'_>,
     rows: &[usize],
-    mut check_row: impl FnMut(usize) -> Result<()>,
+    mut check_row: impl FnMut(usize, usize) -> Result<()>,
 ) -> Result<HashMap<usize, FlagEntry>> {
     let mut statement = tx.prepare("SELECT entry FROM annotations WHERE row_id=?1")?;
     let mut flags = HashMap::new();
-    for index in rows {
+    for (position, index) in rows.iter().enumerate() {
         let text: Option<String> = statement
             .query_row([i64::try_from(*index)?], |row| row.get(0))
             .optional()?;
-        check_row(text.as_ref().map_or(0, String::len))?;
+        check_row(position, text.as_ref().map_or(0, String::len))?;
         if let Some(text) = text {
             flags.insert(*index, serde_json::from_str(&text)?);
         }

@@ -1,6 +1,7 @@
 use polars::prelude::Series;
 
 use crate::analysis::infer::{series_kind_for_rows_with_job, ColumnKind};
+use crate::jobs::JobContext;
 mod annotated;
 mod float;
 mod integer;
@@ -164,15 +165,17 @@ pub(crate) fn histogram_series_ranged_kind(
                         min,
                         max,
                         |value| value.to_string(),
+                        job,
                     )
                 }
-                None => Ok(histogram_i128(
+                None => histogram_i128(
                     column,
                     ColumnKind::Int,
                     &points,
                     buckets,
                     |value| value.to_string(),
-                )),
+                    job,
+                ),
             }
         }
         ColumnKind::Datetime => {
@@ -215,18 +218,23 @@ fn parse_int_bound(text: &str) -> Result<i128, String> {
         .map_err(|_| format!("Invalid range bound: {text}"))
 }
 
+fn check_point(job: &JobContext, position: usize) -> Result<(), String> {
+    if position.is_multiple_of(1024) {
+        job.check_cancelled().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn integer_points(
     series: &Series,
     row_indices: &[usize],
-    job: &crate::jobs::JobContext,
+    job: &JobContext,
 ) -> Result<Vec<Option<i128>>, String> {
     row_indices
         .iter()
         .enumerate()
         .map(|(position, idx)| {
-            if position % 1024 == 0 {
-                job.check_cancelled().map_err(|e| e.to_string())?;
-            }
+            check_point(job, position)?;
             Ok(int_point(series, *idx))
         })
         .collect()
@@ -238,13 +246,14 @@ fn histogram_i128(
     points: &[Option<i128>],
     buckets: usize,
     label: impl Fn(i128) -> String,
-) -> Histogram {
-    let (counts, range, missing) = counts_i128(points, buckets);
+    job: &JobContext,
+) -> Result<Histogram, String> {
+    let (counts, range, missing) = counts_i128(points, buckets, job)?;
     let buckets = match range {
         Some((min, max)) => integer_buckets(&counts, &IntegerBins::new(min, max, buckets), label),
         None => empty_buckets(buckets),
     };
-    Histogram {
+    Ok(Histogram {
         column: column.to_string(),
         kind: kind.as_str().to_string(),
         buckets,
@@ -254,9 +263,10 @@ fn histogram_i128(
         full_range: None,
         auto_focused: false,
         tags: None,
-    }
+    })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn histogram_i128_range(
     column: &str,
     kind: ColumnKind,
@@ -265,6 +275,7 @@ fn histogram_i128_range(
     min: i128,
     max: i128,
     label: impl Fn(i128) -> String,
+    job: &JobContext,
 ) -> Result<Histogram, String> {
     if min > max {
         return Err("Invalid range: min is greater than max.".into());
@@ -273,7 +284,8 @@ fn histogram_i128_range(
     let mut counts = vec![0u64; buckets];
     let mut missing = 0u64;
     let mut outside = 0u64;
-    for point in points {
+    for (position, point) in points.iter().enumerate() {
+        check_point(job, position)?;
         let Some(value) = point else {
             missing += 1;
             continue;
@@ -284,6 +296,7 @@ fn histogram_i128_range(
             outside += 1;
         }
     }
+    job.check_cancelled().map_err(|error| error.to_string())?;
     let buckets_out = integer_buckets(&counts, &bins, label);
     Ok(Histogram {
         column: column.to_string(),
@@ -298,18 +311,40 @@ fn histogram_i128_range(
     })
 }
 
-fn counts_i128(points: &[Option<i128>], buckets: usize) -> (Vec<u64>, Option<(i128, i128)>, u64) {
-    let missing = points.iter().filter(|value| value.is_none()).count() as u64;
-    let mut counts = vec![0u64; buckets];
-    let Some(min) = points.iter().flatten().min().copied() else {
-        return (counts, None, missing);
-    };
-    let max = points.iter().flatten().max().copied().expect("present");
-    let bins = IntegerBins::new(min, max, buckets);
-    for value in points.iter().flatten() {
-        counts[bins.index(*value).expect("value within computed range")] += 1;
+type IntCounts = (Vec<u64>, Option<(i128, i128)>, u64);
+
+fn counts_i128(
+    points: &[Option<i128>],
+    buckets: usize,
+    job: &JobContext,
+) -> Result<IntCounts, String> {
+    let mut missing = 0u64;
+    let mut min: Option<i128> = None;
+    let mut max: Option<i128> = None;
+    for (position, point) in points.iter().enumerate() {
+        check_point(job, position)?;
+        match point {
+            None => missing += 1,
+            Some(value) => {
+                min = Some(min.map_or(*value, |current| current.min(*value)));
+                max = Some(max.map_or(*value, |current| current.max(*value)));
+            }
+        }
     }
-    (counts, Some((min, max)), missing)
+    let mut counts = vec![0u64; buckets];
+    let Some(min) = min else {
+        job.check_cancelled().map_err(|error| error.to_string())?;
+        return Ok((counts, None, missing));
+    };
+    let max = max.expect("present");
+    let bins = IntegerBins::new(min, max, buckets);
+    for (position, point) in points.iter().enumerate() {
+        check_point(job, position)?;
+        if let Some(value) = point {
+            counts[bins.index(*value).expect("value within computed range")] += 1;
+        }
+    }
+    Ok((counts, Some((min, max)), missing))
 }
 
 fn integer_buckets(
@@ -358,4 +393,45 @@ fn empty_buckets(buckets: usize) -> Vec<HistogramBucket> {
             end_inclusive: true,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs::{queue_job, request_cancel, JobKind};
+
+    #[test]
+    fn integer_histogram_loops_observe_cancellation() {
+        let guard = queue_job(JobKind::Analysis, None).unwrap();
+        request_cancel(guard.id());
+        let job = JobContext::with_job(guard, None);
+        let points = vec![Some(1_i128); 2048];
+        assert_eq!(counts_i128(&points, 2, &job).unwrap_err(), "Cancelled.");
+        assert_eq!(
+            histogram_i128_range(
+                "n",
+                ColumnKind::Int,
+                &points,
+                2,
+                1,
+                2,
+                |value| value.to_string(),
+                &job,
+            )
+            .unwrap_err(),
+            "Cancelled."
+        );
+        assert_eq!(
+            histogram_i128(
+                "n",
+                ColumnKind::Int,
+                &points,
+                2,
+                |value| value.to_string(),
+                &job,
+            )
+            .unwrap_err(),
+            "Cancelled."
+        );
+    }
 }

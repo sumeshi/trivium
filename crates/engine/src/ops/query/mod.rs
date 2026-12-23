@@ -45,7 +45,7 @@ use crate::{
 pub(super) use self::page::is_unconditional_page;
 use super::{
     analysis_data::SelectedRows,
-    rows::{PageMode, RowPage},
+    rows::{PageBudget, PageMode, RowPage},
 };
 
 /// QuerySpec fields (shared contract) plus project selection and paging.
@@ -196,10 +196,13 @@ fn query_rows(
     let offset = page.offset;
 
     let unconditional = is_unconditional_page(&payload.spec);
-    let read_page = |ids: &[usize], flags: &HashMap<usize, FlagEntry>| {
+    let read_page = |ids: &[usize],
+                     flags: &HashMap<usize, FlagEntry>,
+                     budget: &mut PageBudget|
+     -> Result<Vec<ProjectRow>, AppError> {
         job.report_progress(1, Some(3), Some("Reading page".into()));
         let rows = match mode {
-            PageMode::Bounded => page.read_response(store, &meta, ids, flags, job)?,
+            PageMode::Bounded => page.read_response(store, &meta, ids, flags, budget, job)?,
             PageMode::Table => {
                 let frame = if unconditional {
                     read_page_dataframe_with_job(
@@ -274,12 +277,13 @@ fn query_rows(
     if unconditional {
         job.check_cancelled()?;
         let row_ids: Vec<_> = page.range(total_rows)?.collect();
-        let page_flags = load_page_flags_on(&tx, &row_ids, page.text_budget())?;
+        let mut budget = page.budget();
+        let page_flags = load_page_flags_on(&tx, &row_ids, budget.flag_loader(job))?;
         // Close SQLite before decoding evidence. An open handle can block a
         // concurrent case directory rename on Windows even after commit.
         drop(tx);
         drop(db);
-        let rows = read_page(&row_ids, &page_flags)?;
+        let rows = read_page(&row_ids, &page_flags, &mut budget)?;
         return Ok(QueryRowsResponse {
             rows,
             reads_tags,
@@ -303,7 +307,8 @@ fn query_rows(
     if let Some((cache_key, cached)) = resolved {
         job.check_cancelled()?;
         let row_ids = &cached.ids[page.range(cached.ids.len())?];
-        let page_flags = load_page_flags_on(&tx, row_ids, page.text_budget())?;
+        let mut budget = page.budget();
+        let page_flags = load_page_flags_on(&tx, row_ids, budget.flag_loader(job))?;
         let annotated_filtered = cached.filtered_flag_count(
             cache_key.as_ref(),
             version,
@@ -316,7 +321,7 @@ fn query_rows(
         )?;
         tx.commit().map_err(anyhow::Error::from)?;
         drop(db);
-        let rows = read_page(row_ids, &page_flags)?;
+        let rows = read_page(row_ids, &page_flags, &mut budget)?;
         return Ok(QueryRowsResponse {
             rows,
             reads_tags,
@@ -351,7 +356,8 @@ fn query_rows(
     let annotated_total = target.annotated_total;
 
     let row_ids = &filtered_ids[page.range(filtered_ids.len())?];
-    let rows = read_page(row_ids, &target.flags)?;
+    let mut budget = page.budget();
+    let rows = read_page(row_ids, &target.flags, &mut budget)?;
 
     Ok(QueryRowsResponse {
         rows,

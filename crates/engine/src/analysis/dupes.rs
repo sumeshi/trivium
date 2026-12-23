@@ -71,20 +71,32 @@ impl DuplicateIndex {
         Ok(())
     }
 
-    pub(crate) fn finish(self, duplicates: bool) -> (usize, impl Iterator<Item = usize>) {
-        let repeated: usize = self
-            .repeated
-            .iter()
-            .map(|word| word.count_ones() as usize)
-            .sum();
+    pub(crate) fn finish(
+        self,
+        duplicates: bool,
+        job: &JobContext,
+    ) -> Result<(usize, impl Iterator<Item = usize>), AppError> {
+        let Self {
+            repeated: repeated_bits,
+            rows,
+            ..
+        } = self;
+        let mut repeated = 0usize;
+        for (position, word) in repeated_bits.iter().enumerate() {
+            if position.is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            repeated += word.count_ones() as usize;
+        }
+        job.check_cancelled()?;
         let total = if duplicates {
             repeated
         } else {
-            self.rows - repeated
+            rows - repeated
         };
-        let selected = (0..self.rows)
-            .filter(move |&id| (self.repeated[id / 64] & (1 << (id % 64)) != 0) == duplicates);
-        (total, selected)
+        let selected = (0..rows)
+            .filter(move |&id| (repeated_bits[id / 64] & (1 << (id % 64)) != 0) == duplicates);
+        Ok((total, selected))
     }
 }
 
@@ -168,7 +180,7 @@ mod tests {
                     )
                     .unwrap();
             }
-            let (total, rows) = index.finish(duplicates);
+            let (total, rows) = index.finish(duplicates, &JobContext::none()).unwrap();
             let expected = (0..130)
                 .filter(|id| [0, 2, 64, 127, 129].contains(id) == duplicates)
                 .collect::<Vec<_>>();
@@ -184,7 +196,7 @@ mod tests {
         let repeated = Series::new("key".into(), vec![key.as_str(); 200]);
         let mut index = DuplicateIndex::with_budget(200, 4096).unwrap();
         index.push(&[&repeated], 0, &job).unwrap();
-        let (total, rows) = index.finish(true);
+        let (total, rows) = index.finish(true, &job).unwrap();
         assert_eq!(total, 200);
         assert_eq!(rows.skip(198).collect::<Vec<_>>(), [198, 199]);
 
@@ -193,6 +205,16 @@ mod tests {
         let error = index.push(&[&distinct], 0, &job).unwrap_err();
         assert!(error.to_string().contains("duplicate index"));
         assert!(DuplicateIndex::new(usize::MAX).is_err());
+    }
+
+    #[test]
+    fn finish_observes_cancellation() {
+        let guard = crate::jobs::queue_job(crate::jobs::JobKind::Analysis, None).unwrap();
+        crate::jobs::request_cancel(guard.id());
+        let job = JobContext::with_job(guard, None);
+        let index = DuplicateIndex::with_budget(64, 4096).unwrap();
+        let error = index.finish(true, &job).err().expect("cancelled finish");
+        assert_eq!(error.to_string(), "Cancelled.");
     }
 
     #[test]
@@ -209,7 +231,7 @@ mod tests {
             index.push(&[a], 0, &job)?;
             index.push(&[b], a.len(), &job)?;
             index.push(&[&repeat], ids.len() + 1, &job)?;
-            let (total, rows) = index.finish(true);
+            let (total, rows) = index.finish(true, &JobContext::none()).unwrap();
             assert_eq!(total, 2);
             assert_eq!(
                 rows.collect::<Vec<_>>(),

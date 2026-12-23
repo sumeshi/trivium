@@ -89,20 +89,33 @@ impl AnalysisPage {
                 total,
             });
         }
-        let ids: Vec<_> = selected.skip(range.start).take(range.len()).collect();
+        let mut ids = Vec::with_capacity(range.len());
+        for (position, id) in selected.enumerate() {
+            if position.is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            if position < range.start {
+                continue;
+            }
+            if ids.len() == range.len() {
+                break;
+            }
+            ids.push(id);
+        }
         if ids.len() != range.len() {
             return Err(AppError::Message(
                 "Analysis page does not match the selected row count.".into(),
             ));
         }
+        let mut budget = page.budget();
         let (flags, _, _) = load_page_flag_snapshot_on(
             &existing_annotation_connection(&store.database_path(&meta.id))?
                 .transaction()
                 .map_err(anyhow::Error::from)?,
             &ids,
-            page.text_budget(),
+            budget.flag_loader(job),
         )?;
-        let rows = page.read_response(store, meta, &ids, &flags, job)?;
+        let rows = page.read_response(store, meta, &ids, &flags, &mut budget, job)?;
         Ok(AnalysisRowsResponse {
             rows,
             offset,
@@ -134,6 +147,44 @@ impl PageMode {
             return Err(AppError::Message(PAGE_TOO_LARGE.into()));
         }
         Ok(count)
+    }
+}
+
+/// One response's text budget shared by annotation loading and row materialization.
+pub(super) struct PageBudget {
+    remaining: usize,
+}
+
+impl PageBudget {
+    fn new(mode: PageMode) -> Self {
+        Self {
+            remaining: match mode {
+                PageMode::Bounded => MAX_PAGE_BYTES,
+                PageMode::Table => usize::MAX,
+            },
+        }
+    }
+
+    fn charge(&mut self, size: usize) -> Result<(), AppError> {
+        self.remaining = self
+            .remaining
+            .checked_sub(size)
+            .ok_or_else(|| AppError::Message(PAGE_TOO_LARGE.into()))?;
+        Ok(())
+    }
+
+    /// Observe annotation text from the same budget and check cancellation per batch.
+    pub fn flag_loader<'a>(
+        &'a mut self,
+        job: &'a JobContext,
+    ) -> impl FnMut(usize, usize) -> anyhow::Result<()> + 'a {
+        move |position, text_len| {
+            if position.is_multiple_of(1024) {
+                job.check_cancelled()?;
+            }
+            self.charge(text_len)?;
+            Ok(())
+        }
     }
 }
 
@@ -174,17 +225,8 @@ impl RowPage {
         Ok(start..start + count)
     }
 
-    pub fn text_budget(&self) -> impl FnMut(usize) -> anyhow::Result<()> {
-        let mut remaining = match self.mode {
-            PageMode::Bounded => MAX_PAGE_BYTES,
-            PageMode::Table => usize::MAX,
-        };
-        move |size| {
-            remaining = remaining
-                .checked_sub(size)
-                .ok_or_else(|| anyhow::anyhow!(PAGE_TOO_LARGE))?;
-            Ok(())
-        }
+    pub fn budget(&self) -> PageBudget {
+        PageBudget::new(self.mode)
     }
 
     pub fn read_response(
@@ -193,6 +235,7 @@ impl RowPage {
         meta: &ProjectMeta,
         ids: &[usize],
         flags: &HashMap<usize, FlagEntry>,
+        budget: &mut PageBudget,
         job: &JobContext,
     ) -> Result<Vec<ProjectRow>, AppError> {
         let count = ids.len();
@@ -200,9 +243,8 @@ impl RowPage {
             return Ok(Vec::new());
         }
         // Filtered queries can supply an existing annotation snapshot without a page read.
-        let mut charge = self.text_budget();
         for column in &self.visible {
-            charge(column.id.len().saturating_mul(count))?;
+            budget.charge(column.id.len().saturating_mul(count))?;
         }
         // Read each source batch once, placing its previews directly in the requested order.
         let mut positions: Vec<_> = (0..count).collect();
@@ -229,16 +271,16 @@ impl RowPage {
                     flags.get(&id),
                     origins.as_deref(),
                 )?;
-                charge(row.flag.len())?;
+                budget.charge(row.flag.len())?;
                 if let Some(memo) = &row.memo {
-                    charge(memo.len())?;
+                    budget.charge(memo.len())?;
                 }
                 for tag in &row.tags {
-                    charge(tag.len())?;
+                    budget.charge(tag.len())?;
                 }
                 for cell in row.cells.values() {
                     if let Some(text) = &cell.text {
-                        charge(text.len())?;
+                        budget.charge(text.len())?;
                     }
                 }
                 rows[position] = Some(row);
@@ -260,4 +302,21 @@ fn wide_columns_reduce_only_the_default_response_size() {
     assert_eq!(page.count(1, None, 250).unwrap(), 250);
     assert!(page.count(1024, Some(98), 250).is_err());
     assert_eq!(PageMode::Table.count(1024, None, 250).unwrap(), 250);
+}
+
+#[test]
+fn one_budget_covers_annotation_loading_and_response_charges() {
+    let job = JobContext::none();
+    let mut bounded = PageBudget::new(PageMode::Bounded);
+    {
+        let mut loader = bounded.flag_loader(&job);
+        loader(0, MAX_PAGE_BYTES - 5).unwrap();
+        loader(1, 0).unwrap();
+    }
+    bounded.charge(5).unwrap();
+    assert_eq!(bounded.charge(1).unwrap_err().to_string(), PAGE_TOO_LARGE);
+
+    let mut table = PageBudget::new(PageMode::Table);
+    table.charge(MAX_PAGE_BYTES * 2).unwrap();
+    table.charge(MAX_PAGE_BYTES * 2).unwrap();
 }

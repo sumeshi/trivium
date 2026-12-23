@@ -312,7 +312,7 @@ pub(super) fn scoped_annotations(
             return Ok(HashMap::new());
         }
         if count == limit {
-            return Ok(storage::load_page_flags_on(tx, ids, |_| {
+            return Ok(storage::load_page_flags_on(tx, ids, |_, _| {
                 job.check_cancelled()?;
                 Ok(())
             })?);
