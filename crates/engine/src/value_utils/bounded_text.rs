@@ -1,4 +1,4 @@
-//! Preserve existing statistics text without allocating unbounded cell copies.
+//! Borrow stored strings and bound allocations when formatting typed values.
 use polars::prelude::AnyValue;
 use std::{
     borrow::Cow,
@@ -10,20 +10,16 @@ pub(crate) fn present_text<'a>(
     limit: usize,
 ) -> Result<Option<Cow<'a, str>>, ()> {
     match value {
-        AnyValue::Null => Ok(None),
-        // Admission happens before cloning a new key. Repeated long strings
-        // can therefore increment their existing count without an allocation.
-        AnyValue::String(text) => Ok((!text.is_empty()).then_some(Cow::Borrowed(text))),
-        AnyValue::StringOwned(text) => {
-            Ok((!text.is_empty()).then_some(Cow::Borrowed(text.as_str())))
+        AnyValue::Null | AnyValue::String(_) | AnyValue::StringOwned(_) => {
+            Ok(super::anyvalue_text(value))
         }
         _ => {
             let mut output = Text {
                 value: String::new(),
                 limit,
             };
-            append(value, &mut output).map_err(|_| ())?;
-            Ok((!output.value.is_empty()).then_some(Cow::Owned(output.value)))
+            let present = append(value, &mut output).map_err(|_| ())?;
+            Ok(present.then_some(Cow::Owned(output.value)))
         }
     }
 }

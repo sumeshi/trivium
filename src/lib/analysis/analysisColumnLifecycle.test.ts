@@ -294,7 +294,7 @@ const panel = await mountHeadless(await compileHeadless('analysis/StatsPanel'), 
 await tick();
 assert.deepEqual(panel.$capture_state().histogram, result(''));
 assert.equal(panel.$capture_state().stats.top[0].value,'  ');
-assert.match(panel.$capture_state().missingNote,/empty or missing cells \(1\).*whitespace-only text as missing/);
+assert.match(panel.$capture_state().missingNote,/empty and whitespace-only strings as missing/);
 appliedFilters.set({...filters, search:'keep'});
 for (let i=0; i<4; i++) await tick();
 const state = panel.$capture_state();

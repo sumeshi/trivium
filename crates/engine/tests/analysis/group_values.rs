@@ -77,6 +77,13 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
     assert_eq!(parent.value, json!("p"));
     assert_eq!(parent.count, 7);
     assert_eq!(parent.children.len(), 6);
+    let stats = ops::stats::column_stats(
+        &store,
+        serde_json::from_value(json!({"projectId":id,"column":columns[1]})).unwrap(),
+    )
+    .unwrap();
+    assert_eq!((stats.unique, stats.missing), (5, 2));
+    assert_eq!(stats.top, stats.rare);
     assert_eq!(
         parent
             .children
@@ -97,6 +104,9 @@ fn nested_null_empty_whitespace_and_large_integer_text_drill_down_exactly() {
             }));
         } else {
             assert_eq!(child.value, Value::String(child.label.clone()));
+            assert!(stats.top.iter().any(|item| item.value == child.label
+                && item.value_kind == child.value_kind
+                && item.count == child.count as u64));
             predicates.push(condition(&columns[1], Op::Eq, &child.label));
         }
         let mut query = payload(id, &columns);

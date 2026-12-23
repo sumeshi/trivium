@@ -357,8 +357,8 @@ with open(sys.argv[1], newline="") as handle:
 out = {}
 for column in rows[0].keys():
     values = [row[column] for row in rows]
-    present = [value for value in values if value != ""]
-    out[column] = {"missing": sum(value == "" for value in values), "unique": len(set(present))}
+    present = [value for value in values if value is not None]
+    out[column] = {"missing": values.count(None), "unique": len(set(present))}
 print(json.dumps(out))
 "#;
     let output = Command::new("python3")

@@ -17,14 +17,10 @@ fn observe(stats: &mut StatsAccumulator, values: &[Option<&str>]) -> Result<(), 
 #[test]
 fn distinct_boundary_counts_repeats_and_missing_exactly_but_rejects_partial_results() {
     let mut stats = accumulator(2, 4096);
-    observe(
-        &mut stats,
-        &[Some("a"), Some("b"), Some("a"), None, Some("")],
-    )
-    .unwrap();
+    observe(&mut stats, &[Some("a"), Some(""), Some("a"), None]).unwrap();
     let result = stats.finish(1, &JobContext::none()).unwrap();
     assert_eq!(result.unique, 2);
-    assert_eq!(result.missing, 2);
+    assert_eq!(result.missing, 1);
     assert_eq!(
         result.top,
         vec![
@@ -37,7 +33,7 @@ fn distinct_boundary_counts_repeats_and_missing_exactly_but_rejects_partial_resu
             ValueCount {
                 value_kind: None,
                 quoted: false,
-                value: "b".into(),
+                value: String::new(),
                 count: 1
             }
         ]
@@ -47,7 +43,7 @@ fn distinct_boundary_counts_repeats_and_missing_exactly_but_rejects_partial_resu
         vec![ValueCount {
             value_kind: None,
             quoted: false,
-            value: "b".into(),
+            value: String::new(),
             count: 1
         }]
     );
@@ -71,7 +67,7 @@ fn distinct_boundary_counts_repeats_and_missing_exactly_but_rejects_partial_resu
 
 #[test]
 fn terminal_string_classification_keeps_all_later_counts_and_budget_checks() {
-    let mut stats = accumulator(4, 4096);
+    let mut stats = accumulator(5, 4096);
     observe(
         &mut stats,
         &[
@@ -87,8 +83,8 @@ fn terminal_string_classification_keeps_all_later_counts_and_budget_checks() {
     .unwrap();
     let result = stats.finish(1, &JobContext::none()).unwrap();
     assert_eq!(result.kind, "string");
-    assert_eq!((result.unique, result.missing), (4, 2));
-    assert_eq!(result.top.iter().map(|value| value.count).sum::<u64>(), 5);
+    assert_eq!((result.unique, result.missing), (5, 1));
+    assert_eq!(result.top.iter().map(|value| value.count).sum::<u64>(), 6);
     assert_eq!(result.top[0].value, "7");
     assert_eq!(result.top[0].count, 2);
 
@@ -145,6 +141,10 @@ fn growing_table_is_budgeted_before_old_and_new_tables_coexist() {
 fn bounded_text_matches_scalar_and_list_search_text() {
     let list = Series::new("list".into(), &[None, Some(""), Some("x"), None]);
     let values = [
+        AnyValue::Null,
+        AnyValue::String(""),
+        AnyValue::StringOwned("".into()),
+        AnyValue::List(Series::new("list".into(), &[None, Some("")])),
         AnyValue::UInt64(u64::MAX),
         AnyValue::Float32(0.1),
         AnyValue::Float64(1.25),

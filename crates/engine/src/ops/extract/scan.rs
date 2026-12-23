@@ -188,6 +188,7 @@ fn walk(
                         .map_err(|error| AppError::Other(error.into()))?;
                     let Some(text) = present_text(&value, sink.accumulator.available())
                         .map_err(|_| limit_error())?
+                        .filter(|text| !text.is_empty())
                     else {
                         continue;
                     };

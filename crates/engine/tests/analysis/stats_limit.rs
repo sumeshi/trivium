@@ -37,6 +37,7 @@ fn bounded_ranking_retains_historical_count_then_lexical_order() {
         }
     }
     values.extend([None, Some(String::new())]);
+    counts.insert(String::new(), 1);
     let stats = summarize_series("token", &Series::new("token".into(), values), 3).unwrap();
     let mut expected = counts.into_iter().collect::<Vec<_>>();
     expected.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
@@ -62,5 +63,5 @@ fn bounded_ranking_retains_historical_count_then_lexical_order() {
             .take(20)
             .collect::<Vec<_>>()
     );
-    assert_eq!(stats.missing, 2);
+    assert_eq!(stats.missing, 1);
 }

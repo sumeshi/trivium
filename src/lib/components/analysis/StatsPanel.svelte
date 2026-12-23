@@ -159,7 +159,7 @@
   $: histogramMaximum = Math.max(1, ...(histogram?.buckets ?? []).map(bucket => bucket.count));
   $: histogramTotal = (histogram?.buckets ?? []).reduce((sum, bucket) => sum + bucket.count, 0);
   $: missingNote = stats && histogram && histogram.missing > stats.missing
-    ? `Top and rare values skip empty or missing cells (${stats.missing.toLocaleString()}). The histogram also counts whitespace-only text as missing.`
+    ? "The histogram also counts empty and whitespace-only strings as missing."
     : "";
 </script>
 
