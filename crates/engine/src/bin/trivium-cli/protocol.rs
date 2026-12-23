@@ -70,7 +70,10 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             // using the untyped value to dispatch a request.
             return match serde_json::from_slice::<Value>(line) {
                 Ok(value) => error(
-                    value.get("id").cloned(),
+                    value
+                        .get("id")
+                        .filter(|id| id.is_null() || id.is_string() || id.is_number())
+                        .cloned(),
                     "invalid_request",
                     &failure.to_string(),
                 ),
@@ -78,6 +81,17 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             };
         }
     };
+    if request
+        .id
+        .as_ref()
+        .is_some_and(|id| !id.is_null() && !id.is_string() && !id.is_number())
+    {
+        return error(
+            None,
+            "invalid_request",
+            "id must be a string, number, or null.",
+        );
+    }
     if request.version != 1 {
         return error(
             request.id,
@@ -90,17 +104,6 @@ pub(super) fn respond(store: &ProjectsStore, line: &[u8]) -> Response {
             request.id,
             "invalid_params",
             "params must be a JSON object.",
-        );
-    }
-    if request
-        .id
-        .as_ref()
-        .is_some_and(|id| !id.is_null() && !id.is_string() && !id.is_number())
-    {
-        return error(
-            None,
-            "invalid_request",
-            "id must be a string, number, or null.",
         );
     }
     // Preserve the original parameter text through envelope validation so

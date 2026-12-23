@@ -35,6 +35,12 @@ fn options(args: impl IntoIterator<Item = OsString>) -> Result<Options> {
             if path.is_empty() {
                 bail!("--workspace requires a nonempty directory");
             }
+            if path.to_string_lossy().starts_with('-') {
+                bail!(
+                    "--workspace requires a directory, not an option: {}",
+                    path.to_string_lossy()
+                );
+            }
             workspace = Some(PathBuf::from(path));
         } else {
             bail!(

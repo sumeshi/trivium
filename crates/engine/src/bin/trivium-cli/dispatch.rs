@@ -4,7 +4,9 @@ use serde_json::{
     value::{to_raw_value, RawValue},
     Value,
 };
-use trivium_engine::{error::AppError, jobs::JobContext, ops, store::ProjectsStore};
+use trivium_engine::{
+    error::AppError, jobs::JobContext, models::ProjectWarning, ops, store::ProjectsStore,
+};
 
 use super::protocol::Failure;
 
@@ -14,7 +16,7 @@ mod imports;
 pub(super) struct Output {
     pub result: Box<RawValue>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<trivium_engine::models::ProjectWarning>,
+    pub warnings: Vec<ProjectWarning>,
 }
 
 type Operation = fn(&ProjectsStore, Value) -> Result<Output, Failure>;
@@ -80,8 +82,10 @@ static METHODS: &[Method] = &[
         "preview_import",
         &[&["path", "delimiter", "restore_annotations", "importOptions"]],
         |store, params| {
-            operation(store, params, |_, payload| {
-                ops::import_preview::preview_import(payload)
+            operation_with_warnings(store, params, |_, payload| {
+                let preview = ops::import_preview::preview_import(payload)?;
+                let warnings = preview.warnings.clone();
+                Ok((preview, warnings))
             })
         },
     ),
@@ -162,8 +166,11 @@ static METHODS: &[Method] = &[
             ],
         ],
         |store, params| {
-            operation(store, params, |store, request: ExportRequest| {
-                ops::export::export_project_with_job(store, request, &JobContext::none())
+            operation_with_warnings(store, params, |store, request: ExportRequest| {
+                let result =
+                    ops::export::export_project_with_job(store, request, &JobContext::none())?;
+                let warnings = result.warnings.clone();
+                Ok((result, warnings))
             })
         },
     ),
@@ -264,12 +271,16 @@ fn save_view(
 }
 
 fn encode(result: impl Serialize) -> Result<Output, Failure> {
+    encode_with_warnings(result, Vec::new())
+}
+
+fn encode_with_warnings(
+    result: impl Serialize,
+    warnings: Vec<ProjectWarning>,
+) -> Result<Output, Failure> {
     let result = to_raw_value(&result)
         .map_err(|error| Failure::new("encoding_failed", error.to_string()))?;
-    Ok(Output {
-        result,
-        warnings: Vec::new(),
-    })
+    Ok(Output { result, warnings })
 }
 
 fn operation_error(error: AppError) -> Failure {
@@ -284,6 +295,31 @@ fn operation<P: DeserializeOwned, R: Serialize>(
     let payload = serde_json::from_value(params)
         .map_err(|error| Failure::new("invalid_params", error.to_string()))?;
     encode(call(store, payload).map_err(operation_error)?)
+}
+
+fn operation_with_warnings<P: DeserializeOwned, R: Serialize>(
+    store: &ProjectsStore,
+    params: Value,
+    call: impl FnOnce(&ProjectsStore, P) -> Result<(R, Vec<String>), AppError>,
+) -> Result<Output, Failure> {
+    let payload = serde_json::from_value(params)
+        .map_err(|error| Failure::new("invalid_params", error.to_string()))?;
+    let (result, warnings) = call(store, payload).map_err(operation_error)?;
+    let mut value = serde_json::to_value(result)
+        .map_err(|error| Failure::new("encoding_failed", error.to_string()))?;
+    if let Some(object) = value.as_object_mut() {
+        object.remove("warnings");
+    }
+    encode_with_warnings(
+        value,
+        warnings
+            .into_iter()
+            .map(|message| ProjectWarning {
+                project_id: None,
+                message,
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn dispatch(

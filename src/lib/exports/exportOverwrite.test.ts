@@ -9,7 +9,7 @@ test("output IPC requires explicit overwrite approval for CSV, presets and IOC r
   const writes: Array<{ command: string; payload: Record<string, unknown> }> = [];
   mockIPC((command, args) => {
     writes.push({ command, payload: (args as { payload: Record<string, unknown> }).payload });
-    return command === "export_project" ? { rows: 0, columns: [], warnings: [] } : undefined;
+    return command === "export_project" ? { rows: 0, columns: [], columnIds: [], warnings: [] } : undefined;
   });
   try {
     const backend = createBackend();

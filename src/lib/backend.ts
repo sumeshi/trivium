@@ -132,8 +132,10 @@ export interface ExportProjectArgs extends Partial<QuerySpec>, RequestOwned {
 export interface ExportResult {
   /** Data rows written, excluding the header. */
   rows: number;
-  /** Header labels in output order. */
+  /** Header labels in output order, including leading annotation columns. */
   columns: string[];
+  /** Project column IDs for the data columns in output order. */
+  columnIds: string[];
   /** Non-fatal notes, such as an annotation column renamed to avoid a clash. */
   warnings: string[];
 }
