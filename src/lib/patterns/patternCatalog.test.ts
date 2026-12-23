@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { get } from "svelte/store";
-import { ensureFormatsLoaded, formats, formatCatalogError, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
+import { ensureFormatsLoaded, formats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, saveCustomFormat, deleteCustomFormat } from "./patternCatalog.ts";
 import type { FormatCatalogBackend } from "./patternCatalog.ts";
 import type { FormatCatalogEntry, FormatDefinition } from "./formats.ts";
 
@@ -61,6 +61,23 @@ test("a failed reload reports its reason and retains the last valid definitions"
   assert.equal(get(formatCatalogError), "Invalid pattern regex");
 });
 
+test("catalog loading is shared and clears after success or failure", async () => {
+  const pending = deferred<FormatCatalogEntry[]>();
+  const service = backend({ listFormats: () => pending.promise });
+  const loading = ensureFormatsLoaded(service);
+  assert.equal(get(formatCatalogLoading), true);
+  assert.equal(get(formatCatalogLoaded), false);
+  pending.resolve([entry]);
+  await loading;
+  assert.equal(get(formatCatalogLoading), false);
+  assert.equal(get(formatCatalogLoaded), true);
+  const failing = backend({ listFormats: async () => { throw new Error("offline"); } });
+  await assert.rejects(ensureFormatsLoaded(failing), /offline/);
+  assert.equal(get(formatCatalogLoading), false);
+  assert.equal(get(formatCatalogLoaded), false);
+  assert.equal(get(formatCatalogError), "offline");
+});
+
 test("imported or retargeted pattern IDs cannot silently replace another definition", async () => {
   const saved: string[] = [];
   const service = backend({ saveFormat: async format => {
@@ -106,5 +123,6 @@ test("a reload started during a save cannot replace its committed catalog entry"
   saved.resolve({ ...entry, definition: { ...definition, name: "committed" } });
   await saving;
   reloaded.resolve([entry]); await reload;
+  assert.equal(get(formatCatalogLoading), false);
   assert.equal(get(formats)[0].definition.name, "committed");
 });

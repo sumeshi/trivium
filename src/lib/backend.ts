@@ -501,11 +501,14 @@ class NativeBackend implements Backend {
     return invoke("load_column_kinds", { request: { projectId }, requestId });
   }
 
-  async loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse> {
-    await waitForAnnotationWrites(projectId);
-    return invoke("load_project", {
-      request: { projectId: projectId },
-      requestId,
+  loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse> {
+    return this.pendingAnalysisReads.run(requestId, async signal => {
+      await waitForAnnotationWrites(projectId);
+      if (signal?.aborted) throw new Error("Cancelled.");
+      return invoke("load_project", {
+        request: { projectId: projectId },
+        requestId,
+      });
     });
   }
 

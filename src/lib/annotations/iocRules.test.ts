@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createCellIocEntry, iocBulkArgs, iocEntryError, iocQueryError, prepareIocEntry, requireIocFlag, requireIocQuery } from "./iocRules.ts";
+import { createCellIocEntry, iocBulkArgs, iocEntryError, iocQueryError, persistAndApplyIocRule, prepareIocEntry, requireIocFlag, requireIocQuery } from "./iocRules.ts";
 import { applyBulkAnnotation } from "./bulkAnnotation.ts";
+import { BulkPreviewStaleError, ERROR_MESSAGES, isResultChanged } from "../errors.ts";
 import type { BulkAnnotateArgs } from "../backend";
 import type { BulkCount } from "../types";
 import type { IocEntry } from "../types";
@@ -107,6 +108,28 @@ test("saved and applied IOC tags use the same Unicode padding rules", () => {
     const entry = { ...rule, tag };
     assert.equal(prepareIocEntry(entry)?.tag, expected);
     assert.deepEqual(iocBulkArgs("case", entry).add_tags, expected ? [expected] : undefined);
+  }
+});
+
+test("a stale IOC Apply keeps its classification and cause beside the saved-rules message", async () => {
+  for (const [cause, expected] of [
+    [new BulkPreviewStaleError("Target changed. Apply again."), "Target changed. Apply again."],
+    [new Error(ERROR_MESSAGES.currentResultsChanged), ERROR_MESSAGES.currentResultsChanged],
+  ] as const) {
+    const args = { projectId: "case", entries: [rule], expected: [], index: 0, saveDefinitions: true };
+    await assert.rejects(
+      persistAndApplyIocRule({
+        saveIocs: async () => {},
+        bulkApply: async () => { throw cause; },
+      }, args, () => {}),
+      error => {
+        assert.ok(error instanceof Error);
+        assert.equal(error.message, `Rules saved. Apply failed: ${expected}`);
+        assert.equal(error.cause, cause);
+        assert.equal(isResultChanged(error), true);
+        return true;
+      },
+    );
   }
 });
 

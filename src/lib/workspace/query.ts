@@ -19,6 +19,13 @@ interface QueryOptions {
 }
 
 type PageObserver = (response: QueryProjectRowsResponse) => void;
+export type ContextPage = {
+  page: QueryProjectRowsResponse;
+  position: number;
+  projectId: string;
+  querySignature: string;
+  resultToken?: string;
+};
 type PageRequest = {
   key: string;
   page: number;
@@ -144,8 +151,8 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     cancelledPage = cancelledSearchPage ?? null;
     resetCache();
     workspace.appliedFilters.set(applied);
-    workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
-    if (get(workspace.selectedCount) === 0) workspace.selectionNeedsValidation.set(false);
+    workspace.syncSelectionScope(projectionProject, JSON.stringify(applied));
+    workspace.selectionNeedsValidation.set(get(workspace.selectedCount) > 0);
     return !pageReadsPaused();
   };
 
@@ -159,7 +166,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
 
   const loadPage = async (pageIndex: number, {
     force = false, owner = "explicit", observe, initial,
-  }: { force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver; initial?: QueryProjectRowsResponse } = {}): Promise<void> => {
+  }: {
+    force?: boolean; owner?: PageRequest["owner"]; observe?: PageObserver;
+    initial?: QueryProjectRowsResponse;
+  } = {}): Promise<void> => {
     const detail = get(workspace.projectDetail);
     if (disposed || !detail || pageReadsPaused()) return;
     const page = Math.max(0, Math.floor(pageIndex));
@@ -207,7 +217,7 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
               const selectionToCheck = get(workspace.selectionNeedsValidation)
                 ? { revision: selectionRevision, selected: get(workspace.rowSelection) } : null;
               timing?.mark("dispatched");
-              const response = initial && !attempt ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
+              const response = initial && !attempt && !selectionToCheck ? initial : await reads.runUntilCancelled(key, options.backend, (requestId) =>
                 options.backend.queryProjectRows({
                   ...payload, requestId,
                   ...(selectionToCheck && !selectionToCheck.selected.all && selectionToCheck.selected.ids.size
@@ -421,11 +431,10 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
   };
 
   const applyFilters = (filters: QueryFilters, resetScroll: boolean, force: boolean, restoredRow?: number,
-    initial?: QueryProjectRowsResponse): Promise<void> => {
+    context?: ContextPage): Promise<void> => {
     if (disposed || !get(workspace.projectDetail)) return Promise.resolve();
     const sameScope = workspace.querySignature(filters) === signature;
     if (!force && sameScope) return Promise.resolve();
-    if (sameScope) requireSelectionCheck();
     const body = get(workspace.bodyScrollEl);
     const top = body?.isConnected ? body.scrollTop : get(workspace.scrollTop);
     const height = body?.isConnected ? body.clientHeight : get(workspace.viewportHeight);
@@ -444,7 +453,18 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
       if (body) { body.scrollTop = 0; body.scrollLeft = 0; }
       if (header) header.scrollLeft = 0;
     }
-    return loadPage(workspace.pageAt(initial?.offset ?? row), { force: true, initial });
+    if (context && context.projectId === projectionProject && context.querySignature === signature) {
+      const { page, position, resultToken } = context;
+      const index = workspace.pageAt(position);
+      const limit = get(workspace.pageSize);
+      const columns = get(workspace.pageColumns);
+      if (page.result_token === resultToken && page.offset === index * limit && page.rows.length <= limit
+          && page.rows[position - page.offset] && page.rows.every(({ cells }) =>
+            Object.keys(cells).length === columns.length && columns.every(key => Object.hasOwn(cells, key)))) {
+        return loadPage(index, { force: true, initial: page });
+      }
+    }
+    return loadPage(workspace.pageAt(row), { force: true });
   };
 
   const stopAnnotationRefresh = workspace.annotationRefreshRequested.subscribe((sequence) => {

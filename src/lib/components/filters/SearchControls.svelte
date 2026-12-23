@@ -45,12 +45,13 @@
     popoverBounds = `--popover-width:${width}px;--popover-height:${height}px;--popover-right:${anchor.right - right}px;`;
   };
 
+  const keepPatternOpen = () => patternDirty || blocksPatternNavigation();
   export function close(): void {
-    if (!blocksPatternNavigation()) scopeOpen = helpOpen = patternsOpen = false;
+    if (!keepPatternOpen()) scopeOpen = helpOpen = patternsOpen = false;
   }
   export function dismissPopover(): boolean {
     if (!scopeOpen && !helpOpen && !patternsOpen) return false;
-    if (blocksPatternNavigation()) return true;
+    if (keepPatternOpen()) return true;
     const trigger = scopeOpen ? scopeTrigger : patternsOpen ? patternsTrigger : helpTrigger;
     close();
     trigger?.focus({ preventScroll: true });
@@ -75,7 +76,7 @@
       ? current.filter((item) => item !== column) : [...current, column]);
   };
   const openSearchPopover = (kind: 'scope' | 'help' | 'patterns') => {
-    if (blocksPatternNavigation()) return;
+    if (keepPatternOpen()) return;
     const next = kind === 'scope' ? !scopeOpen : kind === 'help' ? !helpOpen : !patternsOpen;
     scopeOpen = kind === 'scope' && next;
     helpOpen = kind === 'help' && next;

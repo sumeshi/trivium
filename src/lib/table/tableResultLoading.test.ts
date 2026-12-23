@@ -250,6 +250,49 @@ assert.equal([...timers.values()].filter(timer=>timer.delay===160).length,0);
 project.$destroy();
 `));
 
+test('temporary projects keep tab session snapshots without loading or saving view_state', () => runSvelteTest(projectFixture + String.raw`
+const detail={project:{meta:{id:'temporary-view',total_records:2}},columns:['c1'],column_kinds:{},
+ column_max_chars:{},iocs:[]};
+const loads=[],writes=[];
+const backend={loadViewState:async args=>{loads.push(args.projectId);return {status:'missing'};},
+ saveViewState:async({projectId,state})=>{writes.push([projectId,state.search]);return 'saved';},
+ cancelRequest:async()=>0,
+ queryProjectRows:async args=>({rows:[],offset:0,total_rows:2,total_filtered_rows:2,
+  annotated_total:0,annotated_filtered:0,annotation_revision:0})};
+const snapshots=[];
+const project=await mountHeadless(Project,{projectDetail:detail,backend,temporary:true,
+ onSessionSnapshot:(snapshot,saving)=>snapshots.push({snapshot,saving})});
+await settle();
+const {workspace}=project.$capture_state();
+assert.equal(loads.length,0,'a temporary project does not read view_state');
+workspace.search.set('kept in memory');
+await tick();
+await project.saveBeforeTabClose();
+assert.deepEqual(writes,[],'saving for a tab close must skip temporary view_state');
+const snapshot=project.snapshotSession();
+assert.ok(snapshot);
+assert.equal(snapshot.writable,false);
+assert.equal(snapshot.view.search,'kept in memory');
+assert.equal(snapshot.retryViewLoad,undefined);
+project.$destroy();
+await settle();
+assert.deepEqual(writes,[],'teardown must not write temporary view_state');
+assert.ok(snapshots.length>0);
+const last=snapshots.at(-1);
+assert.equal(last.saving,undefined);
+assert.equal(last.snapshot.view.search,'kept in memory');
+const restored=await mountHeadless(Project,{projectDetail:detail,backend,temporary:true,
+ session:last.snapshot});
+await settle();
+assert.equal(get(restored.$capture_state().workspace.search),'kept in memory',
+ 'switching back to a temporary tab restores its session view');
+await restored.saveBeforeTabClose();
+restored.$destroy();
+await settle();
+assert.equal(loads.length,0);
+assert.deepEqual(writes,[]);
+`));
+
 test('an unchanged view preserves newer external settings across tab switches and close', () => runSvelteTest(projectFixture + String.raw`
 const {tabViewSaves}=await import('./src/lib/workspace/session.ts');
 for(const mode of ['missing','restored','clamped']){

@@ -450,6 +450,29 @@ The project stays in Recent either way.`,
     }
   };
 
+  const canOpenTimelineFor = (projectId: string) => {
+    if (editsBlocked() || closing || analysisBusy) return false;
+    if (!$projectState.openProjectIds.includes(projectId)
+      || $projectState.deletingProjectIds.includes(projectId)) return false;
+    if (!activeView) return false;
+    return projectId === $projectState.selectedProjectId
+      ? activeView.canOpenTimeline()
+      : !activeView.unsavedDraftMessage() && canLeaveView('explicit');
+  };
+
+  const handleOpenTimeline = async (projectId: string) => {
+    if (!canOpenTimelineFor(projectId)) return;
+    if (projectId !== $projectState.selectedProjectId) {
+      if (!await handleSelectProject(projectId)) return;
+      await tick();
+      if ($projectState.selectedProjectId !== projectId || !canOpenTimelineFor(projectId)) return;
+    }
+    if (!activeView) return;
+    if (activeView.openTimeline() === false) {
+      showToast('Could not open the unified timeline right now.', 'error');
+    }
+  };
+
   const saveInactiveTabView = async (session: WorkspaceSession) => {
     if (!session.writable) return;
     const previous = tabViewSaves.get(session);
@@ -505,6 +528,12 @@ The project stays in Recent either way.`,
     await tick();
   };
 
+  const restoreTabCloseFocus = async () => {
+    await tick();
+    if (!workspaceBlocked && !sidebarOpen && document.activeElement === document.body
+      && !projectTabs?.focusCurrentTab()) header?.focusProjectMenu();
+  };
+
   const handleCloseTab = async (projectId: string, restoreFocus = false) => {
     if (editsBlocked() || !canRetireTabs([projectId])) return;
     beginTabClose([projectId]);
@@ -517,14 +546,10 @@ The project stays in Recent either way.`,
     } catch (error) {
       showToast(errorMessage(error, 'Failed to load the next project.'), 'error');
     } finally { tabCloseBusy = false; }
-    if (restoreFocus) {
-      await tick();
-      if (!workspaceBlocked && !sidebarOpen && document.activeElement === document.body
-        && !projectTabs?.focusCurrentTab()) header?.focusProjectMenu();
-    }
+    if (restoreFocus) await restoreTabCloseFocus();
   };
 
-  const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false) => {
+  const handleCloseTabs = async (keepProjectId: string | null, rightOnly = false, restoreFocus = false) => {
     if (editsBlocked() || keepProjectId && !$projectState.openProjectIds.includes(keepProjectId)) return;
     const targets = rightOnly
       ? keepProjectId ? $projectState.openProjectIds.slice($projectState.openProjectIds.indexOf(keepProjectId) + 1) : []
@@ -562,6 +587,7 @@ The project stays in Recent either way.`,
       });
     } catch (error) { showToast(errorMessage(error, 'Could not close the tabs.'), 'error'); }
     finally { tabCloseBusy = false; }
+    if (restoreFocus) await restoreTabCloseFocus();
   };
 
   const handleSummaryUpdate = (event: CustomEvent<{ projectId: string; flagged: number }>) => {
@@ -657,12 +683,12 @@ The project stays in Recent either way.`,
       on:menuClick={() => { if (!editsBlocked()) sidebarOpen = true; }} on:refreshClick={handleRefreshRequest}
       on:descriptionSaved={event => projectController.updateSummary(event.detail)} />
     <ProjectTabs bind:this={projectTabs} projects={openProjects} {tabLabels} selectedProjectId={$projectState.selectedProjectId}
-      busy={tabCloseBusy} {analysisBusy}
-      on:timeline={() => activeView?.openTimeline()}
+      busy={tabCloseBusy} {analysisBusy} canOpenTimeline={canOpenTimelineFor}
+      on:timeline={(event) => void handleOpenTimeline(event.detail)}
       on:select={(event) => handleSelectProject(event.detail)} on:close={(event) => handleCloseTab(event.detail)}
       on:keyboardClose={(event) => handleCloseTab(event.detail, true)}
-      on:closeOthers={(event) => void handleCloseTabs(event.detail)}
-      on:closeRight={(event) => void handleCloseTabs(event.detail, true)} on:closeAll={() => void handleCloseTabs(null)} />
+      on:closeOthers={(event) => void handleCloseTabs(event.detail, false, true)}
+      on:closeRight={(event) => void handleCloseTabs(event.detail, true, true)} on:closeAll={() => void handleCloseTabs(null, false, true)} />
 
     <main class="app-main">
       {#if $projectState.selectedProjectId}

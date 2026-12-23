@@ -2,7 +2,7 @@
   import PanelHeader from '../PanelHeader.svelte';
   import { chooseSaveDestination } from '../../saveDestination';
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-  import { isTabKey } from '../../utils/keyboard';
+  import { cycleFocus, isTabKey } from '../../utils/keyboard';
   import { acceptSavePreparation } from '../../workspace/saveDrain';
   import { errorMessage } from '../../errors';
   import { createOwnedRequests } from '../../workspace/requests';
@@ -52,11 +52,7 @@
     else if (isTabKey(event)) {
       event.preventDefault();
       const buttons = Array.from(reportFooter?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
-      const stops = [closeButton, reportBody, ...buttons];
-      const current = stops.findIndex(node => node === document.activeElement);
-      const next = current < 0 ? (event.shiftKey ? stops.length - 1 : 0)
-        : (current + (event.shiftKey ? stops.length - 1 : 1)) % stops.length;
-      stops[next]?.focus();
+      cycleFocus([closeButton, reportBody, ...buttons], event.shiftKey);
     }
   };
   const delimiterName = (value: string) => value === '\t' ? 'Tab' : value === ',' ? 'Comma (,)' : JSON.stringify(value);
@@ -253,6 +249,6 @@
   .skipped-records pre { margin: 4px 0 0; padding: 5px 7px; border: 1px solid var(--border); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
   footer { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: 11px; }
   footer p { margin: 0; }
-  .report-error { color: var(--critical); }
+  .report-error { color: var(--danger); }
   .report-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 </style>

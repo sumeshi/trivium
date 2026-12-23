@@ -358,3 +358,45 @@ assert.match(panel.$capture_state().error,/JSON/);
 await flushAllSaves();
 panel.$destroy();clearMocks();
 `));
+
+test("a dirty pattern editor stays open on outside click, Escape and popover changes", () => runSvelteTest(String.raw`
+globalThis.window = { innerWidth: 800, innerHeight: 600 };
+globalThis.document = { dispatchEvent() {}, removeEventListener() {} };
+globalThis.Node = class {};
+globalThis.__workspace = {
+  search: writable(''), searchColumns: writable([]), projectDetail: writable({ columns: [] }),
+  columnLabels: writable(new Map()), patternSnippets: writable([]),
+  addPatternSnippet() {}, removePatternSnippet() {},
+};
+const Search = await compileHeadless('filters/SearchControls');
+const search = await mountHeadless(Search);
+let focused = 0;
+const patternsTrigger = { focus() { focused++; } };
+search.$inject_state({
+  patternsOpen: true, patternDirty: true, patternsTrigger,
+  searchToolsEl: {
+    contains: () => false,
+    getBoundingClientRect: () => ({ right: 200, bottom: 50, top: 20, height: 30 }),
+    closest: () => null,
+  },
+});
+await tick();
+const state = () => search.$capture_state();
+state().close();
+assert.equal(state().patternsOpen, true, 'closing the surrounding controls cannot hide a dirty pattern editor');
+state().outside({ composedPath: () => [] });
+assert.equal(state().patternsOpen, true, 'an outside click keeps the dirty draft visible');
+state().handleFocusout({ relatedTarget: new globalThis.Node() });
+assert.equal(state().patternsOpen, true, 'focus leaving the popover keeps the dirty draft visible');
+assert.equal(state().dismissPopover(), true, 'Escape is consumed by the dirty pattern editor');
+assert.equal(state().patternsOpen, true);
+assert.equal(focused, 0, 'Escape does not dismiss the dirty pattern editor');
+state().openSearchPopover('scope');
+assert.equal(state().patternsOpen, true, 'a sibling popover cannot replace the dirty pattern editor');
+assert.equal(state().scopeOpen, false);
+search.$inject_state({ patternDirty: false });
+assert.equal(state().dismissPopover(), true);
+assert.equal(state().patternsOpen, false, 'a clean picker closes normally');
+assert.equal(focused, 1);
+search.$destroy();
+`));

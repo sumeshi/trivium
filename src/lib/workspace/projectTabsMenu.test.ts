@@ -7,7 +7,7 @@ const summary=id=>({meta:{id,name:id,source_file_name:id+'.csv'}});
 const Tabs=await compileHeadless('app/ProjectTabs');
 const tabs=await mountHeadless(Tabs,{projects:['a','b','c'].map(summary),selectedProjectId:'a'});
 const emitted=[];
-for(const name of ['select','close','keyboardClose','closeOthers','closeRight','closeAll'])tabs.$on(name,event=>{
+for(const name of ['select','close','keyboardClose','closeOthers','closeRight','closeAll','timeline'])tabs.$on(name,event=>{
  if(name!=='select')assert.equal(tabs.$capture_state().menuState,null,'dismiss before starting a close operation');
  emitted.push([name,event.detail]);
 });
@@ -29,13 +29,15 @@ tabs.$destroy();
 `));
 
 test('tab context actions target the clicked inactive tab without selecting it', () => runSvelteTest(tabsFixture + String.raw`
-for(const [action,name,detail] of [['close','close','b'],['others','closeOthers','b'],['right','closeRight','b'],['all','closeAll',null]]){
+for(const [action,name,detail] of [['close','keyboardClose','b'],['others','closeOthers','b'],['right','closeRight','b'],['all','closeAll',null]]){
  tabs.$capture_state().openMenu(pointer(),'b');
  assert.equal(tabs.$capture_state().selectedProjectId,'a');
  assert.deepEqual(emitted,[],'opening an inactive tab menu must not select or close a project');
  const state=tabs.$capture_state();
  assert.equal(state.menuState.projectId,'b');assert.equal(state.menuState.x,170);assert.equal(state.menuState.y,27);
+ const beforeFocus=focusCount;
  state.runMenuAction(action);
+ assert.equal(focusCount,beforeFocus+1,'the menu returns focus to its trigger before the action');
  assert.deepEqual(emitted,[[name,detail]]);
  assert.equal(tabs.$capture_state().selectedProjectId,'a');
  emitted.length=0;
@@ -51,6 +53,18 @@ tabs.$capture_state().runMenuAction('right');assert.deepEqual(emitted,[]);
 tabs.$capture_state().openMenu(pointer(),'a');
 tabs.$capture_state().runMenuAction('all');
 assert.deepEqual(emitted,[['closeAll',null]]);
+tabs.$destroy();
+`));
+
+test('the tab timeline action targets the clicked inactive tab without selecting it', () => runSvelteTest(tabsFixture + String.raw`
+tabs.$capture_state().openMenu(pointer(),'b');
+tabs.$capture_state().runMenuAction('timeline');
+assert.deepEqual(emitted,[['timeline','b']]);
+assert.equal(tabs.$capture_state().selectedProjectId,'a');
+tabs.$set({canOpenTimeline:()=>false});
+tabs.$capture_state().openMenu(pointer(),'b');
+tabs.$capture_state().runMenuAction('timeline');
+assert.deepEqual(emitted,[['timeline','b']],'a blocked timeline action must not dismiss into a silent dispatch');
 tabs.$destroy();
 `));
 
@@ -113,12 +127,18 @@ menu.$capture_state().outside({target:inside});menu.$capture_state().scrolling({
 assert.deepEqual(events,[]);
 menu.$capture_state().outside({target:outside});menu.$capture_state().scrolling({target:outside});
 assert.deepEqual(events,[['close',{restoreFocus:false}],['close',{restoreFocus:false}]]);events.length=0;
-menu.$capture_state().choose('others');menu.$capture_state().choose('right');assert.deepEqual(events,[]);
+menu.$capture_state().choose('others');menu.$capture_state().choose('right');
+assert.deepEqual(events,[]);
+menu.$capture_state().choose('timeline');
+assert.deepEqual(events,[['action','timeline']]);events.length=0;
 menu.$capture_state().choose('close');menu.$capture_state().choose('all');
 assert.deepEqual(events,[['action','close'],['action','all']]);events.length=0;
 menu.$set({canCloseRight:true});await tick();menu.$capture_state().choose('right');
 assert.deepEqual(events,[['action','right']]);events.length=0;
-menu.$set({disabled:true});await tick();
+menu.$set({timelineDisabled:true});await tick();menu.$capture_state().choose('timeline');
+menu.$set({timelineDisabled:false,analysisBusy:true});await tick();menu.$capture_state().choose('timeline');
+assert.deepEqual(events,[],'blocked timeline actions stay unavailable');
+menu.$set({analysisBusy:false,disabled:true});await tick();
 menu.$capture_state().choose('close');menu.$capture_state().choose('right');menu.$capture_state().choose('all');assert.deepEqual(events,[]);
 const atDestroy=focuses;menu.$destroy();
 await menu.$capture_state().placeMenu();assert.equal(focuses,atDestroy,'an unmounted menu must never steal focus');

@@ -12,6 +12,7 @@ import { createIocEditor } from "./annotations/iocEditor.ts";
 import { saveCustomFormat } from "./patterns/patternCatalog.ts";
 import { saveWorkspaceView } from "./workspace/session.ts";
 import { flushAllSaves, reopenSaveAdmission, sealSaveAdmission } from "./workspace/saveDrain.ts";
+import { ERROR_MESSAGES } from "./errors.ts";
 
 function deferred() {
   let resolve!: () => void;
@@ -373,6 +374,57 @@ for (const conflict of [true, false]) {
   });
 }
 
+for (const [reason, visible] of [
+  ["Target changed; preview again.", "Target changed. Apply again."],
+  ["Annotations changed; preview again.", "Target changed. Apply again."],
+  [ERROR_MESSAGES.currentResultsChanged, ERROR_MESSAGES.currentResultsChanged],
+] as const) {
+  test(`a stale bulk apply during IOC Save keeps export, retry and close available: ${reason}`, async () => {
+    const projectId = "ioc-stale-apply";
+    const order: string[] = [];
+    let stale = true;
+    await withBackend(async command => {
+      order.push(command);
+      if (command === "save_iocs") return;
+      if (command === "bulk_preview") return { count: 1, previewToken: "checked" };
+      if (command === "bulk_update") {
+        if (stale) {
+          stale = false;
+          throw new Error(reason);
+        }
+        return { updated: 1 };
+      }
+      assert.equal(command, "export_project");
+      return { rows: 1 };
+    }, async backend => {
+      const project = { project: { meta: { id: projectId } }, columns: ["c1"] } as LoadProjectResponse;
+      const editor = createIocEditor({ backend: () => backend, project: () => project, saved() {} });
+      editor.initialize(projectId, []);
+      editor.addCell("c1", "selected evidence");
+      const applying = editor.save();
+      const exporting = backend.exportProject({ projectId, destination: "/synthetic/ioc-stale.csv" });
+      const [saved, exported] = await Promise.all([applying, exporting]);
+      assert.equal(saved, false);
+      assert.equal(exported.rows, 1);
+      assert.equal(get(editor.state).error, `Rules saved. Apply failed: ${visible}`);
+      assert.equal(get(editor.state).entries[0].pendingApply, true);
+      assert.equal(get(editor.state).applyId, null);
+      await flushAllSaves();
+
+      editor.selectForApply(get(editor.state).entries[0].id!, true);
+      assert.equal(await editor.save(), true);
+      await flushAllSaves();
+      assert.equal(get(editor.state).error, "");
+      assert.equal(get(editor.state).entries[0].pendingApply, undefined);
+      assert.deepEqual(order, [
+        "save_iocs", "bulk_preview", "bulk_update", "export_project",
+        "save_iocs", "bulk_preview", "bulk_update", "save_iocs",
+      ]);
+      editor.dispose();
+    });
+  });
+}
+
 test("an accepted view queue dispatches its deferred native save after admission is sealed", async () => {
   const gate = deferred();
   let calls = 0;
@@ -462,6 +514,35 @@ test("native deletion waits for queued teardown views and annotations in that ca
     await Promise.all([teardown, deleting]);
     assert.equal(order.at(-1), "delete");
     await flushAllSaves();
+  });
+});
+
+test("a cancelled project load does not start after annotation writes drain", async () => {
+  const started = deferred(), gate = deferred();
+  const commands: string[] = [];
+  let loads = 0;
+  await withBackend(async (command) => {
+    commands.push(command);
+    if (command === "update_flag") {
+      started.resolve();
+      await gate.promise;
+      return { entry: { flag: "safe", memo: null, tags: [], bookmarked: false }, revision: 1, flaggedRecords: 1 };
+    }
+    if (command === "cancel_request_jobs") return 1;
+    if (command === "load_project") { loads++; throw new Error("A cancelled load must not start."); }
+    throw new Error(`Unexpected IPC ${command}`);
+  }, async backend => {
+    const projectId = "cancelled-load";
+    const editing = backend.updateFlag({ projectId, rowIndex: 0, flag: "safe" });
+    await started.promise;
+    const loading = backend.loadProject(projectId, "load-request");
+    await turn();
+    await backend.cancelRequest("load-request");
+    gate.resolve();
+    await editing;
+    await assert.rejects(loading, /Cancelled/);
+    assert.equal(loads, 0);
+    assert.deepEqual(commands, ["update_flag", "cancel_request_jobs"]);
   });
 });
 

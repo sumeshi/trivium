@@ -368,12 +368,12 @@ test("choosing a bookmark clears only the bookmark filter and opens the row in c
   });
 
   let restoredTop = -1;
-  await navigation.jumpToBookmark(100, (top, page) => {
+  await navigation.jumpToBookmark(100, (top, context) => {
     restoredTop = top;
     workspace.bookmarkedOnly.set(false);
     return queries.applyFilters({
       ...filters("needle"), flagFilter: "critical", searchColumns: ["c1"], condition: get(workspace.conditionPayload),
-    }, false, false, top, page);
+    }, false, false, top, context);
   });
 
   const [{ requestId, ...lookup }] = lookups;
@@ -468,6 +468,38 @@ test("a missing bookmark leaves bookmarked-only filtering and the viewport intac
   workspace.dispose();
 });
 
+test("a supplied context page is reused only when it matches the applied request", async () => {
+  let calls = 0;
+  const { workspace, queries } = setup({
+    queryProjectRows: async ({ offset = 0 }) => {
+      calls += 1;
+      return { ...response(offset, [row(offset, "fresh")], 5199), result_token: "fresh" };
+    },
+  });
+  const fresh = () => ({ ...response(0, [row(0, "fresh")], 5199), result_token: "fresh" });
+  const context = { position: 0, projectId: "a", querySignature: workspace.querySignature(filters()), resultToken: "fresh" };
+  for (const initial of [
+    { ...context, page: { ...fresh(), offset: PAGE_SIZE } },
+    { ...context, page: { ...fresh(), rows: Array.from({ length: PAGE_SIZE + 1 }, (_, index) => row(index)) } },
+    { ...context, page: { ...fresh(), rows: [{ ...row(0), cells: { ...row(0).cells, c2: row(0).cells.c1 } }] } },
+    { ...context, page: { ...fresh(), result_token: "stale" } },
+    { ...context, page: fresh(), querySignature: workspace.querySignature(filters("other")) },
+    { ...context, page: fresh(), projectId: "other" },
+  ]) {
+    calls = 0;
+    await queries.applyFilters(filters(), false, true, 0, initial);
+    assert.equal(calls, 1);
+    assert.equal(get(workspace.rowsCache).get(0)?.cells.c1.text, "fresh");
+    assert.equal(get(workspace.resultToken), "fresh");
+  }
+  calls = 0;
+  const reused = { ...response(0, [row(0, "reused")], 5199), result_token: "fresh" };
+  await queries.applyFilters(filters(), false, true, 0, { ...context, page: reused });
+  assert.equal(calls, 0, "a matching context page needs no second read");
+  assert.equal(get(workspace.rowsCache).get(0)?.cells.c1.text, "reused");
+  workspace.dispose();
+});
+
 test("the destination page confirms a bookmark before leaving bookmarked rows, even after a matching lookup", async () => {
   for (const [bookmarked, revision] of [[true, 2], [false, 2], [false, 1]] as const) {
     const id = "bookmark-updated";
@@ -488,9 +520,9 @@ test("the destination page confirms a bookmark before leaving bookmarked rows, e
     const navigation = createWorkspaceNavigation(workspace, queries, {
       backend, isReady: () => true, isFilterPending: () => false, beforeScroll() {}, notify: message => errors.push(message),
     });
-    const moving = navigation.jumpToBookmark(500, (top, page) => {
+    const moving = navigation.jumpToBookmark(500, (top, context) => {
       workspace.bookmarkedOnly.set(false);
-      return queries.applyFilters(filters(), false, false, top, page);
+      return queries.applyFilters(filters(), false, false, top, context);
     });
     await settle();
     if (bookmarked) markAnnotationsChanged(id, { previousFlag: "", flag: "critical", bookmarked: false, bookmarkChanged: false, tagsChanged: false }, 2);

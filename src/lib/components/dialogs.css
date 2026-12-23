@@ -220,9 +220,9 @@
 
 .flag-option {
   width: 100%;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 8px;
-  padding: 8px 10px;
+  padding: 7px 9px;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -246,18 +246,21 @@
 }
 
 .flag-option.selected.flag-safe {
-  background: var(--positive);
-  color: var(--flag-selected-text);
+  background: var(--flag-safe-selected-bg, var(--positive));
+  color: var(--flag-safe-selected-fg, var(--flag-selected-text));
+  border-color: var(--flag-safe-selected-border, transparent);
 }
 
 .flag-option.selected.flag-suspicious {
-  background: var(--warning);
-  color: var(--flag-selected-text);
+  background: var(--flag-suspicious-selected-bg, var(--warning));
+  color: var(--flag-suspicious-selected-fg, var(--flag-selected-text));
+  border-color: var(--flag-suspicious-selected-border, transparent);
 }
 
 .flag-option.selected.flag-critical {
-  background: var(--danger);
-  color: var(--flag-selected-text);
+  background: var(--flag-critical-selected-bg, var(--danger));
+  color: var(--flag-critical-selected-fg, var(--flag-selected-text));
+  border-color: var(--flag-critical-selected-border, transparent);
 }
 
 .flag-select-trigger:focus-visible,

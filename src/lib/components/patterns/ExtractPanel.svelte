@@ -6,7 +6,7 @@
   import { get } from 'svelte/store';
   import { useWorkspace } from '../../workspace/context';
   import { showToast } from '../../utils/toast';
-  import { formats, formatCatalogError, ensureFormatsLoaded } from '../../patterns/patternCatalog';
+  import { formats, formatCatalogError, formatCatalogLoaded, formatCatalogLoading, ensureFormatsLoaded } from '../../patterns/patternCatalog';
   import type { FormatDefinition } from '../../patterns/formats';
   import type { ExtractIntent, ExtractPending } from '../../patterns/extractTypes';
   import { emptyFilters } from '../../filters/searchScope';
@@ -69,7 +69,7 @@
       on:change={({ detail }) => selectedColumns = detail.size === columns.length ? null : [...detail]} />
   </div>
   <input type="search" aria-label="Find an extraction pattern" placeholder="Find pattern" bind:value={patternSearch} />
-  <ul class="pattern-list">
+  <ul class="pattern-list" aria-busy={$formatCatalogLoading}>
     {#each patterns as entry (entry.definition.id)}
       {@const descriptionId = 'extract-pattern-' + entry.definition.id}
       <li class="pattern-row">
@@ -80,7 +80,11 @@
           title={blocked || 'Extract matching values in a new tab'} disabled={cannotRun} on:click={() => run(entry.definition)} />
       </li>
     {:else}
-      {#if !$formatCatalogError}<li class="extract-help">No matching patterns.</li>{/if}
+      {#if $formatCatalogLoading || (!$formatCatalogLoaded && !$formatCatalogError)}
+        <li class="extract-help" role="status">Loading patterns…</li>
+      {:else if !$formatCatalogError}
+        <li class="extract-help">No matching patterns.</li>
+      {/if}
     {/each}
   </ul>
   {#if error}<p class="extract-error" role="alert">{error}</p>{/if}

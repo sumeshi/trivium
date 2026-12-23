@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { createEventDispatcher, onDestroy, tick } from 'svelte';
+  import { cycleFocus, isTabKey } from '../../utils/keyboard';
   import type { AppCloseState } from '../../workspace/appClose';
 
   export let phase: AppCloseState['phase'];
@@ -7,16 +8,30 @@
   export let startupError = false;
   const dispatch = createEventDispatcher<{ keepOpen: void; retry: void }>();
   let dialog: HTMLElement;
-
-  onMount(() => (dialog.querySelector<HTMLButtonElement>('button') ?? dialog).focus());
+  const previousFocus = document.activeElement as HTMLElement | null;
+  const focusButtons = () => [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+  const syncFocus = async () => {
+    await tick();
+    if (!dialog) return;
+    const buttons = focusButtons();
+    if (!buttons.some(button => button === document.activeElement)) {
+      (buttons[0] ?? dialog).focus({ preventScroll: true });
+    }
+  };
   const keyboard = (event: KeyboardEvent) => {
     event.stopPropagation();
-    if (event.key !== 'Tab') return;
-    const items = [...dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-    const first = items[0], last = items.at(-1);
-    if (event.shiftKey && document.activeElement === first && last) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last && first) { event.preventDefault(); first.focus(); }
+    if (!isTabKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const buttons = focusButtons();
+    cycleFocus(buttons.length ? buttons : [dialog], event.shiftKey);
   };
+
+  onDestroy(() => {
+    void tick().then(() => {
+      if (previousFocus?.isConnected && previousFocus !== document.body) previousFocus.focus?.({ preventScroll: true });
+    });
+  });
+  $: if (dialog && phase) void syncFocus();
 </script>
 
 <div class="dialog-backdrop close-backdrop">
