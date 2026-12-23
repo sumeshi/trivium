@@ -61,7 +61,7 @@ test('a later file drop owns the import draft after the native picker replies', 
 const {toast}=await import('./src/lib/utils/toast.ts');
 const choices=[],decisions=[];
 mockIPC((command,args)=>{
- if(command==='resolve_file_drop') { decisions.push(args);return; }
+ if(command==='resolve_file_drop') { decisions.push(args);return args.accept; }
  assert.equal(command,'plugin:dialog|open');
  return new Promise((resolve,reject)=>choices.push({resolve,reject}));
 });
@@ -74,14 +74,14 @@ const assertDraft=(path,delimiters)=>{
 };
 
 const selected=state.pickCsv();
-drop('/input/newer.csv');
+await drop('/input/newer.csv');
 setDelimiter('/input/newer.csv');
 choices.shift().resolve(['/input/older.csv']);
 await selected;
 assertDraft('/input/newer.csv',[['/input/newer.csv',';']]);
 
 const failed=state.pickCsv();
-drop('/input/another.csv');
+await drop('/input/another.csv');
 setDelimiter('/input/another.csv');
 choices.shift().reject(Error('Obsolete picker failure'));
 await failed;
@@ -110,14 +110,14 @@ let resolveRead;
 mockIPC((command,args)=>{
  if(command==='load_project') return new Promise(resolve=>{resolveRead=resolve;});
  if(command==='plugin:dialog|open') return ['/input/new.csv'];
- if(command==='resolve_file_drop') return;
+ if(command==='resolve_file_drop') return true;
  throw Error(command);
 });
 for(const id of ['a','b']){
  const selecting=state.handleSelectProject(id);
  await new Promise(resolve=>setImmediate(resolve));
  const before=app.$capture_state().importSelectionRevision;
- if(id==='a') state.fileDrop.handle({type:'drop',batch:'first',paths:['/input/new.csv'],ignored:0});
+ if(id==='a') await state.fileDrop.handle({type:'drop',batch:'first',paths:['/input/new.csv'],ignored:0});
  else await state.pickCsv();
  resolveRead(detail(id));await selecting;
  assert.ok(app.$capture_state().importSelectionRevision>before);

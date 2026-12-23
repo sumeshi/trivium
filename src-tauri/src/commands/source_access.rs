@@ -36,15 +36,17 @@ pub(crate) struct DroppedSources(Mutex<DropGrants>);
 
 impl DroppedSources {
     // A blocked drop must not revoke an import that may still be retried.
-    fn decide(&self, batch: Uuid, accept: bool) {
+    fn decide(&self, batch: Uuid, accept: bool) -> bool {
         let mut grants = self.0.lock();
         if let Some(offer) = grants.offered.take_if(|offer| offer.id == batch) {
             if accept {
                 grants.selected = Some(offer);
+                return true;
             }
         } else if !accept {
             grants.selected.take_if(|selected| selected.id == batch);
         }
+        false
     }
 
     fn allows(&self, original: &str, canonical: &Path) -> bool {
@@ -66,8 +68,12 @@ impl DroppedSources {
 }
 
 #[tauri::command]
-pub fn resolve_file_drop(drops: tauri::State<'_, DroppedSources>, batch: Uuid, accept: bool) {
-    drops.decide(batch, accept);
+pub fn resolve_file_drop(
+    drops: tauri::State<'_, DroppedSources>,
+    batch: Uuid,
+    accept: bool,
+) -> bool {
+    drops.decide(batch, accept)
 }
 
 #[derive(Clone, Serialize)]
@@ -230,7 +236,7 @@ mod tests {
         let canonical = file.canonicalize().unwrap();
         let original = file.to_str().unwrap();
         assert!(!drops.allows(original, &canonical));
-        drops.decide(batch, true);
+        assert!(drops.decide(batch, true));
         for (path, allowed) in [
             (&file, true),
             (&sibling, false),
@@ -264,8 +270,10 @@ mod tests {
             "blocked drops preserve retries"
         );
         assert!(!drops.allows(other, &target));
+        let stale = offer(vec![file.clone()]);
         let replacement = offer(vec![sibling.clone()]);
-        drops.decide(replacement, true);
+        assert!(!drops.decide(stale, true));
+        assert!(drops.decide(replacement, true));
         assert!(!drops.allows(original, &canonical));
         drops.decide(batch, false);
         assert!(

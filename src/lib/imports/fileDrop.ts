@@ -16,14 +16,16 @@ export const UNSUPPORTED_DROP = `Only ${DATA_FILE_TYPES} files are supported.`;
 export function createFileDrop(options: {
   blocked: () => string | null;
   select: (paths: string[]) => void;
-  resolve: (batch: string, accept: boolean) => void;
+  resolve: (batch: string, accept: boolean) => Promise<boolean>;
   notify: (message: string) => void;
 }) {
   const state = writable<FileDropState | null>(null);
   let hover: FileDropState | null = null;
   let selected: string | null = null;
+  let pending: string | null = null;
   const release = () => {
-    if (selected) options.resolve(selected, false);
+    pending = null;
+    if (selected) void options.resolve(selected, false);
     selected = null;
   };
   let disposed = false;
@@ -31,7 +33,7 @@ export function createFileDrop(options: {
   return {
     state: { subscribe: state.subscribe },
     clear, release,
-    handle(event: FileDropEvent) {
+    async handle(event: FileDropEvent) {
       if (disposed) return;
       if (event.type === 'leave') { clear(); return; }
       if (event.type === 'over') {
@@ -50,9 +52,20 @@ export function createFileDrop(options: {
       clear();
       const blocked = options.blocked();
       const { batch, paths, ignored } = event;
-      if (paths.length) options.resolve(batch, !blocked);
-      if (blocked) { options.notify(blocked); return; }
+      if (blocked) {
+        if (paths.length) void options.resolve(batch, false);
+        options.notify(blocked);
+        return;
+      }
       if (paths.length) {
+        pending = batch;
+        const accepted = await options.resolve(batch, true);
+        if (pending !== batch) {
+          if (accepted) void options.resolve(batch, false);
+          return;
+        }
+        pending = null;
+        if (!accepted) return;
         selected = batch;
         options.select(paths);
       }

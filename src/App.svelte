@@ -134,7 +134,11 @@ The project stays in Recent either way.`,
   };
   const fileDrop = createFileDrop({
     resolve: (batch, accept) => {
-      void invoke('resolve_file_drop', { batch, accept }).catch(error => console.error(error));
+      if (accept) claimSidebar();
+      return invoke<boolean>('resolve_file_drop', { batch, accept }).catch(() => {
+        if (accept && !appDestroyed) showToast('Could not access dropped files.', 'error');
+        return false;
+      });
     },
     blocked: () => !closeReady ? 'Wait for the app to be ready.'
       : close.isBlocked() ? 'Finish the close request before adding files.'
