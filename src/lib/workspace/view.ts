@@ -17,12 +17,15 @@ interface ViewOptions {
   logicalRow: () => number;
   scrollLeft: () => number;
   signature: () => string;
+  /** Temporary projects keep tab snapshots in memory but never load or save view_state. */
+  persist?: boolean;
   notify: (message: string) => void;
 }
 
 /** View persistence and lightweight tab snapshots share a single projection. */
 export function createWorkspaceView(workspace: WorkspaceController, options: ViewOptions) {
-  let writable = true;
+  const persistent = options.persist ?? true;
+  let writable = persistent;
   let writer: ViewWriter = { revision: "missing" };
   let retryViewLoad = false;
   let disposed = false;
@@ -54,7 +57,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     if (connected) lastViewport = current;
     return current;
   };
-  const canSave = () => writable && writer.revision !== null;
+  const canSave = () => persistent && writable && writer.revision !== null;
   const buildViewState = (logicalRow = viewportSnapshot().logicalRow): ViewState => {
     const panel = options.groupPanel?.();
     const groupPanel = panel && {
@@ -92,7 +95,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       selectionSignature: viewport.signature, history: workspace.snapshotHistory(),
       ...(queryError?.cancelled ? { cancelledSearchPage: queryError.page } : {}),
       scrollLeft: viewport.scrollLeft, writable: canSave(), writer,
-      ...(retryViewLoad || writer.revision === null ? { retryViewLoad: true } : {}),
+      ...(persistent && (retryViewLoad || writer.revision === null) ? { retryViewLoad: true } : {}),
       ...(viewport.viewport ? { viewport: viewport.viewport } : {}),
     };
   };
@@ -172,8 +175,8 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
   ): Promise<SavedView | null | undefined> => {
     cancelScheduled();
     saves = {};
-    writable = session?.writable ?? true;
-    retryViewLoad = session?.retryViewLoad ?? false;
+    writable = persistent && (session?.writable ?? true);
+    retryViewLoad = persistent && (session?.retryViewLoad ?? false);
     const projectId = detail.project.meta.id;
     let state: ViewState | null = session?.view ?? null;
     let status: "ok" | "missing" | "unreadable" | "newer" = session ? "ok" : "missing";
@@ -181,7 +184,7 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
     await waitForWorkspaceSave(projectId);
     if (disposed || !isCurrent()) return undefined;
     writer = session?.writer ? { ...session.writer } : { revision: "missing" };
-    if (!session) {
+    if (!session && persistent) {
       try {
         const loaded = await options.backend.loadViewState({ projectId });
         if (disposed || !isCurrent()) return undefined;

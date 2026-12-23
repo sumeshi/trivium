@@ -185,6 +185,60 @@ test("annotation refresh keeps only current result selections, including other p
   forgetAnnotationVersion("queue-test");
 });
 
+test("changing sort preserves manual row-ID selection and revalidates whole-result selection", async () => {
+  const { workspace, queries, calls, finish } = setup();
+  const initial = queries.requestPage(0);
+  await settle();
+  calls[0].resolve(undefined, "initial");
+  await initial;
+  workspace.toggleRowSelection(PAGE_SIZE);
+  workspace.toggleRowSelection(2 * PAGE_SIZE);
+
+  workspace.sortKey.set("c1");
+  workspace.sortDirection.set("desc");
+  const sorted = queries.applyFilters(get(workspace.appliedFilters), false, true);
+  await settle();
+  assert.deepEqual([...get(workspace.rowSelection).ids], [PAGE_SIZE, 2 * PAGE_SIZE]);
+  assert.equal(get(workspace.selectionNeedsValidation), false);
+  assert.equal(calls[1].args.sortKey, "c1");
+  assert.equal(calls[1].args.sortDirection, "desc");
+  assert.equal(calls[1].args.selectedRowIds, undefined);
+  calls[1].resolve(undefined, "sorted");
+  await sorted;
+  assert.deepEqual([...get(workspace.rowSelection).ids], [PAGE_SIZE, 2 * PAGE_SIZE]);
+
+  workspace.selectAllRows(true);
+  workspace.toggleRowSelection(7);
+  assert.equal(get(workspace.selectedCount), TOTAL - 1);
+  workspace.sortKey.set(null);
+  workspace.sortDirection.set("asc");
+  const resorted = queries.applyFilters(get(workspace.appliedFilters), false, true);
+  await settle();
+  assert.equal(get(workspace.selectionNeedsValidation), true);
+  assert.equal(get(workspace.rowSelection).all?.token, "sorted");
+  assert.equal(calls[2].args.selectedRowIds, undefined);
+  calls[2].resolve(undefined, "new-order");
+  await resorted;
+  assert.equal(get(workspace.rowSelection).all, undefined);
+  assert.equal(get(workspace.rowSelection).ids.size, 0);
+  assert.equal(get(workspace.selectedCount), 0);
+  assert.equal(get(workspace.selectionNeedsValidation), false);
+
+  workspace.selectAllRows(true);
+  workspace.toggleRowSelection(9);
+  workspace.sortDirection.set("desc");
+  const sameResult = queries.applyFilters(get(workspace.appliedFilters), false, true);
+  await settle();
+  assert.equal(get(workspace.selectionNeedsValidation), true);
+  calls[3].resolve(undefined, "new-order");
+  await sameResult;
+  assert.equal(get(workspace.rowSelection).all?.token, "new-order");
+  assert.deepEqual([...get(workspace.rowSelection).ids], [9]);
+  assert.equal(get(workspace.selectedCount), TOTAL - 1);
+  assert.equal(get(workspace.selectionNeedsValidation), false);
+  await finish();
+});
+
 test("Search in checkbox order and display order do not change the applied query", async () => {
   const { workspace, queries, calls, finish } = setup(["z", "a"]);
   workspace.columnOrder.set(["a", "z"]);

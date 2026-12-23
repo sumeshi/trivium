@@ -51,6 +51,29 @@ test("select all covers the whole result without loading pages or storing every 
   workspace.dispose();
 });
 
+test("sort-only query changes keep manual selection and revalidate whole-result selection", () => {
+  const workspace = createWorkspaceController();
+  const filters = { search: "", flagFilter: "all" as const, bookmarkedOnly: false, searchColumns: [], condition: null };
+  workspace.currentProjectId.set("a");
+  workspace.queryCountKnown.set(true);
+  workspace.totalFilteredRows.set(10);
+  workspace.resultToken.set("token");
+  workspace.syncSelectionScope("a", workspace.querySignature(filters));
+  workspace.toggleRowSelection(7);
+  workspace.sortKey.set("c1");
+  workspace.syncSelectionScope("a", workspace.querySignature(filters));
+  assert.deepEqual([...get(workspace.rowSelection).ids], [7]);
+  assert.equal(get(workspace.selectionNeedsValidation), false);
+  workspace.selectAllRows(true);
+  workspace.sortDirection.set("desc");
+  workspace.syncSelectionScope("a", workspace.querySignature(filters));
+  assert.equal(get(workspace.selectionNeedsValidation), true);
+  assert.equal(get(workspace.rowSelection).all?.token, "token");
+  workspace.syncSelectionScope("a", workspace.querySignature({ ...filters, search: "filtered" }));
+  assert.equal(get(workspace.selectedCount), 0);
+  workspace.dispose();
+});
+
 test("selecting every result except specific rows freezes exclusions only for the selected scope", () => {
   const all = { ids: new Set<number>(), all: { total: 2, token: "original" } };
   const partial = toggleRowId(all, 90);
