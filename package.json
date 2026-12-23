@@ -13,10 +13,11 @@
     "test:ui": "node --test --test-concurrency=2 --experimental-strip-types --test-global-setup=./tests/ui/headlessSvelte.ts \"src/lib/**/*.test.ts\" scripts/generate-themes.test.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
-    "prelint": "node scripts/generate-themes.mjs",
-    "prelint:test": "node scripts/generate-themes.mjs",
-    "pretest:ui": "node scripts/generate-themes.mjs",
-    "definitions:check": "node scripts/generate-themes.mjs --check"
+    "prelint": "node scripts/generate-themes.mjs --check",
+    "prelint:test": "node scripts/generate-themes.mjs --check",
+    "pretest:ui": "node scripts/generate-themes.mjs --check",
+    "definitions:check": "node scripts/generate-themes.mjs --check",
+    "definitions:generate": "node scripts/generate-themes.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
