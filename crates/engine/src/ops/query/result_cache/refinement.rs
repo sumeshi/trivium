@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::condition::{parse_resolved_search_node, GroupKind, Node};
+use crate::condition::{eval::checked_search_node, GroupKind, Node};
 
 use super::{is_unrestricted_flag_filter, QueryCacheKey, QuerySpec, ResultCache};
 
@@ -46,9 +46,7 @@ impl Clauses {
     pub(super) fn new(spec: &QuerySpec) -> Option<Self> {
         let filters = &spec.filters;
         let search =
-            parse_resolved_search_node(filters.search.as_deref().unwrap_or_default()).ok()?;
-        // Flattening AND terms must never let an oversized tree reuse a valid query.
-        crate::condition::eval::validate_query(search.as_ref(), filters.condition.as_ref()).ok()?;
+            checked_search_node(filters.search.as_deref(), filters.condition.as_ref()).ok()?;
         let options = serde_json::to_string(&(
             filters
                 .search_columns

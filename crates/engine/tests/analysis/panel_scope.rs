@@ -700,6 +700,17 @@ fn timeline_accepts_the_full_rule_budget_and_rejects_reinterpreted_dates() {
     };
     let count = count_log(&store, query(), &job).unwrap();
     assert_eq!(count.expected_count, 2);
+    let full_search = LogQuery {
+        filters: QueryFilters {
+            search: Some(vec!["alice"; 64].join(" ")),
+            ..Default::default()
+        },
+        ..query()
+    };
+    assert_eq!(
+        count_log(&store, full_search, &job).unwrap().expected_count,
+        2
+    );
     let received = LogQuery {
         time: Some(ids["received"].clone()),
         ..query()

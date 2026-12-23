@@ -19,7 +19,6 @@ mod tags;
 mod text;
 pub use bound::BoundNode;
 pub(crate) use bound::RowSource;
-pub(crate) use budget::validate_query;
 pub use formats::PreparedFormat;
 use ordered::{ordered_matches, OrderedBound};
 pub use tags::TagFilter;
@@ -122,6 +121,17 @@ pub struct PreparedGroup {
     children: Vec<PreparedNode>,
 }
 
+/// Check the complete query before flattening AND terms for evaluation or cache lookup.
+pub(crate) fn checked_search_node(
+    search: Option<&str>,
+    condition: Option<&Node>,
+) -> Result<Option<Node>, EvalError> {
+    let node = super::parse_resolved_search_node(search.unwrap_or_default())
+        .map_err(|message| EvalError { message })?;
+    budget::validate_query(node.as_ref(), condition)?;
+    Ok(node)
+}
+
 impl PreparedNode {
     pub fn prepare(node: &Node) -> Result<Self, EvalError> {
         budget::validate(node)?;
@@ -135,11 +145,11 @@ impl PreparedNode {
     }
 
     pub(crate) fn prepare_query(
-        search: Option<&Node>,
+        search: Option<&str>,
         condition: Option<&Node>,
     ) -> Result<Option<Self>, EvalError> {
-        validate_query(search, condition)?;
-        let search = search
+        let search = checked_search_node(search, condition)?
+            .as_ref()
             .map(|node| Self::prepare_inner(node, true))
             .transpose()?;
         let condition = condition

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     analysis::{datetime::DateTimeFormat, infer::KindFlags, ColumnKind},
+    condition::eval::checked_search_node,
     error::AppError,
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta},
@@ -127,7 +128,11 @@ impl AnalysisSource {
                 "A cell match cannot refer to tags.".into(),
             ));
         }
-        let extra = if expected.is_none() && spec.filters.condition.is_none() {
+        let extra = if expected.is_none()
+            && spec.filters.condition.is_none()
+            && extra.is_some()
+            && checked_search_node(spec.filters.search.as_deref(), extra.as_ref()).is_ok()
+        {
             spec.filters.condition = extra;
             None
         } else {
