@@ -170,6 +170,21 @@ impl ProjectsStore {
         (directories, files)
     }
 
+    /// Original evidence files recorded by readable saved cases, including
+    /// temporary results. Damaged case metadata is skipped so it cannot block
+    /// unrelated exports.
+    pub(crate) fn original_source_paths(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(self.root_dir.join("projects")) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| read_saved_case(&entry).ok().flatten())
+            .filter_map(|meta| meta.source_path)
+            .map(PathBuf::from)
+            .collect()
+    }
+
     pub fn try_all(&self) -> Result<Vec<ProjectMeta>> {
         let (projects, warnings) = self.scan_projects()?;
         if let Some(warning) = warnings.first() {

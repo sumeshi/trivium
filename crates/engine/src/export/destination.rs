@@ -1,4 +1,4 @@
-//! Require explicit overwrite consent and protect every case-managed file.
+//! Require explicit overwrite consent and protect managed storage and original evidence files.
 use crate::{error::AppError, store::ProjectsStore};
 use anyhow::Context;
 use std::{
@@ -61,8 +61,8 @@ fn canonical_path(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Existing outputs, including original evidence files, require explicit
-/// consent. Application storage remains protected even when consent is given.
+/// Existing outputs require explicit consent. Application storage and
+/// original evidence files remain protected even when consent is given.
 /// Re-run immediately before replacement to catch a newly created destination.
 pub(crate) fn validate_destination(
     destination: &Path,
@@ -76,6 +76,7 @@ pub(crate) fn validate_destination(
         None => allow_overwrite,
     };
     ensure_destination_is_not_managed(destination, store)?;
+    ensure_destination_is_not_source_evidence(destination, store)?;
     let mode = if allow_overwrite {
         PublishMode::Replace
     } else {
@@ -293,6 +294,35 @@ fn matches_managed_path(destination: &Path, managed: &Path, directory: bool) -> 
             destination == managed
         }
     }
+}
+
+fn source_evidence_error() -> AppError {
+    AppError::Message(
+        "Choose a different file name: the destination is an original evidence file.".into(),
+    )
+}
+
+/// Compare both resolved paths and existing file identities so symlink and
+/// hard-link aliases cannot bypass source evidence protection.
+fn ensure_destination_is_not_source_evidence(
+    destination: &Path,
+    store: &ProjectsStore,
+) -> Result<(), AppError> {
+    let destination_path = canonical_path(destination).context("failed to resolve output path")?;
+    let destination_identity = regular_file_identity(destination).ok();
+    for source in store.original_source_paths() {
+        let Ok(source_path) = canonical_path(&source) else {
+            continue;
+        };
+        let same_path = matches_managed_path(&destination_path, &source_path, false);
+        let same_identity = destination_identity.as_ref().is_some_and(|destination| {
+            regular_file_identity(&source).is_ok_and(|source| &source == destination)
+        });
+        if same_path || same_identity {
+            return Err(source_evidence_error());
+        }
+    }
+    Ok(())
 }
 
 fn managed_error() -> AppError {
