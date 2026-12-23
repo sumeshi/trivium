@@ -139,6 +139,14 @@ fn replacing_projects_root_after_startup_cannot_redirect_imports_or_deletions() 
     fs::rename(&projects, &outside).unwrap();
     symlink(&outside, &projects).unwrap();
 
+    assert!(store.try_find(&project.meta.id).is_err());
+    assert!(trivium_engine::ops::projects::save_project_description(
+        &store,
+        project.meta.id,
+        None,
+        Some("changed")
+    )
+    .is_err());
     assert!(create_project(&store, crate::common::import_payload(&source)).is_err());
     assert!(delete_project(
         &store,

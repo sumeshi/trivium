@@ -1,4 +1,5 @@
 use std::{
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -12,10 +13,26 @@ pub fn project_database_path(project_dir: &Path) -> PathBuf {
     project_dir.join(PROJECT_DATABASE)
 }
 
+// Annotation and settings writes can open a case without a metadata lookup.
+fn checked_database_path(project_dir: &Path) -> Result<PathBuf> {
+    if let Some(root) = project_dir.parent() {
+        crate::store::ordinary_directory_exists(root)?;
+    }
+    crate::store::ordinary_directory_exists(project_dir)?;
+    let path = project_database_path(project_dir);
+    match path.symlink_metadata() {
+        Ok(metadata) if !metadata.is_file() => {
+            bail!("Expected a regular project database: {path:?}")
+        }
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => Ok(path),
+    }
+}
+
 /// Connections belong to one operation, never to an inactive project. SQLite's
 /// page cache is bounded to 2 MiB and the WAL provides transactional recovery.
 pub(super) fn open_for_registration(project_dir: &Path) -> Result<Connection> {
-    let path = project_database_path(project_dir);
+    let path = checked_database_path(project_dir)?;
     if !path.try_exists()? {
         for name in [
             "flags.json",
@@ -41,7 +58,7 @@ pub(super) fn open_for_registration(project_dir: &Path) -> Result<Connection> {
 /// Case operations can race deletion after a metadata lookup. Only explicit
 /// registration may create the directory, database or schema.
 pub(crate) fn connect_existing(project_dir: &Path) -> Result<Connection> {
-    let path = project_database_path(project_dir);
+    let path = checked_database_path(project_dir)?;
     let flags = OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE;
     let db = Connection::open_with_flags(&path, flags)
         .with_context(|| format!("failed to open existing project database {path:?}"))?;
