@@ -5,7 +5,7 @@ import type { WorkspaceController } from "./controller";
 import type { ViewWriter, WorkspaceSession, WorkspaceViewport } from "./session";
 import { cloneTree, type SavedView } from "./viewState.ts";
 import { reportViewConflict, saveWorkspaceView, tabViewSaves, waitForWorkspaceSave } from "./session.ts";
-import { savedViewFromUnknown, viewStateWarnings } from "./viewStateMapping.ts";
+import { restoreView } from "./viewStateMapping.ts";
 import type { GroupPanelState } from "../analysis/grouping";
 
 interface ViewOptions {
@@ -202,16 +202,14 @@ export function createWorkspaceView(workspace: WorkspaceController, options: Vie
       return null;
     }
     if (state) {
-      saved = savedViewFromUnknown(state, detail.columns);
+      const warnings: string[] = [];
+      saved = restoreView(state, detail.columns, warnings);
       if (!saved) {
         writable = false;
         notify("Saved view settings could not be restored. The file is kept; changes in this session will not overwrite it.");
-      } else {
-        const warnings = viewStateWarnings(state, detail.columns);
-        if (warnings.length > 0) {
-          writable = false;
-          notify(`Unsupported saved view settings: ${warnings.join(", ")}. Showing defaults without overwriting the saved view. Annotations are saved normally.`);
-        }
+      } else if (warnings.length) {
+        writable = false;
+        notify(`Unsupported saved view settings: ${warnings.join(", ")}. Showing defaults without overwriting the saved view. Annotations are saved normally.`);
       }
     }
     return saved;

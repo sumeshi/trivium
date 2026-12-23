@@ -18,7 +18,7 @@ type Children = HashMap<(String, CellKind), PartialNode>;
 
 pub const MAX_GROUP_LEVELS: usize = 8;
 pub const MAX_GROUP_NODES: usize = 10_000;
-const MAX_LABEL_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_LABEL_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 struct PartialNode {

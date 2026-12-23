@@ -544,6 +544,26 @@ fn cli_rejects_malformed_nested_options_and_preserves_saved_views() {
         let reply = cli.request("save_view", json!({"projectId":id,"state":state}));
         assert_eq!(reply["ok"], false, "{reply}");
     }
+    let node = json!({"label":"x","value":"x","count":1,"children":[]});
+    for invalid in [
+        Value::Null,
+        json!(["x", "x", 1, []]),
+        json!({"value":"x","label":"x","count":1,"children":[node]}),
+        json!({"value":1,"label":"1","count":1,"children":[]}),
+        json!({"value":"x","label":"y","count":1,"children":[]}),
+        json!({"value":"x","label":"x","count":0,"children":[]}),
+        json!({"value":"x","label":"x","count":1,"children":[],"quoted":true}),
+        json!({"value":"x","label":"x","count":1,"children":[],"range":{"start":"","end":"x"}}),
+    ] {
+        let group = json!({"open":true,"columns":["c000001"],"granularities":{},
+            "sortBy":"count","sortDirection":"desc",
+            "filter":{"ids":["x"],"selection":{"columns":["c000001"],"path":[invalid]}}});
+        let reply = cli.request(
+            "save_view",
+            json!({"projectId":id,"state":{"version":1,"groupPanel":group}}),
+        );
+        assert_eq!(reply["ok"], false, "{invalid}: {reply}");
+    }
     for (field, value) in [
         ("columns", json!(["c000003"])),
         ("timeColumn", json!("c000003")),

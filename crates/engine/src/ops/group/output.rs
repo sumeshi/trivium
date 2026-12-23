@@ -7,7 +7,7 @@ use crate::{
     error::AppError,
     export::headers::{data_headers, GeneratedHeaders},
     jobs::JobContext,
-    models::{ProjectMeta, ProjectSummary},
+    models::{GroupSortDirection, GroupSortKey, ProjectMeta, ProjectSummary},
     store::ProjectsStore,
     value_utils::json_kind,
 };
@@ -20,23 +20,7 @@ const GROUP_CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
     message: "Grouped CSV exceeds 64 MiB. Narrow the results or remove grouping levels.",
 };
 
-#[derive(Debug, Default, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum SortKey {
-    #[default]
-    Count,
-    Name,
-}
-
-#[derive(Debug, Default, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum SortDirection {
-    Asc,
-    #[default]
-    Desc,
-}
-
-impl SortDirection {
+impl GroupSortDirection {
     fn apply(self, order: Ordering) -> Ordering {
         match self {
             Self::Asc => order,
@@ -52,9 +36,9 @@ pub struct OpenGroupCsvPayload {
     #[serde(default, rename = "expectedDatetimeFormats")]
     expected_datetime_formats: BTreeMap<String, Option<String>>,
     #[serde(default, rename = "groupSortBy")]
-    sort_by: SortKey,
+    sort_by: GroupSortKey,
     #[serde(default, rename = "groupSortDirection")]
-    sort_direction: SortDirection,
+    sort_direction: GroupSortDirection,
 }
 
 impl OpenGroupCsvPayload {
@@ -181,7 +165,7 @@ fn is_missing(node: &GroupTreeNode) -> bool {
     node.value.is_null() && node.label.is_empty()
 }
 
-fn sort_tree(nodes: &mut [GroupTreeNode], key: SortKey, direction: SortDirection) {
+fn sort_tree(nodes: &mut [GroupTreeNode], key: GroupSortKey, direction: GroupSortDirection) {
     nodes.sort_by(|left, right| {
         // Match the display's UTF-16 label ordering and its missing-value tie break.
         let names = || {
@@ -192,10 +176,10 @@ fn sort_tree(nodes: &mut [GroupTreeNode], key: SortKey, direction: SortDirection
                 .then_with(|| left.value_kind.cmp(&right.value_kind))
         };
         match key {
-            SortKey::Count => direction
+            GroupSortKey::Count => direction
                 .apply(left.count.cmp(&right.count))
                 .then_with(names),
-            SortKey::Name => direction.apply(names()),
+            GroupSortKey::Name => direction.apply(names()),
         }
     });
     for node in nodes {

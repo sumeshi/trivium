@@ -9,8 +9,13 @@ use crate::{analysis::datetime::DateTimeFormat, error::AppError};
 
 mod cell_kind;
 mod columns;
+mod group;
 
 pub use cell_kind::CellKind;
+pub use group::{
+    GroupSelection, GroupSortDirection, GroupSortKey, SavedGroupFilter, SavedGroupNode,
+    SavedGroupPanel,
+};
 
 pub(crate) use columns::SourceKey;
 pub use columns::{ColumnMeta, ColumnOrigin, JsonParent, JsonParents};
@@ -172,7 +177,7 @@ pub struct ViewState {
         skip_serializing_if = "Option::is_none"
     )]
     #[ts(optional)]
-    pub group_panel: Option<Value>,
+    pub group_panel: Option<SavedGroupPanel>,
     #[serde(default, rename = "logicalRow")]
     pub logical_row: usize,
 }

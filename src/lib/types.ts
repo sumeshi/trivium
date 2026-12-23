@@ -49,12 +49,11 @@ export type LoadProjectResponse = Omit<Wire.LoadProjectResponse,
   iocs: IocEntry[];
 };
 export type ViewState = Omit<Wire.ViewState,
-  "condition" | "flagFilter" | "sortDirection" | "columnWidths" | "groupPanel"> & {
+  "condition" | "flagFilter" | "sortDirection" | "columnWidths"> & {
   condition: Record<string, unknown> | null;
   flagFilter: FlagFilterValue;
   sortDirection: "asc" | "desc";
   columnWidths: Record<string, number>;
-  groupPanel?: import("./analysis/grouping").SavedGroupPanel;
 };
 export type LoadViewStateResult = Omit<Wire.ViewStateLoad, "state" | "status"> & {
   state: ViewState | null;

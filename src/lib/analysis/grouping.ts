@@ -4,36 +4,21 @@ import type * as Wire from "../generated/engine";
 import { literalRules } from "../filters/conditionFilters.ts";
 import { exactValueLabel } from "../ipcValues.ts";
 
-export const MAX_GROUP_LEVELS = 8;
+export { MAX_GROUP_LEVELS } from "../generated/engine.ts";
 export const GROUP_PAGE_SIZE = 100;
 export type GroupGranularity = Wire.GroupGranularity;
-export type GroupSortKey = "name" | "count";
-export type GroupSortDirection = "asc" | "desc";
-export interface GroupSelection {
-  columns: string[];
-  path: GroupTreeNode[];
-}
-export interface GroupFilterSnapshot {
-  ids: string[];
+export type GroupSortKey = Wire.GroupSortKey;
+export type GroupSortDirection = Wire.GroupSortDirection;
+export type GroupSelection = Wire.GroupSelection;
+export type SavedGroupFilter = Wire.SavedGroupFilter;
+export type SavedGroupPanel = Wire.SavedGroupPanel;
+export type GroupPanelSettings = Omit<SavedGroupPanel, "filter">;
+export interface GroupFilterSnapshot extends SavedGroupFilter {
   signature: string;
   path: string;
-  selection: GroupSelection;
-}
-export type SavedGroupFilter = Pick<GroupFilterSnapshot, "ids" | "selection">;
-/** Small tab controls and owned predicates only; never aggregate result trees. */
-export interface GroupPanelSettings {
-  open: boolean;
-  columns: string[];
-  granularities: Record<string, GroupGranularity>;
-  timeColumn?: string;
-  sortBy: GroupSortKey;
-  sortDirection: GroupSortDirection;
 }
 export interface GroupPanelState extends GroupPanelSettings {
   filter: GroupFilterSnapshot | null;
-}
-export interface SavedGroupPanel extends GroupPanelSettings {
-  filter: SavedGroupFilter | null;
 }
 export const GROUP_GRANULARITIES = [
   ["exact", "Exact"], ["year", "Year (UTC)"], ["month", "Month (UTC)"],

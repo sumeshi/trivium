@@ -16,7 +16,8 @@ pub enum GroupGranularity {
 }
 
 /// UTC, half-open boundaries understood by the existing datetime conditions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
 pub struct GroupTimeRange {
     pub start: String,
     pub end: String,

@@ -165,6 +165,12 @@ json_parents?: Array<JsonParent>, datetime_formats?: { [key in string]?: string 
 export type ProjectSummary = { meta: ProjectMeta, };
 export type ProjectWarning = { project_id: string | null, message: string, };
 export type ProjectListing = { projects: Array<ProjectSummary>, warnings: Array<ProjectWarning>, };
+export type GroupSortKey = "count" | "name";
+export type GroupSortDirection = "asc" | "desc";
+export type SavedGroupNode = { label: string, value: string | null, count: number, children: [], valueKind?: CellKind, quoted?: boolean, range?: GroupTimeRange, };
+export type GroupSelection = { columns: Array<string>, path: Array<SavedGroupNode>, };
+export type SavedGroupFilter = { ids: Array<string>, selection: GroupSelection, };
+export type SavedGroupPanel = { open: boolean, columns: Array<string>, granularities: Record<string, GroupGranularity>, timeColumn?: string, sortBy: GroupSortKey, sortDirection: GroupSortDirection, filter: SavedGroupFilter | null, };
 export type ViewState = { version: number, search: string, searchColumns: Array<string>, condition: JsonValue | null, flagFilter: string, bookmarkedOnly: boolean, sortKey: string | null, sortDirection: string, hiddenColumns: Array<string>,
 /**
  * Missing keeps first-visible-column freezing; empty unfreezes data.
@@ -174,7 +180,7 @@ frozenThrough?: string, columnWidths: { [key in string]?: number }, noteColumnWi
 /**
  * Frontend grouping controls and the active drilldown's provenance.
  */
-groupPanel?: JsonValue, logicalRow: number, };
+groupPanel?: SavedGroupPanel, logicalRow: number, };
 export type CellKind = "array" | "bool" | "float" | "int" | "missing" | "null" | "object" | "string";
 export type Cell = {
 /**
@@ -409,6 +415,8 @@ export type JobProgress = { id: number, kind: JobKind, done: number, total: numb
 export const CELL_KINDS = ["array","bool","float","int","missing","null","object","string"] as const;
 
 export const MAX_COMPARE_ROWS = 100;
+
+export const MAX_GROUP_LEVELS = 8;
 
 export const analysisDefaults = {
   "time": {

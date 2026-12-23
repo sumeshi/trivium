@@ -49,6 +49,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         models::ProjectSummary,
         models::ProjectWarning,
         models::ProjectListing,
+        models::GroupSortKey,
+        models::GroupSortDirection,
+        models::SavedGroupNode,
+        models::GroupSelection,
+        models::SavedGroupFilter,
+        models::SavedGroupPanel,
         models::ViewState,
         models::CellKind,
         models::Cell,
@@ -118,6 +124,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     out.push_str(&format!(
         "\nexport const MAX_COMPARE_ROWS = {};\n",
         ops::cell::MAX_COMPARE_ROWS
+    ));
+    out.push_str(&format!(
+        "\nexport const MAX_GROUP_LEVELS = {};\n",
+        analysis::group::MAX_GROUP_LEVELS
     ));
     // Use the same omitted-field defaults as native and CLI requests.
     let input = serde_json::json!({"projectId": uuid::Uuid::nil(), "column": ""});

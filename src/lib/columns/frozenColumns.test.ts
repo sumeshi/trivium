@@ -4,7 +4,7 @@ import { get } from "svelte/store";
 import { annotationColumnLayout, frozenColumnViewport, horizontalScrollForColumn } from "./frozenColumns.ts";
 import { tableColumnLayout, visibleTableColumns } from "./columnWindow.ts";
 import type { TableColumn } from "./columnWindow.ts";
-import { savedViewFromUnknown, viewStateWarnings } from "../workspace/viewStateMapping.ts";
+import { restoreView } from "../workspace/viewStateMapping.ts";
 import { createWorkspaceController } from "../workspace/controller.ts";
 import { createWorkspaceView } from "../workspace/view.ts";
 import { copyWorkspaceSession } from "../workspace/session.ts";
@@ -94,17 +94,18 @@ test("keyboard focus reveals nonfrozen columns beside the whole prefix and prese
 });
 
 test("wire/view parsing preserves explicit unfreeze and hidden boundaries, defaults, and warns on unknown ids", () => {
-  const defaultView = savedViewFromUnknown(saved(), columns)!;
+  const defaultView = restoreView(saved(), columns)!;
   assert.equal(Object.hasOwn(defaultView, "frozenThrough"), false);
   for (const boundary of ["", "TimeCreated"]) {
     const source = { ...saved(), hiddenColumns: ["TimeCreated"], frozenThrough: boundary };
-    const restored = savedViewFromUnknown(source, columns)!;
+    const restored = restoreView(source, columns)!;
     assert.equal(restored.frozenThrough, boundary);
   }
   const unknown = { ...saved(), frozenThrough: "removed-column" };
-  assert.equal(savedViewFromUnknown(unknown, columns)?.frozenThrough, undefined);
-  assert.deepEqual(viewStateWarnings(unknown, columns), ["frozen column removed-column"]);
-  assert.equal(savedViewFromUnknown({ ...saved(), frozenThrough: 100 }, columns), null);
+  const warnings: string[] = [];
+  assert.equal(restoreView(unknown, columns, warnings)?.frozenThrough, undefined);
+  assert.deepEqual(warnings, ["frozen column removed-column"]);
+  assert.equal(restoreView({ ...saved(), frozenThrough: 100 as never }, columns), null);
 });
 
 test("per-case pin state survives save/reload and tab copies without changing filters or presets", async () => {

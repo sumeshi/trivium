@@ -106,10 +106,13 @@ fn sample_state() -> ViewState {
         ]),
         column_formats: Some(HashMap::from([("c000003".to_string(), "iso".to_string())])),
         frozen_through: None,
-        group_panel: Some(
-            json!({"open": true, "columns": ["c000003"], "granularities": {},
-            "sortBy": "count", "sortDirection": "desc", "filter": null}),
-        ),
+        group_panel: Some(serde_json::from_value(json!({
+            "open":true,"columns":["c000003"],"granularities":{"c000003":"exact"},
+            "sortBy":"count","sortDirection":"desc","timeColumn":"c000001",
+            "filter":{"ids":["filter"],"selection":{"columns":["c000002"],"path":[
+                {"label":"1","value":"1","valueKind":"string","quoted":true,"count":2,"children":[]}
+            ]}}
+        })).unwrap()),
         logical_row: 17,
     }
 }
@@ -211,6 +214,9 @@ fn unsupported_saved_view_shapes_are_unreadable_and_preserved() {
         json!({"version": VIEW_STATE_VERSION, "searchColumns": ["unknown"]}),
         json!({"version": VIEW_STATE_VERSION, "hiddenColumns": ["c000004"]}),
         json!({"version": VIEW_STATE_VERSION, "condition": {"type":"group", "id":"root", "kind":"and", "collapsed":false, "children":[{"type":"unknown","id":"bad"}]}}),
+        json!({"version": VIEW_STATE_VERSION, "groupPanel":{"open":true,"columns":["c000001"],
+            "granularities":{},"sortBy":"count","sortDirection":"desc","filter":{"ids":["x"],
+            "selection":{"columns":["c000001"],"path":[{"label":"x","value":"x","count":0,"children":[]}]}}}}),
         json!([VIEW_STATE_VERSION]),
         json!({"version": VIEW_STATE_VERSION, "search": "keep", "offset": 42}),
     ] {

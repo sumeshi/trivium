@@ -5,9 +5,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-use crate::analysis::{group::MAX_GROUP_LEVELS, group_time::GroupGranularity};
+use crate::analysis::group::{MAX_GROUP_LEVELS, MAX_LABEL_BYTES};
 use crate::error::AppError;
-use crate::models::{ColumnMeta, ViewState, VIEW_STATE_VERSION};
+use crate::models::{CellKind, ColumnMeta, SavedGroupPanel, ViewState, VIEW_STATE_VERSION};
 use crate::ops::query::{QueryFilters, QuerySpec};
 use crate::store::ProjectsStore;
 
@@ -253,71 +253,69 @@ fn valid_editor_node(node: &mut Value, ids: &mut HashSet<String>, known: &HashSe
     }
 }
 
-fn normalize_group_columns(group: &mut Value, known: &HashSet<&str>) -> Option<usize> {
-    let ids = group.get_mut("columns")?.as_array_mut()?;
-    if ids.len() > MAX_GROUP_LEVELS || !ids.iter_mut().all(|id| normalize_column(id, known)) {
-        return None;
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+fn normalize_group_columns(columns: &mut [String], known: &HashSet<&str>) -> bool {
+    if columns.len() > MAX_GROUP_LEVELS {
+        return false;
     }
-    ids.iter()
-        .enumerate()
-        .all(|(i, id)| !ids[..i].contains(id))
-        .then_some(ids.len())
+    let mut seen = HashSet::new();
+    columns.iter_mut().all(|id| {
+        id.make_ascii_lowercase();
+        known.contains(id.as_str()) && seen.insert(id.as_str())
+    })
 }
 
-fn normalize_group_panel(panel: &mut Value, known: &HashSet<&str>) -> Option<()> {
-    normalize_group_columns(panel, known)?;
-    if !panel["open"].is_boolean()
-        || !matches!(panel["sortBy"].as_str(), Some("count" | "name"))
-        || !matches!(panel["sortDirection"].as_str(), Some("asc" | "desc"))
-        || panel
-            .get_mut("timeColumn")
-            .is_some_and(|v| !normalize_column(v, known))
-    {
-        return None;
+fn normalize_group_panel(panel: &mut SavedGroupPanel, known: &HashSet<&str>) -> bool {
+    if !normalize_group_columns(&mut panel.columns, known) {
+        return false;
+    }
+    if let Some(id) = &mut panel.time_column {
+        id.make_ascii_lowercase();
+        if !known.contains(id.as_str()) {
+            return false;
+        }
+    }
+    let levels = panel.columns.iter().map(String::as_str).collect();
+    if normalize_map(&mut panel.granularities, &levels).is_err() {
+        return false;
     }
 
     // A drilldown can outlive the hierarchy that produced it.
-    let filter = panel.get_mut("filter")?;
-    if !filter.is_null() {
-        let ids = filter["ids"].as_array()?;
-        if ids.is_empty()
-            || ids.len() > 3 * MAX_GROUP_LEVELS
-            || !ids.iter().enumerate().all(|(i, id)| {
-                id.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 128)
-                    && !ids[..i].contains(id)
-            })
-        {
-            return None;
-        }
-        let selection = filter.get_mut("selection")?;
-        let count = normalize_group_columns(selection, known)?;
-        if count == 0 || selection["path"].as_array()?.len() != count {
-            return None;
-        }
+    let Some(filter) = &mut panel.filter else {
+        return true;
+    };
+    let short = |s: &str| !s.is_empty() && s.len() <= 128;
+    let mut ids = HashSet::new();
+    let selection = &mut filter.selection;
+    if filter.ids.is_empty()
+        || filter.ids.len() > 3 * MAX_GROUP_LEVELS
+        || !filter.ids.iter().all(|id| short(id) && ids.insert(id))
+        || selection.path.is_empty()
+        || selection.path.len() != selection.columns.len()
+        || !normalize_group_columns(&mut selection.columns, known)
+    {
+        return false;
     }
-
-    let mut levels = serde_json::Map::new();
-    for (mut id, granularity) in std::mem::take(panel.get_mut("granularities")?.as_object_mut()?) {
-        id.make_ascii_lowercase();
-        if !panel["columns"]
-            .as_array()?
-            .iter()
-            .any(|column| column == &id)
-            || GroupGranularity::deserialize(&granularity).is_err()
-            || levels.insert(id, granularity).is_some()
-        {
-            return None;
-        }
-    }
-    panel["granularities"] = Value::Object(levels);
-    Some(())
+    let mut bytes = 0;
+    selection.path.iter().all(|node| {
+        bytes += node.label.len();
+        bytes <= MAX_LABEL_BYTES
+            && node.value.as_ref().is_none_or(|value| value == &node.label)
+            && (!node.quoted || node.value_kind == Some(CellKind::String))
+            && (1..=MAX_SAFE_INTEGER).contains(&(node.count as u64))
+            && node
+                .range
+                .as_ref()
+                .is_none_or(|range| short(&range.start) && short(&range.end))
+    })
 }
 
 fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), AppError> {
     if state.version != VIEW_STATE_VERSION {
         return Err(AppError::Message("Unsupported view state version.".into()));
     }
-    if state.logical_row as u64 > (1 << 53) - 1 {
+    if state.logical_row as u64 > MAX_SAFE_INTEGER {
         return Err(AppError::Message(
             "View row is outside the supported range.".into(),
         ));
@@ -362,7 +360,7 @@ fn validate_view(state: &mut ViewState, columns: &[ColumnMeta]) -> Result<(), Ap
     if state
         .group_panel
         .as_mut()
-        .is_some_and(|panel| normalize_group_panel(panel, &known).is_none())
+        .is_some_and(|panel| !normalize_group_panel(panel, &known))
     {
         return Err(AppError::Message(
             "Invalid grouping settings or unknown grouping column.".into(),

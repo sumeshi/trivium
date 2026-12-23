@@ -310,7 +310,7 @@ export function createConditionState(scope: {
         makeGroupRulesEditable();
       }
     }
-    const selection = {
+    const selection: GroupSelection = {
       columns: columns.slice(0, path.length),
       path: path.map(node => ({
         label: node.label, value: node.value === null ? null : node.label, count: node.count, children: [],

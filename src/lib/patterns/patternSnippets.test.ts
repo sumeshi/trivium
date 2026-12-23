@@ -5,7 +5,7 @@ import { runSvelteTest } from "../../../tests/ui/headlessSvelte.ts";
 import { createConditionState, presetCondition } from "../stores/condition.ts";
 import type { EditorGroup } from "../stores/condition.ts";
 import { emptyHistory, pushApplied, goBack } from "../workspace/viewState.ts";
-import { savedViewFromUnknown } from "../workspace/viewStateMapping.ts";
+import { restoreView } from "../workspace/viewStateMapping.ts";
 import { describeCondition, clearFilterInputs } from "../filters/appliedFilterSummary.ts";
 import type { FormatDefinition } from "./formats.ts";
 import { formatDefinitionKey, isFormatDefinition, parseFormatDefinition } from "./formats.ts";
@@ -198,7 +198,7 @@ test("pattern identity and saved snapshots include their optional validation", (
   state.addPatternSnippet(checked);
   assert.equal(get(state.patternSnippets).length, 2);
   const tree = get(state.conditionTree);
-  const saved = savedViewFromUnknown(JSON.parse(JSON.stringify({ version: 1, condition: tree, search: "", searchColumns: [],
+  const saved = restoreView(JSON.parse(JSON.stringify({ version: 1, condition: tree, search: "", searchColumns: [],
     flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["host", "command", "hidden"]);
   assert.ok(saved);
   assert.deepEqual(saved.condition.snippets, tree.snippets);
@@ -282,11 +282,11 @@ test("saved views and history preserve selected pattern definitions and their re
   const next = pushApplied(history, after, 7, 0);
   assert.equal(next.index, 1);
   assert.deepEqual(goBack(next)?.entries[0].condition, before);
-  const saved = savedViewFromUnknown(JSON.parse(JSON.stringify({ version: 1, condition: after, search: "error", searchColumns: ["command"],
+  const saved = restoreView(JSON.parse(JSON.stringify({ version: 1, condition: after, search: "error", searchColumns: ["command"],
     flagFilter: "all", bookmarkedOnly: false, sortKey: null, sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["host", "command", "hidden"]);
   assert.ok(saved);
   assert.deepEqual(saved.condition.snippets, after.snippets);
-  assert.equal(savedViewFromUnknown({ ...saved, condition: { ...saved.condition,
+  assert.equal(restoreView({ version: 1, ...saved, condition: { ...saved.condition,
     snippets: [{ id: "broken", format: { ...ipv4, schemaVersion: 9 } }] } }, ["host"]), null);
 });
 

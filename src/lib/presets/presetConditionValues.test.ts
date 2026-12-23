@@ -4,7 +4,7 @@ import { get } from "svelte/store";
 import { COMPARE_OPS, conditionValues, createConditionState, presetCondition } from "../stores/condition.ts";
 import type { EditorCondition } from "../stores/condition.ts";
 import type { ConditionNode } from "../types.ts";
-import { savedViewFromUnknown } from "../workspace/viewStateMapping.ts";
+import { restoreView } from "../workspace/viewStateMapping.ts";
 
 const leaf = (state: ReturnType<typeof createConditionState>) => get(state.conditionTree).children[0] as EditorCondition;
 
@@ -17,7 +17,7 @@ test("literal empty groups preserve their boolean identities in presets and save
     { kind: "or" as const, children: [rule, trueRule] }]) {
     state.conditionTree.set(presetCondition(condition)!);
     assert.deepEqual(get(state.conditionPayload), condition);
-    const saved = savedViewFromUnknown({ version: 1, condition: get(state.conditionTree), search: "", searchColumns: [],
+    const saved = restoreView({ version: 1, condition: { ...get(state.conditionTree) }, search: "", searchColumns: [],
       flagFilter: "all", bookmarkedOnly: false, hiddenColumns: [], sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 0,
     }, ["c1"]);
     assert.ok(saved);

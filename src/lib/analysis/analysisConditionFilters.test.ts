@@ -3,7 +3,7 @@ import test from "node:test";
 import { get } from "svelte/store";
 import { appendEmptyColumnRule } from "../filters/appliedFilterSummary.ts";
 import { createConditionState, presetCondition } from "../stores/condition.ts";
-import { savedViewFromUnknown } from "../workspace/viewStateMapping.ts";
+import { restoreView } from "../workspace/viewStateMapping.ts";
 import type { EditorCondition, EditorGroup } from "../stores/condition.ts";
 import type { ConditionNode } from "../types";
 
@@ -198,7 +198,7 @@ test("full timeline periods preserve a separately owned time-analysis range even
 });
 
 function savedConditions(condition: unknown) {
-  const saved = savedViewFromUnknown(JSON.parse(JSON.stringify({ version: 1, condition,
+  const saved = restoreView(JSON.parse(JSON.stringify({ version: 1, condition,
     search: "", searchColumns: [], flagFilter: "all", bookmarkedOnly: false, sortKey: null,
     sortDirection: "asc", hiddenColumns: [], columnWidths: {}, logicalRow: 0 })), ["Timestamp"]);
   assert.ok(saved);

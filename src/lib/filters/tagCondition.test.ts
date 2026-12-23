@@ -5,7 +5,7 @@ import { createConditionState, presetCondition, type EditorTagCondition } from "
 import { createWorkspaceController } from "../workspace/controller.ts";
 import { applyPresetView } from "../presets/presetView.ts";
 import { clearFilterInputs, describeCondition } from "./appliedFilterSummary.ts";
-import { savedViewFromUnknown } from "../workspace/viewStateMapping.ts";
+import { restoreView } from "../workspace/viewStateMapping.ts";
 import { cloneTree } from "../workspace/viewState.ts";
 import type { ConditionNode } from "../types.ts";
 
@@ -89,9 +89,9 @@ test("nested tag conditions and exact literal values survive portable presets an
     sortKey: null, sortDirection: null, unknown_columns: [] });
   assert.deepEqual(get(workspace.conditionPayload), wire);
   const condition = cloneTree(get(workspace.conditionTree));
-  const saved = { version: 1, condition, search: "keep", searchColumns: [], flagFilter: "all",
-    bookmarkedOnly: false, hiddenColumns: [], sortKey: null, sortDirection: "asc", columnWidths: {}, logicalRow: 7 };
-  const restored = savedViewFromUnknown(JSON.parse(JSON.stringify(saved)), ["c1"]);
+  const saved = { version: 1, condition, search: "keep", searchColumns: [], flagFilter: "all" as const,
+    bookmarkedOnly: false, hiddenColumns: [], sortKey: null, sortDirection: "asc" as const, columnWidths: {}, logicalRow: 7 };
+  const restored = restoreView(JSON.parse(JSON.stringify(saved)), ["c1"]);
   assert.ok(restored);
   const target = createConditionState();
   target.restoreViewConditions(restored.condition);
@@ -101,7 +101,7 @@ test("nested tag conditions and exact literal values survive portable presets an
     const broken = { ...saved, condition: { ...condition, children: [
       { type: "tag", id: "tag", ...malformed },
     ] } };
-    assert.equal(savedViewFromUnknown(broken, ["c1"]), null);
+    assert.equal(restoreView(broken, ["c1"]), null);
   }
   workspace.dispose();
 });

@@ -319,12 +319,12 @@ fn check_objects(name: &str, value: &Value) -> Result<(), Failure> {
     for (key, field) in fields {
         match key.as_str() {
             "importOptions" | "columnSelection" | "state" | "condition" | "groupPanel"
-            | "format" | "range"
+            | "format" | "range" | "filter" | "selection"
                 if !field.is_null() =>
             {
                 check_objects(key, field)?
             }
-            "children" | "examples" => {
+            "children" | "examples" | "path" => {
                 if let Some(items) = field.as_array() {
                     for item in items {
                         check_objects(key, item)?;

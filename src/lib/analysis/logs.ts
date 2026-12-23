@@ -2,7 +2,7 @@ import { writable } from "svelte/store";
 import { errorMessage } from "../errors.ts";
 import { describeAppliedFilters } from "../filters/appliedFilterSummary.ts";
 import { buildCondition } from "../stores/condition.ts";
-import { savedViewFromUnknown, viewStateWarnings } from "../workspace/viewStateMapping.ts";
+import { restoreView } from "../workspace/viewStateMapping.ts";
 import { waitForWorkspaceSave } from "../workspace/session.ts";
 import { emptyFilters, queryFilters } from "../filters/searchScope.ts";
 import type { Backend } from "../backend";
@@ -80,8 +80,9 @@ export async function configureLog(api: Pick<Backend, "loadViewState">, log: Ope
     if (saved.status === "ok" && saved.state) state = saved.state;
     else if (saved.status !== "missing") throw new Error(unavailable);
   }
-  const view = state && savedViewFromUnknown(state, ids);
-  if (state && (!view || (!log.view && viewStateWarnings(state, ids).length))) {
+  const warnings: string[] = [];
+  const view = state && restoreView(state, ids, warnings);
+  if (state && (!view || (!log.view && warnings.length))) {
     throw new Error(unavailable);
   }
   const searchColumns = [...new Set(view?.searchColumns)];
