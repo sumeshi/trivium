@@ -1,14 +1,5 @@
-/** Fixed engine and desktop rejection messages used for control flow. */
-export const ERROR_MESSAGES = {
-  memoConflict: "The saved note changed. Review it before saving again.",
-  previewTargetChanged: "Target changed; preview again.",
-  previewAnnotationsChanged: "Annotations changed; preview again.",
-  currentResultsChanged: "The current results changed. Refresh the table and try again.",
-  selectionChanged: "Selected rows are no longer in the current result. Select again.",
-  cancelled: "Cancelled.",
-  operationQueueFull: "The operation queue is full. Wait for an operation to finish.",
-  storageQueueFull: "The storage queue is full. Wait for a save to finish.",
-} as const;
+import { ERROR_MESSAGES } from "./generated/engine.ts";
+export { ERROR_MESSAGES };
 
 const BULK_PREVIEW_STALE_MESSAGES = new Set<string>([
   ERROR_MESSAGES.previewTargetChanged,

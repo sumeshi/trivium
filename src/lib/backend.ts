@@ -10,7 +10,7 @@ import { conditionTags, markAnnotationsChanged, markBulkAnnotationsChanged, forg
 import { acceptSave, trackAcceptedSave } from "./workspace/saveDrain.ts";
 import { waitForWorkspaceSave } from "./workspace/session.ts";
 import { applyBulkAnnotation } from "./annotations/bulkAnnotation.ts";
-import { CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
+import { ERROR_MESSAGES, CatalogRejectedError, rethrowCatalogError, BulkUndoRejectedError, importSourceErrorMessage, isBulkUndoRejected, isJobCancelled, isMemoConflict, isResultChanged } from "./errors.ts";
 import { IocRuleSourceError, isIocRuleSourceError, persistAndApplyIocRule, type ApplyIocRuleArgs, type IocApplyProgress, type IocApplyResult } from "./annotations/iocRules.ts";
 import type {
   IocEntry,
@@ -504,7 +504,7 @@ class NativeBackend implements Backend {
   loadProject(projectId: string, requestId?: string): Promise<LoadProjectResponse> {
     return this.pendingAnalysisReads.run(requestId, async signal => {
       await waitForAnnotationWrites(projectId);
-      if (signal?.aborted) throw new Error("Cancelled.");
+      if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
       return invoke("load_project", {
         request: { projectId: projectId },
         requestId,
@@ -589,7 +589,7 @@ class NativeBackend implements Backend {
   countLog(args: Wire.LogQuery & RequestOwned): Promise<Wire.LogCount> {
     return this.pendingAnalysisReads.run(args.requestId, async signal => {
       await waitForAnnotationWrites(args.projectId);
-      if (signal?.aborted) throw new Error("Cancelled.");
+      if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
       return invokePayload<Wire.LogCount>("count_log", args);
     });
   }

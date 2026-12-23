@@ -1,5 +1,5 @@
 import { acceptSave } from "../workspace/saveDrain.ts";
-import { isJobCancelled, isResultChanged } from "../errors.ts";
+import { ERROR_MESSAGES, isJobCancelled, isResultChanged } from "../errors.ts";
 
 interface AnnotationQueue {
   tail: Promise<void>;
@@ -84,7 +84,7 @@ export async function queueAnnotationRead<T>(
   if (label !== "Export") signal?.addEventListener("abort", release, { once: true });
   try {
     await Promise.all(sources.map(source => source.tail));
-    if (signal?.aborted) throw new Error("Cancelled.");
+    if (signal?.aborted) throw new Error(ERROR_MESSAGES.cancelled);
     const failed = sources.filter(({ queue, acknowledgedFailures }) => queue.failures > acknowledgedFailures);
     if (failed.length) {
       for (const { queue } of failed) queue.acknowledgedFailures = queue.failures;

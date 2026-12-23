@@ -151,7 +151,7 @@ source_format: string | null,
 source_size: number | null,
 /**
  * Absolute path of the evidence file as it was when the project was
- * created. Export refuses to overwrite this file.
+ * created. Export refuses to overwrite this file, even with consent.
  */
 source_path: string | null,
 /**
@@ -417,6 +417,17 @@ requestId?: string, };
 export type JobProgress = { id: number, kind: JobKind, done: number, total: number | null, message: string | null, };
 
 export const CELL_KINDS = ["array","bool","float","int","missing","null","object","string"] as const;
+
+export const ERROR_MESSAGES = {
+  "memoConflict": "The saved note changed. Review it before saving again.",
+  "previewTargetChanged": "Target changed; preview again.",
+  "previewAnnotationsChanged": "Annotations changed; preview again.",
+  "currentResultsChanged": "The current results changed. Refresh the table and try again.",
+  "selectionChanged": "Selected rows are no longer in the current result. Select again.",
+  "cancelled": "Cancelled.",
+  "operationQueueFull": "The operation queue is full. Wait for an operation to finish.",
+  "storageQueueFull": "The storage queue is full. Wait for a save to finish."
+} as const;
 
 export const MAX_COMPARE_ROWS = 100;
 
