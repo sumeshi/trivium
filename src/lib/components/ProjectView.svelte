@@ -267,6 +267,7 @@
   const view = createWorkspaceView(workspace, {
     backend,
     isReady: () => initialized && !destroyed,
+    persist: !temporary,
     columnWidths: () => columnWidths,
     noteColumnWidth: () => noteColumnWidth,
     groupPanel: () => filterControls?.snapshotGrouping() ?? (groupSettings
@@ -821,7 +822,7 @@
     if (annotationRefreshTimer) clearTimeout(annotationRefreshTimer);
     const snapshot = snapshotSession();
     // Snapshot the owned stores before disposal releases the row cache.
-    const saving = closePrepared ? undefined : flushPersist(projectDetail.project.meta.id, false, true);
+    const saving = closePrepared || temporary ? undefined : flushPersist(projectDetail.project.meta.id, false, true);
     void saving?.catch(() => {});
     if (snapshot) onSessionSnapshot(snapshot, saving);
     destroyed = true;

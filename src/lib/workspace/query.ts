@@ -148,7 +148,11 @@ export function createWorkspaceQuery(workspace: WorkspaceController, options: Qu
     cancelledPage = cancelledSearchPage ?? null;
     resetCache();
     workspace.appliedFilters.set(applied);
-    workspace.syncSelectionScope(get(workspace.currentProjectId), signature);
+    workspace.syncSelectionScope(
+      get(workspace.currentProjectId),
+      workspace.selectionScopeSignature(applied),
+      signature,
+    );
     if (get(workspace.selectedCount) === 0) workspace.selectionNeedsValidation.set(false);
     return !pageReadsPaused();
   };

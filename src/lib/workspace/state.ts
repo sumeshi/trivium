@@ -108,6 +108,9 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   };
   const querySignature = (filters: QueryFilters) =>
     JSON.stringify([scopedFilters(filters), get(sortKey), get(sortDirection)]);
+  /** Selection membership depends on the query result, not its presentation order. */
+  const selectionScopeSignature = (filters: QueryFilters) =>
+    JSON.stringify(scopedFilters(filters));
 
   const isExporting = writable(false);
   const sortRevision = writable(0);
@@ -191,7 +194,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
   const selectionNeedsValidation = writable(false);
   const selectionReady = derived([resultStatus, selectionNeedsValidation],
     ([status, validating]) => status === "ready" && !validating);
-  let selectionScope: { projectId: string | null; specSignature: string } | null = null;
+  let selectionScope: { projectId: string | null; specSignature: string; querySignature: string } | null = null;
 
   function toggleRowSelection(rowIndex: number): void {
     if (!get(selectionReady)) return;
@@ -225,10 +228,34 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     if (retained.size !== ids.size) rowSelection.set({ ids: retained });
   }
 
-  function syncSelectionScope(projectId: string | null, specSignature: string): void {
-    if (selectionScope?.projectId === projectId && selectionScope.specSignature === specSignature) return;
+  function syncSelectionScope(
+    projectId: string | null,
+    specSignature: string,
+    explicitQuerySignature?: string,
+  ): void {
+    let scope = specSignature;
+    let query = explicitQuerySignature ?? specSignature;
+    if (explicitQuerySignature === undefined) {
+      try {
+        const parsed = JSON.parse(specSignature);
+        if (Array.isArray(parsed) && parsed.length === 3 && parsed[0] && typeof parsed[0] === "object") {
+          scope = JSON.stringify(parsed[0]);
+          query = specSignature;
+        }
+      } catch { /* Older callers may pass an opaque scope token. */ }
+    }
+    const previous = selectionScope;
+    if (previous?.projectId === projectId && previous.specSignature === scope) {
+      if (previous.querySignature !== query) {
+        selectionScope = { ...previous, querySignature: query };
+        // Sorting reorders the same result: manual row IDs stay valid, while
+        // whole-result selection must be checked against the new result token.
+        if (get(rowSelection).all) selectionNeedsValidation.set(true);
+      }
+      return;
+    }
     clearSelection();
-    selectionScope = { projectId, specSignature };
+    selectionScope = { projectId, specSignature: scope, querySignature: query };
   }
 
   const expandedCell = writable<{
@@ -619,6 +646,7 @@ export function createWorkspaceState(notifyError = (message: string) => showToas
     analysisQuery,
     scopedFilters,
     querySignature,
+    selectionScopeSignature,
     sortKey,
     sortDirection,
     isExporting,
