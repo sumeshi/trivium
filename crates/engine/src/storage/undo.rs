@@ -29,7 +29,7 @@ fn checkpoint(job: &JobContext, index: usize) -> Result<()> {
 /// retains a vector proportional to the number of changed annotations.
 pub fn apply_bulk_patch(
     path: &Path,
-    rows: &[usize],
+    rows: impl IntoIterator<Item = usize, IntoIter: ExactSizeIterator>,
     patch: &AnnotationPatch,
     expected_version: AnnotationVersion,
     job: &JobContext,
@@ -53,14 +53,16 @@ pub fn apply_bulk_patch(
 
 pub(super) fn apply_bulk_patch_with_limit(
     path: &Path,
-    rows: &[usize],
+    rows: impl IntoIterator<Item = usize, IntoIter: ExactSizeIterator>,
     patch: &AnnotationPatch,
     expected_version: AnnotationVersion,
     job: &JobContext,
     max_bytes: usize,
 ) -> Result<BulkApplied> {
     job.check_cancelled().map_err(anyhow::Error::new)?;
-    if rows.is_empty() {
+    let rows = rows.into_iter();
+    let total = rows.len();
+    if total == 0 {
         return Ok(BulkApplied {
             updated: 0,
             revision: expected_version.revision,
@@ -74,16 +76,16 @@ pub(super) fn apply_bulk_patch_with_limit(
     let mut changed = 0usize;
     let mut undo_bytes = 0usize;
     let mut delta = 0i64;
-    for (position, index) in rows.iter().enumerate() {
+    for (position, index) in rows.enumerate() {
         if position > 0 && position.is_multiple_of(256) {
             job.report_progress(
                 position as u64,
-                Some(rows.len() as u64),
+                Some(total as u64),
                 Some("Saving annotations".into()),
             );
         }
         checkpoint(job, position)?;
-        let previous = read_entry(&tx, *index)?;
+        let previous = read_entry(&tx, index)?;
         let next = apply_annotation_patch(previous.as_ref(), patch);
         if previous == next {
             continue;
@@ -105,9 +107,9 @@ pub(super) fn apply_bulk_patch_with_limit(
         }
         tx.execute(
             "INSERT INTO bulk_undo(row_id,previous_entry,applied_entry) VALUES(?1,?2,?3)",
-            params![i64::try_from(*index)?, previous_json, applied_json],
+            params![i64::try_from(index)?, previous_json, applied_json],
         )?;
-        write_entry(&tx, *index, next.as_ref())?;
+        write_entry(&tx, index, next.as_ref())?;
         changed += 1;
     }
     let revision = if changed > 0 {

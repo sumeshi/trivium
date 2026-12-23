@@ -14,7 +14,9 @@ use crate::{
 };
 
 use super::analysis_data::AnalysisSource;
-use super::query::{hash_row_ids, scope_rows, QuerySpec, ResultRequest, SelectionMode};
+use super::query::{
+    hash_row_ids, is_unconditional_page, scope_rows, QuerySpec, ResultRequest, SelectionMode,
+};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BulkAnnotatePayload {
@@ -48,8 +50,29 @@ pub struct BulkUndoPayload {
     pub project_id: Uuid,
 }
 
+enum BulkRows {
+    All(usize),
+    Ids(Arc<Vec<usize>>),
+}
+
+impl BulkRows {
+    fn len(&self) -> usize {
+        match self {
+            Self::All(total) => *total,
+            Self::Ids(ids) => ids.len(),
+        }
+    }
+
+    fn iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        (0..self.len()).map(|index| match self {
+            Self::All(_) => index,
+            Self::Ids(ids) => ids[index],
+        })
+    }
+}
+
 struct BulkTarget {
-    ids: Arc<Vec<usize>>,
+    rows: BulkRows,
     version: AnnotationVersion,
     token: String,
 }
@@ -65,26 +88,22 @@ fn resolve_bulk_target(
     payload.patch.validate()?;
     let expected = request.expected_result_token.as_deref();
     let mut ids = scope_rows(&payload.target, payload.row_indices.take(), expected)?;
-    let (ids, version) = match payload.target.as_str() {
-        "filtered" | "filteredExcept" => {
-            let mut resolved = AnalysisSource::open_matching(
-                store,
-                payload.project_id,
-                &mut payload.spec,
-                "",
-                None,
-                job,
-            )?;
-            resolved.check_result(expected)?;
-            if payload.target == "filteredExcept" {
-                resolved.select_rows(&ids, SelectionMode::Exclude, job)?;
-            }
-            (resolved.ids, resolved.annotation_version)
+    let metadata = |spec: &QuerySpec| -> Result<_, AppError> {
+        spec.validate_filter()?;
+        let (meta, _, db) = store.open_project_data(&payload.project_id)?;
+        Ok((meta.total_records, annotation_state(&db)?.version))
+    };
+    let scope = match payload.target.as_str() {
+        "filtered" if expected.is_none() && is_unconditional_page(&payload.spec) => "all",
+        other => other,
+    };
+    let (rows, version) = match scope {
+        "all" => {
+            let (total, version) = metadata(&payload.spec)?;
+            (BulkRows::All(total), version)
         }
-        "all" | "selection" => {
-            let selection = if payload.target == "selection"
-                && (require_selection_in_result || expected.is_some())
-            {
+        "selection" => {
+            let selection = if require_selection_in_result || expected.is_some() {
                 AnalysisSource::validate_selection(
                     store,
                     payload.project_id,
@@ -96,25 +115,33 @@ fn resolve_bulk_target(
             } else {
                 None
             };
-            let (total, version) = if let Some(source) = selection {
-                (source.meta.total_records, source.annotation_version)
-            } else {
-                payload.spec.validate_filter()?;
-                let (meta, _, db) = store.open_project_data(&payload.project_id)?;
-                (meta.total_records, annotation_state(&db)?.version)
+            let (total, version) = match selection {
+                Some(source) => (source.meta.total_records, source.annotation_version),
+                None => metadata(&payload.spec)?,
             };
-            if payload.target == "all" {
-                ids = (0..total).collect();
-            } else {
-                ids.sort_unstable();
-                ids.dedup();
-                if let Some(index) = ids.last().filter(|&&index| index >= total) {
-                    return Err(AppError::Message(format!(
-                        "Row index out of range: {index}."
-                    )));
-                }
+            ids.sort_unstable();
+            ids.dedup();
+            if let Some(index) = ids.last().filter(|&&index| index >= total) {
+                return Err(AppError::Message(format!(
+                    "Row index out of range: {index}."
+                )));
             }
-            (Arc::new(ids), version)
+            (BulkRows::Ids(Arc::new(ids)), version)
+        }
+        "filtered" | "filteredExcept" => {
+            let mut resolved = AnalysisSource::open_matching(
+                store,
+                payload.project_id,
+                &mut payload.spec,
+                "",
+                None,
+                job,
+            )?;
+            resolved.check_result(expected)?;
+            if scope == "filteredExcept" {
+                resolved.select_rows(&ids, SelectionMode::Exclude, job)?;
+            }
+            (BulkRows::Ids(resolved.ids), resolved.annotation_version)
         }
         _ => return Err(AppError::Message("Unknown bulk target.".into())),
     };
@@ -126,9 +153,16 @@ fn resolve_bulk_target(
     )
     .map_err(anyhow::Error::from)?;
     hash.update(version.to_bytes());
-    let token = hash_row_ids(hash, &ids, job)?;
+    let token = match &rows {
+        BulkRows::All(total) => {
+            hash.update(b"all");
+            hash.update((*total as u64).to_le_bytes());
+            format!("{:x}", hash.finalize())
+        }
+        BulkRows::Ids(ids) => hash_row_ids(hash, ids, job)?,
+    };
     Ok(BulkTarget {
-        ids,
+        rows,
         version,
         token,
     })
@@ -166,7 +200,7 @@ fn preview(
 ) -> Result<BulkCount, AppError> {
     let target = resolve_bulk_target(store, &mut request, require_selection_in_result, job)?;
     Ok(BulkCount {
-        count: target.ids.len(),
+        count: target.rows.len(),
         preview_token: target.token,
     })
 }
@@ -209,7 +243,7 @@ fn update(
     job.check_cancelled()?;
     apply_bulk_patch(
         &store.database_path(&payload.project_id),
-        &target.ids,
+        target.rows.iter(),
         &payload.patch,
         target.version,
         job,

@@ -114,7 +114,7 @@ fn durable_undo_survives_reopen_and_preserves_unrelated_edits() {
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
-        &[1, 2],
+        [1, 2],
         &patch("critical"),
         version,
         &JobContext::none(),
@@ -146,7 +146,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
-        &[0, 1],
+        [0, 1],
         &patch("safe"),
         version,
         &JobContext::none(),
@@ -159,7 +159,7 @@ fn undo_conflicts_and_budget_errors_keep_the_previous_undo() {
     };
     assert!(undo::apply_bulk_patch_with_limit(
         &fixture.flags(),
-        &[2],
+        [2],
         &too_large,
         version,
         &JobContext::none(),
@@ -190,7 +190,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
-        &[900],
+        [900],
         &patch("safe"),
         version,
         &JobContext::none(),
@@ -207,7 +207,7 @@ fn cancelling_after_a_batch_rolls_back_annotations_revision_and_undo() {
     let version = annotation_version(fixture.path()).unwrap();
     assert!(apply_bulk_patch(
         &fixture.flags(),
-        &(0..800).collect::<Vec<_>>(),
+        0..800,
         &patch("critical"),
         version,
         &context
@@ -350,7 +350,7 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
     assert_eq!(
         apply_bulk_patch(
             &fixture.flags(),
-            &[1, 2],
+            [1, 2],
             &applied,
             version,
             &JobContext::none()
@@ -380,7 +380,7 @@ fn unchanged_bulk_patches_keep_the_previous_undo_and_revision_without_writes() {
     ] {
         let result = undo::apply_bulk_patch_with_limit(
             &fixture.flags(),
-            &rows,
+            rows,
             &unchanged,
             before.1,
             &JobContext::none(),
@@ -407,7 +407,7 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
     assert_eq!(
         undo::apply_bulk_patch_with_limit(
             &fixture.flags(),
-            &[1, 2],
+            [1, 2],
             &patch("safe"),
             version,
             &JobContext::none(),
@@ -456,11 +456,11 @@ fn mixed_bulk_only_counts_and_retains_changed_rows_in_its_undo_budget() {
 #[test]
 fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
     let fixture = Fixture::registered();
-    let rows = (0..800).collect::<Vec<_>>();
+    let rows = 0..800;
     let version = load_flag_snapshot(&fixture.flags()).unwrap().1;
     apply_bulk_patch(
         &fixture.flags(),
-        &rows,
+        rows.clone(),
         &patch("critical"),
         version,
         &JobContext::none(),
@@ -476,7 +476,7 @@ fn cancelling_an_unchanged_bulk_scan_preserves_the_old_undo() {
     );
     assert!(apply_bulk_patch(
         &fixture.flags(),
-        &rows,
+        rows.clone(),
         &patch("critical"),
         before.1,
         &context

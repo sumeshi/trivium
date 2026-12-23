@@ -321,6 +321,21 @@ fn bulk_filter_matches_the_query_path() {
 }
 
 #[test]
+fn unrestricted_results_keep_the_reviewed_scope_and_annotation_version() {
+    let (_root, store, id, _) = setup(false);
+    let mut request = previewed(&store, payload(id, "filtered", None, None, "safe", None));
+    let original = request.clone();
+    request.target = "all".into();
+    assert!(bulk_update(&store, request).is_err());
+    assert_eq!(bulk_update(&store, original.clone()).unwrap().updated, 12);
+    assert!(bulk_update(&store, original).is_err());
+    assert_eq!(undo(&store, id), 12);
+    let mut invalid = payload(id, "filtered", None, None, "safe", None);
+    invalid.spec.sort_direction = Some("invalid".into());
+    assert!(bulk_preview(&store, invalid).is_err());
+}
+
+#[test]
 fn bulk_rejects_conflicting_row_ids_even_with_a_valid_preview_token() {
     let (_root, store, id, _ids) = setup(false);
     for scope in ["filtered", "all"] {
