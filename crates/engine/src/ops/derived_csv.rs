@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
-    io::{self, Write},
+    io::Write,
     path::PathBuf,
 };
 
@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::{
     analysis::group_time::GroupGranularity,
     error::AppError,
+    export::limited::write_limited,
     import::csv::MAX_CSV_COLUMNS,
     jobs::JobContext,
     models::{ColumnMeta, ColumnOrigin, FlagEntry, JsonParent, ProjectMeta, ProjectSummary},
@@ -39,7 +40,18 @@ pub(super) fn check_datetime_formats(
 }
 
 /// The importer retains its own copy of the generated input inside the case.
-struct GeneratedWorkspace(PathBuf);
+pub(super) struct GeneratedWorkspace(pub(super) PathBuf);
+
+impl GeneratedWorkspace {
+    pub(super) fn new(store: &ProjectsStore) -> Result<Self, AppError> {
+        fs::create_dir_all(store.staging_root()).context("failed to create result workspace")?;
+        let path = store
+            .staging_root()
+            .join(format!("derived-result-{}", Uuid::new_v4()));
+        crate::storage::create_private_dir(&path).context("failed to create result workspace")?;
+        Ok(Self(path))
+    }
+}
 
 impl Drop for GeneratedWorkspace {
     fn drop(&mut self) {
@@ -47,10 +59,13 @@ impl Drop for GeneratedWorkspace {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct CsvLimit {
-    pub bytes: usize,
-    pub message: &'static str,
+const RESULT_GIB: u64 = 4;
+pub(super) const RESULT_BYTES: u64 = RESULT_GIB << 30;
+
+pub(super) fn result_too_large() -> AppError {
+    AppError::Message(format!(
+        "Temporary result exceeds {RESULT_GIB} GiB. Narrow the results or choose fewer columns."
+    ))
 }
 
 pub(super) enum GeneratedColumns<'a> {
@@ -63,7 +78,7 @@ pub(super) enum GeneratedColumns<'a> {
 
 pub(super) struct CsvOptions<'a> {
     pub fields: &'a [Field<'a>],
-    pub byte_limit: Option<CsvLimit>,
+    pub byte_limit: u64,
     pub max_columns: usize,
     pub quote_style: csv::QuoteStyle,
     pub allow_short_rows: bool,
@@ -73,38 +88,11 @@ impl Default for CsvOptions<'_> {
     fn default() -> Self {
         Self {
             fields: &[],
-            byte_limit: None,
+            byte_limit: RESULT_BYTES,
             max_columns: MAX_CSV_COLUMNS,
             quote_style: csv::QuoteStyle::Necessary,
             allow_short_rows: false,
         }
-    }
-}
-
-pub(super) struct GeneratedOutput {
-    file: File,
-    remaining: Option<usize>,
-    limit_exceeded: bool,
-}
-
-impl Write for GeneratedOutput {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self
-            .remaining
-            .is_some_and(|remaining| bytes.len() > remaining)
-        {
-            self.limit_exceeded = true;
-            return Err(io::Error::other("result byte limit exceeded"));
-        }
-        let written = self.file.write(bytes)?;
-        if let Some(remaining) = &mut self.remaining {
-            *remaining -= written;
-        }
-        Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
     }
 }
 
@@ -116,7 +104,7 @@ pub(super) fn open_csv(
     description: String,
     job: &JobContext,
     options: CsvOptions<'_>,
-    write: impl FnOnce(&mut csv::Writer<&mut GeneratedOutput>) -> Result<RowTypes, AppError>,
+    write: impl FnOnce(&mut csv::Writer<&mut dyn Write>) -> Result<RowTypes, AppError>,
 ) -> Result<ProjectSummary, AppError> {
     open_generated(
         store,
@@ -145,16 +133,15 @@ pub(super) fn open_jsonl(
     filename: &str,
     description: String,
     job: &JobContext,
-    limit: CsvLimit,
     columns: &[ColumnMeta],
-    write: impl FnOnce(&mut GeneratedOutput) -> Result<(), AppError>,
+    write: impl FnOnce(&mut dyn Write) -> Result<(), AppError>,
 ) -> Result<ProjectSummary, AppError> {
     open_generated(
         store,
         filename,
         description,
         job,
-        Some(limit),
+        RESULT_BYTES,
         None,
         |output| {
             write(output)?;
@@ -168,31 +155,17 @@ fn open_generated<'a>(
     filename: &str,
     description: String,
     job: &JobContext,
-    limit: Option<CsvLimit>,
+    limit: u64,
     delimiter: Option<&str>,
-    write: impl FnOnce(&mut GeneratedOutput) -> Result<GeneratedColumns<'a>, AppError>,
+    write: impl FnOnce(&mut dyn Write) -> Result<GeneratedColumns<'a>, AppError>,
 ) -> Result<ProjectSummary, AppError> {
     job.check_cancelled()?;
-    fs::create_dir_all(store.staging_root()).context("failed to create result workspace")?;
-    let directory = store
-        .staging_root()
-        .join(format!("derived-result-{}", uuid::Uuid::new_v4()));
-    crate::storage::create_private_dir(&directory).context("failed to create result workspace")?;
-    let workspace = GeneratedWorkspace(directory);
+    let workspace = GeneratedWorkspace::new(store)?;
     let path = workspace.0.join(filename);
-    let file = File::create(&path).context("failed to create result source")?;
-    let mut output = GeneratedOutput {
-        file,
-        remaining: limit.map(|limit| limit.bytes),
-        limit_exceeded: false,
-    };
-    let written = write(&mut output);
-    if let Some(limit) = limit.filter(|_| output.limit_exceeded) {
-        return Err(AppError::Message(limit.message.into()));
-    }
-    let columns = written?;
-    output.flush().context("failed to flush result source")?;
-    drop(output);
+    let mut file = File::create(&path).context("failed to create result source")?;
+    let columns = write_limited(&mut file, limit, result_too_large, write)?;
+    file.flush().context("failed to flush result source")?;
+    drop(file);
     job.check_cancelled()?;
     create_temporary_project_with_job(
         store,
@@ -396,10 +369,7 @@ mod tests {
                 "Group fixture".into(),
                 &job,
                 CsvOptions {
-                    byte_limit: Some(CsvLimit {
-                        bytes,
-                        message: "Narrow the results or remove grouping levels.",
-                    }),
+                    byte_limit: bytes as u64,
                     ..Default::default()
                 },
                 |csv| {
@@ -411,10 +381,7 @@ mod tests {
             )
         };
         let error = open(expected.len() - 1).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Narrow the results or remove grouping levels."
-        );
+        assert_eq!(error.to_string(), result_too_large().to_string());
         assert!(store.try_all().unwrap().is_empty());
         assert_eq!(store.staging_root().read_dir().unwrap().count(), 0);
 

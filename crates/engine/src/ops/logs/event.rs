@@ -8,11 +8,10 @@ use anyhow::Context;
 use polars::prelude::{Column, DataFrame, Series};
 use serde_json::Value;
 
-use super::LIMIT;
 use crate::{
     error::AppError,
-    import::visit_fields,
-    models::{ColumnMeta, ProjectMeta},
+    import::{record_limit::MAX_RECORD_BYTES, visit_fields},
+    models::{ColumnMeta, ProjectMeta, RowTarget},
     project_io::INTERNAL_ORIGINAL,
     value_utils::{anyvalue_text, json_kind, original_record_at},
 };
@@ -103,7 +102,7 @@ pub(super) struct Cells<'a> {
 }
 
 impl Cells<'_> {
-    pub fn render(&self, row: usize, remaining: usize) -> Result<String, AppError> {
+    pub fn render(&self, row: usize) -> Result<String, AppError> {
         let fields = self.fields;
         let mut event = String::new();
         let mut append = |index: usize, kind: u8, text: &str| -> Result<(), AppError> {
@@ -122,8 +121,10 @@ impl Cells<'_> {
                 event.push_str("  ");
             }
             write!(event, "{}={value}", fields.labels[index]).unwrap();
-            if event.len() > remaining {
-                return Err(AppError::Message(LIMIT.message.into()));
+            if event.len() > MAX_RECORD_BYTES {
+                return Err(AppError::Message(
+                    "One timeline event exceeds the record size limit. Choose fewer fields.".into(),
+                ));
             }
             Ok(())
         };
@@ -164,6 +165,26 @@ impl Cells<'_> {
         }
         Ok(event)
     }
+}
+
+// Carry the source with its event through every merge pass, including equal timestamps.
+pub(super) fn pack(event: String, target: RowTarget) -> Vec<u8> {
+    let mut bytes = event.into_bytes();
+    bytes.extend_from_slice(target.project_id.as_bytes());
+    bytes.extend_from_slice(&target.row_index.to_le_bytes());
+    bytes
+}
+
+pub(super) fn unpack(record: &[u8]) -> Result<(&[u8], RowTarget), AppError> {
+    let (body, row) = record.split_last_chunk().context("Missing event row")?;
+    let (event, project) = body.split_last_chunk().context("Missing event source")?;
+    Ok((
+        event,
+        RowTarget {
+            project_id: uuid::Uuid::from_bytes(*project),
+            row_index: usize::from_le_bytes(*row),
+        },
+    ))
 }
 
 fn event_label(name: &str) -> String {

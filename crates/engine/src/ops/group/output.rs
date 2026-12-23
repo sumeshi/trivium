@@ -15,11 +15,6 @@ use crate::{
 use super::{build_tree, BTreeMap, GroupTreeNode, GroupTreePayload, ResultRequest};
 use crate::ops::derived_csv::{self, Field};
 
-const GROUP_CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
-    bytes: 64 * 1024 * 1024,
-    message: "Grouped CSV exceeds 64 MiB. Narrow the results or remove grouping levels.",
-};
-
 impl GroupSortDirection {
     fn apply(self, order: Ordering) -> Ordering {
         match self {
@@ -90,7 +85,6 @@ pub fn open_group_csv(
         job,
         derived_csv::CsvOptions {
             fields: &fields,
-            byte_limit: Some(GROUP_CSV_LIMIT),
             quote_style,
             ..Default::default()
         },

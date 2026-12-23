@@ -329,6 +329,62 @@ fn timeline_preview_and_output_intersect_tab_scope_with_an_all_column_literal() 
 }
 
 #[test]
+fn timeline_orders_pre_epoch_events_and_preserves_origins_at_equal_times() {
+    let (root, store) = common::workspace();
+    let job = JobContext::none();
+    let import = |name: &str| {
+        let path = root.path().join(name);
+        fs::write(
+            &path,
+            "time,msg\n1970-01-01T00:00:00Z,after\n1969-12-31T23:59:59.999999999Z,before\n",
+        )
+        .unwrap();
+        let project_id = common::import(&store, &path);
+        let ids = common::column_ids(&store, project_id);
+        let query = || LogQuery {
+            project_id,
+            time: Some(ids["time"].clone()),
+            literal: String::new(),
+            filters: QueryFilters::default(),
+        };
+        LogInput {
+            count: count_log(&store, query(), &job).unwrap(),
+            query: query(),
+            name: name.into(),
+            fields: vec![ids["msg"].clone()],
+        }
+    };
+    let logs = vec![import("a.csv"), import("b.csv")];
+    let a = logs[0].query.project_id;
+    let b = logs[1].query.project_id;
+    let result = open_logs_csv(
+        &store,
+        OpenLogsPayload {
+            project_id: a,
+            logs,
+        },
+        &job,
+    )
+    .unwrap();
+    let columns = common::column_ids(&store, result.meta.id);
+    let rows = common::rows(&store, result.meta.id);
+    assert_eq!(rows.len(), 4);
+    for (row, (project_id, row_index)) in rows.iter().zip([(a, 1), (b, 1), (a, 0), (b, 0)]) {
+        assert_eq!(
+            row.origin,
+            Some(trivium_engine::models::RowTarget {
+                project_id,
+                row_index
+            })
+        );
+        assert_eq!(
+            common::cell_text(row, &columns["Event"]),
+            Some(["msg=after", "msg=before"][row_index])
+        );
+    }
+}
+
+#[test]
 fn nearby_rows_keep_original_targets_after_closing_the_filtered_timeline() {
     use ops::nearby::{open_nearby_csv, OpenNearbyCsvPayload};
     use ops::projects::{delete_project, ProjectRequest};

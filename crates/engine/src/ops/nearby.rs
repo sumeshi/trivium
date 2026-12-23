@@ -28,14 +28,6 @@ use super::{
     surround::{surrounding_indices, SurroundMode},
 };
 
-const CSV_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
-    bytes: 64 * 1024 * 1024,
-    message: "Result CSV exceeds 64 MiB. Narrow the selection.",
-};
-const JSONL_LIMIT: derived_csv::CsvLimit = derived_csv::CsvLimit {
-    bytes: CSV_LIMIT.bytes,
-    message: "Result JSONL exceeds 64 MiB. Narrow the selection.",
-};
 const OUTPUT_BATCH_ROWS: usize = 64;
 
 #[derive(Debug, Deserialize, ts_rs::TS)]
@@ -133,26 +125,16 @@ pub(super) fn open_source_rows(
         let columns = json_columns(source, &trace);
         let key =
             serde_json::to_string(&trace).context("failed to encode nearby source row label")?;
-        derived_csv::open_jsonl(
-            store,
-            &filename,
-            description,
-            job,
-            JSONL_LIMIT,
-            &columns,
-            |output| {
-                for_nearby_rows(
-                    &path,
-                    &[INTERNAL_ORIGINAL.to_owned()],
-                    &rows,
-                    job,
-                    "Preparing result JSONL",
-                    |frame, index, original| {
-                        write_json_record(output, &key, frame, index, original)
-                    },
-                )
-            },
-        )?
+        derived_csv::open_jsonl(store, &filename, description, job, &columns, |output| {
+            for_nearby_rows(
+                &path,
+                &[INTERNAL_ORIGINAL.to_owned()],
+                &rows,
+                job,
+                "Preparing result JSONL",
+                |frame, index, original| write_json_record(output, &key, frame, index, original),
+            )
+        })?
     } else {
         derived_csv::open_csv(
             store,
@@ -161,7 +143,6 @@ pub(super) fn open_source_rows(
             job,
             derived_csv::CsvOptions {
                 fields: &source_columns,
-                byte_limit: Some(CSV_LIMIT),
                 max_columns: source.columns.len() + 1,
                 allow_short_rows: true,
                 ..Default::default()
@@ -203,7 +184,7 @@ fn json_columns(source: &ProjectMeta, trace: &str) -> Vec<ColumnMeta> {
 }
 
 fn write_json_record(
-    output: &mut impl Write,
+    output: &mut dyn Write,
     key: &str,
     frame: &DataFrame,
     index: usize,

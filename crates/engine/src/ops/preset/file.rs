@@ -36,9 +36,12 @@ fn read_limited(reader: impl Read) -> Result<Vec<u8>, AppError> {
 }
 
 pub(super) fn write(value: &impl Serialize, output: &mut impl Write) -> Result<(), AppError> {
-    write_limited(output, MAX_PRESET_BYTES, LIMIT_MESSAGE, |writer| {
-        serde_json::to_writer_pretty(writer, value).context("failed to write preset")
-    })
+    write_limited(
+        output,
+        MAX_PRESET_BYTES as u64,
+        || anyhow::anyhow!(LIMIT_MESSAGE),
+        |writer| serde_json::to_writer_pretty(writer, value).context("failed to write preset"),
+    )
     .map_err(AppError::from)
 }
 

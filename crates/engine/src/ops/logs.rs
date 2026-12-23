@@ -8,13 +8,14 @@ use uuid::Uuid;
 
 use super::{
     analysis_data::AnalysisSource,
-    derived_csv::{check_datetime_formats, open_csv, CsvLimit, CsvOptions},
-    query::{cancellable_order, QueryFilters, QuerySpec},
+    derived_csv::{self, check_datetime_formats, open_csv, CsvOptions, GeneratedWorkspace},
+    query::{QueryFilters, QuerySpec},
 };
 use crate::{
     analysis::{datetime::format_datetime_with_precision, temporal::datetime_value_nanos},
     condition::{Condition, Node, Op},
     error::AppError,
+    export::sorted_runs::ExternalSorter,
     jobs::JobContext,
     models::{ColumnMeta, ProjectMeta, ProjectSummary, RowTarget},
     store::{ProjectsStore, RowOrigins},
@@ -54,10 +55,8 @@ pub struct OpenLogsPayload {
     pub logs: Vec<LogInput>,
 }
 
-const LIMIT: CsvLimit = CsvLimit {
-    bytes: 64 * 1024 * 1024,
-    message: "Log results exceed 64 MiB. Narrow the search or select fewer fields.",
-};
+// Flip the sign bit to preserve chronological order in the unsigned external sorter.
+const TIME_SIGN: u64 = 1 << 63;
 
 impl LogQuery {
     fn time_column<'a>(&self, meta: &'a ProjectMeta) -> Result<Option<&'a ColumnMeta>, AppError> {
@@ -115,9 +114,11 @@ pub fn open_logs_csv(
 ) -> Result<ProjectSummary, AppError> {
     let logs = payload.logs;
     let mut counts = Vec::new();
-    let mut events = Vec::new();
+    let workspace = GeneratedWorkspace::new(store)?;
+    let mut events = ExternalSorter::new(&workspace.0.join("events"))?;
+    let mut event_count = 0;
     let mut names = HashMap::new();
-    let mut remaining = LIMIT.bytes;
+    let mut remaining = derived_csv::RESULT_BYTES;
     for log in &logs {
         let mut source = log.query.resolve(store, job)?;
         let time = log.query.time_column(&source.meta)?;
@@ -164,7 +165,7 @@ pub fn open_logs_csv(
         let fields = event::Fields::new(&source.meta, time, &log.fields)?;
         let mut reader = source.selected_reader(&fields.projection)?;
         let mut pending = source.ids.as_slice();
-        let start = events.len();
+        let start = event_count;
         while let Some((batch, selected)) = reader.next_selected(&mut pending, job)? {
             let times = batch
                 .frame
@@ -180,7 +181,7 @@ pub fn open_logs_csv(
                 let Some(nanos) = datetime_value_nanos(&value, format.as_ref()) else {
                     continue;
                 };
-                let event = cells.render(row, remaining)?;
+                let event = cells.render(row)?;
                 let target = if let Some(parent) = &parent {
                     let target = parent.get(original)?;
                     names
@@ -193,53 +194,59 @@ pub fn open_logs_csv(
                         row_index: original,
                     }
                 };
+                // Lower bound before sorting: fixed timestamp, delimiters and at least one row digit.
+                let minimum = b"1970-01-01T00:00:00.000000000Z,,1,\n".len();
                 remaining = remaining
-                    .checked_sub(event.len() + names[&target.project_id].len() + 32)
-                    .ok_or_else(|| AppError::Message(LIMIT.message.into()))?;
-                events.push((nanos, target, event));
+                    .checked_sub((minimum + names[&target.project_id].len() + event.len()) as u64)
+                    .ok_or_else(derived_csv::result_too_large)?;
+                events.push(
+                    nanos.cast_unsigned() ^ TIME_SIGN,
+                    &event::pack(event, target),
+                    job,
+                )?;
+                event_count += 1;
             }
         }
-        if events.len() - start != log.count.expected_count {
+        if event_count - start != log.count.expected_count {
             return Err(AppError::Message(format!(
                 "Results for {} changed. Check the counts and try again.",
                 log.name
             )));
         }
-        counts.push(format!("{} ({})", log.name, events.len() - start));
+        counts.push(format!("{} ({})", log.name, event_count - start));
     }
-    if events.is_empty() {
+    if event_count == 0 {
         return Err(AppError::Message("No matching events.".into()));
     }
     distinguish_sources(&mut names);
-    let order = cancellable_order(
-        events.len(),
-        |a, b| events[a].0.cmp(&events[b].0).then(a.cmp(&b)),
-        || job.check_cancelled(),
-    )?;
-    let mut origins = Vec::with_capacity(events.len());
+    let mut origins = Vec::new();
+    origins
+        .try_reserve_exact(event_count)
+        .context("Cannot allocate timeline row origins")?;
     let result = open_csv(
         store,
         "Unified timeline.csv",
         counts.join(", "),
         job,
-        CsvOptions {
-            byte_limit: Some(LIMIT),
-            ..Default::default()
-        },
+        CsvOptions::default(),
         |csv| {
+            let _workspace = workspace;
+            let mut sorted = events.finish(job)?;
+            let mut record = Vec::new();
             csv.write_record(["Timestamp", "Source", "Row", "Event"])
                 .context("Cannot write log headers")?;
-            for position in order {
-                job.check_cancelled()?;
-                let (time, target, event) = &events[position];
-                origins.push(*target);
+            while let Some(key) = sorted.write_next(&mut record, false, job)? {
+                let time = (key ^ TIME_SIGN).cast_signed();
+                let (event, target) = event::unpack(&record)?;
+                origins.push(target);
                 csv.write_record([
-                    &format_datetime_with_precision(*time, 9),
-                    &names[&target.project_id],
-                    &(target.row_index + 1).to_string(),
+                    format_datetime_with_precision(time, 9).as_bytes(),
+                    names[&target.project_id].as_bytes(),
+                    (target.row_index + 1).to_string().as_bytes(),
                     event,
                 ])
                 .context("Cannot write event")?;
+                record.clear();
             }
             Ok(None)
         },

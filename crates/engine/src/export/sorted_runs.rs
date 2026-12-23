@@ -76,7 +76,9 @@ impl ExternalSorter {
             return Ok(());
         }
         job.check_cancelled()?;
-        self.entries.sort_unstable_by_key(|entry| entry.0);
+        // Equal timestamps retain input order within a run. The merge breaks ties by run index.
+        self.entries
+            .sort_unstable_by_key(|&(key, offset, _)| (key, offset));
         let path = self.directory.join(format!("run-{}", self.runs.len()));
         let mut output = BufWriter::new(File::create(&path).context("failed to create sort run")?);
         for (position, &(key, start, len)) in self.entries.iter().enumerate() {
@@ -242,14 +244,16 @@ mod tests {
         let job = JobContext::none();
         let mut sorter = ExternalSorter::new(&path).unwrap();
         let count = RUN_ROWS * (FAN_IN + 1) + 3;
-        for key in (0..count).rev() {
+        for index in 0..count {
             sorter
-                .push(key as u64, &(key as u64).to_le_bytes(), &job)
+                .push((index % 97) as u64, &(index as u64).to_le_bytes(), &job)
                 .unwrap();
         }
         let mut records = sorter.finish(&job).unwrap();
-        for key in 0..count {
-            assert_eq!(records.next_rank(&job).unwrap(), Some((key, key)));
+        for key in 0..97 {
+            for index in (key..count).step_by(97) {
+                assert_eq!(records.next_rank(&job).unwrap(), Some((key, index)));
+            }
         }
         assert_eq!(records.next_rank(&job).unwrap(), None);
         drop(records);

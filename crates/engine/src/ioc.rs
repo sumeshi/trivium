@@ -181,8 +181,8 @@ fn push_ioc_entry(entries: &mut Vec<IocEntry>, entry: IocEntry) -> Result<()> {
 pub(crate) fn write_ioc_csv_to_writer(entries: &[IocEntry], mut writer: impl Write) -> Result<()> {
     write_limited(
         &mut writer,
-        MAX_IOC_CSV_BYTES as usize,
-        IOC_SIZE_MESSAGE,
+        MAX_IOC_CSV_BYTES,
+        || anyhow::anyhow!(IOC_SIZE_MESSAGE),
         |output| {
             let mut writer = WriterBuilder::new().has_headers(true).from_writer(output);
             let width = if entries
