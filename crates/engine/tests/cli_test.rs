@@ -1186,6 +1186,40 @@ fn bulk_preview_binds_each_edit_including_an_explicit_note_clear() {
 }
 
 #[test]
+fn bulk_selection_requires_rows_to_match_query_filters_without_expected_result_token() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, "event\nalpha\nbeta\ngamma\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let id = cli.call("import", json!({"path":source}))["meta"]["id"].clone();
+    let mut bulk = json!({
+        "projectId":id, "target":"selection", "search":"alpha", "rowIndices":[1], "flag":"safe"
+    });
+    for method in ["bulk_preview", "bulk_apply"] {
+        let rejected = cli.request(method, bulk.clone());
+        assert_eq!(rejected["error"]["code"], "operation_failed", "{rejected}");
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("no longer in the current result"),
+            "{rejected}"
+        );
+    }
+    assert_eq!(
+        cli.call("query", json!({"projectId":id}))["annotated_total"],
+        0
+    );
+    bulk["rowIndices"] = json!([0]);
+    bulk["previewToken"] = cli.call("bulk_preview", bulk.clone())["previewToken"].clone();
+    assert_eq!(cli.call("bulk_apply", bulk)["updated"], 1);
+    let applied = cli.call("query", json!({"projectId":id,"flagFilter":"safe"}));
+    assert_eq!(applied["total_filtered_rows"], 1);
+    assert_eq!(applied["rows"][0]["row_index"], 0);
+    cli.finish();
+}
+
+#[test]
 fn displayed_results_guard_bulk_and_export_across_processes() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
