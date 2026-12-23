@@ -43,6 +43,11 @@ fn push_binary(stack: &mut Vec<Node>, kind: GroupKind) {
     let right = stack.pop();
     let left = stack.pop();
     match (left, right) {
+        // AND and OR are left-associative. A flat list of terms is one group.
+        (Some(Node::Group(mut group)), Some(right)) if group.kind == kind => {
+            group.children.push(right);
+            stack.push(Node::Group(group));
+        }
         (Some(left), Some(right)) => stack.push(Node::Group(Group {
             kind,
             children: vec![left, right],

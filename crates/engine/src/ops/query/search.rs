@@ -433,6 +433,10 @@ mod refinement_tests {
                 children,
             })
         };
+        for separator in [" ", "|"] {
+            let search = vec!["keep"; 64].join(separator);
+            PreparedQuery::prepare(&columns, None, Some(&search), Some(&leaf)).unwrap();
+        }
         let mut deep = leaf.clone();
         for _ in 0..63 {
             deep = group(vec![deep]);
