@@ -140,6 +140,9 @@ def verify_investigation(web, data, root, evidence):
         """, project_id, first["id"]), "Only temporary results are marked, including inactive tabs"
 
     def search():
+        def log_names():
+            return web.script("return [...document.querySelectorAll('.investigation tbody tr')].map(row => row.cells[0].textContent);")
+
         _open_cell_menu(web, first["columns"][1]["id"])
         _settle(web)
         web.script("window.__workspaceBeforeCommit={name:'count_log',projectId:arguments[0],ready:false};", second["id"])
@@ -149,11 +152,13 @@ def verify_investigation(web, data, root, evidence):
               const counts = [...document.querySelectorAll('.investigation tbody .matches')].map(el => el.textContent.trim());
               return !!window.__workspaceBeforeCommit.ready && counts.includes('1') && counts.includes('…');
             """), bool, "completed counts appear while other logs are still pending")
+            pending_order = log_names()
         finally:
             web.script("window.__workspaceBeforeCommit?.release?.();delete window.__workspaceBeforeCommit;")
         wait_for(lambda: web.script("return document.querySelector('.investigation [role=status]')?.textContent"),
                  lambda text: text and text.startswith("6 matches in 3 logs") and f"{total_logs}/{total_logs}" in text, "cross-log counts", 10)
         assert web.script("return document.querySelector('.investigation strong').textContent") == "token-x7"
+        assert log_names() == pending_order, "Finishing a search must not move a different log under the pointer"
 
     search()
     assert panel_style(web, dialog) == export_style, "Cross-log dialogs use the same frame and close control as Export"

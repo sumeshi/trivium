@@ -493,7 +493,8 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
           });
         """), "Example captions must fit inside their rows when the list scrolls"
         web.screenshot(evidence / "extract-pattern-examples.png")
-        before_picker = web.script("const r=document.querySelector('.extract-panel .pattern-list').getBoundingClientRect();return {top:r.top,height:r.height};")
+        list_bounds = "const r=document.querySelector('.extract-panel .pattern-list').getBoundingClientRect();return {top:r.top,height:r.height};"
+        before_picker = web.script(list_bounds)
         web.named("Choose extraction columns", ".extract-panel")
         picker = web.script("""
           const menu=document.querySelector('#extraction-column-list'),body=menu.closest('.analysis-body'),
@@ -511,6 +512,7 @@ def verify_extract(app, data, root: Path, evidence: Path, report: dict):
         wait_for(lambda: web.script("return document.querySelectorAll('.extract-panel .pattern-row button').length;"),
                  lambda count: count > 0, "extraction pattern buttons are loaded")
         assert web.script("return [...document.querySelectorAll('.extract-panel .pattern-row button')].every(e=>e.disabled);")
+        assert web.script(list_bounds) == before_picker, "Disabling extraction must not move the pattern list"
         web.named("Select all", ".extract-panel")
         variants = {"10[.]0[.]0[.]1": {"count": 1, "rows": 1},
             "192.0.2.1:443": {"count": 1, "rows": 1}, "192.0.2.0/24": {"count": 1, "rows": 1}}

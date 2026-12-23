@@ -159,7 +159,7 @@ try {
   assert.equal(state.checked,state.targets.length);
   assert.equal(state.total,4);
   assert.equal(state.unavailable,1);
-  assert.deepEqual(state.ordered.map(log=>log.id),['first','last','error','empty']);
+  assert.deepEqual(state.targets.map(log=>log.id),reads);
   state.merge();
   assert.deepEqual(merged.map(log=>[log.id,log.matchCount]),[['first',2],['last',2]]);
 } finally {panel.$destroy();}

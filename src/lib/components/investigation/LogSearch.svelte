@@ -16,19 +16,16 @@
   let alive = true;
   const targets = logs.filter(isSourceLog);
   const results = logResults(targets);
-  const matched: OpenLog[] = [], failed: OpenLog[] = [], empty: OpenLog[] = [];
-  let ordered = targets;
+  const matched: OpenLog[] = [];
   let total = 0, checked = 0, hits = 0, unavailable = 0;
 
   function record(log: OpenLog, result: LogResult) {
     results.get(log.id)!.set(result);
     const count = result.input?.expectedCount ?? 0;
     if (count) hits = matched.push({ ...log, matchCount: count });
-    else if (result.error) unavailable = failed.push(log);
-    else empty.push(log);
+    if (result.error) unavailable++;
     total += count;
     checked++;
-    if (checked === targets.length) ordered = [...matched, ...failed, ...empty];
   }
 
   function merge() {
@@ -50,7 +47,7 @@
   <table>
     <thead><tr><th>Log</th><th class="matches">Matches</th><th class="open" aria-label="Open results"></th></tr></thead>
     <tbody>
-      {#each ordered as log (log.id)}
+      {#each targets as log (log.id)}
         <LogResultRow result={results.get(log.id)} let:input let:error>
           <td>{log.name}</td>
           <td class="matches">
@@ -81,7 +78,8 @@
 
 <style>
   strong { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12vh; overflow: auto; user-select: text; font-family: var(--font-mono); }
-  .matches { width: 1%; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
-  .open { width: 1%; padding: 2px 0; }
+  table { table-layout: fixed; }
+  .matches { width: 112px; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+  .open { width: 30px; height: 32px; padding: 2px 0; }
   .primary { margin-left: auto; }
 </style>

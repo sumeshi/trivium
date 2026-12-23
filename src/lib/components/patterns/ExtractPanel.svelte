@@ -26,7 +26,9 @@
   $: selected = selectedColumns === null ? columns : columns.filter(column => selection.has(column));
   $: patterns = $formats.filter(entry => entry.definition.name.toLocaleLowerCase().includes(patternSearch.trim().toLocaleLowerCase()));
   $: if (open && $backend) void ensureFormatsLoaded($backend).catch(() => {});
-  $: cannotRun = !selected.length || Boolean(pending) || (scope === 'filtered' && $resultStatus !== 'ready');
+  $: blocked = !selected.length ? 'No columns selected.'
+    : scope === 'filtered' && $resultStatus !== 'ready' ? 'Current results are not ready.' : '';
+  $: cannotRun = Boolean(pending || blocked);
   $: if (pending) columnMenuOpen = false;
 
   const filter = (format: FormatDefinition) => {
@@ -58,7 +60,7 @@
     <label class="scope-setting" title="Rows to extract into a new tab">From
       <select aria-label="Extraction rows" bind:value={scope} disabled={Boolean(pending)}
         title={scope === 'filtered' ? `Current results${$resultStatus === 'ready' ? `: ${formatCount($totalFilteredRows, 'row')}` : ''}` : `All rows: ${($projectDetail?.project.meta.total_records ?? 0).toLocaleString()}`}>
-        <option value="filtered">Current results</option>
+        <option value="filtered">{$resultStatus === 'ready' ? 'Current results' : $resultStatus === 'pending' ? 'Current results…' : 'Unavailable'}</option>
         <option value="all">All rows</option>
       </select>
     </label>
@@ -75,14 +77,12 @@
         <PanelAction icon="filter" label={'Filter by ' + entry.definition.name} {descriptionId}
           title="Filter current results" disabled={!selected.length || Boolean(pending)} on:click={() => filter(entry.definition)} />
         <PanelAction icon="open" label={'Extract ' + entry.definition.name + ' in a new tab'} {descriptionId}
-          title="Extract matching values in a new tab" disabled={cannotRun} on:click={() => run(entry.definition)} />
+          title={blocked || 'Extract matching values in a new tab'} disabled={cannotRun} on:click={() => run(entry.definition)} />
       </li>
     {:else}
       {#if !$formatCatalogError}<li class="extract-help">No matching patterns.</li>{/if}
     {/each}
   </ul>
-  {#if !selected.length}<p class="extract-help">No columns selected.</p>{/if}
-  {#if scope === 'filtered' && $resultStatus !== 'ready'}<p class="extract-help">Current results are not ready.</p>{/if}
   {#if error}<p class="extract-error" role="alert">{error}</p>{/if}
   {#if $formatCatalogError}
     <p class="extract-error" role="alert">{$formatCatalogError}</p>
