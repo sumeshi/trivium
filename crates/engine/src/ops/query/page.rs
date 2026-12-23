@@ -7,6 +7,7 @@ use crate::error::AppError;
 use crate::jobs::JobContext;
 use crate::models::{ColumnMeta, ProjectMeta, ProjectRow};
 use crate::ops::rows::RowPage;
+use crate::search::trim_search_text;
 use crate::store::ProjectsStore;
 use crate::value_utils::CellColumns;
 
@@ -74,7 +75,7 @@ pub(in crate::ops) fn is_unconditional_page(spec: &super::target::QuerySpec) -> 
     filters
         .search
         .as_deref()
-        .map(str::trim)
+        .map(trim_search_text)
         .is_none_or(str::is_empty)
         && spec
             .sort_key
@@ -174,4 +175,24 @@ pub(super) fn fill_page_rows(
         row.cells = bindings.build_row(position)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::query::{QueryFilters, QuerySpec};
+
+    #[test]
+    fn bom_only_search_is_unconditional_like_empty_search() {
+        let mut spec = QuerySpec {
+            filters: QueryFilters {
+                search: Some("\u{feff} \u{85}".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(is_unconditional_page(&spec));
+        spec.filters.search = Some("\u{feff}alpha".into());
+        assert!(!is_unconditional_page(&spec));
+    }
 }

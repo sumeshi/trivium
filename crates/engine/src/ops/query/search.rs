@@ -32,22 +32,9 @@ impl PreparedQuery {
         search: Option<&str>,
         condition: Option<&Node>,
     ) -> Result<Self, AppError> {
-        let search_node = parse_resolved_search_node(search.unwrap_or_default())
-            .map_err(AppError::Message)?
-            .as_ref()
-            .map(PreparedNode::prepare_search)
-            .transpose()
-            .map_err(AppError::from)?;
-        let condition = condition
-            .map(PreparedNode::prepare)
-            .transpose()
-            .map_err(AppError::from)?;
-        let mut node = match (search_node, condition) {
-            (Some(search_node), Some(condition)) => Some(search_node.and(condition)),
-            (Some(search_node), None) => Some(search_node),
-            (None, Some(condition)) => Some(condition),
-            (None, None) => None,
-        };
+        let search_node =
+            parse_resolved_search_node(search.unwrap_or_default()).map_err(AppError::Message)?;
+        let mut node = PreparedNode::prepare_query(search_node.as_ref(), condition)?;
         let mut query = Self::from_compiled_nodes(column_names, requested_columns, node.iter())?;
         if let ([column], Some(node)) = (query.join_columns.as_slice(), node.as_mut()) {
             node.resolve_single_scope(column);
@@ -435,6 +422,33 @@ mod refinement_tests {
         assert!(query.refine(&columns, Some(scope), 0, 1, 0, 1).unwrap());
         assert!(query.projection().is_empty());
         assert!(!query.reads_tags && !query.needs_joined_text);
+    }
+
+    #[test]
+    fn combined_search_and_condition_share_the_tree_budget() {
+        let columns = ["value".to_string()];
+        let leaf: Node =
+            serde_json::from_value(json!({"column":"value","op":"eq","values":["keep"]})).unwrap();
+        let group = |children| {
+            Node::Group(crate::condition::Group {
+                kind: crate::condition::GroupKind::And,
+                children,
+            })
+        };
+        let mut deep = leaf.clone();
+        for _ in 0..63 {
+            deep = group(vec![deep]);
+        }
+        for (tree, expected) in [
+            (deep, "64 nested levels"),
+            (group(vec![leaf; 1022]), "1024 nodes"),
+        ] {
+            PreparedNode::prepare(&tree).unwrap();
+            let err = PreparedQuery::prepare(&columns, None, Some("keep"), Some(&tree))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains(expected), "{err}");
+        }
     }
 
     #[test]

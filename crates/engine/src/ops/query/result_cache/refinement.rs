@@ -47,6 +47,8 @@ impl Clauses {
         let filters = &spec.filters;
         let search =
             parse_resolved_search_node(filters.search.as_deref().unwrap_or_default()).ok()?;
+        // Flattening AND terms must never let an oversized tree reuse a valid query.
+        crate::condition::eval::validate_query(search.as_ref(), filters.condition.as_ref()).ok()?;
         let options = serde_json::to_string(&(
             filters
                 .search_columns
@@ -97,8 +99,6 @@ impl Clauses {
 fn conjunction(node: Option<&Node>) -> Option<Vec<String>> {
     let mut clauses = Vec::new();
     if let Some(node) = node {
-        // A flattened cache hit must never bypass the original tree limits.
-        crate::condition::eval::validate_budget(node).ok()?;
         let mut pending = vec![node];
         while let Some(node) = pending.pop() {
             match node {

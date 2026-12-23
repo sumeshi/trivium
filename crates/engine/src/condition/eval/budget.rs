@@ -8,8 +8,19 @@ const MAX_DEPTH: usize = 64;
 const MAX_PATTERNS: usize = 32;
 
 pub(crate) fn validate(root: &Node) -> Result<(), EvalError> {
-    let mut pending = vec![(root, 1usize)];
-    let mut nodes = 0usize;
+    validate_query(None, Some(root))
+}
+
+/// Validate before flattening the implicit AND or compiling any patterns.
+pub(crate) fn validate_query(
+    search: Option<&Node>,
+    condition: Option<&Node>,
+) -> Result<(), EvalError> {
+    let (mut pending, mut nodes) = match (search, condition) {
+        (Some(left), Some(right)) => (vec![(right, 2usize), (left, 2usize)], 1usize),
+        (Some(root), None) | (None, Some(root)) => (vec![(root, 1usize)], 0usize),
+        (None, None) => return Ok(()),
+    };
     let mut patterns = 0usize;
     while let Some((node, depth)) = pending.pop() {
         nodes += 1;
