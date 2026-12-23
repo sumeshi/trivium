@@ -148,7 +148,7 @@ Nest `and` or `or` groups. Use `{"tag":"review"}` for an exact tag. Add `"negate
 | Every match across all pages | `filtered` | `filtered` |
 | Entire case | `all` | `all` |
 
-Omit `rowIndices` for `filtered` and `all`. Other scopes require a nonempty list. For a selection, `expectedResultToken` checks both the reviewed result and membership of every selected row. Omit it for `all`.
+Omit `rowIndices` for `filtered` and `all`. Other scopes require a nonempty list. For a selection, every row must belong to the result of the requested filters, and `expectedResultToken` also checks that the reviewed result is current. Omit it for `all`.
 
 #### CSV export
 

@@ -1186,6 +1186,61 @@ fn bulk_preview_binds_each_edit_including_an_explicit_note_clear() {
 }
 
 #[test]
+fn bulk_selection_requires_rows_to_match_query_filters_without_expected_result_token() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("events.csv");
+    fs::write(&source, "event\nalpha\nbeta\ngamma\n").unwrap();
+    let mut cli = Session::start(&root.path().join("workspace"));
+    let id = cli.call("import", json!({"path":source}))["meta"]["id"].clone();
+    let filtered = json!({"projectId":id,"search":"alpha"});
+    let page = cli.call("query", filtered.clone());
+    assert_eq!(page["total_filtered_rows"], 1);
+    assert_eq!(page["rows"][0]["row_index"], 0);
+
+    let mut bulk = json!({
+        "projectId":id,
+        "target":"selection",
+        "search":"alpha",
+        "rowIndices":[1],
+        "flag":"safe"
+    });
+    for method in ["bulk_preview", "bulk_apply"] {
+        let mut params = bulk.clone();
+        if method == "bulk_apply" {
+            params["previewToken"] = json!("unused");
+        }
+        let rejected = cli.request(method, params);
+        assert_eq!(rejected["ok"], false, "{rejected}");
+        assert_eq!(rejected["error"]["code"], "operation_failed");
+        assert!(
+            rejected["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Selected rows are no longer in the current result. Select again."),
+            "{rejected}"
+        );
+    }
+    let unchanged = cli.call("query", json!({"projectId":id}));
+    assert_eq!(unchanged["annotated_total"], 0);
+    for row in unchanged["rows"].as_array().unwrap() {
+        assert_eq!(row["flag"], "");
+    }
+
+    bulk["rowIndices"] = json!([0]);
+    let preview = cli.call("bulk_preview", bulk.clone());
+    assert_eq!(preview["count"], 1);
+    bulk["previewToken"] = preview["previewToken"].clone();
+    assert_eq!(cli.call("bulk_apply", bulk)["updated"], 1);
+    let applied = cli.call("query", filtered);
+    assert_eq!(applied["total_filtered_rows"], 1);
+    assert_eq!(applied["rows"][0]["row_index"], 0);
+    assert_eq!(applied["rows"][0]["flag"], "safe");
+    let all = cli.call("query", json!({"projectId":id}));
+    assert_eq!(all["annotated_total"], 1);
+    cli.finish();
+}
+
+#[test]
 fn displayed_results_guard_bulk_and_export_across_processes() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");

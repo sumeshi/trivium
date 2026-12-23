@@ -129,7 +129,7 @@ static METHODS: &[Method] = &[
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
         |store, params| {
             operation(store, params, |store, request: BulkRequest| {
-                ops::bulk::bulk_preview_with_job(store, request, &JobContext::none())
+                ops::bulk::bulk_preview_in_result(store, request, &JobContext::none())
             })
         },
     ),
@@ -138,7 +138,7 @@ static METHODS: &[Method] = &[
         &[PROJECT, FILTERS, SORT, ANNOTATION, BULK],
         |store, params| {
             operation(store, params, |store, request: BulkRequest| {
-                ops::bulk::bulk_update_with_job(store, request, &JobContext::none())
+                ops::bulk::bulk_update_in_result(store, request, &JobContext::none())
             })
         },
     ),

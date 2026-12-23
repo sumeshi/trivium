@@ -403,12 +403,25 @@ fn bulk_selection_dedupes_and_rejects_out_of_range() {
 }
 
 #[test]
-fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_ids() {
+fn table_bulk_selection_rechecks_membership_and_unchecked_api_accepts_source_ids() {
     let (_root, store, id, _ids) = setup(false);
     let job = JobContext::none();
     update_single(&store, id, 0, Some("critical"), None, None, None);
     let mut selected = payload(id, "selection", None, Some(vec![0]), "safe", None);
     selected.spec.filters.flag_filter = Some("critical".into());
+    let outside = {
+        let mut selected = selected.clone();
+        selected.row_indices = Some(vec![1]);
+        selected
+    };
+    for error in [
+        bulk_preview_in_result(&store, outside.clone(), &job).unwrap_err(),
+        bulk_update_in_result(&store, outside, &job).unwrap_err(),
+    ] {
+        assert!(error
+            .to_string()
+            .contains("no longer in the current result"));
+    }
     let preview = bulk_preview_in_result(&store, selected.clone(), &job).unwrap();
     assert_eq!(preview.count, 1);
     selected.preview_token = Some(preview.preview_token);
@@ -424,7 +437,7 @@ fn table_bulk_selection_rechecks_current_membership_without_restricting_cli_row_
     }
     assert_eq!(query_flags(&store, id)[0].0, "");
 
-    // The CLI's explicitly supplied source row ID remains valid.
+    // The unchecked bulk API keeps accepting an explicitly supplied source row ID.
     selected.preview_token = Some(
         bulk_preview(&store, selected.clone())
             .unwrap()

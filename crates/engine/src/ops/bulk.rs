@@ -198,7 +198,7 @@ pub fn bulk_preview_with_job(
     preview(store, payload.into(), false, job)
 }
 
-/// Preview a GUI selection against its current filtered result.
+/// Preview a selection against its current filtered result.
 pub fn bulk_preview_in_result(
     store: &ProjectsStore,
     payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
@@ -235,7 +235,7 @@ pub fn bulk_update_with_job(
     update(store, payload.into(), false, job)
 }
 
-/// Require a GUI selection to belong to the same result at update time.
+/// Require a selection to belong to the same result at update time.
 pub fn bulk_update_in_result(
     store: &ProjectsStore,
     payload: impl Into<ResultRequest<BulkAnnotatePayload>>,
