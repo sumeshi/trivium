@@ -66,13 +66,6 @@
       heading="Extraction columns" disabled={Boolean(pending)} bind:open={columnMenuOpen}
       on:change={({ detail }) => selectedColumns = detail.size === columns.length ? null : [...detail]} />
   </div>
-  {#if !selected.length}<p class="extract-help">No columns selected.</p>{/if}
-  {#if scope === 'filtered' && $resultStatus !== 'ready'}<p class="extract-help">Current results are not ready.</p>{/if}
-  {#if error}<p class="extract-error" role="alert">{error}</p>{/if}
-  {#if $formatCatalogError}
-    <p class="extract-error" role="alert">{$formatCatalogError}</p>
-    <button type="button" on:click={() => $backend && void ensureFormatsLoaded($backend, true).catch(() => {})}>Retry loading patterns</button>
-  {/if}
   <input type="search" aria-label="Find an extraction pattern" placeholder="Find pattern" bind:value={patternSearch} />
   <ul class="pattern-list">
     {#each patterns as entry (entry.definition.id)}
@@ -88,6 +81,13 @@
       {#if !$formatCatalogError}<li class="extract-help">No matching patterns.</li>{/if}
     {/each}
   </ul>
+  {#if !selected.length}<p class="extract-help">No columns selected.</p>{/if}
+  {#if scope === 'filtered' && $resultStatus !== 'ready'}<p class="extract-help">Current results are not ready.</p>{/if}
+  {#if error}<p class="extract-error" role="alert">{error}</p>{/if}
+  {#if $formatCatalogError}
+    <p class="extract-error" role="alert">{$formatCatalogError}</p>
+    <button type="button" on:click={() => $backend && void ensureFormatsLoaded($backend, true).catch(() => {})}>Retry loading patterns</button>
+  {/if}
 </section>
 
 <style>

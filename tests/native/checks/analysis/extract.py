@@ -18,6 +18,10 @@ from row_navigation import column_ids, open_project, wait_for
 from runtime import IPC_COMMAND_JS, NormalWindowClose, context_click, press_x11_keys
 
 
+def _top(web, element):
+    return web.script("return arguments[0].getBoundingClientRect().top;", element)
+
+
 def _extract_panel(web):
     web.close_drawer()
     web.named("Open Filter")
@@ -65,7 +69,9 @@ def _verify_duplicate_column_choices(web, root: Path) -> None:
         pattern = web.node('[aria-label="Find an extraction pattern"]')
         web.click(search)
         web.script("arguments[0].setSelectionRange(1,4);", search)
+        top = _top(web, pattern)
         web.press("x")
+        assert _top(web, pattern) == top, "Updating results moved the pattern search field"
         web.click(pattern)
         web.text_history()
         assert web.script("return arguments[0].value;", search) != "alpha"
@@ -227,9 +233,9 @@ def _custom_pattern(web, name):
     frozen = web.query()
     web.named("Choose search patterns")
     actions = web.node("#search-pattern-menu .pattern-actions")
-    top = web.script("return arguments[0].getBoundingClientRect().top;", actions)
+    top = _top(web, actions)
     web.write('#search-pattern-menu [aria-label="Find a pattern"]', name)
-    assert web.script("return arguments[0].getBoundingClientRect().top;", actions) == top, "Pattern actions moved as results changed"
+    assert _top(web, actions) == top, "Pattern actions moved as results changed"
     button = web.script("return [...document.querySelectorAll('#search-pattern-menu button')].find(e=>e.getAttribute('aria-label')===arguments[0]);", f"Edit {name}")
     web.tap(button)
     wait_for(lambda: web.script("return !!document.querySelector('#search-pattern-menu [aria-label=\"Pattern definition JSON\"]');"),
