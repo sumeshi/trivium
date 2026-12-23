@@ -74,6 +74,14 @@ test("null, missing, and empty string are distinct", () => {
 
   assert.equal(displayText(empty), "");
   assert.equal(copyText(empty), "");
+
+  for (const text of ["null", "—", '"null"']) {
+    const literal = { ...empty, text };
+    assert.equal(buildCellCaches({ literal }).displayCache.literal, JSON.stringify(text));
+    assert.equal(exactValueLabel(text, "(empty string)", undefined, {}), displayText(literal));
+    assert.equal(copyText(literal), text);
+    assert.equal(exactKind(literal), undefined);
+  }
 });
 
 test("bool cells keep their source spelling", () => {

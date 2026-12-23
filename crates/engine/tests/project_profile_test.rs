@@ -92,11 +92,11 @@ fn classifications_merge_across_real_import_batches() {
     let (fixture, store) = common::workspace();
     let path = fixture.path().join("mixed.csv");
     let mut writer = BufWriter::new(File::create(&path).unwrap());
-    writeln!(writer, "numeric,mixed,empty,text").unwrap();
+    writeln!(writer, "numeric,mixed,late_number,text,blank").unwrap();
     for _ in 0..50_000 {
-        writeln!(writer, "1,2024-01-01,,alpha").unwrap();
+        writeln!(writer, "1,2024-01-01,,alpha,").unwrap();
     }
-    writeln!(writer, "1.5,2,42,3").unwrap();
+    writeln!(writer, "1.5,2,42,3,").unwrap();
     writer.flush().unwrap();
     drop(writer);
     let meta = import(&store, &path);
@@ -105,7 +105,7 @@ fn classifications_merge_across_real_import_batches() {
     for (column, expected) in meta
         .columns
         .iter()
-        .zip(["float", "string", "int", "string"])
+        .zip(["float", "string", "int", "string", "string"])
     {
         assert_eq!(kinds[&column.id], expected);
     }

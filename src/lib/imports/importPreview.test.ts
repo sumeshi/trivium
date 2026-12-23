@@ -164,6 +164,8 @@ const {cellText}=component.$capture_state();
 assert.equal(cellText(null,[1],1),'missing');
 assert.equal(cellText(null,[1],0),'null');
 assert.equal(cellText(null,undefined,0),'null');
+assert.equal(cellText('null',undefined,0),'"null"');
+assert.equal(cellText('missing',[1],0),'"missing"');
 assert.equal(cellText('',undefined,0),'');
 await tick();await new Promise(r=>setImmediate(r));
 assert.equal(component.$capture_state().expanded,false);assert.equal(calls.length,0);

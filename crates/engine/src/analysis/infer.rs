@@ -50,6 +50,7 @@ pub(crate) fn dtype_kind(dtype: &DataType) -> Option<ColumnKind> {
 
 #[derive(Default)]
 pub(crate) struct KindFlags {
+    saw_present: bool,
     saw_int: bool,
     saw_float: bool,
     saw_datetime: bool,
@@ -58,9 +59,10 @@ pub(crate) struct KindFlags {
 
 impl KindFlags {
     pub(crate) fn observe(&mut self, value: &AnyValue) {
-        if self.saw_string {
+        if self.saw_string || value.is_null() {
             return;
         }
+        self.saw_present = true;
         self.observe_kind(classify_any(value));
     }
 
@@ -68,6 +70,7 @@ impl KindFlags {
         if self.saw_string {
             return;
         }
+        self.saw_present = true;
         self.observe_kind(classify_text(text));
     }
 
@@ -81,7 +84,40 @@ impl KindFlags {
         }
     }
 
+    pub(crate) fn observe_rows(
+        &mut self,
+        series: &Series,
+        rows: impl IntoIterator<Item = usize>,
+        job: &crate::jobs::JobContext,
+    ) -> Result<(), crate::error::AppError> {
+        job.check_cancelled()?;
+        if let Some(kind) = dtype_kind(series.dtype()) {
+            self.observe_kind(Some(kind));
+            return Ok(());
+        }
+        for (position, idx) in rows.into_iter().enumerate() {
+            if self.saw_string {
+                break;
+            }
+            if position % 1024 == 0 {
+                job.check_cancelled()?;
+            }
+            if let Ok(value) = series.get(idx) {
+                self.observe(&value);
+            }
+        }
+        Ok(())
+    }
+
+    // Blank text is present, but later batches may still establish a numeric or date type.
     pub(crate) fn finish(self) -> ColumnKind {
+        match self.nonblank_kind() {
+            ColumnKind::Null if self.saw_present => ColumnKind::String,
+            kind => kind,
+        }
+    }
+
+    pub(crate) fn nonblank_kind(&self) -> ColumnKind {
         if self.saw_string {
             return ColumnKind::String;
         }
@@ -95,47 +131,16 @@ impl KindFlags {
     }
 }
 
-pub(crate) fn series_kind_with_job(
-    series: &Series,
-    job: &crate::jobs::JobContext,
-) -> Result<ColumnKind, crate::error::AppError> {
-    series_kind_from_rows(series, 0..series.len(), job)
-}
-
-/// Analysis describes the selected result. Values outside it must not turn a
-/// valid numeric/datetime result into a string column. With no present values,
-/// retain the source kind so empty/missing-only results keep their chart shape.
+/// A selection without nonblank values keeps the source column's chart type.
 pub(crate) fn series_kind_for_rows_with_job(
     series: &Series,
     rows: &[usize],
     job: &crate::jobs::JobContext,
 ) -> Result<ColumnKind, crate::error::AppError> {
-    let kind = series_kind_from_rows(series, rows.iter().copied(), job)?;
-    if kind == ColumnKind::Null && rows.len() != series.len() {
-        series_kind_with_job(series, job)
-    } else {
-        Ok(kind)
-    }
-}
-
-fn series_kind_from_rows(
-    series: &Series,
-    rows: impl IntoIterator<Item = usize>,
-    job: &crate::jobs::JobContext,
-) -> Result<ColumnKind, crate::error::AppError> {
-    job.check_cancelled()?;
-    if let Some(kind) = dtype_kind(series.dtype()) {
-        return Ok(kind);
-    }
     let mut flags = KindFlags::default();
-    for (position, idx) in rows.into_iter().enumerate() {
-        if position % 1024 == 0 {
-            job.check_cancelled()?;
-        }
-        let Ok(value) = series.get(idx) else {
-            continue;
-        };
-        flags.observe(&value);
+    flags.observe_rows(series, rows.iter().copied(), job)?;
+    if flags.nonblank_kind() == ColumnKind::Null && rows.len() != series.len() {
+        flags.observe_rows(series, 0..series.len(), job)?;
     }
     Ok(flags.finish())
 }

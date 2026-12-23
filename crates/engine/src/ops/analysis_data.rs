@@ -11,7 +11,7 @@ use polars::prelude::{DataFrame, DataType, Series};
 use uuid::Uuid;
 
 use crate::{
-    analysis::{datetime::DateTimeFormat, infer::series_kind_with_job, ColumnKind},
+    analysis::{datetime::DateTimeFormat, infer::KindFlags, ColumnKind},
     error::AppError,
     jobs::JobContext,
     models::{ColumnMeta, FlagEntry, ProjectMeta},
@@ -23,7 +23,7 @@ use crate::{
 };
 
 use super::{
-    projects::{cached_column_kind, KindAccumulator},
+    projects::cached_column_kind,
     query::{self, QueryScope, QuerySpec, SelectionMode},
 };
 
@@ -231,12 +231,13 @@ impl AnalysisSource {
         if as_datetime || column.datetime_format.is_some() {
             return Ok(ColumnKind::Datetime);
         }
-        let kind = series_kind_with_job(&column.series, job)?;
-        if kind != ColumnKind::Null
+        let mut inferred = KindFlags::default();
+        inferred.observe_rows(&column.series, 0..column.series.len(), job)?;
+        if inferred.nonblank_kind() != ColumnKind::Null
             || column.source_rows.is_none()
             || column.series.dtype() == &DataType::Null
         {
-            return Ok(kind);
+            return Ok(inferred.finish());
         }
         let name = column.series.name().as_str();
         if let Ok(Some(kind)) = cached_column_kind(&self.path, name) {
@@ -248,15 +249,16 @@ impl AnalysisSource {
         let field = self.meta.require_column(name)?;
         let projection = [name.to_owned()];
         let mut reader = ProjectBatchReader::open(&self.path, &projection)?;
-        let mut inferred = KindAccumulator::default();
         while let Some(batch) = reader.next_with_job(job) {
-            inferred.observe(&batch?.frame, std::slice::from_ref(field), job)?;
-            if inferred.kind(name) == ColumnKind::String {
+            let batch = batch?;
+            let series = analysis_values(&batch.frame, field)?;
+            inferred.observe_rows(series, 0..series.len(), job)?;
+            if inferred.nonblank_kind() == ColumnKind::String {
                 break;
             }
         }
         job.check_cancelled()?;
-        Ok(inferred.kind(name))
+        Ok(inferred.finish())
     }
 
     pub fn selected_reader(&self, columns: &[String]) -> Result<ProjectBatchReader, AppError> {

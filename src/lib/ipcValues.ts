@@ -15,6 +15,11 @@ export function cellLiteral(projectId: string, columnId: string, value: string, 
   return { projectId, columnId, value, ...(kind && { kind }) };
 }
 
+/** Escape literal markers and the quotes used to distinguish them. */
+export function displayString(text: string, missing = "—"): string {
+  return text === "null" || text === missing || text.startsWith('"') ? JSON.stringify(text) : text;
+}
+
 /** Render exact-value labels without hiding whitespace or colliding with placeholders. */
 export function exactValueLabel(value: string, emptyLabel: string, reservedLabel?: string,
   source?: { valueKind?: CellKind; quoted?: boolean }): string {
@@ -26,7 +31,7 @@ export function exactValueLabel(value: string, emptyLabel: string, reservedLabel
     || / {2,}|[\x00-\x1f]/.test(value)) {
     return JSON.stringify(value);
   }
-  return value;
+  return source ? displayString(value) : value;
 }
 
 /**
@@ -40,6 +45,7 @@ export function displayText(cell: Cell | null | undefined): string {
   if (cell.kind === "null") return "null";
   if (cell.kind === "missing") return "—";
   if (cell.quoted) return JSON.stringify(cell.text);
+  if (cell.kind === "string") return displayString(cell.text ?? "");
   return cell.text ?? "";
 }
 

@@ -4,6 +4,7 @@
   import { columnLayout, importColumnCount, importFileName, isCsvSource, recheckedSelection, withImportColumns, type ImportColumns } from '../../imports/importOptions';
   import type { createImportPreview } from '../../imports/importPreview';
   import { formatCount } from '../../utils/formatCount';
+  import { displayString } from '../../ipcValues';
   import ColumnPicker from '../filters/ColumnPicker.svelte';
 
   export let preview: ReturnType<typeof createImportPreview>;
@@ -86,7 +87,7 @@
   const delimiterNames: Record<string, string> = { ',': 'comma', '\t': 'tab', ';': 'semicolon', '|': 'pipe' };
   const delimiterName = (value: string) => delimiterNames[value] ?? value;
   const cellText = (value: string | null, missing: number[] | undefined, column: number) =>
-    value ?? (missing?.includes(column) ? 'missing' : 'null');
+    value === null ? (missing?.includes(column) ? 'missing' : 'null') : displayString(value, 'missing');
   const applySuggestion = () => { if (suggestion !== null && suggestion !== undefined) dispatch('delimiter', suggestion); };
   onDestroy(() => preview.configure(null));
 </script>

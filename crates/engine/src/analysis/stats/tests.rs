@@ -15,6 +15,24 @@ fn observe(stats: &mut StatsAccumulator, values: &[Option<&str>]) -> Result<(), 
 }
 
 #[test]
+fn blank_text_is_present_but_does_not_override_nonblank_types() {
+    for (values, kind, missing) in [
+        ([None, None], "null", 2),
+        ([Some(""), None], "string", 1),
+        ([Some(" "), Some("\t")], "string", 0),
+        ([Some(""), Some("42")], "int", 0),
+        ([Some("2026-11-14"), Some("")], "datetime", 0),
+    ] {
+        let stats = summarize_series("v", &Series::new("v".into(), values), 1).unwrap();
+        assert_eq!(
+            (stats.kind.as_str(), stats.missing),
+            (kind, missing),
+            "{values:?}"
+        );
+    }
+}
+
+#[test]
 fn distinct_boundary_counts_repeats_and_missing_exactly_but_rejects_partial_results() {
     let mut stats = accumulator(2, 4096);
     observe(&mut stats, &[Some("a"), Some(""), Some("a"), None]).unwrap();
